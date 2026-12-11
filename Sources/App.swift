@@ -1985,6 +1985,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             albums.queueable = { [weak self] in self?.filePlayer.hasSong ?? false }
             albums.close = { [weak self] in self?.closeAlbums() }
+            albums.menuShown = { [weak self] shown in self?.dialogOpen = shown }
             model.onLibraryClose = { [weak self] in self?.closeAlbums() }
             model.onLibraryRecentPlay = { [weak self] song in
                 guard let self else { return }
@@ -10023,7 +10024,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let keys = [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow, kVK_Tab].flatMap { [($0, 0), ($0, shiftKey)] }
                 + ([kVK_Home, kVK_End, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Escape, kVK_ANSI_S, kVK_Delete, kVK_ForwardDelete] + Self.digitKeys[1 ... 3]).map { ($0, 0) }
             for (code, modifiers) in keys { add(code, modifiers) }
-            add(kVK_ANSI_B, cmdKey, "albums") { [weak self] in self?.closeAlbums() }
+            // A kind of their own, since a key is registered again only when its kind changes, and ⌘B opens Albums
+            // once it closes.
+            add(kVK_ANSI_B, cmdKey, "close albums") { [weak self] in self?.closeAlbums() }
             add(kVK_ANSI_W, cmdKey, "close albums") { [weak self] in self?.closeAlbums() }
             return
         }

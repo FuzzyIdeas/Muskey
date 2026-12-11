@@ -134,6 +134,9 @@ struct LibraryArtist: Identifiable, Equatable {
     var queueable: () -> Bool = { false }
     var close: () -> Void = {}
     var openSettings: () -> Void = {}
+    /// A menu of Albums opens or closes. While it shows, the keys over the HUD are let go, so Escape closes the menu
+    /// instead of waiting for it to close and then closing Albums.
+    var menuShown: (Bool) -> Void = { _ in }
     var log: (String) -> Void = { _ in }
 
     /// Bumped on each open and close, so a read that started before stops.
@@ -262,7 +265,9 @@ struct LibraryArtist: Identifiable, Equatable {
             menu.addItem(item)
         }
         let at = frame.map { NSPoint(x: $0.minX, y: view.isFlipped ? $0.maxY + 4 : view.bounds.height - $0.maxY - 4) } ?? view.convert(NSApp.currentEvent?.locationInWindow ?? .zero, from: nil)
+        menuShown(true)
         menu.popUp(positioning: nil, at: at, in: view)
+        menuShown(false)
     }
 
     func selectArtist(_ id: String) {
@@ -332,7 +337,9 @@ struct LibraryArtist: Identifiable, Equatable {
         }
         menu.addItem(.separator())
         item("Show in Finder", #selector(CabinetMenuTarget.showInFinder))
+        menuShown(true)
         NSMenu.popUpContextMenu(menu, with: event, for: view)
+        menuShown(false)
     }
 }
 
