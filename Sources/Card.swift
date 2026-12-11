@@ -258,22 +258,29 @@ struct IdleActions: View {
                 IdleButton(symbol: "waveform", title: "Live system sound", key: model.hotkeySymbols, palette: palette, action: model.onListen)
                     .help("Listen to the song that plays (\(model.hotkeySymbols))")
             }
-            // The card is too narrow for the buttons with their keys, which then leave them out and draw tighter.
+            // A narrower HUD leaves the keys out of the buttons, and the card, too narrow for four in a row, puts them
+            // in two rows of two with their keys.
             ViewThatFits(in: .horizontal) {
-                buttons(keys: true)
-                buttons(keys: false)
-                buttons(keys: false, tight: true)
+                HStack(spacing: 8) { first(keys: true); second(keys: true) }
+                HStack(spacing: 8) { first(keys: false); second(keys: false) }
+                VStack(spacing: 6) {
+                    HStack(spacing: 6) { first(keys: true, tight: true) }
+                    HStack(spacing: 6) { second(keys: true, tight: true) }
+                }
             }
         }
     }
 
-    private func buttons(keys: Bool, tight: Bool = false) -> some View {
-        HStack(spacing: tight ? 6 : 8) {
-            IdleButton(symbol: "doc", title: "Open File", key: keys ? "⌘O" : "", tight: tight, palette: palette, action: model.onOpenFile)
-            IdleButton(symbol: "link", title: "Open URL", key: keys ? "⌘L" : "", tight: tight, palette: palette, action: model.onOpenLocation)
-            IdleButton(symbol: "mic", title: "Microphone", key: keys ? model.micHotkey : "", tight: tight, palette: palette, action: model.onMic)
-                .help("Record from the microphone and find the key of what plays (\(model.micHotkey))")
-        }
+    @ViewBuilder private func first(keys: Bool, tight: Bool = false) -> some View {
+        IdleButton(symbol: "doc", title: "Open File", key: keys ? "⌘O" : "", tight: tight, palette: palette, action: model.onOpenFile)
+        IdleButton(symbol: "link", title: "Open URL", key: keys ? "⌘L" : "", tight: tight, palette: palette, action: model.onOpenLocation)
+    }
+
+    @ViewBuilder private func second(keys: Bool, tight: Bool = false) -> some View {
+        IdleButton(symbol: "square.stack", title: "Albums", key: keys ? "⌘B" : "", tight: tight, palette: palette, action: model.onAlbums)
+            .help("Pick an album from the music folders (⌘B)")
+        IdleButton(symbol: "mic", title: "Microphone", key: keys ? model.micHotkey : "", tight: tight, palette: palette, action: model.onMic)
+            .help("Record from the microphone and find the key of what plays (\(model.micHotkey))")
     }
 }
 
@@ -313,7 +320,7 @@ private struct IdleButton: View {
     let symbol: String
     let title: String
     let key: String
-    /// Smaller insets, for the three buttons across the card.
+    /// Smaller insets, for the buttons on the card.
     var tight = false
     let palette: Palette
     let action: () -> Void

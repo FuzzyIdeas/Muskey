@@ -97,6 +97,7 @@ struct ShortcutsSheet: View {
             Row(caps: [.key("⌘"), .key("O")], name: "open file"),
             Row(caps: [.key("⌘"), .key("L")], name: "open URL"),
             Row(caps: [.key(linkHotkey)], name: "download copied link"),
+            Row(caps: [.key("⌘"), .key("B")], name: "albums"),
             Row(caps: [.key("esc")], name: "cancel", condition: "while a song opens"),
             Row(caps: [.key("⌫")], name: "continue in background", condition: "while a song opens"),
         ])

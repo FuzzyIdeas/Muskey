@@ -1204,6 +1204,7 @@ final class StatusItem: NSObject {
     var onSettings: () -> Void = {}
     var onOpenFile: () -> Void = {}
     var onOpenLocation: () -> Void = {}
+    var onAlbums: () -> Void = {}
     var onStopPlaying: () -> Void = {}
     var onSave: () -> Void = {}
     var onAddFiles: () -> Void = {}
@@ -1285,6 +1286,7 @@ final class StatusItem: NSObject {
         menu.addItem(.separator())
         menu.addItem(menuItem("Open File…", #selector(openFile), key: "o"))
         menu.addItem(menuItem("Open URL…", #selector(openLocation), key: "l"))
+        menu.addItem(menuItem("Albums", #selector(albums), key: "b"))
         menu.addItem(menuItem("Record from Microphone", #selector(toggleMic), hotkey: micHotkey))
         // Songs added while Muskey Player plays wait in its queue.
         if playing {
@@ -1331,6 +1333,7 @@ final class StatusItem: NSObject {
     @objc private func settings() { onSettings() }
     @objc private func openFile() { onOpenFile() }
     @objc private func openLocation() { onOpenLocation() }
+    @objc private func albums() { onAlbums() }
     @objc private func stopPlaying() { onStopPlaying() }
     @objc private func addFiles() { onAddFiles() }
     @objc private func addLocation() { onAddLocation() }

@@ -247,6 +247,8 @@ final class HUDModel: ObservableObject {
     /// The pointer is over the record and its time bar, where ← → and 0 move the song.
     @Published var overRecord = false
     var onOpenLocation: () -> Void = {}
+    /// Albums: the albums of the music folders as vinyl sleeves, in a panel of their own.
+    var onAlbums: () -> Void = {}
     /// The microphone records, and the HUD shows the recording in place of either layout.
     @Published var mic: MicState?
     /// The level of the microphone while it records, which only the meter and the strip read.
@@ -791,6 +793,13 @@ struct HUDView: View {
                     RoundButton(symbol: "music.microphone", help: focus ? "Close karaoke (↩)" : model.lyricsShown ? "Open karaoke (↩)" : "Open karaoke (⌘K)",
                                 label: "Karaoke", key: model.lyricsShown ? "↩" : "⌘K", isOn: focus, size: focus ? 26 : 20, palette: palette,
                                 action: model.onKaraoke)
+                    // Albums, to pick what plays next from the music folders. The card has no width for it once the
+                    // buttons show their names, so there it stays in the ⋯ menu, with ⌘B.
+                    if !focus, !model.card {
+                        RoundButton(symbol: "square.stack", help: "Pick an album from the music folders (⌘B)", label: "Albums", key: "⌘B",
+                                    palette: palette, action: model.onAlbums)
+                            .transition(.opacity)
+                    }
                     // The layout is in the ⋯ menu, with S.
                     if !focus {
                         RoundButton(symbol: "ellipsis", help: model.otherPlayer ? "Waveform, layout and more" : "Queue, waveform and more", palette: palette,
@@ -1875,6 +1884,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return panel
     }()
+    private lazy var albumsPanel: AlbumCabinetPanel = MainActor.assumeIsolated {
+        let panel = AlbumCabinetPanel()
+        panel.onPlay = { [weak self] urls in self?.open(urls) }
+        panel.onQueue = { [weak self] urls, next in self?.add(urls, next: next) }
+        panel.queueable = { [weak self] in self?.filePlayer.hasSong ?? false }
+        panel.onSettings = { [weak self] in
+            SettingsRoute.shared.pane = .remote
+            self?.settingsWindow.show()
+        }
+        if Self.logKeys || TestFlags.has("--log-albums") { panel.onLog = { [weak self] in self?.log($0, .debug) } }
+        // The HUD takes the keyboard back while a key is picked, and the app that was in front otherwise, as after Open URL.
+        panel.onClose = { [weak self] in
+            guard let self else { return }
+            dialogOpen = false
+            if model.picking, self.panel.isVisible { return self.panel.makeKey() }
+            if NSApp.isActive, !NSApp.windows.contains(where: { $0.isVisible && $0.styleMask.contains(.titled) }),
+               let lastOtherApp, lastOtherApp != .current { frontAfterClose(lastOtherApp) }
+        }
+        return panel
+    }
+
+    /// Albums opens, or closes when it shows.
+    @objc private func showAlbums() {
+        MainActor.assumeIsolated {
+            if albumsPanel.isShown { return albumsPanel.close() }
+            dialogOpen = true
+            albumsPanel.show()
+        }
+    }
+
     /// Files opened before the app finished launching, as with Open With.
     private var openedEarly: [URL]?
     private var launched = false
@@ -2999,6 +3038,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.onSettings = { [weak self] in self?.settingsWindow.show() }
         statusItem.onOpenFile = { [weak self] in self?.openFile() }
         statusItem.onOpenLocation = { [weak self] in self?.openLocation() }
+        statusItem.onAlbums = { [weak self] in self?.showAlbums() }
         statusItem.onMic = { [weak self] in self?.toggleMic() }
         statusItem.onShowMic = { [weak self] in self?.showMic() }
         statusItem.onCancelMic = { [weak self] in self?.cancelMic() }
@@ -3115,6 +3155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onSeekFraction = { [weak self] in self?.seek(toFraction: $0) }
         model.onStemsClose = { [weak self] in self?.closeStems() }
         model.onOpenLocation = { [weak self] in self?.openLocation() }
+        model.onAlbums = { [weak self] in self?.showAlbums() }
         slow.onReturn = { [weak self] progress in self?.model.tempoReturn = progress }
         slow.onEnd = { [weak self] in self?.stopPitchIfUnwanted() }
         model.onPlayPause = { [weak self] in self?.playPause() }
@@ -5428,6 +5469,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         item("Open File…", #selector(openFile), key: "o", modifiers: .command)
         item("Open URL…", #selector(openLocation), key: "l", modifiers: .command)
+        item("Albums", #selector(showAlbums), key: "b", modifiers: .command)
         item("Play Copied Songs", #selector(pasteFromMenu), key: "v", modifiers: .command, enabled: !Self.pastedURLs().isEmpty)
         if keyed {
             let changed = model.shift != 0 || currentSpeed != 1 || !model.stemsMuted.isEmpty || !model.stemVolumes.isEmpty
@@ -5807,6 +5849,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let file = NSMenu(title: "File")
         file.addItem(withTitle: "Open File…", action: #selector(openFile), keyEquivalent: "o").target = self
         file.addItem(withTitle: "Open URL…", action: #selector(openLocation), keyEquivalent: "l").target = self
+        file.addItem(withTitle: "Albums", action: #selector(showAlbums), keyEquivalent: "b").target = self
         file.addItem(withTitle: "Add Files to Queue…", action: #selector(addFiles), keyEquivalent: "O").target = self
         file.addItem(withTitle: "Add URL to Queue…", action: #selector(addLocation), keyEquivalent: "L").target = self
         file.addItem(withTitle: "Save Song…", action: #selector(saveFromMenu), keyEquivalent: "s").target = self
@@ -6606,6 +6649,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return nil
             }
+            // ⌘B opens Albums.
+            if let self, event.window === self.panel, flags.intersection([.command, .option, .control, .shift]) == .command,
+               Int(event.keyCode) == kVK_ANSI_B {
+                self.showAlbums()
+                return nil
+            }
             // ⌘+ and ⌘− zoom the waveform, and ⌘0 shows the whole song again.
             if let self, event.window === self.panel, flags.contains(.command), !flags.contains(.option),
                [kVK_ANSI_Equal, kVK_ANSI_Minus, kVK_ANSI_KeypadPlus, kVK_ANSI_KeypadMinus, kVK_ANSI_0, kVK_ANSI_Keypad0].contains(Int(event.keyCode)) {
@@ -6686,7 +6735,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The keys with Command that the HUD uses, which a save in progress turns off.
-    private static let hudCommandKeys: Set<Int> = [kVK_ANSI_V, kVK_Delete, kVK_ANSI_O, kVK_ANSI_L, kVK_ANSI_K, kVK_ANSI_S]
+    private static let hudCommandKeys: Set<Int> = [kVK_ANSI_V, kVK_Delete, kVK_ANSI_O, kVK_ANSI_L, kVK_ANSI_K, kVK_ANSI_S, kVK_ANSI_B]
 
     /// Letter keys: A picks the A in the song's mode, Option the A in the other mode, and Shift the key with a sharp or
     /// flat on A.
@@ -9477,6 +9526,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if pasted { add(kVK_ANSI_V, cmdKey, "paste") { [weak self] in _ = self?.pasteSongs() } }
         add(kVK_ANSI_O, cmdKey, "open") { [weak self] in self?.openFile() }
         add(kVK_ANSI_L, cmdKey, "link") { [weak self] in self?.openLocation() }
+        add(kVK_ANSI_B, cmdKey, "albums") { [weak self] in self?.showAlbums() }
         // ⇧⌘O, ⇧⌘L and ⇧⌘V add to the queue.
         add(kVK_ANSI_O, cmdKey | shiftKey, "add file") { [weak self] in self?.addFiles() }
         add(kVK_ANSI_L, cmdKey | shiftKey, "add link") { [weak self] in self?.addLocation() }
@@ -10606,6 +10656,7 @@ extension EnvironmentValues {
     let realWaveform = TestFlags.value("--render-waveform").flatMap { FileManager.default.contents(atPath: $0) }
         .flatMap { try? JSONDecoder().decode(SongWaveform.self, from: $0) }
     if only == nil || only?.hasPrefix("mini") == true { renderMiniPreviews(to: dir) }
+    if only == nil || only?.hasPrefix("albums") == true { renderAlbumPreviews(to: dir) }
     let csm = EKResult(pitchClass: 1, minor: 1, strength: 0.8)
     let a = EKResult(pitchClass: 9, minor: 0, strength: 0.8)
     // Name, phase, key, progress, shift, picking, relative, Lock Key.
