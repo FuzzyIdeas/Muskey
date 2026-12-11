@@ -129,6 +129,7 @@ actor WebLibrary {
         if !fresh.isEmpty {
             let current = Set(waiting.map(\.path))
             waiting.append(contentsOf: fresh.filter { !current.contains($0.path) })
+            analyseAfterReads = true
             startWorker()
             let deadline = Date().addingTimeInterval(2)
             while Date() < deadline, worker != nil, fresh.contains(where: { tags[$0.path] == nil }) {
@@ -158,7 +159,8 @@ actor WebLibrary {
                 melodyLow: known?.melodyLow ?? tag?.melodyLow, melodyHigh: known?.melodyHigh ?? tag?.melodyHigh
             ))
         }
-        if fresh.isEmpty, worker == nil { Task { await analyse() } }
+        // The tags that the Mac's albums asked for may still be read, and the listens wait for them.
+        if fresh.isEmpty { if worker == nil { Task { await analyse() } } else { analyseAfterReads = true } }
         let syncedPath = WebSync.folder.map { realPath($0.path) }
         let synced = index.roots.first { index.folders[$0].path == syncedPath }.map { roots[$0] ?? index.folders[$0].name } ?? ""
         return Listing(mac: WebRemote.computerName, id: WebRemote.macID, folders: index.roots.map { roots[$0] ?? index.folders[$0].name },
@@ -229,7 +231,44 @@ actor WebLibrary {
     private func workerEnded() async {
         worker = nil
         save()
+        // Only a listing for the iPhone or the web remote starts the listens. The Mac's albums read the tags alone.
+        guard analyseAfterReads else { return }
+        analyseAfterReads = false
         await analyse()
+    }
+
+    /// A listing asked for the songs while their tags were read, so the short listens follow the reads.
+    private var analyseAfterReads = false
+
+    /// What the Mac's albums take from the tags of a song.
+    struct AlbumTags: Sendable {
+        let title: String?
+        let artist: String?
+        let album: String?
+        let track: Int
+        let disc: Int
+        let duration: Double
+    }
+
+    /// The tags of the songs of `index` for the Mac's albums: the ones read before, without the checks of `listing`. No
+    /// file is looked at and nothing is listened to. Files whose tags weren't read yet are read in the background, and
+    /// `pending` counts them, so the albums can be grouped again once they are.
+    func albumTags(_ index: FolderIndex) -> (tags: [AlbumTags?], pending: Int) {
+        load()
+        var unread: [URL] = []
+        let read: [AlbumTags?] = index.songs.map { song in
+            guard let tag = tags[song.url.path] else {
+                unread.append(song.url)
+                return nil
+            }
+            return AlbumTags(title: tag.title, artist: tag.artist, album: tag.album, track: tag.track, disc: tag.disc, duration: tag.duration)
+        }
+        if !unread.isEmpty {
+            let current = Set(waiting.map(\.path))
+            waiting.append(contentsOf: unread.filter { !current.contains($0.path) })
+            startWorker()
+        }
+        return (read, unread.count)
     }
 
     private var analysing = false
@@ -243,6 +282,8 @@ actor WebLibrary {
         let paths = tags.keys.sorted()
         var analysed = 0
         for path in paths {
+            // New files to read stop the listens, which go on once they are read.
+            if !waiting.isEmpty { analyseAfterReads = true }
             guard waiting.isEmpty, !Task.isCancelled else { break }
             guard var tag = tags[path], FileManager.default.fileExists(atPath: path) else { continue }
             let url = URL(fileURLWithPath: path)
@@ -384,8 +425,20 @@ actor WebLibrary {
             let songAlbum = tag.album ?? song.url.deletingLastPathComponent().lastPathComponent
             return songArtist.lowercased() == artist.lowercased() && songAlbum.lowercased() == album.lowercased()
         }
-        for song in candidates.prefix(4) {
-            guard let image = await QueueItem.cover(of: song.url), let jpeg = SongTags.jpeg(image) else { continue }
+        return await cover(key: key, from: candidates.map(\.url))
+    }
+
+    /// The cover of an album of the Mac's albums, from its own files, which saves the search through every song. Its
+    /// `id` is the key that the covers are kept under.
+    func cover(of album: MacAlbum) async -> Data? {
+        load()
+        if let data = covers[album.id] { return data }
+        return await cover(key: album.id, from: album.songs.map(\.url).filter { tags[$0.path]?.cover == true })
+    }
+
+    private func cover(key: String, from files: [URL]) async -> Data? {
+        for url in files.prefix(4) {
+            guard let image = await QueueItem.cover(of: url), let jpeg = SongTags.jpeg(image) else { continue }
             if covers.count >= 300 { covers.removeAll() }
             covers[key] = jpeg
             return jpeg
