@@ -31,6 +31,56 @@ enum WebSync {
         return UserDefaults.standard.string(forKey: folderKey).map { URL(fileURLWithPath: $0, isDirectory: true) }
     }
 
+    /// The iPhone keeps its recordings in the Recordings folder of its synced folder. When the Mac's synced folder is
+    /// the Music folder, or a folder inside it, they're kept in ~/Audio/Recordings instead, because the Music folder
+    /// holds the music library. The paths stay the same for the iPhone.
+    static let recordingsName = "Recordings"
+    nonisolated(unsafe) static var testRecordingsFolder: URL?
+    static var recordingsFolder: URL? {
+        if let testRecordingsFolder { return testRecordingsFolder }
+        guard let folder else { return nil }
+        let path = folder.standardizedFileURL.path
+        let music = MusicFolderApps.musicFolder
+        guard path == music || path.hasPrefix(music + "/") else { return nil }
+        return FileManager.default.homeDirectoryForCurrentUser.appending(path: "Audio/Recordings", directoryHint: .isDirectory)
+    }
+
+    /// The folder that holds a path of the listing, and the path inside that folder.
+    private static func place(of relative: String) -> (folder: URL, path: String)? {
+        guard let folder else { return nil }
+        guard let recordings = recordingsFolder else { return (folder, relative) }
+        if relative.hasPrefix(recordingsName + "/") { return (recordings, String(relative.dropFirst(recordingsName.count + 1))) }
+        // The synced folder's own Recordings is left out of the listing.
+        if relative == recordingsName { return nil }
+        return (folder, relative)
+    }
+
+    /// Recordings that are still in the synced folder's own Recordings, from an older Muskey or another Mac, are moved
+    /// to the recordings folder under the same names, so the iPhone sees them where they were. A name that is taken
+    /// there stays where it is.
+    private static func adoptRecordings(_ folder: URL, into recordings: URL) {
+        let fm = FileManager.default
+        let stray = folder.appending(path: recordingsName, directoryHint: .isDirectory)
+        guard fm.fileExists(atPath: stray.path),
+              let walker = fm.enumerator(at: stray, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles, .skipsPackageDescendants])
+        else { return }
+        let root = stray.standardizedFileURL.path
+        var moved = 0
+        while let url = walker.nextObject() as? URL {
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
+            let inside = String(url.standardizedFileURL.path.dropFirst(root.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let target = recordings.appending(path: inside)
+            do {
+                try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try renameExclusive(url, to: target)
+                moved += 1
+            } catch {
+                log.info("sync: a recording stays in the synced folder: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        if moved > 0 { log.info("sync: moved \(moved) recordings out of the synced folder") }
+    }
+
     struct File: Codable, Sendable {
         var path: String
         var size: Int64
@@ -111,7 +161,17 @@ enum WebSync {
             guard (try? folder.checkResourceIsReachable()) == true else { throw Failure("The synced folder can't be reached") }
             guard (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) != nil else { throw Failure("The synced folder can't be read") }
             var state = loadState(folder)
-            let scan = try scan(folder, known: state.files)
+            let recordings = recordingsFolder
+            if let recordings { adoptRecordings(folder, into: recordings) }
+            var scan = try scan(folder, known: state.files, skipping: recordings == nil ? nil : recordingsName)
+            if let recordings, FileManager.default.fileExists(atPath: recordings.path) {
+                if let more = try? Self.scan(recordings, known: state.files, prefix: recordingsName) {
+                    scan.files.merge(more.files) { kept, _ in kept }
+                    scan.held += more.held
+                } else {
+                    scan.held.append(recordingsName)
+                }
+            }
             let held = HeldPaths(scan.held)
             var kept = scan.files
             for (path, file) in state.files where kept[path] == nil {
@@ -141,13 +201,16 @@ enum WebSync {
     }
 
     /// The files of `folder` with their hashes, reusing the hash of `known` for a file whose size, dates and file
-    /// number didn't change. Hidden files, and files that Finder is still copying, are left out.
-    static func scan(_ folder: URL, known: [String: File]) throws -> Scan {
+    /// number didn't change. Hidden files, and files that Finder is still copying, are left out. `prefix` goes before
+    /// every path, and the item at the path `skipping` is left out with everything inside it.
+    static func scan(_ folder: URL, known: [String: File], prefix: String = "", skipping: String? = nil) throws -> Scan {
         let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey, .attributeModificationDateKey,
                                       .fileIdentifierKey, .creationDateKey]
         let root = folder.standardizedFileURL.path
         func relative(_ url: URL) -> String {
-            String(url.standardizedFileURL.path.dropFirst(root.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let inside = String(url.standardizedFileURL.path.dropFirst(root.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard !prefix.isEmpty else { return inside }
+            return inside.isEmpty ? prefix : prefix + "/" + inside
         }
         final class Errors: @unchecked Sendable { var paths: [String] = [] }
         let errors = Errors()
@@ -161,6 +224,10 @@ enum WebSync {
         while let url = walker.nextObject() as? URL {
             let path = relative(url)
             guard !path.isEmpty else { continue }
+            if let skipping, path == skipping {
+                walker.skipDescendants()
+                continue
+            }
             guard let values = try? url.resourceValues(forKeys: Set(keys)) else {
                 result.held.append(path)
                 continue
@@ -214,14 +281,17 @@ enum WebSync {
     /// A path sent by the iPhone as a file inside the folder, or nil: no empty, hidden, `.` or `..` parts, no link at
     /// the path itself, and no link inside the folder that leads out of it.
     static func resolve(_ relative: String) -> URL? {
-        guard let folder, !relative.isEmpty, !relative.hasPrefix("/"), !relative.contains("\0"), relative.utf8.count < 1024 else { return nil }
+        guard !relative.isEmpty, !relative.hasPrefix("/"), !relative.contains("\0"), relative.utf8.count < 1024 else { return nil }
         let parts = relative.split(separator: "/", omittingEmptySubsequences: false)
         guard parts.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") && $0.utf8.count <= 255 }) else { return nil }
-        let url = folder.appending(path: relative).standardizedFileURL
+        guard let (folder, inside) = place(of: relative), !inside.isEmpty else { return nil }
+        let url = folder.appending(path: inside).standardizedFileURL
         let root = folder.standardizedFileURL.resolvingSymlinksInPath().path + "/"
-        // The deepest folder of the path that exists already, with its links followed, must lie inside the folder.
+        // The deepest folder of the path that exists already, with its links followed, must lie inside the folder. The
+        // recordings folder may not exist yet, and then the walk stops at it.
+        let top = folder.standardizedFileURL.path.count
         var existing = url.deletingLastPathComponent()
-        while !FileManager.default.fileExists(atPath: existing.path), existing.path.count > 1 { existing = existing.deletingLastPathComponent() }
+        while !FileManager.default.fileExists(atPath: existing.path), existing.path.count > top { existing = existing.deletingLastPathComponent() }
         guard (existing.resolvingSymlinksInPath().path + "/").hasPrefix(root) else { return nil }
         // A link at the path would be followed by a read, out of the folder.
         var info = stat()

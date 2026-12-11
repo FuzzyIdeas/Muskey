@@ -234,6 +234,37 @@ check(throwsError { _ = try WebSync.move("Nothing.mp3", to: "Nothing (Studio Mac
 _ = try! WebSync.move("Both.mp3", to: "Both (Studio Mac 2).mp3", hash: hash("mac"))
 check(read("Both.mp3") == nil && read("Both (Studio Mac 2).mp3") == "mac" && read("Both (Studio Mac).mp3") == "taken", "moves to the free name")
 
+// MARK: Recordings kept in a folder of their own
+
+let recordings = base.appendingPathComponent("Audio/Recordings")
+func recorded(_ name: String) -> String? {
+    (try? Data(contentsOf: recordings.appendingPathComponent(name))).flatMap { String(data: $0, encoding: .utf8) }
+}
+WebSync.testRecordingsFolder = recordings
+check(WebSync.resolve("Recordings/First.m4a")?.path == recordings.appendingPathComponent("First.m4a").path,
+      "a recording resolves in the recordings folder before that folder exists")
+check(WebSync.resolve("Recordings") == nil, "the synced folder's own Recordings isn't a file of the listing")
+check(WebSync.resolve("Recordings/../Song.mp3") == nil, "a recording path can't leave the recordings folder")
+write("Recordings/Old.m4a", "old")
+write("Recordings/Day/Older.m4a", "older")
+var withRecordings = listing()
+check(files(withRecordings)["Recordings/Old.m4a"] == hash("old") && files(withRecordings)["Recordings/Day/Older.m4a"] == hash("older"),
+      "recordings keep their paths in the listing")
+check(read("Recordings/Old.m4a") == nil && recorded("Old.m4a") == "old" && recorded("Day/Older.m4a") == "older",
+      "recordings in the synced folder move to the recordings folder")
+check(withRecordings.tombstones.allSatisfy { !$0.path.hasPrefix("Recordings/") }, "moved recordings get no tombstones")
+write("Recordings/Old.m4a", "stray")
+withRecordings = listing()
+check(read("Recordings/Old.m4a") == "stray" && recorded("Old.m4a") == "old", "a recording never replaces one with the same name")
+check(files(withRecordings)["Recordings/Old.m4a"] == hash("old"), "the synced folder's own Recordings stays out of the listing")
+_ = try! WebSync.receive(upload("new"), at: "Recordings/New.m4a", modified: nil, hash: hash("new"), replaces: "none")
+check(recorded("New.m4a") == "new" && read("Recordings/New.m4a") == nil, "a recording from the iPhone lands in the recordings folder")
+try! WebSync.delete("Recordings/New.m4a", hash: hash("new"))
+check(recorded("New.m4a") == nil && listing().tombstones.contains { $0.path == "Recordings/New.m4a" },
+      "a recording removed on the iPhone goes to the Trash and gets a tombstone")
+try! fm.removeItem(at: synced.appendingPathComponent("Recordings"))
+WebSync.testRecordingsFolder = nil
+
 // MARK: State
 
 check(fm.fileExists(atPath: base.appendingPathComponent("sync.json").path), "the state is saved")
