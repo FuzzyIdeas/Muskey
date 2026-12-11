@@ -385,6 +385,11 @@ final class Preferences: ObservableObject {
     @Published var remoteFolders: [String] {
         didSet { defaults.set(remoteFolders, forKey: "remoteFolders") }
     }
+    /// Settings > Remote > Add new songs to Music: songs that arrive in the Music folders are handed to the Music app
+    /// through its Automatically Add folder (`MusicAutoAdd`). Off by default.
+    @Published var addToMusic: Bool {
+        didSet { defaults.set(addToMusic, forKey: "addToMusic") }
+    }
     /// Settings > Remote > Synced folder: the folder that the iPhone app syncs with its Muskey folder, by path.
     @Published var remoteSyncFolder: String? {
         didSet {
@@ -453,6 +458,7 @@ final class Preferences: ObservableObject {
         remoteAddress = defaults.string(forKey: WebAddresses.choiceKey)
         remoteHTTPS = defaults.bool(forKey: WebLinks.httpsKey)
         remoteFolders = defaults.stringArray(forKey: "remoteFolders") ?? []
+        addToMusic = defaults.bool(forKey: "addToMusic")
         remoteSyncFolder = defaults.string(forKey: WebSync.folderKey)
         remoteHeadless = defaults.bool(forKey: "remoteHeadless")
         saveFormat = defaults.string(forKey: "saveFormat").flatMap(SaveFormat.init).flatMap { SaveFormat.available.contains($0) ? $0 : nil } ?? .m4a

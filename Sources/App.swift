@@ -3004,7 +3004,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onMicEdit = { [weak self] in self?.editMic($0) }
         model.onRecordingEdit = { [weak self] in self?.editRecording($0) }
         filePlayer.onActivity = { [weak self] in self?.openActivity = $0 }
-        MainActor.assumeIsolated { AlbumAdder.shared.onChange = { [weak self] in self?.albumChanged($0) } }
+        MainActor.assumeIsolated {
+            AlbumAdder.shared.onChange = { [weak self] in self?.albumChanged($0) }
+            MusicAutoAdd.shared.start()
+        }
         filePlayer.onPlaying = { [weak self] in self?.filePlays() }
         filePlayer.pauseOthers = { [weak self] done in
             guard let self else { return done() }

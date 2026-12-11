@@ -364,6 +364,7 @@ private struct RemotePane: View {
             if prefs.webRemote {
                 Section {
                     RemoteFolders(prefs: prefs)
+                    AddToMusicRow(prefs: prefs)
                 } header: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Music folders")
@@ -583,6 +584,26 @@ private struct SyncedFolder: View {
 
 /// The folders whose songs the web remote lists, each with the count of its songs. The count is made off the main
 /// thread while the pane shows, which also asks macOS for access to a protected folder while someone is at the Mac.
+/// Add new songs to Music, with the songs that wait for the Music app to open, or a red pill when the Music app's
+/// Automatically Add folder is missing.
+private struct AddToMusicRow: View {
+    @ObservedObject var prefs: Preferences
+    @ObservedObject private var adder = MusicAutoAdd.shared
+
+    var body: some View {
+        Toggle(isOn: $prefs.addToMusic) {
+            HStack(spacing: 8) {
+                Text("Add new songs to Music")
+                if prefs.addToMusic, adder.missingFolder {
+                    Pill(text: "No Automatically Add folder", color: .red)
+                } else if prefs.addToMusic, adder.waiting > 0 {
+                    Pill(text: "\(adder.waiting) waiting for Music", color: .secondary)
+                }
+            }
+        }
+    }
+}
+
 private struct RemoteFolders: View {
     @ObservedObject var prefs: Preferences
     @State private var counts: [String: Int] = [:]
