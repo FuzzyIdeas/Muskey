@@ -249,8 +249,11 @@ final class HUDModel: ObservableObject {
     /// The pointer is over the record and its time bar, where ← → and 0 move the song.
     @Published var overRecord = false
     var onOpenLocation: () -> Void = {}
-    /// Albums: the albums of the music folders as vinyl sleeves, in a panel of their own.
+    /// Albums: the albums of the music folders as vinyl sleeves, in the glass in place of either layout (⌘B).
     var onAlbums: () -> Void = {}
+    @Published var libraryShown = false
+    /// The albums, their riffle and their covers, in their own object so that a riffle redraws only the sleeves.
+    let library = MainActor.assumeIsolated { AlbumCabinetModel() }
     /// The microphone records, and the HUD shows the recording in place of either layout.
     @Published var mic: MicState?
     /// The level of the microphone while it records, which only the meter and the strip read.
@@ -662,17 +665,20 @@ struct HUDView: View {
     /// while the glass was centred in the panel.
     private static let wideUsualHeight: CGFloat = 322
 
-    private var cardStemsOpen: Bool { model.card && model.saving == nil && (model.opening == nil || model.openingGlass != nil) && !focus && showsStrip && model.stemsAvailable && model.stemsOpen && !model.shortcuts }
+    private var cardStemsOpen: Bool { model.card && model.saving == nil && (model.opening == nil || model.openingGlass != nil) && !focus && !library && showsStrip && model.stemsAvailable && model.stemsOpen && !model.shortcuts }
 
     /// The ✕ closes the HUD while it stays up: with the key row, a listen, its result, or nothing playing. A failed
     /// listen closes by itself.
     /// A recording has no ✕: it never runs on without its HUD, and Stop and Cancel end it.
-    private var closable: Bool { model.mic == nil && (model.picking || model.opening != nil || [.listening, .done, .idle].contains(model.phase)) }
-    private var showsSave: Bool { model.mic == nil && showsStrip && model.saving == nil && model.opening == nil && !model.shortcuts && !focus && model.savable && !(model.card && model.listBack) }
+    private var closable: Bool { model.mic == nil && (library || model.picking || model.opening != nil || [.listening, .done, .idle].contains(model.phase)) }
+    private var showsSave: Bool { model.mic == nil && showsStrip && model.saving == nil && model.opening == nil && !model.shortcuts && !focus && !library && model.savable && !(model.card && model.listBack) }
+
+    /// Albums takes the glass, over everything but a recording and a save.
+    private var library: Bool { model.libraryShown && model.mic == nil && model.saving == nil }
 
     /// The gentle reminder of an update, on the HUDs that have room at the top left: a song's key and the sources.
     private var updateShown: String? {
-        guard let version = model.newVersion, !focus, model.mic == nil, model.saving == nil, model.opening == nil, !model.shortcuts,
+        guard let version = model.newVersion, !focus, !library, model.mic == nil, model.saving == nil, model.opening == nil, !model.shortcuts,
               showsStrip || model.phase == .idle,
               // The back of the card has its title in this row.
               !(model.card && model.backShown)
@@ -681,7 +687,7 @@ struct HUDView: View {
     }
 
     /// The large lyrics take the place of either layout.
-    private var focus: Bool { model.saving == nil && model.opening == nil && !model.shortcuts && model.lyricsFocus && model.lyricsShown && showsStrip }
+    private var focus: Bool { model.saving == nil && model.opening == nil && !model.shortcuts && !library && model.lyricsFocus && model.lyricsShown && showsStrip }
 
     /// The record shows while a song with a title plays, from the start of a listen.
     private var deckTrack: NowPlaying.Track? {
@@ -720,6 +726,11 @@ struct HUDView: View {
                            spinning: model.shown && (saving.left == nil || model.playing), palette: palette,
                            cancel: model.onSaveCancel, stop: model.onSaveStop)
                     .transition(.opacity)
+            } else if library {
+                // Albums takes the place of either layout, in a glass that grows to its size, until Escape or its ✕
+                // closes it or an album plays.
+                AlbumCabinetView(model: model.library)
+                    .transition(.opacity)
             } else if let opening = model.opening {
                 // A song that opens takes the HUD until it plays, in the shape of the layout that it plays in.
                 OpeningView(opening: opening, card: model.card, palette: palette, deck: openingDeck, cancel: model.onOpenCancel,
@@ -757,9 +768,10 @@ struct HUDView: View {
         }
         // Sized to its content: the main column fills only the width that the hint bar adds.
         // A glass held at its size gives the layout its whole width, which keeps the record at the same place.
-        .fixedSize(horizontal: model.heldGlass == nil, vertical: true)
-        .frame(width: model.heldGlass?.width)
-        .frame(minWidth: 180, minHeight: max(92, model.heldGlass?.height ?? 0), alignment: .top)
+        // Albums has a size of its own, whatever the glass was held at.
+        .fixedSize(horizontal: model.heldGlass == nil || library, vertical: true)
+        .frame(width: library ? nil : model.heldGlass?.width)
+        .frame(minWidth: 180, minHeight: max(92, library ? 0 : model.heldGlass?.height ?? 0), alignment: .top)
         .overlay(alignment: .topLeading) {
             // In karaoke, the close button, the timing of the lyrics, the key, the lyrics' source and the karaoke button
             // sit in one row.
@@ -768,7 +780,9 @@ struct HUDView: View {
                     if closable {
                         // Over the shortcuts, the ✕ closes them and leaves the HUD open, as Escape does.
                         // A song that opens covers the shortcuts, so there the ✕ closes the HUD.
-                        CloseButton(size: focus ? 16 : 14, action: { if model.shortcuts, model.opening == nil { model.shortcuts = false } else { model.onClose() } })
+                        // Over Albums, Escape closes Albums, and this ✕ closes the HUD.
+                        CloseButton(size: focus ? 16 : 14, help: library ? "Close" : "Close (Esc)",
+                                    action: { if model.shortcuts, model.opening == nil, !library { model.shortcuts = false } else { model.onClose() } })
                             .transition(.opacity)
                     }
                     // Beside the ✕ rather than in the row at the top right, where the card's record reached under it.
@@ -802,7 +816,7 @@ struct HUDView: View {
         }
         .overlay(alignment: .topTrailing) {
             // The queue and the album have their own button in this corner, and the other buttons wait until they turn back.
-            if showsStrip, model.mic == nil, model.saving == nil, model.opening == nil, !model.shortcuts, !model.listBack {
+            if showsStrip, model.mic == nil, model.saving == nil, model.opening == nil, !model.shortcuts, !model.listBack, !library {
                 HStack(spacing: 6) {
                     // Karaoke keeps only its own button, which closes it.
                     if !focus {
@@ -1428,7 +1442,10 @@ final class HUDPanel: NSPanel {
     /// Only while a key is being picked, so Esc and the arrow keys reach the HUD. The panel is non-activating,
     /// so the app in front stays in front.
     private var takesKeyboard = false
-    override var canBecomeKey: Bool { takesKeyboard || holdsFront }
+    /// Albums takes the keyboard while it shows, whatever the layout under it takes.
+    override var canBecomeKey: Bool { takesKeyboard || holdsFront || model.libraryShown }
+    /// The layout under Albums takes the keyboard too.
+    var takesKeys: Bool { takesKeyboard }
     /// While the pointer over the HUD keeps Muskey the active app with another window of Muskey open, the panel is its
     /// key and main window, since an app that becomes active brings its key and main windows in front: Settings or the
     /// notes window came up over the app that was in front.
@@ -1478,7 +1495,9 @@ final class HUDPanel: NSPanel {
     func updatePassThrough() {
         // While the button is held after a press on the glass, the panel keeps the mouse, since a fast drag can take
         // the pointer past the edge of the glass before the panel catches up with it.
-        let ignore = pressStart == nil && !(wantsClicks && overGlass(NSEvent.mouseLocation))
+        // So does a riffle of Albums, which can leave the glass too.
+        let held = pressStart != nil || (stagePressed && NSEvent.pressedMouseButtons & 1 != 0)
+        let ignore = !held && !(wantsClicks && overGlass(NSEvent.mouseLocation))
         if ignoresMouseEvents != ignore {
             ignoresMouseEvents = ignore
             if TestFlags.has("--log-keys") {
@@ -1502,6 +1521,8 @@ final class HUDPanel: NSPanel {
     }
     /// Where the pointer and the panel were when the mouse button went down on the glass.
     private var pressStart: (mouse: NSPoint, origin: NSPoint)?
+    /// The mouse button went down on the sleeves of Albums, whose drag riffles through them.
+    private var stagePressed = false
     private var draggingPanel = false
     /// For the log: what the press landed on, when it went down, and whether a drag event came after it.
     private var pressHit = ""
@@ -1536,8 +1557,9 @@ final class HUDPanel: NSPanel {
             // Text fields, scroll bars and the time bar keep their drags.
             let hit = contentView?.hitTest(event.locationInWindow)
             let onBar = onTimeBar(event)
-            // The list of the queue keeps its drags too, which move songs.
-            pressStart = hit is NSControl || hit is NSText || onBar || onQueue(event) || onDragKeeper(event) ? nil : (NSEvent.mouseLocation, frame.origin)
+            // The list of the queue keeps its drags too, which move songs, and so do the sleeves of Albums, which riffle.
+            stagePressed = hit is CabinetInputView
+            pressStart = hit is NSControl || hit is NSText || onBar || onQueue(event) || onDragKeeper(event) || stagePressed ? nil : (NSEvent.mouseLocation, frame.origin)
             pressHit = onBar ? "the time bar" : hit.map { String(describing: type(of: $0)).components(separatedBy: "<").first ?? "" } ?? "nothing"
             pressedAt = Date()
             pressDragged = false
@@ -1560,6 +1582,7 @@ final class HUDPanel: NSPanel {
             return
         case .leftMouseUp:
             pressStart = nil
+            stagePressed = false
             // A press held this long is usually a drag, so a press without a single drag event means that the
             // system never sent the drag to the panel.
             if !pressDragged, Date().timeIntervalSince(pressedAt) > 0.4 {
@@ -1938,33 +1961,115 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return panel
     }()
-    private lazy var albumsPanel: AlbumCabinetPanel = MainActor.assumeIsolated {
-        let panel = AlbumCabinetPanel()
-        panel.onPlay = { [weak self] urls in self?.open(urls) }
-        panel.onQueue = { [weak self] urls, next in self?.add(urls, next: next) }
-        panel.queueable = { [weak self] in self?.filePlayer.hasSong ?? false }
-        panel.onSettings = { [weak self] in
-            SettingsRoute.shared.pane = .remote
-            self?.settingsWindow.show()
+    /// Albums' actions, set once: an album plays or goes to the queue, and Settings opens on the music folders.
+    private func setUpAlbums() {
+        MainActor.assumeIsolated {
+            let albums = model.library
+            albums.play = { [weak self] album in
+                guard let self else { return }
+                log("albums: playing an album of \(album.songs.count) songs")
+                closeAlbums()
+                open(album.urls)
+            }
+            albums.queue = { [weak self] album, next in
+                self?.log("albums: \(next ? "playing next" : "adding to the queue") an album of \(album.songs.count) songs")
+                self?.add(album.urls, next: next)
+            }
+            albums.queueable = { [weak self] in self?.filePlayer.hasSong ?? false }
+            albums.close = { [weak self] in self?.closeAlbums() }
+            albums.openSettings = { [weak self] in
+                self?.closeAlbums()
+                SettingsRoute.shared.pane = .remote
+                self?.settingsWindow.show()
+            }
+            if Self.logKeys || TestFlags.has("--log-albums") { albums.log = { [weak self] in self?.log($0, .debug) } }
+            // Published before the change, so the keys over the HUD are read again on the next turn.
+            model.$libraryShown.dropFirst().removeDuplicates().sink { [weak self] _ in
+                DispatchQueue.main.async { self?.updateHoverKeys() }
+            }.store(in: &prefChanges)
+            // A recording or a save takes the whole HUD until it ends, and Albums closes under it.
+            model.$mic.map { $0 != nil }.combineLatest(model.$saving.map { $0 != nil }).map { $0 || $1 }.removeDuplicates().filter { $0 }
+                .sink { [weak self] _ in DispatchQueue.main.async { self?.closeAlbums() } }
+                .store(in: &prefChanges)
+            // The HUD's own key events reach Albums with the pointer anywhere, and the keys over the HUD with the pointer on it.
+            albumsKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, event.window === panel, model.libraryShown, model.mic == nil, model.saving == nil else { return event }
+                let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+                if Self.logKeys { log("albums: key \(event.keyCode)\(event.isARepeat ? " repeat" : "") from the HUD's key events", .debug) }
+                return handleAlbumsKey(Int(event.keyCode), flags: flags) ? nil : event
+            }
         }
-        if Self.logKeys || TestFlags.has("--log-albums") { panel.onLog = { [weak self] in self?.log($0, .debug) } }
-        // The HUD takes the keyboard back while a key is picked, and the app that was in front otherwise, as after Open URL.
-        panel.onClose = { [weak self] in
-            guard let self else { return }
-            dialogOpen = false
-            if model.picking, self.panel.isVisible { return self.panel.makeKey() }
-            if NSApp.isActive, !NSApp.windows.contains(where: { $0.isVisible && $0.styleMask.contains(.titled) }),
-               let lastOtherApp, lastOtherApp != .current { frontAfterClose(lastOtherApp) }
-        }
-        return panel
     }
 
-    /// Albums opens, or closes when it shows.
+    private var albumsKeyMonitor: Any?
+
+    /// Albums opens in the HUD, or closes when it shows: ⌘B, the Albums buttons and the menus.
     @objc private func showAlbums() {
+        MainActor.assumeIsolated { model.libraryShown ? closeAlbums() : openAlbums() }
+    }
+
+    /// Albums takes the place of the layout, in a glass that grows to its size, over whatever the HUD shows. With the
+    /// HUD hidden, it shows with nothing playing under Albums, as the hotkey's sources do, without a listen.
+    private func openAlbums() {
         MainActor.assumeIsolated {
-            if albumsPanel.isShown { return albumsPanel.close() }
-            dialogOpen = true
-            albumsPanel.show()
+            // A recording and a save keep the HUD until they end.
+            guard model.mic == nil, model.saving == nil else { return log("albums: the HUD records or saves, Albums stays closed") }
+            // Karaoke is as tall as the screen, so it closes first, and so do the shortcuts and the stem picker of T.
+            if model.lyricsFocus { toggleKaraoke() }
+            model.shortcuts = false
+            closeNotesPicker()
+            if !model.shown { showSources() }
+            model.heldGlass = nil
+            // The record leaves from under the pointer, and its keys with it.
+            model.overRecord = false
+            withAnimation(Self.glassResize) { model.libraryShown = true }
+            model.library.open()
+            // The HUD takes the keyboard while Albums shows, so ← → ↩ and Escape work with the pointer anywhere.
+            panel.makeKey()
+            log("albums: shown\(Self.logKeys ? ", the HUD \(panel.isKeyWindow ? "has" : "doesn't have") the keyboard, panel at \(panel.frame)" : "")")
+        }
+    }
+
+    /// Albums closes from every path: Escape, its ✕, ⌘B, an album that plays, the HUD hiding, a recording or a save.
+    /// The glass shrinks back to the layout under it, and the keyboard goes back to the app in front when that layout
+    /// doesn't take it.
+    private func closeAlbums() {
+        MainActor.assumeIsolated {
+            guard model.libraryShown else { return }
+            model.library.closed()
+            withAnimation(Self.glassResize) { model.libraryShown = false }
+            log("albums: closed")
+            if Self.logKeys { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.log("albums: panel at \(self?.panel.frame ?? .zero) after closing", .debug) } }
+            guard model.shown, panel.isKeyWindow, !panel.takesKeys, NSApp.isActive,
+                  !NSApp.windows.contains(where: { $0.isVisible && $0.styleMask.contains(.titled) }),
+                  let lastOtherApp, lastOtherApp != .current
+            else { return }
+            log("albums: the keyboard goes back to \(Self.appName(lastOtherApp))", .debug)
+            lastOtherApp.activate()
+        }
+    }
+
+    /// ← and → step through the albums, ten at a time with Shift, Home and End go to the first and the last, Return
+    /// plays the album in front, and Escape, ⌘W or ⌘B close Albums. Returns false for the other keys.
+    private func handleAlbumsKey(_ code: Int, flags: NSEvent.ModifierFlags) -> Bool {
+        MainActor.assumeIsolated {
+            let albums = model.library
+            if flags == .command {
+                guard code == kVK_ANSI_W || code == kVK_ANSI_B else { return false }
+                closeAlbums()
+                return true
+            }
+            guard flags.isEmpty || flags == .shift else { return false }
+            switch code {
+            case kVK_LeftArrow: albums.step(flags == .shift ? -10 : -1)
+            case kVK_RightArrow: albums.step(flags == .shift ? 10 : 1)
+            case kVK_Home: albums.step(-albums.albums.count)
+            case kVK_End: albums.step(albums.albums.count)
+            case kVK_Return, kVK_ANSI_KeypadEnter: albums.playFront()
+            case kVK_Escape: closeAlbums()
+            default: return false
+            }
+            return true
         }
     }
 
@@ -3205,7 +3310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let self, Self.logKeys, model.recentsFlipped {
                 log("recents: key \(event.keyCode) in \(event.window === panel ? "the HUD" : event.window == nil ? "no window" : "another window")", .debug)
             }
-            guard let self, event.window == nil || event.window === panel, model.recentsFlipped, model.opening == nil,
+            guard let self, event.window == nil || event.window === panel, model.recentsFlipped, model.opening == nil, !model.libraryShown,
                   event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
                   [kVK_UpArrow, kVK_DownArrow, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Delete, kVK_ForwardDelete].contains(Int(event.keyCode))
             else { return event }
@@ -3216,6 +3321,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onStemsClose = { [weak self] in self?.closeStems() }
         model.onOpenLocation = { [weak self] in self?.openLocation() }
         model.onAlbums = { [weak self] in self?.showAlbums() }
+        setUpAlbums()
         slow.onReturn = { [weak self] progress in self?.model.tempoReturn = progress }
         slow.onEnd = { [weak self] in self?.stopPitchIfUnwanted() }
         model.onPlayPause = { [weak self] in self?.playPause() }
@@ -3266,6 +3372,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // leaves the HUD, so that the record finishes its turn when the fingers lift.
             guard event.window === panel || recordSwipe?.turning == true else {
                 if began { recordSwipe = nil }
+                return event
+            }
+            // Albums takes every scroll over the glass: the sleeves riffle, and nothing under them changes.
+            if model.libraryShown, model.mic == nil, model.saving == nil {
+                if step == .ended, recordSwipe?.turning == true { _ = turnRecord(event, step) }
                 return event
             }
             // A save in progress leaves the stems and the songs as they are, and so do the shortcuts, which hide them.
@@ -3388,6 +3499,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.model.queueShown = false
                     self?.model.recentsShown = false
                     self?.closeNotesPicker()
+                    self?.closeAlbums()
                 }
             }
             // The sink runs before `shown` changes.
@@ -6461,7 +6573,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         listenSong = nil
         remembered = nil
         lookedUp = nil
-        let shownWithKey = model.shown && model.key != nil && !model.lyricsFocus && model.glassFrame.width > 0
+        let shownWithKey = model.shown && model.key != nil && !model.lyricsFocus && !model.libraryShown && model.glassFrame.width > 0
         model.shown = true
         if !model.picking {
             if shownWithKey { model.heldGlass = model.glassFrame.size }
@@ -6965,7 +7077,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // A song that opens keeps the HUD until it plays, and a recording from the microphone keeps it until it stops.
             guard session == current, !model.picking, model.opening == nil, model.mic == nil else { return }
             // The pointer is on the result, likely on its way to Change Key.
-            if model.hovering { return dismiss(after: 1.5) }
+            // Albums keeps the HUD up while it shows, like the pointer.
+            if model.hovering || model.libraryShown { return dismiss(after: 1.5) }
             dismiss()
         }
     }
@@ -6998,6 +7111,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.releaseKey(Int(event.keyCode))
                 return event
             }
+            // Albums over the key picker takes the HUD's keys through its own monitor.
+            if let self, self.model.libraryShown, self.model.mic == nil, self.model.saving == nil, event.window === self.panel { return event }
             if event.isARepeat, let self, self.heldKey?.code == Int(event.keyCode) {
                 self.holdKey()
                 return nil
@@ -7158,6 +7273,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A save in progress leaves the HUD only Escape, which closes it while the save goes on.
         if model.saving != nil {
             if code == kVK_Escape { dismiss() }
+            return true
+        }
+        // Albums covers the rest of the HUD, so it takes only its own keys.
+        if model.libraryShown {
+            _ = handleAlbumsKey(code, flags: shift ? .shift : option ? .option : [])
             return true
         }
         // A song that opens leaves it Escape, which cancels it as Cancel does, and Backspace, which closes the HUD
@@ -9766,7 +9886,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hoverKeysLock = HoverKeysLock.none
     /// The key that types ? in the keyboard layout that was selected when the keys were registered.
     private var hoverKeysQuestion: LayoutKey?
-    private enum HoverKeysLock { case none, saving, opening, shortcuts, mic }
+    private enum HoverKeysLock { case none, saving, opening, shortcuts, mic, library }
     private var overRecordChange: AnyCancellable?
     private var recordRestChange: AnyCancellable?
     private var loopEndChange: AnyCancellable?
@@ -9787,8 +9907,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if settingsWanted != (settingsKey != nil) {
             settingsKey = settingsWanted ? try? HotKey(keyCode: kVK_ANSI_Comma, modifiers: cmdKey, action: { [weak self] in self?.showSettings() }) : nil
         }
-        let lock: HoverKeysLock = model.mic != nil ? .mic : model.saving != nil ? .saving : model.opening != nil ? .opening
-            : model.shortcuts ? .shortcuts : .none
+        let lock: HoverKeysLock = model.mic != nil ? .mic : model.saving != nil ? .saving : model.libraryShown ? .library
+            : model.opening != nil ? .opening : model.shortcuts ? .shortcuts : .none
         // A listen that has no estimate yet leaves the HUD without a key. The keys that play, skip and move the song
         // work from the start, and the ones that change the key, the instruments or the tempo wait for the key.
         let keyed = model.key != nil
@@ -9842,6 +9962,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hoverKeysLock = lock
         hoverKeysQuestion = LayoutKey.questionMark
         let question = hoverKeysQuestion.map { [($0.code, $0.modifiers)] } ?? []
+        // Albums takes its own keys, and ⌘B or ⌘W closes it.
+        if lock == .library {
+            let keys = [kVK_LeftArrow, kVK_RightArrow].flatMap { [($0, 0), ($0, shiftKey)] }
+                + [kVK_Home, kVK_End, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Escape].map { ($0, 0) }
+            for (code, modifiers) in keys { add(code, modifiers) }
+            add(kVK_ANSI_B, cmdKey, "albums") { [weak self] in self?.closeAlbums() }
+            add(kVK_ANSI_W, cmdKey, "close albums") { [weak self] in self?.closeAlbums() }
+            return
+        }
         if lock != .none {
             // A recording takes Space, Return and Escape, and the other keys reach the app in front.
             let keys = lock == .mic ? [(kVK_Space, 0), (kVK_Return, 0), (kVK_ANSI_KeypadEnter, 0), (kVK_Escape, 0)] : lock == .shortcuts ? [(kVK_Escape, 0)] + question

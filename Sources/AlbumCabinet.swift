@@ -3,156 +3,29 @@ import Carbon.HIToolbox
 import ImageIO
 import SwiftUI
 
-// MARK: Panel
+// MARK: Glass
 
 /// Albums: the albums of the music folders in Settings > Remote as a row of vinyl sleeves, the riffle of the iPhone's
-/// vinyl cabinet, in a glass panel of its own near the top of the screen. A drag or a two-finger scroll riffles through
+/// vinyl cabinet, in the HUD's glass in place of the record and its keys. A drag or a two-finger scroll riffles through
 /// the sleeves, ← and → step one album, and a click on the front sleeve or Return plays its album. A click on another
 /// sleeve brings it to the front, and a right-click on a sleeve opens what else can be done with its album.
 ///
-/// The panel is apart from the HUD, whose scrolls change the tempo and the stems or skip songs, and whose drags move it.
-/// It brings Muskey to the front while it shows, as Open URL does, and closes when an album starts playing, when
-/// another window is clicked, or with Escape.
-@MainActor final class AlbumCabinetPanel: NSObject, NSWindowDelegate {
-    var onPlay: ([URL]) -> Void = { _ in }
-    /// Play Next, or Add to Queue with `next` false.
-    var onQueue: ([URL], _ next: Bool) -> Void = { _, _ in }
-    /// Muskey Player has a queue that albums can be added to.
-    var queueable: () -> Bool = { false }
-    var onSettings: () -> Void = {}
-    var onClose: () -> Void = {}
-    var onLog: (String) -> Void = { _ in }
-
-    /// The glass, and the room around it for its shadow.
-    static let glass = CGSize(width: 960, height: 492)
-    static let margin: CGFloat = 24
-    static var size: CGSize { CGSize(width: glass.width + 2 * margin, height: glass.height + 2 * margin) }
-
-    let model = AlbumCabinetModel()
-
-    private lazy var panel: CabinetPanel = {
-        let panel = CabinetPanel(contentRect: NSRect(origin: .zero, size: Self.size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.level = .statusBar
-        panel.isReleasedWhenClosed = false
-        panel.hidesOnDeactivate = false
-        panel.becomesKeyOnlyIfNeeded = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.delegate = self
-        panel.onKey = { [weak self] in self?.key($0) ?? false }
-        panel.contentView = FirstClickHostingView(rootView: AlbumCabinetView(model: model).padding(Self.margin))
-        return panel
-    }()
-
-    override init() {
-        super.init()
-        model.play = { [weak self] album in self?.play(album) }
-        model.queue = { [weak self] album, next in self?.queue(album, next: next) }
-        model.queueable = { [weak self] in self?.queueable() ?? false }
-        model.close = { [weak self] in self?.close() }
-        model.openSettings = { [weak self] in
-            self?.close()
-            self?.onSettings()
-        }
-        model.log = { [weak self] in self?.onLog($0) }
-    }
-
-    var isShown: Bool { panel.isVisible }
-
-    /// Shows the panel near the top of the screen with the pointer. It shows at once, since it comes from a key, a
-    /// button or a menu item, and the albums fill it as they are read.
-    func show() {
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
-        if let visible = screen?.visibleFrame {
-            let size = Self.size
-            let top = visible.maxY - max(0, min(visible.height * 0.14, visible.height - size.height))
-            panel.setFrameOrigin(NSPoint(x: (visible.midX - size.width / 2).rounded(), y: (top - size.height).rounded()))
-        }
-        panel.alphaValue = 1
-        model.open()
-        // macOS gives the keyboard to a panel of an app in the background only right after a click in that app, so
-        // Muskey comes in front while the panel is open.
-        NSApp.takeFocus()
-        panel.makeKeyAndOrderFront(nil)
-        onLog("albums: shown")
-    }
-
-    func close() {
-        guard panel.isVisible, !closing else { return }
-        closing = true
-        model.closed()
-        NSAnimationContext.runAnimationGroup({ $0.duration = 0.1; panel.animator().alphaValue = 0 }) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.panel.orderOut(nil)
-                self.closing = false
-                self.onLog("albums: closed")
-                self.onClose()
-            }
-        }
-    }
-
-    func toggle() { isShown ? close() : show() }
-
-    private var closing = false
-
-    private func play(_ album: MacAlbum) {
-        onLog("albums: playing an album of \(album.songs.count) songs")
-        close()
-        onPlay(album.urls)
-    }
-
-    private func queue(_ album: MacAlbum, next: Bool) {
-        onLog("albums: \(next ? "playing next" : "adding to the queue") an album of \(album.songs.count) songs")
-        onQueue(album.urls, next)
-    }
-
-    /// ← and → step through the albums, Return plays the front one, and Escape, ⌘W or ⌘B closes the panel.
-    private func key(_ event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        let code = Int(event.keyCode)
-        if flags == .command, code == kVK_ANSI_W || code == kVK_ANSI_B {
-            close()
-            return true
-        }
-        guard flags.isEmpty || flags == .shift else { return false }
-        switch code {
-        case kVK_LeftArrow: model.step(flags == .shift ? -10 : -1)
-        case kVK_RightArrow: model.step(flags == .shift ? 10 : 1)
-        case kVK_Home: model.step(-model.albums.count)
-        case kVK_End: model.step(model.albums.count)
-        case kVK_Return, kVK_ANSI_KeypadEnter: model.playFront()
-        case kVK_Escape: close()
-        default: return false
-        }
-        return true
-    }
-
-    func windowDidResignKey(_: Notification) {
-        onLog("albums: lost the keyboard to \(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "another app")")
-        // `--albums-stay` keeps the panel open for tests, which bring another app to the front between steps.
-        guard !TestFlags.has("--albums-stay") else { return }
-        close()
-    }
-}
-
-/// Takes the keyboard as a borderless panel, and hands the keys of the albums to the panel's owner before any view.
-private final class CabinetPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-    var onKey: (NSEvent) -> Bool = { _ in false }
-
-    override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, onKey(event) { return }
-        super.sendEvent(event)
-    }
+/// The glass grows to this size in both layouts, from where each layout keeps its glass: the wide glass grows down
+/// from its top and the card grows up from its bottom. Escape or the ✕ closes Albums, and the glass shrinks back.
+enum AlbumsGlass {
+    /// As wide as the wide glass of Nothing playing, inside the HUD's panel.
+    static let width: CGFloat = 880
+    /// The row of the title, level with the HUD's ✕ in the top left corner.
+    static let header: CGFloat = 38
+    static let hints: CGFloat = 41
+    static var height: CGFloat { header + CabinetLayout.height + 1 + hints }
+    /// Room at the start of the title row for the HUD's ✕.
+    static let closeInset: CGFloat = 40
 }
 
 // MARK: Model
 
-/// The albums of the panel, read from the music folders each time it opens, and read again while the tags of new files
+/// The albums of Albums, read from the music folders each time it opens, and read again while the tags of new files
 /// are read, with the flow that riffles through them and their covers.
 @MainActor final class AlbumCabinetModel: ObservableObject {
     enum Status: Equatable {
@@ -182,7 +55,7 @@ private final class CabinetPanel: NSPanel {
     }
 
     /// Reads the albums, and reads them again every few seconds while tags of new files are read, for at most four
-    /// minutes, or until the panel closes.
+    /// minutes, or until Albums closes.
     func open() {
         generation += 1
         let generation = generation
@@ -482,8 +355,8 @@ private final class CabinetTicker: NSObject {
 
 // MARK: Layout
 
-/// Where the flow stands in the panel: the front sleeve a little left of the middle, with its record peeking out on its
-/// right and its title under it, and stacks that reach both edges of the panel.
+/// Where the flow stands in the glass: the front sleeve a little left of the middle, with its record peeking out on its
+/// right and its title under it, and stacks that reach both edges of the glass.
 struct CabinetLayout: Equatable {
     let size: CGSize
     let centre: CGPoint
@@ -558,6 +431,7 @@ struct CabinetLayout: Equatable {
 
 // MARK: Views
 
+/// Albums in the HUD's glass, which the HUD draws around it.
 struct AlbumCabinetView: View {
     @ObservedObject var model: AlbumCabinetModel
     @Environment(\.colorScheme) private var colorScheme
@@ -578,8 +452,7 @@ struct AlbumCabinetView: View {
             Rectangle().fill(palette.ink.opacity(0.08)).frame(height: 1)
             hints
         }
-        .frame(width: AlbumCabinetPanel.glass.width, height: AlbumCabinetPanel.glass.height, alignment: .top)
-        .modifier(HUDBackground(tint: .current, scheme: colorScheme))
+        .frame(width: AlbumsGlass.width, height: AlbumsGlass.height, alignment: .top)
     }
 
     private var header: some View {
@@ -600,9 +473,10 @@ struct AlbumCabinetView: View {
             Spacer(minLength: 0)
             RoundButton(symbol: "xmark", help: "Close the albums (esc)", label: "Close albums", key: "esc", palette: palette, action: model.close)
         }
-        .padding(.leading, 20)
+        // Level with the HUD's ✕ in the top left corner, which closes the HUD.
+        .padding(.leading, AlbumsGlass.closeInset)
         .padding(.trailing, 12)
-        .frame(height: 46)
+        .frame(height: AlbumsGlass.header)
     }
 
     /// The albums, or the songs whose tags are read while there are none yet.
@@ -689,7 +563,7 @@ private struct CabinetStage: View {
     @Environment(\.renderingPreview) private var renderingPreview
 
     var body: some View {
-        let layout = CabinetLayout(width: AlbumCabinetPanel.glass.width)
+        let layout = CabinetLayout(width: AlbumsGlass.width)
         ZStack(alignment: .topLeading) {
             sleeves(layout)
                 // The stacks fade out at both ends of the glass.
@@ -890,7 +764,7 @@ private struct CabinetInput: NSViewRepresentable {
 
 final class CabinetInputView: NSView {
     fileprivate var model: AlbumCabinetModel?
-    fileprivate var layout = CabinetLayout(width: AlbumCabinetPanel.glass.width)
+    fileprivate var layout = CabinetLayout(width: AlbumsGlass.width)
 
     /// A press that moves less than this many points is a click.
     static let clickSlop: CGFloat = 10
@@ -1058,7 +932,7 @@ final class CabinetInputView: NSView {
 
 // MARK: Renders
 
-/// `--render DIR --render-only albums`: the panel with made-up albums, at rest, in the middle of a riffle, at the last
+/// `--render DIR --render-only albums`: Albums in the HUD, in both layouts, with made-up albums, at rest, in the middle of a riffle, at the last
 /// album, without covers, and empty, in light and dark.
 @MainActor func renderAlbumPreviews(to dir: String) {
     let names = [("Low Tide Radio", "Mira Vale"), ("Northern Lines", "The Field Notes"), ("Salt and Copper", "Ana Ruiz"),
@@ -1101,22 +975,29 @@ final class CabinetInputView: NSView {
     ]
     let only = TestFlags.value("--render-only")
     for (name, position, covered, status) in states {
-        for scheme in [ColorScheme.light, .dark] {
-            let file = "albums-\(name)-\(scheme == .dark ? "dark" : "light")"
-            if let only, !file.contains(only) { continue }
-            let model = AlbumCabinetModel()
-            model.preview(albums: status == .ready ? albums : [], status: status)
-            if covered { for (i, album) in albums.enumerated() where i != 13 { if let image = cover(i) { model.covers.set(image, for: album.id) } } }
-            if let position { model.flow.stand(at: position) }
-            let view = AlbumCabinetView(model: model)
-                .padding(24)
-                .background(scheme == .dark ? Color(white: 0.12) : Color(white: 0.9))
-                .environment(\.colorScheme, scheme)
-                .environment(\.renderingPreview, true)
-            let renderer = ImageRenderer(content: view)
-            renderer.scale = 2
-            if let image = renderer.nsImage, let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
-                try? png.write(to: URL(fileURLWithPath: dir).appending(path: "\(file).png"))
+        for layout in ["", "-card"] {
+            for scheme in [ColorScheme.light, .dark] {
+                let file = "albums-\(name)\(layout)-\(scheme == .dark ? "dark" : "light")"
+                if let only, !file.contains(only) { continue }
+                // The HUD with Nothing playing under Albums, in the panel, so the glass shows where it grows in each layout.
+                let hud = HUDModel()
+                hud.phase = .idle
+                hud.card = layout == "-card"
+                hud.libraryShown = true
+                let model = hud.library
+                model.preview(albums: status == .ready ? albums : [], status: status)
+                if covered { for (i, album) in albums.enumerated() where i != 13 { if let image = cover(i) { model.covers.set(image, for: album.id) } } }
+                if let position { model.flow.stand(at: position) }
+                let view = HUDView(model: hud)
+                    .frame(width: HUDPanel.size.width, height: HUDPanel.size.height)
+                    .background(scheme == .dark ? Color(white: 0.12) : Color(white: 0.93))
+                    .environment(\.colorScheme, scheme)
+                    .environment(\.renderingPreview, true)
+                let renderer = ImageRenderer(content: view)
+                renderer.scale = 2
+                if let image = renderer.nsImage, let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                    try? png.write(to: URL(fileURLWithPath: dir).appending(path: "\(file).png"))
+                }
             }
         }
     }
