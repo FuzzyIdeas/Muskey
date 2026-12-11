@@ -244,6 +244,8 @@ final class HUDModel: ObservableObject {
     /// A click on the key listens to the song again.
     var onRedetect: () -> Void = {}
     var onSeekFraction: (Double) -> Void = { _ in }
+    /// A double click on the record starts the song over.
+    var onRestart: () -> Void = {}
     /// The pointer is over the record and its time bar, where ← → and 0 move the song.
     @Published var overRecord = false
     var onOpenLocation: () -> Void = {}
@@ -457,9 +459,45 @@ final class HUDModel: ObservableObject {
     /// The recent song that Return plays, which ↑ and ↓ move.
     @Published var recentsSelection: UUID?
     /// The record shows the recents: nothing plays and the queue doesn't show.
-    var recentsFlipped: Bool { recentsShown && phase == .idle && !queueShown }
-    /// The record shows the queue or the recents on its back.
-    var backShown: Bool { queueShown || recentsFlipped }
+    var recentsFlipped: Bool { recentsShown && phase == .idle && !queueShown && !albumShown }
+    /// The record shows the queue, the album or the recents on its back.
+    var backShown: Bool { queueShown || albumShown || recentsFlipped }
+    /// The album of a song that Muskey Player plays alone, which a swipe down on the record shows in place of a queue
+    /// of one song.
+    @Published var album: SongAlbum?
+    @Published var albumShown = false
+    /// What the back of the record shows, kept while the record turns back to its front.
+    @Published var backSide = RecordBackSide.queue
+    /// The song of the album that Return plays, which ↑ and ↓ move.
+    @Published var albumSelection: UUID?
+    /// Plays the album from its song at this index.
+    var onAlbumPlay: (Int) -> Void = { _ in }
+    var onAlbumClose: () -> Void = {}
+    /// How the record turns over to its back, which a swipe holds part of the way.
+    let turn = RecordTurn()
+    /// Where the side that turns over is, and the record of the card, in the coordinates of the HUD's window from its
+    /// top left. A swipe up and down that starts there turns the record.
+    var flipFrame: CGRect?
+    var discFrame: CGRect?
+    /// The back of the record, which reaches past the side that turns in the wide layout.
+    var backFrame: CGRect?
+    /// A swipe holds the record turned, with its back to the front past half the turn, nil without a swipe.
+    @Published var heldBack: Bool?
+    /// The queue or the album shows on the back of the record, or the back faces the front under a swipe.
+    var listBack: Bool { heldBack ?? (queueShown || albumShown) }
+    /// The pointer rests on the record, whose gestures the hints show in place of the keys.
+    @Published var recordHintsShown = false
+    /// The pointer is over the card's record, and not over the song's title under it.
+    @Published var overDisc = false
+    /// What a swipe down on the record shows: the queue of Muskey Player, or the album of a song that plays alone.
+    var swipeSide: RecordBackSide? {
+        guard !otherPlayer, !queue.isEmpty else { return nil }
+        if queue.count == 1, let album, queue.first?.file == album.file { return .album }
+        return .queue
+    }
+    var recordHints: RecordHints? {
+        recordHintsShown ? RecordHints(back: swipeSide?.rawValue, seek: seekable, restart: restartable) : nil
+    }
     var onRecentPlay: (QueueItem) -> Void = { _ in }
     var onRecentAdd: (QueueItem) -> Void = { _ in }
     var onRecentRemove: (QueueItem) -> Void = { _ in }
@@ -630,7 +668,7 @@ struct HUDView: View {
     /// listen closes by itself.
     /// A recording has no ✕: it never runs on without its HUD, and Stop and Cancel end it.
     private var closable: Bool { model.mic == nil && (model.picking || model.opening != nil || [.listening, .done, .idle].contains(model.phase)) }
-    private var showsSave: Bool { model.mic == nil && showsStrip && model.saving == nil && model.opening == nil && !model.shortcuts && !focus && model.savable && !(model.card && model.queueShown) }
+    private var showsSave: Bool { model.mic == nil && showsStrip && model.saving == nil && model.opening == nil && !model.shortcuts && !focus && model.savable && !(model.card && model.listBack) }
 
     /// The gentle reminder of an update, on the HUDs that have room at the top left: a song's key and the sources.
     private var updateShown: String? {
@@ -704,13 +742,14 @@ struct HUDView: View {
                     .padding(.bottom, 18)
             } else if model.card {
                 // Q turns the card over to the queue, and Nothing playing turns it over to the recents.
-                FlipCard(flipped: model.backShown) {
+                RecordFlip(turn: model.turn, flipped: model.backShown, frame: { model.flipFrame = $0 }) {
                     HUDCard(model: model, palette: palette, showsKeys: showsStrip, track: deckTrack)
                 } back: {
                     back(palette)
                         .padding(.top, 12)
                         .padding(.horizontal, 12)
                         .padding(.bottom, 14)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.backFrame = $0 }
                 }
             } else {
                 wide(palette)
@@ -762,8 +801,8 @@ struct HUDView: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            // The queue has its own button in this corner, and the other buttons wait until it turns back.
-            if showsStrip, model.mic == nil, model.saving == nil, model.opening == nil, !model.shortcuts, !model.queueShown {
+            // The queue and the album have their own button in this corner, and the other buttons wait until they turn back.
+            if showsStrip, model.mic == nil, model.saving == nil, model.opening == nil, !model.shortcuts, !model.listBack {
                 HStack(spacing: 6) {
                     // Karaoke keeps only its own button, which closes it.
                     if !focus {
@@ -834,7 +873,7 @@ struct HUDView: View {
         .environment(\.songArriving, model.songArriving)
         .environment(\.recordActions, RecordActions(playPause: { model.onPlayPause() }, skip: { model.onSkip($0) }, scroll: model.scroll, scrub: model.scrub,
                                                     seek: { model.onSeekFraction($0) }, seekable: model.seekable, seekOff: model.seekOff,
-                                                    seekWait: model.seekWait))
+                                                    seekWait: model.seekWait, restart: { model.onRestart() }, restartable: model.restartable))
         .environment(\.recordPlaying, model.playing)
         .environment(\.recordingWave, model.recording.map { RecordingWave(analysis: $0, heard: model.recordingHeard, edit: model.onRecordingEdit) })
         .environment(\.songLoop, model.loop)
@@ -923,7 +962,7 @@ struct HUDView: View {
                         .padding(.leading, 30)
                         .transition(.opacity)
                     // Q turns this side over to the queue, which takes the margins around the record too.
-                    FlipCard(flipped: model.backShown) {
+                    RecordFlip(turn: model.turn, flipped: model.backShown, frame: { model.flipFrame = $0 }) {
                         TurntableDeck(track: track, artwork: model.artwork, playing: model.playing, spinning: model.shown && model.playing,
                                       flash: model.playFlash, palette: palette)
                             .onHover { model.overRecord = $0 && !model.backShown }
@@ -931,6 +970,7 @@ struct HUDView: View {
                         back(palette)
                             .padding(.horizontal, -20)
                             .padding(.top, -8)
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.backFrame = $0 }
                     }
                     .padding(.leading, 30)
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
@@ -946,7 +986,7 @@ struct HUDView: View {
                     // The stem picker of T has its own keys under it, and the keys of the key row don't work while it
                     // shows. The open lock is drawn over the hints, which fade out under it.
                     BandKeys(wave: model.wave, seek: model.seekable, loop: model.loop != nil, hintsOpacity: model.notesPicking == nil && !model.lockOpen ? model.hintsOpacity : 0,
-                             pinsControls: model.lockOpen, palette: palette) {
+                             pinsControls: model.lockOpen, record: model.recordHints, palette: palette) {
                         KeyHints(lyrics: model.lyricsShown, vocals: model.stemsAvailable, seek: model.seekable, restart: model.restartable, chords: !model.chords.isEmpty, otherMode: key.minor != model.relative ? "major" : "minor", palette: palette)
                     } controls: {
                         PitchControls(model: model, palette: palette, small: true)
@@ -966,9 +1006,14 @@ struct HUDView: View {
         }
     }
 
-    /// The back of the record: the recents while nothing plays, the queue otherwise.
+    /// The back of the record: the recents while nothing plays, the album of a song opened alone after a swipe down,
+    /// and the queue otherwise.
     @ViewBuilder private func back(_ palette: Palette) -> some View {
-        if model.recentsFlipped {
+        if model.backSide == .album, !model.recentsFlipped, let album = model.album {
+            AlbumView(album: album, current: model.queue.first { $0.id == model.queueCurrent }?.url, selection: model.albumSelection, palette: palette,
+                      compact: !model.card, play: model.onAlbumPlay, close: model.onAlbumClose, frame: { model.queueFrame = $0 },
+                      headerInset: model.card ? 22 : 0)
+        } else if model.recentsFlipped {
             VStack(spacing: 12) {
                 RecentsView(songs: model.recents, selection: model.recentsSelection, palette: palette, compact: !model.card, play: model.onRecentPlay, add: model.onRecentAdd,
                             remove: model.onRecentRemove, clear: model.onRecentsClear, close: { model.recentsShown = false }, frame: { model.queueFrame = $0 },
@@ -1745,6 +1790,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static func main() {
         if TestFlags.has("--selftest") { exit(PitchSelfTest.run()) }
         if TestFlags.has("--links-selftest") { exit(LinkDetailsSelfTest.run()) }
+        // Only the trackpad swipe's checks, which need no window and no sound.
+        if TestFlags.has("--swipe-selftest") {
+            var failures: Int32 = 0
+            TrackpadSwipe.selfTest { ok, line in
+                if !ok { failures += 1 }
+                print((ok ? "PASS  " : "FAIL  ") + line)
+            }
+            exit(failures)
+        }
         if let link = TestFlags.value("--link-details") { LinkDetailsSelfTest.read(link) }
         if let link = TestFlags.value("--add-album"), let folder = TestFlags.value("--add-album-to") { AlbumAddSelfTest.add(link, into: folder) }
         if let link = TestFlags.value("--add-link"), let folder = TestFlags.value("--add-link-to") { LinkAddSelfTest.run(link, into: folder) }
@@ -2609,7 +2663,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let otherPlayer = nowPlaying.track?.title?.isEmpty == false && nowPlaying.player?.bundleID != FilePlayer.bundleID
         if model.otherPlayer != otherPlayer {
             model.otherPlayer = otherPlayer
-            if otherPlayer, model.queueShown { toggleQueue() }
+            if otherPlayer, model.queueShown || model.albumShown { closeBack() }
             updateHoverKeys()
         }
         showTempo()
@@ -3119,6 +3173,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onQueueMove = { [weak self] ids, offset in self?.filePlayer.move(ids, to: offset) }
         model.onQueuePlayNext = { [weak self] id in self?.filePlayer.playNext(id) }
         model.onQueueToggle = { [weak self] in self?.toggleQueue() }
+        model.onAlbumPlay = { [weak self] index in self?.playAlbum(from: index) }
+        model.onAlbumClose = { [weak self] in self?.closeBack() }
+        model.onRestart = { [weak self] in
+            self?.log("start over: double click on the record")
+            self?.startOver()
+        }
         model.onMore = { [weak self] in self?.showMoreMenu() }
         filePlayer.onQueue = { [weak self] in self?.syncQueue() }
         filePlayer.onStarted = { url, song in RecentSongs.add(url, song: song) }
@@ -3191,10 +3251,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.onAddLocation = { [weak self] in self?.addLocation() }
         statusItem.onMiniPlayer = { [weak self] in self?.toggleMiniPlayer() }
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            guard let self, event.window === panel else { return event }
+            guard let self else { return event }
+            // The events of a swipe that were held back from the list on the back, given back to it, go on as they are.
+            if givenBack.remove(event.timestamp) != nil { return event }
+            // The fingers are followed over every window, so that a swipe that starts or ends over a tooltip or
+            // another window still starts and ends here.
+            let step = fingers.feed(event)
+            let began = TrackpadSwipe.phase(of: event) == .began
+            if began { swiped = false }
+            if Self.logKeys, began || step == .ended {
+                log("scroll \(began ? "began" : "ended") over \(event.window === panel ? "the HUD" : event.window.map { "\(type(of: $0))" } ?? "no window")", .debug)
+            }
+            // A swipe that turns the record keeps its events when a tooltip opens under the pointer, or the pointer
+            // leaves the HUD, so that the record finishes its turn when the fingers lift.
+            guard event.window === panel || recordSwipe?.turning == true else {
+                if began { recordSwipe = nil }
+                return event
+            }
             // A save in progress leaves the stems and the songs as they are, and so do the shortcuts, which hide them.
             // A recording leaves the songs, the stems and the speed as they are, since they would be recorded too.
-            if model.saving != nil || model.opening != nil || model.shortcuts || model.mic != nil { return nil }
+            if model.saving != nil || model.opening != nil || model.shortcuts || model.mic != nil {
+                // A song that starts in the middle of a turn still lets the record finish it.
+                if step == .ended, recordSwipe?.turning == true { _ = turnRecord(event, step) }
+                return nil
+            }
+            // A swipe down on the record turns it over to the queue or the album, and a swipe up turns it back.
+            if turnRecord(event, step) { return nil }
             // The list of the queue scrolls, and takes the sideways swipes that remove a song or play it next.
             if overQueue(event) { return event }
             // ⌘ with a scroll over the waveform zooms it, fingers up zooming in.
@@ -3209,7 +3291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 scrollOverStillBar = !model.seekable && overSeekPlace(event)
             }
             if scrollOverStillBar { return nil }
-            return adjust(event) || swipe(event) ? nil : event
+            return adjust(event) || swipe(step) ? nil : event
         }
         // A pinch reaches this monitor only while Muskey is the active app, since macOS sends trackpad gestures to the
         // active app alone. Muskey becomes the active app while the pointer is over the waveform (`hoverFocus`).
@@ -3265,6 +3347,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The keys over the record differ from the ones over the rest of the HUD.
         overRecordChange = model.$overRecord.removeDuplicates().sink { [weak self] _ in
             DispatchQueue.main.async { self?.updateHoverKeys() }
+        }
+        // The record's gestures show in the hints once the pointer rests on it.
+        recordRestChange = model.$overRecord.combineLatest(model.$overDisc).sink { [weak self] _ in
+            DispatchQueue.main.async { self?.restOnRecord() }
         }
         // And over the tab of an end of the region loop, the arrows nudge that end.
         loopEndChange = model.wave.$loopEnd.map { $0 != nil }.removeDuplicates().sink { [weak self] _ in
@@ -5276,6 +5362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let ids = Set(queue.map(\.id))
         if !model.queueSelection.isSubset(of: ids) { model.queueSelection.formIntersection(ids) }
         analyseQueue()
+        findAlbum()
     }
 
     /// The song of the queue whose key and tempo are looked for, one song at a time so a long queue never takes more
@@ -5339,8 +5426,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Q: the record turns over to the queue, and back.
     private func toggleQueue() {
+        // Over the album, Q turns the record back, as Escape does.
+        if model.albumShown { return closeBack() }
         guard model.queueShown || !model.otherPlayer else { return }
         if !model.picking, model.shown { pickKey() }
+        // Q turns the record over sideways, and back the way it turned over, after a swipe too.
+        if !model.queueShown {
+            model.turn.axis = .sideways
+            model.backSide = .queue
+        }
         model.queueShown.toggle()
         log(model.queueShown ? "queue shown" : "queue hidden")
         updateHoverKeys()
@@ -5491,32 +5585,333 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var scrollMonitor: Any?
-    /// The fingers' travel across the HUD in the swipe that goes on, in points, and whether it skipped already.
-    private var swipeTravel = CGSize.zero
+    /// The fingers on the trackpad, followed through every scroll over the HUD, for the swipe that skips a song and the
+    /// swipe that turns the record over.
+    private var fingers = TrackpadSwipe()
+    /// The swipe that goes on skipped a song already.
     private var swiped = false
 
     /// A two-finger swipe across the HUD skips to another song, once per swipe. The fingers moving right play the next
     /// song, and moving left play the previous one, the other way round with Natural swiping in Settings. Mostly
     /// vertical scrolls, like the lyrics', and a mouse wheel are left alone.
-    private func swipe(_ event: NSEvent) -> Bool {
-        guard event.hasPreciseScrollingDeltas else { return false }
-        if event.phase == .began {
-            swipeTravel = .zero
-            swiped = false
-        }
+    private func swipe(_ step: TrackpadSwipe.Step) -> Bool {
+        switch step {
+        case .none: return false
         // The momentum after the fingers lift belongs to the swipe that skipped.
-        if event.phase.isEmpty { return swiped && !event.momentumPhase.isEmpty }
-        // With natural scrolling the deltas go the way the fingers go.
-        let sign: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
-        swipeTravel.width += event.scrollingDeltaX * sign
-        swipeTravel.height += abs(event.scrollingDeltaY)
-        if !swiped, abs(swipeTravel.width) > 60, abs(swipeTravel.width) > 2 * swipeTravel.height {
+        case .momentum, .ended: return swiped
+        case .undecided, .decided, .moved: break
+        }
+        let travel = fingers.travel.width
+        if !swiped, abs(travel) > 60, abs(travel) > 2 * fingers.path.height {
             swiped = true
-            if Self.logKeys { log(String(format: "swipe %.0f points", swipeTravel.width), .debug) }
-            let right = swipeTravel.width > 0
-            skip(right != prefs.naturalSwipes ? 1 : -1)
+            if Self.logKeys { log(String(format: "swipe %.0f points", travel), .debug) }
+            skip((travel > 0) != prefs.naturalSwipes ? 1 : -1)
         }
         return swiped
+    }
+
+    // MARK: Turning the record
+
+    /// A swipe up and down that started on the record or on its back, from its first event until the fingers lift.
+    private struct RecordSwipe {
+        /// The swipe turns the record over to its back, or back to its front.
+        let opening: Bool
+        /// The swipe started over the list on the back, at its edge, and the list gets none of it until it goes another
+        /// way than the one that turns the record back.
+        let overList: Bool
+        /// The fingers go the way that turns the record, and the record follows them.
+        var turning = false
+        /// The record has nothing on its back, so it gives a little under the fingers and comes back.
+        var resists = false
+    }
+
+    private var recordSwipe: RecordSwipe?
+    /// The events of a swipe that started over the list on the back at its edge, held back from the list until the
+    /// swipe goes one way or the other. The list scrolls in a loop of its own once it gets the first event of a swipe,
+    /// and the HUD sees none of the rest, so the list gets them only when the swipe doesn't turn the record.
+    private var heldScrolls: [NSEvent] = []
+    /// The time stamps of the held events that were given back to the list.
+    private var givenBack: Set<TimeInterval> = []
+    /// The last swipe turned the record, so the momentum after it moves nothing else.
+    private var recordSwiped = false
+    /// How far the fingers travel for a whole turn, in points.
+    private static let turnTravel: CGFloat = 150
+
+    /// A two-finger swipe down on the record turns it over to the queue of Muskey Player, or to the album of a song
+    /// that plays alone, and a swipe up on its back turns it back. The record follows the fingers, and once they lift it
+    /// finishes the turn at their speed when it went 40% of the way or was flicked, and goes back otherwise. With
+    /// nothing to show on its back, the record gives a little and comes back. Returns true for the events that the
+    /// turn takes.
+    private func turnRecord(_ event: NSEvent, _ step: TrackpadSwipe.Step) -> Bool {
+        if TrackpadSwipe.phase(of: event) == .began {
+            recordSwiped = false
+            // A turn whose fingers lifted out of sight goes back to where it rests.
+            if recordSwipe?.turning == true || model.turn.held != nil {
+                model.turn.release = nil
+                model.turn.held = nil
+                model.heldBack = nil
+            }
+            recordSwipe = recordSwipeStart(event)
+            heldScrolls = []
+            if recordSwipe?.overList == true {
+                heldScrolls = [event]
+                return true
+            }
+        }
+        switch step {
+        case .none:
+            return false
+        case .undecided:
+            guard !heldScrolls.isEmpty else { return false }
+            heldScrolls.append(event)
+            return true
+        case .momentum:
+            return recordSwiped
+        case let .decided(axis):
+            guard var swipe = recordSwipe else { return false }
+            // Fingers down turn the record over, and fingers up turn it back.
+            let down = fingers.travel.height > 0
+            guard axis == .upDown, down == (swipe.opening == RecordTurn.opensDown) else {
+                recordSwipe = nil
+                return giveBack(event)
+            }
+            heldScrolls = []
+            swipe.turning = true
+            swipe.resists = swipe.opening && model.swipeSide == nil
+            // The back shows past half the turn, before the fingers lift.
+            if swipe.opening, let side = model.swipeSide { model.backSide = side }
+            recordSwipe = swipe
+            recordSwiped = true
+            model.turn.axis = .upDown
+            model.turn.release = nil
+            model.recordHintsShown = false
+            holdRecord(swipe)
+            return true
+        case .moved:
+            guard let swipe = recordSwipe, swipe.turning else { return false }
+            holdRecord(swipe)
+            return true
+        case .ended:
+            defer {
+                recordSwipe = nil
+                heldScrolls = []
+            }
+            // A swipe too short to go either way scrolls nothing.
+            if !heldScrolls.isEmpty { return true }
+            guard let swipe = recordSwipe, swipe.turning else { return false }
+            releaseRecord(swipe)
+            return true
+        }
+    }
+
+    /// The swipe that was held back from the list goes another way than the one that turns the record back, so the
+    /// list gets its events, `event` last, at the front of the queue, in the order that they came.
+    private func giveBack(_ event: NSEvent) -> Bool {
+        guard !heldScrolls.isEmpty else { return false }
+        let events = heldScrolls + [event]
+        heldScrolls = []
+        givenBack = Set(events.map(\.timestamp))
+        for event in events.reversed() { NSApp.postEvent(event, atStart: true) }
+        if Self.logKeys { log("record swipe on the back: \(events.count) scroll events given back to the list", .debug) }
+        return true
+    }
+
+    /// The swipe that begins with `event` can turn the record: over to its back when it starts on the record, away
+    /// from the time bar and the waveform, and back when it starts on the back's title, or on its list once the list
+    /// can't scroll further the way that the fingers go.
+    private func recordSwipeStart(_ event: NSEvent) -> RecordSwipe? {
+        guard event.hasPreciseScrollingDeltas, model.shown, !model.lyricsFocus, model.notesPicking == nil, let point = hudPoint(event) else { return nil }
+        if model.backShown {
+            guard let frame = model.flipFrame, frame.union(model.backFrame ?? frame).contains(point) else { return nil }
+            let list = scrollView(at: event)
+            // Fingers going up scroll the list towards its end with natural scrolling, and towards its start without it.
+            let towardsEnd = RecordTurn.opensDown == event.isDirectionInvertedFromDevice
+            if Self.logKeys {
+                log(list.map { String(format: "record swipe on the back: over a list at %.0f of %.0f points, %@", $0.contentView.bounds.minY, $0.documentView?.frame.height ?? 0,
+                                      $0.canScroll(towardsEnd: towardsEnd) ? "which scrolls further" : "at its edge") } ?? "record swipe on the back: over no list", .debug)
+            }
+            guard let list else { return RecordSwipe(opening: false, overList: false) }
+            return list.canScroll(towardsEnd: towardsEnd) ? nil : RecordSwipe(opening: false, overList: true)
+        }
+        // The card's record is round, and the key ring around it takes its corners.
+        let onRecord = model.card
+            ? model.discFrame.map { hypot(point.x - $0.midX, point.y - $0.midY) <= $0.width / 2 } ?? false
+            : model.flipFrame?.contains(point) ?? false
+        guard onRecord, !model.scroll.frames.values.contains(where: { $0.frame.contains(point) }), !overSeekPlace(event), !overWaveform(event)
+        else { return nil }
+        return RecordSwipe(opening: true, overList: false)
+    }
+
+    /// How far the fingers went the way that turns the record, from 0 to 1 of a whole turn.
+    private func turnProgress(_ swipe: RecordSwipe) -> Double {
+        let toward = Double(fingers.travel.height) * (RecordTurn.opensDown == swipe.opening ? 1 : -1)
+        if swipe.resists { return 0.1 * (1 - exp(-max(0, toward) / 80)) }
+        return min(max(toward / Self.turnTravel, 0), 1)
+    }
+
+    private func holdRecord(_ swipe: RecordSwipe) {
+        let progress = turnProgress(swipe)
+        let held = swipe.opening ? progress : 1 - progress
+        model.turn.held = held
+        // The buttons in the corner make way for the back's title once it shows.
+        if model.heldBack != (held > 0.5) { model.heldBack = held > 0.5 }
+    }
+
+    /// The fingers lifted: the record turns the rest of the way, or back to where it was, with a spring that starts at
+    /// the fingers' speed.
+    private func releaseRecord(_ swipe: RecordSwipe) {
+        let progress = turnProgress(swipe)
+        // The fingers' speed the way that turns the record, in points a second.
+        let speed = Double(fingers.velocity.height) * (RecordTurn.opensDown == swipe.opening ? 1 : -1)
+        let done = !swipe.resists && (progress > 0.4 && speed > -300 || speed > 500)
+        // A spring's starting speed is a share of the way that is left, each second.
+        let left = done ? 1 - progress : progress
+        let start = left > 0.01 ? min(max((done ? speed : -speed) / Self.turnTravel / left, 0), 12) : 0
+        let turn = model.turn
+        turn.releases += 1
+        let release = turn.releases
+        turn.release = .interpolatingSpring(duration: 0.3, bounce: 0, initialVelocity: start)
+        if done, swipe.opening, let side = model.swipeSide { openBack(side) }
+        if done, !swipe.opening { closeBack() }
+        turn.held = nil
+        model.heldBack = nil
+        log(String(format: "record swipe %@: %.0f%% of the way at %.0f points a second", done ? (swipe.opening ? "turned it over" : "turned it back") : swipe.resists ? "found nothing on its back" : "let it go back",
+                   progress * 100, speed))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self, model.turn.releases == release else { return }
+            model.turn.release = nil
+        }
+        // A record that went back to its front shows its hints again under a pointer that still rests on it.
+        restOnRecord()
+    }
+
+    /// Where the pointer of `event` is, in the coordinates of the HUD's window from its top left.
+    private func hudPoint(_ event: NSEvent) -> CGPoint? {
+        guard let view = panel.contentView else { return nil }
+        let local = view.convert(event.locationInWindow, from: nil)
+        return CGPoint(x: local.x, y: view.isFlipped ? local.y : view.bounds.height - local.y)
+    }
+
+    /// The scroll view under the pointer of `event`, like the list of the queue. The views are searched by their
+    /// frames, since a hit test of the HUD's SwiftUI view can stop at the hosting view.
+    private func scrollView(at event: NSEvent) -> NSScrollView? {
+        guard let view = panel.contentView else { return nil }
+        func search(_ view: NSView) -> NSScrollView? {
+            guard !view.isHidden, view.alphaValue > 0 else { return nil }
+            for child in view.subviews.reversed() {
+                if let found = search(child) { return found }
+            }
+            guard let scroll = view as? NSScrollView, scroll.convert(scroll.bounds, to: nil).contains(event.locationInWindow) else { return nil }
+            return scroll
+        }
+        return search(view)
+    }
+
+    /// The record turns over to the queue or the album, after a swipe down.
+    private func openBack(_ side: RecordBackSide) {
+        if !model.picking, model.shown { pickKey() }
+        model.backSide = side
+        switch side {
+        case .queue:
+            model.queueShown = true
+        case .album:
+            model.albumSelection = model.album.flatMap { album in album.songs.first { $0.url == album.file }?.id }
+            model.albumShown = true
+        }
+        log("\(side.rawValue) shown")
+        updateHoverKeys()
+        restOnRecord()
+    }
+
+    /// The record turns back to its front, from the queue, the album or the recents.
+    private func closeBack() {
+        if model.queueShown {
+            model.queueShown = false
+            log("queue hidden")
+        }
+        if model.albumShown {
+            model.albumShown = false
+            log("album hidden")
+        }
+        if model.recentsFlipped {
+            model.recentsShown = false
+            log("recents hidden")
+        }
+        updateHoverKeys()
+        restOnRecord()
+    }
+
+    private var recordRest: DispatchWorkItem?
+
+    /// The record's gestures and keys take the place of the hints once the pointer rests on the record for a moment,
+    /// so that a pointer on its way past leaves the hints alone, and go as soon as it leaves.
+    private func restOnRecord() {
+        recordRest?.cancel()
+        func over() -> Bool {
+            (model.card ? model.overDisc : model.overRecord) && !model.backShown && !model.lyricsFocus && model.turn.held == nil
+        }
+        guard over() else {
+            if model.recordHintsShown { model.recordHintsShown = false }
+            return
+        }
+        guard !model.recordHintsShown else { return }
+        let rest = DispatchWorkItem { [weak self] in
+            guard let self, over() else { return }
+            model.recordHintsShown = true
+        }
+        recordRest = rest
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: rest)
+    }
+
+    // MARK: The album of a song
+
+    /// The song whose album is looked for, while it is read.
+    private var albumLookup: URL?
+
+    /// A song that plays alone in Muskey Player gets the album of its folder, which a swipe down on the record shows.
+    /// The album that shows stays until a new album is found, so the record turns back with it.
+    private func findAlbum() {
+        guard model.queue.count == 1, let file = model.queue.first?.file, file.isFileURL else { return albumLookup = nil }
+        guard file != model.album?.file, file != albumLookup else { return }
+        albumLookup = file
+        Task { @MainActor [weak self] in
+            let album = await SongAlbum.find(for: file)
+            guard let self, albumLookup == file else { return }
+            albumLookup = nil
+            guard !model.albumShown else { return }
+            model.album = album
+            if let album { log("album found: \(album.songs.count) songs beside the song that plays") }
+        }
+    }
+
+    /// Plays the album from its song at `index`, and turns the record back. The song that plays only turns it back.
+    private func playAlbum(from index: Int) {
+        guard let album = model.album, album.songs.indices.contains(index) else { return }
+        let current = model.queue.first { $0.id == model.queueCurrent }?.url
+        if album.songs[index].url != current {
+            log("playing the album from song \(index + 1) of \(album.songs.count)")
+            // Each song goes to Recents on its own: a row for the folder would open every song under it.
+            filePlayer.open(album.songs.map(\.url), start: index)
+        }
+        closeBack()
+    }
+
+    /// Keys while the album shows: ↑ and ↓ move the highlight, Return plays the album from it, and Q and Escape turn the
+    /// record back. Space, N and P still play, pause and skip, and the other keys do nothing.
+    private func handleAlbumKey(_ code: Int) -> Bool {
+        guard let album = model.album else { return false }
+        switch code {
+        case kVK_ANSI_Q, kVK_Escape: closeBack()
+        case kVK_UpArrow, kVK_DownArrow:
+            let ids = album.songs.map(\.id)
+            let at = model.albumSelection.flatMap { ids.firstIndex(of: $0) } ?? album.songs.firstIndex { $0.url == album.file } ?? 0
+            model.albumSelection = ids[max(0, min(ids.count - 1, at + (code == kVK_DownArrow ? 1 : -1)))]
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            if let index = album.songs.firstIndex(where: { $0.id == model.albumSelection }) { playAlbum(from: index) }
+        case kVK_Space, kVK_ANSI_N, kVK_ANSI_P: return false
+        default: break
+        }
+        return true
     }
 
     /// The scroll over the tempo or a stem that goes on: what it adjusts, the value when it began, and the fingers'
@@ -6438,7 +6833,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         readRecentDetails()
         let current = session
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.recentsAfter) { [weak self] in
-            guard let self, session == current, model.phase == .idle, model.shown, model.opening == nil, !model.queueShown else { return }
+            guard let self, session == current, model.phase == .idle, model.shown, model.opening == nil, !model.queueShown, !model.albumShown else { return }
+            model.turn.axis = .sideways
             // Return plays the song that played last, until ↑ and ↓ highlight another.
             model.recentsSelection = model.recents.first?.id
             model.recentsShown = true
@@ -6809,6 +7205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
         if model.queueShown, !model.lyricsFocus, handleQueueKey(code, shift: shift) { return true }
+        if model.albumShown, !model.lyricsFocus, !shift, !option, handleAlbumKey(code) { return true }
         if model.recentsFlipped, !shift, !option, handleRecentsKey(code) { return true }
         // Over the tab of an end of the region loop, ← and → nudge that end, and by a beat with ⌥.
         if let end = model.wave.loopEnd, model.loop != nil, !shift, code == kVK_LeftArrow || code == kVK_RightArrow {
@@ -9356,6 +9753,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hoverKeysForWaveform = false
     private var hoverKeysForBars = false
     private var hoverKeysForQueue = false
+    private var hoverKeysForAlbum = false
     private var hoverKeysForRecents = false
     private var hoverKeysForChords = false
     private var hoverKeysForLockChord = false
@@ -9370,6 +9768,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hoverKeysQuestion: LayoutKey?
     private enum HoverKeysLock { case none, saving, opening, shortcuts, mic }
     private var overRecordChange: AnyCancellable?
+    private var recordRestChange: AnyCancellable?
     private var loopEndChange: AnyCancellable?
     private var waveHoverChange: AnyCancellable?
     private var barsChange: AnyCancellable?
@@ -9404,7 +9803,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 || hoverKeysForSpeed != model.speedAdjustable || hoverKeysForSeek != model.seekable
                 || hoverKeysForRestart != model.restartable || hoverKeysForSave != model.savable
                 || hoverKeysForRecord != model.overRecord || hoverKeysForWaveform != model.wave.hovered || hoverKeysForBars != waveformNumbersBars
-                || hoverKeysForQueue != model.queueShown || hoverKeysForRecents != model.recentsFlipped || hoverKeysForLoopEnd != (model.wave.loopEnd != nil)
+                || hoverKeysForQueue != model.queueShown || hoverKeysForAlbum != model.albumShown || hoverKeysForRecents != model.recentsFlipped || hoverKeysForLoopEnd != (model.wave.loopEnd != nil)
                 || hoverKeysForChords != !model.chords.isEmpty || hoverKeysForNotes != (model.notesPicking != nil) || hoverKeysLock != lock || hoverKeysQuestion != LayoutKey.questionMark
                 || hoverKeysForLockChord != model.lockChord))
         else { return }
@@ -9434,6 +9833,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hoverKeysForWaveform = model.wave.hovered
         hoverKeysForBars = waveformNumbersBars
         hoverKeysForQueue = model.queueShown
+        hoverKeysForAlbum = model.albumShown
         hoverKeysForRecents = model.recentsFlipped
         hoverKeysForLoopEnd = model.wave.loopEnd != nil
         hoverKeysForChords = !model.chords.isEmpty
@@ -9478,6 +9878,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !model.lyricsFocus { keys += (model.otherPlayer ? [] : [(kVK_ANSI_Q, 0)]) + [(kVK_ANSI_T, 0)] }
         keys.append((kVK_ANSI_M, 0))
         if model.recentsFlipped { keys += [kVK_UpArrow, kVK_DownArrow, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Delete, kVK_ForwardDelete].map { ($0, 0) } }
+        if model.albumShown { keys += [kVK_UpArrow, kVK_DownArrow, kVK_Return, kVK_ANSI_KeypadEnter].map { ($0, 0) } }
         if model.queueShown {
             keys += [kVK_UpArrow, kVK_DownArrow].flatMap { [($0, 0), ($0, shiftKey)] }
             keys += [kVK_Return, kVK_ANSI_KeypadEnter, kVK_Delete, kVK_ForwardDelete].map { ($0, 0) }
@@ -10709,7 +11110,7 @@ extension EnvironmentValues {
         // Two states once more without the relative keys, once more with Option held, and once with the lyrics.
         for variant in ["", "-clean", "-option", "-lyrics", "-lyrics-estimated", "-lyrics-heard", "-lyrics-downloading", "-lyrics-loading",
                         "-lyrics-missing", "-lyrics-instrumental", "-lyrics-failed", "-lyrics-nosong", "-stems", "-stems-solo", "-stems-volume", "-stems-waiting",
-                        "-stems-failed", "-stems-button", "-stems-option", "-skip", "-skip-paused", "-tempo", "-tempo-return", "-lock", "-lock-off", "-lock-hover", "-lock-chord", "-saving", "-recording", "-mic", "-mic-fallback", "-mic-recording", "-mic-processing", "-lyrics-focus-skip", "-labels", "-lyrics-stems", "-lyrics-stems-button", "-lyrics-focus", "-lyrics-focus-stems", "-lyrics-focus-separate", "-lyrics-focus-keys", "-paused", "-lyrics-focus-paused", "-lyrics-waiting", "-lyrics-focus-waiting", "-lyrics-focus-rewind", "-lyrics-focus-restart", "-lyrics-focus-loading", "-lyrics-focus-ending", "-arriving", "-lyrics-focus-arriving", "-stems-idle", "-lyrics-idle", "-lyrics-focus-idle", "-key-hover", "-waveform-off", "-waveform-strip", "-waveform-zoom", "-waveform-lanes", "-waveform-streamed", "-waveform-stems", "-waveform-hover", "-waveform-hover-zoom", "-waveform-hover-loop-zoom", "-lanes-hover-loop-zoom", "-waveform-hover-loop", "-waveform-hover-stems", "-lanes-one", "-lanes-four", "-lanes-zoom", "-lanes-loop", "-lanes-loop-zoom", "-lanes-stems", "-lanes-loop-hover", "-lanes-separating", "-loop", "-loop-armed", "-loop-zoom", "-loop-hover", "-stems-loop-hover", "-lyrics-loop", "-lyrics-focus-loop", "-lyrics-chords", "-lyrics-focus-chords", "-lyrics-seek", "-lyrics-stems-seek", "-lyrics-stems-chords", "-queue", "-queue-labels", "-queue-drop", "-queue-drop-next", "-queue-drop-now", "-drop-live", "-notes-picker", "-notes-picker-region", "-notes-picker-whole", "-notes-outside-region", "-notes-outside-region-whole", "-notes-download", "-notes-outside", "-notes-outside-none", "-notes-outside-long", "-shift", "-lyrics-fix", "-lyrics-fix-working", "-lyrics-fix-checking", "-lyrics-fix-found", "-lyrics-fix-applied", "-lyrics-fix-ontime", "-lyrics-fix-unknown", "-lyrics-fix-failed", "-lyrics-focus-fix-found", "-lyrics-fix-hover", "-lyrics-fix-found-hover", "-lyrics-fix-applied-hover", "-lyrics-fix-idle", "-lyrics-fix-idle-hover", "-lyrics-fix-nudged", "-lyrics-focus-fix-found-hover"] {
+                        "-stems-failed", "-stems-button", "-stems-option", "-skip", "-skip-paused", "-tempo", "-tempo-return", "-lock", "-lock-off", "-lock-hover", "-lock-chord", "-saving", "-recording", "-mic", "-mic-fallback", "-mic-recording", "-mic-processing", "-lyrics-focus-skip", "-labels", "-lyrics-stems", "-lyrics-stems-button", "-lyrics-focus", "-lyrics-focus-stems", "-lyrics-focus-separate", "-lyrics-focus-keys", "-paused", "-lyrics-focus-paused", "-lyrics-waiting", "-lyrics-focus-waiting", "-lyrics-focus-rewind", "-lyrics-focus-restart", "-lyrics-focus-loading", "-lyrics-focus-ending", "-arriving", "-lyrics-focus-arriving", "-stems-idle", "-lyrics-idle", "-lyrics-focus-idle", "-key-hover", "-waveform-off", "-waveform-strip", "-waveform-zoom", "-waveform-lanes", "-waveform-streamed", "-waveform-stems", "-waveform-hover", "-waveform-hover-zoom", "-waveform-hover-loop-zoom", "-lanes-hover-loop-zoom", "-waveform-hover-loop", "-waveform-hover-stems", "-lanes-one", "-lanes-four", "-lanes-zoom", "-lanes-loop", "-lanes-loop-zoom", "-lanes-stems", "-lanes-loop-hover", "-lanes-separating", "-loop", "-loop-armed", "-loop-zoom", "-loop-hover", "-stems-loop-hover", "-lyrics-loop", "-lyrics-focus-loop", "-lyrics-chords", "-lyrics-focus-chords", "-lyrics-seek", "-lyrics-stems-seek", "-lyrics-stems-chords", "-queue", "-queue-labels", "-album", "-album-labels", "-turn", "-turn-album", "-record-hints", "-record-hints-album", "-queue-drop", "-queue-drop-next", "-queue-drop-now", "-drop-live", "-notes-picker", "-notes-picker-region", "-notes-picker-whole", "-notes-outside-region", "-notes-outside-region-whole", "-notes-download", "-notes-outside", "-notes-outside-none", "-notes-outside-long", "-shift", "-lyrics-fix", "-lyrics-fix-working", "-lyrics-fix-checking", "-lyrics-fix-found", "-lyrics-fix-applied", "-lyrics-fix-ontime", "-lyrics-fix-unknown", "-lyrics-fix-failed", "-lyrics-focus-fix-found", "-lyrics-fix-hover", "-lyrics-fix-found-hover", "-lyrics-fix-applied-hover", "-lyrics-fix-idle", "-lyrics-fix-idle-hover", "-lyrics-fix-nudged", "-lyrics-focus-fix-found-hover"] {
             // The stems once without a record too, where the key column sets the height of the wide glass.
             let noRecord = suffix.isEmpty && layout.isEmpty && ["-stems", "-stems-button"].contains(variant)
             // Karaoke's record once more with a long title, and with no cover.
@@ -10885,6 +11286,32 @@ extension EnvironmentValues {
                     model.dropZone = variant == "-queue-drop-next" ? .addNext : variant == "-queue-drop-now" ? .playNow : .add
                 }
             }
+            // The album of a song opened alone, on the back of the record, the record half turned by a swipe, and the
+            // record's hints while the pointer rests on it.
+            if variant.hasPrefix("-album") || variant.hasPrefix("-turn") || variant.hasPrefix("-record-hints") {
+                let album = HUDSample.queue.enumerated().map { index, song in
+                    var song = song
+                    song.album = "Low Tide Radio"
+                    song.title = index == 6 ? "Slow Parade (Reprise)" : song.title
+                    song.duration = song.duration ?? 192
+                    return song
+                }
+                let alone = variant.hasSuffix("-album") || variant.hasPrefix("-album")
+                model.queue = alone ? [album[1]] : HUDSample.queue
+                model.queueCurrent = model.queue.count == 1 ? model.queue[0].id : model.queue[1].id
+                model.album = SongAlbum(name: "Low Tide Radio", artist: "Mira Vale", folder: URL(fileURLWithPath: "/Music"), songs: album, file: album[1].url)
+                model.backSide = alone ? .album : .queue
+                model.albumShown = variant.hasPrefix("-album")
+                model.albumSelection = variant.hasPrefix("-album") ? album[3].id : nil
+                model.turn.axis = .upDown
+                model.turn.held = variant == "-turn" ? 0.42 : variant == "-turn-album" ? 0.62 : nil
+                model.recordHintsShown = variant.hasPrefix("-record-hints")
+                model.overDisc = model.recordHintsShown
+                if model.recordHintsShown {
+                    model.seekable = true
+                    model.restartable = true
+                }
+            }
             // A drag of songs over a song from another app, which has no queue: Play Now alone.
             model.otherPlayer = variant == "-drop-live"
             if variant == "-drop-live" { model.dropTargeted = true }
@@ -10951,7 +11378,7 @@ extension EnvironmentValues {
                 .background(backdrop)
                 .environment(\.colorScheme, scheme == "dark" ? .dark : .light)
                 .environment(\.renderingPreview, true)
-                .environment(\.cornerLabelsShown, variant == "-labels" || variant == "-queue-labels")
+                .environment(\.cornerLabelsShown, variant == "-labels" || variant == "-queue-labels" || variant == "-album-labels")
                 .environment(\.recordHovered, variant.contains("-skip"))
                 .environment(\.keyPillExpanded, variant == "-key-hover")
             let renderer = ImageRenderer(content: view)

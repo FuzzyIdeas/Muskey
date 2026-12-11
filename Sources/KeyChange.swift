@@ -74,6 +74,8 @@ struct RoundButton: View {
     let help: String
     var label: String? = nil
     var key: String? = nil
+    /// A gesture that does the same, like "swipe ↑", in a keycap after the key.
+    var gesture: String? = nil
     var isOn = false
     /// Larger in karaoke, where the buttons sit in one row with the key.
     var size: CGFloat = 20
@@ -100,6 +102,7 @@ struct RoundButton: View {
                         .padding(.leading, 9)
                         .transition(.opacity)
                     if let key { Keycap(text: key, palette: palette, small: true).transition(.opacity) }
+                    if let gesture { Keycap(text: gesture, palette: palette, small: true).transition(.opacity) }
                 }
                 Group {
                     if let symbol {
@@ -117,8 +120,9 @@ struct RoundButton: View {
                             .foregroundStyle(palette.ink)
                             .fixedSize()
                         if let key { Keycap(text: key, palette: palette, small: true) }
+                        if let gesture { Keycap(text: gesture, palette: palette, small: true) }
                     }
-                    .padding(.trailing, key == nil ? 9 : 4)
+                    .padding(.trailing, key == nil && gesture == nil ? 9 : 4)
                     .transition(.opacity)
                 }
             }
@@ -817,6 +821,8 @@ struct KeyHints: View {
     var loopEnd: LoopEnd?
     /// The waveform shows a close-up, which ⌘0 takes back to the whole song.
     var zoomed = false
+    /// The pointer rests on the record, and only its gestures and keys are listed.
+    var record: RecordHints? = nil
     /// A region loop is set, whose start 0 goes to over the waveform.
     var loop = false
     /// An instrument plays at another volume than 100%.
@@ -838,6 +844,11 @@ struct KeyHints: View {
 
     private var listed: [Hint] {
         switch style {
+        case _ where record != nil:
+            (record?.back.map { [Hint(keys: [RecordTurn.opensDown ? "swipe ↓" : "swipe ↑"], name: $0)] } ?? [])
+                + [Hint(keys: ["swipe ↔"], name: "skip")]
+                + (record?.restart == true ? [Hint(keys: ["2× click", "0"], name: "start over")] : [])
+                + (record?.seek == true ? [Hint(keys: ["←", "→"], name: "5 s"), Hint(keys: ["1–9"], name: "seek")] : [])
         case _ where waveform && loopEnd != nil:
             [Hint(keys: ["←", "→"], name: loopEnd == .start ? "nudge A" : "nudge B"), Hint(keys: ["⌥", "←", "→"], name: "by a beat"),
              Hint(keys: ["R"], name: "region loop"), Hint(keys: ["⌘", "+", "−"], name: "zoom")]
@@ -885,7 +896,7 @@ struct KeyHints: View {
         Group {
             // Over the waveform, the card's footer takes the two lines of the song's title and artist, since one line of
             // its keys is wider than the card.
-            if style == .footer, waveform, hints.count > 2 {
+            if style == .footer, waveform || record != nil, hints.count > 2 {
                 let half = hints.count / 2
                 VStack(spacing: 5) {
                     row(Array(hints.prefix(half)))
@@ -959,20 +970,27 @@ struct WaveformKeysSwap<Content: View>: View {
     var seek = false
     /// A region loop is set, whose start 0 goes to.
     var loop = false
+    /// The pointer rests on the record, whose gestures take the place of the content while the waveform's keys don't.
+    var record: RecordHints? = nil
     let palette: Palette
     @ViewBuilder let content: Content
 
     var body: some View {
-        let on = (wave.hovered || wave.loopEnd != nil) && wave.waveform != nil
+        let waveOn = (wave.hovered || wave.loopEnd != nil) && wave.waveform != nil
+        let recordOn = !waveOn && record != nil
         ZStack(alignment: alignment) {
-            content.opacity(on ? 0 : 1)
-            if on {
+            content.opacity(waveOn || recordOn ? 0 : 1)
+            if waveOn {
                 KeyHints(style: small ? .footer : .band, seek: seek, waveform: true, lanes: (wave.waveform?.stems != nil || StemModel.installed) && Preferences.shared.waveformStyle == .ribbon,
                          loopEnd: wave.loopEnd, zoomed: wave.zoom > 1, loop: loop, otherMode: "", palette: palette)
                     .transition(.opacity)
+            } else if let record {
+                KeyHints(style: small ? .footer : .band, record: record, otherMode: "", palette: palette)
+                    .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.12), value: on)
+        .animation(.easeOut(duration: 0.12), value: waveOn)
+        .animation(.easeOut(duration: 0.12), value: recordOn)
     }
 }
 
@@ -987,12 +1005,16 @@ struct BandKeys<Hints: View, Controls: View>: View {
     var loop = false
     var hintsOpacity = 1.0
     var pinsControls = false
+    /// The pointer rests on the record, whose gestures and keys take the bar while the waveform's keys don't.
+    var record: RecordHints? = nil
     let palette: Palette
     @ViewBuilder let hints: Hints
     @ViewBuilder let controls: Controls
 
     var body: some View {
-        let on = (wave.hovered || wave.loopEnd != nil) && wave.waveform != nil
+        let waveOn = (wave.hovered || wave.loopEnd != nil) && wave.waveform != nil
+        let recordOn = !waveOn && record != nil
+        let on = waveOn || recordOn
         let fades = on && !pinsControls
         HStack(spacing: 16) {
             hints.opacity(on ? 0 : hintsOpacity)
@@ -1002,14 +1024,19 @@ struct BandKeys<Hints: View, Controls: View>: View {
                 .allowsHitTesting(!fades)
         }
         .overlay(alignment: .leading) {
-            if on {
+            if waveOn {
                 KeyHints(seek: seek, waveform: true, lanes: (wave.waveform?.stems != nil || StemModel.installed) && Preferences.shared.waveformStyle == .ribbon,
                          loopEnd: wave.loopEnd, zoomed: wave.zoom > 1, loop: loop, otherMode: "", palette: palette)
                     .opacity(hintsOpacity)
                     .transition(.opacity)
+            } else if let record {
+                KeyHints(record: record, otherMode: "", palette: palette)
+                    .opacity(hintsOpacity)
+                    .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.12), value: on)
+        .animation(.easeOut(duration: 0.12), value: waveOn)
+        .animation(.easeOut(duration: 0.12), value: recordOn)
     }
 }
 

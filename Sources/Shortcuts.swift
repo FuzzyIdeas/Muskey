@@ -121,6 +121,7 @@ struct ShortcutsSheet: View {
             Row(caps: [.key("⇧"), .key("⌘"), .key("O")], name: "add files"),
             Row(caps: [.key("⇧"), .key("⌘"), .key("V")], name: "add copied songs"),
             Row(caps: [.gesture("swipe on song", symbol: "arrow.left.and.right")], name: "remove or play next"),
+            Row(caps: [.gesture("swipe up", symbol: "arrow.up")], name: "close queue", condition: "on its title, or at the edge of the list"),
         ])
         let notes = KeyGroup(name: "Notes", symbol: "music.quarternote.3", hue: 300, rows: [
             Row(caps: [.key("T")], name: "transcribe notes"),
@@ -134,6 +135,8 @@ struct ShortcutsSheet: View {
         let pointer = KeyGroup(name: "Mouse and trackpad", symbol: "computermouse", hue: 58, rows: [
             Row(caps: [.gesture("click record", symbol: "cursorarrow.click")], name: "play or pause"),
             Row(caps: [.gesture("swipe", symbol: "arrow.left.and.right")], name: "next or previous song"),
+            Row(caps: [.gesture("swipe down on record", symbol: "arrow.down")], name: "queue or album"),
+            Row(caps: [.gesture("double-click record", symbol: "cursorarrow.click.2")], name: "from the beginning"),
             Row(caps: [.gesture("scroll on instrument", symbol: "arrow.up.and.down")], name: "adjust volume"),
             Row(caps: [.gesture("scroll on tempo", symbol: "arrow.up.and.down")], name: "adjust tempo"),
             Row(caps: [.key("⌥"), .gesture("click instrument", symbol: "cursorarrow.click")], name: "solo instrument"),

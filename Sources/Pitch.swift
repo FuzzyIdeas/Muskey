@@ -942,6 +942,7 @@ enum PitchSelfTest {
 
         LyricsSelfTest.run(report: report)
         SongName.selfTest(report: report)
+        TrackpadSwipe.selfTest(report: report)
         LinkDetailsSelfTest.run(report: report)
         AlbumAddSelfTest.run(report: report)
 

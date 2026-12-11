@@ -218,6 +218,9 @@ struct RecordActions {
     var seekOff = "Seeking is off"
     /// A seek that waits for the stems of the new place, which the time bar and the waveform show.
     var seekWait: SeekWait?
+    /// Starts the song over, from a double click on the record.
+    var restart: () -> Void = {}
+    var restartable = false
 }
 
 /// A seek while the stems are separated as the song plays: the output is quiet until the stems of the new place are
@@ -315,7 +318,7 @@ struct RecordControls: ViewModifier {
             .environment(\.recordGlyph, glyph)
             .preference(key: RecordButtonsShown.self, value: shown)
             .contentShape(Circle())
-            .onTapGesture { actions.playPause() }
+            .onTapGesture(perform: click)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Play or pause")
             .accessibilityAddTraits(.isButton)
@@ -324,7 +327,7 @@ struct RecordControls: ViewModifier {
             .overlay {
                 if shown {
                     ZStack {
-                        CoverButton(size: cover, glyph: glyph, playing: playing, action: actions.playPause) { coverHovered = $0 }
+                        CoverButton(size: cover, glyph: glyph, playing: playing, action: click) { coverHovered = $0 }
                         RimGlyph(symbol: "backward.end.fill", size: rim, help: "Play the previous song", label: "Previous song") { actions.skip(-1) }
                             .offset(x: -spread, y: -lift)
                         RimGlyph(symbol: "forward.end.fill", size: rim, help: "Play the next song", label: "Next song") { actions.skip(1) }
@@ -335,6 +338,14 @@ struct RecordControls: ViewModifier {
                 }
             }
             .animation(.easeOut(duration: 0.15), value: shown)
+    }
+
+    /// A click plays or pauses, and a double click starts the song over, as a double tap on the iPhone's record does.
+    /// The second click plays or pauses again, which takes back the first one, so the song keeps playing, or stays
+    /// paused, from its start.
+    private func click() {
+        actions.playPause()
+        if NSApp.currentEvent?.clickCount == 2, actions.restartable { actions.restart() }
     }
 
     private func hover(_ inside: Bool) {

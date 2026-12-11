@@ -782,7 +782,13 @@ struct HUDCard: View {
                 } else {
                     if let track {
                         RecordDisc(track: track, artwork: model.artwork, spinning: model.shown && model.playing, side: record, flash: model.playFlash)
-                            .onHover { model.overRecord = $0 }
+                            .onHover {
+                                model.overRecord = $0
+                                model.overDisc = $0
+                            }
+                            // A swipe down that starts on the record turns the card over to the queue or the album.
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.discFrame = $0 }
+                            .onDisappear { model.discFrame = nil }
                             .transition(.opacity)
                     } else {
                         EmptyPlatter(side: record)
@@ -823,7 +829,7 @@ struct HUDCard: View {
             if let track {
                 VStack(spacing: 2) {
                     // The keys of the waveform take the place of the song's lines while the pointer is over it.
-                    WaveformKeysSwap(wave: model.wave, alignment: .center, small: true, seek: model.seekable, loop: model.loop != nil, palette: palette) {
+                    WaveformKeysSwap(wave: model.wave, alignment: .center, small: true, seek: model.seekable, loop: model.loop != nil, record: model.recordHints, palette: palette) {
                         VStack(spacing: 2) {
                             Text(track.title ?? "")
                                 .font(.system(size: 13, weight: .bold, design: .rounded))

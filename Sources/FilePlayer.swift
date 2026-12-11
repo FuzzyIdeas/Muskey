@@ -186,13 +186,14 @@ final class FilePlayer {
     }
 
     /// Files and links of the web, the first one played now and the rest after it. They replace the queue. `folders`
-    /// names the folder that a song was opened from, which Recents keeps in place of the song.
-    func open(_ urls: [URL], folders: [URL: URL] = [:]) {
+    /// names the folder that a song was opened from, which Recents keeps in place of the song. With `start`, the song
+    /// at that place plays first, and the songs before it stay in the queue for Previous.
+    func open(_ urls: [URL], folders: [URL: URL] = [:], start: Int = 0) {
         let urls = Self.playable(urls)
         guard !urls.isEmpty else { return }
         // Only a link has a download to look up, which reads the index of links: a folder of files would read it once per file.
         queue = urls.map { QueueItem(url: $0, cached: $0.isFileURL ? nil : cache.song(for: $0), folder: folders[$0]) }
-        play(queue[0].id)
+        play(queue[min(max(start, 0), queue.count - 1)].id)
         readDetails()
     }
 

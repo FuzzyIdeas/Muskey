@@ -1,0 +1,214 @@
+import AppKit
+import SwiftUI
+
+/// How the record turns over to its back (the queue, the album or Recents) and back again. Q turns it sideways like a
+/// sleeve, and a swipe turns it up and down under the fingers, which hold it part of the way until they lift. A turn
+/// back goes the way that the turn over went.
+final class RecordTurn: ObservableObject {
+    enum Axis { case sideways, upDown }
+
+    /// A swipe down turns the record over to its back and a swipe up turns it back, so the record turns with its top
+    /// edge coming down towards the eye. The iPhone's record goes the other way: a slide up turns it over to its track
+    /// list. This is the one place that decides it.
+    static let opensDown = true
+
+    @Published var axis = Axis.sideways
+    /// How far the fingers of a swipe hold the record turned, from 0 for the front to 1 for the back, until they lift.
+    @Published var held: Double?
+    /// The spring that finishes a swipe at the speed of the fingers, while it runs.
+    @Published var release: Animation?
+    /// Counts the releases, so that only the last one clears `release` when its spring is done.
+    var releases = 0
+}
+
+/// What a swipe down on the record turns it over to.
+enum RecordBackSide: String {
+    case queue
+    case album
+}
+
+/// The gestures and keys of the record, which its hints list while the pointer rests on it.
+struct RecordHints: Equatable {
+    /// What a swipe down shows on the back of the record ("queue", "album" or "recents"), nil with nothing there.
+    var back: String?
+    /// The arrows and the numbers move the song.
+    var seek = false
+    /// A double click and 0 start the song over.
+    var restart = false
+}
+
+/// The album of a song that was opened alone: the songs in the song's folder that carry the same album name. The back
+/// of the record shows them in place of a queue of one song, as the iPhone's record shows the album of a song played
+/// on its own.
+struct SongAlbum: Equatable {
+    var name: String
+    var artist: String?
+    var folder: URL
+    var songs: [QueueItem]
+    /// The file of the song that the album was found for.
+    var file: URL
+
+    /// The album of `file`, read from its folder: the audio files beside it with the same album name, in Finder's
+    /// order. Nil for a song without an album name or alone in its folder, and for a folder of more than 60 songs, which
+    /// is a collection rather than an album. The one place that answers it, so another way of finding albums can take
+    /// its place.
+    static func find(for file: URL) async -> SongAlbum? {
+        guard file.isFileURL else { return nil }
+        let folder = file.deletingLastPathComponent()
+        let keys: [URLResourceKey] = [.isRegularFileKey, .contentTypeKey]
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
+        let songs = files.filter { url in
+            guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true, let type = values.contentType else { return false }
+            return type.conforms(to: .audio) || type.conforms(to: .movie)
+        }
+        .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        guard songs.count > 1, songs.count <= 60, let mine = await QueueItem.details(file), let name = mine.album else { return nil }
+        var items: [QueueItem] = []
+        for song in songs {
+            guard let details = song == file ? mine : await QueueItem.details(song), details.album == name else { continue }
+            var item = QueueItem(url: song, cached: nil, folder: folder)
+            item.apply(details)
+            items.append(item)
+        }
+        guard items.count > 1 else { return nil }
+        return SongAlbum(name: name, artist: mine.artist, folder: folder, songs: items, file: file)
+    }
+
+    static func == (a: SongAlbum, b: SongAlbum) -> Bool {
+        a.name == b.name && a.artist == b.artist && a.file == b.file && a.songs.map(\.url) == b.songs.map(\.url)
+    }
+}
+
+/// The album of a song opened alone, on the back of the record: its name and the songs in it, with the one that plays
+/// in honey. A click plays the album from that song and turns the record back, as a tap on the iPhone's track list
+/// does. ↑ and ↓ move the highlight and Return plays it.
+struct AlbumView: View {
+    let album: SongAlbum
+    /// The file that plays.
+    let current: URL?
+    /// The song that Return plays.
+    var selection: UUID?
+    let palette: Palette
+    var compact = false
+    let play: (Int) -> Void
+    let close: () -> Void
+    /// Where the list is in the window, or nil once it is gone.
+    var frame: (CGRect?) -> Void = { _ in }
+    /// Room at the start of the title row, for the ✕ of the card in its corner.
+    var headerInset: CGFloat = 0
+
+    @Environment(\.renderingPreview) private var renderingPreview
+    @Environment(\.cornerLabelsShown) private var labelsShown
+    @State private var closeHovered = false
+    @State private var hovered: UUID?
+
+    private var summary: String {
+        let minutes = Int((album.songs.compactMap(\.duration).reduce(0, +) / 60).rounded())
+        return "\(album.songs.count) songs" + (minutes > 0 ? " · \(minutes) min" : "")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(album.name)
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(1)
+                    // Beside the record, the pill of Close album is as wide as the list, and the name steps aside too.
+                    .opacity(compact && (closeHovered || labelsShown) ? 0 : 1)
+                    .animation(.easeOut(duration: 0.15), value: closeHovered || labelsShown)
+                Text(summary)
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(palette.muted)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+                    // The pill of Close album opens over the count, which steps aside while it shows.
+                    .opacity(closeHovered || labelsShown ? 0 : 1)
+                    .animation(.easeOut(duration: 0.15), value: closeHovered || labelsShown)
+                Spacer(minLength: 0)
+                Color.clear.frame(width: 20, height: 20)
+            }
+            .overlay(alignment: .trailing) {
+                RoundButton(symbol: "xmark", help: "Close the album (esc)", label: "Close album", key: "esc", gesture: RecordTurn.opensDown ? "swipe ↑" : "swipe ↓",
+                            palette: palette, action: close)
+                    .onHover { closeHovered = $0 }
+            }
+            .padding(.horizontal, 4)
+            .padding(.leading, headerInset)
+            if renderingPreview {
+                // ImageRenderer draws no list, so `--render` gets the rows stacked.
+                VStack(spacing: 0) { ForEach(Array(album.songs.prefix(compact ? 6 : 8).enumerated()), id: \.element.id) { row($1, at: $0) } }
+                    .frame(maxHeight: .infinity, alignment: .top)
+            } else {
+                ScrollViewReader { reader in
+                    List {
+                        ForEach(Array(album.songs.enumerated()), id: \.element.id) { index, song in
+                            row(song, at: index)
+                                .id(song.id)
+                                .listRowInsets(EdgeInsets())
+                                .listRowSeparator(.hidden)
+                        }
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .environment(\.defaultMinListRowHeight, 20)
+                    .onAppear {
+                        if let playing = album.songs.first(where: { $0.url == current })?.id { reader.scrollTo(playing, anchor: .center) }
+                    }
+                    .onChange(of: selection) { _, id in
+                        guard let id else { return }
+                        withAnimation(.easeOut(duration: 0.15)) { reader.scrollTo(id) }
+                    }
+                }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame($0) }
+                .onDisappear { frame(nil) }
+            }
+        }
+    }
+
+    private func row(_ song: QueueItem, at index: Int) -> some View {
+        let lit = hovered == song.id
+        return Button { play(index) } label: {
+            SongRow(song: song, playing: song.url == current, compact: compact, palette: palette)
+                .padding(.vertical, 1)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(palette.ink.opacity(song.id == selection ? (lit ? 0.16 : 0.12) : lit ? 0.07 : 0)))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 ? song.id : (hovered == song.id ? nil : hovered) }
+        .contextMenu { Button("Play") { play(index) } }
+    }
+}
+
+/// The side of the HUD that turns over to the back of the record, turned the way that `turn` says and held by the
+/// fingers of a swipe. Only this view follows the swipe, so the rest of the HUD isn't drawn again while it goes on.
+struct RecordFlip<Front: View, Back: View>: View {
+    @ObservedObject var turn: RecordTurn
+    let flipped: Bool
+    /// Where the side is, in the window, for the swipes that start over it.
+    var frame: (CGRect?) -> Void = { _ in }
+    @ViewBuilder var front: Front
+    @ViewBuilder var back: Back
+
+    var body: some View {
+        FlipCard(flipped: flipped, axis: turn.axis, held: turn.held, release: turn.release) { front } back: { back }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame($0) }
+            .onDisappear { frame(nil) }
+    }
+}
+
+extension NSScrollView {
+    /// The content can move further towards its end, or towards its start, which a swipe that turns the record back
+    /// waits for.
+    func canScroll(towardsEnd: Bool) -> Bool {
+        guard let document = documentView else { return false }
+        let visible = contentView.bounds
+        let height = document.frame.height
+        // A flipped document starts at its top, where its y is 0. A list can rest a few points from its edge.
+        let slack: CGFloat = 4
+        let start = document.isFlipped ? visible.minY > -contentInsets.top + slack : visible.maxY < height + contentInsets.top - slack
+        let end = document.isFlipped ? visible.maxY < height + contentInsets.bottom - slack : visible.minY > -contentInsets.bottom + slack
+        return towardsEnd ? end : start
+    }
+}

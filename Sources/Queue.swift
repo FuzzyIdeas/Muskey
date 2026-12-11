@@ -188,7 +188,7 @@ struct QueueView: View {
                 Color.clear.frame(width: 20, height: 20)
             }
             .overlay(alignment: .trailing) {
-                RoundButton(symbol: "xmark", help: "Close the queue (Q)", label: "Close queue", key: "Q", palette: palette, action: close)
+                RoundButton(symbol: "xmark", help: "Close the queue (Q)", label: "Close queue", key: "Q", gesture: RecordTurn.opensDown ? "swipe ↑" : "swipe ↓", palette: palette, action: close)
                     .onHover { closeHovered = $0 }
             }
             .padding(.horizontal, 4)
@@ -378,7 +378,7 @@ struct RecentsView: View {
             .overlay(alignment: .trailing) {
                 HStack(spacing: 6) {
                     RoundButton(symbol: "trash", help: "Remove every song from Recents", label: "Clear recents", palette: palette, action: clear)
-                    RoundButton(symbol: "xmark", help: "Close the recents", label: "Close recents", palette: palette, action: close)
+                    RoundButton(symbol: "xmark", help: "Close the recents", label: "Close recents", gesture: RecordTurn.opensDown ? "swipe ↑" : "swipe ↓", palette: palette, action: close)
                 }
             }
             .padding(.horizontal, 4)
@@ -482,19 +482,28 @@ struct RecentsView: View {
 /// drawn the right way round. With Reduce Motion on, the two crossfade.
 struct FlipCard<Front: View, Back: View>: View {
     let flipped: Bool
+    /// Q turns the record sideways, and a swipe turns it up and down.
+    var axis = RecordTurn.Axis.sideways
+    /// How far the fingers of a swipe hold the record turned, from 0 for the front to 1 for the back. The record
+    /// follows them without an animation, and turns the rest of the way with `release` once they lift.
+    var held: Double? = nil
+    var release: Animation? = nil
     @ViewBuilder var front: Front
     @ViewBuilder var back: Back
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var progress: Double { held ?? (flipped ? 1 : 0) }
+
     var body: some View {
         if reduceMotion {
+            let backShown = progress > 0.5
             front
-                .opacity(flipped ? 0 : 1)
-                .overlay { back.opacity(flipped ? 1 : 0) }
-                .animation(.easeOut(duration: 0.15), value: flipped)
+                .opacity(backShown ? 0 : 1)
+                .overlay { back.opacity(backShown ? 1 : 0) }
+                .animation(.easeOut(duration: 0.15), value: backShown)
         } else {
-            Turn(angle: flipped ? 180 : 0, front: front, back: back)
-                .animation(FlipCard.turn, value: flipped)
+            Turn(angle: progress * 180, axis: axis, front: front, back: back)
+                .animation(held != nil ? nil : release ?? FlipCard.turn, value: progress)
         }
     }
 
@@ -506,6 +515,7 @@ struct FlipCard<Front: View, Back: View>: View {
 /// size of the front.
 private struct Turn<Front: View, Back: View>: View, Animatable {
     var angle: Double
+    let axis: RecordTurn.Axis
     let front: Front
     let back: Back
     var animatableData: Double {
@@ -517,6 +527,10 @@ private struct Turn<Front: View, Back: View>: View, Animatable {
         let backShown = angle > 90
         // At rest neither side is rotated, so the list of the queue takes clicks and scrolls where it is drawn.
         let turning = angle > 0 && angle < 180
+        // Sideways the right edge comes towards the eye. Up and down the top edge comes down towards the eye, as if the
+        // fingers pulled it, or the bottom edge comes up when a swipe up opens the back.
+        let around: (x: CGFloat, y: CGFloat, z: CGFloat) = axis == .sideways ? (0, 1, 0) : (1, 0, 0)
+        let sign: Double = axis == .upDown && RecordTurn.opensDown ? -1 : 1
         front
             .opacity(backShown ? 0 : 1)
             .allowsHitTesting(!backShown)
@@ -524,9 +538,9 @@ private struct Turn<Front: View, Back: View>: View, Animatable {
                 back
                     .opacity(backShown ? 1 : 0)
                     .allowsHitTesting(backShown)
-                    .rotation3DEffect(.degrees(turning ? 180 : 0), axis: (0, 1, 0))
+                    .rotation3DEffect(.degrees(turning ? 180 : 0), axis: around)
             }
-            .rotation3DEffect(.degrees(turning ? angle : 0), axis: (0, 1, 0), perspective: 0.4)
+            .rotation3DEffect(.degrees(turning ? sign * angle : 0), axis: around, perspective: 0.4)
     }
 }
 
