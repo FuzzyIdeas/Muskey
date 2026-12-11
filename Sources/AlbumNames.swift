@@ -322,6 +322,8 @@ enum AlbumNames {
             item(.iTunesMetadataTrackNumber, pair(tags.track, tags.tracks, length: 8), type: kCMMetadataBaseDataType_RawData),
             item(.iTunesMetadataDiscNumber, pair(tags.disc, tags.discs, length: 6), type: kCMMetadataBaseDataType_RawData),
             item(.iTunesMetadataCoverArt, cover as NSData?, type: kCMMetadataBaseDataType_JPEG),
+            // Add downloads to Music hands over only the songs with this encoder.
+            item(.iTunesMetadataEncodingTool, MusicPlace.muskey as NSString),
         ].compactMap { $0 }
     }
 

@@ -393,7 +393,7 @@ final class Preferences: ObservableObject {
     @Published var remoteFolders: [String] {
         didSet { defaults.set(remoteFolders, forKey: "remoteFolders") }
     }
-    /// Settings > Remote > Add new songs to Music: songs that arrive in the Music folders are handed to the Music app
+    /// Settings > Remote > Add downloads to Music: downloads that arrive in the Music folders are handed to the Music app
     /// through its Automatically Add folder (`MusicAutoAdd`). Off by default.
     @Published var addToMusic: Bool {
         didSet { defaults.set(addToMusic, forKey: "addToMusic") }
