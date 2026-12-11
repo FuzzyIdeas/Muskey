@@ -2038,7 +2038,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.shortcuts = false
             closeNotesPicker()
             if !model.shown { showSources() }
-            model.heldGlass = nil
+            // A glass held at its size stays held under Albums, which has a size of its own, so the layout comes back
+            // at the same size.
             // The record leaves from under the pointer, and its keys with it.
             model.overRecord = false
             if model.library.view == .recents { showLibraryRecents() }
@@ -2046,7 +2047,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.library.open()
             // The HUD takes the keyboard while Albums shows, so ← → ↩ and Escape work with the pointer anywhere.
             panel.makeKey()
-            log("albums: shown\(Self.logKeys ? ", the HUD \(panel.isKeyWindow ? "has" : "doesn't have") the keyboard, panel at \(panel.frame)" : "")")
+            log("albums: shown\(Self.logKeys ? ", the HUD \(panel.isKeyWindow ? "has" : "doesn't have") the keyboard, panel at \(panel.frame), glass \(model.glassFrame)" : "")")
         }
     }
 
@@ -2059,13 +2060,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.library.closed()
             withAnimation(Self.glassResize) { model.libraryShown = false }
             log("albums: closed")
-            if Self.logKeys { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.log("albums: panel at \(self?.panel.frame ?? .zero) after closing", .debug) } }
+            if Self.logKeys {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                    guard let self else { return }
+                    log("albums: panel at \(panel.frame) after closing, glass \(model.glassFrame), \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "nothing") in front, the HUD \(panel.isKeyWindow ? "has" : "doesn't have") the keyboard", .debug)
+                }
+            }
             guard model.shown, panel.isKeyWindow, !panel.takesKeys, NSApp.isActive,
                   !NSApp.windows.contains(where: { $0.isVisible && $0.styleMask.contains(.titled) }),
                   let lastOtherApp, lastOtherApp != .current
             else { return }
             log("albums: the keyboard goes back to \(Self.appName(lastOtherApp))", .debug)
-            lastOtherApp.activate()
+            // The HUD took the keyboard without bringing Muskey in front, so macOS still has that app in front, and
+            // activating it again did nothing: the letters typed after Albums closed went to the HUD.
+            if NSWorkspace.shared.frontmostApplication == lastOtherApp { NSApp.deactivate() } else { lastOtherApp.activate() }
         }
     }
 

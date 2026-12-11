@@ -815,9 +815,12 @@ struct AlbumCabinetView<Recents: View>: View {
                 hint(["↩"], "play")
                 riffle
             case .recents:
-                hint(["↑", "↓"], "select")
-                hint(["↩"], "play")
-                hint(["⌫"], "remove")
+                // An empty Recents has nothing to select, play or remove.
+                if recentsCount > 0 {
+                    hint(["↑", "↓"], "select")
+                    hint(["↩"], "play")
+                    hint(["⌫"], "remove")
+                }
             }
             hint(["1", "2", "3"], "view")
             hint(["esc"], "close")
