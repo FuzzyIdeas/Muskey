@@ -6,12 +6,12 @@ import XCTest
 @MainActor
 final class AlbumShelvesTests: XCTestCase {
     private func song(_ path: String, title: String? = nil, artist: String = "Ada Vale", album: String = "Low Tide", track: Int = 0,
-                      disc: Int = 1, mac: String? = nil, albumFromFolder: Bool? = false, untagged: Bool? = false) -> Song {
+                      disc: Int = 1, mac: String? = nil, albumFromFolder: Bool? = false, untagged: Bool? = false, alone: Bool? = nil) -> Song {
         let name = title ?? ((path as NSString).lastPathComponent as NSString).deletingPathExtension
         let source: SongSource = mac.map { .mac(macID: $0, songID: path) } ?? .local(path: path)
         let id = mac.map { "mac:\($0):\(path)" } ?? "local:\(path)"
         return Song(id: id, source: source, title: name, artist: artist, album: album, trackNumber: track, discNumber: disc, duration: 200,
-                    size: 1000, untagged: untagged, albumFromFolder: albumFromFolder)
+                    size: 1000, untagged: untagged, albumFromFolder: albumFromFolder, downloadedAlone: alone)
     }
 
     // MARK: Live
@@ -139,6 +139,12 @@ final class AlbumShelvesTests: XCTestCase {
         let mixed = Album(id: "a", title: "Low Tide", artist: "Ada Vale",
                           songs: [song("Ada Vale/Low Tide/01 One.m4a", track: 1), song("Ada Vale - Two.m4a", title: "Two")])
         XCTAssertTrue(FullAlbums.misses(mixed, hints: [:]), "an album with one song downloaded alone")
+        let moved = Album(id: "a", title: "Low Tide", artist: "Ada Vale",
+                          songs: [song("Ada Vale/Low Tide/01 One.m4a", track: 1), song("Ada Vale/Low Tide/Two.m4a", title: "Two", alone: true)])
+        XCTAssertTrue(FullAlbums.misses(moved, hints: [:]), "a song downloaded alone that a Mac moved into its album's folder")
+        let unmarked = Album(id: "a", title: "Low Tide", artist: "Ada Vale",
+                             songs: [song("Ada Vale/Low Tide/01 One.m4a", track: 1), song("Ada Vale/Low Tide/Two.m4a", title: "Two", alone: false)])
+        XCTAssertFalse(FullAlbums.misses(unmarked, hints: [:]), "an unnumbered song in an album's folder that Muskey didn't download alone")
         let mac = Album(id: "a", title: "Low Tide", artist: "Ada Vale", songs: (1 ... 4).map { song("Ada Vale - \($0).m4a", mac: "m") })
         XCTAssertFalse(FullAlbums.misses(mac, hints: [:]), "the Mac's files")
         var shelf = loose
