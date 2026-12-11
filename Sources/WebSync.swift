@@ -38,11 +38,15 @@ enum WebSync {
     nonisolated(unsafe) static var testRecordingsFolder: URL?
     static var recordingsFolder: URL? {
         if let testRecordingsFolder { return testRecordingsFolder }
-        guard let folder else { return nil }
-        let path = folder.standardizedFileURL.path
-        let music = MusicFolderApps.musicFolder
-        guard path == music || path.hasPrefix(music + "/") else { return nil }
-        return FileManager.default.homeDirectoryForCurrentUser.appending(path: "Audio/Recordings", directoryHint: .isDirectory)
+        #if os(macOS)
+            guard let folder else { return nil }
+            let path = folder.standardizedFileURL.path
+            let music = MusicFolderApps.musicFolder
+            guard path == music || path.hasPrefix(music + "/") else { return nil }
+            return FileManager.default.homeDirectoryForCurrentUser.appending(path: "Audio/Recordings", directoryHint: .isDirectory)
+        #else
+            return nil
+        #endif
     }
 
     /// The folder that holds a path of the listing, and the path inside that folder.
