@@ -54,9 +54,10 @@ struct SongAlbum: Equatable {
     /// is a collection rather than an album.
     static func find(for file: URL) async -> SongAlbum? {
         guard file.isFileURL else { return nil }
-        // A song whose tags weren't read yet is grouped under its folder's name, and its folder is read instead.
-        if let album = await MacAlbums.album(of: file), !album.untagged {
-            guard album.songs.count > 1, album.songs.count <= 60 else { return nil }
+        // A song whose tags weren't read yet is grouped under its folder's name, or alone while the tags of the rest of
+        // its album aren't read, and its folder is read instead.
+        if let album = await MacAlbums.album(of: file), !album.untagged, album.songs.count > 1 {
+            guard album.songs.count <= 60 else { return nil }
             let opened = realPath(file.path)
             var items: [QueueItem] = []
             for song in album.songs {
