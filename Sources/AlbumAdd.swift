@@ -342,6 +342,9 @@ final class AlbumJob: @unchecked Sendable {
     /// The folder that `muskey --add -o` names, which the album goes into instead of the synced folder. Its songs are
     /// checked only against the songs already in that folder.
     let into: URL?
+    /// `into` is one of the folders in Settings > Remote, where the link hotkey adds albums on a Mac without a synced
+    /// folder, so the album's songs are checked against every song of those folders, as they are for the synced folder.
+    let library: Bool
     fileprivate(set) var status: AlbumStatus
     /// The album's folder, for Show in Finder.
     fileprivate(set) var folder: URL?
@@ -353,10 +356,11 @@ final class AlbumJob: @unchecked Sendable {
     /// Set with `cancelled`, for the threads that watch yt-dlp.
     let stop = StopFlag()
 
-    init(link: String, quiet: Bool, into: URL? = nil) {
+    init(link: String, quiet: Bool, into: URL? = nil, library: Bool = false) {
         self.link = link
         self.quiet = quiet
         self.into = into
+        self.library = library
         status = AlbumStatus(id: id, link: link)
     }
 }
@@ -406,10 +410,11 @@ final class AlbumJob: @unchecked Sendable {
     var busy: Bool { jobs.values.contains { $0.started && !$0.status.done } }
 
     /// Adds the album of a link after the albums that are being added already, into the synced folder or into
-    /// `folder`. A link that is being added into the same place gives the job that adds it.
-    func add(_ link: String, quiet: Bool = false, into folder: URL? = nil) -> AlbumJob {
+    /// `folder`, which is a folder of the library with `library`. A link that is being added into the same place gives
+    /// the job that adds it.
+    func add(_ link: String, quiet: Bool = false, into folder: URL? = nil, library: Bool = false) -> AlbumJob {
         if let running = jobs.values.first(where: { $0.link == link && $0.into == folder && !$0.status.done && !$0.cancelled }) { return running }
-        let job = AlbumJob(link: link, quiet: quiet, into: folder)
+        let job = AlbumJob(link: link, quiet: quiet, into: folder, library: library)
         // An album that was added is asked about for a while after, by a phone that was in the background.
         jobs = jobs.filter { Date().timeIntervalSince(finished[$0.key] ?? Date()) < 3600 }
         jobs[job.id] = job
@@ -515,7 +520,7 @@ final class AlbumJob: @unchecked Sendable {
 
         // Songs that the library has, and songs of the same artist in the folder that the album goes into.
         let artistFolder = (root ?? downloads).appending(path: AlbumNames.safeName(plan.artist))
-        var library = job.into == nil ? await librarySongs() : []
+        var library = job.into == nil || job.library ? await librarySongs() : []
         if root != nil { library += await AlbumDownload.songs(in: artistFolder) } else { library += await AlbumDownload.songs(in: folder) }
         // The titles of a large library take seconds to clean up, which would stop the HUD if they ran on the main thread.
         let titles = plan.songs.map { (title: $0.tags.title, artist: $0.tags.artist) }

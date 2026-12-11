@@ -72,6 +72,16 @@ enum OpenActivity: Equatable {
     case albumAdded(name: String, inDownloads: Bool)
     /// Some songs of the album couldn't be downloaded, and Retry adds the ones that are missing.
     case albumFailed(name: String)
+    /// The link hotkey downloads a song into the library, named `song` until the page names it.
+    case addingSong(name: String, progress: Double?)
+    /// The song is in the library, and Show in Finder shows its file.
+    case songAdded(name: String)
+    /// The song couldn't be downloaded, and Retry tries again. A link to a list that isn't an album offers nothing.
+    case songFailed(name: String, retry: Bool)
+    /// The link hotkey found no link on the clipboard, and Retry reads it again.
+    case noLink
+    /// The Mac has neither a synced folder nor a folder in Settings > Remote, and Open Settings shows them.
+    case noLibrary
 }
 
 /// Plays the songs that Muskey opens: files, links to audio and video files, and pages that yt-dlp downloads from.

@@ -320,6 +320,13 @@ actor WebLibrary {
         return (found.key?.code, found.bpm)
     }
 
+    /// The tags of a file as the iPhone gets them, for `--add-link`.
+    static func describe(_ url: URL) async -> String? {
+        guard let tags = await read(url) else { return nil }
+        return "title \(tags.title ?? "none"), artist \(tags.artist ?? "none"), album \(tags.album ?? "none"), track \(tags.track), "
+            + String(format: "%.1f s, ", tags.duration) + (tags.cover ? "cover" : "no cover")
+    }
+
     /// The tags of one file, the hash of its content, and whether it carries a cover. The title, artist and album are
     /// read as Recents reads them, so the keys that Muskey remembers by them match.
     private static func read(_ url: URL) async -> Tags? {

@@ -11,6 +11,8 @@ struct ShortcutsSheet: View {
     let hotkey: String
     /// The hotkey shows the sources, and a double press listens (Settings > General > Hotkey action).
     var sourcesFirst = false
+    /// The link hotkey from Settings, which downloads the copied link into the library.
+    var linkHotkey = Shortcut.link.symbols
     let palette: Palette
     let close: () -> Void
 
@@ -94,6 +96,7 @@ struct ShortcutsSheet: View {
             Row(caps: [.key("⌘"), .key("V")], name: "play copied file or link"),
             Row(caps: [.key("⌘"), .key("O")], name: "open file"),
             Row(caps: [.key("⌘"), .key("L")], name: "open URL"),
+            Row(caps: [.key(linkHotkey)], name: "download copied link"),
             Row(caps: [.key("esc")], name: "cancel", condition: "while a song opens"),
             Row(caps: [.key("⌫")], name: "continue in background", condition: "while a song opens"),
         ])

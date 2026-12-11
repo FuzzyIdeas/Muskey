@@ -332,6 +332,12 @@ enum AlbumNames {
     /// The file is written under a hidden name next to `target` and then renamed, so the folder sync never sends half
     /// a file.
     static func write(_ source: URL, tags: AlbumTags, cover: Data?, to target: URL) async -> URL? {
+        await write(source, metadata: metadata(tags, cover: cover), to: target)
+    }
+
+    /// Writes the audio into an M4A at `target` with these tags, as `write(_:tags:cover:to:)` does, for a song that
+    /// isn't part of an album.
+    static func write(_ source: URL, metadata items: [AVMetadataItem], to target: URL) async -> URL? {
         let fm = FileManager.default
         try? fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         let hidden = target.deletingLastPathComponent().appending(path: ".muskey-\(UUID().uuidString).m4a")
@@ -343,7 +349,7 @@ enum AlbumNames {
         var written = false
         for preset in video ? [AVAssetExportPresetAppleM4A] : [AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A] where !written {
             guard let export = AVAssetExportSession(asset: asset, presetName: preset) else { continue }
-            export.metadata = metadata(tags, cover: cover)
+            export.metadata = items
             try? fm.removeItem(at: hidden)
             written = (try? await export.export(to: hidden, as: .m4a)) != nil
         }

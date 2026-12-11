@@ -689,7 +689,8 @@ struct HUDView: View {
                 // Every key and gesture, in place of the layout that they work on, until ?, Escape or the ✕ closes
                 // them. A key opens them, so they show at once.
                 ShortcutsSheet(card: model.card, otherMode: model.key.map { $0.minor != model.relative ? "major" : "minor" } ?? "major",
-                               hotkey: Preferences.shared.hotkey.symbols, sourcesFirst: Preferences.shared.hotkeyAction == .sources, palette: palette) { model.shortcuts = false }
+                               hotkey: Preferences.shared.hotkey.symbols, sourcesFirst: Preferences.shared.hotkeyAction == .sources,
+                               linkHotkey: Preferences.shared.linkHotkey.symbols, palette: palette) { model.shortcuts = false }
             } else if focus {
                 lyricsFocus(palette)
             } else if model.card, let picking = model.notesPicking {
@@ -1737,6 +1738,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if TestFlags.has("--links-selftest") { exit(LinkDetailsSelfTest.run()) }
         if let link = TestFlags.value("--link-details") { LinkDetailsSelfTest.read(link) }
         if let link = TestFlags.value("--add-album"), let folder = TestFlags.value("--add-album-to") { AlbumAddSelfTest.add(link, into: folder) }
+        if let link = TestFlags.value("--add-link"), let folder = TestFlags.value("--add-link-to") { LinkAddSelfTest.run(link, into: folder) }
         if let path = TestFlags.value("--stems-cache") { exit(CachedStemsTest.runFile(path, speed: TestFlags.value("--speed").flatMap(Double.init) ?? 1)) }
         let app = NSApplication.shared
         app.delegate = delegate
@@ -2807,6 +2809,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.registerMicHotKey(recording ? nil : shortcut)
             self?.model.micHotkey = shortcut.symbols
         }.store(in: &prefChanges)
+        prefs.$linkHotkey.combineLatest(prefs.$recordingLinkHotkey).sink { [weak self] shortcut, recording in
+            self?.registerLinkHotKey(recording ? nil : shortcut)
+        }.store(in: &prefChanges)
         prefs.$launchAtLogin.sink { [weak self] in self?.updateLoginItem($0) }.store(in: &prefChanges)
         prefs.$relativeKeys.sink { [weak self] in self?.model.relativeKeys = $0 }.store(in: &prefChanges)
         prefs.$waveform.dropFirst().sink { [weak self] shown in
@@ -3006,6 +3011,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         filePlayer.onActivity = { [weak self] in self?.openActivity = $0 }
         MainActor.assumeIsolated {
             AlbumAdder.shared.onChange = { [weak self] in self?.albumChanged($0) }
+            LinkAdder.shared.onActivity = { [weak self] in self?.linkActivity = $0 }
             MusicAutoAdd.shared.start()
         }
         filePlayer.onPlaying = { [weak self] in self?.filePlays() }
@@ -3015,6 +3021,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         activityPill.onRetry = { [weak self] in
             guard let self else { return }
+            if pillShowsLink { return MainActor.assumeIsolated { LinkAdder.shared.retry() } }
             if openActivity == nil, case .saveFailed = saveActivity { return retrySave() }
             if openActivity == nil, case .recordingFailed = saveActivity {
                 saveActivity = nil
@@ -3023,13 +3030,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if openActivity == nil, saveActivity == nil, case .albumFailed = albumActivity, let job = albumShown {
                 albumActivity = nil
                 // The songs that were added are in the library now, so only the missing ones download again.
-                return albumChanged(MainActor.assumeIsolated { AlbumAdder.shared.add(job.link, into: job.into) })
+                return albumChanged(MainActor.assumeIsolated { AlbumAdder.shared.add(job.link, into: job.into, library: job.library) })
             }
             filePlayer.retry()
         }
-        activityPill.onInstall = { [weak self] in self?.filePlayer.installDownloader() }
+        activityPill.onInstall = { [weak self] in
+            guard let self else { return }
+            if pillShowsLink { return MainActor.assumeIsolated { LinkAdder.shared.installDownloader() } }
+            filePlayer.installDownloader()
+        }
+        activityPill.onSettings = { [weak self] in
+            MainActor.assumeIsolated { LinkAdder.shared.dismiss() }
+            SettingsRoute.shared.pane = .remote
+            self?.settingsWindow.show()
+        }
         activityPill.onDismiss = { [weak self] in
             guard let self else { return }
+            if pillShowsLink { return MainActor.assumeIsolated { LinkAdder.shared.dismiss() } }
             if openActivity != nil { filePlayer.dismiss() } else if saveActivity != nil { saveActivity = nil } else { albumActivity = nil }
         }
         model.onOpenRetry = { [weak self] in self?.filePlayer.retry() }
@@ -3037,6 +3054,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onOpenCancel = { [weak self] in self?.cancelOpening() }
         model.onOpenBackground = { [weak self] in self?.continueOpeningInBackground() }
         activityPill.onReveal = { [weak self] in
+            if self?.pillShowsLink == true { return MainActor.assumeIsolated { LinkAdder.shared.reveal() } }
             if self?.saveActivity == nil, case .albumAdded = self?.albumActivity, let folder = self?.albumShown?.folder {
                 NSWorkspace.shared.activateFileViewerSelecting([folder])
                 self?.albumActivity = nil
@@ -4280,8 +4298,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The pill at the top right shows a song that opens only while the HUD doesn't, and a save once that is done.
     private func syncActivityPill() {
-        let onHUD = state != .idle && model.saving == nil && !openingInBackground
-        activityPill.show(onHUD ? saveActivity ?? albumActivity : openActivity ?? saveActivity ?? albumActivity)
+        activityPill.show(pillOnHUD ? saveActivity ?? linkActivity ?? albumActivity : openActivity ?? saveActivity ?? linkActivity ?? albumActivity)
+    }
+
+    /// The HUD shows the song that opens, so the pill leaves it out.
+    private var pillOnHUD: Bool { state != .idle && model.saving == nil && !openingInBackground }
+
+    /// The pill shows what the link hotkey does, so its buttons act on that.
+    private var pillShowsLink: Bool {
+        linkActivity != nil && saveActivity == nil && (pillOnHUD || openActivity == nil)
     }
 
     /// Cancel, and the ✕ of a failure: the HUD shows what it showed before, or closes if the song opened it.
@@ -7000,6 +7025,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         didSet { if albumActivity != oldValue { syncActivityPill() } }
     }
     private var albumShown: AlbumJob?
+    /// The link hotkey: the song that it adds, or why it added nothing. It shows before Add Album, whose albums take
+    /// minutes, and after a song that opens and a save.
+    private var linkActivity: OpenActivity? {
+        didSet { if linkActivity != oldValue { syncActivityPill() } }
+    }
 
     private func albumChanged(_ job: AlbumJob) {
         // An album that the iPhone adds with Hide HUD for phone actions on shows nothing on the Mac.
@@ -9943,6 +9973,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recordingRedetect: DispatchWorkItem?
     private var recoveredURL: URL?
 
+    private var linkHotKey: HotKey?
+
+    /// Settings > General > Link hotkey, which downloads the copied link into the library.
+    private func registerLinkHotKey(_ shortcut: Shortcut?) {
+        linkHotKey = nil
+        prefs.linkHotkeyFailed = false
+        guard let shortcut else { return }
+        do {
+            linkHotKey = try HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers) { [weak self] in
+                self?.log("link hotkey", .debug)
+                MainActor.assumeIsolated { _ = LinkAdder.shared.addCopied() }
+            }
+        } catch {
+            prefs.linkHotkeyFailed = true
+            log("\(error); is \(shortcut.symbols) taken by another app?", .error)
+        }
+    }
+
     private func registerMicHotKey(_ shortcut: Shortcut?) {
         micHotKey = nil
         prefs.micHotkeyFailed = false
@@ -10877,6 +10925,11 @@ extension EnvironmentValues {
         ("pill-album-added", .albumAdded(name: "Harbour Lights", inDownloads: false)),
         ("pill-album-downloads", .albumAdded(name: "Harbour Lights", inDownloads: true)),
         ("pill-album-failed", .albumFailed(name: "Harbour Lights")),
+        // The link hotkey: a song before and after its page names it, added, failed, a list that isn't an album, and
+        // the two failures that come before any download.
+        ("pill-song-starting", .addingSong(name: "song", progress: nil)), ("pill-song-adding", .addingSong(name: "Paper Lanterns", progress: 0.45)),
+        ("pill-song-added", .songAdded(name: "Paper Lanterns")), ("pill-song-failed", .songFailed(name: "Paper Lanterns", retry: true)),
+        ("pill-song-list", .songFailed(name: "Road Trip", retry: false)), ("pill-no-link", .noLink), ("pill-no-library", .noLibrary),
     ]
     // Open URL, empty, with a link that was downloaded before and the songs under it, and after Return on text
     // that can't be opened.

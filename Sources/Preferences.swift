@@ -12,6 +12,8 @@ struct Shortcut: Codable, Equatable {
     static let `default` = Shortcut(keyCode: kVK_ANSI_M, modifiers: controlKey | cmdKey, key: "M")
     /// The hotkey with Option: records from the microphone.
     static let mic = Shortcut(keyCode: kVK_ANSI_M, modifiers: controlKey | optionKey | cmdKey, key: "M")
+    /// Downloads the link on the clipboard into the library. macOS and the keys over the HUD (L, ⌘L, ⇧⌘L) leave ⌃⌥⌘L free.
+    static let link = Shortcut(keyCode: kVK_ANSI_L, modifiers: controlKey | optionKey | cmdKey, key: "L")
 
     init(keyCode: Int, modifiers: Int, key: String) {
         self.keyCode = keyCode
@@ -202,6 +204,12 @@ final class Preferences: ObservableObject {
         didSet { defaults.set(try? JSONEncoder().encode(micHotkey), forKey: "micHotkey") }
     }
     @Published var micHotkeyFailed = false
+    /// Downloads the link on the clipboard into the library, a song or a whole album (Settings > General > Link hotkey).
+    @Published var linkHotkey: Shortcut {
+        didSet { defaults.set(try? JSONEncoder().encode(linkHotkey), forKey: "linkHotkey") }
+    }
+    @Published var linkHotkeyFailed = false
+    @Published var recordingLinkHotkey = false
     /// The microphone that records, by its unique ID, empty for the one that macOS uses (Settings > Listening >
     /// Microphone). Its name is kept for the message when it isn't there.
     @Published var micDevice: String {
@@ -410,6 +418,7 @@ final class Preferences: ObservableObject {
         hotkey = defaults.data(forKey: "hotkey").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .default
         hotkeyAction = defaults.string(forKey: "hotkeyAction").flatMap(HotkeyAction.init) ?? .listen
         micHotkey = defaults.data(forKey: "micHotkey").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .mic
+        linkHotkey = defaults.data(forKey: "linkHotkey").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .link
         micDevice = defaults.string(forKey: "micDevice") ?? ""
         micDeviceName = defaults.string(forKey: "micDeviceName") ?? ""
         micSensitivity = defaults.data(forKey: "micSensitivity").flatMap { try? JSONDecoder().decode(RecordingSensitivity.self, from: $0) } ?? RecordingSensitivity()

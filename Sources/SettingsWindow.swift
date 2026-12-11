@@ -259,6 +259,12 @@ private struct GeneralPane: View {
                     Text("Microphone hotkey").frame(minHeight: 24)
                 }
                 .padding(.vertical, -2)
+                LabeledContent {
+                    ShortcutRecorder(shortcut: $prefs.linkHotkey, recording: $prefs.recordingLinkHotkey, failed: prefs.linkHotkeyFailed, standard: .link)
+                } label: {
+                    Text("Link hotkey")
+                    Text("Download the copied link into the library")
+                }
             }
             Section("Trackpad") {
                 Toggle(isOn: $prefs.naturalSwipes) {

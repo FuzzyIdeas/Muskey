@@ -9,6 +9,7 @@ final class ActivityPill {
     var onInstall: () -> Void = {}
     var onDismiss: () -> Void = {}
     var onReveal: () -> Void = {}
+    var onSettings: () -> Void = {}
 
     private let model = ActivityPillModel()
     private static let size = CGSize(width: 460, height: 64)
@@ -31,6 +32,7 @@ final class ActivityPill {
         model.retry = { [weak self] in self?.onRetry() }
         model.install = { [weak self] in self?.onInstall() }
         model.reveal = { [weak self] in self?.onReveal() }
+        model.settings = { [weak self] in self?.onSettings() }
         model.dismiss = { [weak self] in
             self?.show(nil)
             self?.onDismiss()
@@ -66,6 +68,7 @@ final class ActivityPillModel: ObservableObject {
     var install: () -> Void = {}
     var dismiss: () -> Void = {}
     var reveal: () -> Void = {}
+    var settings: () -> Void = {}
 }
 
 struct ActivityPillView: View {
@@ -118,6 +121,16 @@ struct ActivityPillView: View {
             done(inDownloads ? "\(name) added to Downloads" : "\(name) added") { button("Show in Finder", action: model.reveal) }
         case let .albumFailed(name):
             failure("Adding \(name) failed") { button("Retry", action: model.retry) }
+        case let .addingSong(name, progress):
+            working("Adding \(name)", progress: progress)
+        case let .songAdded(name):
+            done("\(name) added") { button("Show in Finder", action: model.reveal) }
+        case let .songFailed(name, retry):
+            failure("Adding \(name) failed") { if retry { button("Retry", action: model.retry) } }
+        case .noLink:
+            failure("No link copied") { button("Retry", action: model.retry) }
+        case .noLibrary:
+            failure("No library folder") { button("Open Settings", action: model.settings) }
         }
     }
 
