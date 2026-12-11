@@ -44,6 +44,10 @@ struct Song: Identifiable, Hashable, Codable, Sendable {
     /// True for a file with an artist tag but no album tag, whose album is then its folder's name, or "iPhone" at the
     /// top of the Muskey folder. Nil when unknown, as for the songs of an index written before it was read.
     var albumFromFolder: Bool?
+    /// True for a song that a link downloaded on its own: Muskey is its encoder and it has no track number. A Mac with
+    /// Add downloads to Music moves such a song from the top of the folder into the place that Music gives it, so this
+    /// still marks it there. Nil for the songs of an index written before it was read.
+    var downloadedAlone: Bool?
 
     var isLocal: Bool {
         if case .local = source { return true }

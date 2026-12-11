@@ -19,7 +19,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "MusicAutoAdd")
 /// replaces any file that is already at that place, even a different song. So a song is handed over only when it
 /// already sits at the place that Music gives it: Music then replaces it with an identical copy, and its library gets
 /// the song where it is. A song anywhere else inside the media folder, like a link download at the top of the folder,
-/// would end up there twice, so it is left alone. A song outside the media folder is copied in, as Add to Library does.
+/// would end up there twice, so it is moved to that place first, unless another file is there. A song outside the
+/// media folder is copied in, as Add to Library does.
 ///
 /// The songs that were in the folders when the setting was turned on, or when a folder was added, are never handed
 /// over: only the ones that arrive after.
@@ -234,16 +235,30 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "MusicAutoAdd")
         }
         let target = media.appending(path: place)
         let inside = Self.key(url.path).hasPrefix(Self.key(realPath(media.path)) + "/")
+        var song = url
         if inside, Self.key(url.path) != Self.key(realPath(target.path)) {
-            // Music would put a second copy at its own place, so the song stays out of Music.
-            return log.info("not added to Music, it isn't at the place Music would give it: \(url.path, privacy: .public)")
+            // Handed over where it is, the song would be filed a second time at the place that Music gives it, so it
+            // is moved there first. A file that is already there, even another song, is never replaced.
+            let fm = FileManager.default
+            guard !fm.fileExists(atPath: target.path) else {
+                return log.info("not added to Music, another file is at its place: \(target.path, privacy: .public)")
+            }
+            state.known.insert(Self.key(target.path))
+            do {
+                try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.moveItem(at: url, to: target)
+                song = target
+                log.info("moved to the place Music gives it: \(url.path, privacy: .public) to \(place, privacy: .public)")
+            } catch {
+                return log.error("couldn't move a song to the place Music gives it: \(error.localizedDescription, privacy: .public)")
+            }
         }
         state.known.insert(Self.key(target.path))
         dirty = true
         saveState()
         do {
-            try Self.copy(url, into: add)
-            log.info("handed to Music: \(url.path, privacy: .public)")
+            try Self.copy(song, into: add)
+            log.info("handed to Music: \(song.path, privacy: .public)")
         } catch {
             log.error("couldn't hand a song to Music: \(error.localizedDescription, privacy: .public)")
         }

@@ -427,9 +427,14 @@ final class Library {
             }
         }
         var disc = 1
+        var fromMuskey = false
         if let all = try? await asset.load(.metadata) {
             for item in all {
                 guard let identifier = item.identifier else { continue }
+                if identifier == .iTunesMetadataEncodingTool || identifier == .id3MetadataEncodedWith {
+                    fromMuskey = (try? await item.load(.stringValue))?.hasPrefix(AlbumNames.encoder) == true
+                    continue
+                }
                 let isTrack = identifier == .iTunesMetadataTrackNumber || identifier == .id3MetadataTrackNumber
                 let isDisc = identifier == .iTunesMetadataDiscNumber || identifier == .id3MetadataPartOfASet
                 guard isTrack || isDisc else { continue }
@@ -453,7 +458,8 @@ final class Library {
                     artist: artist.isEmpty ? (folderName == "Documents" ? "iPhone" : folderName) : artist,
                     album: album.isEmpty ? (folderName == "Documents" ? "iPhone" : folderName) : album,
                     trackNumber: track, discNumber: disc, duration: duration.isFinite ? duration : 0, size: size,
-                    contentHash: ContentHash.of(file), untagged: artist.isEmpty, albumFromFolder: !artist.isEmpty && album.isEmpty)
+                    contentHash: ContentHash.of(file), untagged: artist.isEmpty, albumFromFolder: !artist.isEmpty && album.isEmpty,
+                    downloadedAlone: fromMuskey && track == 0)
     }
 }
 

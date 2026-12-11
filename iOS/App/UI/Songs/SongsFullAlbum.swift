@@ -21,14 +21,15 @@ final class FullAlbums {
     /// The most albums of a search that are read before giving up on a match.
     static let candidates = 3
 
-    /// Full Album shows on an album of the tags that holds a song that a link downloaded alone: a file at the top of
-    /// the iPhone's files, which is where those land, with no track number. Whole albums whose files have no track
+    /// Full Album shows on an album of the tags that holds a song that a link downloaded alone: a file with no track
+    /// number at the top of the iPhone's files, which is where those land, or one that Muskey marked as downloaded
+    /// alone after a Mac moved it into the place that Music gives it. Whole albums whose files have no track
     /// numbers are left alone, and so are albums with some of their tracks left out on purpose. It needs the iPhone's
     /// yt-dlp, which searches for the album.
     static func misses(_ album: Album, hints: [String: Int]) -> Bool {
         guard album.shelf == nil, !album.untagged else { return false }
         return album.songs.contains { song in
-            song.isLocal && song.source.path?.contains("/") == false && song.trackNumber == 0
+            song.isLocal && (song.source.path?.contains("/") == false || song.downloadedAlone == true) && song.trackNumber == 0
                 && hints[AlbumNames.matchKey(song.title, artist: song.artist)] == nil
         }
     }
