@@ -21,9 +21,75 @@ enum AlbumsGlass {
     static var height: CGFloat { header + CabinetLayout.height + 1 + hints }
     /// Room at the start of the title row for the HUD's ✕.
     static let closeInset: CGFloat = 40
+    /// The list of the artists in Artists, beside the riffle of the picked artist's albums.
+    static let artists: CGFloat = 250
+    /// The list of Recents, in the middle of the glass.
+    static let recents: CGFloat = 600
 }
 
 // MARK: Model
+
+/// What Albums shows: every album in a riffle, the artists in a list beside a riffle of the picked artist's albums, or
+/// the songs that Muskey Player played last. 1, 2 and 3 pick one, and Albums opens on the one that showed last.
+enum LibraryView: String, CaseIterable, Identifiable {
+    case albums, artists, recents
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .albums: "Albums"
+        case .artists: "Artists"
+        case .recents: "Recents"
+        }
+    }
+
+    /// The number key that shows it.
+    var key: String {
+        switch self {
+        case .albums: "1"
+        case .artists: "2"
+        case .recents: "3"
+        }
+    }
+
+    /// The next one for Tab, and the one before for Shift-Tab.
+    func next(_ by: Int) -> LibraryView {
+        let all = Self.allCases
+        return all[((all.firstIndex(of: self)! + by) % all.count + all.count) % all.count]
+    }
+}
+
+/// The order of the riffle of every album. The iPhone's Smart order draws from play counts, which the Mac doesn't
+/// keep, so the Mac has the orders that its tags and files give instead, and Random. S goes to the next one.
+enum LibraryOrder: String, CaseIterable, Identifiable {
+    case artist, title, added, random
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .artist: "Artist"
+        case .title: "Title"
+        case .added: "Recently added"
+        case .random: "Random"
+        }
+    }
+
+    var next: LibraryOrder {
+        let all = Self.allCases
+        return all[(all.firstIndex(of: self)! + 1) % all.count]
+    }
+}
+
+/// An artist of the music folders with their albums by title. A folder of songs without tags is an artist of its own,
+/// named after the folder, as on the iPhone.
+struct LibraryArtist: Identifiable, Equatable {
+    /// The name in lower case, as `MacAlbum.id` starts with it.
+    let id: String
+    let name: String
+    let albums: [MacAlbum]
+}
 
 /// The albums of Albums, read from the music folders each time it opens, and read again while the tags of new files
 /// are read, with the flow that riffles through them and their covers.
@@ -32,12 +98,36 @@ enum AlbumsGlass {
         case loading, noFolders, noSongs, ready
     }
 
+    /// Every album, by artist and then by title.
     @Published private(set) var albums: [MacAlbum] = []
+    /// The albums of the riffle: every album in the order picked, or the albums of the artist picked.
+    @Published private(set) var shown: [MacAlbum] = []
+    @Published private(set) var artists: [LibraryArtist] = []
+    /// The id of the artist whose albums the Artists view shows.
+    @Published private(set) var artist: String?
     @Published private(set) var status: Status = .loading
     /// Songs whose tags aren't read yet.
     @Published private(set) var pending = 0
+    @Published var view = LibraryView(rawValue: UserDefaults.standard.string(forKey: "libraryView") ?? "") ?? .albums {
+        didSet {
+            guard view != oldValue else { return }
+            if remembers { UserDefaults.standard.set(view.rawValue, forKey: "libraryView") }
+            // The album in front stays in front: Artists opens on its artist.
+            if view == .artists, oldValue == .albums, let album = frontAlbum { artist = Self.artistID(album) }
+            arrange(switching: true)
+            log("albums: \(view.title) shown")
+        }
+    }
+    @Published private(set) var order = LibraryOrder(rawValue: UserDefaults.standard.string(forKey: "libraryOrder") ?? "") ?? .artist
     let flow = CabinetFlow()
     let covers = CabinetCovers()
+    /// The ids of the albums in the order of the last draw of Random, which holds while the tags of new files are read
+    /// and until Random is picked again.
+    private var drawn: [String] = []
+    /// The view and the order are kept for the next time, except in renders.
+    fileprivate var remembers = true
+    /// The album in front of the last riffle that showed.
+    private var keptFront: String?
 
     var play: (MacAlbum) -> Void = { _ in }
     var queue: (MacAlbum, Bool) -> Void = { _, _ in }
@@ -88,24 +178,130 @@ enum AlbumsGlass {
 
     /// New albums keep the album in front where the flow stands still, and the new ones fill in around it.
     private func apply(_ grouped: [MacAlbum], pending: Int, noFolders: Bool) {
-        let frontID = albums.indices.contains(flow.front) ? albums[flow.front].id : nil
         let changed = grouped.map(\.id) != albums.map(\.id)
         if pending < self.pending { covers.retryMissing() }
         self.pending = pending
         status = noFolders ? .noFolders : grouped.isEmpty ? (pending > 0 ? .loading : .noSongs) : .ready
         guard changed || grouped != albums else { return }
         albums = grouped
-        flow.setCount(grouped.count)
-        if changed, flow.idle, let frontID, let index = grouped.firstIndex(where: { $0.id == frontID }), index != flow.front { flow.jump(to: index) }
-        if changed { log("albums: \(grouped.count) albums, \(pending) songs to read") }
-        covers.request(albums, around: flow.front)
+        artists = Self.artists(of: grouped)
+        arrange(switching: false)
+        if changed { log("albums: \(grouped.count) albums, \(artists.count) artists, \(pending) songs to read") }
+    }
+
+    /// The riffle gets the albums of the view, in its order. The album in front stays in front where it can: always
+    /// after a switch of the view, the order or the artist, and only while the flow stands still after a read, so a
+    /// riffle that goes on isn't moved under the pointer.
+    private func arrange(switching: Bool) {
+        // Recents has no riffle, and the album that was in front before it comes back after it.
+        if let id = frontAlbum?.id { keptFront = id }
+        let frontID = frontAlbum?.id ?? (switching ? keptFront : nil)
+        if view == .artists, artist == nil || !artists.contains(where: { $0.id == artist }) { artist = artists.first?.id }
+        let next: [MacAlbum] = switch view {
+        case .albums: ordered()
+        case .artists: artists.first { $0.id == artist }?.albums ?? []
+        case .recents: []
+        }
+        let changed = next.map(\.id) != shown.map(\.id)
+        guard changed || next != shown else { return }
+        shown = next
+        flow.setCount(next.count)
+        if changed, switching || flow.idle {
+            if let frontID, let index = next.firstIndex(where: { $0.id == frontID }) {
+                if index != flow.front { flow.jump(to: index) }
+            } else if switching, flow.front != 0 {
+                flow.jump(to: 0)
+            }
+        }
+        covers.request(shown, around: flow.front)
+    }
+
+    private func ordered() -> [MacAlbum] {
+        switch order {
+        case .artist:
+            return albums
+        case .title:
+            return albums.sorted { a, b in
+                let titles = a.title.localizedStandardCompare(b.title)
+                return titles != .orderedSame ? titles == .orderedAscending : a.artist.localizedStandardCompare(b.artist) == .orderedAscending
+            }
+        case .added:
+            return albums.sorted { $0.added > $1.added }
+        case .random:
+            if drawn.isEmpty { drawn = albums.shuffled().map(\.id) }
+            // Albums that the draw didn't have, as while tags are read, come after it.
+            let byID = Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let known = Set(drawn)
+            return drawn.compactMap { byID[$0] } + albums.filter { !known.contains($0.id) }
+        }
+    }
+
+    /// Picks an order of the riffle, kept for the next time. Random draws again each time it is picked.
+    func setOrder(_ order: LibraryOrder) {
+        if order == .random { drawn = [] }
+        let changed = order != self.order
+        self.order = order
+        if remembers { UserDefaults.standard.set(order.rawValue, forKey: "libraryOrder") }
+        log("albums: ordered by \(order.title)")
+        arrange(switching: true)
+        // A new draw puts another album in front.
+        if !changed || order == .random, flow.front != 0 { flow.jump(to: 0) }
+    }
+
+    /// The orders in a menu under the button of the order, at `frame` in the window, with a check on the one in use.
+    func orderMenu(under frame: CGRect?) {
+        guard let view = NSApp.currentEvent?.window?.contentView else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for order in LibraryOrder.allCases {
+            let item = NSMenuItem(title: order.title, action: #selector(CabinetOrderTarget.pick(_:)), keyEquivalent: "")
+            let target = CabinetOrderTarget(order: order, model: self)
+            item.target = target
+            item.representedObject = target
+            item.state = order == self.order ? .on : .off
+            menu.addItem(item)
+        }
+        let at = frame.map { NSPoint(x: $0.minX, y: view.isFlipped ? $0.maxY + 4 : view.bounds.height - $0.maxY - 4) } ?? view.convert(NSApp.currentEvent?.locationInWindow ?? .zero, from: nil)
+        menu.popUp(positioning: nil, at: at, in: view)
+    }
+
+    func selectArtist(_ id: String) {
+        guard id != artist, let picked = artists.first(where: { $0.id == id }) else { return }
+        artist = id
+        log("albums: artist \(picked.name) with \(picked.albums.count) albums")
+        arrange(switching: true)
+    }
+
+    /// The artist before or after the one picked, for ↑ and ↓.
+    func stepArtist(_ by: Int) {
+        guard !artists.isEmpty else { return }
+        let at = artists.firstIndex { $0.id == artist } ?? 0
+        selectArtist(artists[min(max(at + by, 0), artists.count - 1)].id)
+    }
+
+    static func artistID(_ album: MacAlbum) -> String { album.artist.lowercased() }
+
+    /// The artists of the albums, in the order of the albums, which is by artist.
+    static func artists(of albums: [MacAlbum]) -> [LibraryArtist] {
+        var order: [String] = []
+        var byID: [String: (name: String, albums: [MacAlbum])] = [:]
+        for album in albums {
+            let id = artistID(album)
+            if byID[id] == nil {
+                order.append(id)
+                byID[id] = (album.artist, [])
+            }
+            byID[id]?.albums.append(album)
+        }
+        return order.compactMap { id in byID[id].map { LibraryArtist(id: id, name: $0.name, albums: $0.albums) } }
     }
 
     private func frontChanged(_ front: Int) {
-        covers.request(albums, around: front)
+        covers.request(shown, around: front)
+        if let album = frontAlbum { log("albums: \(album.title) in front, \(front + 1) of \(shown.count)") }
     }
 
-    var frontAlbum: MacAlbum? { albums.indices.contains(flow.front) ? albums[flow.front] : nil }
+    var frontAlbum: MacAlbum? { shown.indices.contains(flow.front) ? shown[flow.front] : nil }
 
     func step(_ by: Int) {
         flow.step(by, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
@@ -118,8 +314,8 @@ enum AlbumsGlass {
 
     /// What else can be done with an album, on a right-click on its sleeve.
     func menu(for index: Int, event: NSEvent, in view: NSView) {
-        guard albums.indices.contains(index) else { return }
-        let album = albums[index]
+        guard shown.indices.contains(index) else { return }
+        let album = shown[index]
         let menu = NSMenu()
         menu.autoenablesItems = false
         let target = CabinetMenuTarget(album: album, model: self)
@@ -138,6 +334,19 @@ enum AlbumsGlass {
         item("Show in Finder", #selector(CabinetMenuTarget.showInFinder))
         NSMenu.popUpContextMenu(menu, with: event, for: view)
     }
+}
+
+/// The target of an item of the order menu, kept alive by its item.
+private final class CabinetOrderTarget: NSObject {
+    let order: LibraryOrder
+    weak var model: AlbumCabinetModel?
+
+    init(order: LibraryOrder, model: AlbumCabinetModel) {
+        self.order = order
+        self.model = model
+    }
+
+    @objc func pick(_: Any?) { MainActor.assumeIsolated { model?.setOrder(order) } }
 }
 
 /// The target of the items of a sleeve's menu, kept alive by the items that point at it.
@@ -431,36 +640,63 @@ struct CabinetLayout: Equatable {
 
 // MARK: Views
 
-/// Albums in the HUD's glass, which the HUD draws around it.
-struct AlbumCabinetView: View {
+/// Albums in the HUD's glass, which the HUD draws around it: every album, the artists, or the songs that Muskey Player
+/// played last, which the HUD gives as `recents`.
+struct AlbumCabinetView<Recents: View>: View {
     @ObservedObject var model: AlbumCabinetModel
+    let recentsCount: Int
+    var clearRecents: () -> Void = {}
+    @ViewBuilder let recents: () -> Recents
     @Environment(\.colorScheme) private var colorScheme
+    @State private var orderFrame: CGRect?
 
     private var palette: Palette { Palette.of(colorScheme) }
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            Group {
-                switch model.status {
-                case .noFolders: empty("Add your music folders in Settings > Remote")
-                case .noSongs: empty("No songs in the music folders")
-                case .loading, .ready: CabinetStage(model: model, flow: model.flow, covers: model.covers, palette: palette)
-                }
-            }
-            .frame(height: CabinetLayout.height)
+            content
+                .frame(height: CabinetLayout.height)
             Rectangle().fill(palette.ink.opacity(0.08)).frame(height: 1)
             hints
         }
         .frame(width: AlbumsGlass.width, height: AlbumsGlass.height, alignment: .top)
     }
 
+    @ViewBuilder private var content: some View {
+        if model.view == .recents {
+            if recentsCount == 0 {
+                empty(symbol: "clock", "No recent songs", settings: false)
+            } else {
+                recents()
+                    .frame(width: AlbumsGlass.recents)
+                    .keepsDrag()
+                    .padding(.top, 4)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+        } else {
+            switch model.status {
+            case .noFolders: empty(symbol: "square.stack", "Add your music folders in Settings > Remote", settings: true)
+            case .noSongs: empty(symbol: "square.stack", "No songs in the music folders", settings: true)
+            case .loading, .ready:
+                if model.view == .albums {
+                    CabinetStage(model: model, flow: model.flow, covers: model.covers, palette: palette, width: AlbumsGlass.width)
+                } else {
+                    HStack(spacing: 0) {
+                        ArtistList(model: model, covers: model.covers, palette: palette)
+                            .frame(width: AlbumsGlass.artists)
+                            .keepsDrag()
+                        CabinetStage(model: model, flow: model.flow, covers: model.covers, palette: palette,
+                                     width: AlbumsGlass.width - AlbumsGlass.artists)
+                    }
+                }
+            }
+        }
+    }
+
     private var header: some View {
         HStack(alignment: .center, spacing: 8) {
-            Text("Albums")
-                .font(.system(size: 14, weight: .bold, design: .rounded))
-                .foregroundStyle(palette.ink)
-                .fixedSize()
+            tabs
             if let count {
                 Text(count)
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
@@ -471,6 +707,10 @@ struct AlbumCabinetView: View {
                     .fixedSize()
             }
             Spacer(minLength: 0)
+            if model.view == .albums, model.status == .ready { order }
+            if model.view == .recents, recentsCount > 0 {
+                RoundButton(symbol: "trash", help: "Remove every song from Recents", label: "Clear recents", palette: palette, action: clearRecents)
+            }
             RoundButton(symbol: "xmark", help: "Close the albums (esc)", label: "Close albums", key: "esc", palette: palette, action: model.close)
         }
         // Level with the HUD's ✕ in the top left corner, which closes the HUD.
@@ -479,47 +719,119 @@ struct AlbumCabinetView: View {
         .frame(height: AlbumsGlass.header)
     }
 
-    /// The albums, or the songs whose tags are read while there are none yet.
-    private var count: String? {
-        if model.pending > 0 { return "Reading \(FeedbackKit.spaced(model.pending)) \(model.pending == 1 ? "song" : "songs")" }
-        guard model.status == .ready else { return nil }
-        return "\(FeedbackKit.spaced(model.albums.count)) \(model.albums.count == 1 ? "album" : "albums")"
+    /// Albums, Artists and Recents, with the one that shows filled in.
+    private var tabs: some View {
+        HStack(spacing: 2) {
+            ForEach(LibraryView.allCases) { view in
+                let on = model.view == view
+                Button { model.view = view } label: {
+                    Text(view.title)
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(on ? palette.ink : palette.muted)
+                        .padding(.horizontal, 10)
+                        .frame(height: 22)
+                        .background(Capsule().fill(palette.ink.opacity(on ? 0.12 : 0)))
+                        .contentShape(Capsule())
+                        .fixedSize()
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .help("\(view.title) (\(view.key))")
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(Capsule().strokeBorder(palette.ink.opacity(0.14), lineWidth: 1))
     }
 
-    private func empty(_ text: String) -> some View {
+    /// The order of the riffle, which opens a menu of the orders under it.
+    private var order: some View {
+        Button { model.orderMenu(under: orderFrame) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.up.arrow.down").font(.system(size: 9, weight: .bold))
+                Text(model.order.title).font(.system(size: 11, weight: .semibold, design: .rounded))
+                Image(systemName: "chevron.down").font(.system(size: 7, weight: .heavy)).foregroundStyle(palette.muted)
+            }
+            .foregroundStyle(palette.ink)
+            .padding(.horizontal, 9)
+            .frame(height: 20)
+            .background(Capsule().strokeBorder(palette.ink.opacity(0.22), lineWidth: 1))
+            .contentShape(Capsule())
+            .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .help("Order of the albums (S)")
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { orderFrame = $0 }
+    }
+
+    /// The albums, the artists or the recent songs, or the songs whose tags are read while there are no albums yet.
+    private var count: String? {
+        func count(_ n: Int, _ one: String, _ many: String) -> String { "\(FeedbackKit.spaced(n)) \(n == 1 ? one : many)" }
+        switch model.view {
+        case .recents:
+            return recentsCount == 0 ? nil : count(recentsCount, "song", "songs")
+        case .albums, .artists:
+            if model.pending > 0 { return "Reading \(count(model.pending, "song", "songs"))" }
+            guard model.status == .ready else { return nil }
+            return model.view == .albums ? count(model.albums.count, "album", "albums") : count(model.artists.count, "artist", "artists")
+        }
+    }
+
+    private func empty(symbol: String, _ text: String, settings: Bool) -> some View {
         VStack(spacing: 12) {
-            Image(systemName: "square.stack")
+            Image(systemName: symbol)
                 .font(.system(size: 30, weight: .regular))
                 .foregroundStyle(palette.muted.opacity(0.6))
             Text(text)
                 .font(.system(size: 14, weight: .medium, design: .rounded))
                 .foregroundStyle(palette.muted)
-            Button("Open Settings", action: model.openSettings)
-                .controlSize(.large)
+            if settings {
+                Button("Open Settings", action: model.openSettings)
+                    .controlSize(.large)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var hints: some View {
         HStack(spacing: 13) {
-            hint(["←", "→"], "album")
-            hint(["↩"], "play")
-            HStack(spacing: 5) {
-                HStack(spacing: 3) {
-                    GestureCap(symbol: "hand.draw", text: "drag", palette: palette)
-                    GestureCap(symbol: "arrow.left.and.right", text: "scroll", palette: palette)
-                }
-                Text("riffle")
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundStyle(palette.muted)
-                    .fixedSize()
+            switch model.view {
+            case .albums:
+                hint(["←", "→"], "album")
+                hint(["↩"], "play")
+                riffle
+                hint(["S"], "order")
+            case .artists:
+                hint(["↑", "↓"], "artist")
+                hint(["←", "→"], "album")
+                hint(["↩"], "play")
+                riffle
+            case .recents:
+                hint(["↑", "↓"], "select")
+                hint(["↩"], "play")
+                hint(["⌫"], "remove")
             }
+            hint(["1", "2", "3"], "view")
             hint(["esc"], "close")
             Spacer(minLength: 0)
         }
         .opacity(0.62)
         .padding(.horizontal, 20)
         .frame(maxHeight: .infinity)
+    }
+
+    private var riffle: some View {
+        HStack(spacing: 5) {
+            HStack(spacing: 3) {
+                GestureCap(symbol: "hand.draw", text: "drag", palette: palette)
+                GestureCap(symbol: "arrow.left.and.right", text: "scroll", palette: palette)
+            }
+            Text("riffle")
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundStyle(palette.muted)
+                .fixedSize()
+        }
     }
 
     private func hint(_ keys: [String], _ name: String) -> some View {
@@ -530,6 +842,85 @@ struct AlbumCabinetView: View {
                 .foregroundStyle(palette.muted)
                 .fixedSize()
         }
+    }
+}
+
+/// The artists of Artists, one row each with the cover of their first album, and the one whose albums show filled in.
+private struct ArtistList: View {
+    @ObservedObject var model: AlbumCabinetModel
+    @ObservedObject var covers: CabinetCovers
+    let palette: Palette
+    @Environment(\.renderingPreview) private var renderingPreview
+    @State private var hovered: String?
+
+    var body: some View {
+        Group {
+            if renderingPreview {
+                // ImageRenderer draws no scroll view, so `--render` gets the rows from the picked one down.
+                let at = model.artists.firstIndex { $0.id == model.artist } ?? 0
+                VStack(spacing: 2) { ForEach(model.artists[max(0, at - 2)...].prefix(8)) { row($0) } }
+                    .frame(maxHeight: .infinity, alignment: .top)
+            } else {
+                ScrollViewReader { reader in
+                    ScrollView(.vertical) {
+                        LazyVStack(spacing: 2) { ForEach(model.artists) { row($0).id($0.id) } }
+                    }
+                    .onAppear { if let id = model.artist { reader.scrollTo(id, anchor: .center) } }
+                    // ↑ and ↓ keep the picked artist in sight.
+                    .onChange(of: model.artist) { _, id in
+                        guard let id else { return }
+                        withAnimation(.easeOut(duration: 0.15)) { reader.scrollTo(id) }
+                    }
+                }
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.vertical, 6)
+    }
+
+    private func row(_ artist: LibraryArtist) -> some View {
+        let on = artist.id == model.artist
+        let first = artist.albums[0]
+        return HStack(spacing: 10) {
+            Group {
+                if let cover = covers.images[first.id] {
+                    Image(nsImage: cover).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
+                } else {
+                    palette.ink.opacity(0.08)
+                }
+            }
+            .frame(width: 34, height: 34)
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(artist.name)
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(palette.ink)
+                Text(detail(artist))
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(palette.muted)
+            }
+            .lineLimit(1)
+            .truncationMode(.tail)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.ink.opacity(on ? 0.12 : hovered == artist.id ? 0.06 : 0)))
+        .contentShape(Rectangle())
+        .onTapGesture { model.selectArtist(artist.id) }
+        .onHover { hovered = $0 ? artist.id : hovered == artist.id ? nil : hovered }
+        .onAppear { covers.request([first], around: 0) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+    }
+
+    /// A folder of songs without tags counts its songs, and an artist their albums.
+    private func detail(_ artist: LibraryArtist) -> String {
+        if artist.albums.count == 1, artist.albums[0].untagged {
+            let songs = artist.albums[0].songs.count
+            return "\(FeedbackKit.spaced(songs)) \(songs == 1 ? "song" : "songs")"
+        }
+        return "\(FeedbackKit.spaced(artist.albums.count)) \(artist.albums.count == 1 ? "album" : "albums")"
     }
 }
 
@@ -560,10 +951,11 @@ private struct CabinetStage: View {
     @ObservedObject var flow: CabinetFlow
     @ObservedObject var covers: CabinetCovers
     let palette: Palette
+    let width: CGFloat
     @Environment(\.renderingPreview) private var renderingPreview
 
     var body: some View {
-        let layout = CabinetLayout(width: AlbumsGlass.width)
+        let layout = CabinetLayout(width: width)
         ZStack(alignment: .topLeading) {
             sleeves(layout)
                 // The stacks fade out at both ends of the glass.
@@ -593,7 +985,7 @@ private struct CabinetStage: View {
 
     private var accessibilityValue: String {
         guard let album = model.frontAlbum else { return "" }
-        return "\(album.title), \(subtitle(album)), \(FeedbackKit.spaced(flow.front + 1)) of \(FeedbackKit.spaced(model.albums.count))"
+        return "\(album.title), \(subtitle(album)), \(FeedbackKit.spaced(flow.front + 1)) of \(FeedbackKit.spaced(model.shown.count))"
     }
 
     private func subtitle(_ album: MacAlbum) -> String {
@@ -602,7 +994,7 @@ private struct CabinetStage: View {
     }
 
     private func sleeves(_ layout: CabinetLayout) -> some View {
-        let albums = model.albums
+        let albums = model.shown
         let pos = flow.pos
         let count = albums.count
         let side = layout.side
@@ -942,10 +1334,14 @@ final class CabinetInputView: NSView {
                  ("Afterglow", "Night Swim"), ("Blue Hours", "Mira Vale"), ("Wild Orchard", "Fennel"), ("City of Bells", "Atlas Choir"),
                  ("Little Comets", "Pip Harlow"), ("Far Shore", "The Coastals"), ("Echo Park", "Vera Lind"), ("Long Way Home", "Ivy Lane"),
                  ("Field Recordings", "Folder of loose songs")]
-    let albums = names.enumerated().map { i, pair in
+    let made: [MacAlbum] = names.enumerated().map { i, pair in
         let songs = (1 ... 10).map { MacAlbum.Song(url: URL(fileURLWithPath: "/music/\(pair.1)/\(pair.0)/\($0).m4a"), title: "Song \($0)", track: $0, disc: 1, duration: 200) }
-        return MacAlbum(id: MacAlbum.id(artist: pair.1, album: pair.0), title: pair.0, artist: pair.1, songs: songs, untagged: i == names.count - 1,
-                        added: Date())
+        let added = Date(timeIntervalSince1970: 1_700_000_000 + Double(i) * 86400)
+        return MacAlbum(id: MacAlbum.id(artist: pair.1, album: pair.0), title: pair.0, artist: pair.1, songs: songs, untagged: i == names.count - 1, added: added)
+    }
+    // By artist, then by title, as the music folders' albums come.
+    let albums = made.sorted { (a: MacAlbum, b: MacAlbum) -> Bool in
+        a.artist == b.artist ? a.title < b.title : a.artist.localizedStandardCompare(b.artist) == .orderedAscending
     }
     // Invented covers: two tones in a soft gradient with a shape, in muted colours that differ from album to album.
     func cover(_ i: Int) -> NSImage? {
@@ -969,12 +1365,16 @@ final class CabinetInputView: NSView {
         renderer.scale = 2
         return renderer.nsImage
     }
-    let states: [(String, Double?, Bool, AlbumCabinetModel.Status)] = [
-        ("rest", 6, true, .ready), ("riffle", 9.45, true, .ready), ("start", 0, true, .ready), ("end", Double(names.count - 1), true, .ready),
-        ("nocovers", 4, false, .ready), ("nofolders", nil, false, .noFolders), ("nosongs", nil, false, .noSongs),
+    typealias State = (name: String, position: Double?, covered: Bool, status: AlbumCabinetModel.Status, view: LibraryView, order: LibraryOrder)
+    let states: [State] = [
+        ("rest", 6, true, .ready, .albums, .artist), ("riffle", 9.45, true, .ready, .albums, .artist), ("start", 0, true, .ready, .albums, .artist),
+        ("end", Double(names.count - 1), true, .ready, .albums, .artist), ("nocovers", 4, false, .ready, .albums, .artist),
+        ("nofolders", nil, false, .noFolders, .albums, .artist), ("nosongs", nil, false, .noSongs, .albums, .artist),
+        ("title", 3, true, .ready, .albums, .title), ("artists", 1, true, .ready, .artists, .artist), ("recents", nil, true, .ready, .recents, .artist),
+        ("recents-empty", nil, true, .ready, .recents, .artist),
     ]
     let only = TestFlags.value("--render-only")
-    for (name, position, covered, status) in states {
+    for (name, position, covered, status, view, order) in states {
         for layout in ["", "-card"] {
             for scheme in [ColorScheme.light, .dark] {
                 let file = "albums-\(name)\(layout)-\(scheme == .dark ? "dark" : "light")"
@@ -984,16 +1384,29 @@ final class CabinetInputView: NSView {
                 hud.phase = .idle
                 hud.card = layout == "-card"
                 hud.libraryShown = true
+                if view == .recents, name != "recents-empty" {
+                    hud.recents = HUDSample.queue
+                    hud.recentsSelection = hud.recents[1].id
+                }
                 let model = hud.library
+                model.remembers = false
+                model.view = view
+                if order != model.order { model.setOrder(order) }
                 model.preview(albums: status == .ready ? albums : [], status: status)
-                if covered { for (i, album) in albums.enumerated() where i != 13 { if let image = cover(i) { model.covers.set(image, for: album.id) } } }
+                // Mira Vale has three albums.
+                if view == .artists { model.selectArtist("mira vale") }
+                if covered {
+                    for album in albums where album.title != "Open Water" {
+                        if let i = names.firstIndex(where: { $0.0 == album.title }), let image = cover(i) { model.covers.set(image, for: album.id) }
+                    }
+                }
                 if let position { model.flow.stand(at: position) }
-                let view = HUDView(model: hud)
+                let content = HUDView(model: hud)
                     .frame(width: HUDPanel.size.width, height: HUDPanel.size.height)
                     .background(scheme == .dark ? Color(white: 0.12) : Color(white: 0.93))
                     .environment(\.colorScheme, scheme)
                     .environment(\.renderingPreview, true)
-                let renderer = ImageRenderer(content: view)
+                let renderer = ImageRenderer(content: content)
                 renderer.scale = 2
                 if let image = renderer.nsImage, let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
                     try? png.write(to: URL(fileURLWithPath: dir).appending(path: "\(file).png"))
@@ -1007,5 +1420,14 @@ extension AlbumCabinetModel {
     /// Albums for renders, without reading the folders.
     func preview(albums: [MacAlbum], status: Status) {
         apply(albums, pending: 0, noFolders: status == .noFolders)
+    }
+}
+
+/// The view, or nothing in its place, which a stack lays out without its spacing.
+struct ShownIf: ViewModifier {
+    let shown: Bool
+
+    func body(content: Content) -> some View {
+        if shown { content }
     }
 }

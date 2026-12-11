@@ -351,6 +351,8 @@ struct RecentsView: View {
     var frame: (CGRect?) -> Void = { _ in }
     /// Room at the start of the title row, for the ✕ of the card in its corner.
     var headerInset: CGFloat = 0
+    /// Albums shows the list under its own title row, with the keys in its hints.
+    var showsHeader = true
 
     @Environment(\.renderingPreview) private var renderingPreview
     @State private var hovered: UUID?
@@ -383,6 +385,7 @@ struct RecentsView: View {
             }
             .padding(.horizontal, 4)
             .padding(.leading, headerInset)
+            .modifier(ShownIf(shown: showsHeader))
             if renderingPreview {
                 // ImageRenderer draws no scroll view, so `--render` gets the rows stacked.
                 VStack(spacing: 0) { ForEach(songs.prefix(compact ? 5 : 6)) { row($0) } }

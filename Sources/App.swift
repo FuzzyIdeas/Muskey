@@ -252,6 +252,9 @@ final class HUDModel: ObservableObject {
     /// Albums: the albums of the music folders as vinyl sleeves, in the glass in place of either layout (⌘B).
     var onAlbums: () -> Void = {}
     @Published var libraryShown = false
+    /// A song of Recents plays from Albums, which closes.
+    var onLibraryRecentPlay: (QueueItem) -> Void = { _ in }
+    var onLibraryClose: () -> Void = {}
     /// The albums, their riffle and their covers, in their own object so that a riffle redraws only the sleeves.
     let library = MainActor.assumeIsolated { AlbumCabinetModel() }
     /// The microphone records, and the HUD shows the recording in place of either layout.
@@ -729,8 +732,13 @@ struct HUDView: View {
             } else if library {
                 // Albums takes the place of either layout, in a glass that grows to its size, until Escape or its ✕
                 // closes it or an album plays.
-                AlbumCabinetView(model: model.library)
-                    .transition(.opacity)
+                AlbumCabinetView(model: model.library, recentsCount: model.recents.count, clearRecents: model.onRecentsClear) {
+                    // The rows of the back of the record, under the title row of Albums, which clears them.
+                    RecentsView(songs: model.recents, selection: model.recentsSelection, palette: palette, play: model.onLibraryRecentPlay,
+                                add: model.onRecentAdd, remove: model.onRecentRemove, clear: model.onRecentsClear, close: model.onLibraryClose,
+                                showsHeader: false)
+                }
+                .transition(.opacity)
             } else if let opening = model.opening {
                 // A song that opens takes the HUD until it plays, in the shape of the layout that it plays in.
                 OpeningView(opening: opening, card: model.card, palette: palette, deck: openingDeck, cancel: model.onOpenCancel,
@@ -1977,12 +1985,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             albums.queueable = { [weak self] in self?.filePlayer.hasSong ?? false }
             albums.close = { [weak self] in self?.closeAlbums() }
+            model.onLibraryClose = { [weak self] in self?.closeAlbums() }
+            model.onLibraryRecentPlay = { [weak self] song in
+                guard let self else { return }
+                closeAlbums()
+                model.onRecentPlay(song)
+            }
             albums.openSettings = { [weak self] in
                 self?.closeAlbums()
                 SettingsRoute.shared.pane = .remote
                 self?.settingsWindow.show()
             }
             if Self.logKeys || TestFlags.has("--log-albums") { albums.log = { [weak self] in self?.log($0, .debug) } }
+            albums.$view.dropFirst().removeDuplicates().sink { [weak self] view in
+                guard let self, view == .recents, model.libraryShown else { return }
+                showLibraryRecents()
+            }.store(in: &prefChanges)
             // Published before the change, so the keys over the HUD are read again on the next turn.
             model.$libraryShown.dropFirst().removeDuplicates().sink { [weak self] _ in
                 DispatchQueue.main.async { self?.updateHoverKeys() }
@@ -2022,6 +2040,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.heldGlass = nil
             // The record leaves from under the pointer, and its keys with it.
             model.overRecord = false
+            if model.library.view == .recents { showLibraryRecents() }
             withAnimation(Self.glassResize) { model.libraryShown = true }
             model.library.open()
             // The HUD takes the keyboard while Albums shows, so ← → ↩ and Escape work with the pointer anywhere.
@@ -2049,8 +2068,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// ← and → step through the albums, ten at a time with Shift, Home and End go to the first and the last, Return
-    /// plays the album in front, and Escape, ⌘W or ⌘B close Albums. Returns false for the other keys.
+    /// 1, 2 and 3 show Albums, Artists and Recents, and so do Tab and Shift-Tab, one after the other. ← and → step
+    /// through the albums, ten at a time with Shift, Home and End go to the first and the last, and Return plays the
+    /// album in front. S picks the next order of Albums, and ↑ and ↓ pick an artist in Artists. Recents takes ↑, ↓,
+    /// Return and Delete, as on the back of the record. Escape, ⌘W or ⌘B close Albums. Returns false for the other
+    /// keys.
     private func handleAlbumsKey(_ code: Int, flags: NSEvent.ModifierFlags) -> Bool {
         MainActor.assumeIsolated {
             let albums = model.library
@@ -2060,17 +2082,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return true
             }
             guard flags.isEmpty || flags == .shift else { return false }
+            if code == kVK_Escape {
+                closeAlbums()
+                return true
+            }
+            if code == kVK_Tab {
+                albums.view = albums.view.next(flags == .shift ? -1 : 1)
+                return true
+            }
+            if flags.isEmpty, let digit = Self.digitKeys.firstIndex(of: code), let view = LibraryView.allCases.first(where: { $0.key == "\(digit)" }) {
+                albums.view = view
+                return true
+            }
+            if albums.view == .recents {
+                guard flags.isEmpty else { return false }
+                // A song that plays closes Albums, as an album does.
+                if code == kVK_Return || code == kVK_ANSI_KeypadEnter, !model.recents.isEmpty { closeAlbums() }
+                return handleRecentsKey(code)
+            }
             switch code {
             case kVK_LeftArrow: albums.step(flags == .shift ? -10 : -1)
             case kVK_RightArrow: albums.step(flags == .shift ? 10 : 1)
-            case kVK_Home: albums.step(-albums.albums.count)
-            case kVK_End: albums.step(albums.albums.count)
+            case kVK_UpArrow where albums.view == .artists: albums.stepArtist(flags == .shift ? -10 : -1)
+            case kVK_DownArrow where albums.view == .artists: albums.stepArtist(flags == .shift ? 10 : 1)
+            case kVK_Home: albums.step(-albums.shown.count)
+            case kVK_End: albums.step(albums.shown.count)
             case kVK_Return, kVK_ANSI_KeypadEnter: albums.playFront()
-            case kVK_Escape: closeAlbums()
+            case kVK_ANSI_S where albums.view == .albums && flags.isEmpty: albums.setOrder(albums.order.next)
             default: return false
             }
             return true
         }
+    }
+
+    /// Recents in Albums: the same rows as on the back of the record, with the song that played last highlighted.
+    private func showLibraryRecents() {
+        if !loadRecents() { model.recents = [] }
+        if !model.recents.contains(where: { $0.id == model.recentsSelection }) { model.recentsSelection = model.recents.first?.id }
+        if Self.logKeys { log("albums: recents with \(model.recents.count) song\(model.recents.count == 1 ? "" : "s")", .debug) }
     }
 
     /// Files opened before the app finished launching, as with Open With.
@@ -6920,8 +6969,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Nothing plays: the empty record shows for a moment and turns over to the songs that Muskey Player played last.
     private func showRecents() {
+        guard loadRecents() else { return }
+        let current = session
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.recentsAfter) { [weak self] in
+            guard let self, session == current, model.phase == .idle, model.shown, model.opening == nil, !model.queueShown, !model.albumShown else { return }
+            model.turn.axis = .sideways
+            // Return plays the song that played last, until ↑ and ↓ highlight another.
+            model.recentsSelection = model.recents.first?.id
+            model.recentsShown = true
+            log("recents shown: \(model.recents.count) song\(model.recents.count == 1 ? "" : "s")")
+            if Self.logKeys {
+                log("recents: the HUD \(panel.isKeyWindow ? "has" : "doesn't have") the keyboard, \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "nothing") is in front", .debug)
+            }
+        }
+    }
+
+    /// The songs that Muskey Player played last, as rows, for the back of the record and for Recents in Albums.
+    /// Returns false when there are none, and leaves the rows as they were.
+    @discardableResult private func loadRecents() -> Bool {
         let entries = RecentSongs.load()
-        guard !entries.isEmpty else { return }
+        guard !entries.isEmpty else { return false }
         model.recents = entries.map { entry in
             let id = entry.url.absoluteString
             if var row = recentRows[id] {
@@ -6943,18 +7010,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return row
         }
         readRecentDetails()
-        let current = session
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.recentsAfter) { [weak self] in
-            guard let self, session == current, model.phase == .idle, model.shown, model.opening == nil, !model.queueShown, !model.albumShown else { return }
-            model.turn.axis = .sideways
-            // Return plays the song that played last, until ↑ and ↓ highlight another.
-            model.recentsSelection = model.recents.first?.id
-            model.recentsShown = true
-            log("recents shown: \(model.recents.count) song\(model.recents.count == 1 ? "" : "s")")
-            if Self.logKeys {
-                log("recents: the HUD \(panel.isKeyWindow ? "has" : "doesn't have") the keyboard, \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "nothing") is in front", .debug)
-            }
-        }
+        return true
     }
 
     /// Long enough for the empty record to be seen before it turns over.
@@ -9962,10 +10018,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hoverKeysLock = lock
         hoverKeysQuestion = LayoutKey.questionMark
         let question = hoverKeysQuestion.map { [($0.code, $0.modifiers)] } ?? []
-        // Albums takes its own keys, and ⌘B or ⌘W closes it.
+        // Albums takes its own keys, the keys of Artists and Recents with them, and ⌘B or ⌘W closes it.
         if lock == .library {
-            let keys = [kVK_LeftArrow, kVK_RightArrow].flatMap { [($0, 0), ($0, shiftKey)] }
-                + [kVK_Home, kVK_End, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Escape].map { ($0, 0) }
+            let keys = [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow, kVK_Tab].flatMap { [($0, 0), ($0, shiftKey)] }
+                + ([kVK_Home, kVK_End, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Escape, kVK_ANSI_S, kVK_Delete, kVK_ForwardDelete] + Self.digitKeys[1 ... 3]).map { ($0, 0) }
             for (code, modifiers) in keys { add(code, modifiers) }
             add(kVK_ANSI_B, cmdKey, "albums") { [weak self] in self?.closeAlbums() }
             add(kVK_ANSI_W, cmdKey, "close albums") { [weak self] in self?.closeAlbums() }
