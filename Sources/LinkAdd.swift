@@ -224,6 +224,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
 
     private func added(_ file: URL) {
         addedFile = file
+        // The song lists of the phone show the new song at once, instead of after the next walk of the folders.
+        WebRemote.shared.forgetFolderIndex()
         show(.songAdded(name: name))
         // The pill of a song that was added goes away after a while, as the pill of an album does.
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
