@@ -59,6 +59,7 @@ struct InstrumentsSection: View {
                 header(changed: changed, named: false, spacing: 10)
             }
             .animation(.snappy(duration: 0.2), value: changed)
+            .animation(.snappy(duration: 0.2), value: player.keepInstruments)
             .animation(.snappy(duration: 0.28), value: ui.transcribeWide)
             .animation(.easeOut(duration: 0.2), value: player.instrumentsWaiting)
             .frame(minHeight: 30)
@@ -98,12 +99,16 @@ struct InstrumentsSection: View {
                 .accessibilityIdentifier("playAllInstruments")
                 .transition(.scale.combined(with: .opacity))
             }
-            LockToggle(title: "Lock instruments", isOn: player.keepInstruments, small: true) {
-                player.toggleKeepInstruments()
-                Haptics.tick()
+            // Only for changed instruments, or while it is on, so it can be turned off with every instrument playing.
+            if changed || player.keepInstruments {
+                LockToggle(title: "Lock instruments", isOn: player.keepInstruments, small: true) {
+                    player.toggleKeepInstruments()
+                    Haptics.tick()
+                }
+                .fixedSize()
+                .accessibilityIdentifier("keepInstruments")
+                .transition(.scale.combined(with: .opacity))
             }
-            .fixedSize()
-            .accessibilityIdentifier("keepInstruments")
         }
     }
 }

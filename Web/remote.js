@@ -1108,11 +1108,14 @@
         drawSaveAndNotes();
     }
 
-    /** The locks: Lock key beside the key while the key is changed or the lock is on, so it can be turned off in the
-     *  song's key, and Lock tempo and Lock instruments at the end of the Tempo and Instruments heads. */
+    /** The locks: Lock key beside the key, and Lock tempo and Lock instruments at the end of the Tempo and Instruments
+     *  heads. Each shows while what it locks is changed, which is when its reset button shows, or while it is on, so it
+     *  can be turned off with nothing changed. */
     function drawKeeps() {
         for (const [id, name] of KEEPS) $(id).setAttribute("aria-pressed", String(keeps[name]));
         $("keep-key").hidden = !(state?.key && (shift !== 0 || relative)) && !keeps.keepKey;
+        $("keep-tempo").hidden = $("speed-reset").hidden && !keeps.keepTempo;
+        $("keep-instruments").hidden = $("play-all").hidden && !keeps.keepInstruments;
     }
 
     // MARK: Key
@@ -1384,6 +1387,7 @@
         drawnBPM = bpm ?? null;
         const tone = speed < 0.999 ? "slower" : speed > 1.001 ? "faster" : "";
         $("speed-reset").hidden = Math.abs(speed - 1) < 0.001;
+        drawKeeps();
         const speedPill = $("speed-pill");
         speedPill.hidden = !bpm;
         speedPill.textContent = times(speed);
@@ -2160,6 +2164,7 @@
             button.querySelector(".name").textContent = percent ? `${Math.round(volume * 100)}%` : stem.label;
         }
         $("play-all").hidden = muted.size === 0 && STEMS.every((s) => Math.abs(volumeOf(s.name) - 1) < 0.001);
+        drawKeeps();
         const waiting = separating != null && (muted.size > 0 || STEMS.some((s) => Math.abs(volumeOf(s.name) - 1) > 0.001));
         $("separating").hidden = !waiting;
         if (waiting) $("separating").style.setProperty("--done", `${(Math.max(0.04, Math.min(1, separating)) * 100).toFixed(1)}%`);

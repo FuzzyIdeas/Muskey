@@ -41,14 +41,19 @@ struct TempoSection: View {
                             .background(speed < 0.999 ? Theme.slowerTint : speed > 1.001 ? Theme.fasterTint : Theme.fill, in: .capsule)
                             .accessibilityIdentifier("speedPill")
                     }
-                    // At the end of the row, after the pill, so the lock doesn't move when the pill shows.
-                    LockToggle(title: "Lock tempo", isOn: player.keepTempo, small: true) {
-                        player.toggleKeepTempo()
-                        Haptics.tick()
+                    // At the end of the row, after the pill, so the lock doesn't move when the pill shows. It shows
+                    // only for a changed tempo, or while it is on, so it can be turned off at the song's tempo.
+                    if abs(speed - 1) > 0.001 || player.keepTempo {
+                        LockToggle(title: "Lock tempo", isOn: player.keepTempo, small: true) {
+                            player.toggleKeepTempo()
+                            Haptics.tick()
+                        }
+                        .accessibilityIdentifier("keepTempo")
+                        .transition(.scale.combined(with: .opacity))
                     }
-                    .accessibilityIdentifier("keepTempo")
                 }
                 .animation(.snappy(duration: 0.2), value: abs(speed - 1) > 0.001)
+                .animation(.snappy(duration: 0.2), value: player.keepTempo)
             }
             .frame(minHeight: 30)
             .padding(.horizontal, 2)

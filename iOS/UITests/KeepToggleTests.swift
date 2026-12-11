@@ -44,10 +44,16 @@ final class PlayerKeepTests: PlayerFaceTestCase {
         launch("--scenario=dock", "--skip-buttons=songs")
         XCTAssertTrue(element("tempo").appears(within: 3))
         waitFor { self.value("tempo") == "96 BPM, 1x" }
+        // The locks show only once their tempo or instruments are changed.
+        XCTAssertFalse(element("keepTempo").exists)
+        XCTAssertFalse(element("keepInstruments").exists)
         element("tempo-5").tap()
         waitFor { abs(self.speed() - 0.95) < 0.001 }
+        XCTAssertTrue(element("keepTempo").appears(within: 3))
+        XCTAssertFalse(element("keepInstruments").exists)
         element("stem-drums").tap()
         waitFor { self.value("stem-drums") == "0%" }
+        XCTAssertTrue(element("keepInstruments").appears(within: 3))
         XCTAssertEqual(value("keepTempo"), "Off")
         XCTAssertEqual(value("keepInstruments"), "Off")
         element("keepTempo").tap()
@@ -66,7 +72,14 @@ final class PlayerKeepTests: PlayerFaceTestCase {
         element("nextSong").tap()
         XCTAssertTrue(app.staticTexts["Northbound"].appears(within: 4))
         waitFor { self.value("tempo") == "120 BPM, 1x" }
+        XCTAssertTrue(element("keepTempo").disappears(within: 3), "an unlocked tempo at 1x has no lock")
         XCTAssertEqual(value("stem-drums"), "0%")
         XCTAssertEqual(value("keepInstruments"), "On")
+        // A lock that is on stays, so it can be turned off with every instrument playing.
+        element("playAllInstruments").tap()
+        waitFor { self.value("stem-drums") == "100%" }
+        XCTAssertEqual(value("keepInstruments"), "On")
+        element("keepInstruments").tap()
+        XCTAssertTrue(element("keepInstruments").disappears(within: 3))
     }
 }
