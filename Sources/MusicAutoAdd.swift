@@ -63,12 +63,13 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "MusicAutoAdd")
 
     /// The Automatically Add folder of the Music app, looked for in the places where Music keeps its media folder.
     /// Music's preferences aren't read: they are private to Music, and a library that was moved keeps an old address
-    /// there. The Music folder comes first, so a Mac whose media folder is there never looks inside the Music library,
-    /// which macOS guards with the Media & Apple Music permission.
+    /// there. The home folder comes first: with the media folder there, Music files songs straight into the Music
+    /// folder, and an older Automatically Add folder may still be left in the Music folder. The Music folder comes
+    /// before the Music library, which macOS guards with the Media & Apple Music permission.
     nonisolated static func addFolder() -> URL? {
         let fm = FileManager.default
         let music = fm.urls(for: .musicDirectory, in: .userDomainMask)[0]
-        for media in [music, music.appending(path: "Music/Media.localized"), music.appending(path: "Music/Media")] {
+        for media in [fm.homeDirectoryForCurrentUser, music, music.appending(path: "Music/Media.localized"), music.appending(path: "Music/Media")] {
             for name in ["Automatically Add to Music.localized", "Automatically Add to Music"] {
                 var folder: ObjCBool = false
                 let url = media.appending(path: name)
@@ -190,7 +191,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "MusicAutoAdd")
     /// Music puts back in place.
     private func noticed(_ path: String) {
         let url = URL(fileURLWithPath: path)
-        guard Self.formats.contains(url.pathExtension.lowercased()), !Self.hidden(url),
+        guard Self.formats.contains(url.pathExtension.lowercased()), !Self.hidden(url), !Self.inOtherApp(url),
               watched.contains(where: { path.hasPrefix($0 + "/") }), !state.known.contains(Self.key(path))
         else { return }
         if settling[path] == nil { settling[path] = (-1, .distantPast, Date()) }
@@ -309,14 +310,29 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "MusicAutoAdd")
     }
 
     /// The songs in the folders, skipping hidden files and packages.
+    /// A song inside a folder of another app in the Music folder, like a song that waits in the Automatically Add
+    /// folder. Handed over, it would be moved out of the folder before Music takes it.
+    nonisolated static func inOtherApp(_ url: URL) -> Bool {
+        var folder = url.deletingLastPathComponent()
+        while folder.path.count > 1 {
+            if MusicFolderApps.skips(folder) { return true }
+            folder = folder.deletingLastPathComponent()
+        }
+        return false
+    }
+
     nonisolated static func songs(in roots: [String]) -> [String] {
         var found: [String] = []
         for root in roots {
             guard let walker = FileManager.default.enumerator(at: URL(fileURLWithPath: root, isDirectory: true), includingPropertiesForKeys: nil,
                                                               options: [.skipsHiddenFiles, .skipsPackageDescendants])
             else { continue }
-            for case let url as URL in walker where formats.contains(url.pathExtension.lowercased()) {
-                found.append(url.path)
+            for case let url as URL in walker {
+                if MusicFolderApps.skips(url) {
+                    walker.skipDescendants()
+                } else if formats.contains(url.pathExtension.lowercased()) {
+                    found.append(url.path)
+                }
             }
         }
         return found

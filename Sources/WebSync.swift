@@ -165,7 +165,10 @@ enum WebSync {
                 result.held.append(path)
                 continue
             }
-            guard values.isRegularFile == true else { continue }
+            guard values.isRegularFile == true else {
+                if MusicFolderApps.skips(url) { walker.skipDescendants() }
+                continue
+            }
             if let created = values.creationDate, abs(created.timeIntervalSince(busyDate)) < 1 {
                 result.held.append(path)
                 continue

@@ -167,6 +167,8 @@ targets:
         group: Mac
       - path: ../Sources/ContentHash.swift
         group: Mac
+      - path: ../Sources/MusicFolderApps.swift
+        group: Mac
     dependencies:
       - target: Muskey
     settings:

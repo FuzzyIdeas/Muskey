@@ -411,5 +411,5 @@ trash-test:
 # Checks the Mac's side of the folder sync with the iPhone app on temporary folders.
 sync-test:
 	mkdir -p $(BUILD)
-	swiftc -O -target $(TARGET) Shared/Logging.swift Sources/ContentHash.swift Sources/WebSync.swift Scripts/websync-tests/main.swift -o $(BUILD)/websync-tests
+	swiftc -O -target $(TARGET) Shared/Logging.swift Sources/ContentHash.swift Sources/MusicFolderApps.swift Sources/WebSync.swift Scripts/websync-tests/main.swift -o $(BUILD)/websync-tests
 	$(BUILD)/websync-tests

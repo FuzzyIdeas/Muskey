@@ -40,11 +40,10 @@ struct FolderIndex: Sendable {
     static let limit = 100_000
     static let empty = FolderIndex(roots: [], folders: [], songs: [], newest: [], songIDs: [:], folderIDs: [:], full: false)
 
-    /// Walks the folders, skipping hidden files, packages and the library of the Music app.
+    /// Walks the folders, skipping hidden files, packages and the folders of other apps in the Music folder.
     static func build(_ paths: [String], id: (URL) -> String) -> FolderIndex {
         let fm = FileManager.default
         let extensions = SongName.mediaExtensions.subtracting(["mid", "midi"])
-        let musicLibrary = fm.urls(for: .musicDirectory, in: .userDomainMask)[0].appending(path: "Music").standardizedFileURL.path
         var folders: [Folder] = []
         var songs: [Song] = []
         var roots: [Int] = []
@@ -67,7 +66,7 @@ struct FolderIndex: Sendable {
                 guard let parent = byPath[url.deletingLastPathComponent().path] else { continue }
                 let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .addedToDirectoryDateKey, .creationDateKey])
                 if values?.isDirectory == true {
-                    if url.standardizedFileURL.path == musicLibrary {
+                    if MusicFolderApps.skips(url) {
                         walker.skipDescendants()
                         continue
                     }
