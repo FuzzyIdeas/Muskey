@@ -48,12 +48,26 @@ struct SongAlbum: Equatable {
     /// The file of the song that the album was found for.
     var file: URL
 
-    /// The album of `file`, read from its folder: the audio files beside it with the same album name, in Finder's
-    /// order. Nil for a song without an album name or alone in its folder, and for a folder of more than 60 songs, which
-    /// is a collection rather than an album. The one place that answers it, so another way of finding albums can take
-    /// its place.
+    /// The album of `file`. A song of the music folders in Settings > Remote gets its album as Albums groups it, by its
+    /// tags and in the order of its tracks. Any other song gets the audio files beside it with the same album name, in
+    /// Finder's order. Nil for a song without an album name or alone in its album, and for more than 60 songs, which
+    /// is a collection rather than an album.
     static func find(for file: URL) async -> SongAlbum? {
         guard file.isFileURL else { return nil }
+        // A song whose tags weren't read yet is grouped under its folder's name, and its folder is read instead.
+        if let album = await MacAlbums.album(of: file), !album.untagged {
+            guard album.songs.count > 1, album.songs.count <= 60 else { return nil }
+            let opened = realPath(file.path)
+            var items: [QueueItem] = []
+            for song in album.songs {
+                // The song that plays keeps the path it was opened by, which can go through a link to the folder.
+                let url = realPath(song.url.path) == opened ? file : song.url
+                var item = QueueItem(url: url, cached: nil, folder: url.deletingLastPathComponent())
+                item.apply(await QueueItem.details(url))
+                items.append(item)
+            }
+            return SongAlbum(name: album.title, artist: album.artist, folder: file.deletingLastPathComponent(), songs: items, file: file)
+        }
         let folder = file.deletingLastPathComponent()
         let keys: [URLResourceKey] = [.isRegularFileKey, .contentTypeKey]
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
