@@ -22,6 +22,10 @@ struct AlbumTags: Codable, Equatable, Sendable {
 /// synced folder. The Mac and the iPhone name the files the same way, so an album added on either lands at the same
 /// paths, the way the albums already in the folder are laid out: `Artist/Album/01 Title.m4a`.
 enum AlbumNames {
+    /// The encoder written into every song that Muskey downloads, on the Mac and the iPhone. A Mac with Add downloads
+    /// to Music on hands over only the songs that carry it.
+    static let encoder = "Muskey"
+
     // MARK: Links
 
     enum LinkKind: Equatable, Sendable {
@@ -322,8 +326,7 @@ enum AlbumNames {
             item(.iTunesMetadataTrackNumber, pair(tags.track, tags.tracks, length: 8), type: kCMMetadataBaseDataType_RawData),
             item(.iTunesMetadataDiscNumber, pair(tags.disc, tags.discs, length: 6), type: kCMMetadataBaseDataType_RawData),
             item(.iTunesMetadataCoverArt, cover as NSData?, type: kCMMetadataBaseDataType_JPEG),
-            // Add downloads to Music hands over only the songs with this encoder.
-            item(.iTunesMetadataEncodingTool, MusicPlace.muskey as NSString),
+            item(.iTunesMetadataEncodingTool, encoder as NSString),
         ].compactMap { $0 }
     }
 

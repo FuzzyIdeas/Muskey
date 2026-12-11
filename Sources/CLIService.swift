@@ -548,10 +548,9 @@ extension DetectedKey {
         if let artist { items.append(item(.commonKeyArtist, artist as NSString)) }
         if let album { items.append(item(.commonKeyAlbumName, album as NSString)) }
         if let cover, let data = try? Data(contentsOf: URL(fileURLWithPath: cover)) { items.append(item(.commonKeyArtwork, data as NSData)) }
-        // Add downloads to Music hands over only the songs with this encoder.
         let encoder = AVMutableMetadataItem()
         encoder.identifier = .iTunesMetadataEncodingTool
-        encoder.value = MusicPlace.muskey as NSString
+        encoder.value = AlbumNames.encoder as NSString
         items.append(encoder)
         export.metadata = items
         do {

@@ -11,7 +11,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "MusicAutoAdd")
 /// to Music" folder, which Music watches and adds to its library. Muskey never talks to Music and never reads its
 /// library.
 ///
-/// A download is known by the encoder in its tags (`MusicPlace.muskey`). Songs that Music copied into its media folder
+/// A download is known by the encoder in its tags (`AlbumNames.encoder`). Songs that Music copied into its media folder
 /// itself, or that another Mac's Music put there, are already in the library: handed over again, Music would list them
 /// twice.
 ///
@@ -338,10 +338,7 @@ struct MusicPlace: Equatable {
     /// The app that wrote the file, which Muskey sets on its downloads.
     var encoder: String?
 
-    /// The encoder of the songs that Muskey downloads.
-    static let muskey = "Muskey"
-
-    var fromMuskey: Bool { encoder?.hasPrefix(Self.muskey) == true }
+    var fromMuskey: Bool { encoder?.hasPrefix(AlbumNames.encoder) == true }
 
     /// Characters that Music writes as `_` in file and folder names. Besides the ones that macOS or old file systems
     /// refuse, Music replaces curly quotes, and keeps dashes, ellipses, emoji, symbols and no-break spaces.

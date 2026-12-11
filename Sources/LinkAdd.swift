@@ -370,8 +370,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
             item(.commonIdentifierArtist, text(artist)),
             item(.commonIdentifierAlbumName, text(album)),
             item(.commonIdentifierArtwork, cover as NSData?),
-            // Add downloads to Music hands over only the songs with this encoder.
-            item(.iTunesMetadataEncodingTool, MusicPlace.muskey as NSString),
+            item(.iTunesMetadataEncodingTool, AlbumNames.encoder as NSString),
         ].compactMap { $0 }
     }
 

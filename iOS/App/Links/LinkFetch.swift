@@ -246,8 +246,7 @@ enum LinkFile {
             item(.commonIdentifierArtist, names.artist.flatMap { $0.isEmpty ? nil : $0 as NSString }),
             item(.commonIdentifierAlbumName, names.album.flatMap { $0.isEmpty ? nil : $0 as NSString }),
             item(.commonIdentifierArtwork, cover as NSData?),
-            // A Mac with Add downloads to Music on hands over only the songs with this encoder.
-            item(.iTunesMetadataEncodingTool, "Muskey" as NSString),
+            item(.iTunesMetadataEncodingTool, AlbumNames.encoder as NSString),
         ].compactMap { $0 }
     }
 }
