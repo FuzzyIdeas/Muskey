@@ -1409,6 +1409,10 @@ private struct SongDropTarget: ViewModifier {
 struct HUDBackground: ViewModifier {
     let tint: Tint
     let scheme: ColorScheme
+    /// The soft shadow around the glass, for the panels that draw their own. A titled window leaves it out: macOS gives
+    /// the window a shadow that follows the glass, and the window cuts the glass's shadow off at its smaller corners,
+    /// which left a grey band around each corner of the glass.
+    var shadow = true
     @Environment(\.renderingPreview) private var renderingPreview
     @Environment(\.glassStandIn) private var glassStandIn
 
@@ -1443,9 +1447,9 @@ struct HUDBackground: ViewModifier {
         }
         if renderingPreview {
             // ImageRenderer draws neither glass nor what sits inside it, so previews put the layers on a flat stand-in.
-            painted.background(shape.fill(Color(white: dark ? 0.2 : 0.97).opacity(glassStandIn))).background { GlassShadow(corner: 26, dark: dark) }
+            painted.background(shape.fill(Color(white: dark ? 0.2 : 0.97).opacity(glassStandIn))).background { if shadow { GlassShadow(corner: 26, dark: dark) } }
         } else {
-            painted.glassEffect(.regular, in: shape).background { GlassShadow(corner: 26, dark: dark) }
+            painted.glassEffect(.regular, in: shape).background { if shadow { GlassShadow(corner: 26, dark: dark) } }
         }
     }
 

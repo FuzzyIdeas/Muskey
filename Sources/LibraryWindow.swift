@@ -106,9 +106,10 @@ struct LibraryWindowView: View {
                         add: model.onRecentAdd, remove: model.onRecentRemove, clear: model.onRecentsClear, close: model.onLibraryClose,
                         showsHeader: false)
         }
+        .environment(\.libraryCorner, 26 - LibraryWindow.inset)
         .padding(.horizontal, LibraryWindow.inset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .modifier(HUDBackground(tint: .current, scheme: colorScheme))
+        .modifier(HUDBackground(tint: .current, scheme: colorScheme, shadow: false))
         .ignoresSafeArea()
     }
 }

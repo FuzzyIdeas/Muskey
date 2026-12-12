@@ -1110,9 +1110,16 @@ struct AlbumCabinetView<Recents: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            // The grids scroll under the title row, which blurs them.
             content
-                .frame(height: CabinetLayout.height)
+                .overlayPreferenceValue(RowsUnderTitleRow.self, alignment: .top) { under in
+                    TitleRowBlur()
+                        .ignoresSafeArea()
+                        .opacity(under ? 1 : 0)
+                        .animation(.easeOut(duration: 0.15), value: under)
+                }
+                .safeAreaInset(edge: .top, spacing: 0) { header }
+                .frame(height: AlbumsGlass.header + CabinetLayout.height)
             Rectangle().fill(palette.ink.opacity(0.08)).frame(height: 1)
             hints
         }
@@ -1178,6 +1185,15 @@ struct AlbumCabinetView<Recents: View>: View {
         .padding(.leading, window == nil ? AlbumsGlass.closeInset : AlbumsGlass.trafficLightsInset)
         .padding(.trailing, 12)
         .frame(height: AlbumsGlass.header)
+        // Takes the clicks between the tabs and the buttons, so they don't reach the blurred rows under the title row,
+        // and in the library window a drag there moves the window.
+        .background {
+            if window != nil {
+                Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture())
+            } else {
+                Color.clear.contentShape(Rectangle())
+            }
+        }
     }
 
     /// Albums, Artists and Recents, with the one that shows filled in.
@@ -1484,6 +1500,60 @@ private func gridColumns(_ count: Int) -> [GridItem] {
     Array(repeating: GridItem(.fixed(CabinetGrid.cell), spacing: CabinetGrid.spacing), count: count)
 }
 
+extension EnvironmentValues {
+    /// The radius of the glass's corners around the vinyl cabinet: the whole corner in the HUD, whose glass is as wide
+    /// as the cabinet, and less in the library window, whose glass leaves room around it.
+    @Entry var libraryCorner: CGFloat = 26
+}
+
+/// Whether a grid's rows sit under the title row, which then shows TitleRowBlur behind its tabs and buttons.
+private struct RowsUnderTitleRow: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+/// Tells the title row whether the grid has rows under it.
+private struct ReportsRowsUnderTitleRow: ViewModifier {
+    @State private var scrolled = false
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 0.5 } action: { _, now in scrolled = now }
+            .preference(key: RowsUnderTitleRow.self, value: scrolled)
+    }
+}
+
+/// A blur behind the title row while a grid's rows sit under it, across the whole row, which fades out a little below
+/// it, so the tabs and buttons stay readable over the covers and records. SwiftUI's edge effect under a bar always ends
+/// in a hard line on macOS, whatever its style, and a SwiftUI material also blurs the desktop behind the window, which
+/// greyed the band over a dark desktop. The blur here takes only what the window draws.
+private struct TitleRowBlur: View {
+    @Environment(\.libraryCorner) private var corner
+
+    var body: some View {
+        WindowContentBlur()
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.5),
+                                         .init(color: .black.opacity(0.75), location: 0.65), .init(color: .black.opacity(0.4), location: 0.8),
+                                         .init(color: .black.opacity(0.12), location: 0.92), .init(color: .clear, location: 1)],
+                                 startPoint: .top, endPoint: .bottom))
+            .frame(height: AlbumsGlass.header + 16)
+            .clipShape(UnevenRoundedRectangle(topLeadingRadius: corner, topTrailingRadius: corner, style: .continuous))
+            .allowsHitTesting(false)
+    }
+}
+
+private struct WindowContentBlur: NSViewRepresentable {
+    func makeNSView(context _: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.blendingMode = .withinWindow
+        view.material = .underWindowBackground
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_: NSVisualEffectView, context _: Context) {}
+}
+
 /// The albums as covers in rows, the album picked filled in. A click on a cover picks its album, a click on the album
 /// picked plays it, and a right-click opens the same menu as on a sleeve.
 private struct AlbumGrid: View {
@@ -1518,6 +1588,7 @@ private struct AlbumGrid: View {
                         }
                         .padding(.vertical, 10)
                     }
+                    .modifier(ReportsRowsUnderTitleRow())
                     .onAppear { if albums.indices.contains(picked.index) { reader.scrollTo(albums[picked.index].id, anchor: .center) } }
                     // The keys keep the album picked in sight, and a new order or artist moves the grid to it.
                     .onChange(of: picked.index) { _, index in
@@ -1629,6 +1700,7 @@ private struct ArtistGrid: View {
                         }
                         .padding(.vertical, 10)
                     }
+                    .modifier(ReportsRowsUnderTitleRow())
                     .onAppear { if let id = model.artist { reader.scrollTo(id, anchor: .center) } }
                     .onChange(of: model.artist) { _, id in
                         guard let id else { return }

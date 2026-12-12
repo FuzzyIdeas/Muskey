@@ -1134,7 +1134,7 @@ struct NotesWindowView: View {
             NotesFooter(model: model, palette: palette)
         }
         .frame(minWidth: 520, minHeight: 420)
-        .modifier(HUDBackground(tint: .current, scheme: colorScheme))
+        .modifier(HUDBackground(tint: .current, scheme: colorScheme, shadow: false))
         .ignoresSafeArea()
     }
 }
