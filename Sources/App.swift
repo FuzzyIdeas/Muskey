@@ -524,6 +524,10 @@ final class HUDModel: ObservableObject {
     var onRecentAdd: (QueueItem) -> Void = { _ in }
     var onRecentRemove: (QueueItem) -> Void = { _ in }
     var onRecentsClear: () -> Void = {}
+    /// Edit Tags… on a song of Recents.
+    var onRecentEditTags: (QueueItem) -> Void = { _ in }
+    /// Edit Tags… on a song of the album on the back of the record, or Edit Album Tags… with nil.
+    var onAlbumEditTags: (Int?) -> Void = { _ in }
     /// The version that a scheduled check found, which the gentle reminder beside the close button offers.
     @Published var newVersion: String?
     var onUpdate: () -> Void = {}
@@ -760,7 +764,7 @@ struct HUDView: View {
                     // The rows of the back of the record, under the title row of Albums, which clears them.
                     RecentsView(songs: model.recents, selection: model.recentsSelection, palette: palette, play: model.onLibraryRecentPlay,
                                 add: model.onRecentAdd, remove: model.onRecentRemove, clear: model.onRecentsClear, close: model.onLibraryClose,
-                                showsHeader: false)
+                                showsHeader: false, editTags: model.onRecentEditTags)
                 }
                 .transition(.opacity)
             } else if let opening = model.opening {
@@ -1071,12 +1075,12 @@ struct HUDView: View {
         } else if model.backSide == .album, !model.recentsFlipped, let album = model.album {
             AlbumView(album: album, current: model.queue.first { $0.id == model.queueCurrent }?.url, selection: model.albumSelection, palette: palette,
                       compact: !model.card, play: model.onAlbumPlay, close: model.onAlbumClose, frame: { model.queueFrame = $0 },
-                      headerInset: model.card ? 22 : 0)
+                      headerInset: model.card ? 22 : 0, editTags: model.onAlbumEditTags)
         } else if model.recentsFlipped {
             VStack(spacing: 12) {
                 RecentsView(songs: model.recents, selection: model.recentsSelection, palette: palette, compact: !model.card, play: model.onRecentPlay, add: model.onRecentAdd,
                             remove: model.onRecentRemove, clear: model.onRecentsClear, close: { model.recentsShown = false }, frame: { model.queueFrame = $0 },
-                            headerInset: model.card ? 22 : 0)
+                            headerInset: model.card ? 22 : 0, editTags: model.onRecentEditTags)
                 // The whole card turns over, so the buttons of Nothing playing come along under the recents.
                 if model.card { IdleActions(model: model, palette: palette, liveSound: model.sources) }
             }
@@ -2358,6 +2362,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             downloads.table.$editing.map { $0 != nil }.removeDuplicates().sink { [weak self] editing in self?.tagsTyping = editing }.store(in: &prefChanges)
             downloads.refresh()
             model.onDownloads = { [weak self] in self?.showDownloads() }
+            model.onRecentEditTags = { [weak self] song in
+                guard let file = song.file else { return }
+                self?.editTags([file], title: song.title, album: false)
+            }
+            model.onAlbumEditTags = { [weak self] index in
+                guard let self, let album = model.album else { return }
+                if let index, album.songs.indices.contains(index), let file = album.songs[index].file {
+                    editTags([file], title: album.songs[index].title, album: false)
+                } else {
+                    editTags(album.songs.compactMap(\.file), title: album.name, album: true)
+                }
+            }
             model.onTagsTyping = { [weak self] in self?.loopTyping($0) }
             model.onTagsSave = { [weak self] values in self?.saveTags(values, keep: false) }
             model.onTagsKeep = { [weak self] values in self?.saveTags(values, keep: true) }

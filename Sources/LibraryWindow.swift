@@ -104,7 +104,7 @@ struct LibraryWindowView: View {
         AlbumCabinetView(model: model.library, recentsCount: model.recents.count, clearRecents: model.onRecentsClear, window: actions) {
             RecentsView(songs: model.recents, selection: model.recentsSelection, palette: palette, play: model.onLibraryRecentPlay,
                         add: model.onRecentAdd, remove: model.onRecentRemove, clear: model.onRecentsClear, close: model.onLibraryClose,
-                        showsHeader: false)
+                        showsHeader: false, editTags: model.onRecentEditTags)
         }
         .environment(\.libraryCorner, 26 - LibraryWindow.inset)
         .padding(.horizontal, LibraryWindow.inset)

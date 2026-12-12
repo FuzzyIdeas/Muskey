@@ -359,6 +359,8 @@ struct RecentsView: View {
     var headerInset: CGFloat = 0
     /// Albums shows the list under its own title row, with the keys in its hints.
     var showsHeader = true
+    /// Edit Tags… in a row's menu, for a song with a file.
+    var editTags: ((QueueItem) -> Void)? = nil
 
     @Environment(\.renderingPreview) private var renderingPreview
     @State private var hovered: UUID?
@@ -481,6 +483,9 @@ struct RecentsView: View {
         .contextMenu {
             Button("Play") { play(song) }
             Button("Add to Queue") { add(song) }
+            if let editTags, song.file != nil {
+                Button("Edit Tags…") { editTags(song) }
+            }
             Divider()
             Button("Remove from Recents") { remove(song) }
         }

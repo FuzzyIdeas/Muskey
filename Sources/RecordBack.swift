@@ -111,6 +111,8 @@ struct AlbumView: View {
     var frame: (CGRect?) -> Void = { _ in }
     /// Room at the start of the title row, for the ✕ of the card in its corner.
     var headerInset: CGFloat = 0
+    /// Edit Tags… in a song's menu: the song alone, or Edit Album Tags… for every song of the album.
+    var editTags: ((Int?) -> Void)? = nil
 
     @Environment(\.renderingPreview) private var renderingPreview
     @Environment(\.cornerLabelsShown) private var labelsShown
@@ -192,7 +194,14 @@ struct AlbumView: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 ? song.id : (hovered == song.id ? nil : hovered) }
-        .contextMenu { Button("Play") { play(index) } }
+        .contextMenu {
+            Button("Play") { play(index) }
+            if let editTags, song.file != nil {
+                Divider()
+                Button("Edit Tags…") { editTags(index) }
+                Button("Edit Album Tags…") { editTags(nil) }
+            }
+        }
     }
 }
 

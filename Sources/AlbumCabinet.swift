@@ -1396,6 +1396,7 @@ struct AlbumCabinetView<Recents: View>: View {
                 riffle
                 hint(["S"], "grid")
                 hint(["O"], "order")
+                hint(["⌘", "I"], "tags")
             case .artists:
                 hint(["↑", "↓"], "artist")
                 hint(["←", "→"], "album")
@@ -1403,12 +1404,14 @@ struct AlbumCabinetView<Recents: View>: View {
                 riffle
                 hint(["S"], "grid")
                 hint(["O"], "order")
+                hint(["⌘", "I"], "tags")
             case .recents:
                 // An empty Recents has nothing to select, play or remove.
                 if recentsCount > 0 {
                     hint(["↑", "↓"], "select")
                     hint(["↩"], "play")
                     hint(["⌫"], "remove")
+                    hint(["⌘", "I"], "tags")
                 }
             case .downloads:
                 // Keys type into the cells here, so the views take ⌘ with their number.
