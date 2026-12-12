@@ -2215,9 +2215,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 1, 2 and 3 show Albums, Artists and Recents, and so do Tab and Shift-Tab, one after the other. ← and → step
     /// through the albums, ten at a time with Shift, Home and End go to the first and the last, and Return plays the
-    /// album in front. S picks the next order of Albums, and ↑ and ↓ pick an artist in Artists. Recents takes ↑, ↓,
-    /// Return and Delete, as on the back of the record. Escape, ⌘W or ⌘B close Albums. Returns false for the other
-    /// keys.
+    /// album in front. S picks the next order of Albums, and ↑ and ↓ pick an artist in Artists. G switches between
+    /// the riffle and the grid, where ↑ and ↓ step a row, and the grid of Artists moves between the artists until
+    /// Return opens one. Recents takes ↑, ↓, Return and Delete, as on the back of the record. Escape closes the
+    /// artist opened in the grid, and then Albums, and so do ⌘W or ⌘B. Returns false for the other keys.
     private func handleAlbumsKey(_ code: Int, flags: NSEvent.ModifierFlags) -> Bool {
         MainActor.assumeIsolated {
             let albums = model.library
@@ -2228,7 +2229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             guard flags.isEmpty || flags == .shift else { return false }
             if code == kVK_Escape {
-                closeAlbums()
+                if albums.closesArtistFirst { albums.closeArtist() } else { closeAlbums() }
                 return true
             }
             if code == kVK_Tab {
@@ -2245,6 +2246,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if code == kVK_Return || code == kVK_ANSI_KeypadEnter, !model.recents.isEmpty { closeAlbums() }
                 return handleRecentsKey(code)
             }
+            if code == kVK_ANSI_G, flags.isEmpty {
+                albums.layout = albums.layout.other
+                return true
+            }
+            if albums.layout == .grid { return handleAlbumsGridKey(code, flags: flags) }
             switch code {
             case kVK_LeftArrow: albums.step(flags == .shift ? -10 : -1)
             case kVK_RightArrow: albums.step(flags == .shift ? 10 : 1)
@@ -2252,6 +2258,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case kVK_DownArrow where albums.view == .artists: albums.stepArtist(flags == .shift ? 10 : 1)
             case kVK_Home: albums.step(-albums.shown.count)
             case kVK_End: albums.step(albums.shown.count)
+            case kVK_Return, kVK_ANSI_KeypadEnter: albums.playFront()
+            case kVK_ANSI_S where albums.view == .albums && flags.isEmpty: albums.setOrder(albums.order.next)
+            case kVK_ANSI_S where albums.view == .artists && flags.isEmpty: albums.setArtistOrder(albums.artistOrder.next)
+            default: return false
+            }
+            return true
+        }
+    }
+
+    /// The keys of the grid: ← and → step one tile, ↑ and ↓ a row, Home and End go to the first and the last. Return
+    /// plays the album picked, or opens the artist picked in the grid of Artists.
+    private func handleAlbumsGridKey(_ code: Int, flags: NSEvent.ModifierFlags) -> Bool {
+        MainActor.assumeIsolated {
+            let albums = model.library
+            let row = CabinetGrid.columns
+            if albums.view == .artists, !albums.artistOpen {
+                switch code {
+                case kVK_LeftArrow: albums.stepArtist(-1)
+                case kVK_RightArrow: albums.stepArtist(1)
+                case kVK_UpArrow: albums.stepArtist(-row)
+                case kVK_DownArrow: albums.stepArtist(row)
+                case kVK_Home: albums.stepArtist(-albums.artists.count)
+                case kVK_End: albums.stepArtist(albums.artists.count)
+                case kVK_Return, kVK_ANSI_KeypadEnter: if let id = albums.artist { albums.openArtist(id) }
+                case kVK_ANSI_S where flags.isEmpty: albums.setArtistOrder(albums.artistOrder.next)
+                default: return false
+                }
+                return true
+            }
+            switch code {
+            case kVK_LeftArrow: albums.gridStep(-1)
+            case kVK_RightArrow: albums.gridStep(1)
+            case kVK_UpArrow: albums.gridStep(-row)
+            case kVK_DownArrow: albums.gridStep(row)
+            case kVK_Home: albums.gridStep(-albums.shown.count)
+            case kVK_End: albums.gridStep(albums.shown.count)
             case kVK_Return, kVK_ANSI_KeypadEnter: albums.playFront()
             case kVK_ANSI_S where albums.view == .albums && flags.isEmpty: albums.setOrder(albums.order.next)
             case kVK_ANSI_S where albums.view == .artists && flags.isEmpty: albums.setArtistOrder(albums.artistOrder.next)

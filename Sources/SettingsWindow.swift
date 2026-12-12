@@ -412,10 +412,17 @@ private struct LibraryPane: View {
                 }
             }
             Section("Vinyl cabinet") {
-                // What the vinyl cabinet opens on. Both are also picked in the vinyl cabinet, which keeps the last pick.
+                // What the vinyl cabinet opens on. Each is also picked in the vinyl cabinet, which keeps the last pick.
                 LabeledContent("View") {
                     Picker("View", selection: $cabinet.view) {
                         ForEach(LibraryView.allCases) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                LabeledContent("Layout") {
+                    Picker("Layout", selection: $cabinet.layout) {
+                        ForEach(LibraryLayout.allCases) { Text($0.title).tag($0) }
                     }
                     .labelsHidden()
                     .fixedSize()
