@@ -26,6 +26,8 @@ enum AlbumsGlass {
     /// The list of the artists in Artists, beside the riffle of the picked artist's albums, wide enough for a shelf of
     /// spines beside each name.
     static let artists: CGFloat = 290
+    /// The upright riffle of the picked artist's albums, on the right of the grid of Artists, which keeps the rest.
+    static let artistRiffle: CGFloat = 260
     /// The list of Recents, in the middle of the glass.
     static let recents: CGFloat = 600
 }
@@ -87,9 +89,11 @@ enum LibraryLayout: String, CaseIterable, Identifiable {
     var other: LibraryLayout { self == .riffle ? .grid : .riffle }
 }
 
-/// The size of the grid's tiles. Seven columns of covers fill the glass, and ↑ and ↓ step a whole row.
+/// The size of the grid's tiles. Seven columns of covers fill the glass, and ↑ and ↓ step a whole row. The grid of
+/// Artists has five, beside the riffle of the picked artist's albums.
 enum CabinetGrid {
     static let columns = 7
+    static let artistColumns = 5
     /// The side of a cover, and of the record of an artist.
     static let cover: CGFloat = 100
     /// Room around a tile for its highlight.
@@ -97,9 +101,6 @@ enum CabinetGrid {
     static var cell: CGFloat { cover + 2 * inset }
     static let spacing: CGFloat = 6
     static let rowSpacing: CGFloat = 10
-    static var width: CGFloat { CGFloat(columns) * cell + CGFloat(columns - 1) * spacing }
-    /// The row of the artist whose albums the grid of Artists shows.
-    static let strip: CGFloat = 40
 }
 
 /// The order of the riffle of every album: the orders that the tags and files give, the iPhone's Smart order of
@@ -191,7 +192,6 @@ struct LibraryArtist: Identifiable, Equatable {
             if remembers { UserDefaults.standard.set(view.rawValue, forKey: "libraryView") }
             // The album in front stays in front: Artists opens on its artist.
             if view == .artists, oldValue == .albums, let album = frontAlbum { artist = Self.artistID(album) }
-            artistOpen = false
             arrange(switching: true)
             log("albums: \(view.title) shown")
         }
@@ -200,15 +200,12 @@ struct LibraryArtist: Identifiable, Equatable {
         didSet {
             guard layout != oldValue else { return }
             if remembers { UserDefaults.standard.set(layout.rawValue, forKey: "libraryLayout") }
-            artistOpen = false
             // A riffle that still coasts stops where it would have settled, which the grid shows as the album picked.
             if !shown.isEmpty { flow.jump(to: flow.front) }
-            if layout == .riffle { covers.request(shown, around: flow.front) }
+            if riffles { covers.request(shown, around: flow.front) }
             log("albums: \(layout.title) layout")
         }
     }
-    /// In the grid of Artists, the picked artist's albums show in place of the artists, until Escape or the back button.
-    @Published private(set) var artistOpen = false
     @Published private(set) var order = LibraryOrder(rawValue: UserDefaults.standard.string(forKey: "libraryOrder") ?? "") ?? .artist
     @Published private(set) var artistOrder = ArtistOrder(rawValue: UserDefaults.standard.string(forKey: "artistOrder") ?? "") ?? .name
     /// The most plays of one album, which the tallest spine on the shelves of Most played stands for.
@@ -243,7 +240,7 @@ struct LibraryArtist: Identifiable, Equatable {
     init() {
         flow.onFront = { [weak self] front in self?.frontChanged(front) }
         covers.onReset = { [weak self] in
-            guard let self, !shown.isEmpty, layout == .riffle else { return }
+            guard let self, !shown.isEmpty, riffles else { return }
             covers.request(shown, around: flow.front)
         }
     }
@@ -339,8 +336,11 @@ struct LibraryArtist: Identifiable, Equatable {
             }
         }
         // The grid asks for its own covers, tile by tile.
-        if layout == .riffle { covers.request(shown, around: flow.front) }
+        if riffles { covers.request(shown, around: flow.front) }
     }
+
+    /// The albums show in a riffle: in the riffle layout, and beside the grid of Artists, whose riffle stands upright.
+    var riffles: Bool { layout == .riffle || view == .artists }
 
     private func ordered() -> [MacAlbum] {
         switch order {
@@ -490,7 +490,7 @@ struct LibraryArtist: Identifiable, Equatable {
 
     private func frontChanged(_ front: Int) {
         pickedFront.set(front)
-        if layout == .riffle { covers.request(shown, around: front) }
+        if riffles { covers.request(shown, around: front) }
         if let album = frontAlbum { log("albums: \(album.title) in front, \(front + 1) of \(shown.count)") }
     }
 
@@ -524,24 +524,6 @@ struct LibraryArtist: Identifiable, Equatable {
         guard !shown.isEmpty else { return }
         select(min(max(flow.front + by, 0), shown.count - 1))
     }
-
-    /// The grid of Artists shows the picked artist's albums, from a click on the artist or Return.
-    func openArtist(_ id: String) {
-        selectArtist(id)
-        guard artist == id, !artistOpen else { return }
-        artistOpen = true
-        log("albums: artist opened in the grid")
-    }
-
-    /// Back to the grid of the artists, from the back button or Escape.
-    func closeArtist() {
-        guard artistOpen else { return }
-        artistOpen = false
-        log("albums: artist closed in the grid")
-    }
-
-    /// Whether Escape closes an artist's albums in the grid before it closes the vinyl cabinet.
-    var closesArtistFirst: Bool { view == .artists && layout == .grid && artistOpen }
 
     /// What else can be done with an album, on a right-click on its sleeve.
     func menu(for index: Int, event: NSEvent, in view: NSView) {
@@ -947,12 +929,18 @@ private final class CabinetTicker: NSObject {
 /// Where the flow stands in the glass: the front sleeve a little left of the middle, with its record peeking out on its
 /// right and its title under it, and stacks that reach both edges of the glass. A stack of a few albums spreads them
 /// apart to reach its edge as well.
+///
+/// Beside the grid of Artists the flow stands upright, as in the iPhone's column: the front sleeve in the middle of the
+/// column with its title over its lower edge, no record, and stacks that reach the top and the bottom.
 struct CabinetLayout: Equatable {
     let size: CGSize
+    let vertical: Bool
+    /// The side of the front sleeve.
+    let side: CGFloat
     let centre: CGPoint
     let step: Double
     let range: Double
-    /// How far the stacks reach past the front sleeve, on its left and on its right.
+    /// How far the stacks reach past the front sleeve: on its left and on its right, or above and under it.
     let reachBefore: CGFloat
     let reachAfter: CGFloat
 
@@ -967,19 +955,33 @@ struct CabinetLayout: Equatable {
     static let top: CGFloat = 22
     static let caption: CGFloat = 58
     static var height: CGFloat { top + side + caption }
-
-    var side: CGFloat { Self.side }
+    /// The space between the upright flow's front sleeve and the sides of its column, at the most.
+    static let columnMargin: CGFloat = 12
 
     init(width: CGFloat) {
         size = CGSize(width: width, height: Self.height)
+        vertical = false
         let side = Self.side
+        self.side = side
         centre = CGPoint(x: (width / 2 - side * Self.peek / 2).rounded(), y: Self.top + side / 2)
         reachBefore = centre.x - side / 2
         reachAfter = width - centre.x - side / 2
-        (step, range) = Self.stack(side: side, reach: max(reachBefore, reachAfter))
+        (step, range) = Self.stack(side: side, vertical: false, reach: max(reachBefore, reachAfter))
     }
 
-    var geometry: SleeveFlowGeometry { SleeveFlowGeometry(side: side, vertical: false, range: range, step: step) }
+    /// The upright flow in a column, with the iPhone's portrait proportions: a sleeve about half as tall as the column.
+    init(column size: CGSize) {
+        self.size = size
+        vertical = true
+        let side = max(40, min(size.width - 2 * Self.columnMargin, size.height * 0.52).rounded())
+        self.side = side
+        centre = CGPoint(x: (size.width / 2).rounded(), y: (size.height / 2).rounded())
+        reachBefore = centre.y - side / 2
+        reachAfter = size.height - centre.y - side / 2
+        (step, range) = Self.stack(side: side, vertical: true, reach: max(reachBefore, reachAfter))
+    }
+
+    var geometry: SleeveFlowGeometry { SleeveFlowGeometry(side: side, vertical: vertical, range: range, step: step) }
 
     /// The flow on each side of the front sleeve, with the flow at `pos` among `count` albums. Each side holds the albums
     /// up to the end of the list, and a side with fewer albums than its stack reaches the edge with spreads them out.
@@ -995,8 +997,8 @@ struct CabinetLayout: Equatable {
     /// moves, and the stack never jumps.
     func spread(_ n: Double, reach: CGFloat) -> Double {
         guard n > 1 else { return step }
-        let none = Self.end(side: side, step: 0, d: n)
-        let tenth = Self.end(side: side, step: 0.1, d: n)
+        let none = Self.end(side: side, vertical: vertical, step: 0, d: n)
+        let tenth = Self.end(side: side, vertical: vertical, step: 0.1, d: n)
         guard tenth > none else { return step }
         let spread = 0.1 * Double(reach - Self.spreadInset - none) / Double(tenth - none)
         return min(max(step, spread), max(step, Self.maxSpread))
@@ -1005,26 +1007,28 @@ struct CabinetLayout: Equatable {
     /// As round as the iPhone's sleeves.
     var radius: CGFloat { (side * 0.025).rounded() }
     var pointsPerAlbum: Double { SleeveFlowMotion.pointsPerAlbum(side: Double(side)) }
-    var screenLength: Double { Double(size.width) }
+    var screenLength: Double { Double(vertical ? size.height : size.width) }
+    /// The front sleeve and its record, which a click counts as part of it.
+    var frontWidth: CGFloat { vertical ? side : side * (1 + Self.peek) }
 
     /// The spacing and the number of stacked sleeves that make a stack end at `reach` points past the front sleeve,
     /// as the iPhone's row does: the sleeve before the last, half faded, ends at the edge.
-    static func stack(side: CGFloat, reach: CGFloat) -> (step: Double, range: Double) {
+    static func stack(side: CGFloat, vertical: Bool, reach: CGFloat) -> (step: Double, range: Double) {
         var range = SleeveFlowGeometry.screenRange
         while true {
             let d = range - 1
-            let none = end(side: side, step: 0, d: d)
-            let tenth = end(side: side, step: 0.1, d: d)
+            let none = end(side: side, vertical: vertical, step: 0, d: d)
+            let tenth = end(side: side, vertical: vertical, step: 0.1, d: d)
             let step = tenth > none ? 0.1 * Double(reach - none) / Double(tenth - none) : 0.05
             if step <= 0.07 || range >= SleeveFlowGeometry.maxScreenRange { return (min(max(step, 0.03), 0.12), range) }
             range += 1
         }
     }
 
-    private static func end(side: CGFloat, step: Double, d: Double) -> CGFloat {
-        let m = SleeveFlowGeometry(side: side, vertical: false, step: step).place(d).transform
+    private static func end(side: CGFloat, vertical: Bool, step: Double, d: Double) -> CGFloat {
+        let m = SleeveFlowGeometry(side: side, vertical: vertical, step: step).place(d).transform
         let corners = [CGPoint(x: 0, y: 0), CGPoint(x: side, y: 0), CGPoint(x: side, y: side), CGPoint(x: 0, y: side)]
-        let far = corners.map { SleeveFlowGeometry.project($0, m).x }.max() ?? side
+        let far = corners.map { SleeveFlowGeometry.project($0, m) }.map { vertical ? $0.y : $0.x }.max() ?? side
         return far - side
     }
 
@@ -1043,7 +1047,7 @@ struct CabinetLayout: Equatable {
         for i in lo ... hi {
             let d = Double(i) - pos
             let placement = (d < 0 ? sides.before : sides.after).place(d)
-            let width = i == front ? side * (1 + Self.peek) : side
+            let width = i == front ? frontWidth : side
             guard SleeveFlowGeometry.contains(local, placement.transform, width: width, height: side) else { continue }
             if best == nil || placement.zIndex > best!.z { best = (i, placement.zIndex) }
         }
@@ -1095,14 +1099,14 @@ struct AlbumCabinetView<Recents: View>: View {
                 if model.layout == .grid {
                     CabinetGridView(model: model, palette: palette)
                 } else if model.view == .albums {
-                    CabinetStage(model: model, flow: model.flow, covers: model.covers, palette: palette, width: AlbumsGlass.width)
+                    CabinetStage(model: model, flow: model.flow, covers: model.covers, palette: palette, layout: CabinetLayout(width: AlbumsGlass.width))
                 } else {
                     HStack(spacing: 0) {
                         ArtistList(model: model, covers: model.covers, palette: palette)
                             .frame(width: AlbumsGlass.artists)
                             .keepsDrag()
                         CabinetStage(model: model, flow: model.flow, covers: model.covers, palette: palette,
-                                     width: AlbumsGlass.width - AlbumsGlass.artists)
+                                     layout: CabinetLayout(width: AlbumsGlass.width - AlbumsGlass.artists))
                     }
                 }
             }
@@ -1249,14 +1253,15 @@ struct AlbumCabinetView<Recents: View>: View {
     @ViewBuilder private var keys: some View {
         HStack(spacing: 13) {
             switch model.view {
-            case .albums where model.layout == .grid, .artists where model.closesArtistFirst:
+            case .albums where model.layout == .grid:
                 hint(["←", "→", "↑", "↓"], "album")
                 hint(["↩"], "play")
                 hint(["G"], "riffle")
                 hint(["S"], "order")
             case .artists where model.layout == .grid:
                 hint(["←", "→", "↑", "↓"], "artist")
-                hint(["↩"], "open")
+                hint(["⌥", "↑", "↓"], "album")
+                hint(["↩"], "play")
                 hint(["G"], "riffle")
                 hint(["S"], "order")
             case .albums:
@@ -1281,7 +1286,7 @@ struct AlbumCabinetView<Recents: View>: View {
                 }
             }
             hint(["1", "2", "3"], "view")
-            hint(["esc"], model.closesArtistFirst ? "close artist" : "close")
+            hint(["esc"], "close")
         }
     }
 
@@ -1392,19 +1397,19 @@ private struct ArtistList: View {
 
 // MARK: Grid
 
-/// The grid in place of the riffle: the albums of Albums, the artists of Artists, or the albums of the artist opened
-/// there, with the artist's row above them.
+/// The grid in place of the riffle: the albums of Albums, or the artists of Artists on the left of an upright riffle of
+/// the picked artist's albums, which keeps the glass as wide as it is in the other views.
 private struct CabinetGridView: View {
     @ObservedObject var model: AlbumCabinetModel
     let palette: Palette
 
     var body: some View {
-        if model.view == .artists, !model.artistOpen {
-            ArtistGrid(model: model, covers: model.covers, palette: palette)
-        } else if model.view == .artists, let artist = model.artists.first(where: { $0.id == model.artist }) {
-            VStack(spacing: 0) {
-                ArtistStrip(model: model, artist: artist, covers: model.covers, palette: palette)
-                AlbumGrid(model: model, covers: model.covers, picked: model.pickedFront, palette: palette)
+        if model.view == .artists {
+            HStack(spacing: 0) {
+                ArtistGrid(model: model, covers: model.covers, palette: palette)
+                    .frame(width: AlbumsGlass.width - AlbumsGlass.artistRiffle)
+                CabinetStage(model: model, flow: model.flow, covers: model.covers, palette: palette,
+                             layout: CabinetLayout(column: CGSize(width: AlbumsGlass.artistRiffle, height: CabinetLayout.height)))
             }
         } else {
             AlbumGrid(model: model, covers: model.covers, picked: model.pickedFront, palette: palette)
@@ -1413,14 +1418,14 @@ private struct CabinetGridView: View {
 }
 
 /// The rows of tiles, as many as fit, around the one picked, without a scroll view, which ImageRenderer doesn't draw.
-private func gridRows(count: Int, picked: Int, height: CGFloat, rowHeight: CGFloat) -> Range<Int> {
+private func gridRows(count: Int, picked: Int, columns: Int, height: CGFloat, rowHeight: CGFloat) -> Range<Int> {
     let rows = max(1, Int(height / rowHeight) + 1)
-    let first = max(0, min(picked / CabinetGrid.columns, (count - 1) / CabinetGrid.columns - rows + 2))
-    return first * CabinetGrid.columns ..< min(count, (first + rows) * CabinetGrid.columns)
+    let first = max(0, min(picked / columns, (count - 1) / columns - rows + 2))
+    return first * columns ..< min(count, (first + rows) * columns)
 }
 
-private var gridColumns: [GridItem] {
-    Array(repeating: GridItem(.fixed(CabinetGrid.cell), spacing: CabinetGrid.spacing), count: CabinetGrid.columns)
+private func gridColumns(_ count: Int) -> [GridItem] {
+    Array(repeating: GridItem(.fixed(CabinetGrid.cell), spacing: CabinetGrid.spacing), count: count)
 }
 
 /// The albums as covers in rows, the album picked filled in. A click on a cover picks its album, a click on the album
@@ -1440,8 +1445,9 @@ private struct AlbumGrid: View {
         let albums = model.shown
         Group {
             if renderingPreview {
-                let range = gridRows(count: albums.count, picked: picked.index, height: CabinetLayout.height, rowHeight: Self.rowHeight)
-                LazyVGrid(columns: gridColumns, spacing: CabinetGrid.rowSpacing) {
+                let range = gridRows(count: albums.count, picked: picked.index, columns: CabinetGrid.columns, height: CabinetLayout.height,
+                                     rowHeight: Self.rowHeight)
+                LazyVGrid(columns: gridColumns(CabinetGrid.columns), spacing: CabinetGrid.rowSpacing) {
                     ForEach(Array(range), id: \.self) { tile(albums[$0], index: $0) }
                 }
                 .padding(.vertical, 10)
@@ -1451,7 +1457,7 @@ private struct AlbumGrid: View {
             } else {
                 ScrollViewReader { reader in
                     ScrollView(.vertical) {
-                        LazyVGrid(columns: gridColumns, spacing: CabinetGrid.rowSpacing) {
+                        LazyVGrid(columns: gridColumns(CabinetGrid.columns), spacing: CabinetGrid.rowSpacing) {
                             ForEach(Array(albums.enumerated()), id: \.element.id) { index, album in tile(album, index: index).id(album.id) }
                         }
                         .padding(.vertical, 10)
@@ -1535,7 +1541,7 @@ private struct AlbumGrid: View {
 }
 
 /// The artists as their records in rows, the artist picked filled in, with their record turning. A click on an artist
-/// opens their albums.
+/// picks them, and the riffle beside the grid shows their albums.
 private struct ArtistGrid: View {
     @ObservedObject var model: AlbumCabinetModel
     @ObservedObject var covers: CabinetCovers
@@ -1550,8 +1556,9 @@ private struct ArtistGrid: View {
         let picked = artists.firstIndex { $0.id == model.artist } ?? 0
         Group {
             if renderingPreview {
-                let range = gridRows(count: artists.count, picked: picked, height: CabinetLayout.height, rowHeight: Self.rowHeight)
-                LazyVGrid(columns: gridColumns, spacing: CabinetGrid.rowSpacing) {
+                let range = gridRows(count: artists.count, picked: picked, columns: CabinetGrid.artistColumns, height: CabinetLayout.height,
+                                     rowHeight: Self.rowHeight)
+                LazyVGrid(columns: gridColumns(CabinetGrid.artistColumns), spacing: CabinetGrid.rowSpacing) {
                     ForEach(Array(range), id: \.self) { tile(artists[$0]) }
                 }
                 .padding(.vertical, 10)
@@ -1561,7 +1568,7 @@ private struct ArtistGrid: View {
             } else {
                 ScrollViewReader { reader in
                     ScrollView(.vertical) {
-                        LazyVGrid(columns: gridColumns, spacing: CabinetGrid.rowSpacing) {
+                        LazyVGrid(columns: gridColumns(CabinetGrid.artistColumns), spacing: CabinetGrid.rowSpacing) {
                             ForEach(artists) { tile($0).id($0.id) }
                         }
                         .padding(.vertical, 10)
@@ -1602,42 +1609,13 @@ private struct ArtistGrid: View {
         .padding(CabinetGrid.inset)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.ink.opacity(on ? 0.12 : over ? 0.06 : 0)))
         .contentShape(Rectangle())
-        .onTapGesture { model.openArtist(artist.id) }
+        .onTapGesture { model.selectArtist(artist.id) }
         .onHover { hovered = $0 ? artist.id : hovered == artist.id ? nil : hovered }
         .onAppear { covers.requestTile(artist.albums[0]) }
         .onDisappear { covers.tileGone(artist.albums[0].id) }
         .help(artist.name)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
-    }
-}
-
-/// The artist whose albums the grid of Artists shows, with the button that closes them, named for what it closes.
-private struct ArtistStrip: View {
-    @ObservedObject var model: AlbumCabinetModel
-    let artist: LibraryArtist
-    @ObservedObject var covers: CabinetCovers
-    let palette: Palette
-
-    var body: some View {
-        HStack(spacing: 10) {
-            RoundButton(symbol: "chevron.left", help: "Close \(artist.name) (esc)", label: "Close \(artist.name)", key: "esc",
-                        labelAfter: true, palette: palette, action: model.closeArtist)
-            ArtistRecord(artist: artist, picked: false, front: model.pickedFront, covers: covers, size: 28)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(artist.name)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(palette.ink)
-                Text(ArtistList.detail(artist, order: model.artistOrder))
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundStyle(palette.muted)
-            }
-            .lineLimit(1)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, (AlbumsGlass.width - CabinetGrid.width) / 2 + CabinetGrid.inset)
-        .frame(height: CabinetGrid.strip)
-        .padding(.top, 4)
     }
 }
 
@@ -1890,26 +1868,25 @@ private struct GestureCap: View {
 }
 
 /// The sleeves near the front, drawn on every frame of a riffle with transforms, opacity and order only, the title of
-/// the front album under it, and the view that takes the pointer over them.
+/// the front album under it, or over it in an upright riffle, and the view that takes the pointer over them.
 private struct CabinetStage: View {
     @ObservedObject var model: AlbumCabinetModel
     @ObservedObject var flow: CabinetFlow
     @ObservedObject var covers: CabinetCovers
     let palette: Palette
-    let width: CGFloat
+    let layout: CabinetLayout
     @Environment(\.renderingPreview) private var renderingPreview
 
     var body: some View {
-        let layout = CabinetLayout(width: width)
         ZStack(alignment: .topLeading) {
             sleeves(layout)
-                // The stacks fade out at both ends of the glass.
+                // The stacks fade out at both ends of the glass, or at the top and the bottom of the column.
                 .mask {
                     LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.06),
                                            .init(color: .black, location: 0.94), .init(color: .clear, location: 1)],
-                                   startPoint: .leading, endPoint: .trailing)
+                                   startPoint: layout.vertical ? .top : .leading, endPoint: layout.vertical ? .bottom : .trailing)
                 }
-            caption(layout)
+            if layout.vertical { overCaption(layout) } else { caption(layout) }
             if !renderingPreview {
                 CabinetInput(model: model, layout: layout)
                     .accessibilityElement()
@@ -1958,7 +1935,7 @@ private struct CabinetStage: View {
                         .overlay {
                             // The shrink wrap's sheen, which slides as the sleeve tilts. A sleeve without a cover has no styles.
                             if cover != nil, covers.worn, let sheen = SleeveWear.of(album: album.id).sheen {
-                                SleeveSheenBands(shape: sheen, side: side, radius: layout.radius, offset: d, vertical: false)
+                                SleeveSheenBands(shape: sheen, side: side, radius: layout.radius, offset: d, vertical: layout.vertical)
                             }
                         }
                         .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade)) }
@@ -1966,15 +1943,18 @@ private struct CabinetStage: View {
                         .opacity(placement.opacity)
                         .zIndex(placement.zIndex)
                 }
-                let front = min(max(Int(pos.rounded()), 0), count - 1)
-                let placement = geometry.place(Double(front) - pos)
-                let record = side * 0.92
-                // One record for whichever sleeve is in front, behind it, so the records don't pile up in the stacks.
-                CabinetRecord(cover: covers.clean[albums[front].id], size: record)
-                    .offset(x: side * (1 + CabinetLayout.peek) - record)
-                    .frame(width: side, height: side, alignment: .leading)
-                    .projectionEffect(ProjectionTransform(placement.transform))
-                    .zIndex(placement.zIndex - 0.5)
+                // The column of an upright riffle has no room for a record beside the sleeve, as on the iPhone.
+                if !layout.vertical {
+                    let front = min(max(Int(pos.rounded()), 0), count - 1)
+                    let placement = geometry.place(Double(front) - pos)
+                    let record = side * 0.92
+                    // One record for whichever sleeve is in front, behind it, so the records don't pile up in the stacks.
+                    CabinetRecord(cover: covers.clean[albums[front].id], size: record)
+                        .offset(x: side * (1 + CabinetLayout.peek) - record)
+                        .frame(width: side, height: side, alignment: .leading)
+                        .projectionEffect(ProjectionTransform(placement.transform))
+                        .zIndex(placement.zIndex - 0.5)
+                }
             }
         }
         .frame(width: side, height: side)
@@ -2002,6 +1982,45 @@ private struct CabinetStage: View {
         .truncationMode(.tail)
         .frame(width: width)
         .offset(x: sleeve.midX - width / 2, y: sleeve.maxY + 12)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// The title and artist of the front album over the lower edge of its sleeve, in white over a shade that darkens
+    /// the bottom of the cover, as on the iPhone's column. They tilt with the sleeve and fade out as it leaves the front.
+    private func overCaption(_ layout: CabinetLayout) -> some View {
+        let side = layout.side
+        let inset = (side * 0.07).rounded()
+        let front = min(max(Int(flow.pos.rounded()), 0), max(model.shown.count - 1, 0))
+        let d = Double(front) - flow.pos
+        return ZStack(alignment: .bottomLeading) {
+            if model.shown.indices.contains(front) {
+                let album = model.shown[front]
+                LinearGradient(stops: [.init(color: .black.opacity(0), location: 0.45), .init(color: .black.opacity(0.6), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+                    .clipShape(RoundedRectangle(cornerRadius: layout.radius, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    // Heavy and semi-condensed, like the type on a sleeve and the iPhone's title.
+                    Text(album.title)
+                        .font(.system(size: (side * 0.09).rounded(), weight: .heavy).width(Font.Width(-0.1)))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                    Text(subtitle(album))
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(1)
+                }
+                .truncationMode(.tail)
+                .shadow(color: .black.opacity(0.45), radius: 6)
+                .shadow(color: .black.opacity(0.4), radius: 1.5)
+                .padding(inset)
+            }
+        }
+        .frame(width: side, height: side)
+        .projectionEffect(ProjectionTransform(layout.geometry.place(d).transform))
+        .offset(x: layout.front.minX, y: layout.front.minY)
+        .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
+        .opacity(max(0, 1 - abs(d) * 3))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -2174,7 +2193,8 @@ final class CabinetInputView: NSView {
 
     private var pressed: CGPoint?
     private var dragging = false
-    private var lastX: CGFloat = 0
+    /// Where the pointer was along the flow: across a row, or down a column.
+    private var last: CGFloat = 0
     /// The axis that a scroll from the trackpad riffles along, picked by its first movement.
     private var scrollAxis: Bool?
     private var scrolling = false
@@ -2186,6 +2206,8 @@ final class CabinetInputView: NSView {
 
     private func point(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
 
+    private func along(_ p: CGPoint) -> CGFloat { layout.vertical ? p.y : p.x }
+
     private func log(_ text: String) { model?.log(text) }
 
     override func mouseDown(with event: NSEvent) {
@@ -2193,7 +2215,7 @@ final class CabinetInputView: NSView {
         let p = point(event)
         pressed = p
         dragging = false
-        lastX = p.x
+        last = along(p)
         flow.touchDown(at: event.timestamp, screenLength: layout.screenLength, pointsPerAlbum: layout.pointsPerAlbum)
     }
 
@@ -2204,14 +2226,14 @@ final class CabinetInputView: NSView {
             guard hypot(p.x - pressed.x, p.y - pressed.y) >= Self.clickSlop else { return }
             dragging = true
             // The first points aren't applied, so the flow doesn't jump, but they count for the speed.
-            flow.start(after: Double(p.x - pressed.x), at: event.timestamp)
-            lastX = p.x
+            flow.start(after: Double(along(p) - along(pressed)), at: event.timestamp)
+            last = along(p)
             log("albums: drag riffles")
             return
         }
-        // The sleeves follow the pointer: moving it left brings the next albums to the front.
-        flow.drag(-Double(p.x - lastX), at: event.timestamp)
-        lastX = p.x
+        // The sleeves follow the pointer: moving it left, or up a column, brings the next albums to the front.
+        flow.drag(-Double(along(p) - last), at: event.timestamp)
+        last = along(p)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -2345,6 +2367,8 @@ final class CabinetInputView: NSView {
                  ("Afterglow", "Night Swim"), ("Blue Hours", "Mira Vale"), ("Wild Orchard", "Fennel"), ("City of Bells", "Atlas Choir"),
                  ("Little Comets", "Pip Harlow"), ("Far Shore", "The Coastals"), ("Echo Park", "Vera Lind"), ("Long Way Home", "Ivy Lane"),
                  ("Tin Roof", "Odd Harbour"), ("Low Ceilings", "Odd Harbour"), ("Moth Light", "Lune"), ("Neon Fields", "Kite Theory"),
+                 ("Paper Moons", "Kite Theory"), ("Signal Fires", "Kite Theory"), ("Low Orbit", "Kite Theory"), ("Weathervane", "Kite Theory"),
+                 ("Copper Sky", "Kite Theory"), ("Night Garden", "Kite Theory"),
                  ("Field Recordings", "Folder of loose songs")]
     let made: [MacAlbum] = names.enumerated().map { i, pair in
         let songs = (1 ... 10).map { MacAlbum.Song(url: URL(fileURLWithPath: "/music/\(pair.1)/\(pair.0)/\($0).m4a"), title: "Song \($0)", track: $0, disc: 1, duration: 200) }
@@ -2386,12 +2410,15 @@ final class CabinetInputView: NSView {
         ("artists-albums", 1, true, .ready, .artists, .artist), ("artists-plays", 1, true, .ready, .artists, .artist), ("recents", nil, true, .ready, .recents, .artist),
         ("recents-empty", nil, true, .ready, .recents, .artist),
         ("grid", 9, true, .ready, .albums, .artist), ("grid-nocovers", 2, false, .ready, .albums, .artist),
-        ("artists-grid", 1, true, .ready, .artists, .artist), ("artist-open-grid", 1, true, .ready, .artists, .artist),
+        ("artists-grid", 3, true, .ready, .artists, .artist), ("artists-grid-riffle", 4.45, true, .ready, .artists, .artist),
+        ("artists-grid-few", 1, true, .ready, .artists, .artist), ("artists-grid-one", 0, true, .ready, .artists, .artist),
         ("few", 4, true, .ready, .albums, .artist), ("few-riffle", 4.45, true, .ready, .albums, .artist), ("few-start", 0, true, .ready, .albums, .artist),
         ("five", 2, true, .ready, .albums, .artist), ("three", 1, true, .ready, .albums, .artist),
     ]
     // Libraries of a few albums, whose stacks spread out to reach the edges.
     let counts = ["few": 9, "few-riffle": 9, "few-start": 9, "five": 5, "three": 3]
+    // The artist picked in Artists: Mira Vale has three albums, Kite Theory eight and Ana Ruiz one.
+    let picked = ["artists-grid": "kite theory", "artists-grid-riffle": "kite theory", "artists-grid-one": "ana ruiz"]
     let only = TestFlags.value("--render-only")
     // Plays that differ from album to album, for Most played.
     AlbumCabinetModel.renderPlays = { album in album.id.utf8.reduce(7) { ($0 &* 33 &+ Int($1)) % 977 } * 3 }
@@ -2417,9 +2444,7 @@ final class CabinetInputView: NSView {
                 model.setArtistOrder(name == "artists-plays" ? .plays : name == "artists-albums" ? .albums : .name)
                 let shown = counts[name].map { Array(albums.prefix($0)) } ?? albums
                 model.preview(albums: status == .ready ? shown : [], status: status)
-                // Mira Vale has three albums.
-                if view == .artists { model.selectArtist("mira vale") }
-                if name == "artist-open-grid" { model.openArtist("mira vale") }
+                if view == .artists { model.selectArtist(picked[name] ?? "mira vale") }
                 if covered {
                     for album in albums where album.title != "Open Water" {
                         if let i = names.firstIndex(where: { $0.0 == album.title }), let image = cover(i) { model.covers.set(image, for: album.id) }

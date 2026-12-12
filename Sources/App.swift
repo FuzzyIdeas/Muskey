@@ -2216,9 +2216,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 1, 2 and 3 show Albums, Artists and Recents, and so do Tab and Shift-Tab, one after the other. ← and → step
     /// through the albums, ten at a time with Shift, Home and End go to the first and the last, and Return plays the
     /// album in front. S picks the next order of Albums, and ↑ and ↓ pick an artist in Artists. G switches between
-    /// the riffle and the grid, where ↑ and ↓ step a row, and the grid of Artists moves between the artists until
-    /// Return opens one. Recents takes ↑, ↓, Return and Delete, as on the back of the record. Escape closes the
-    /// artist opened in the grid, and then Albums, and so do ⌘W or ⌘B. Returns false for the other keys.
+    /// the riffle and the grid, where ↑ and ↓ step a row. In the grid of Artists the arrows move between the artists,
+    /// ⌥↑ and ⌥↓ step the riffle of the picked artist's albums beside it, and Return plays the album in front. Recents
+    /// takes ↑, ↓, Return and Delete, as on the back of the record. Escape closes Albums, and so do ⌘W or ⌘B. Returns
+    /// false for the other keys.
     private func handleAlbumsKey(_ code: Int, flags: NSEvent.ModifierFlags) -> Bool {
         MainActor.assumeIsolated {
             let albums = model.library
@@ -2227,9 +2228,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 closeAlbums()
                 return true
             }
+            // ⌥↑ and ⌥↓ step the upright riffle beside the grid of Artists, whose arrows move between the artists.
+            if flags == .option {
+                guard albums.view == .artists, albums.layout == .grid, code == kVK_UpArrow || code == kVK_DownArrow else { return false }
+                albums.step(code == kVK_UpArrow ? -1 : 1)
+                return true
+            }
             guard flags.isEmpty || flags == .shift else { return false }
             if code == kVK_Escape {
-                if albums.closesArtistFirst { albums.closeArtist() } else { closeAlbums() }
+                closeAlbums()
                 return true
             }
             if code == kVK_Tab {
@@ -2268,12 +2275,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The keys of the grid: ← and → step one tile, ↑ and ↓ a row, Home and End go to the first and the last. Return
-    /// plays the album picked, or opens the artist picked in the grid of Artists.
+    /// plays the album picked, or the album in front of the riffle beside the grid of Artists.
     private func handleAlbumsGridKey(_ code: Int, flags: NSEvent.ModifierFlags) -> Bool {
         MainActor.assumeIsolated {
             let albums = model.library
-            let row = CabinetGrid.columns
-            if albums.view == .artists, !albums.artistOpen {
+            if albums.view == .artists {
+                let row = CabinetGrid.artistColumns
                 switch code {
                 case kVK_LeftArrow: albums.stepArtist(-1)
                 case kVK_RightArrow: albums.stepArtist(1)
@@ -2281,12 +2288,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case kVK_DownArrow: albums.stepArtist(row)
                 case kVK_Home: albums.stepArtist(-albums.artists.count)
                 case kVK_End: albums.stepArtist(albums.artists.count)
-                case kVK_Return, kVK_ANSI_KeypadEnter: if let id = albums.artist { albums.openArtist(id) }
+                case kVK_Return, kVK_ANSI_KeypadEnter: albums.playFront()
                 case kVK_ANSI_S where flags.isEmpty: albums.setArtistOrder(albums.artistOrder.next)
                 default: return false
                 }
                 return true
             }
+            let row = CabinetGrid.columns
             switch code {
             case kVK_LeftArrow: albums.gridStep(-1)
             case kVK_RightArrow: albums.gridStep(1)
@@ -2295,8 +2303,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case kVK_Home: albums.gridStep(-albums.shown.count)
             case kVK_End: albums.gridStep(albums.shown.count)
             case kVK_Return, kVK_ANSI_KeypadEnter: albums.playFront()
-            case kVK_ANSI_S where albums.view == .albums && flags.isEmpty: albums.setOrder(albums.order.next)
-            case kVK_ANSI_S where albums.view == .artists && flags.isEmpty: albums.setArtistOrder(albums.artistOrder.next)
+            case kVK_ANSI_S where flags.isEmpty: albums.setOrder(albums.order.next)
             default: return false
             }
             return true
@@ -10254,6 +10261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Albums takes its own keys, the keys of Artists and Recents with them, and ⌘B or ⌘W closes it.
         if lock == .library {
             let keys = [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow, kVK_Tab].flatMap { [($0, 0), ($0, shiftKey)] }
+                + [(kVK_UpArrow, optionKey), (kVK_DownArrow, optionKey)]
                 + ([kVK_Home, kVK_End, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Escape, kVK_ANSI_S, kVK_Delete, kVK_ForwardDelete] + Self.digitKeys[1 ... 3]).map { ($0, 0) }
             for (code, modifiers) in keys { add(code, modifiers) }
             // A kind of their own, since a key is registered again only when its kind changes, and ⌘B opens Albums
