@@ -2335,6 +2335,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return handleAlbumsKey(Int(event.keyCode), flags: flags, inWindow: true) ? nil : event
                 }
                 guard event.window === panel, model.libraryShown, model.mic == nil, model.saving == nil else { return event }
+                if model.library.view == .downloads {
+                    switch DownloadsList.shared.handle(event, in: panel) {
+                    case .used: return nil
+                    case .field: return event
+                    case .library: break
+                    }
+                }
                 let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
                 if Self.logKeys { log("albums: key \(event.keyCode)\(event.isARepeat ? " repeat" : "") from the HUD's key events", .debug) }
                 return handleAlbumsKey(Int(event.keyCode), flags: flags) ? nil : event
@@ -2360,6 +2367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             downloads.onNoLibrary = { [weak self] in self?.linkActivity = .noLibrary }
             downloads.$count.removeDuplicates().sink { [weak self] count in self?.model.waitingDownloads = count }.store(in: &prefChanges)
             downloads.table.$editing.map { $0 != nil }.removeDuplicates().sink { [weak self] editing in self?.tagsTyping = editing }.store(in: &prefChanges)
+            albums.$view.removeDuplicates().receive(on: RunLoop.main).sink { [weak self] _ in self?.updateHoverKeys() }.store(in: &prefChanges)
             downloads.refresh()
             model.onDownloads = { [weak self] in self?.showDownloads() }
             model.onRecentEditTags = { [weak self] song in
@@ -10943,6 +10951,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hoverKeysForAlbum = false
     private var hoverKeysForRecents = false
     private var hoverKeysForTags = false
+    /// The library in the HUD shows Downloads, whose cells take the letters, digits and arrows.
+    private var hoverKeysForDownloads = false
     /// A cell of the Downloads tab is edited, so the keys over the HUD in the library type into it instead.
     private var tagsTyping = false {
         didSet { if tagsTyping != oldValue { updateHoverKeys() } }
@@ -10980,6 +10990,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateHoverKeys() {
+        let downloadsView = MainActor.assumeIsolated { model.libraryShown && model.library.view == .downloads }
         let settingsWanted = model.hovering && model.shown && !dialogOpen
         if settingsWanted != (settingsKey != nil) {
             settingsKey = settingsWanted ? try? HotKey(keyCode: kVK_ANSI_Comma, modifiers: cmdKey, action: { [weak self] in self?.showSettings() }) : nil
@@ -11002,6 +11013,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 || hoverKeysForRecord != model.overRecord || hoverKeysForWaveform != model.wave.hovered || hoverKeysForBars != waveformNumbersBars
                 || hoverKeysForQueue != model.queueShown || hoverKeysForAlbum != model.albumShown || hoverKeysForRecents != model.recentsFlipped
                 || hoverKeysForTags != (model.tagsDraft != nil) || hoverKeysForLoopEnd != (model.wave.loopEnd != nil)
+                || hoverKeysForDownloads != downloadsView
                 || hoverKeysForChords != !model.chords.isEmpty || hoverKeysForNotes != (model.notesPicking != nil) || hoverKeysLock != lock || hoverKeysQuestion != LayoutKey.questionMark
                 || hoverKeysForLockChord != model.lockChord))
         else { return }
@@ -11037,6 +11049,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hoverKeysForAlbum = model.albumShown
         hoverKeysForRecents = model.recentsFlipped
         hoverKeysForTags = model.tagsDraft != nil
+        hoverKeysForDownloads = downloadsView
         hoverKeysForLoopEnd = model.wave.loopEnd != nil
         hoverKeysForChords = !model.chords.isEmpty
         hoverKeysForLockChord = model.lockChord
@@ -11047,6 +11060,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Albums takes its own keys, the keys of Artists and Recents with them, Space, N and P for the song that
         // plays, and ⌘L or ⌘W closes it.
         if lock == .library {
+            // Downloads types into its cells, so the keys reach the HUD's key events and the table, and only the
+            // ones that close the library stay here.
+            if downloadsView {
+                add(kVK_ANSI_L, cmdKey, "close albums") { [weak self] in self?.closeAlbums() }
+                add(kVK_ANSI_W, cmdKey, "close albums") { [weak self] in self?.closeAlbums() }
+                add(kVK_ANSI_C, cmdKey | optionKey, "home") { [weak self] in self?.panel.returnHome() }
+                return
+            }
             let keys = [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow, kVK_Tab].flatMap { [($0, 0), ($0, shiftKey)] }
                 + [(kVK_UpArrow, optionKey), (kVK_DownArrow, optionKey)]
                 + ([kVK_Home, kVK_End, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Escape, kVK_ANSI_S, kVK_ANSI_O, kVK_Space, kVK_ANSI_N, kVK_ANSI_P,
