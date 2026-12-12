@@ -181,10 +181,12 @@ struct WaitingSong: Codable, Identifiable, Equatable, Sendable {
         for id in ids {
             guard let song = song(id) else { continue }
             let file = url(of: song)
+            // Spelled as the undo steps spell it, while its folder is still there to resolve.
+            let resolved = TagEdit.resolved(file)
             if fm.fileExists(atPath: file.path) {
                 do { try trash(file) } catch { log.error("downloads: a removed song couldn't go to the Trash: \(error.localizedDescription, privacy: .public)") }
             }
-            Task { await TagEdit.forget(file) }
+            Task { await TagEdit.forget(resolved) }
             songs.removeAll { $0.id == id }
             removeEmptyFolders(from: file.deletingLastPathComponent())
             removed += 1

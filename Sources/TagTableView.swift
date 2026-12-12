@@ -25,9 +25,6 @@ enum TagGrid {
         }
     }
 
-    /// Titles are set in a heavier weight, so their characters are wider.
-    static func weight(_ field: TagField) -> CGFloat { field == .title ? 1.1 : 1 }
-
     struct Column: Equatable {
         let field: TagField
         let x: CGFloat
@@ -56,30 +53,76 @@ enum TagGrid {
         }
     }
 
-    /// How wide a column wants to be, in characters: its longest value as the file has it, with the chip of a
-    /// suggestion or the pill of a failure beside it, between a floor that leaves an empty column room to type in and a
-    /// cap. Typed values don't count, so the columns stay still while cells are typed into.
-    @MainActor static func want(_ field: TagField, _ model: TagTableModel, review: Bool = false) -> CGFloat {
-        let longest = model.rows.map { row -> Int in
-            let value = field.value(of: row.original).count
-            let suggestion = row.suggestion[field]?.count ?? 0
-            let failure = field == .title && !review && model.mode != .downloads ? row.failure?.count ?? 0 : 0
-            return value + (suggestion > 0 ? suggestion + 4 : 0) + (failure > 0 ? failure + 4 : 0)
-        }.max() ?? 0
-        return CGFloat(min(max(longest, field == .title ? 16 : 14), 40)) * weight(field)
+    /// How wide a text is in the rounded system font of the table.
+    @MainActor static func textWidth(_ text: String, size: CGFloat, weight: NSFont.Weight) -> CGFloat {
+        guard !text.isEmpty else { return 0 }
+        let key = "\(size)-\(weight.rawValue)"
+        let font = fonts[key] ?? {
+            let plain = NSFont.systemFont(ofSize: size, weight: weight)
+            let font = plain.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? plain
+            fonts[key] = font
+            return font
+        }()
+        return ceil((text as NSString).size(withAttributes: [.font: font]).width)
     }
 
+    @MainActor private static var fonts: [String: NSFont] = [:]
+
+    /// The width of the pill that says why a song wasn't written.
+    @MainActor static func failureWidth(_ text: String) -> CGFloat { textWidth(text, size: 11, weight: .semibold) + 18 }
+
+    /// How wide a column wants to be: its longest value as the file has it, with the chip of a suggestion or the pill of
+    /// a failure beside it, and at least the room for its title or for typing into an empty column. Typed values don't
+    /// count, so the columns stay still while cells are typed into. Only the three longest values of a column are sized.
+    @MainActor static func want(_ field: TagField, _ model: TagTableModel) -> CGFloat {
+        let weight: NSFont.Weight = field == .title ? .semibold : .medium
+        let longest = model.rows.sorted { a, b in
+            let one = field.value(of: a.original).count + (a.suggestion[field]?.count ?? 0) + (field == .title ? a.failure?.count ?? 0 : 0)
+            let two = field.value(of: b.original).count + (b.suggestion[field]?.count ?? 0) + (field == .title ? b.failure?.count ?? 0 : 0)
+            return one > two
+        }.prefix(3)
+        let widest = longest.map { row -> CGFloat in
+            var width = textWidth(field.value(of: row.original), size: 13, weight: weight)
+            if let suggestion = row.suggestion[field], !suggestion.isEmpty { width += textWidth(suggestion, size: 10.5, weight: .medium) + 12 + 6 }
+            if field == .title, model.mode != .downloads, let failure = row.failure { width += failureWidth(failure) + 6 }
+            return width
+        }.max() ?? 0
+        return max(widest + 18, textWidth(field.title, size: 11, weight: .semibold) + 18, 90)
+    }
+
+    /// The flexible columns share the width that the fixed ones leave. When their values don't fit, only the widest
+    /// columns are cut, to the same width, and the narrower ones keep their whole values. Width left over goes to every
+    /// column by how much it wants.
     @MainActor static func layout(_ model: TagTableModel, width: CGFloat, review: Bool) -> Layout {
         let lead = model.orders ? grip : inset
         let trail = model.mode == .downloads ? source + actions : review ? progress : inset
         let fixed = model.columns.compactMap(fixed).reduce(0, +)
-        let wants = Dictionary(uniqueKeysWithValues: model.columns.filter { self.fixed($0) == nil }.map { ($0, want($0, model, review: review)) })
-        let weights = wants.values.reduce(0, +)
         let flexible = max(width - lead - trail - fixed, 80)
+        let fields = model.columns.filter { self.fixed($0) == nil }
+        let wants = Dictionary(uniqueKeysWithValues: fields.map { ($0, want($0, model)) })
+        let total = wants.values.reduce(0, +)
+        var widths = wants
+        if total > flexible {
+            var left = flexible
+            var count = CGFloat(fields.count)
+            var level = flexible / max(count, 1)
+            for want in wants.values.sorted() {
+                guard want <= left / count else {
+                    level = left / count
+                    break
+                }
+                left -= want
+                count -= 1
+                level = want
+            }
+            for field in fields { widths[field] = min(wants[field] ?? 0, level) }
+        } else {
+            for field in fields { widths[field] = (wants[field] ?? 0) * flexible / max(total, 1) }
+        }
         var x = lead
         var columns: [Column] = []
         for field in model.columns {
-            let w = self.fixed(field) ?? (flexible * (wants[field] ?? 1) / max(weights, 1)).rounded(.down)
+            let w = (self.fixed(field) ?? widths[field] ?? 0).rounded(.down)
             columns.append(Column(field: field, x: x, width: w))
             x += w
         }
@@ -206,10 +249,10 @@ private struct TagRowView: View {
     private var dragged: Bool { model.drag?.rows.contains(index) == true }
     private var selectedRow: Bool { model.active?.row == index }
     /// A song that can't be written shows why at the end of its Title cell, and keeps its other values in sight.
-    private var failed: Bool { row.failure != nil && !review && model.mode != .downloads }
+    private var failed: Bool { row.failure != nil && model.mode != .downloads }
     private var titleColumn: TagGrid.Column? { layout.columns.first { $0.field == .title } }
     /// About the width of the failure's text, and never more than 60% of the title's cell.
-    private var pillWidth: CGFloat { min(CGFloat(row.failure?.count ?? 0) * 6.6 + 22, (titleColumn?.width ?? 0) * 0.6) }
+    private var pillWidth: CGFloat { min(TagGrid.failureWidth(row.failure ?? ""), (titleColumn?.width ?? 0) * 0.6) }
 
     private func width(of column: TagGrid.Column) -> CGFloat {
         failed && column.field == .title ? column.width - 4 - pillWidth - 4 : column.width - 4
@@ -337,13 +380,16 @@ struct TagCellView: View {
         ZStack(alignment: cell.field == .track ? .trailing : .leading) {
             RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(changed ? TagGrid.changed.opacity(light ? 0.28 : 0.2) : selected ? palette.ink.opacity(light ? 0.12 : 0.1)
-                    : boxed ? palette.ink.opacity(light ? 0.07 : 0.06) : empty ? palette.ink.opacity(light ? 0.045 : 0.05) : .clear)
+                    : boxed ? palette.ink.opacity(light ? 0.07 : 0.06) : empty ? palette.ink.opacity(light ? 0.06 : 0.05) : .clear)
             if active {
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .strokeBorder(TagGrid.changed.opacity(0.9), lineWidth: 1.5)
             } else if selected, changed {
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .strokeBorder(palette.ink.opacity(0.18), lineWidth: 1)
+            } else if empty, !selected, !changed {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(palette.ink.opacity(light ? 0.12 : 0.1), lineWidth: 1)
             }
             content.padding(.horizontal, 7)
         }

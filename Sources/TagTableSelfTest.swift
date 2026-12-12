@@ -261,7 +261,19 @@ enum TagTableSelfTest {
         third.trash = { try FileManager.default.removeItem(at: $0) }
         third.load()
         report.check(third.songs.count == 1 && third.songs.first?.file.hasSuffix("Paper Moon.m4a") == true, "keep: a relaunch lists only the song that still waits")
+        // A song whose tags were written in Downloads and that was removed takes its undo step along.
+        var change = TagEdit.Change()
+        change.title = "Paper Moon (Edit)"
+        let written = await TagEdit.apply([TagEdit.Edit(url: third.url(of: third.songs[0]), change: change)], move: false)
+        let steps = await TagEditActor.shared.stepCount
         third.remove([third.songs[0].id])
+        var left = steps
+        for _ in 0 ..< 40 {
+            left = await TagEditActor.shared.stepCount
+            if left < steps { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        report.check(written.failed.isEmpty && steps > 0 && left == steps - 1, "remove: the undo step of a removed song goes with it")
         let fourth = WaitingDownloads(folder: staging)
         fourth.load()
         report.check(fourth.songs.isEmpty && !fm.fileExists(atPath: other.path), "remove: the file goes and the list is empty after a relaunch")

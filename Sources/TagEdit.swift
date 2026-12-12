@@ -449,6 +449,8 @@ enum TagEdit {
     private static let maxSteps = 30
 
     var canUndo: Bool { !steps.isEmpty }
+    /// For the self-tests.
+    var stepCount: Int { steps.count }
 
     /// The path of a file with the links of its folder resolved, also after the file went away.
     private static func key(_ url: URL) -> String {
