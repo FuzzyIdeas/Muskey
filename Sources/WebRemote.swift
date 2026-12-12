@@ -788,7 +788,7 @@ struct WebNotes: Encodable {
             log.info("remote: moved \(result.moved.count + result.synced.count) songs to the Trash, \(result.refused.count) refused")
             return json(result)
         case "api/library" where request.method == "POST" && id == "unshare":
-            // Remove on a folder of the iPhone's list: the folder leaves Settings > Remote, and nothing on disk changes.
+            // Remove on a folder of the iPhone's list: the folder leaves Settings > Library, and nothing on disk changes.
             guard app else { return .text("Only the iPhone app changes the folders", status: 403) }
             guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let name = body["folder"] else {
                 return .text("No folder", status: 400)
@@ -1139,7 +1139,7 @@ struct WebNotes: Encodable {
     }
 
     struct WebFiles: Encodable {
-        /// Settings > Remote > Folders names no folder.
+        /// Settings > Library > Music folders names no folder.
         let folders: Int
         let files: [WebFile]
         /// More files matched than the list holds.
@@ -1153,10 +1153,10 @@ struct WebNotes: Encodable {
         let count: Int
     }
 
-    /// A folder of Settings > Remote or a folder inside one, or the top of the Files screen (`name` nil): the folders
+    /// A music folder of Settings > Library or a folder inside one, or the top of the Files screen (`name` nil): the folders
     /// in it that hold songs, its songs, and at the top, the newest songs.
     struct WebFolder: Encodable {
-        /// Settings > Remote > Folders names no folder.
+        /// Settings > Library > Music folders names no folder.
         let folders: Int
         let name: String?
         let subfolders: [WebFolderRow]
@@ -1176,7 +1176,7 @@ struct WebNotes: Encodable {
         return index.songs[song].url.path
     }
 
-    /// The songs of the folders in Settings > Remote, walked again for a new list of folders, which is waited for, and
+    /// The songs of the music folders in Settings > Library, walked again for a new list of folders, which is waited for, and
     /// after a minute, which keeps the old index until the walk is done.
     func folderIndex() async -> FolderIndex {
         let folders = UserDefaults.standard.stringArray(forKey: "remoteFolders") ?? []
@@ -1197,7 +1197,7 @@ struct WebNotes: Encodable {
         indexGeneration += 1
     }
 
-    /// Takes a folder out of Settings > Remote for the iPhone app, by its name in the listing, and gives the names of
+    /// Takes a folder out of Settings > Library for the iPhone app, by its name in the listing, and gives the names of
     /// the folders left. Nil when no folder has that name. The folder and its files stay where they are.
     func unshare(_ name: String) async -> [String]? {
         let index = await folderIndex()
@@ -1268,7 +1268,7 @@ struct WebNotes: Encodable {
         }.value
     }
 
-    /// A folder by its ID, or the top of the Files screen: the folders of Settings > Remote, or the contents of the only
+    /// A folder by its ID, or the top of the Files screen: the music folders of Settings > Library, or the contents of the only
     /// one, with the 10 newest songs. Songs are sorted by `name`, or by the date they were added (`added`).
     private func macFolder(id: String?, sort: String) async -> WebFolder? {
         let configured = (UserDefaults.standard.stringArray(forKey: "remoteFolders") ?? []).count

@@ -10,7 +10,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
 /// `Artist/Album/01 Title.m4a`. Any other
 /// link downloads one song, written at the top of the library as `Artist - Title.m4a` with its title, artist, album
 /// and cover but no track number, the way the iPhone writes the songs of its links, so that the iPhone lists it in the
-/// artist's Singles or Live. The library is the synced folder, or else the first folder of Settings > Remote. The songs
+/// artist's Singles or Live. The library is the synced folder, or else the first music folder of Settings > Library. The songs
 /// download one at a time, and the pill at the top right of the screen shows how each one goes.
 @MainActor final class LinkAdder {
     static let shared = LinkAdder()
@@ -20,7 +20,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
         enum Kind {
             /// The synced folder, which Add Album knows.
             case synced
-            /// A folder of Settings > Remote.
+            /// A music folder of Settings > Library.
             case library
             /// A folder of its own, for `--add-link-to`, whose albums are checked only against the songs already in it.
             case folder
@@ -62,12 +62,22 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
     /// Songs download or wait to.
     var busy: Bool { running != nil || !queue.isEmpty }
 
-    /// The synced folder, or else the first folder of Settings > Remote, when the Mac can reach it. Never the Downloads
-    /// folder, since a song there isn't in the library.
+    /// The folder picked in Settings > Library > Download folder, or else the synced folder, or else the first music
+    /// folder, when the Mac can reach it. Never the Downloads folder, since a song there isn't in the library.
     static func library() -> Place? {
         let reachable = { (url: URL) in (try? url.checkResourceIsReachable()) == true }
+        let folders = UserDefaults.standard.stringArray(forKey: "remoteFolders") ?? []
+        // A picked folder that left the list of music folders, or that isn't the synced folder any more, counts as
+        // Automatic.
+        if let picked = UserDefaults.standard.string(forKey: "downloadFolder") {
+            let folder = URL(fileURLWithPath: picked, isDirectory: true)
+            if let synced = WebSync.folder, synced.standardizedFileURL.path == folder.standardizedFileURL.path, reachable(synced) {
+                return Place(root: synced, kind: .synced)
+            }
+            if folders.contains(picked), reachable(folder) { return Place(root: folder, kind: .library) }
+        }
         if let synced = WebSync.folder, reachable(synced) { return Place(root: synced, kind: .synced) }
-        for path in UserDefaults.standard.stringArray(forKey: "remoteFolders") ?? [] {
+        for path in folders {
             let folder = URL(fileURLWithPath: path, isDirectory: true)
             if reachable(folder) { return Place(root: folder, kind: .library) }
         }

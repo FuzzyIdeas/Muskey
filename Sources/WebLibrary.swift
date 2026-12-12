@@ -9,7 +9,7 @@ import SystemConfiguration
 
 private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "WebLibrary")
 
-// What the iPhone app reads from the Mac besides the web remote: the songs of the folders in Settings > Remote with
+// What the iPhone app reads from the Mac besides the web remote: the songs of the music folders in Settings > Library with
 // their tags, covers by album, the files themselves with a content hash, the stems that the Mac separated, and the
 // melody range that it read from their vocals. The app finds the Mac through Bonjour and pairs with the same key as the
 // web remote, which it sends in a header.
@@ -22,7 +22,7 @@ struct KnownSong: Sendable {
     var melodyHigh: Double?
 }
 
-/// The songs of the folders in Settings > Remote with their tags, for the iPhone app. Tags are read once per file with
+/// The songs of the music folders in Settings > Library with their tags, for the iPhone app. Tags are read once per file with
 /// AVFoundation and kept in the cache by path, size and date, so a library of thousands of songs is listed at once after
 /// the first walk. Files that weren't read yet are listed by their name until they are, and the answer counts them.
 actor WebLibrary {
@@ -31,7 +31,7 @@ actor WebLibrary {
     /// One song as the iPhone app reads it.
     struct Song: Encodable, Sendable {
         let id: String
-        /// The folder of Settings > Remote by its name, then the path inside it.
+        /// The music folder of Settings > Library by its name, then the path inside it.
         let path: String
         let title: String
         let artist: String?
@@ -60,7 +60,7 @@ actor WebLibrary {
         let pending: Int
         /// The folders hold more songs than the index takes.
         let full: Bool
-        /// The name of the folder that is also Settings > Remote > Synced folder, whose songs the iPhone has as its own,
+        /// The name of the folder that is also Settings > Library > Synced folder, whose songs the iPhone has as its own,
         /// or empty when none of the folders is.
         let synced: String
     }
@@ -167,13 +167,13 @@ actor WebLibrary {
                        songs: songs, pending: pending, full: index.full, synced: synced)
     }
 
-    /// The folders of Settings > Remote by their names in the listing, which the iPhone's paths start with.
+    /// The music folders of Settings > Library by their names in the listing, which the iPhone's paths start with.
     static func roots(of index: FolderIndex) -> [WebTrash.Root] {
         let names = rootNames(index)
         return index.roots.map { WebTrash.Root(name: names[$0] ?? index.folders[$0].name, path: index.folders[$0].path) }
     }
 
-    /// The names of the folders of Settings > Remote, numbered when two share a name.
+    /// The names of the music folders of Settings > Library, numbered when two share a name.
     private static func rootNames(_ index: FolderIndex) -> [Int: String] {
         var names: [Int: String] = [:]
         var used: [String: Int] = [:]

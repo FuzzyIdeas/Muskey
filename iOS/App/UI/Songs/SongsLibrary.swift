@@ -61,7 +61,7 @@ extension Library {
         }
     }
 
-    /// The folder of a Mac's Settings > Remote that holds a Mac song: the first part of its path.
+    /// The music folder of a Mac's Settings > Library that holds a Mac song: the first part of its path.
     static func macRoot(of song: Song) -> String? {
         guard case let .mac(_, songID) = song.source else { return nil }
         return songID.split(separator: "/", omittingEmptySubsequences: true).first.map(String.init)

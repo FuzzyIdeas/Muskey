@@ -412,16 +412,27 @@ final class Preferences: ObservableObject {
             Task { @MainActor in WebLinks.shared.httpsChanged() }
         }
     }
-    /// Settings > Remote > Folders: the folders whose songs the web remote lists, by path.
+    /// Settings > Library > Music folders: the folders whose songs the vinyl cabinet, the web remote and the iPhone app
+    /// list, by path. The key keeps its old name, which the iPhone sync and the remote read.
     @Published var remoteFolders: [String] {
         didSet { defaults.set(remoteFolders, forKey: "remoteFolders") }
     }
-    /// Settings > Remote > Add downloads to Music: downloads that arrive in the Music folders are handed to the Music app
+    /// Settings > Library > Add downloads to Music: downloads that arrive in the Music folders are handed to the Music app
     /// through its Automatically Add folder (`MusicAutoAdd`). Off by default.
     @Published var addToMusic: Bool {
         didSet { defaults.set(addToMusic, forKey: "addToMusic") }
     }
-    /// Settings > Remote > Synced folder: the folder that the iPhone app syncs with its Muskey folder, by path.
+    /// Settings > Library > Download folder: where the link hotkey adds songs and albums, by path. Nil for Automatic, the
+    /// Synced folder or else the first music folder, which is also used while the picked folder can't be reached.
+    @Published var downloadFolder: String? {
+        didSet { defaults.set(downloadFolder, forKey: "downloadFolder") }
+    }
+    /// Settings > Library > Worn sleeves: the vinyl cabinet draws the worn styles of each album's sleeve on its cover,
+    /// as the iPhone does. On by default.
+    @Published var wornSleeves: Bool {
+        didSet { defaults.set(wornSleeves, forKey: "wornSleeves") }
+    }
+    /// Settings > Library > Synced folder: the folder that the iPhone app syncs with its Muskey folder, by path.
     @Published var remoteSyncFolder: String? {
         didSet {
             if let remoteSyncFolder {
@@ -514,6 +525,8 @@ final class Preferences: ObservableObject {
         remoteHTTPS = defaults.bool(forKey: WebLinks.httpsKey)
         remoteFolders = defaults.stringArray(forKey: "remoteFolders") ?? []
         addToMusic = defaults.bool(forKey: "addToMusic")
+        downloadFolder = defaults.string(forKey: "downloadFolder")
+        wornSleeves = defaults.object(forKey: "wornSleeves") as? Bool ?? true
         remoteSyncFolder = defaults.string(forKey: WebSync.folderKey)
         remoteHeadless = defaults.bool(forKey: "remoteHeadless")
         saveFormat = defaults.string(forKey: "saveFormat").flatMap(SaveFormat.init).flatMap { SaveFormat.available.contains($0) ? $0 : nil } ?? .m4a

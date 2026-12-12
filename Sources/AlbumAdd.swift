@@ -342,7 +342,7 @@ final class AlbumJob: @unchecked Sendable {
     /// The folder that `muskey --add -o` names, which the album goes into instead of the synced folder. Its songs are
     /// checked only against the songs already in that folder.
     let into: URL?
-    /// `into` is one of the folders in Settings > Remote, where the link hotkey adds albums on a Mac without a synced
+    /// `into` is one of the music folders in Settings > Library, where the link hotkey adds albums on a Mac without a synced
     /// folder, so the album's songs are checked against every song of those folders, as they are for the synced folder.
     let library: Bool
     fileprivate(set) var status: AlbumStatus
@@ -587,7 +587,7 @@ final class AlbumJob: @unchecked Sendable {
         end(job)
     }
 
-    /// The songs of the folders in Settings > Remote, as the iPhone app lists them.
+    /// The songs of the music folders in Settings > Library, as the iPhone app lists them.
     nonisolated static func macLibrary() async -> [(title: String, artist: String?)] {
         let index = await WebRemote.shared.folderIndex()
         let listing = await WebLibrary.shared.listing(index) { songs in await MainActor.run { WebRemote.shared.known(songs) } }

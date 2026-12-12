@@ -1,12 +1,13 @@
 import AppKit
 import Carbon.HIToolbox
+import Combine
 import CoreImage
 import ImageIO
 import SwiftUI
 
 // MARK: Glass
 
-/// Albums: the albums of the music folders in Settings > Remote as a row of vinyl sleeves, the riffle of the iPhone's
+/// Albums: the albums of the music folders in Settings > Library as a row of vinyl sleeves, the riffle of the iPhone's
 /// vinyl cabinet, in the HUD's glass in place of the record and its keys. A drag or a two-finger scroll riffles through
 /// the sleeves, ← and → step one album, and a click on the front sleeve or Return plays its album. A click on another
 /// sleeve brings it to the front, and a right-click on a sleeve opens what else can be done with its album.
@@ -84,6 +85,26 @@ enum LibraryOrder: String, CaseIterable, Identifiable {
     }
 }
 
+/// The order of the artists in the Artists view. S goes to the next one there.
+enum ArtistOrder: String, CaseIterable, Identifiable {
+    case name, albums, plays
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .name: "Name"
+        case .albums: "Albums"
+        case .plays: "Most played"
+        }
+    }
+
+    var next: ArtistOrder {
+        let all = Self.allCases
+        return all[(all.firstIndex(of: self)! + 1) % all.count]
+    }
+}
+
 /// An artist of the music folders with their albums by title. A folder of songs without tags is an artist of its own,
 /// named after the folder, as on the iPhone.
 struct LibraryArtist: Identifiable, Equatable {
@@ -91,6 +112,8 @@ struct LibraryArtist: Identifiable, Equatable {
     let id: String
     let name: String
     let albums: [MacAlbum]
+    /// How many times Muskey Player started the songs of the artist's albums (`SongPlays`).
+    var plays = 0
 }
 
 /// The albums of Albums, read from the music folders each time it opens, and read again while the tags of new files
@@ -121,6 +144,7 @@ struct LibraryArtist: Identifiable, Equatable {
         }
     }
     @Published private(set) var order = LibraryOrder(rawValue: UserDefaults.standard.string(forKey: "libraryOrder") ?? "") ?? .artist
+    @Published private(set) var artistOrder = ArtistOrder(rawValue: UserDefaults.standard.string(forKey: "artistOrder") ?? "") ?? .name
     let flow = CabinetFlow()
     let covers = CabinetCovers()
     /// The ids of the albums in the order of the last draw of Random, which holds while the tags of new files are read
@@ -149,6 +173,10 @@ struct LibraryArtist: Identifiable, Equatable {
 
     init() {
         flow.onFront = { [weak self] front in self?.frontChanged(front) }
+        covers.onReset = { [weak self] in
+            guard let self, !shown.isEmpty else { return }
+            covers.request(shown, around: flow.front)
+        }
     }
 
     /// Reads the albums, and reads them again every few seconds while tags of new files are read, for at most four
@@ -211,7 +239,7 @@ struct LibraryArtist: Identifiable, Equatable {
         status = noFolders ? .noFolders : grouped.isEmpty ? (pending > 0 ? .loading : .noSongs) : .ready
         guard changed || grouped != albums else { return }
         albums = grouped
-        artists = Self.artists(of: grouped)
+        artists = Self.sorted(Self.artists(of: grouped), by: artistOrder)
         arrange(switching: false)
         if changed { log("albums: \(grouped.count) albums, \(artists.count) artists, \(pending) songs to read") }
     }
@@ -284,12 +312,51 @@ struct LibraryArtist: Identifiable, Equatable {
         if !changed || draws, flow.front != 0 { flow.jump(to: 0) }
     }
 
-    /// The orders in a menu under the button of the order, at `frame` in the window, with a check on the one in use.
+    /// Picks an order of the artists, kept for the next time. The artist picked stays picked, and the list keeps it in
+    /// sight.
+    func setArtistOrder(_ order: ArtistOrder) {
+        artistOrder = order
+        if remembers { UserDefaults.standard.set(order.rawValue, forKey: "artistOrder") }
+        log("albums: artists ordered by \(order.title)")
+        artists = Self.sorted(artists, by: order)
+    }
+
+    /// The artists in `order`, with their plays counted again for Most played.
+    static func sorted(_ artists: [LibraryArtist], by order: ArtistOrder) -> [LibraryArtist] {
+        let byName = { (a: LibraryArtist, b: LibraryArtist) in a.name.localizedStandardCompare(b.name) == .orderedAscending }
+        switch order {
+        case .name:
+            return artists.sorted(by: byName)
+        case .albums:
+            return artists.sorted { $0.albums.count != $1.albums.count ? $0.albums.count > $1.albums.count : byName($0, $1) }
+        case .plays:
+            let recents = SongPlays.recentPaths()
+            let counted = artists.map { artist in
+                var artist = artist
+                artist.plays = artist.albums.reduce(0) { $0 + SongPlays.of($1, recents: recents) }
+                return artist
+            }
+            return counted.sorted { $0.plays != $1.plays ? $0.plays > $1.plays : byName($0, $1) }
+        }
+    }
+
+    /// The orders in a menu under the button of the order, at `frame` in the window, with a check on the one in use:
+    /// the orders of the artists in the Artists view, the orders of the albums elsewhere.
     func orderMenu(under frame: CGRect?) {
         guard let view = NSApp.currentEvent?.window?.contentView else { return }
         let menu = NSMenu()
         menu.autoenablesItems = false
-        for order in LibraryOrder.allCases {
+        if self.view == .artists {
+            for order in ArtistOrder.allCases {
+                let item = NSMenuItem(title: order.title, action: #selector(CabinetOrderTarget.pick(_:)), keyEquivalent: "")
+                let target = CabinetOrderTarget(artistOrder: order, model: self)
+                item.target = target
+                item.representedObject = target
+                item.state = order == artistOrder ? .on : .off
+                menu.addItem(item)
+            }
+        }
+        for order in LibraryOrder.allCases where self.view != .artists {
             let item = NSMenuItem(title: order.title, action: #selector(CabinetOrderTarget.pick(_:)), keyEquivalent: "")
             let target = CabinetOrderTarget(order: order, model: self)
             item.target = target
@@ -378,15 +445,28 @@ struct LibraryArtist: Identifiable, Equatable {
 
 /// The target of an item of the order menu, kept alive by its item.
 private final class CabinetOrderTarget: NSObject {
-    let order: LibraryOrder
+    let order: LibraryOrder?
+    let artistOrder: ArtistOrder?
     weak var model: AlbumCabinetModel?
 
     init(order: LibraryOrder, model: AlbumCabinetModel) {
         self.order = order
+        artistOrder = nil
         self.model = model
     }
 
-    @objc func pick(_: Any?) { MainActor.assumeIsolated { model?.setOrder(order) } }
+    init(artistOrder: ArtistOrder, model: AlbumCabinetModel) {
+        order = nil
+        self.artistOrder = artistOrder
+        self.model = model
+    }
+
+    @objc func pick(_: Any?) {
+        MainActor.assumeIsolated {
+            if let order { model?.setOrder(order) }
+            if let artistOrder { model?.setArtistOrder(artistOrder) }
+        }
+    }
 }
 
 /// The target of the items of a sleeve's menu, kept alive by the items that point at it.
@@ -554,9 +634,21 @@ private final class CabinetTicker: NSObject {
 @MainActor final class CabinetCovers: ObservableObject {
     @Published private(set) var images: [String: NSImage] = [:]
     @Published private(set) var clean: [String: NSImage] = [:]
+    /// Settings > Library > Worn sleeves. Off, the sleeves show the clean cover and no shrink wrap sheen.
+    @Published private(set) var worn = Preferences.shared.wornSleeves
     private var asked: Set<String> = []
     /// Albums without a cover, or whose tags weren't read when it was asked for.
     private var missing: Set<String> = []
+    /// Covers asked for before the setting changed are dropped when they arrive.
+    private var generation = 0
+    private var wornChange: AnyCancellable?
+
+    init() {
+        // The covers are drawn again, worn or clean, the next time the flow asks for them.
+        wornChange = Preferences.shared.$wornSleeves.dropFirst().removeDuplicates().sink { [weak self] worn in
+            Task { @MainActor [weak self] in self?.reset(worn: worn) }
+        }
+    }
 
     /// The longest side of a cover, in pixels: twice the front sleeve, for Retina screens.
     nonisolated static let pixels = 2 * Int(CabinetLayout.side)
@@ -574,15 +666,16 @@ private final class CabinetTicker: NSObject {
             let album = albums[i]
             guard images[album.id] == nil, !asked.contains(album.id), !missing.contains(album.id) else { continue }
             asked.insert(album.id)
+            let generation = generation
             Task { @MainActor [weak self] in
                 let data = await WebLibrary.shared.cover(of: album)
-                let wear = SleeveWear.of(album: album.id)
+                let wear = (self?.worn ?? true) ? SleeveWear.of(album: album.id) : nil
                 let made = await Task.detached(priority: .userInitiated) { () -> (NSImage, NSImage)? in
                     guard let data, let cover = Self.small(data, pixels: Self.pixels), let label = Self.small(data, pixels: Self.cleanPixels)
                     else { return nil }
-                    return (Self.worn(cover, wear: wear), Self.image(label))
+                    return (wear.map { Self.worn(cover, wear: $0) } ?? Self.image(cover), Self.image(label))
                 }.value
-                guard let self else { return }
+                guard let self, generation == self.generation else { return }
                 asked.remove(album.id)
                 if let (sleeve, label) = made {
                     keep(sleeve, label, for: album.id)
@@ -591,6 +684,19 @@ private final class CabinetTicker: NSObject {
                 }
             }
         }
+    }
+
+    /// Asks for the covers around the front again, for an open vinyl cabinet.
+    var onReset: () -> Void = {}
+
+    private func reset(worn: Bool) {
+        generation += 1
+        self.worn = worn
+        images.removeAll()
+        clean.removeAll()
+        asked.removeAll()
+        missing.removeAll()
+        onReset()
     }
 
     /// Covers that were missing are asked for again once more tags were read.
@@ -629,7 +735,7 @@ private final class CabinetTicker: NSObject {
     /// Covers for renders, which have no files to read.
     func set(_ image: NSImage, for id: String) {
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
-        keep(Self.worn(cg, wear: SleeveWear.of(album: id)), image, for: id)
+        keep(worn ? Self.worn(cg, wear: SleeveWear.of(album: id)) : image, image, for: id)
     }
 }
 
@@ -780,7 +886,7 @@ struct AlbumCabinetView<Recents: View>: View {
             }
         } else {
             switch model.status {
-            case .noFolders: empty(symbol: "square.stack", "Add your music folders in Settings > Remote", settings: true)
+            case .noFolders: empty(symbol: "square.stack", "Add your music folders in Settings > Library", settings: true)
             case .noSongs: empty(symbol: "square.stack", "No songs in the music folders", settings: true)
             case .loading, .ready:
                 if model.view == .albums {
@@ -802,7 +908,7 @@ struct AlbumCabinetView<Recents: View>: View {
         HStack(alignment: .center, spacing: 8) {
             tabs
             Spacer(minLength: 0)
-            if model.view == .albums, model.status == .ready { order }
+            if model.view != .recents, model.status == .ready { order }
             if model.view == .recents, recentsCount > 0 {
                 RoundButton(symbol: "trash", help: "Remove every song from Recents", label: "Clear recents", palette: palette, action: clearRecents)
             }
@@ -844,7 +950,7 @@ struct AlbumCabinetView<Recents: View>: View {
         Button { model.orderMenu(under: orderFrame) } label: {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.up.arrow.down").font(.system(size: 9, weight: .bold))
-                Text(model.order.title).font(.system(size: 11, weight: .semibold, design: .rounded))
+                Text(model.view == .artists ? model.artistOrder.title : model.order.title).font(.system(size: 11, weight: .semibold, design: .rounded))
                 Image(systemName: "chevron.down").font(.system(size: 7, weight: .heavy)).foregroundStyle(palette.muted)
             }
             .foregroundStyle(palette.ink)
@@ -856,7 +962,7 @@ struct AlbumCabinetView<Recents: View>: View {
         }
         .buttonStyle(.plain)
         .focusable(false)
-        .help("Order of the albums (S)")
+        .help(model.view == .artists ? "Order of the artists (S)" : "Order of the albums (S)")
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { orderFrame = $0 }
     }
 
@@ -921,6 +1027,7 @@ struct AlbumCabinetView<Recents: View>: View {
                 hint(["←", "→"], "album")
                 hint(["↩"], "play")
                 riffle
+                hint(["S"], "order")
             case .recents:
                 // An empty Recents has nothing to select, play or remove.
                 if recentsCount > 0 {
@@ -1125,7 +1232,7 @@ private struct CabinetStage: View {
                         .equatable()
                         .overlay {
                             // The shrink wrap's sheen, which slides as the sleeve tilts. A sleeve without a cover has no styles.
-                            if cover != nil, let sheen = SleeveWear.of(album: album.id).sheen {
+                            if cover != nil, covers.worn, let sheen = SleeveWear.of(album: album.id).sheen {
                                 SleeveSheenBands(shape: sheen, side: side, radius: layout.radius, offset: d, vertical: false)
                             }
                         }

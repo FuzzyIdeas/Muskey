@@ -48,7 +48,7 @@ struct SongAlbum: Equatable {
     /// The file of the song that the album was found for.
     var file: URL
 
-    /// The album of `file`. A song of the music folders in Settings > Remote gets its album as Albums groups it, by its
+    /// The album of `file`. A song of the music folders in Settings > Library gets its album as Albums groups it, by its
     /// tags and in the order of its tracks. Any other song gets the audio files beside it with the same album name, in
     /// Finder's order. Nil for a song without an album name or alone in its album, and for more than 60 songs, which
     /// is a collection rather than an album.

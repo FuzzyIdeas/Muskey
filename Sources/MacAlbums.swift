@@ -1,6 +1,6 @@
 import Foundation
 
-/// An album of the music folders in Settings > Remote, grouped the way the iPhone app groups the Mac's songs: by the
+/// An album of the music folders in Settings > Library, grouped the way the iPhone app groups the Mac's songs: by the
 /// artist and album tags, and a song without an artist tag under its folder's name, as its artist and its album.
 struct MacAlbum: Identifiable, Hashable, Sendable {
     struct Song: Hashable, Sendable {

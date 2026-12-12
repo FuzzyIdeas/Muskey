@@ -2074,7 +2074,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             albums.openSettings = { [weak self] in
                 self?.closeAlbums()
-                SettingsRoute.shared.pane = .remote
+                SettingsRoute.shared.pane = .library
                 self?.settingsWindow.show()
             }
             if Self.logKeys || TestFlags.has("--log-albums") { albums.log = { [weak self] in self?.log($0, .debug) } }
@@ -2232,6 +2232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case kVK_End: albums.step(albums.shown.count)
             case kVK_Return, kVK_ANSI_KeypadEnter: albums.playFront()
             case kVK_ANSI_S where albums.view == .albums && flags.isEmpty: albums.setOrder(albums.order.next)
+            case kVK_ANSI_S where albums.view == .artists && flags.isEmpty: albums.setArtistOrder(albums.artistOrder.next)
             default: return false
             }
             return true
@@ -3425,7 +3426,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         activityPill.onSettings = { [weak self] in
             MainActor.assumeIsolated { LinkAdder.shared.dismiss() }
-            SettingsRoute.shared.pane = .remote
+            SettingsRoute.shared.pane = .library
             self?.settingsWindow.show()
         }
         activityPill.onDismiss = { [weak self] in

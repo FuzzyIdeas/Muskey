@@ -676,7 +676,7 @@ final class MacLink: MacService {
         return done
     }
 
-    /// The Mac takes the folder out of its Settings > Remote, and its songs leave the listing.
+    /// The Mac takes the folder out of its Settings > Library, and its songs leave the listing.
     func unshare(root: String) async throws {
         guard let mac = current else { throw Failure.noMac }
         try await post("/api/library/unshare", ["folder": root], mac: mac, asks: true)

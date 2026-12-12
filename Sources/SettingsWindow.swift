@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 /// The panes of Settings, in the sidebar's order.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, hud, mini, listening, remote, lyrics, stems, updates, about
+    case general, hud, mini, listening, remote, library, lyrics, stems, updates, about
 
     var id: String { rawValue }
 
@@ -16,6 +16,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .mini: "Mini player"
         case .listening: "Listening"
         case .remote: "Remote"
+        case .library: "Library"
         case .lyrics: "Lyrics"
         case .stems: "Instruments and vocals"
         case .updates: "Updates"
@@ -30,6 +31,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .mini: "record.circle"
         case .listening: "ear"
         case .remote: "iphone.and.arrow.forward"
+        case .library: "square.stack"
         case .lyrics: "quote.bubble"
         case .stems: "slider.vertical.3"
         case .updates: "arrow.triangle.2.circlepath"
@@ -44,6 +46,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .mini: .teal
         case .listening: .dustyBlue
         case .remote: .periwinkle
+        case .library: .clay
         case .lyrics: .plum
         case .stems: .sage
         case .updates: .ochre
@@ -65,6 +68,7 @@ struct SidebarHue {
     static let ochre = rgb(0.78, 0.56, 0.16, 0.83, 0.68, 0.40)
     static let dustyRose = rgb(0.76, 0.39, 0.40, 0.80, 0.60, 0.58)
     static let teal = rgb(0.20, 0.49, 0.49, 0.48, 0.67, 0.65)
+    static let clay = rgb(0.63, 0.40, 0.24, 0.72, 0.57, 0.46)
 
     let light: Color
     let dark: Color
@@ -162,6 +166,7 @@ struct SettingsView: View {
                     row(.remote)
                 }
                 Section("Music") {
+                    row(.library)
                     row(.lyrics)
                     row(.stems)
                 }
@@ -182,6 +187,7 @@ struct SettingsView: View {
                 case .mini: MiniPlayerPane(prefs: prefs)
                 case .listening: ListeningPane(prefs: prefs, keyCache: keyCache)
                 case .remote: RemotePane(prefs: prefs)
+                case .library: LibraryPane(prefs: prefs, cabinet: hud.library)
                 case .lyrics: LyricsPane(prefs: prefs)
                 case .stems: StemsPane(prefs: prefs)
                 case .updates: UpdatesPane()
@@ -374,32 +380,101 @@ private struct RemotePane: View {
                     Toggle("Hide HUD for phone actions", isOn: $prefs.remoteHeadless)
                 }
             }
-            if prefs.webRemote {
-                Section {
-                    RemoteFolders(prefs: prefs)
-                    AddToMusicRow(prefs: prefs)
-                } header: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Music folders")
-                        Text("Folders in which Muskey will look for audio files for presenting them in the song picker")
-                            .font(.subheadline.weight(.regular))
-                            .foregroundStyle(.secondary)
-                    }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// The folders of songs: the music folders that the vinyl cabinet, the web remote and the iPhone app list, where the
+/// link hotkey downloads, the folder that syncs with the iPhone, and how the vinyl cabinet opens. None of it needs the
+/// web remote, except the sync with the iPhone.
+private struct LibraryPane: View {
+    @ObservedObject var prefs: Preferences
+    @ObservedObject var cabinet: AlbumCabinetModel
+
+    var body: some View {
+        Form {
+            Section {
+                RemoteFolders(prefs: prefs)
+            } header: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Music folders")
+                    Text("Folders in which Muskey will look for audio files for presenting them in the song picker")
+                        .font(.subheadline.weight(.regular))
+                        .foregroundStyle(.secondary)
                 }
-                Section {
-                    SyncedFolder(prefs: prefs)
-                } header: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Synced folder")
-                        Text("Files removed on iPhone go to the Trash")
-                            .font(.subheadline.weight(.regular))
-                            .foregroundStyle(.secondary)
-                    }
+            }
+            Section("Downloads") {
+                DownloadFolderPicker(prefs: prefs)
+                AddToMusicRow(prefs: prefs)
+            }
+            Section {
+                SyncedFolder(prefs: prefs)
+            } header: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Synced folder")
+                    Text("Files removed on iPhone go to the Trash")
+                        .font(.subheadline.weight(.regular))
+                        .foregroundStyle(.secondary)
                 }
+            }
+            Section("Vinyl cabinet") {
+                // What the vinyl cabinet opens on. Both are also picked in the vinyl cabinet, which keeps the last pick.
+                LabeledContent("View") {
+                    Picker("View", selection: $cabinet.view) {
+                        ForEach(LibraryView.allCases) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                LabeledContent("Album order") {
+                    Picker("Album order", selection: Binding(get: { cabinet.order }, set: { cabinet.setOrder($0) })) {
+                        ForEach(LibraryOrder.allCases) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                LabeledContent("Artist order") {
+                    Picker("Artist order", selection: Binding(get: { cabinet.artistOrder }, set: { cabinet.setArtistOrder($0) })) {
+                        ForEach(ArtistOrder.allCases) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                Toggle("Worn sleeves", isOn: $prefs.wornSleeves)
             }
         }
         .formStyle(.grouped)
     }
+}
+
+/// Where the link hotkey downloads: Automatic, which is the Synced folder or else the first music folder, or one of
+/// those folders. Only shown with two folders or more, since one folder leaves nothing to pick.
+private struct DownloadFolderPicker: View {
+    @ObservedObject var prefs: Preferences
+
+    private var choices: [String] {
+        let synced = prefs.remoteSyncFolder.map { [$0] } ?? []
+        return synced + prefs.remoteFolders.filter { !synced.contains($0) }
+    }
+
+    var body: some View {
+        if choices.count > 1 {
+            LabeledContent("Download folder") {
+                Picker("Download folder", selection: Binding(
+                    get: { prefs.downloadFolder.flatMap { choices.contains($0) ? $0 : nil } ?? "" },
+                    set: { prefs.downloadFolder = $0.isEmpty ? nil : $0 }
+                )) {
+                    Text(verbatim: "Automatic · \(Self.name(choices[0]))").tag("")
+                    ForEach(choices, id: \.self) { Text(verbatim: Self.name($0)).tag($0) }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+        }
+    }
+
+    private static func name(_ path: String) -> String { (path as NSString).lastPathComponent }
 }
 
 /// The address that the link carries, the link as a QR code for a phone's camera, the link in a pill that copies it,
@@ -549,7 +624,12 @@ private struct SyncedFolder: View {
                         .truncationMode(.middle)
                 }
                 Spacer(minLength: 8)
-                if let problem { Pill(text: problem, color: .red) }
+                // The iPhone reaches the folder through the web remote, so the sync waits while it is off.
+                if let problem {
+                    Pill(text: problem, color: .red)
+                } else if !prefs.webRemote {
+                    Pill(text: "Web remote off", color: .secondary)
+                }
                 Button {
                     prefs.remoteSyncFolder = nil
                 } label: {
@@ -595,7 +675,7 @@ private struct SyncedFolder: View {
     }
 }
 
-/// The folders whose songs the web remote lists, each with the count of its songs. The count is made off the main
+/// The music folders, whose songs the vinyl cabinet and the web remote list, each with the count of its songs. The count is made off the main
 /// thread while the pane shows, which also asks macOS for access to a protected folder while someone is at the Mac.
 /// Add downloads to Music, with the songs that wait for the Music app to open, or a red pill when the Music app's
 /// Automatically Add folder is missing.
@@ -680,7 +760,7 @@ private struct RemoteFolders: View {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = true
         panel.prompt = "Add"
-        panel.message = "Folders whose songs the web remote lists"
+        panel.message = "Folders with songs for the vinyl cabinet and the web remote"
         guard panel.runModal() == .OK else { return }
         let paths = panel.urls.map(\.path).filter { !prefs.remoteFolders.contains($0) }
         prefs.remoteFolders.append(contentsOf: paths)

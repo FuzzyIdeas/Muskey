@@ -5,7 +5,7 @@ import SwiftUI
 /// A folder that the songs face lists at the end: the iPhone's Muskey folder, or one of the current Mac's folders.
 enum FolderRef: Hashable {
     case iPhone
-    /// A folder of a Mac's Settings > Remote, by its name as the first part of the Mac's song paths.
+    /// A music folder of a Mac's Settings > Library, by its name as the first part of the Mac's song paths.
     case mac(macID: String, root: String)
 }
 
@@ -643,7 +643,7 @@ final class SongsState {
         pendingUnshare = PendingUnshare(macID: macID, root: root, count: count)
     }
 
-    /// The Remove of the dialog: the Mac takes the folder out of its Settings > Remote, and its songs leave the iPhone's
+    /// The Remove of the dialog: the Mac takes the folder out of its Settings > Library, and its songs leave the iPhone's
     /// list. No file is deleted.
     func unshare(_ pending: PendingUnshare) {
         if pendingUnshare?.id == pending.id { pendingUnshare = nil }

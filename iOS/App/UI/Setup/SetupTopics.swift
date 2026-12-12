@@ -214,7 +214,7 @@ struct SetupSyncedTopic: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SetupText("Songs of the Mac's Synced folder are copied both ways. The folder is chosen in Muskey's Settings > Remote on the Mac.")
+            SetupText("Songs of the Mac's Synced folder are copied both ways. The folder is chosen in Muskey's Settings > Library on the Mac.")
             HStack(spacing: 8) {
                 Text("Folder")
                     .font(Theme.font(16, .semibold))

@@ -1,12 +1,12 @@
 import Foundation
 
-/// Moves songs of the folders in Settings > Remote to the Trash for the iPhone app, which names each song by the path
+/// Moves songs of the music folders in Settings > Library to the Trash for the iPhone app, which names each song by the path
 /// of its listing: the folder's name, then the path inside it. Only audio and video files inside those folders move,
 /// never a file that a link leads to, nor one whose folders lead out of them through a link. A folder that held a
 /// moved song and holds nothing else afterwards moves to the Trash too, so deleting an album on the iPhone doesn't leave
 /// its empty folder behind. The roots themselves never move.
 enum WebTrash {
-    /// A folder of Settings > Remote: its name in the listing and its real path, with every link followed.
+    /// A music folder of Settings > Library: its name in the listing and its real path, with every link followed.
     struct Root: Sendable {
         let name: String
         let path: String

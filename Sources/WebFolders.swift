@@ -1,6 +1,6 @@
 import Foundation
 
-/// The songs in the folders of Settings > Remote as a tree of folders, for the Files screen of the web remote: the
+/// The songs in the music folders of Settings > Library as a tree of folders, for the Files screen of the web remote: the
 /// folders to browse, the songs of each one by name or by the date they were added, the newest songs, and a search
 /// over every name. It is built off the main thread from one walk of the folders.
 struct FolderIndex: Sendable {
@@ -26,7 +26,7 @@ struct FolderIndex: Sendable {
         var count = 0
     }
 
-    /// The folders of Settings > Remote that exist.
+    /// The music folders of Settings > Library that exist.
     let roots: [Int]
     let folders: [Folder]
     let songs: [Song]

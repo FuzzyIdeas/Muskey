@@ -253,7 +253,7 @@ struct SettingsSheet: View {
         } header: {
             SongsHeader("Synced folder")
         } footer: {
-            Text("Chosen in the Mac's Settings > Remote")
+            Text("Chosen in the Mac's Settings > Library")
                 .font(Theme.font(13))
                 .foregroundStyle(Theme.muted.opacity(0.7))
         }

@@ -82,7 +82,7 @@ enum OpenActivity: Equatable {
     case songFailed(name: String, retry: Bool)
     /// The link hotkey found no link on the clipboard, and Retry reads it again.
     case noLink
-    /// The Mac has neither a synced folder nor a folder in Settings > Remote, and Open Settings shows them.
+    /// The Mac has neither a synced folder nor a music folder in Settings > Library, and Open Settings shows them.
     case noLibrary
 }
 
