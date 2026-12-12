@@ -478,10 +478,325 @@
             const chevron = icon("chevron.right");
             chevron.classList.add("chevron");
             row.append(cover(item.cover ? `/api/cover/${item.id}` : null), texts, pills, chevron);
-            row.onclick = () => playSong(item, row);
+            tagRow("songs", item, row, () => playSong(item, row));
             return row;
         }));
+        restoreTagForm("songs");
     }
+
+    // MARK: Tags
+
+    /**
+     * Editing the tags of the Mac's songs in Recent songs and in Files. Edit in the heading makes a tap pick rows instead
+     * of playing them, and the fields open under the picked rows: title, artist, album and track for one song, and the
+     * album-wide fields for several, where "Mixed" stands for values that differ. ✓ or Return saves, ✕ or Escape
+     * closes the fields, Tab moves to the next field, and Undo or ⌘Z puts the last save back. A song that couldn't be
+     * written shows why in a red pill on its row.
+     */
+    const tagLists = {
+        songs: { list: () => $("songs"), edit: () => $("songs-edit"), undo: () => $("songs-undo") },
+        files: { list: () => $("files-list"), edit: () => $("files-edit"), undo: () => $("files-undo") },
+    };
+    /** The list whose rows are picked: "songs", "files" or null. */
+    let tagEditing = null;
+    /** The picked songs by id, with their rows. */
+    const tagPicked = new Map();
+    /** The open fields: the element, the songs, the value that each field started with (null when mixed), a new cover. */
+    let tagForm = null;
+    /** Why the last save left a song alone, by the song's id. */
+    const tagFailures = new Map();
+    let tagCanUndo = false;
+    let tagBusy = false;
+
+    const tagSongFields = [["title", "Title"], ["artist", "Artist"], ["album", "Album"], ["track", "Track"]];
+    const tagAlbumFields = [["album", "Album"], ["albumArtist", "Album artist"], ["artist", "Artist"], ["year", "Year"]];
+
+    function tagValue(tags, key) {
+        if (key === "track") return tags.track ? (tags.trackCount ? `${tags.track}/${tags.trackCount}` : String(tags.track)) : "";
+        return tags[key] ?? "";
+    }
+
+    function setTagEditing(kind) {
+        if (tagEditing !== kind) {
+            closeTagForm();
+            for (const row of tagPicked.values()) row.classList.remove("tag-picked");
+            tagPicked.clear();
+        }
+        tagEditing = kind;
+        for (const [name, list] of Object.entries(tagLists)) {
+            const on = name === kind;
+            list.edit().textContent = on ? "Done" : "Edit";
+            list.edit().setAttribute("aria-label", on ? "Stop editing tags" : "Edit tags");
+            list.list().classList.toggle("tag-editing", on);
+        }
+    }
+
+    function drawTagUndo() {
+        for (const list of Object.values(tagLists)) list.undo().hidden = !tagCanUndo;
+    }
+
+    for (const [name, list] of Object.entries(tagLists)) {
+        list.edit().onclick = () => setTagEditing(tagEditing === name ? null : name);
+        list.undo().onclick = () => undoTags();
+    }
+
+    /** A row of `kind` picks its song while its list is edited, and plays it otherwise. */
+    function tagRow(kind, item, row, play) {
+        row.dataset.tagId = item.id;
+        row.onclick = () => (tagEditing === kind ? pickTagRow(item.id, row) : play());
+        if (tagPicked.has(item.id) && tagEditing === kind) {
+            tagPicked.set(item.id, row);
+            row.classList.add("tag-picked");
+        }
+        const failure = tagFailures.get(item.id);
+        if (failure) {
+            row.classList.add("tag-failed");
+            const holder = row.querySelector(".pills") ?? row.querySelector(".grow");
+            holder?.append(pill(failure, "red"));
+        }
+    }
+
+    function pickTagRow(id, row) {
+        if (tagPicked.has(id)) {
+            tagPicked.delete(id);
+            row.classList.remove("tag-picked");
+        } else {
+            tagPicked.set(id, row);
+            row.classList.add("tag-picked");
+        }
+        openTagForm();
+    }
+
+    /** After a list was drawn again, the fields go back under the picked rows, which are new elements. */
+    function restoreTagForm(kind) {
+        if (tagEditing !== kind || !tagForm) return;
+        const rows = [...tagPicked.values()].filter((row) => row.isConnected);
+        if (!rows.length) return closeTagForm();
+        lastInOrder(rows).after(tagForm.element);
+    }
+
+    const lastInOrder = (rows) => rows.reduce((last, row) => (last.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING ? row : last));
+
+    function closeTagForm() {
+        tagForm?.element.remove();
+        tagForm = null;
+    }
+
+    async function openTagForm() {
+        const ids = [...tagPicked.keys()];
+        const kept = tagForm && tagForm.ids.join() === ids.join();
+        if (kept) return;
+        closeTagForm();
+        if (!ids.length) return;
+        const form = document.createElement("div");
+        form.className = "row tag-form";
+        form.setAttribute("role", "group");
+        form.setAttribute("aria-label", "Tags");
+        const current = { element: form, ids, start: {}, cover: undefined };
+        tagForm = current;
+        lastInOrder([...tagPicked.values()]).after(form);
+        let answer;
+        try {
+            answer = await api(`/api/tags?songs=${ids.map(encodeURIComponent).join(",")}`);
+        } catch (error) {
+            if (tagForm !== current) return;
+            return drawTagError(error.message);
+        }
+        if (tagForm !== current) return;
+        const songs = answer.songs.filter((song) => song.tags?.editable);
+        for (const song of answer.songs) if (!song.tags?.editable) tagFailures.set(song.id, song.error ?? "Tags can't be read");
+        if (!songs.length) return drawTagError(answer.songs[0]?.error ?? "Tags can't be read");
+        current.ids = songs.map((song) => song.id);
+        const fields = songs.length === 1 ? tagSongFields : tagAlbumFields;
+        const parts = [];
+        if (songs.length > 1) {
+            const title = document.createElement("div");
+            title.className = "tag-title";
+            title.textContent = `${songs.length} songs`;
+            parts.push(title);
+        }
+        parts.push(tagCover(current, songs));
+        for (const [key, label] of fields) {
+            const values = new Set(songs.map((song) => tagValue(song.tags, key)));
+            const start = values.size === 1 ? [...values][0] : null;
+            current.start[key] = start;
+            const input = document.createElement("input");
+            input.className = "field tag-field";
+            input.name = key;
+            input.value = start ?? "";
+            input.placeholder = start === null ? "Mixed" : label;
+            input.setAttribute("aria-label", label);
+            input.autocomplete = "off";
+            input.spellcheck = false;
+            if (key === "track" || key === "year") input.inputMode = "numeric";
+            parts.push(input);
+        }
+        const actions = document.createElement("div");
+        actions.className = "tag-actions";
+        const save = document.createElement("button");
+        save.className = "tag-round save";
+        save.setAttribute("aria-label", "Save tags");
+        save.append(icon("checkmark"));
+        save.onclick = () => saveTags();
+        const cancel = document.createElement("button");
+        cancel.className = "tag-round";
+        cancel.setAttribute("aria-label", "Cancel editing");
+        cancel.append(icon("xmark"));
+        cancel.onclick = () => cancelTags();
+        actions.append(save, cancel);
+        const hints = document.createElement("div");
+        hints.className = "tag-hints";
+        for (const [key, text] of [["⏎", "save"], ["⎋", "cancel"], ["⇥", "next field"], ["⌘Z", "undo"]]) {
+            const hint = document.createElement("span");
+            const kbd = document.createElement("kbd");
+            kbd.textContent = key;
+            hint.append(kbd, ` ${text}`);
+            hints.append(hint);
+        }
+        form.replaceChildren(...parts, actions, hints);
+        form.onkeydown = (event) => {
+            if (event.key === "Enter" && !event.isComposing) {
+                event.preventDefault();
+                saveTags();
+            } else if (event.key === "Escape") {
+                event.preventDefault();
+                cancelTags();
+            }
+        };
+        // An image dropped or pasted on the fields becomes the cover of every picked song.
+        form.ondragover = (event) => event.preventDefault();
+        form.ondrop = (event) => {
+            const file = [...(event.dataTransfer?.files ?? [])].find((item) => item.type.startsWith("image/"));
+            if (!file) return;
+            event.preventDefault();
+            setTagCover(current, file);
+        };
+        form.onpaste = (event) => {
+            const file = [...(event.clipboardData?.files ?? [])].find((item) => item.type.startsWith("image/"));
+            if (!file) return;
+            event.preventDefault();
+            setTagCover(current, file);
+        };
+        form.querySelector("input")?.focus({ preventScroll: true });
+    }
+
+    /** The cover tile of the fields, which picks a new cover from the phone's photos or files. */
+    function tagCover(form, songs) {
+        const tile = document.createElement("label");
+        tile.className = "tag-cover";
+        tile.setAttribute("aria-label", "Cover");
+        const withCover = songs.find((song) => song.tags.hasCover);
+        tile.append(withCover ? cover(`/api/cover/${withCover.id}?v=${Date.now()}`) : cover(null));
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = "image/*";
+        input.hidden = true;
+        input.onchange = () => input.files?.[0] && setTagCover(form, input.files[0]);
+        tile.append(input);
+        return tile;
+    }
+
+    /** Scales an image to at most 1000 pixels as a JPEG, which the Mac makes square and writes into the songs. */
+    async function setTagCover(form, file) {
+        try {
+            const bitmap = await createImageBitmap(file);
+            const scale = Math.min(1, 1000 / Math.max(bitmap.width, bitmap.height));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.round(bitmap.width * scale);
+            canvas.height = Math.round(bitmap.height * scale);
+            canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+            const url = canvas.toDataURL("image/jpeg", 0.88);
+            if (tagForm !== form) return;
+            form.cover = url.slice(url.indexOf(",") + 1);
+            const tile = form.element.querySelector(".tag-cover");
+            const image = document.createElement("img");
+            image.className = "cover";
+            image.alt = "";
+            image.src = url;
+            tile.firstChild.replaceWith(image);
+        } catch {
+            drawTagError("That image can't be read");
+        }
+    }
+
+    function drawTagError(message) {
+        if (!tagForm) return;
+        let line = tagForm.element.querySelector(".tag-error");
+        if (!line) {
+            line = document.createElement("div");
+            line.className = "tag-error";
+            tagForm.element.append(line);
+        }
+        line.textContent = message;
+    }
+
+    function cancelTags() {
+        closeTagForm();
+        for (const row of tagPicked.values()) row.classList.remove("tag-picked");
+        tagPicked.clear();
+    }
+
+    async function saveTags() {
+        if (!tagForm || tagBusy) return;
+        const form = tagForm;
+        const set = {};
+        for (const input of form.element.querySelectorAll("input.tag-field")) {
+            const start = form.start[input.name];
+            const value = input.value.trim();
+            if (start === null ? value === "" : value === start) continue;
+            if (input.name === "track") {
+                const [number, count] = value.split("/").map((part) => parseInt(part, 10) || 0);
+                set.track = number ?? 0;
+                if (value.includes("/")) set.trackCount = count ?? 0;
+            } else {
+                set[input.name] = value;
+            }
+        }
+        if (form.cover !== undefined) set.cover = form.cover;
+        if (!Object.keys(set).length) return cancelTags();
+        tagBusy = true;
+        form.element.classList.add("saving");
+        try {
+            afterTags(await api("/api/tags", { songs: form.ids, set, album: form.ids.length > 1 }, 120000));
+        } catch (error) {
+            if (tagForm === form) drawTagError(error.message);
+        } finally {
+            tagBusy = false;
+            form.element.classList.remove("saving");
+        }
+    }
+
+    async function undoTags() {
+        if (!tagCanUndo || tagBusy) return;
+        tagBusy = true;
+        try {
+            afterTags(await api("/api/tags/undo", {}, 120000));
+        } catch (error) {
+            report(`tags undo: ${error.message}`);
+        } finally {
+            tagBusy = false;
+        }
+    }
+
+    /** What a save or an undo did: the lists are drawn again, with the songs that failed marked. */
+    function afterTags(answer) {
+        tagCanUndo = answer.canUndo;
+        drawTagUndo();
+        tagFailures.clear();
+        for (const failed of answer.failed ?? []) tagFailures.set(failed.id, failed.error);
+        cancelTags();
+        loadSongs();
+        if (!$("files").hidden) loadFiles(scrollY);
+    }
+
+    document.addEventListener("keydown", (event) => {
+        const active = document.activeElement;
+        const typing = active && (active.matches("input, textarea, select") || active.isContentEditable);
+        if (event.key === "Escape" && tagForm && !typing) return cancelTags();
+        if (event.key.toLowerCase() !== "z" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || typing || !tagCanUndo) return;
+        event.preventDefault();
+        undoTags();
+    });
 
     // MARK: Analyze
 
@@ -5184,6 +5499,7 @@
             $("files-list").replaceChildren(...sections);
         }
         drawLetters();
+        restoreTagForm("files");
         if (scroll !== undefined) scrollTo(0, scroll);
     }
 
@@ -5258,7 +5574,7 @@
             texts.append(folder);
         }
         row.append(icon("music.note"), texts);
-        row.onclick = () => playSong(file, row);
+        tagRow("files", file, row, () => playSong(file, row));
         return row;
     }
 

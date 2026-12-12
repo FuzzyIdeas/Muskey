@@ -1229,3 +1229,28 @@ html[data-song-title="cover"] .repeat-badge { top: 73%; }
 .song-row .pills .pill.fresh { animation: key-in 0.35s ease-out; }
 @keyframes key-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .key-reading { animation: none; } .song-row .pills .pill.fresh { animation: none; } }
+
+/* Tag editing in Recent songs and Files: a tap picks a row while its list is edited, and the fields open under the
+   picked rows. A picked row gets a filled circle and a warm tint, never a stripe. */
+.tag-editing .song-row:not(.folder-row) { position: relative; padding-left: 44px; }
+.tag-editing .song-row:not(.folder-row)::after { content: ""; position: absolute; top: 50%; left: 14px; width: 18px; height: 18px; margin-top: -10px; border-radius: 50%; border: 1.5px solid var(--sep); }
+.tag-editing .song-row.tag-picked { background: color-mix(in oklch, var(--honey-tint) 60%, transparent); }
+.tag-editing .song-row.tag-picked::after { border-color: var(--honey); background: var(--honey); box-shadow: inset 0 0 0 3px var(--card); }
+.tag-editing .song-row:not(.folder-row) .chevron { display: none; }
+.tag-form { flex-wrap: wrap; gap: 8px; padding: 10px 14px 12px; background: color-mix(in oklch, var(--honey-tint) 40%, transparent); }
+.tag-form.saving { opacity: 0.6; pointer-events: none; }
+.tag-title { width: 100%; font-size: 13px; font-weight: 650; color: var(--muted); }
+.tag-form .field { flex: 1 1 140px; height: 40px; padding: 0 12px; border-radius: 12px; font-size: 16px; }
+.tag-form .field[name="track"], .tag-form .field[name="year"] { flex: 0 1 88px; }
+.tag-form .field::placeholder { color: color-mix(in srgb, var(--muted) 70%, transparent); }
+.tag-cover { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 9px; overflow: hidden; background: var(--fill); cursor: pointer; }
+.tag-cover .cover { width: 40px; height: 40px; border-radius: 0; }
+.tag-actions { display: flex; gap: 8px; margin-left: auto; }
+.tag-round { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 20px; background: var(--fill); color: var(--ink); }
+.tag-round.save { background: var(--honey); color: var(--honey-ink); }
+.tag-round .icon { width: 15px; height: 15px; }
+.tag-hints { display: flex; flex-wrap: wrap; gap: 4px 14px; width: 100%; font-size: 12px; color: var(--muted); }
+.tag-hints kbd { font: inherit; font-weight: 650; color: var(--ink); }
+.tag-error { width: 100%; font-size: 13px; font-weight: 600; color: var(--failed-text); }
+.song-row.tag-failed .pill.red { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.files-bar .analyze { margin-left: 6px; }

@@ -694,6 +694,29 @@ struct WebNotes: Encodable {
             }
             await MainActor.run { shared.mute(muted) }
             return WebResponse(status: 204)
+        case "api/tags" where reads && parts.count == 2:
+            // The tags of songs of Recent songs or Files, by their ids, for the fields of the tag editor.
+            let ids = (request.query["songs"] ?? "").split(separator: ",").map(String.init)
+            guard ids.count <= Self.tagLimit else { return .text("Too many songs", status: 400) }
+            return json(await shared.tags(ids))
+        case "api/tags" where request.method == "POST" && parts.count == 2:
+            // `{songs, set, album}`: the fields of `set` written into every song, as one change for the whole album with
+            // `album`. A cover comes as base64 JPEG data, and an empty one removes the cover.
+            guard let body = try? JSONDecoder().decode(WebTagEdit.self, from: request.body), !body.songs.isEmpty, body.songs.count <= Self.tagLimit else {
+                return .text("Unreadable request", status: 400)
+            }
+            return json(await shared.editTags(body))
+        case "api/tags" where request.method == "POST" && id == "order":
+            // `{songs}` in their new order: numbered 1…n, with n as the count.
+            guard let body = try? JSONDecoder().decode(WebTagEdit.self, from: request.body), !body.songs.isEmpty, body.songs.count <= Self.tagLimit else {
+                return .text("Unreadable request", status: 400)
+            }
+            return json(await shared.orderTags(body.songs))
+        case "api/tags" where request.method == "POST" && id == "undo":
+            return json(await shared.undoTags())
+        case "api/tags" where reads && id == "suggest":
+            guard let song = request.query["song"] else { return .text("No song", status: 400) }
+            return json(await shared.suggestTags(song))
         case "api/songs" where reads && parts.count == 2:
             return json(await shared.songs().map(\.song))
         case "api/cover" where reads:
@@ -1220,6 +1243,135 @@ struct WebNotes: Encodable {
     private var indexing: (folders: [String], task: Task<FolderIndex, Never>)?
 
     /// The file of a song of the folders, by its ID, for the iPhone app.
+    // MARK: Tags
+
+    /// The most songs that one request of the tag editor reads or writes.
+    nonisolated static let tagLimit = 1000
+
+    struct WebTagEdit: Decodable {
+        let songs: [String]
+        var set: TagEdit.Change?
+        /// The fields go to every song as one change of the whole album.
+        var album: Bool?
+    }
+
+    struct WebTags: Encodable {
+        struct Song: Encodable {
+            let id: String
+            let tags: TagEdit.Tags?
+            let error: String?
+        }
+
+        let songs: [Song]
+        let canUndo: Bool
+    }
+
+    /// What a save or an undo did: each song written with its id from before and after a move, and each song left alone.
+    struct WebTagResult: Encodable {
+        struct Done: Encodable {
+            let id: String
+            let newID: String
+            let tags: TagEdit.Tags
+        }
+
+        struct Failed: Encodable {
+            let id: String
+            let error: String
+        }
+
+        let done: [Done]
+        let failed: [Failed]
+        let canUndo: Bool
+    }
+
+    struct WebSuggestion: Encodable {
+        let source: String
+        let set: TagEdit.Change
+        let cover: String?
+        let score: Double?
+    }
+
+    /// The files of songs of Recent songs and of Files, by their ids. A link plays from its download.
+    private func tagFiles(_ ids: [String]) async -> [String: URL] {
+        let recent = await songs()
+        let index = await folderIndex()
+        var files: [String: URL] = [:]
+        for id in ids {
+            let file = recent.first { $0.song.id == id }?.item.file ?? index.songIDs[id].map { index.songs[$0].url }
+            if let file, FileManager.default.fileExists(atPath: file.path) { files[id] = file }
+        }
+        return files
+    }
+
+    func tags(_ ids: [String]) async -> WebTags {
+        let files = await tagFiles(ids)
+        var songs: [WebTags.Song] = []
+        for id in ids {
+            guard let url = files[id] else {
+                songs.append(.init(id: id, tags: nil, error: "Not on the Mac"))
+                continue
+            }
+            do {
+                let tags = try await TagEdit.read(url)
+                let refused = TagEdit.writable.contains(tags.format) ? TagEdit.Failure.protected : TagEdit.Failure.format(tags.format.uppercased())
+                songs.append(.init(id: id, tags: tags, error: tags.editable ? nil : refused.message))
+            } catch {
+                songs.append(.init(id: id, tags: nil, error: (error as? TagEdit.Failure)?.message ?? TagEdit.Failure.unreadable.message))
+            }
+        }
+        return WebTags(songs: songs, canUndo: await TagEdit.canUndo)
+    }
+
+    func editTags(_ body: WebTagEdit) async -> WebTagResult {
+        let files = await tagFiles(body.songs)
+        var change = body.set ?? TagEdit.Change()
+        if let cover = change.cover, !cover.isEmpty {
+            guard let jpeg = TagEdit.cover(from: cover) else {
+                return WebTagResult(done: [], failed: body.songs.map { .init(id: $0, error: "That image can't be read") }, canUndo: await TagEdit.canUndo)
+            }
+            change.cover = jpeg
+        }
+        let urls = body.songs.compactMap { files[$0] }
+        let edits = body.album == true ? TagEdit.album(urls, change) : urls.map { TagEdit.Edit(url: $0, change: change) }
+        let result = await TagEdit.apply(edits)
+        return await tagAnswer(result, files: files, missing: body.songs.filter { files[$0] == nil })
+    }
+
+    func orderTags(_ ids: [String]) async -> WebTagResult {
+        let files = await tagFiles(ids)
+        let result = await TagEdit.apply(TagEdit.order(ids.compactMap { files[$0] }))
+        return await tagAnswer(result, files: files, missing: ids.filter { files[$0] == nil })
+    }
+
+    func undoTags() async -> WebTagResult {
+        guard let result = await TagEdit.undo() else { return WebTagResult(done: [], failed: [], canUndo: false) }
+        return await tagAnswer(result, files: [:], missing: [])
+    }
+
+    func suggestTags(_ id: String) async -> [WebSuggestion] {
+        guard let url = await tagFiles([id])[id], let tags = try? await TagEdit.read(url) else { return [] }
+        // Noiseblend is asked only with Online key lookup on, as for keys.
+        let found = await TagSuggest.suggest(for: url, tags: tags, online: Preferences.shared.onlineKeys)
+        return found.map { WebSuggestion(source: $0.source.rawValue, set: $0.change, cover: $0.cover?.absoluteString, score: $0.score) }
+    }
+
+    /// The ids of the songs that a save wrote, before and after a move. Ids hash the file's address, so a moved song
+    /// gets a new one.
+    private func tagAnswer(_ result: TagEdit.Result, files: [String: URL], missing: [String]) async -> WebTagResult {
+        var byPath: [String: String] = [:]
+        for (id, url) in files {
+            byPath[url.path] = id
+            byPath[TagEdit.resolved(url).path] = id
+        }
+        let done = result.done.map { item in
+            WebTagResult.Done(id: byPath[item.from.path] ?? Self.id(item.from), newID: Self.id(URL(fileURLWithPath: item.to.path)), tags: item.after)
+        }
+        let failed = result.failed.map { item in
+            WebTagResult.Failed(id: byPath[item.url.path] ?? byPath[TagEdit.resolved(item.url).path] ?? Self.id(item.url), error: item.failure.message)
+        } + missing.map { WebTagResult.Failed(id: $0, error: "Not on the Mac") }
+        return WebTagResult(done: done, failed: failed, canUndo: await TagEdit.canUndo)
+    }
+
     func libraryFile(_ id: String) async -> String? {
         let index = await folderIndex()
         guard let song = index.songIDs[id], FileManager.default.fileExists(atPath: index.songs[song].url.path) else { return nil }

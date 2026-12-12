@@ -68,7 +68,7 @@
     </section>
 
     <section class="section">
-        <div class="label"><span>Recent songs</span><button class="analyze" id="songs-analyze" aria-label="Analyze keys" hidden>Analyze</button></div>
+        <div class="label"><span>Recent songs</span><span class="label-side"><button class="analyze" id="songs-analyze" aria-label="Analyze keys" hidden>Analyze</button><button class="analyze" id="songs-undo" aria-label="Undo tag edit (⌘Z)" hidden>Undo</button><button class="analyze" id="songs-edit" aria-label="Edit tags">Edit</button></span></div>
         <div class="card" id="songs"></div>
     </section>
 </div>
@@ -79,6 +79,8 @@
             <button class="back" id="files-close" aria-label="Close files"><span class="icon" style="--symbol: url(/api/symbol/chevron.left)"></span></button>
             <h2 id="files-title">Files on the Mac</h2>
             <div class="spacer"></div>
+            <button class="analyze" id="files-undo" aria-label="Undo tag edit (⌘Z)" hidden>Undo</button>
+            <button class="analyze" id="files-edit" aria-label="Edit tags">Edit</button>
         </div>
         <input class="field" id="files-search" type="search" placeholder="Search" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search">
     </header>
