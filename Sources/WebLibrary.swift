@@ -49,6 +49,10 @@ actor WebLibrary {
         let bpm: Double?
         let melodyLow: Double?
         let melodyHigh: Double?
+        /// The page that the song was downloaded from, and the link of its album, which Muskey keeps in the files that
+        /// it downloads.
+        var source: String? = nil
+        var albumSource: String? = nil
     }
 
     struct Listing: Encodable, Sendable {
@@ -63,6 +67,8 @@ actor WebLibrary {
         /// The name of the music folder with Two-way sync in Settings > Library, whose songs the iPhone has as its own, or
         /// empty when none of the folders has it.
         let synced: String
+        /// Online key lookup is on, so the iPhone may ask Noiseblend for the Spotify pages of its links too.
+        var online = false
     }
 
     /// What is read from a file once, and kept until its size or date changes.
@@ -85,6 +91,14 @@ actor WebLibrary {
         var melodyHigh: Double?
         /// The stems file that the melody range was read from, so new stems are read again.
         var melodyFrom: String?
+        var links: SourceLinks.Pair?
+        /// What the tags were read for, which `current` raises when a new tag is read: a file read before is read
+        /// again in the background, and its old tags serve until then.
+        var version: Int?
+
+        /// 2 reads the source links.
+        static let current = 2
+        var stale: Bool { (version ?? 1) < Self.current }
     }
 
     private var tags: [String: Tags] = [:]
@@ -124,7 +138,7 @@ actor WebLibrary {
             let values = try? song.url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
             let stat = values.map { (Int64($0.fileSize ?? 0), $0.contentModificationDate?.timeIntervalSince1970 ?? 0) }
             stats.append(stat)
-            if let stat, tags[song.url.path].map({ $0.size != stat.0 || $0.modified != stat.1 }) ?? true { fresh.append(song.url) }
+            if let stat, tags[song.url.path].map({ $0.size != stat.0 || $0.modified != stat.1 || $0.stale }) ?? true { fresh.append(song.url) }
         }
         if !fresh.isEmpty {
             let current = Set(waiting.map(\.path))
@@ -156,7 +170,8 @@ actor WebLibrary {
                 title: tag?.title ?? song.name, artist: tag?.artist, album: tag?.album, track: tag?.track ?? 0, disc: tag?.disc ?? 0,
                 duration: tag?.duration ?? 0, size: stats[i]?.size ?? 0, modified: stats[i]?.modified ?? 0, hash: tag?.hash,
                 cover: tag?.cover ?? false, stems: stems, key: known?.key ?? tag?.key, bpm: known?.bpm ?? tag?.bpm,
-                melodyLow: known?.melodyLow ?? tag?.melodyLow, melodyHigh: known?.melodyHigh ?? tag?.melodyHigh
+                melodyLow: known?.melodyLow ?? tag?.melodyLow, melodyHigh: known?.melodyHigh ?? tag?.melodyHigh,
+                source: tag?.links?.song, albumSource: tag?.links?.album
             ))
         }
         // The tags that the Mac's albums asked for may still be read, and the listens wait for them.
@@ -164,7 +179,7 @@ actor WebLibrary {
         let syncedPath = WebSync.folder.map { realPath($0.path) }
         let synced = index.roots.first { index.folders[$0].path == syncedPath }.map { roots[$0] ?? index.folders[$0].name } ?? ""
         return Listing(mac: WebRemote.computerName, id: WebRemote.macID, folders: index.roots.map { roots[$0] ?? index.folders[$0].name },
-                       songs: songs, pending: pending, full: index.full, synced: synced)
+                       songs: songs, pending: pending, full: index.full, synced: synced, online: OnlineLinks.allowed)
     }
 
     /// The music folders of Settings > Library by their names in the listing, which the iPhone's paths start with.
@@ -248,6 +263,7 @@ actor WebLibrary {
         let track: Int
         let disc: Int
         let duration: Double
+        var links: SourceLinks.Pair? = nil
     }
 
     /// The tags of the songs of `index` for the Mac's albums: the ones read before, without the checks of `listing`. No
@@ -256,16 +272,20 @@ actor WebLibrary {
     func albumTags(_ index: FolderIndex) -> (tags: [AlbumTags?], pending: Int) {
         load()
         var unread: [URL] = []
+        // Tags read before a new tag was read are read again, and count as read until then.
+        var stale: [URL] = []
         let read: [AlbumTags?] = index.songs.map { song in
             guard let tag = tags[song.url.path] else {
                 unread.append(song.url)
                 return nil
             }
-            return AlbumTags(title: tag.title, artist: tag.artist, album: tag.album, track: tag.track, disc: tag.disc, duration: tag.duration)
+            if tag.stale { stale.append(song.url) }
+            return AlbumTags(title: tag.title, artist: tag.artist, album: tag.album, track: tag.track, disc: tag.disc, duration: tag.duration,
+                             links: tag.links)
         }
-        if !unread.isEmpty {
+        if !unread.isEmpty || !stale.isEmpty {
             let current = Set(waiting.map(\.path))
-            waiting.append(contentsOf: unread.filter { !current.contains($0.path) })
+            waiting.append(contentsOf: (unread + stale).filter { !current.contains($0.path) })
             startWorker()
         }
         return (read, unread.count)
@@ -366,6 +386,14 @@ actor WebLibrary {
         guard let tags = await read(url) else { return nil }
         return "title \(tags.title ?? "none"), artist \(tags.artist ?? "none"), album \(tags.album ?? "none"), track \(tags.track), "
             + String(format: "%.1f s, ", tags.duration) + (tags.cover ? "cover" : "no cover")
+            + (tags.links.map { ", source \($0.song ?? "none"), album source \($0.album ?? "none")" } ?? "")
+    }
+
+    /// Tags kept before the links were read count as stale and are read again, and tags read since don't.
+    static func staleSelfTest() -> Bool {
+        let old = try? JSONDecoder().decode(Tags.self, from: Data(#"{"size":10,"modified":1,"title":"Lantern Song","track":0,"disc":0,"duration":0,"cover":false,"analysed":true}"#.utf8))
+        let new = try? JSONDecoder().decode(Tags.self, from: Data(#"{"size":10,"modified":1,"track":0,"disc":0,"duration":0,"cover":false,"analysed":false,"version":2}"#.utf8))
+        return old?.stale == true && new?.stale == false
     }
 
     /// The tags of one file, the hash of its content, and whether it carries a cover. The title, artist and album are
@@ -393,7 +421,11 @@ actor WebLibrary {
                 tags.title = named.title
             }
         }
-        for item in (try? await asset.load(.metadata)) ?? [] {
+        let metadata = (try? await asset.load(.metadata)) ?? []
+        let links = await SourceLinks.read(metadata)
+        tags.links = links.isEmpty ? nil : links
+        tags.version = Tags.current
+        for item in metadata {
             guard let identifier = item.identifier else { continue }
             let track = [AVMetadataIdentifier.iTunesMetadataTrackNumber, .id3MetadataTrackNumber].contains(identifier)
             let disc = [AVMetadataIdentifier.iTunesMetadataDiscNumber, .id3MetadataPartOfASet].contains(identifier)

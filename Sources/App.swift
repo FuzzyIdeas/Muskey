@@ -2030,6 +2030,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { renderJumpPreviews(to: dir) }
             exit(0)
         }
+        if TestFlags.has("--source-links-selftest") { SourceLinksSelfTest.runAll() }
         // Only the trackpad swipe's checks, which need no window and no sound.
         if TestFlags.has("--swipe-selftest") {
             var failures: Int32 = 0

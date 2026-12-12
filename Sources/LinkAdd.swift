@@ -209,7 +209,9 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
         var cover = await AlbumReader.cover(names?.cover.map { [AlbumNames.largeSpotifyCover($0), $0] } ?? [])
         if cover == nil, let artwork = song.artwork, let data = try? Data(contentsOf: URL(fileURLWithPath: artwork)) { cover = AlbumNames.coverJPEG(data) }
         if cover == nil { cover = own.cover.flatMap { AlbumNames.coverJPEG($0) } }
-        let items = Self.metadata(title: title, artist: artist, album: album, cover: cover)
+        // The link that was copied is kept as the song's link: a Spotify song keeps its page on Spotify rather than the search
+        // that it downloaded from.
+        let items = Self.metadata(title: title, artist: artist, album: album, cover: cover) + SourceLinks.items(SourceLinks.Pair(song: link))
         guard let written = await AlbumNames.write(source, metadata: items, to: target) else { return failed(link) }
         log.info("\(String(format: "added the song of a link in %.1f s into the %@, cover %@", Date().timeIntervalSince(started), place.kind == .synced ? "synced folder" : "library", cover == nil ? "missing" : "written"), privacy: .public)")
         added(written)

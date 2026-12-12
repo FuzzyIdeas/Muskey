@@ -569,6 +569,7 @@ final class AlbumJob: @unchecked Sendable {
             var tags = plan.songs[index].tags
             tags.year = year
             tags.discs = max(tags.discs, discs)
+            tags.links = SourceLinks.Pair(song: plan.songs[index].link, album: job.link)
             if let target = await AlbumNames.write(file, tags: tags, cover: art, to: folder.appending(path: names[index])) {
                 added += 1
                 if let page = plan.songs[index].link { written[Self.pageKey(page)] = target }

@@ -17,6 +17,8 @@ struct AlbumTags: Codable, Equatable, Sendable {
     var disc = 1
     var discs = 1
     var year: Int?
+    /// The page that the song was downloaded from and the link of its album, kept in the file.
+    var links: SourceLinks.Pair?
 }
 
 /// Names, numbers, file names and covers for Add Album, which downloads every song of an album from a link into the
@@ -472,7 +474,7 @@ enum AlbumNames {
             item(.iTunesMetadataDiscNumber, pair(tags.disc, tags.discs, length: 6), type: kCMMetadataBaseDataType_RawData),
             item(.iTunesMetadataCoverArt, cover as NSData?, type: kCMMetadataBaseDataType_JPEG),
             item(.iTunesMetadataEncodingTool, encoder as NSString),
-        ].compactMap { $0 }
+        ].compactMap { $0 } + SourceLinks.items(tags.links)
     }
 
     // MARK: Writing

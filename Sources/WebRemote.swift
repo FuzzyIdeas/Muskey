@@ -526,7 +526,8 @@ struct WebNotes: Encodable {
                     return json(WebJob(CLIResponse(error: "A Spotify song can only play on the Mac", done: true)))
                 }
                 let names = LinkNames(title: body.title, artist: body.artist, album: body.album, cover: body.cover)
-                return json(WebJob(await MainActor.run { CLIService.shared.fetch(url, names: names.isEmpty ? nil : names) }))
+                let links = body.source == nil && body.albumSource == nil ? nil : SourceLinks.Pair(song: body.source, album: body.albumSource)
+                return json(WebJob(await MainActor.run { CLIService.shared.fetch(url, names: names.isEmpty ? nil : names, links: links) }))
             }
             let input = await MainActor.run { AlbumAdder.shared.writtenFile(for: link)?.path ?? link }
             let request = CLIRequest(command: .play, inputs: [input], headless: WebRemote.headless)
@@ -1043,6 +1044,10 @@ struct WebNotes: Encodable {
         var artist: String?
         var album: String?
         var cover: String?
+        /// The page of the song that a phone downloads, like its Spotify page for a song that downloads from a search,
+        /// and the link of its album or playlist, which the file keeps.
+        var source: String?
+        var albumSource: String?
     }
 
     /// A change to the song that plays on the Mac: a key like `+2` or `Am`, a speed and the instruments to play.

@@ -9,6 +9,8 @@ struct MacAlbum: Identifiable, Hashable, Sendable {
         let track: Int
         let disc: Int
         let duration: Double
+        /// The page that the song was downloaded from.
+        var source: String? = nil
     }
 
     /// The artist and the album in lower case, as the iPhone's `Song.albumID` and the covers of `WebLibrary` key them.
@@ -21,6 +23,8 @@ struct MacAlbum: Identifiable, Hashable, Sendable {
     let untagged: Bool
     /// When the newest of its songs was added to its folder.
     let added: Date
+    /// The link that the album was added from, which most of its songs keep.
+    var source: String? = nil
 
     var urls: [URL] { songs.map(\.url) }
 
@@ -32,7 +36,7 @@ enum MacAlbums {
     /// whose tags aren't read yet counts as one without tags until they are. By artist, then by title.
     static func group(_ index: FolderIndex, tags: [WebLibrary.AlbumTags?]) -> [MacAlbum] {
         var order: [String] = []
-        var byID: [String: (title: String, artist: String, untagged: Bool, added: Date, songs: [MacAlbum.Song])] = [:]
+        var byID: [String: (title: String, artist: String, untagged: Bool, added: Date, songs: [MacAlbum.Song], links: [String?])] = [:]
         for (i, song) in index.songs.enumerated() {
             let tag = i < tags.count ? tags[i] : nil
             let folder = index.folders[song.folder].name
@@ -40,15 +44,16 @@ enum MacAlbums {
             let album = tag?.album ?? folder
             let id = MacAlbum.id(artist: artist, album: album)
             let entry = MacAlbum.Song(url: song.url, title: tag?.title ?? song.name, track: tag?.track ?? 0, disc: max(tag?.disc ?? 1, 1),
-                                      duration: tag?.duration ?? 0)
+                                      duration: tag?.duration ?? 0, source: tag?.links?.song)
             if var group = byID[id] {
                 group.songs.append(entry)
                 group.untagged = group.untagged && tag?.artist == nil
                 group.added = max(group.added, song.added)
+                group.links.append(tag?.links?.album)
                 byID[id] = group
             } else {
                 order.append(id)
-                byID[id] = (album, artist, tag?.artist == nil, song.added, [entry])
+                byID[id] = (album, artist, tag?.artist == nil, song.added, [entry], [tag?.links?.album])
             }
         }
         AlbumNames.rememberArtists(byID.values.filter { !$0.untagged }.map(\.artist))
@@ -59,7 +64,8 @@ enum MacAlbums {
                 if a.track != b.track { return a.track < b.track }
                 return a.url.lastPathComponent.localizedStandardCompare(b.url.lastPathComponent) == .orderedAscending
             }
-            return MacAlbum(id: id, title: group.title, artist: group.artist, songs: songs, untagged: group.untagged, added: group.added)
+            return MacAlbum(id: id, title: group.title, artist: group.artist, songs: songs, untagged: group.untagged, added: group.added,
+                            source: SourceLinks.albumSource(group.links))
         }
         return albums.sorted { a, b in
             let artists = a.artist.localizedStandardCompare(b.artist)

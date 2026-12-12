@@ -102,13 +102,14 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "CLIService")
     func handle(_ request: CLIRequest) -> CLIResponse { answer(request) }
 
     /// Downloads a link for the iPhone app without playing it. The job's file is the song, named by its title, or by
-    /// `names` when they are given.
-    func fetch(_ link: URL, names: LinkNames? = nil) -> CLIResponse {
+    /// `names` when they are given. `links` are the song's page and its album's link that the file keeps, when the
+    /// link is a search, as for a Spotify song.
+    func fetch(_ link: URL, names: LinkNames? = nil, links: SourceLinks.Pair? = nil) -> CLIResponse {
         jobs = jobs.filter { $0.value.finishedAt.map { Date().timeIntervalSince($0) < 600 } ?? true }
         let job = CLIJob()
         jobs[job.id] = job
         log.info("cli: download a link for the iPhone")
-        writer.fetch(link, job: job, names: names)
+        writer.fetch(link, job: job, names: names, links: links)
         return job.response
     }
 
@@ -496,7 +497,7 @@ extension DetectedKey {
     /// Downloads a link as when it plays, into the job's folder of the cache under the song's title, with the title,
     /// artist and cover as tags when the file is an M4A, since the iPhone lists songs by their tags. `names` replace
     /// the ones that the page gives.
-    func fetch(_ url: URL, job: CLIJob, names: LinkNames? = nil) {
+    func fetch(_ url: URL, job: CLIJob, names: LinkNames? = nil, links: SourceLinks.Pair? = nil) {
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
@@ -518,7 +519,8 @@ extension DetectedKey {
                 }
                 let artist = names?.artist.flatMap { $0.isEmpty ? nil : $0 } ?? song.artist
                 let album = names?.album.flatMap { $0.isEmpty ? nil : $0 }
-                if !(await Self.tagged(source, title: title, artist: artist, album: album, cover: cover, to: out)) {
+                let kept = SourceLinks.Pair(song: links?.song ?? url.absoluteString, album: links?.album)
+                if !(await Self.tagged(source, title: title, artist: artist, album: album, cover: cover, links: kept, to: out)) {
                     try? FileManager.default.removeItem(at: out)
                     try FileManager.default.copyItem(at: source, to: out)
                 }
@@ -533,7 +535,8 @@ extension DetectedKey {
     }
 
     /// Writes an M4A again with tags, without encoding it again. False for other formats or when the export fails.
-    private static func tagged(_ source: URL, title: String, artist: String?, album: String? = nil, cover: String?, to out: URL) async -> Bool {
+    nonisolated static func tagged(_ source: URL, title: String, artist: String?, album: String? = nil, cover: String?, links: SourceLinks.Pair? = nil,
+                                   to out: URL) async -> Bool {
         guard source.pathExtension.lowercased() == "m4a",
               let export = AVAssetExportSession(asset: AVURLAsset(url: source), presetName: AVAssetExportPresetPassthrough)
         else { return false }
@@ -552,7 +555,7 @@ extension DetectedKey {
         encoder.identifier = .iTunesMetadataEncodingTool
         encoder.value = AlbumNames.encoder as NSString
         items.append(encoder)
-        export.metadata = items
+        export.metadata = items + SourceLinks.items(links)
         do {
             try await export.export(to: out, as: .m4a)
             return true
