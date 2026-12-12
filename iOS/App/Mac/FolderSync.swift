@@ -172,6 +172,24 @@ enum SyncPlanner {
         return followed
     }
 
+    /// Moves that both sides made already, while the answer of the request or the state of the last sync was lost: no
+    /// side has `from`, both have `to`, and one of them still holds the content of before the edit. Only the base and
+    /// the last listing follow them, so the newer content is copied over the older one instead of both being kept as a
+    /// conflict.
+    static func settled(_ moves: [SyncMove], local: [String: String], remote: [String: String], base: [String: String]) -> [SyncMove] {
+        var base = base
+        var settled: [SyncMove] = []
+        for move in moves.sorted(by: { $0.date < $1.date }) where move.from != move.to {
+            guard let old = base[move.from], base[move.to] == nil, local[move.from] == nil, remote[move.from] == nil,
+                  let mine = local[move.to], let theirs = remote[move.to],
+                  [old, move.fromHash].contains(mine) || [old, move.fromHash].contains(theirs)
+            else { continue }
+            base[move.to] = base.removeValue(forKey: move.from)
+            settled.append(move)
+        }
+        return settled
+    }
+
     /// The iPhone's moves that the Mac's copy follows, renaming its file in place of a removal and a new file. A move is
     /// sent only while the Mac has the file at `from` as the last sync left it, or as it was before the move, has
     /// nothing at `to`, and the iPhone no longer has `from`. `remote` and `base` give hashes by path.
@@ -574,6 +592,20 @@ enum SyncRun {
         let oldKey = "\(macID)/\(listing.name)"
         var base = state.bases[key] ?? (listing.id != nil ? state.bases[oldKey] : nil) ?? [:]
         var moved: [(from: String, to: String)] = []
+        var unsent: [String] = []
+        let ownMoves = moves ?? SyncJournal.load(now: now)
+
+        // Moves that went through on both sides before the answer or the state got lost.
+        let localBefore = Dictionary(scan.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
+        let remoteBefore = Dictionary(listing.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
+        for move in SyncPlanner.settled((listing.moves ?? []) + ownMoves, local: localBefore, remote: remoteBefore, base: base) {
+            if let hash = base.removeValue(forKey: move.from) { base[move.to] = hash }
+            if var entry = state.lastLocal.removeValue(forKey: move.from) {
+                entry.path = move.to
+                state.lastLocal[move.to] = entry
+            }
+            state.bases[key] = base
+        }
 
         // The Mac's moves: the iPhone renames its copy, which keeps the path's base and gets no tombstone.
         let localHashes = Dictionary(scan.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
@@ -597,12 +629,15 @@ enum SyncRun {
         }
         // The iPhone's moves: the Mac renames its copy, and the iPhone's new content goes up as a change of it.
         let remoteHashes = Dictionary(listing.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
-        for move in SyncPlanner.send(moves ?? SyncJournal.load(now: now), local: Set(scan.files.map(\.path)), remote: remoteHashes, base: base) {
+        for move in SyncPlanner.send(ownMoves, local: Set(scan.files.map(\.path)), remote: remoteHashes, base: base) {
             guard let index = listing.files.firstIndex(where: { $0.path == move.from }) else { continue }
             do {
                 try await remote.moveAfterTagEdit(move.from, to: move.to, hash: listing.files[index].hash)
             } catch {
                 log.error("sync: a move on the Mac failed: \(error.localizedDescription, privacy: .public)")
+                // The Mac may have moved its copy and lost only the answer, so both paths wait for the next sync, which
+                // sees the move on both sides. A move that keeps failing stops holding them after a day.
+                if now.timeIntervalSince1970 - move.date < 24 * 60 * 60 { unsent += [move.from, move.to] }
                 continue
             }
             listing.files[index].path = move.to
@@ -619,7 +654,7 @@ enum SyncRun {
         }
 
         let original = state
-        state.tombstones = SyncPlanner.tombstones(previous: state.lastLocal, current: scan.files, held: scan.held, tombstones: state.tombstones, now: now)
+        state.tombstones = SyncPlanner.tombstones(previous: state.lastLocal, current: scan.files, held: scan.held + unsent, tombstones: state.tombstones, now: now)
         var remoteTombstones = listing.tombstones
         if case let .keep(stop) = answer {
             // The iPhone forgets that it removed these, and takes no removal of these from the Mac, so each file goes
@@ -628,7 +663,7 @@ enum SyncRun {
             let ignored = Set(stop.onIPhone)
             remoteTombstones.removeAll { ignored.contains($0.path) }
         }
-        let heldHere = scan.held, heldThere = listing.held ?? []
+        let heldHere = scan.held + unsent, heldThere = listing.held ?? []
         let actions = SyncPlanner.plan(local: scan.files, remote: listing.files, localTombstones: Array(state.tombstones.values),
                                        remoteTombstones: remoteTombstones, base: base, macName: macName, held: heldHere + heldThere)
         var report = SyncReport(folder: listing.name, actions: actions)
@@ -726,7 +761,7 @@ enum SyncRun {
         state.bases[key] = newBase
         if key != oldKey { state.bases[oldKey] = nil }
         var lastLocal = Dictionary(after.files.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
-        for (path, entry) in state.lastLocal where lastLocal[path] == nil && SyncHeld(after.held).holds(path) { lastLocal[path] = entry }
+        for (path, entry) in state.lastLocal where lastLocal[path] == nil && SyncHeld(after.held + unsent).holds(path) { lastLocal[path] = entry }
         state.lastLocal = lastLocal
         state.tombstones = SyncPlanner.tombstones(previous: [:], current: after.files, tombstones: state.tombstones, now: now)
         state.lastSync[key] = now

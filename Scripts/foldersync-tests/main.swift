@@ -35,12 +35,22 @@ let fm = FileManager.default
         defer { try? fm.removeItem(at: folder) }
         let body = folder.appendingPathComponent("sync-upload")
         try Data(contentsOf: file).write(to: body)
-        _ = try WebSync.receive(body, at: path, modified: modified, hash: hash, replaces: replaces)
+        // As the iPhone app sends it: "none" when the iPhone expects no file there.
+        _ = try WebSync.receive(body, at: path, modified: modified, hash: hash, replaces: replaces ?? "none")
     }
 
     func delete(_ path: String, hash: String) async throws { try WebSync.delete(path, hash: hash) }
     func move(_ path: String, to: String, hash: String) async throws { _ = try WebSync.move(path, to: to, hash: hash) }
-    func moveAfterTagEdit(_ path: String, to: String, hash: String) async throws { _ = try WebSync.move(path, to: to, hash: hash, record: true) }
+    /// The next move after a tag edit goes through on the Mac, and its answer is lost.
+    var loseNextAnswer = false
+
+    func moveAfterTagEdit(_ path: String, to: String, hash: String) async throws {
+        _ = try WebSync.move(path, to: to, hash: hash, record: true)
+        if loseNextAnswer {
+            loseNextAnswer = false
+            throw URLError(.networkConnectionLost)
+        }
+    }
 }
 
 /// An iPhone folder and a Mac folder, each with a Trash of its own.
@@ -180,6 +190,58 @@ do {
     }
     check(other.moved.map(\.to) == ["Ada Brook/Lanterns/02 Ember.m4a"] && world.contents(secondPhone) == ["Ada Brook/Lanterns/02 Ember.m4a": "ember 2"],
           "another iPhone follows the move: \(other.moved), \(world.contents(secondPhone))")
+    world.cleanUp()
+}
+
+// MARK: Whole albums
+
+do {
+    // Every song of an album moves on the Mac, which empties its folder: the iPhone renames them all, removes nothing
+    // and doesn't stop to ask.
+    let world = World()
+    let songs = (1 ... 6).map { "0\($0) Song \($0).m4a" }
+    for song in songs { world.write(world.mac, "mira vale/Open Water/\(song)", song) }
+    _ = try await world.sync()
+    for song in songs {
+        let move = world.retag(world.mac, "mira vale/Open Water/\(song)", "June Harlow/Open Water/\(song)", song + " tagged")
+        WebSync.recordMove(from: world.mac.appendingPathComponent(move.from), to: world.mac.appendingPathComponent(move.to), fromHash: move.fromHash, toHash: move.toHash)
+    }
+    let report = try await world.sync()
+    check(report.stop == nil && !report.actions.contains(where: \.removes), "a whole album moved on the Mac removes nothing: \(report.actions)")
+    check(report.moved.count == 6 && world.contents(world.phone) == world.contents(world.mac) && world.contents(world.phone).count == 6,
+          "the iPhone has the album at its new place: \(world.contents(world.phone).keys.sorted())")
+    world.cleanUp()
+}
+
+do {
+    let world = World()
+    let songs = (1 ... 6).map { "0\($0) Song \($0).m4a" }
+    for song in songs { world.write(world.phone, "mira vale/Open Water/\(song)", song) }
+    _ = try await world.sync()
+    world.moves = songs.map { world.retag(world.phone, "mira vale/Open Water/\($0)", "June Harlow/Open Water/\($0)", $0 + " tagged") }
+    let report = try await world.sync()
+    check(report.stop == nil && !report.actions.contains(where: \.removes), "a whole album moved on the iPhone removes nothing: \(report.actions)")
+    check(report.moved.count == 6 && world.contents(world.mac) == world.contents(world.phone) && world.contents(world.mac).count == 6,
+          "the Mac has the album at its new place: \(world.contents(world.mac).keys.sorted())")
+    check(!fm.fileExists(atPath: world.mac.appendingPathComponent("mira vale").path), "the Mac's emptied folder is gone")
+    world.cleanUp()
+}
+
+// MARK: A lost answer
+
+do {
+    // The Mac moved its copy, but the iPhone never heard back: the next sync sees the move on both sides and copies
+    // the new tags over the old ones, without a conflict copy.
+    let world = World()
+    world.write(world.phone, "a/Song.m4a", "one")
+    _ = try await world.sync()
+    world.moves = [world.retag(world.phone, "a/Song.m4a", "b/Song.m4a", "two")]
+    world.remote.loseNextAnswer = true
+    _ = try? await world.sync()
+    let report = try await world.sync()
+    check(report.failures.isEmpty, "the sync after a lost answer has no failures: \(report.failures.map { "\($0.0)" })")
+    check(world.contents(world.phone) == ["b/Song.m4a": "two"] && world.contents(world.mac) == ["b/Song.m4a": "two"],
+          "both sides end with the new tags and no conflict copy: \(world.contents(world.phone)), \(world.contents(world.mac))")
     world.cleanUp()
 }
 
