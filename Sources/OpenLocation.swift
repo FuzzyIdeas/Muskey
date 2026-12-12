@@ -46,7 +46,7 @@ final class OpenLocationPanel: NSObject, NSWindowDelegate {
     var isShown: Bool { panel.isVisible }
 
     /// Shows the panel on the screen with the pointer, with the link or the path on the clipboard in the field. It
-    /// shows at once, since it comes from a menu item or ⌘L.
+    /// shows at once, since it comes from a menu item or ⌘U.
     func show() {
         model.reset(text: Self.clipboardLocation() ?? "", recent: cache.recent(6).map(OpenLocationModel.Recent.init))
         let mouse = NSEvent.mouseLocation

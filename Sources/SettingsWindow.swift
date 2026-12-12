@@ -410,8 +410,8 @@ private struct LibraryPane: View {
                     .labelsHidden()
                     .fixedSize()
                 }
-                LabeledContent("Layout") {
-                    Picker("Layout", selection: $cabinet.layout) {
+                LabeledContent("Style") {
+                    Picker("Style", selection: $cabinet.layout) {
                         ForEach(LibraryLayout.allCases) { Text($0.title).tag($0) }
                     }
                     .labelsHidden()
@@ -1116,7 +1116,7 @@ private struct HUDPane: View {
                     Text("Speed of the turning record in the HUD and the mini player")
                 }
             }
-            Section("Layout") {
+            Section("Style") {
                 HStack(spacing: 14) {
                     ChoiceTile(title: "Wide", selected: !hud.card, height: 150, wallpaper: true) { setLayout(false) } preview: {
                         HUDSampleView(card: false, relative: prefs.relativeKeys)

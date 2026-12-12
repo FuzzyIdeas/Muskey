@@ -1424,7 +1424,7 @@
             this.viewSwitch = element("div", "ms-views", { role: "group", "aria-label": "View" });
             this.viewButtons = {};
             for (const view of this.views) {
-                const button = element("button", "ms-view", { type: "button", text: VIEW_NAMES[view], title: "Next view (⇥)" });
+                const button = element("button", "ms-view", { type: "button", text: VIEW_NAMES[view], title: `${VIEW_NAMES[view]} (${VIEWS.indexOf(view) + 1})` });
                 button.addEventListener("click", (event) => {
                     this.release(event);
                     this.setView(view);
@@ -1752,7 +1752,7 @@
         /** The keys and what they do, like the hints along the bottom of the window, for a keyboard and a pointer. */
         fillHints(capo) {
             const list = [
-                [["⇥"], "view"],
+                [["1", "2", "3"], "view"],
                 [["←", "→"], "page"],
                 [["↑", "↓"], "transpose"],
             ];
@@ -2210,6 +2210,15 @@
                     if (event.altKey) {
                         if (hasTab(this.stem)) this.update({ capo: this.state.capo + amount });
                     } else this.transpose(amount);
+                    break;
+                }
+                case "1":
+                case "2":
+                case "3": {
+                    // As in the window and the vinyl cabinet, 1, 2 and 3 pick Tab, Sheet and Piano roll.
+                    const view = VIEWS[Number(event.key) - 1];
+                    if (onControl || inPicker || event.altKey || !this.views.includes(view)) return;
+                    this.setView(view);
                     break;
                 }
                 case "Tab": {

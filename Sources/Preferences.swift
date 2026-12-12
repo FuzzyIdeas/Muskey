@@ -10,12 +10,18 @@ struct Shortcut: Codable, Equatable {
     var key: String
 
     static let `default` = Shortcut(keyCode: kVK_ANSI_M, modifiers: controlKey | cmdKey, key: "M")
-    /// The hotkey with Option: records from the microphone.
-    static let mic = Shortcut(keyCode: kVK_ANSI_M, modifiers: controlKey | optionKey | cmdKey, key: "M")
-    /// Downloads the link on the clipboard into the library. macOS and the keys over the HUD (L, ⌘L, ⇧⌘L) leave ⌃⌥⌘L free.
-    static let link = Shortcut(keyCode: kVK_ANSI_L, modifiers: controlKey | optionKey | cmdKey, key: "L")
-    /// Opens the vinyl cabinet from any app: ⌘B over the HUD with ⌃⌥, the way ⌃⌥⌘L is ⌘L. macOS leaves ⌃⌥⌘B free.
-    static let cabinet = Shortcut(keyCode: kVK_ANSI_B, modifiers: controlKey | optionKey | cmdKey, key: "B")
+    /// Records from the microphone: R for Record, and a key that isn't one modifier away from the hotkey ⌃⌘M.
+    static let mic = Shortcut(keyCode: kVK_ANSI_R, modifiers: controlKey | optionKey | cmdKey, key: "R")
+    /// Downloads the link on the clipboard into the library: D for Download. macOS leaves ⌃⌥⌘D free.
+    static let link = Shortcut(keyCode: kVK_ANSI_D, modifiers: controlKey | optionKey | cmdKey, key: "D")
+    /// Opens the vinyl cabinet from any app: L for Library, ⌘L over the HUD with ⌃⌥. macOS leaves ⌃⌥⌘L free.
+    static let cabinet = Shortcut(keyCode: kVK_ANSI_L, modifiers: controlKey | optionKey | cmdKey, key: "L")
+    /// The defaults before the keys were named after what they do: ⌃⌥⌘M, ⌃⌥⌘L and ⌃⌥⌘B.
+    static let oldDefaults: [(key: String, old: Shortcut, new: Shortcut)] = [
+        ("micHotkey", Shortcut(keyCode: kVK_ANSI_M, modifiers: controlKey | optionKey | cmdKey, key: "M"), .mic),
+        ("linkHotkey", Shortcut(keyCode: kVK_ANSI_L, modifiers: controlKey | optionKey | cmdKey, key: "L"), .link),
+        ("cabinetHotkey", Shortcut(keyCode: kVK_ANSI_B, modifiers: controlKey | optionKey | cmdKey, key: "B"), .cabinet),
+    ]
 
     init(keyCode: Int, modifiers: Int, key: String) {
         self.keyCode = keyCode
@@ -478,7 +484,20 @@ final class Preferences: ObservableObject {
         do { return try JSONDecoder().decode(Shortcut?.self, from: data) } catch { return standard }
     }
 
+    /// A hotkey that was saved with its old default takes the new default, once. A hotkey that someone picked stays.
+    private static func moveOldDefaults() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: "hotkeysRenamed") else { return }
+        defaults.set(true, forKey: "hotkeysRenamed")
+        for (key, old, new) in Shortcut.oldDefaults {
+            guard let data = defaults.data(forKey: key), let saved = try? JSONDecoder().decode(Shortcut?.self, from: data),
+                  saved.keyCode == old.keyCode, saved.modifiers == old.modifiers else { continue }
+            save(new, key)
+        }
+    }
+
     private init() {
+        Self.moveOldDefaults()
         defaults.register(defaults: ["launchAtLogin": true, "rememberKeys": true, "onlineKeys": false, "relativeKeys": false, "listenSeconds": 20, "karaokeMutesVocals": true, "karaokeRestarts": true, "karaokeBackdrop": true, "lyricsLiveTiming": true, "pauseStop": true, "pauseStopSeconds": 10, "autoHide": false, "autoHideSeconds": 6, "cacheCleanup": CacheCleanup.weekly.rawValue, "waveform": true, "enableSentry": true])
         hotkey = Self.load("hotkey", .default)
         hotkeyAction = defaults.string(forKey: "hotkeyAction").flatMap(HotkeyAction.init) ?? .listen

@@ -1247,11 +1247,11 @@ private struct NotesViewSwitch: View {
                 }
                 .buttonStyle(.plain)
                 .focusable(false)
+                .help("\(option.name) (\((NotesView.allCases.firstIndex(of: option) ?? 0) + 1))")
             }
         }
         .padding(2)
         .background(Capsule().fill(palette.ink.opacity(0.07)))
-        .help("Next view (⇥)")
     }
 }
 
@@ -1521,10 +1521,10 @@ private struct NotesStatusBar: View {
             // A narrow window keeps the hints that it has room for, and the state of the song always.
             ViewThatFits(in: .horizontal) {
                 if model.view == .tab, model.hasTab {
-                    hints([(["space"], "play or pause"), (["R"], "region loop"), (["⇧", "R"], "loop song"), (["⇥"], "view"), (["←", "→"], "page"), (["↑", "↓"], "transpose"), (["⌥", "↑", "↓"], "capo"), (["esc"], "close")])
+                    hints([(["space"], "play or pause"), (["R"], "region loop"), (["⌥", "R"], "loop song"), (["1", "2", "3"], "view"), (["←", "→"], "page"), (["↑", "↓"], "transpose"), (["⌥", "↑", "↓"], "capo"), (["esc"], "close")])
                 }
-                hints([(["space"], "play or pause"), (["R"], "region loop"), (["⇧", "R"], "loop song"), (["⇥"], "view"), (["←", "→"], "page"), (["↑", "↓"], "transpose"), (["esc"], "close")])
-                hints([(["space"], "play or pause"), (["R"], "region loop"), (["⇥"], "view"), (["←", "→"], "page"), (["↑", "↓"], "transpose"), (["esc"], "close")])
+                hints([(["space"], "play or pause"), (["R"], "region loop"), (["⌥", "R"], "loop song"), (["1", "2", "3"], "view"), (["←", "→"], "page"), (["↑", "↓"], "transpose"), (["esc"], "close")])
+                hints([(["space"], "play or pause"), (["R"], "region loop"), (["1", "2", "3"], "view"), (["←", "→"], "page"), (["↑", "↓"], "transpose"), (["esc"], "close")])
                 hints([(["space"], "play or pause"), (["R"], "region loop"), (["←", "→"], "page"), (["↑", "↓"], "transpose")])
                 hints([(["space"], "play or pause"), (["R"], "region loop"), (["↑", "↓"], "transpose")])
                 hints([(["R"], "region loop")])
@@ -2524,10 +2524,14 @@ final class NotesWindowController: NSObject, NSWindowDelegate {
     private(set) var model: NotesModel?
     private var monitor: Any?
     var onClosed: () -> Void = {}
-    /// R and ⌥R, which start, end and clear the region loop as over the HUD.
+    /// R and ⇧R, which start, end and clear the region loop as over the HUD.
     var onLoopKey: (Bool) -> Void = { _ in }
-    /// ⇧R, which loops the whole song as over the HUD.
+    /// ⌥R, which loops the whole song as over the HUD.
     var onSongLoopKey: () -> Void = {}
+    /// R held, which loops the whole song as over the HUD.
+    var onLoopHold: () -> Void = {}
+    /// The R that is held already looped the whole song, and its other repeats do nothing.
+    private var loopHeld = false
 
     var isShown: Bool { window?.isVisible == true }
 
@@ -2611,7 +2615,19 @@ final class NotesWindowController: NSObject, NSWindowDelegate {
         case kVK_Escape: close()
         case kVK_Return where model.phase == .quiet, kVK_ANSI_KeypadEnter where model.phase == .quiet: model.onTranscribeAnyway()
         case kVK_Space: model.onPlayPause()
-        case kVK_ANSI_R: flags.contains(.shift) ? onSongLoopKey() : onLoopKey(!flags.contains(.option))
+        // The first repeat of a held R loops the whole song, as ⌥R does.
+        case kVK_ANSI_R where event.isARepeat:
+            if !flags.contains(.shift), !flags.contains(.option), !loopHeld {
+                loopHeld = true
+                onLoopHold()
+            }
+        case kVK_ANSI_R:
+            loopHeld = false
+            flags.contains(.option) ? onSongLoopKey() : onLoopKey(!flags.contains(.shift))
+        // 1, 2 and 3 pick a view, as they do in the vinyl cabinet.
+        case kVK_ANSI_1 where !flags.contains(.shift) && !flags.contains(.option): model.view = .tab
+        case kVK_ANSI_2 where !flags.contains(.shift) && !flags.contains(.option): model.view = .sheet
+        case kVK_ANSI_3 where !flags.contains(.shift) && !flags.contains(.option): model.view = .roll
         case kVK_Tab:
             let all = NotesView.allCases
             let index = all.firstIndex(of: model.view) ?? 0

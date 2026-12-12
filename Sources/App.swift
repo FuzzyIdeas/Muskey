@@ -250,7 +250,7 @@ final class HUDModel: ObservableObject {
     /// The pointer is over the record and its time bar, where ← → and 0 move the song.
     @Published var overRecord = false
     var onOpenLocation: () -> Void = {}
-    /// Albums: the albums of the music folders as vinyl sleeves, in the glass in place of either layout (⌘B).
+    /// Albums: the albums of the music folders as vinyl sleeves, in the glass in place of either style (⌘L).
     var onAlbums: () -> Void = {}
     @Published var libraryShown = false
     /// A song of Recents plays from Albums, which closes.
@@ -858,9 +858,9 @@ struct HUDView: View {
                                 label: "Karaoke", key: model.lyricsShown ? "↩" : "⌘K", isOn: focus, size: focus ? 26 : 20, palette: palette,
                                 action: model.onKaraoke)
                     // Albums, to pick what plays next from the music folders. The card has no width for it once the
-                    // buttons show their names, so there it stays in the ⋯ menu, with ⌘B.
+                    // buttons show their names, so there it stays in the ⋯ menu, with ⌘L.
                     if !focus, !model.card {
-                        RoundButton(symbol: "square.stack", help: "Pick an album from the music folders (⌘B)", label: "Vinyl cabinet", key: "⌘B",
+                        RoundButton(symbol: "square.stack", help: "Pick an album from the music folders (⌘L)", label: "Vinyl cabinet", key: "⌘L",
                                     palette: palette, action: model.onAlbums)
                             .transition(.opacity)
                     }
@@ -2124,7 +2124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var albumsKeyMonitor: Any?
 
-    /// Albums opens in the HUD, or closes when it shows: ⌘B, the Albums buttons and the menus.
+    /// Albums opens in the HUD, or closes when it shows: ⌘L, the Albums buttons and the menus.
     @objc private func showAlbums() {
         MainActor.assumeIsolated { model.libraryShown ? closeAlbums() : openAlbums() }
     }
@@ -2186,7 +2186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Albums closes from every path: Escape, its ✕, ⌘B, an album that plays, the HUD hiding, a recording or a save.
+    /// Albums closes from every path: Escape, its ✕, ⌘L, an album that plays, the HUD hiding, a recording or a save.
     /// The glass shrinks back to the layout under it, and the keyboard goes back to the app in front when that layout
     /// doesn't take it.
     private func closeAlbums() {
@@ -2215,16 +2215,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 1, 2 and 3 show Albums, Artists and Recents, and so do Tab and Shift-Tab, one after the other. ← and → step
     /// through the albums, ten at a time with Shift, Home and End go to the first and the last, and Return plays the
-    /// album in front. S picks the next order of Albums, and ↑ and ↓ pick an artist in Artists. G switches between
-    /// the riffle and the grid, where ↑ and ↓ step a row. In the grid of Artists the arrows move between the artists,
-    /// ⌥↑ and ⌥↓ step the riffle of the picked artist's albums beside it, and Return plays the album in front. Recents
-    /// takes ↑, ↓, Return and Delete, as on the back of the record. Escape closes Albums, and so do ⌘W or ⌘B. Returns
-    /// false for the other keys.
+    /// album in front. O opens the menu of the orders, and ↑ and ↓ pick an artist in Artists. S switches the style
+    /// between the riffle and the grid, as it switches the HUD between Wide and Card, and in the grid ↑ and ↓ step a
+    /// row. In the grid of Artists the arrows move between the artists, ⌥↑ and ⌥↓ step the riffle of the picked
+    /// artist's albums beside it, and Return plays the album in front. Recents takes ↑, ↓, Return and Delete, as on the
+    /// back of the record. Space, N and P play, pause and skip the song that plays, as in the rest of the HUD. Escape
+    /// closes Albums, and so do ⌘W or ⌘L. Returns false for the other keys.
     private func handleAlbumsKey(_ code: Int, flags: NSEvent.ModifierFlags) -> Bool {
         MainActor.assumeIsolated {
             let albums = model.library
             if flags == .command {
-                guard code == kVK_ANSI_W || code == kVK_ANSI_B else { return false }
+                guard code == kVK_ANSI_W || code == kVK_ANSI_L else { return false }
                 closeAlbums()
                 return true
             }
@@ -2247,14 +2248,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 albums.view = view
                 return true
             }
+            if flags.isEmpty, [kVK_Space, kVK_ANSI_N, kVK_ANSI_P].contains(code) {
+                if code == kVK_Space { playPause() } else { skip(code == kVK_ANSI_N ? 1 : -1) }
+                return true
+            }
             if albums.view == .recents {
                 guard flags.isEmpty else { return false }
                 // A song that plays closes Albums, as an album does.
                 if code == kVK_Return || code == kVK_ANSI_KeypadEnter, !model.recents.isEmpty { closeAlbums() }
                 return handleRecentsKey(code)
             }
-            if code == kVK_ANSI_G, flags.isEmpty {
+            if code == kVK_ANSI_S, flags.isEmpty {
                 albums.layout = albums.layout.other
+                return true
+            }
+            if code == kVK_ANSI_O, flags.isEmpty {
+                albums.orderMenu(under: albums.orderFrame, in: panel.contentView)
                 return true
             }
             if albums.layout == .grid { return handleAlbumsGridKey(code, flags: flags) }
@@ -2266,8 +2275,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case kVK_Home: albums.step(-albums.shown.count)
             case kVK_End: albums.step(albums.shown.count)
             case kVK_Return, kVK_ANSI_KeypadEnter: albums.playFront()
-            case kVK_ANSI_S where albums.view == .albums && flags.isEmpty: albums.setOrder(albums.order.next)
-            case kVK_ANSI_S where albums.view == .artists && flags.isEmpty: albums.setArtistOrder(albums.artistOrder.next)
             default: return false
             }
             return true
@@ -2289,7 +2296,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case kVK_Home: albums.stepArtist(-albums.artists.count)
                 case kVK_End: albums.stepArtist(albums.artists.count)
                 case kVK_Return, kVK_ANSI_KeypadEnter: albums.playFront()
-                case kVK_ANSI_S where flags.isEmpty: albums.setArtistOrder(albums.artistOrder.next)
                 default: return false
                 }
                 return true
@@ -2303,7 +2309,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case kVK_Home: albums.gridStep(-albums.shown.count)
             case kVK_End: albums.gridStep(albums.shown.count)
             case kVK_Return, kVK_ANSI_KeypadEnter: albums.playFront()
-            case kVK_ANSI_S where flags.isEmpty: albums.setOrder(albums.order.next)
             default: return false
             }
             return true
@@ -4885,6 +4890,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: Notes
 
     private let notesWindow = NotesWindowController()
+    /// The whole song was looped when R went down in the notes window, so a hold of that R leaves the loop cleared.
+    private var notesSongLooped = false
     private var notesTask: Task<Void, Never>?
     private var notesWork: Task<[TranscribedNote], Error>?
     /// The song whose stems the notes wait for. Another song doesn't stop the separation of its whole song.
@@ -5460,8 +5467,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.log("notes: text tab copied")
         }
         notes.onTurnPage = { [weak self] in self?.notesWindow.turnPage() }
-        notesWindow.onLoopKey = { [weak self] snapping in self?.pressLoop(snapping: snapping) }
+        // A held R loops the whole song, unless the press that started the hold cleared a loop of the whole song.
+        notesWindow.onLoopKey = { [weak self] snapping in
+            guard let self else { return }
+            notesSongLooped = model.loop.map { loop in self.nowPlaying.track?.duration.map { loop.coversSong($0) } ?? false } ?? false
+            pressLoop(snapping: snapping)
+        }
         notesWindow.onSongLoopKey = { [weak self] in self?.toggleSongLoop() }
+        notesWindow.onLoopHold = { [weak self] in
+            guard let self, !notesSongLooped else { return }
+            toggleSongLoop()
+        }
         notesWindow.onClosed = { [weak self] in self?.notesClosed() }
         notesSinks = []
         model.$shift.sink { [weak notes] in notes?.shift = $0 }.store(in: &notesSinks)
@@ -5923,7 +5939,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !model.otherPlayer {
             item("Queue", #selector(toggleQueueFromMenu), key: "q", on: model.queueShown)
             item("Add Files to Queue…", #selector(addFiles), key: "o", modifiers: [.command, .shift])
-            item("Add URL to Queue…", #selector(addLocation), key: "l", modifiers: [.command, .shift])
+            item("Add URL to Queue…", #selector(addLocation), key: "u", modifiers: [.command, .shift])
             item("Add Copied Songs", #selector(addCopied), key: "v", modifiers: [.command, .shift], enabled: !Self.pastedURLs().isEmpty)
             menu.addItem(.separator())
         }
@@ -5939,7 +5955,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if model.seekable || model.loop != nil {
             let title = model.loop == nil ? "Start Region Loop" : model.loop?.end == nil ? "End Region Loop" : "Clear Region Loop"
             item(title, #selector(loopFromMenu), key: "r", enabled: model.loop != nil || model.playing)
-            item("Loop Song", #selector(songLoopFromMenu), key: "r", modifiers: .shift, on: model.loop?.coversSong(nowPlaying.track?.duration) == true)
+            item("Loop Song", #selector(songLoopFromMenu), key: "r", modifiers: .option, on: model.loop?.coversSong(nowPlaying.track?.duration) == true)
         }
         if keyed, model.waveformShown, model.waveformStyle == .ribbon, model.wave.waveform != nil {
             item("Zoom In", #selector(zoomInFromMenu), key: "+", modifiers: .command)
@@ -5948,12 +5964,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         menu.addItem(.separator())
         item("Mini Player", #selector(toggleMiniPlayer), key: "m", on: prefs.miniPlayer)
-        item("Card Layout", #selector(toggleLayoutFromMenu), key: "s", on: model.card)
+        item("Card Style", #selector(toggleLayoutFromMenu), key: "s", on: model.card)
         item("Center Window", #selector(homeFromMenu), key: "c", modifiers: [.command, .option])
         menu.addItem(.separator())
         item("Open File…", #selector(openFile), key: "o", modifiers: .command)
-        item("Open URL…", #selector(openLocation), key: "l", modifiers: .command)
-        item("Vinyl Cabinet", #selector(showAlbums), key: "b", modifiers: .command)
+        item("Open URL…", #selector(openLocation), key: "u", modifiers: .command)
+        item("Vinyl Cabinet", #selector(showAlbums), key: "l", modifiers: .command)
         item("Play Copied Songs", #selector(pasteFromMenu), key: "v", modifiers: .command, enabled: !Self.pastedURLs().isEmpty)
         if keyed {
             let changed = model.shift != 0 || currentSpeed != 1 || !model.stemsMuted.isEmpty || !model.stemVolumes.isEmpty
@@ -6637,10 +6653,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         app.addItem(withTitle: "Quit Muskey", action: #selector(NSApplication.terminate), keyEquivalent: "q")
         let file = NSMenu(title: "File")
         file.addItem(withTitle: "Open File…", action: #selector(openFile), keyEquivalent: "o").target = self
-        file.addItem(withTitle: "Open URL…", action: #selector(openLocation), keyEquivalent: "l").target = self
-        file.addItem(withTitle: "Vinyl Cabinet", action: #selector(showAlbums), keyEquivalent: "b").target = self
+        file.addItem(withTitle: "Open URL…", action: #selector(openLocation), keyEquivalent: "u").target = self
+        file.addItem(withTitle: "Vinyl Cabinet", action: #selector(showAlbums), keyEquivalent: "l").target = self
         file.addItem(withTitle: "Add Files to Queue…", action: #selector(addFiles), keyEquivalent: "O").target = self
-        file.addItem(withTitle: "Add URL to Queue…", action: #selector(addLocation), keyEquivalent: "L").target = self
+        file.addItem(withTitle: "Add URL to Queue…", action: #selector(addLocation), keyEquivalent: "U").target = self
         file.addItem(withTitle: "Save Song…", action: #selector(saveFromMenu), keyEquivalent: "s").target = self
         file.addItem(withTitle: "Stop Playing", action: #selector(stopPlaying), keyEquivalent: "").target = self
         let edit = NSMenu(title: "Edit")
@@ -7414,17 +7430,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.releaseKey(Int(event.keyCode))
                 return event
             }
+            let flags = event.modifierFlags
+            // ⌘⌥C moves the HUD back home, in every state, also while a song is saved, the shortcuts show or the vinyl
+            // cabinet does.
+            if let self, event.window === self.panel, flags.intersection(.deviceIndependentFlagsMask) == [.command, .option],
+               Int(event.keyCode) == kVK_ANSI_C {
+                self.panel.returnHome()
+                return nil
+            }
             // Albums over the key picker takes the HUD's keys through its own monitor.
             if let self, self.model.libraryShown, self.model.mic == nil, self.model.saving == nil, event.window === self.panel { return event }
             if event.isARepeat, let self, self.heldKey?.code == Int(event.keyCode) {
                 self.holdKey()
-                return nil
-            }
-            let flags = event.modifierFlags
-            // ⌘⌥C moves the HUD back home, in every state, also while a song is saved or the shortcuts show.
-            if let self, event.window === self.panel, flags.intersection(.deviceIndependentFlagsMask) == [.command, .option],
-               Int(event.keyCode) == kVK_ANSI_C {
-                self.panel.returnHome()
                 return nil
             }
             // While a song is saved, the HUD takes none of its keys but Escape, which closes it. ⌘Q and the other
@@ -7452,9 +7469,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.resetAll()
                 return nil
             }
-            // ⌘O and ⌘L open a file or a link, and with Shift they add it to the queue.
+            // ⌘O and ⌘U open a file or a link, and with Shift they add it to the queue.
             if let self, event.window === self.panel, flags.contains(.command),
-               [kVK_ANSI_O, kVK_ANSI_L].contains(Int(event.keyCode)) {
+               [kVK_ANSI_O, kVK_ANSI_U].contains(Int(event.keyCode)) {
                 switch (Int(event.keyCode) == kVK_ANSI_O, flags.contains(.shift)) {
                 case (true, false): self.openFile()
                 case (false, false): self.openLocation()
@@ -7463,9 +7480,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return nil
             }
-            // ⌘B opens Albums.
+            // ⌘L opens Albums, the Library.
             if let self, event.window === self.panel, flags.intersection([.command, .option, .control, .shift]) == .command,
-               Int(event.keyCode) == kVK_ANSI_B {
+               Int(event.keyCode) == kVK_ANSI_L {
                 self.showAlbums()
                 return nil
             }
@@ -7549,7 +7566,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The keys with Command that the HUD uses, which a save in progress turns off.
-    private static let hudCommandKeys: Set<Int> = [kVK_ANSI_V, kVK_Delete, kVK_ANSI_O, kVK_ANSI_L, kVK_ANSI_K, kVK_ANSI_S, kVK_ANSI_B]
+    private static let hudCommandKeys: Set<Int> = [kVK_ANSI_V, kVK_Delete, kVK_ANSI_O, kVK_ANSI_U, kVK_ANSI_K, kVK_ANSI_S, kVK_ANSI_L]
 
     /// Letter keys: A picks the A in the song's mode, Option the A in the other mode, and Shift the key with a sharp or
     /// flat on A.
@@ -7562,13 +7579,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @discardableResult private func handleKey(_ code: Int, shift: Bool, option: Bool) -> Bool {
         if Self.logKeys { log("key \(code)\(shift ? " shift" : "")\(option ? " option" : "")", .debug) }
         // While the microphone records, the HUD shows the recording alone, and the keys of what it covers would act
-        // out of sight: Space would play a song into the recording. Space pauses or resumes it, Return stops it and
-        // Escape cancels it, and the other keys do nothing.
+        // out of sight: Space would play a song into the recording. Space pauses or resumes it, Return and Escape
+        // stop it and keep it, as Escape closes everything else, and the other keys do nothing. Cancel Recording in
+        // the menu deletes it.
         if model.mic != nil {
             switch code {
             case kVK_Space: pauseMic(model.mic?.paused != true)
-            case kVK_Return, kVK_ANSI_KeypadEnter: stopMic()
-            case kVK_Escape: cancelMic()
+            case kVK_Return, kVK_ANSI_KeypadEnter, kVK_Escape: stopMic()
             default: break
             }
             return true
@@ -7693,25 +7710,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return true
         }
-        // R starts the region loop, ends it and clears it, in every layout. ⌥R doesn't snap the end, and holding R, or
-        // ⇧R, loops the whole song.
+        // R starts the region loop, ends it and clears it, in every layout. ⇧R doesn't snap the end, and holding R, or
+        // ⌥R, loops the whole song, since a held key does what the key does with ⌥ everywhere in the HUD.
         if code == kVK_ANSI_R {
-            if shift {
+            if option {
                 toggleSongLoop()
-            } else if holdable, !option {
+            } else if holdable, !shift {
                 // The press clears a loop that is set, so a hold that finds the whole song looped leaves it cleared.
                 let songLooped = model.loop.map { loop in nowPlaying.track?.duration.map { loop.coversSong($0) } ?? false } ?? false
                 pressOrHold(code, press: { pressLoop(snapping: true) }, hold: { [weak self] in
                     if !songLooped { self?.toggleSongLoop() }
                 })
             } else {
-                pressLoop(snapping: !option)
+                pressLoop(snapping: !shift)
             }
             return true
         }
         if model.lyricsShown {
             switch code {
-            case kVK_Escape: closeHUD()
+            // Escape closes the lyrics, karaoke with them, as it closes the queue or an album, and a second Escape
+            // closes the HUD.
+            case kVK_Escape: toggleLyrics()
             case kVK_Return, kVK_ANSI_KeypadEnter: toggleLyricsFocus()
             case kVK_ANSI_L: toggleLyrics()
             // Karaoke has no layout button, and the layout under it would change out of sight.
@@ -7728,9 +7747,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         switch code {
         case kVK_ANSI_L: toggleLyrics()
-        case kVK_Escape, kVK_Return, kVK_ANSI_KeypadEnter: closeHUD()
-        // In the original key, with no move waiting for a new song's key, there is nothing to undo: close the HUD.
-        case kVK_Delete where model.shift == 0 && !model.relative && model.pending == nil: closeHUD()
+        // Return plays or opens something everywhere else in the HUD, so in the key row it does nothing, and only
+        // Escape closes.
+        case kVK_Escape: closeHUD()
+        // In the original key, with no move waiting for a new song's key, there is nothing to undo, and Delete does
+        // nothing.
+        case kVK_Delete where model.shift == 0 && !model.relative && model.pending == nil: break
         case kVK_Delete: change(to: 0, relative: false)
         case kVK_ANSI_K: openLockChord()
         case kVK_ANSI_S: toggleLayout()
@@ -10265,16 +10287,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hoverKeysLock = lock
         hoverKeysQuestion = LayoutKey.questionMark
         let question = hoverKeysQuestion.map { [($0.code, $0.modifiers)] } ?? []
-        // Albums takes its own keys, the keys of Artists and Recents with them, and ⌘B or ⌘W closes it.
+        // Albums takes its own keys, the keys of Artists and Recents with them, Space, N and P for the song that
+        // plays, and ⌘L or ⌘W closes it.
         if lock == .library {
             let keys = [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow, kVK_Tab].flatMap { [($0, 0), ($0, shiftKey)] }
                 + [(kVK_UpArrow, optionKey), (kVK_DownArrow, optionKey)]
-                + ([kVK_Home, kVK_End, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Escape, kVK_ANSI_S, kVK_Delete, kVK_ForwardDelete] + Self.digitKeys[1 ... 3]).map { ($0, 0) }
+                + ([kVK_Home, kVK_End, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Escape, kVK_ANSI_S, kVK_ANSI_O, kVK_Space, kVK_ANSI_N, kVK_ANSI_P,
+                    kVK_Delete, kVK_ForwardDelete] + Self.digitKeys[1 ... 3]).map { ($0, 0) }
             for (code, modifiers) in keys { add(code, modifiers) }
-            // A kind of their own, since a key is registered again only when its kind changes, and ⌘B opens Albums
+            // A kind of their own, since a key is registered again only when its kind changes, and ⌘L opens Albums
             // once it closes.
-            add(kVK_ANSI_B, cmdKey, "close albums") { [weak self] in self?.closeAlbums() }
+            add(kVK_ANSI_L, cmdKey, "close albums") { [weak self] in self?.closeAlbums() }
             add(kVK_ANSI_W, cmdKey, "close albums") { [weak self] in self?.closeAlbums() }
+            add(kVK_ANSI_C, cmdKey | optionKey, "home") { [weak self] in self?.panel.returnHome() }
             return
         }
         if lock != .none {
@@ -10285,7 +10310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Another song can still be opened in place of the one that opens.
             if lock == .opening {
                 add(kVK_ANSI_O, cmdKey, "open") { [weak self] in self?.openFile() }
-                add(kVK_ANSI_L, cmdKey, "link") { [weak self] in self?.openLocation() }
+                add(kVK_ANSI_U, cmdKey, "link") { [weak self] in self?.openLocation() }
                 add(kVK_ANSI_V, cmdKey, "paste") { [weak self] in _ = self?.pasteSongs() }
             }
             return
@@ -10361,11 +10386,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let pasted = pastedSongs?.has ?? false
         if pasted { add(kVK_ANSI_V, cmdKey, "paste") { [weak self] in _ = self?.pasteSongs() } }
         add(kVK_ANSI_O, cmdKey, "open") { [weak self] in self?.openFile() }
-        add(kVK_ANSI_L, cmdKey, "link") { [weak self] in self?.openLocation() }
-        add(kVK_ANSI_B, cmdKey, "albums") { [weak self] in self?.showAlbums() }
-        // ⇧⌘O, ⇧⌘L and ⇧⌘V add to the queue.
+        add(kVK_ANSI_U, cmdKey, "link") { [weak self] in self?.openLocation() }
+        add(kVK_ANSI_L, cmdKey, "albums") { [weak self] in self?.showAlbums() }
+        // ⇧⌘O, ⇧⌘U and ⇧⌘V add to the queue.
         add(kVK_ANSI_O, cmdKey | shiftKey, "add file") { [weak self] in self?.addFiles() }
-        add(kVK_ANSI_L, cmdKey | shiftKey, "add link") { [weak self] in self?.addLocation() }
+        add(kVK_ANSI_U, cmdKey | shiftKey, "add link") { [weak self] in self?.addLocation() }
         if pasted { add(kVK_ANSI_V, cmdKey | shiftKey, "add copied") { [weak self] in _ = self?.addCopied() } }
         if model.queueShown {
             add(kVK_ANSI_A, cmdKey, "select all") { [weak self] in
@@ -12008,7 +12033,7 @@ extension EnvironmentValues {
                 model.sources = name.hasPrefix("idle-sources")
                 model.hotkeySymbols = "⌃⌘M"
                 // `--render-mic-hotkey ⌃⌥⇧⌘M` checks that a longer hotkey leaves the keys out of the row.
-                model.micHotkey = TestFlags.value("--render-mic-hotkey") ?? "⌃⌥⌘M"
+                model.micHotkey = TestFlags.value("--render-mic-hotkey") ?? "⌃⌥⌘R"
                 RecentsView.previewHover = hover ? model.recents[1].id : nil
                 let view = HUDView(model: model)
                     .frame(width: HUDPanel.size.width, height: HUDPanel.size.height)

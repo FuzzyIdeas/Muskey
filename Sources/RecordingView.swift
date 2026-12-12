@@ -179,7 +179,7 @@ struct MicCard: View {
             // The keys work only with the pointer over the HUD, so their hints show only then, in a row that keeps its
             // height so the HUD stays still.
             KeyHintsRow(hints: mic.failed ? [(["↩", "esc"], "close")]
-                : [(["space"], mic.paused ? "resume" : "pause"), (["↩"], "stop"), (["esc"], "cancel")], palette: palette)
+                : [(["space"], mic.paused ? "resume" : "pause"), (["↩", "esc"], "stop")], palette: palette)
                 .frame(maxWidth: .infinity)
                 .opacity(keysActive && !mic.finishing ? 1 : 0)
                 .animation(.easeOut(duration: 0.15), value: keysActive)

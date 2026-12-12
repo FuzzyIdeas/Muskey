@@ -275,19 +275,19 @@ struct IdleActions: View {
                 }
             }
             // The HUD takes its content at its ideal width, where the first row always fits, so the wide layout gives
-            // the row a width that it can't pass. A row with longer hotkeys than ⌃⌥⌘M then leaves out the keys.
+            // the row a width that it can't pass. A row with longer hotkeys than ⌃⌥⌘R then leaves out the keys.
             .frame(idealWidth: rowWidth, maxWidth: rowWidth ?? .infinity)
         }
     }
 
     @ViewBuilder private func first(keys: Bool, tight: Bool = false) -> some View {
         IdleButton(symbol: "doc", title: "Open File", key: keys ? "⌘O" : "", tight: tight, palette: palette, action: model.onOpenFile)
-        IdleButton(symbol: "link", title: "Open URL", key: keys ? "⌘L" : "", tight: tight, palette: palette, action: model.onOpenLocation)
+        IdleButton(symbol: "link", title: "Open URL", key: keys ? "⌘U" : "", tight: tight, palette: palette, action: model.onOpenLocation)
     }
 
     @ViewBuilder private func second(keys: Bool, tight: Bool = false) -> some View {
-        IdleButton(symbol: "square.stack", title: "Vinyl cabinet", key: keys ? "⌘B" : "", tight: tight, palette: palette, action: model.onAlbums)
-            .help("Pick an album from the music folders (⌘B)")
+        IdleButton(symbol: "square.stack", title: "Vinyl cabinet", key: keys ? "⌘L" : "", tight: tight, palette: palette, action: model.onAlbums)
+            .help("Pick an album from the music folders (⌘L)")
         IdleButton(symbol: "mic", title: "Microphone", key: keys ? model.micHotkey : "", tight: tight, palette: palette, action: model.onMic)
             .help("Record from the microphone and find the key of what plays" + (model.micHotkey.isEmpty ? "" : " (\(model.micHotkey))"))
     }
@@ -687,7 +687,7 @@ private struct LockGlyph: View {
 }
 
 /// Lock Key, Lock Tempo and Lock Instruments in one pill: what every next song gets from the song that plays now. Each
-/// toggle shows the key that follows K for it, and turns to the red of a locked key while it is on.
+/// toggle shows its two keys, K and the key after it, and turns to the red of a locked key while it is on.
 struct LockControls: View {
     @ObservedObject var model: HUDModel
     let palette: Palette
@@ -710,11 +710,11 @@ struct LockControls: View {
                 .padding(.leading, small ? 8 : 10)
                 .padding(.trailing, small ? 2 : 3)
                 .accessibilityHidden(true)
-            LockToggle(title: "Key", accessibility: "Lock Key", key: "K", isOn: model.keepKey, small: small, palette: palette, action: model.onKeep)
+            LockToggle(title: "Key", accessibility: "Lock Key", key: "K", chordOpen: model.lockChord, isOn: model.keepKey, small: small, palette: palette, action: model.onKeep)
                 .help(model.heard.map { "Play the next songs in \($0.name) (K K)" } ?? "Lock Key (K K)")
-            LockToggle(title: "Tempo", accessibility: "Lock Tempo", key: "T", isOn: model.keepTempo, small: small, palette: palette, action: model.onKeepTempo)
+            LockToggle(title: "Tempo", accessibility: "Lock Tempo", key: "T", chordOpen: model.lockChord, isOn: model.keepTempo, small: small, palette: palette, action: model.onKeepTempo)
                 .help("Play the next songs at \(Int((model.speed * 100).rounded()))% tempo (K T)")
-            LockToggle(title: "Instruments", accessibility: "Lock Instruments", key: "I", isOn: model.keepInstruments, small: small, palette: palette,
+            LockToggle(title: "Instruments", accessibility: "Lock Instruments", key: "I", chordOpen: model.lockChord, isOn: model.keepInstruments, small: small, palette: palette,
                        action: model.onKeepInstruments)
                 .help("Play the next songs with these instruments (K I)")
         }
@@ -727,7 +727,9 @@ struct LockControls: View {
 private struct LockToggle: View {
     let title: LocalizedStringKey
     let accessibility: LocalizedStringKey
+    /// The key after K. Both keys show, and the K fades while the lock is open after K, which was already pressed.
     let key: String
+    let chordOpen: Bool
     let isOn: Bool
     let small: Bool
     let palette: Palette
@@ -741,7 +743,11 @@ private struct LockToggle: View {
                 Text(title)
                     .font(.system(size: small ? 11 : 13, weight: .semibold, design: .rounded))
                     .foregroundStyle(isOn ? StripColors.text(.red, colorScheme) : palette.ink)
-                Keycap(text: key, palette: palette, small: true)
+                HStack(spacing: 2) {
+                    Keycap(text: "K", palette: palette, small: true)
+                        .opacity(chordOpen ? 0.4 : 1)
+                    Keycap(text: key, palette: palette, small: true)
+                }
             }
             .fixedSize()
             .padding(.leading, small ? 7 : 9)

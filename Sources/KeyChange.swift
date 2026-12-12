@@ -863,13 +863,11 @@ struct KeyHints: View {
                 + (seek ? [Hint(keys: ["0"], name: loop ? "loop start" : "song start")] : [])
         case .band where karaokeKeys, .footer where karaokeKeys:
             [Hint(keys: ["A–G"], name: "key"), Hint(keys: ["hold", "A–G"], name: otherMode), Hint(keys: ["⇧", "A–G"], name: "♯ or ♭"),
-             Hint(keys: ["↑", "↓"], name: "octave"), Hint(keys: ["⌫"], name: "original key"), Hint(keys: ["esc"], name: "close")]
+             Hint(keys: ["↑", "↓"], name: "octave"), Hint(keys: ["⌫"], name: "original key"), Hint(keys: ["esc"], name: "close lyrics")]
         case .band where lyrics, .footer:
-            // Karaoke's footer, no wider than its record, leaves out L, which leaves karaoke for the keys, while the
-            // seek hints need the room.
-            // The band names L after the toggle, as the keys view and the Lyrics button do; karaoke's footer says that L
-            // leaves it. The band leaves L out with the chords and the vocals, which need the room.
-            ((style == .footer ? seek || chords : chords && vocals) ? [] : [Hint(keys: ["L"], name: style == .footer ? "close lyrics" : "lyrics")]) + [Hint(keys: ["↩"], name: focus ? "close karaoke" : "karaoke")]
+            // Escape closes the lyrics, karaoke with them, so its hint at the end takes the place of L, which does the
+            // same.
+            [Hint(keys: ["↩"], name: focus ? "close karaoke" : "karaoke")]
                 + (vocals ? [Hint(keys: ["V"], name: "vocals")] : [])
                 + [Hint(keys: ["space"], name: "play or pause")]
                 + (focus && seek ? [Hint(keys: ["0–9"], name: "seek")] : focus && restart ? [Hint(keys: ["0"], name: "start over")] : [])
@@ -878,7 +876,7 @@ struct KeyHints: View {
                 // The band keeps the wide glass's width: transpose, or the 5 s keys with the vocals, take the place of K,
                 // which opens the lock in the same row. Karaoke's footer has no lock, and names both keys of Lock Key.
                 + (style == .band && (chords || seek && vocals) ? [] : [Hint(keys: style == .footer ? ["K", "K"] : ["K"], name: style == .footer ? "lock key" : "lock")])
-                + [Hint(keys: ["esc"], name: "close")]
+                + [Hint(keys: ["esc"], name: "close lyrics")]
         case .band:
             [Hint(keys: ["A–G"], name: "key"), Hint(keys: ["hold", "A–G"], name: otherMode), Hint(keys: ["⇧", "A–G"], name: "♯ or ♭"),
              Hint(keys: ["↑", "↓"], name: "octave"), Hint(keys: ["⌫"], name: "original key"), Hint(keys: ["L"], name: "lyrics"),
@@ -1312,14 +1310,14 @@ final class StatusItem: NSObject {
         }
         menu.addItem(.separator())
         menu.addItem(menuItem("Open File…", #selector(openFile), key: "o"))
-        menu.addItem(menuItem("Open URL…", #selector(openLocation), key: "l"))
-        // ⌘B, the key over the HUD, while there is no vinyl cabinet hotkey.
-        menu.addItem(menuItem("Vinyl Cabinet", #selector(albums), key: cabinetHotkey == nil ? "b" : "", hotkey: cabinetHotkey))
+        menu.addItem(menuItem("Open URL…", #selector(openLocation), key: "u"))
+        // ⌘L, the key over the HUD, while there is no vinyl cabinet hotkey.
+        menu.addItem(menuItem("Vinyl Cabinet", #selector(albums), key: cabinetHotkey == nil ? "l" : "", hotkey: cabinetHotkey))
         menu.addItem(menuItem("Record from Microphone", #selector(toggleMic), hotkey: micHotkey))
         // Songs added while Muskey Player plays wait in its queue.
         if playing {
             let files = menuItem("Add Files to Queue…", #selector(addFiles), key: "O")
-            let link = menuItem("Add URL to Queue…", #selector(addLocation), key: "L")
+            let link = menuItem("Add URL to Queue…", #selector(addLocation), key: "U")
             menu.addItem(files)
             menu.addItem(link)
         }

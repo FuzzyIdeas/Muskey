@@ -94,6 +94,7 @@ struct ShortcutsSheet: View {
             Row(caps: [.key("L")], name: "lyrics"),
             Row(caps: [.key("⌘"), .key("K")], name: "karaoke"),
             Row(caps: [.key("↩")], name: "karaoke", condition: "when lyrics are visible"),
+            Row(caps: [.key("esc")], name: "close lyrics", condition: "when lyrics are visible"),
             Row(caps: [.key("0–9")], name: "seek to 0%-90%", condition: "in karaoke"),
             Row(caps: [.key("←"), .key("→")], name: "transpose", condition: "when chords are visible"),
             Row(caps: [.key("⌥"), .key("←"), .key("→")], name: "capo", condition: "when chords are visible"),
@@ -111,10 +112,10 @@ struct ShortcutsSheet: View {
             Row(caps: [.key("⌘"), .key("⌫")], name: "original song"),
             Row(caps: [.key("⌘"), .key("V")], name: "play copied file or link"),
             Row(caps: [.key("⌘"), .key("O")], name: "open file"),
-            Row(caps: [.key("⌘"), .key("L")], name: "open URL"),
+            Row(caps: [.key("⌘"), .key("U")], name: "open URL"),
         ]
         if !linkHotkey.isEmpty { songRows.append(Row(caps: [.key(linkHotkey)], name: "download copied link")) }
-        songRows.append(Row(caps: [.key("⌘"), .key("B")], name: "vinyl cabinet"))
+        songRows.append(Row(caps: [.key("⌘"), .key("L")], name: "vinyl cabinet"))
         if !cabinetHotkey.isEmpty { songRows.append(Row(caps: [.key(cabinetHotkey)], name: "vinyl cabinet", condition: "from any app")) }
         songRows += [
             Row(caps: [.key("esc")], name: "cancel", condition: "while a song opens"),
@@ -127,8 +128,9 @@ struct ShortcutsSheet: View {
             Row(caps: [.key("⌘"), .key("+"), .key("−")], name: "zoom"),
             Row(caps: [.key("⌘"), .key("0")], name: "whole song", condition: "after zoom"),
             Row(caps: [.key("R")], name: "region loop", condition: "start, end, clear"),
-            Row(caps: [.key("⌥"), .key("R")], name: "region loop end without snapping"),
+            Row(caps: [.key("⇧"), .key("R")], name: "region loop end without snapping"),
             Row(caps: [.key("hold"), .key("R")], name: "loop song"),
+            Row(caps: [.key("⌥"), .key("R")], name: "loop song"),
             Row(caps: [.key("0")], name: "region loop or song start", condition: "when hovering the waveform"),
             Row(caps: [.key("1–9")], name: "numbered bar", condition: "when hovering the waveform"),
             Row(caps: [.key("←"), .key("→")], name: "nudge region loop end", condition: "over its tab"),
@@ -139,12 +141,14 @@ struct ShortcutsSheet: View {
             Row(caps: [.key("↩")], name: "play song", condition: "in the queue"),
             Row(caps: [.key("⌫")], name: "remove songs", condition: "in the queue"),
             Row(caps: [.key("⇧"), .key("⌘"), .key("O")], name: "add files"),
+            Row(caps: [.key("⇧"), .key("⌘"), .key("U")], name: "add URL"),
             Row(caps: [.key("⇧"), .key("⌘"), .key("V")], name: "add copied songs"),
             Row(caps: [.gesture("swipe on song", symbol: "arrow.left.and.right")], name: "remove or play next"),
             Row(caps: [.gesture("swipe up", symbol: "arrow.up")], name: "close queue", condition: "on its title, or at the edge of the list"),
         ])
         let notes = KeyGroup(name: "Notes", symbol: "music.quarternote.3", hue: 300, rows: [
             Row(caps: [.key("T")], name: "transcribe notes"),
+            Row(caps: [.key("1"), .key("2"), .key("3")], name: "tab, sheet or piano roll", condition: "in the notes window"),
             Row(caps: [.key("⇥")], name: "next view", condition: "in the notes window"),
             Row(caps: [.key("←"), .key("→")], name: "previous or next page", condition: "in the notes window"),
             Row(caps: [.key("↑"), .key("↓")], name: "transpose", condition: "in the notes window"),

@@ -65,8 +65,8 @@ enum LibraryView: String, CaseIterable, Identifiable {
     }
 }
 
-/// How Albums and Artists show the albums: a riffle of sleeves, or a grid of covers that scrolls. G switches it, and
-/// the vinyl cabinet opens on the one that showed last.
+/// How Albums and Artists show the albums: a riffle of sleeves, or a grid of covers that scrolls. S switches it, as it
+/// switches the HUD between Wide and Card, and the vinyl cabinet opens on the one that showed last.
 enum LibraryLayout: String, CaseIterable, Identifiable {
     case riffle, grid
 
@@ -429,8 +429,11 @@ struct LibraryArtist: Identifiable, Equatable {
 
     /// The orders in a menu under the button of the order, at `frame` in the window, with a check on the one in use:
     /// the orders of the artists in the Artists view, the orders of the albums elsewhere.
-    func orderMenu(under frame: CGRect?) {
-        guard let view = NSApp.currentEvent?.window?.contentView else { return }
+    /// The frame of the order button in its window, where the menu of the orders opens for O.
+    var orderFrame: CGRect?
+
+    func orderMenu(under frame: CGRect?, in host: NSView? = nil) {
+        guard let view = host ?? NSApp.currentEvent?.window?.contentView else { return }
         let menu = NSMenu()
         menu.autoenablesItems = false
         if self.view == .artists {
@@ -1172,7 +1175,7 @@ struct AlbumCabinetView<Recents: View>: View {
                 }
                 .buttonStyle(.plain)
                 .focusable(false)
-                .help("\(layout.title) (G)")
+                .help("\(layout.title) (S)")
                 .accessibilityLabel(layout.title)
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
@@ -1198,8 +1201,11 @@ struct AlbumCabinetView<Recents: View>: View {
         }
         .buttonStyle(.plain)
         .focusable(false)
-        .help(model.view == .artists ? "Order of the artists (S)" : "Order of the albums (S)")
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { orderFrame = $0 }
+        .help(model.view == .artists ? "Order of the artists (O)" : "Order of the albums (O)")
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+            orderFrame = $0
+            model.orderFrame = $0
+        }
     }
 
     /// The albums, the artists or the recent songs, or the songs whose tags are read while there are no albums yet.
@@ -1256,27 +1262,27 @@ struct AlbumCabinetView<Recents: View>: View {
             case .albums where model.layout == .grid:
                 hint(["←", "→", "↑", "↓"], "album")
                 hint(["↩"], "play")
-                hint(["G"], "riffle")
-                hint(["S"], "order")
+                hint(["S"], "riffle")
+                hint(["O"], "order")
             case .artists where model.layout == .grid:
                 hint(["←", "→", "↑", "↓"], "artist")
                 hint(["⌥", "↑", "↓"], "album")
                 hint(["↩"], "play")
-                hint(["G"], "riffle")
-                hint(["S"], "order")
+                hint(["S"], "riffle")
+                hint(["O"], "order")
             case .albums:
                 hint(["←", "→"], "album")
                 hint(["↩"], "play")
                 riffle
-                hint(["G"], "grid")
-                hint(["S"], "order")
+                hint(["S"], "grid")
+                hint(["O"], "order")
             case .artists:
                 hint(["↑", "↓"], "artist")
                 hint(["←", "→"], "album")
                 hint(["↩"], "play")
                 riffle
-                hint(["G"], "grid")
-                hint(["S"], "order")
+                hint(["S"], "grid")
+                hint(["O"], "order")
             case .recents:
                 // An empty Recents has nothing to select, play or remove.
                 if recentsCount > 0 {
