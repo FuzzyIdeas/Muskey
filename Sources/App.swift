@@ -7123,6 +7123,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The final key of a listen, or of a song's file, with the tempo found in the same audio.
     private func finishListen(_ result: EKResult, peak: Float, bpm: (bpm: Double, confidence: Float)?, elapsed: Double) {
+        // A song of Muskey Player that starts with silence, like the intro of a live recording, has a file with the
+        // rest of the song in it, so its key comes from the whole file instead of Nothing playing over a song that plays.
+        if peak < 0.0005 || DetectedKey(result) == nil, !listenFromFile, !model.picking, let path = listenFile {
+            log(String(format: "silence after %.1fs, the key is read from Muskey Player's file", elapsed))
+            state = .listening
+            return readKey(of: path)
+        }
         let target = follow
         let byPerson = followByPerson
         follow = nil
