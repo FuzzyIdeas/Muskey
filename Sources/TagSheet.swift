@@ -322,7 +322,7 @@ struct TagSheetView: View {
     }
 
     private var reviewCount: some View {
-        Text(sheet.ready ? "\(sheet.total) of \(sheet.total)" : "\(sheet.downloaded) of \(sheet.total)")
+        Text(sheet.ready ? "\(sheet.total) of \(sheet.total) songs" : "\(sheet.downloaded) of \(sheet.total) songs")
             .font(.system(size: 11, weight: .semibold, design: .rounded))
             .monospacedDigit()
             .foregroundStyle(palette.muted)
@@ -456,12 +456,12 @@ struct TagSheetView: View {
             if sheet.review {
                 // Close leaves the album downloading into Downloads, and Remove stops it and throws its songs away.
                 button("Remove Album", key: "⌘⌫", primary: false, enabled: true) { actions.remove() }
-                button("Close", key: "esc", primary: false, enabled: true) { TagSheet.shared.close(force: true) }
+                button("Close", key: escape, primary: false, enabled: true) { TagSheet.shared.close(force: true) }
             } else if sheet.downloads {
                 // The album keeps downloading into the library after the sheet closes.
-                button("Close", key: "esc", primary: false, enabled: true) { TagSheet.shared.close() }
+                button("Close", key: escape, primary: false, enabled: true) { TagSheet.shared.close() }
             } else {
-                button("Cancel", key: "esc", primary: false, enabled: true) { TagSheet.shared.close(force: true) }
+                button("Cancel", key: escape, primary: false, enabled: true) { TagSheet.shared.close(force: true) }
             }
             button(sheet.saveTitle, key: "⌘↩", primary: true, enabled: sheet.canSave) { actions.save() }
         }
@@ -485,13 +485,18 @@ struct TagSheetView: View {
         }
     }
 
+    /// Escape cancels the edit of a cell while one is typed into, so the button that closes the sheet doesn't name it then.
+    private var escape: String { table.editing == nil ? "esc" : "" }
+
     private func button(_ title: String, key: String, primary: Bool, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Text(title).font(.system(size: 12, weight: .semibold, design: .rounded))
-                Text(key)
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .foregroundStyle(palette.ink.opacity(0.55))
+                if !key.isEmpty {
+                    Text(key)
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundStyle(palette.ink.opacity(0.55))
+                }
             }
             .foregroundStyle(palette.ink.opacity(enabled ? 1 : 0.4))
             .padding(.horizontal, 12)

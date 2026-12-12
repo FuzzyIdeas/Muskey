@@ -102,6 +102,9 @@ struct TagsBack: View {
                     .fill(changed ? TagGrid.changed.opacity(0.17) : palette.ink.opacity(0.06))
                 if focus == field {
                     RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(TagGrid.changed.opacity(0.9), lineWidth: 1.5)
+                } else if (values[field] ?? "").isEmpty {
+                    // An empty field, outlined like the empty cells of the tag table.
+                    RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(palette.ink.opacity(0.12), lineWidth: 1)
                 }
                 if renderingPreview || !active {
                     Text(values[field] ?? "")
