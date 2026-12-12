@@ -52,6 +52,11 @@ Output:
   -h, --help             Print this help
   -V, --version          Print the version
 
+Tags:
+  muskey tags FILE... [--title T] [--artist A] [--album A] [--track N] ...
+                         Print or edit the tags of songs (muskey tags --help for every option)
+  muskey tags --undo     Undo the last tag edit
+
 Debug logs:
   muskey logs persist on|off|status
                          Keep Muskey's debug logs on disk so `log show` can read them later
@@ -284,6 +289,10 @@ func send(_ request: CLIRequest) -> CLIResponse {
 // logs still plays with `muskey logs`.
 if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "logs", CommandLine.arguments[2] == "persist" {
     LogsPersist.run(Array(CommandLine.arguments.dropFirst(3)))
+}
+// `muskey tags` too. A file named tags still plays with `muskey ./tags`.
+if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "tags" {
+    TagsCommand.run(Array(CommandLine.arguments.dropFirst(2)))
 }
 
 var options = parse(Array(CommandLine.arguments.dropFirst()))

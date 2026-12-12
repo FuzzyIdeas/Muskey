@@ -51,6 +51,8 @@ struct CLIRequest: Codable {
         case add
         /// How an album that is being added goes, by its job.
         case album
+        /// Prints or edits the tags of the input files, or undoes the last tag edit (`muskey tags`). Answers with a job.
+        case tags
     }
 
     var command: Command
@@ -90,6 +92,35 @@ struct CLIRequest: Codable {
     /// The iPhone app sets the key, the tempo and the instruments of the songs that it opens, so the Mac's kept changes
     /// leave them alone.
     var ownChanges: Bool?
+    /// What `muskey tags` asks for.
+    var tags: CLITags?
+}
+
+/// What `muskey tags` asks for. A nil field stays as it is, and an empty text or a 0 removes the tag.
+struct CLITags: Codable {
+    var title: String?
+    var artist: String?
+    var albumArtist: String?
+    var album: String?
+    var track: Int?
+    var trackCount: Int?
+    var disc: Int?
+    var discCount: Int?
+    var year: String?
+    var genre: String?
+    /// The path of an image file for the cover, or an empty text to remove the cover.
+    var cover: String?
+    /// Number the songs 1 to n in the order given, with n as the count.
+    var order = false
+    /// Move the songs to the place of their new tags in their music folder.
+    var move = true
+    var undo = false
+    var json = false
+
+    var changes: Bool {
+        title != nil || artist != nil || albumArtist != nil || album != nil || track != nil || trackCount != nil || disc != nil || discCount != nil
+            || year != nil || genre != nil || cover != nil
+    }
 }
 
 extension CLIRequest {

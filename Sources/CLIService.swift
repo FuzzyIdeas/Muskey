@@ -325,6 +325,12 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "CLIService")
         case .album:
             guard let id = request.job, let job = AlbumAdder.shared.job(id) else { return CLIResponse(error: "Muskey has no such album", done: true) }
             return Self.response(job)
+        case .tags:
+            let job = CLIJob()
+            jobs[job.id] = job
+            log.info("cli: tags of \(request.inputs.count) songs")
+            Task { @MainActor in await TagEditMac.run(request, job) }
+            return job.response
         case .play:
             let job = CLIJob()
             jobs[job.id] = job
