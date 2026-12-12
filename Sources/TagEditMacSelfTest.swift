@@ -81,9 +81,74 @@ extension TagEditMac {
             report.check(keys.key(for: oldSong) != nil && keys.key(for: newSong) == nil, "mac: undo carries the key back")
             report.check(fm.fileExists(atPath: oldStems.path) || StemsCache.url(for: song.path).map { fm.fileExists(atPath: $0.path) } == true,
                          "mac: undo carries the stems back")
-            TagEdit.host = TagEdit.Host()
         }
         if let back = StemsCache.url(for: song.path) { made.append(back) }
         if let back = WaveformStore.key(file: song.path) { made.append(WaveformStore.folder.appending(path: back + ".json")) }
+
+        await cliSelfTest(report, song: song, music: music, raw: root.appending(path: "raw.m4a"))
+        await MainActor.run { TagEdit.host = TagEdit.Host() }
+    }
+
+    /// The app's side of `muskey tags`: printing, an edit that moves, an edit in place, numbering and undo.
+    nonisolated private static func cliSelfTest(_ report: TagEditSelfTest.Report, song: URL, music: URL, raw: URL) async {
+        let fm = FileManager.default
+        var tags = CLITags()
+        var answer = await cli([song], tags)
+        report.check(answer.message?.contains("Tide") == true && answer.message?.contains("mira vale") == true && answer.error == nil,
+                     "cli: prints the tags (\(answer.message ?? answer.error ?? "-"))")
+        tags.json = true
+        answer = await cli([song], tags)
+        let printed = answer.message.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [[String: Any]] }
+        report.check((printed?.first?["tags"] as? [String: Any])?["title"] as? String == "Tide", "cli: prints the tags as JSON")
+
+        tags = CLITags()
+        tags.title = "Tidal"
+        tags.artist = "Mira Vale"
+        answer = await cli([song], tags)
+        let tidal = music.appending(path: "Mira Vale/Open Water/01 Tidal.m4a")
+        report.check(answer.message?.hasPrefix("Moved to ") == true && fm.fileExists(atPath: tidal.path), "cli: an edit moves the song (\(answer.message ?? answer.error ?? "-"))")
+
+        tags = CLITags()
+        tags.year = "2020"
+        tags.move = false
+        answer = await cli([tidal], tags)
+        let year = try? await TagEdit.read(tidal).year
+        report.check(answer.message?.hasPrefix("Tags written to ") == true && year == "2020", "cli: an edit in place with --no-move")
+        answer = await cli([tidal], tags)
+        report.check(answer.message == "The tags were already set", "cli: the same edit again writes nothing (\(answer.message ?? answer.error ?? "-"))")
+
+        let coast = music.appending(path: "Mira Vale/Open Water/05 Coast.m4a")
+        do {
+            try await TagEditSelfTest.tag(raw, into: coast, title: "Coast", artist: "Mira Vale", album: "Open Water", track: 5, count: 9)
+        } catch {
+            return report.check(false, "cli: a second song was made (\(error))")
+        }
+        tags = CLITags()
+        tags.order = true
+        answer = await cli([coast, tidal], tags)
+        let first = music.appending(path: "Mira Vale/Open Water/01 Coast.m4a"), second = music.appending(path: "Mira Vale/Open Water/02 Tidal.m4a")
+        let firstTags = try? await TagEdit.read(first), secondTags = try? await TagEdit.read(second)
+        let numbers = [firstTags, secondTags].map { tags in tags.map { "\($0.track ?? 0)/\($0.trackCount ?? 0)" } }
+        report.check(numbers == ["1/2", "2/2"], "cli: --order numbers the songs in the order given (\(numbers), \(answer.message ?? answer.error ?? "-"))")
+
+        tags = CLITags()
+        tags.undo = true
+        answer = await cli([], tags)
+        report.check(answer.message?.contains("Moved back to ") == true && fm.fileExists(atPath: coast.path) && fm.fileExists(atPath: tidal.path),
+                     "cli: --undo takes the numbering back (\(answer.message ?? answer.error ?? "-"))")
+
+        tags = CLITags()
+        tags.cover = "/nonexistent/cover.png"
+        answer = await cli([tidal], tags)
+        report.check(answer.error == "That image can't be read", "cli: an unreadable cover fails (\(answer.error ?? "-"))")
+    }
+
+    private static func cli(_ inputs: [URL], _ tags: CLITags) async -> (message: String?, error: String?) {
+        var request = CLIRequest(command: .tags)
+        request.inputs = inputs.map(\.path)
+        request.tags = tags
+        let job = CLIJob()
+        await run(request, job)
+        return (job.message, job.error)
     }
 }
