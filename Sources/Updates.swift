@@ -37,6 +37,14 @@ final class Updates: NSObject, SPUStandardUserDriverDelegate, SPUUpdaterDelegate
         controller.checkForUpdates(nil)
     }
 
+    /// Set while Sparkle relaunches Muskey after an update, so the new copy starts in the menu bar without opening the
+    /// library window.
+    static let relaunchedKey = "relaunchedForUpdate"
+
+    func updaterWillRelaunchApplication(_: SPUUpdater) {
+        UserDefaults.standard.set(true, forKey: Self.relaunchedKey)
+    }
+
     /// Betas are published on the beta channel of the same feed.
     func allowedChannels(for _: SPUUpdater) -> Set<String> {
         UserDefaults.standard.bool(forKey: Self.channelKey) ? ["beta"] : []

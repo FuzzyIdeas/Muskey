@@ -286,8 +286,10 @@ struct IdleActions: View {
     }
 
     @ViewBuilder private func second(keys: Bool, tight: Bool = false) -> some View {
-        IdleButton(symbol: "square.stack", title: "Library", key: keys ? "⌘L" : "", tight: tight, palette: palette, action: model.onAlbums)
-            .help("Pick an album from the music folders (⌘L)")
+        if !model.docked {
+            IdleButton(symbol: "square.stack", title: "Library", key: keys ? "⌘L" : "", tight: tight, palette: palette, action: model.onAlbums)
+                .help("Open the library (⌘L)")
+        }
         IdleButton(symbol: "mic", title: "Microphone", key: keys ? model.micHotkey : "", tight: tight, palette: palette, action: model.onMic)
             .help("Record from the microphone and find the key of what plays" + (model.micHotkey.isEmpty ? "" : " (\(model.micHotkey))"))
     }

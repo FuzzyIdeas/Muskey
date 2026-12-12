@@ -270,6 +270,8 @@ final class HUDModel: ObservableObject {
     /// A change of sensitivity, or a part added to the key or left out, while the microphone records.
     var onMicEdit: (RecordingAnalysis) -> Void = { _ in }
     @Published var micHotkey = ""
+    /// The HUD sits in the library window, under the vinyl cabinet, which has its own way back to the library.
+    @Published var docked = false
     /// What was heard in the recording from the microphone that Muskey Player plays, with its parts under the waveform.
     @Published var recording: RecordingAnalysis?
     /// The times of that recording heard since it was last moved, which its waveform colours as played.
@@ -859,7 +861,7 @@ struct HUDView: View {
                                 action: model.onKaraoke)
                     // Albums, to pick what plays next from the music folders. The card has no width for it once the
                     // buttons show their names, so there it stays in the ⋯ menu, with ⌘L.
-                    if !focus, !model.card {
+                    if !focus, !model.card, !model.docked {
                         RoundButton(symbol: "square.stack", help: "Open the library (⌘L)", label: "Library", key: "⌘L",
                                     palette: palette, action: model.onAlbums)
                             .transition(.opacity)
@@ -1544,7 +1546,8 @@ final class HUDPanel: NSPanel {
     /// so the app in front stays in front.
     private var takesKeyboard = false
     /// Albums takes the keyboard while it shows, whatever the layout under it takes.
-    override var canBecomeKey: Bool { takesKeyboard || holdsFront || model.libraryShown }
+    /// In the library, the HUD takes the keyboard while the pointer is over its glass, as the library's key window.
+    override var canBecomeKey: Bool { takesKeyboard || holdsFront || model.libraryShown || dock != nil }
     /// The layout under Albums takes the keyboard too.
     var takesKeys: Bool { takesKeyboard }
     /// While the pointer over the HUD keeps Muskey the active app with another window of Muskey open, the panel is its
@@ -1786,6 +1789,8 @@ final class HUDPanel: NSPanel {
     func attach(to window: LibraryWindow) {
         if let dock, dock !== window { dock.removeChildWindow(self) }
         dock = window
+        model.docked = true
+        draggedOut = false
         pushed = .zero
         heading = nil
         level = window.level
@@ -1794,12 +1799,17 @@ final class HUDPanel: NSPanel {
         if isVisible { window.addChildWindow(self, ordered: .above) }
     }
 
+    /// A HUD that a person dragged somewhere stays there when the library comes in front, until it closes or goes back
+    /// into the library. One that the hotkey showed over another app goes back into the library.
+    var draggedOut = false
+
     /// The HUD comes out of the library and floats over other apps: where it is, after a drag, or where it opens over
     /// the app in front, at `home`.
     func detach(home: Bool) {
         guard let window = dock else { return }
         window.removeChildWindow(self)
         dock = nil
+        model.docked = false
         level = Self.floatingLevel
         collectionBehavior = Self.floatingBehavior
         guard home else { return }
@@ -1838,6 +1848,7 @@ final class HUDPanel: NSPanel {
         }
         // Already up: leave it where it is, even if the pointer has moved to another screen or the glass was dragged.
         guard !isVisible || alphaValue < 1 else { return }
+        draggedOut = false
         // In the library while the library is the window in front, and over the app in front otherwise.
         if let window = dockTarget() {
             attach(to: window)
@@ -2195,9 +2206,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.$mic.map { $0 != nil }.combineLatest(model.$saving.map { $0 != nil }).map { $0 || $1 }.removeDuplicates().filter { $0 }
                 .sink { [weak self] _ in DispatchQueue.main.async { self?.closeAlbums() } }
                 .store(in: &prefChanges)
+            watchDockedKeys()
             // The HUD's own key events reach Albums with the pointer anywhere, and the keys over the HUD with the pointer on it.
             albumsKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self else { return event }
+                // The HUD in the library has the keyboard while the pointer is over it, and ⌘W and ⌘L still close the
+                // library from there.
+                if panel.docked, event.window === panel, event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+                   [kVK_ANSI_W, kVK_ANSI_L].contains(Int(event.keyCode))
+                {
+                    return handleAlbumsKey(Int(event.keyCode), flags: .command, inWindow: true) ? nil : event
+                }
                 // The library window takes the same keys, with the pointer anywhere.
                 if let window = libraryWindow, event.window === window {
                     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
@@ -2212,6 +2231,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var albumsKeyMonitor: Any?
+    private var dockedKeyMonitor: Any?
+
+    /// The HUD in the library has the keyboard while the pointer is over its glass. The keys over the HUD are hotkeys,
+    /// and the ones that reach it as its own key events instead, like the arrows while Muskey is the app in front, take
+    /// the same path. The key picker's own monitor, while it runs, takes them first.
+    private func watchDockedKeys() {
+        dockedKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+            guard let self, panel.docked, event.window === panel, keyMonitor == nil, !model.libraryShown else { return event }
+            let code = Int(event.keyCode)
+            if event.type == .keyUp {
+                releaseKey(code)
+                return event
+            }
+            let flags = event.modifierFlags
+            let modifiers = (flags.contains(.command) ? cmdKey : 0) | (flags.contains(.shift) ? shiftKey : 0)
+                | (flags.contains(.option) ? optionKey : 0) | (flags.contains(.control) ? controlKey : 0)
+            guard !loopTyping, let action = hoverActions.first(where: { $0.key.code == code && $0.key.modifiers == modifiers })?.value
+            else { return event }
+            if event.isARepeat {
+                if heldKey?.code == code { holdKey() }
+                return nil
+            }
+            if Self.logKeys { log("library: key \(code) for the HUD from its own key events", .debug) }
+            action()
+            return nil
+        }
+    }
 
     /// ⌘L, the vinyl cabinet buttons and the menus open the library window, or close it while it is the window in
     /// front.
@@ -2238,9 +2284,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dockingUntil = Date.distantPast
 
     /// The library is open and is the window in front, with the keyboard, or the main window under the HUD.
+    /// The library is the window in front: Muskey is the app in front, with the library as its key or main window and
+    /// no other window over it. A hover over the HUD's waveform makes Muskey active while another app's window covers
+    /// the library, so `NSApp.isActive` alone can't tell.
     private var libraryInFront: Bool {
-        guard let window = libraryWindow, window.isVisible else { return false }
-        return NSApp.isActive && (window.isKeyWindow || window.isMainWindow)
+        guard let window = libraryWindow, window.isVisible, window.isKeyWindow || window.isMainWindow,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+        else { return false }
+        return Self.topWindow(over: window.frame) == window.windowNumber
+    }
+
+    /// The window of normal level in front at the middle of a frame, from the window server's list, front to back.
+    private static func topWindow(over frame: NSRect) -> Int? {
+        guard let primary = NSScreen.screens.first,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return nil }
+        // The window server's frames start at the top left of the main screen.
+        let point = CGPoint(x: frame.midX, y: primary.frame.maxY - frame.midY)
+        for info in list where (info[kCGWindowLayer as String] as? Int) == 0 {
+            guard let bounds = info[kCGWindowBounds as String] as? NSDictionary, let rect = CGRect(dictionaryRepresentation: bounds),
+                  rect.contains(point), (info[kCGWindowAlpha as String] as? Double ?? 1) > 0
+            else { continue }
+            return info[kCGWindowNumber as String] as? Int
+        }
+        return nil
     }
 
     private func makeLibraryWindow() -> LibraryWindow {
@@ -2249,6 +2316,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.onMinimize = { [weak self] in self?.minimizeToMini(fromLibrary: true) }
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.libraryClosed() }
+        }
+        NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.libraryBecameKey() }
         }
         libraryWindow = window
         return window
@@ -2269,20 +2339,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             miniFolded = nil
             NSApp.setActivationPolicy(.regular)
             NSApp.takeFocus()
-            if opening { dockingUntil = Date().addingTimeInterval(2) }
+            dockingUntil = Date().addingTimeInterval(2)
             window.makeKeyAndOrderFront(nil)
-            guard opening else { return syncMini() }
-            log("library: shown")
+            if opening { log("library: shown") }
             // Someone is at the Mac, so a HUD that ran hidden for the phone shows from now on.
             if panel.headless { revealHeadless() }
             if model.shown {
-                panel.attach(to: window)
-                fitLibrary(animated: false)
+                if !panel.docked {
+                    panel.attach(to: window)
+                    fitLibrary(animated: !opening)
+                    if !opening { log("library: the HUD that floated went into the library") }
+                }
             } else if showHUD {
                 AudioCapturePermission.granted ? toggle() : showSources()
             }
             syncMini()
         }
+    }
+
+    /// A person came back to the library, with a click on it, the Dock or ⌘Tab: the HUD that the hotkey showed over
+    /// another app goes back into it. One that the person dragged out stays where they left it.
+    private func libraryBecameKey() {
+        guard let window = libraryWindow, window.isVisible, model.shown, !panel.docked, !panel.draggedOut, !panel.headless,
+              model.mic == nil, model.saving == nil
+        else { return }
+        panel.attach(to: window)
+        fitLibrary(animated: true)
+        log("library: the HUD went back into the library")
     }
 
     /// ⌘W, the close button and the vinyl cabinet hotkey close the library window. The song plays on.
@@ -2337,6 +2420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// its room. A floating HUD dropped on the library, with no other window between them, goes along its bottom.
     /// Returns true when the drag ended in the library.
     private func dockAfterDrag() -> Bool {
+        panel.draggedOut = true
         guard let window = libraryWindow, window.isVisible, let glass = panel.glassOnScreen else { return false }
         if panel.docked {
             if window.frame.contains(NSPoint(x: glass.midX, y: glass.midY)) {
@@ -2353,6 +2437,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fitLibrary(animated: true)
         log("library: the HUD was dropped on the library")
         return true
+    }
+
+    /// The HUD in the library takes the keyboard from the library while the pointer is over its glass, so that its keys
+    /// work as they do over the HUD on the screen, and gives it back when the pointer leaves. Only while the library is
+    /// the window in front.
+    private func dockedKeyboard() {
+        guard let window = panel.dock, window.isVisible, window.isKeyWindow || panel.isKeyWindow else { return }
+        if model.hovering, !panel.isKeyWindow {
+            panel.makeKey()
+            if Self.logKeys { log("library: the HUD takes the keyboard", .debug) }
+        } else if !model.hovering, panel.isKeyWindow {
+            window.makeKey()
+            if Self.logKeys { log("library: the keyboard goes back to the library", .debug) }
+        }
     }
 
     /// Muskey shows in the Dock while a window of its own is open, like the library or Settings, and while Muskey Player
@@ -3289,16 +3387,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Muskey was opened by a person, from the Dock, Spotlight, Finder or Launchpad, and not by its login item, by the
     /// command line tool, or by `make install` (`--background`).
-    private var openedOnPurpose = false
+    /// Test scripts pass flags, and Sparkle relaunches Muskey after it installs an update: neither opens the library.
+    private lazy var openedOnPurpose: Bool = {
+        if UserDefaults.standard.bool(forKey: Updates.relaunchedKey) {
+            UserDefaults.standard.removeObject(forKey: Updates.relaunchedKey)
+            log("launch: relaunched after an update")
+            return false
+        }
+        return !CommandLine.arguments.dropFirst().contains { $0.hasPrefix("--") }
+    }()
 
     func applicationWillFinishLaunching(_: Notification) {
-        let event = NSAppleEventManager.shared().currentAppleEvent
-        let atLogin = event?.eventID == kAEOpenApplication && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+        readLaunchEvent("will finish")
+    }
+
+    /// The login item opens Muskey with an open-application event marked as a login launch. AppKit hands that event
+    /// over while it finishes launching, so it is read at both steps.
+    private func readLaunchEvent(_ step: String) {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent else { return }
+        let atLogin = event.eventID == kAEOpenApplication && event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
         // Read in release builds too, unlike the test flags: it only keeps the library window closed.
-        openedOnPurpose = !atLogin && !CommandLine.arguments.contains("--background")
+        if atLogin { openedOnPurpose = false }
+        log("launch: \(atLogin ? "a login launch" : "an open event") while it \(step) launching", .debug)
     }
 
     func applicationDidFinishLaunching(_: Notification) {
+        readLaunchEvent("did finish")
         if let dir = Self.stringOption("--render") { return renderPreviews(to: dir) }
         if TestFlags.has("--log-playhead") { WaveformView.trace = { [weak self] in self?.log(String(format: "playhead %.3f", $0), .debug) } }
         if TestFlags.has("--log-notes-frames") {
@@ -3649,6 +3763,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onHoverChange = { [weak self] in
             // A hover that ended under a pointer that is still on the glass came from a change of the layout.
             if self?.model.hovering == false { self?.keepHover() }
+            self?.dockedKeyboard()
             self?.updateHoverKeys()
             self?.updateKeysActive()
             self?.warmUpStems()
@@ -6998,11 +7113,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return showMic()
         }
         if state != .idle, panel.headless { return revealHeadless() }
-        // A second press soon after the first one opened the HUD opens the library window instead of closing the HUD.
-        // The first press acts at once, so the HUD never waits to find out whether a second one follows.
-        let opened = hotkeyOpenedAt
-        hotkeyOpenedAt = nil
-        if fromHotkey, let opened, state != .idle, Date().timeIntervalSince(opened) < Self.doublePress {
+        // A true double press opens the library window. The first press acts at once, so the HUD never waits to find
+        // out whether a second one follows: it opens or closes, and the second press opens the library, with the HUD in
+        // it. A slower second press toggles the HUD.
+        let last = lastHotkeyPress
+        if fromHotkey { lastHotkeyPress = Date() }
+        if fromHotkey, let last, Date().timeIntervalSince(last) < Self.doublePress {
+            lastHotkeyPress = nil
             log("hotkey pressed twice: the library")
             return showLibrary()
         }
@@ -7011,22 +7128,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if fromHotkey, let window = panel.dock, state != .idle, !libraryInFront {
             panel.detach(home: true)
             window.fitHUD(nil, animated: false)
-            hotkeyOpenedAt = Date()
             log("hotkey: the HUD comes out of the library over the app in front")
             return
         }
         switch state {
         case .idle:
             guard fromHotkey else { return listenToSystem() }
-            hotkeyOpenedAt = Date()
             prefs.hotkeyAction == .sources ? showSources() : listenToSystem()
         // The sources wait for a choice, and the hotkey picks Live system sound.
         case .listening, .showing: model.sources ? listenFromSources() : dismiss()
         }
     }
 
-    /// When the hotkey opened the HUD, for telling a double press from a press that closes the HUD.
-    private var hotkeyOpenedAt: Date?
+    /// When the hotkey was pressed last, for telling a double press from two presses that toggle the HUD.
+    private var lastHotkeyPress: Date?
     /// The time between the presses of a double press: the double-click speed of System Settings, within bounds that
     /// keep a quick close of the HUD from counting as one.
     private static var doublePress: TimeInterval { min(max(NSEvent.doubleClickInterval, 0.25), 0.5) }
@@ -9877,6 +9992,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var hoverKeys: [HoverKey: HotKey] = [:]
+    /// What each key over the HUD does, also when its hotkey couldn't be registered, for the HUD in the library, which
+    /// gets some of them as its own key events.
+    private var hoverActions: [HoverKey: () -> Void] = [:]
     /// ⌘, opens Settings while the pointer is over the HUD, in every state of the HUD, so it lives apart from the
     /// hover keys that come and go with the phase, the picker and the lyrics editor.
     private var settingsKey: HotKey?
@@ -10516,7 +10634,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 || hoverKeysForLockChord != model.lockChord))
         else { return }
         if Self.logKeys, wanted == hoverKeys.isEmpty { log("keys over the HUD \(wanted ? "on" : "off")", .debug) }
-        guard wanted else { return hoverKeys = [:] }
+        guard wanted else {
+            hoverActions = [:]
+            return hoverKeys = [:]
+        }
         // The keys are gathered first and compared with the ones registered: a pointer that crosses from the record
         // to the waveform changes a handful of them, and registering all of them again took 60 to 90 calls each time.
         var next: [HoverKey: () -> Void] = [:]
@@ -10678,6 +10799,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Registers the keys that weren't registered yet and frees the ones that are no longer wanted.
     /// A key that waits for its hold counts as released when its hotkey goes, since its release would never arrive.
     private func registerHoverKeys(_ next: [HoverKey: () -> Void]) {
+        hoverActions = next
         for key in hoverKeys.keys where next[key] == nil {
             hoverKeys[key] = nil
             if heldKey?.code == key.code { releaseKey(key.code) }

@@ -24,12 +24,6 @@ final class LibraryWindow: NSWindow {
         title = "Library"
         titlebarAppearsTransparent = true
         titleVisibility = .hidden
-        // A toolbar of the compact kind gives the title row the height of the tabs, which keeps the traffic lights level
-        // with them.
-        let toolbar = NSToolbar(identifier: "Library")
-        toolbar.showsBaselineSeparator = false
-        self.toolbar = toolbar
-        toolbarStyle = .unifiedCompact
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
@@ -44,6 +38,27 @@ final class LibraryWindow: NSWindow {
         frame.origin.y = frame.maxY - Self.shelfHeight
         frame.size = CGSize(width: Self.width, height: Self.shelfHeight)
         setFrame(frame, display: false)
+        // AppKit lays the traffic lights out again when the window resizes or changes its key state.
+        for name in [NSWindow.didResizeNotification, NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                     NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification]
+        {
+            NotificationCenter.default.addObserver(self, selector: #selector(placeTrafficLights), name: name, object: self)
+        }
+        placeTrafficLights()
+    }
+
+    /// The middle of the tabs, from the top of the window, where the traffic lights line up with them.
+    static let titleRowMiddle: CGFloat = 19.5
+
+    /// The traffic lights move down to the middle of the tabs. A toolbar would make the title row that tall, but it
+    /// takes the clicks on the tabs under it once the window is key.
+    @objc private func placeTrafficLights() {
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            guard let button = standardWindowButton(kind), let row = button.superview else { continue }
+            let middle = row.isFlipped ? Self.titleRowMiddle : row.bounds.height - Self.titleRowMiddle
+            let y = (middle - button.frame.height / 2).rounded()
+            if button.frame.origin.y != y { button.setFrameOrigin(NSPoint(x: button.frame.origin.x, y: y)) }
+        }
     }
 
     override func performMiniaturize(_: Any?) { onMinimize() }
@@ -59,6 +74,11 @@ final class LibraryWindow: NSWindow {
         var target = frame
         target.origin.y = frame.maxY - total
         target.size.height = total
+        // A glass that grows, as with the lyrics or the stems, lifts the window as far as the top of the screen to keep
+        // its bottom on the screen.
+        if let visible = screen?.visibleFrame, target.minY < visible.minY {
+            target.origin.y = min(visible.minY, visible.maxY - total)
+        }
         setFrame(target, display: true, animate: animated && isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 }
