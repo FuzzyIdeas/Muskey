@@ -87,31 +87,8 @@ enum AlbumOrder: String, CaseIterable, Sendable {
         return drawn.compactMap { byID[$0] } + albums.filter { !seen.contains($0.id) }
     }
 
-    /// Albums played often and albums never played, in turns, so a grid has both familiar and new music. Played
-    /// albums are drawn with odds that grow with their plays, the others at random. Once one kind runs out, the
-    /// other fills the rest.
+    /// Albums played often and albums never played, in turns (`SmartOrder`, which the Mac's vinyl cabinet uses too).
     static func smart(_ albums: [Album], plays: (Album) -> Int, using random: inout some RandomNumberGenerator) -> [Album] {
-        var played: [(album: Album, key: Double)] = []
-        var fresh: [Album] = []
-        for album in albums {
-            let count = plays(album)
-            if count > 0 {
-                // A weighted draw without repeats: each album's key is a random number raised to 1 / weight, and the
-                // largest keys come first.
-                let u = Double.random(in: Double.ulpOfOne ..< 1, using: &random)
-                played.append((album, pow(u, 1 / Double(count))))
-            } else {
-                fresh.append(album)
-            }
-        }
-        let familiar = played.sorted { $0.key > $1.key }.map(\.album)
-        fresh.shuffle(using: &random)
-        var order: [Album] = []
-        order.reserveCapacity(albums.count)
-        for i in 0 ..< max(familiar.count, fresh.count) {
-            if i < familiar.count { order.append(familiar[i]) }
-            if i < fresh.count { order.append(fresh[i]) }
-        }
-        return order
+        SmartOrder.arrange(albums, plays: plays, using: &random)
     }
 }

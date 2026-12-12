@@ -3355,7 +3355,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         model.onMore = { [weak self] in self?.showMoreMenu() }
         filePlayer.onQueue = { [weak self] in self?.syncQueue() }
-        filePlayer.onStarted = { url, song in RecentSongs.add(url, song: song) }
+        filePlayer.onStarted = { url, song in
+            RecentSongs.add(url, song: song)
+            SongPlays.add(url)
+        }
         model.onRecentPlay = { [weak self] song in
             self?.log("recents: playing \(song.folder == song.url ? "a folder" : song.url.isFileURL ? "a file" : "a link")")
             self?.open([song.url])

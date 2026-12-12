@@ -63,6 +63,39 @@ enum RecentSongs {
     }
 }
 
+/// How many times Muskey Player started each song file, by path, for the Smart order of the vinyl cabinet. The iPhone
+/// counts the songs of each album that start playing in the same way. Kept in the defaults as `songPlays`. Main thread
+/// only.
+enum SongPlays {
+    private static let key = "songPlays"
+    private static let limit = 5000
+    private static var counts: [String: Int] = UserDefaults.standard.dictionary(forKey: key) as? [String: Int] ?? [:]
+
+    static func add(_ url: URL) {
+        guard url.isFileURL else { return }
+        counts[url.standardizedFileURL.path, default: 0] += 1
+        // The songs played least go first, once the list is longer than any library plays through.
+        if counts.count > limit {
+            for (path, _) in counts.sorted(by: { $0.value < $1.value }).prefix(counts.count - limit) { counts[path] = nil }
+        }
+        UserDefaults.standard.set(counts, forKey: key)
+    }
+
+    /// The plays of an album's songs, and at least one for an album with a song in Recents, which covers the songs
+    /// played before Muskey counted them.
+    static func of(_ album: MacAlbum, recents: Set<String>) -> Int {
+        let paths = album.songs.map { $0.url.standardizedFileURL.path }
+        let counted = paths.reduce(0) { $0 + (counts[$1] ?? 0) }
+        if counted > 0 { return counted }
+        return paths.contains(where: recents.contains) ? 1 : 0
+    }
+
+    /// The paths of the files in Recents, for `of(_:recents:)`.
+    static func recentPaths() -> Set<String> {
+        Set(RecentSongs.load().lazy.filter(\.url.isFileURL).map { $0.url.standardizedFileURL.path })
+    }
+}
+
 /// Which paths are on a network volume, from the list of mounts that the kernel keeps, which answers at once also when
 /// a server doesn't.
 enum Volumes {

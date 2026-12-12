@@ -60,10 +60,10 @@ enum LibraryView: String, CaseIterable, Identifiable {
     }
 }
 
-/// The order of the riffle of every album. The iPhone's Smart order draws from play counts, which the Mac doesn't
-/// keep, so the Mac has the orders that its tags and files give instead, and Random. S goes to the next one.
+/// The order of the riffle of every album: the orders that the tags and files give, the iPhone's Smart order of
+/// familiar and new albums, and Random. S goes to the next one.
 enum LibraryOrder: String, CaseIterable, Identifiable {
-    case artist, title, added, random
+    case artist, title, added, smart, random
 
     var id: String { rawValue }
 
@@ -72,6 +72,7 @@ enum LibraryOrder: String, CaseIterable, Identifiable {
         case .artist: "Artist"
         case .title: "Title"
         case .added: "Recently added"
+        case .smart: "Smart"
         case .random: "Random"
         }
     }
@@ -230,8 +231,15 @@ struct LibraryArtist: Identifiable, Equatable {
             }
         case .added:
             return albums.sorted { $0.added > $1.added }
-        case .random:
-            if drawn.isEmpty { drawn = albums.shuffled().map(\.id) }
+        case .smart, .random:
+            if drawn.isEmpty {
+                if order == .smart {
+                    let recents = SongPlays.recentPaths()
+                    drawn = SmartOrder.arrange(albums) { SongPlays.of($0, recents: recents) }.map(\.id)
+                } else {
+                    drawn = albums.shuffled().map(\.id)
+                }
+            }
             // Albums that the draw didn't have, as while tags are read, come after it.
             let byID = Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let known = Set(drawn)
@@ -239,16 +247,17 @@ struct LibraryArtist: Identifiable, Equatable {
         }
     }
 
-    /// Picks an order of the riffle, kept for the next time. Random draws again each time it is picked.
+    /// Picks an order of the riffle, kept for the next time. Smart and Random draw again each time they are picked.
     func setOrder(_ order: LibraryOrder) {
-        if order == .random { drawn = [] }
+        let draws = order == .smart || order == .random
+        if draws { drawn = [] }
         let changed = order != self.order
         self.order = order
         if remembers { UserDefaults.standard.set(order.rawValue, forKey: "libraryOrder") }
         log("albums: ordered by \(order.title)")
         arrange(switching: true)
         // A new draw puts another album in front.
-        if !changed || order == .random, flow.front != 0 { flow.jump(to: 0) }
+        if !changed || draws, flow.front != 0 { flow.jump(to: 0) }
     }
 
     /// The orders in a menu under the button of the order, at `frame` in the window, with a check on the one in use.
