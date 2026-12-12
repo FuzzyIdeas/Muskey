@@ -4746,7 +4746,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if case .seeking = karaokeRestart { return true }
                 return false
             }()),
-            keepKey: keptKey != nil, keepTempo: keptSpeed != nil, keepInstruments: keptStems != nil
+            keepKey: keptKey != nil, keepTempo: keptSpeed != nil, keepInstruments: keptStems != nil,
+            album: track?.album
         )
     }
 
@@ -6393,7 +6394,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// found, with its key beside it.
     @objc private func jumpFromMenu() { toggleJump() }
 
-    private func showMoreMenu() {
+    private func showMoreMenu() { showMoreMenu(linksRead: false) }
+
+    private func showMoreMenu(linksRead: Bool) {
+        // The links that the file of the song keeps are read first, which takes a moment once per song.
+        if !linksRead, playsInFilePlayer, let path = filePlayer.current?.path, SourceLinkFiles.shared.cached(path) == nil {
+            Task { @MainActor in
+                _ = await SourceLinkFiles.shared.read(path)
+                self.showMoreMenu(linksRead: true)
+            }
+            return
+        }
         if !model.picking, model.shown { pickKey() }
         let menu = NSMenu()
         func item(_ title: String, _ action: Selector, key: String = "", modifiers: NSEvent.ModifierFlags = [], on: Bool = false, enabled: Bool = true) {
@@ -6416,6 +6427,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if hasSong {
             if !model.lyricsFocus { item("Transcribe Notes…", #selector(notesFromMenu), key: "t", on: model.notesPicking != nil) }
             if keyed { item("Karaoke", #selector(karaokeFromMenu), key: "k", modifiers: .command, on: model.lyricsFocus) }
+            if let links = linksMenu() {
+                let item = NSMenuItem(title: "Links", action: nil, keyEquivalent: "")
+                item.submenu = links
+                menu.addItem(item)
+            }
             menu.addItem(.separator())
         }
         item("Waveform", #selector(toggleWaveformFromMenu), key: "w", on: model.waveformShown)
@@ -6450,6 +6466,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         item("Settings…", #selector(showSettings), key: ",", modifiers: .command)
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+
+    /// The Links submenu of the ⋯ menu: the song, its album and its artist on other sites, with the page that a song
+    /// of Muskey Player was downloaded from. Nil without a title, and the album and the artist need their names.
+    private func linksMenu() -> NSMenu? {
+        guard let track = nowPlaying.track, let title = track.title, !title.isEmpty else { return nil }
+        let artist = track.artist.flatMap { $0.isEmpty ? nil : $0 }
+        let album = track.album.flatMap { $0.isEmpty ? nil : $0 }
+        let links = playsInFilePlayer ? filePlayer.current.flatMap { SourceLinkFiles.shared.cached($0.path) } : nil
+        let menu = NSMenu()
+        OutLinkMenu.add(.song(title, artist: artist, album: album, duration: track.duration, source: links?.song), header: "Song", to: menu)
+        if let album, artist != nil {
+            OutLinkMenu.add(.album(album, artist: artist, source: links?.album), header: "Album", to: menu)
+        }
+        if let artist { OutLinkMenu.add(.artist(artist), header: artist, to: menu) }
+        return menu.items.isEmpty ? nil : menu
     }
 
     /// The previous or next song, from the buttons beside the record or a swipe over the HUD. The player gets the

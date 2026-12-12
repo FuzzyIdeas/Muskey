@@ -157,6 +157,11 @@ struct WebNotes: Encodable {
         var keepKey = false
         var keepTempo = false
         var keepInstruments = false
+        /// The album of the song, which its links search for.
+        var album: String? = nil
+        /// The song on other sites: the page that it was downloaded from, YouTube, Spotify and Noiseblend, without the
+        /// links that Noiseblend hasn't named yet.
+        var links: [OutLink]? = nil
 
         struct Loop: Encodable {
             let start: Double
@@ -238,7 +243,7 @@ struct WebNotes: Encodable {
         "repeat", "checkmark", "exclamationmark.triangle.fill", "square.and.arrow.down", "arrow.down.app", "square.and.arrow.up", "folder", "gearshape", "arrow.counterclockwise",
         "mic.fill", "stop.fill", "trash", "speaker.slash.fill", "aqi.medium", "text.bubble.fill", "record.circle",
         "backward.fill", "forward.fill", "backward.end", "forward.end", "repeat.1", "hand.tap", "lock.fill", "lock.open",
-        "magnifyingglass", "person.fill", "square.stack",
+        "magnifyingglass", "person.fill", "square.stack", "arrow.up.right",
     ]
 
     /// The icon of a running app, 96 pixels square. Only running apps, so the page can't ask what else is installed.
@@ -486,6 +491,7 @@ struct WebNotes: Encodable {
             guard var state = await MainActor.run(body: { shared.state() }) else { return .notFound }
             if let file = state.file { state.song = await shared.songID(file: file) }
             state.listeners = WebStream.shared.listeners
+            state.links = await Self.links(of: state, shown: request.query["view"] == "song")
             return json(state)
         case "api/nowcover" where reads && parts.count == 2:
             guard let jpeg = await MainActor.run(body: { shared.nowCoverJPEG() }) else { return .notFound }
@@ -1048,6 +1054,26 @@ struct WebNotes: Encodable {
         /// and the link of its album or playlist, which the file keeps.
         var source: String?
         var albumSource: String?
+    }
+
+    /// The links of the song that plays for the phone's dock. While the phone shows the song, Noiseblend is asked once
+    /// for its Spotify page, with Online key lookup, and the next state has the page in place of the search.
+    nonisolated static func links(of state: State, shown: Bool) async -> [OutLink]? {
+        guard let title = state.title, !title.isEmpty else { return nil }
+        var source: SourceLinks.Pair?
+        if let file = state.file { source = await SourceLinkFiles.shared.read(file) }
+        let subject = LinkSubject.song(title, artist: state.artist.flatMap { $0.isEmpty ? nil : $0 }, album: state.album,
+                                       duration: state.duration, source: source?.song)
+        let links = OnlineLinks.shared.links(for: subject)
+        if shown, links.contains(where: \.resolvable) {
+            Task.detached(priority: .utility) { _ = await OnlineLinks.shared.id(for: subject, timeout: 10) }
+        }
+        // The phone opens a link in a page of its own, so a link that Noiseblend names on the click stays a search.
+        return links.filter { !($0.kind == .noiseblend && $0.resolvable) }.map { link in
+            var link = link
+            link.resolvable = false
+            return link
+        }
     }
 
     /// A change to the song that plays on the Mac: a key like `+2` or `Am`, a speed and the instruments to play.

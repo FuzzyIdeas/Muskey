@@ -163,6 +163,7 @@ struct DockSheet: View {
                 TranscribeButton(ui: ui)
                     .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
             }
+            LinksSection()
         }
         .animation(.snappy(duration: 0.28), value: ui.transcribeWide)
     }

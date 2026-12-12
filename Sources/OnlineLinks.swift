@@ -118,6 +118,8 @@ actor OnlineLinks {
             pausedUntil = Date() + seconds
             return nil
         case .failed:
+            // Not kept, but the phone's page asks again with every state it reads, so nothing is asked for a minute.
+            pausedUntil = Date() + 60
             return nil
         }
     }

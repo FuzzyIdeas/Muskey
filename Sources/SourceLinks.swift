@@ -217,12 +217,17 @@ enum SourceLinks {
         return best
     }
 
-    /// Letters, digits and `-._~` stay, everything else is percent-escaped, so a name with `&` or `+` stays one value.
+    /// A search that stays a search when it is opened. A Spotify search that Noiseblend may turn into the page counts as
+    /// the page.
+    static func isSearch(_ link: OutLink) -> Bool { link.search && !link.resolvable }
+
+    /// ASCII letters, digits and `-._~` stay, everything else is percent-escaped, so a name with `&`, `+` or `é` stays
+    /// one value of a valid link.
     static func escape(_ text: String) -> String {
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~")
-        return text.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+        text.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
     }
+
+    private static let unreserved = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
 }
 
 /// The links of files that were read once, by path, for as long as each file keeps its date: the song that plays,

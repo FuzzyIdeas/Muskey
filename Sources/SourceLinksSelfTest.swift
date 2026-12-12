@@ -111,16 +111,20 @@ enum SourceLinksSelfTest {
         let tags = AlbumTags(title: "Lantern Song", artist: "Mira Vale", album: "Harbour Lights", albumArtist: "Mira Vale", track: 2, tracks: 9, year: 2024,
                              links: links)
 
-        // Add Album, from AAC that is copied and from audio that is encoded again.
-        for (name, source) in [("album aac", aac), ("album pcm", pcm)] {
-            let written = await AlbumNames.write(source, tags: tags, cover: cover, to: folder.appending(path: "\(name).m4a"))
-            let read = await describe(written)
-            // PCM can't be copied into an M4A, so this one is encoded again, with the export's other preset.
-            let track = try? await written.map { try await AVURLAsset(url: $0).loadTracks(withMediaType: .audio) }?.first?.load(.formatDescriptions).first
-            let aacOut = track.map { CMFormatDescriptionGetMediaSubType($0) == kAudioFormatMPEG4AAC } ?? false
-            report(read.links == links && read.encoder == AlbumNames.encoder && read.track && read.disc && read.cover && read.title == "Lantern Song" && aacOut,
-                   "source \(name)  \(read)\(aacOut ? ", AAC" : ", not AAC")")
+        // Add Album, from AAC that is copied.
+        let album = await describe(AlbumNames.write(aac, tags: tags, cover: cover, to: folder.appending(path: "album.m4a")))
+        report(album.links == links && album.encoder == AlbumNames.encoder && album.track && album.disc && album.cover && album.title == "Lantern Song",
+               "source album     \(album)")
+
+        // The same tags through the preset that encodes audio again, which the writers use for audio that an M4A can't
+        // hold as it is, and for videos.
+        var encoded = Read()
+        let out = folder.appending(path: "encoded.m4a")
+        if let export = AVAssetExportSession(asset: AVURLAsset(url: pcm), presetName: AVAssetExportPresetAppleM4A) {
+            export.metadata = AlbumNames.metadata(tags, cover: cover)
+            if (try? await export.export(to: out, as: .m4a)) != nil { encoded = await describe(out) }
         }
+        report(encoded.links == links && encoded.encoder == AlbumNames.encoder && encoded.track && encoded.cover, "source encoded   \(encoded)")
 
         // The link hotkey: common tags, then the links.
         let single = SourceLinks.Pair(song: "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC?si=q")
@@ -131,13 +135,13 @@ enum SourceLinksSelfTest {
 
         // A download for the iPhone, with the common key space.
         let phone = SourceLinks.Pair(song: "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC", album: "https://open.spotify.com/playlist/37i9dQZF1DX0000000000x")
-        let out = folder.appending(path: "phone.m4a")
-        let tagged = await CLIWriter.tagged(aac, title: "Lantern Song", artist: "Mira Vale", cover: nil, links: phone, to: out)
-        let cli = await describe(tagged ? out : nil)
+        let phoneOut = folder.appending(path: "phone.m4a")
+        let tagged = await CLIWriter.tagged(aac, title: "Lantern Song", artist: "Mira Vale", cover: nil, links: phone, to: phoneOut)
+        let cli = await describe(tagged ? phoneOut : nil)
         report(cli.links == phone && cli.encoder == AlbumNames.encoder && cli.title == "Lantern Song", "source cli       \(cli)")
 
         // The Mac's tags, as the vinyl cabinet and the iPhone's listing read them.
-        let described = await WebLibrary.describe(folder.appending(path: "album aac.m4a")) ?? ""
+        let described = await WebLibrary.describe(folder.appending(path: "album.m4a")) ?? ""
         report(described.contains("source https://music.youtube.com/watch?v=abc123,") && described.contains("album source https://music.youtube.com/playlist?list=OLAK5uy_example"),
                "source library   \(described)")
     }

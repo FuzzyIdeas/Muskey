@@ -564,6 +564,12 @@ struct LibraryArtist: Identifiable, Equatable {
         }
         menu.addItem(.separator())
         item("Show in Finder", #selector(CabinetMenuTarget.showInFinder))
+        // A folder without tags is named after the folder, which no other site knows.
+        if !album.untagged {
+            menu.addItem(.separator())
+            OutLinkMenu.add(.album(album.title, artist: album.artist, source: album.source), header: "Album", to: menu)
+            OutLinkMenu.add(.artist(album.artist), header: album.artist, to: menu)
+        }
         menuShown(true)
         NSMenu.popUpContextMenu(menu, with: event, for: view)
         menuShown(false)

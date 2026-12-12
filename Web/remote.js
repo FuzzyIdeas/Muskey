@@ -1006,6 +1006,7 @@
 
     function drawSong() {
         drawRecordingSong();
+        drawLinks();
         const song = `${state.title}\n${state.artist}`;
         if (song !== zoomSong) {
             zoomSong = song;
@@ -5892,6 +5893,29 @@
             if (at !== undefined) mark.style.left = `${(at * 100).toFixed(1)}%`;
             entry.row.classList.toggle("lit", heard === kind.name);
         }
+    }
+
+    /** The song on other sites, in the dock: the page that it was downloaded from, YouTube, Spotify and Noiseblend. A
+     * search shows a magnifying glass and a page shows an arrow. */
+    let drawnLinks = "";
+    function drawLinks() {
+        const links = (state?.links ?? []).filter((link) => /^https?:\/\//.test(link.url));
+        const key = JSON.stringify(links);
+        if (key === drawnLinks) return;
+        drawnLinks = key;
+        $("links-section").hidden = links.length === 0;
+        $("out-links").replaceChildren(...links.map((link) => {
+            const anchor = document.createElement("a");
+            anchor.className = "keep out-link";
+            anchor.href = link.url;
+            anchor.target = "_blank";
+            anchor.rel = "noopener noreferrer";
+            const icon = document.createElement("span");
+            icon.className = "icon";
+            icon.style.setProperty("--symbol", `url(/api/symbol/${link.search ? "magnifyingglass" : "arrow.up.right"})`);
+            anchor.append(icon, document.createTextNode(link.title));
+            return anchor;
+        }));
     }
 
     const recordRows = senseRows($("rec-sensitivity"));

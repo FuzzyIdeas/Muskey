@@ -351,6 +351,14 @@ struct SongsOpenAlbumHeader: View {
                         }
                         Divider()
                     }
+                    // A folder without tags is named after the folder, and Singles and Live collect several albums,
+                    // which no other site knows.
+                    if !album.untagged {
+                        if album.shelf == nil {
+                            OutLinkMenuSection(subject: .album(album.title, artist: album.artist, source: album.sourceLink), header: "Links")
+                        }
+                        OutLinkMenuSection(subject: .artist(album.artist), header: album.artist)
+                    }
                     Button { state.hide(.album(album)) } label: { Label("Hide Album", systemImage: "eye.slash") }
                     if !album.untagged {
                         Button { state.hide(.artist(album.artist)) } label: { Label("Hide Artist", systemImage: "eye.slash") }
