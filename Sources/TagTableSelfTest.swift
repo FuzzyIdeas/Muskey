@@ -249,6 +249,13 @@ enum TagTableSelfTest {
                      "keep: the typed tags are in the file")
         report.check(moved.count == 1 && relaunched.songs.map(\.id) != [song!.id] && relaunched.songs.count == 1, "keep: the song leaves the list")
         report.check(!fm.fileExists(atPath: file.deletingLastPathComponent().path), "keep: the song's empty folder goes")
+        // ⌘Z right after Keep takes the typed tags back in the library, never at the place in Downloads that the song left.
+        let undone = await TagEdit.undo()
+        report.check(undone?.failed.isEmpty == true && undone?.done.first.map { TagTableModel.same($0.to, target) } == true
+            && fm.fileExists(atPath: target.path) && !fm.fileExists(atPath: file.path),
+            "keep: undo after Keep works on the song in the library, not on its old place in Downloads")
+        let undoneTags = try await TagEdit.read(target)
+        report.check(undoneTags.title == "Low Tide (Official Video)" && undoneTags.artist == "JuneHarlowVEVO", "keep: undo after Keep puts the old tags back")
 
         let third = WaitingDownloads(folder: staging)
         third.trash = { try FileManager.default.removeItem(at: $0) }

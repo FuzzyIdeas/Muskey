@@ -184,6 +184,7 @@ struct WaitingSong: Codable, Identifiable, Equatable, Sendable {
             if fm.fileExists(atPath: file.path) {
                 do { try trash(file) } catch { log.error("downloads: a removed song couldn't go to the Trash: \(error.localizedDescription, privacy: .public)") }
             }
+            Task { await TagEdit.forget(file) }
             songs.removeAll { $0.id == id }
             removeEmptyFolders(from: file.deletingLastPathComponent())
             removed += 1
@@ -233,6 +234,8 @@ struct WaitingSong: Codable, Identifiable, Equatable, Sendable {
             do {
                 // A library on another disk takes a copy, which stays off the main thread.
                 let to = try await Task.detached(priority: .userInitiated) { try Self.move(from, to: target) }.value
+                // The tags written here and on the back of the record are taken back in the library, never here.
+                await TagEdit.moved(from: from, to: to)
                 onMoved(from, to)
                 songs.removeAll { $0.id == song.id }
                 removeEmptyFolders(from: from.deletingLastPathComponent())

@@ -332,6 +332,17 @@ enum TagEdit {
         get async { await TagEditActor.shared.canUndo }
     }
 
+    /// A file that moved outside `apply`, like a download kept in the library: the undo steps follow it to its new
+    /// place, so an undo never writes to the place it left.
+    static func moved(from: URL, to: URL) async {
+        await TagEditActor.shared.moved(from: from, to: to)
+    }
+
+    /// A file that went away outside `apply`, like a download moved to the Trash: its undo steps go too.
+    static func forget(_ url: URL) async {
+        await TagEditActor.shared.forget(url)
+    }
+
     // MARK: Helpers
 
     /// The freeform key of the page that a download came from: the `source` atom of `SourceLinks.songIdentifier`. The
@@ -438,6 +449,27 @@ enum TagEdit {
     private static let maxSteps = 30
 
     var canUndo: Bool { !steps.isEmpty }
+
+    /// The path of a file with the links of its folder resolved, also after the file went away.
+    private static func key(_ url: URL) -> String {
+        TagEdit.resolved(url.deletingLastPathComponent()).appending(path: url.lastPathComponent).path
+    }
+
+    func moved(from: URL, to: URL) {
+        let old = Self.key(from)
+        // Spelled the way `apply` spells the files it writes, so an undo finds the file where it already is.
+        let to = TagEdit.resolved(to)
+        func follow(_ url: URL) -> URL { TagEdit.samePath(Self.key(url), old) ? to : url }
+        steps = steps.map { step in Step(entries: step.entries.map { Step.Entry(now: follow($0.now), was: follow($0.was), back: $0.back) }) }
+    }
+
+    func forget(_ url: URL) {
+        let gone = Self.key(url)
+        steps = steps.compactMap { step in
+            let entries = step.entries.filter { !TagEdit.samePath(Self.key($0.now), gone) }
+            return entries.isEmpty ? nil : Step(entries: entries)
+        }
+    }
 
     func undo() async -> TagEdit.Result? {
         guard let step = steps.popLast() else { return nil }

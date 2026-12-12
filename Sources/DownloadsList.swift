@@ -72,6 +72,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
             return row
         }
         let first = table.rows.isEmpty
+        // A song that was kept or removed never comes back with ⌘Z, at the place it left.
+        if !Set(table.rows.map(\.id)).isSubset(of: Set(rows.map(\.id))) { table.forgetHistory() }
         table.replace(rows: rows)
         // The newest song starts with its Title selected, ready to be typed over.
         if first, !rows.isEmpty { table.click(TagCell(row: 0, field: .title)) }

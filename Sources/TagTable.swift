@@ -485,6 +485,15 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
 
     var canUndo: Bool { !history.isEmpty }
 
+    /// The cells that the edited cell's value goes into on Return: the selected cells of its column, or itself.
+    var editTargets: Int {
+        guard let editing, editing.row != nil, selection.contains(editing) else { return 1 }
+        return selection.filter { $0.field == editing.field && $0.row != nil }.count
+    }
+
+    /// Rows went away (kept or removed), so the changes before can't be taken back onto them.
+    func forgetHistory() { history = [] }
+
     /// The values of some fields of the rows, which the Downloads list keeps between launches.
     func restore(_ values: [String: [TagField: String]]) {
         for index in rows.indices {
