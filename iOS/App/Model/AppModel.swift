@@ -329,6 +329,8 @@ final class Library {
         index = scanned
         let songs = SongAnalysisStore.shared.apply(to: Self.songs(in: scanned))
         if songs != localSongs { localSongs = songs }
+        // The artists of the songs tell the artist of a downloaded video apart from its channel.
+        AlbumNames.rememberArtists(songs.map(\.artist))
         if scanned != previous { Task.detached(priority: .utility) { Self.saveIndex(scanned) } }
         libraryLog.info("Library: \(self.localSongs.count) songs in \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(read) files read")
     }

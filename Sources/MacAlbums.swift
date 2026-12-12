@@ -51,6 +51,7 @@ enum MacAlbums {
                 byID[id] = (album, artist, tag?.artist == nil, song.added, [entry])
             }
         }
+        AlbumNames.rememberArtists(byID.values.filter { !$0.untagged }.map(\.artist))
         let albums = order.compactMap { id -> MacAlbum? in
             guard let group = byID[id] else { return nil }
             let songs = group.songs.sorted { a, b in
@@ -65,6 +66,15 @@ enum MacAlbums {
             if artists != .orderedSame { return artists == .orderedAscending }
             return a.title.localizedStandardCompare(b.title) == .orderedAscending
         }
+    }
+
+    /// Reads the artists of the music folders for the names of downloaded videos, when the vinyl cabinet hasn't read
+    /// them yet.
+    static func rememberArtists() async {
+        guard !AlbumNames.knowsArtists, !Preferences.shared.remoteFolders.isEmpty else { return }
+        let index = await WebRemote.shared.folderIndex()
+        let read = await WebLibrary.shared.albumTags(index)
+        _ = group(index, tags: read.tags)
     }
 
     /// The album that holds a file of the music folders, with its songs in order. Nil for a file outside the folders.

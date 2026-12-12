@@ -838,6 +838,8 @@ final class LinkDownload: NSObject, URLSessionDownloadDelegate {
     /// a list, like a playlist or a YouTube search for a Spotify song, only the first song downloads.
     private func downloadPage(updated: Bool) {
         guard let downloader = Downloader.find() else { return finish(nil) }
+        // The artists of the library tell the artist of a video apart from its channel.
+        Task.detached(priority: .utility) { await MacAlbums.rememberArtists() }
         let base = "page-\(Self.key(url))"
         var arguments = ["--ignore-config", "--no-playlist", "--playlist-items", "1", "--no-mtime", "--no-part", "--write-info-json", "--no-write-playlist-metafiles",
                          "-o", folder.appending(path: "\(base).download.%(ext)s").path,
@@ -1013,18 +1015,8 @@ final class LinkDownload: NSObject, URLSessionDownloadDelegate {
         var song: (title: String?, artist: String?) {
             if let track, !track.isEmpty, let artist, !artist.isEmpty { return (track, artist.components(separatedBy: ", ").first) }
             guard let title else { return (nil, nil) }
-            let channel = Self.channelName(uploader ?? channel ?? "")
-            if let dash = title.range(of: " - ") ?? title.range(of: " – ") {
-                let named = String(title[..<dash.lowerBound]).trimmingCharacters(in: .whitespaces)
-                let rest = String(title[dash.upperBound...]).trimmingCharacters(in: .whitespaces)
-                // Some channels write `Title - Artist`, which the channel's name gives away when it is the artist after
-                // the dash and not before it.
-                if !channel.isEmpty, LyricsFinder.sameArtist(rest, channel), !LyricsFinder.sameArtist(named, channel) {
-                    return (LyricsFinder.clean(named, artist: rest).title, rest)
-                }
-                return (LyricsFinder.clean(rest, artist: named).title, named)
-            }
-            return (LyricsFinder.clean(title, artist: channel).title, channel.isEmpty ? nil : channel)
+            let named = AlbumNames.song(title: title, channel: uploader ?? channel)
+            return (named.title, named.artist)
         }
 
         /// `Artist - Topic`, `ArtistVEVO` and `Artist Official` name the artist.

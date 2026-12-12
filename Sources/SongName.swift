@@ -70,5 +70,31 @@ enum SongName {
         ]
         let raw = pages.filter { $0.0?.title != $0.1 || $0.0?.artist != $0.2 }.map { "\($0.1) → \($0.0?.title ?? "nil") by \($0.0?.artist ?? "nil")" }
         report(raw.isEmpty, "a page that downloads shows its cleaned title and artist\(raw.isEmpty ? "" : ": " + raw.joined(separator: ", "))")
+
+        // Channels of sessions and labels name the artist in the title, next to the show.
+        let sessions: [(String, String?, String, String?)] = [
+            ("MIRA VALE | HARBOUR SESSIONS", "Northside TV", "Harbour Sessions", "Mira Vale"),
+            ("Mira Vale - Low Tide | Harbour Sessions", "Northside TV", "Low Tide (Harbour Sessions)", "Mira Vale"),
+            ("Harbour Sessions - Mira Vale", "Northside TV", "Harbour Sessions", "Mira Vale"),
+            ("June Harlow - Slow Signal | A COLORS SHOW", "COLORS", "Slow Signal (A COLORS SHOW)", "June Harlow"),
+            ("Mira Vale: Tiny Desk Concert", "NPR Music", "Tiny Desk Concert", "Mira Vale"),
+            ("Low Tide | Official Video", "Mira Vale", "Low Tide", "Mira Vale"),
+            ("Low Tide (Live)", "Mira Vale", "Low Tide (Live)", "Mira Vale"),
+            ("Mira Vale - Low Tide (Official Video) | Live at the Dome", "Mira Vale", "Low Tide (Live at the Dome)", "Mira Vale"),
+            ("Slow Signal - June Harlow", "June Harlow - Topic", "Slow Signal", "June Harlow"),
+        ]
+        let misread = sessions.compactMap { title, channel, song, artist -> String? in
+            let named = AlbumNames.song(title: title, channel: channel)
+            return named.title == song && named.artist == artist ? nil : "\(title) → \(named.title) by \(named.artist ?? "nil")"
+        }
+        report(misread.isEmpty, "a video names its artist in the title before its channel\(misread.isEmpty ? "" : ": " + misread.joined(separator: ", "))")
+        AlbumNames.rememberArtists(["Mira Vale", "June Harlow"])
+        let library = [
+            AlbumNames.song(title: "Low Tide | MIRA VALE", channel: "Northside TV"),
+            AlbumNames.song(title: "MIRA VALE HARBOUR SESSIONS", channel: "Northside TV"),
+        ]
+        AlbumNames.rememberArtists([])
+        report(library[0] == ("Low Tide", "Mira Vale") && library[1] == ("Harbour Sessions", "Mira Vale"),
+               "an artist of the library in a video's title names its artist (\(library.map { "\($0.title) by \($0.artist ?? "nil")" }))")
     }
 }

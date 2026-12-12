@@ -2,6 +2,7 @@ import AVFoundation
 import CoreGraphics
 import Foundation
 import ImageIO
+import os
 import UniformTypeIdentifiers
 
 /// The tags of a song of an album that Add Album writes, the same on the Mac and on the iPhone.
@@ -89,21 +90,165 @@ enum AlbumNames {
         return trimmed.isEmpty ? title.trimmingCharacters(in: .whitespaces) : trimmed
     }
 
-    /// The title and the artist of a video in a playlist: `Artist - Title (Official Video)` on a video site, or the
-    /// title and the channel. An album of YouTube Music names its songs plainly, with the artist as the channel, and
-    /// its titles are kept as they are (`plain`), since a dash there belongs to the title.
+    /// The title and the artist of a video: `Artist - Title (Official Video)` on a video site, or the title and the
+    /// channel. An album of YouTube Music names its songs plainly, with the artist as the channel, and its titles are
+    /// kept as they are (`plain`), since a dash there belongs to the title.
+    ///
+    /// Channels of live sessions and labels name the artist in the title and the show next to it:
+    /// `MIRA VALE | HARBOUR SESSIONS` on a TV channel is a song by Mira Vale, and `June Harlow - Slow Signal | A COLORS
+    /// SHOW` is Slow Signal (A COLORS SHOW). The channel names the artist only when the title doesn't, and an artist of
+    /// the library that the title names wins, in the library's spelling.
     static func song(title: String, channel: String?, plain: Bool = false) -> (title: String, artist: String?) {
         let owner = channel.map(artistName).flatMap { $0.isEmpty ? nil : $0 }
-        if !plain, let dash = title.range(of: " - ") ?? title.range(of: " – ") {
-            let before = title[..<dash.lowerBound].trimmingCharacters(in: .whitespaces)
-            let after = title[dash.upperBound...].trimmingCharacters(in: .whitespaces)
-            // `Title - Artist` on the artist's channel gives itself away by the channel's name after the dash.
-            if let owner, LyricsFinder.sameArtist(after, owner), !LyricsFinder.sameArtist(before, owner) {
-                return (cleanTitle(before), after)
-            }
-            if !before.isEmpty, !after.isEmpty { return (cleanTitle(after), before) }
+        guard !plain else { return (cleanTitle(title), owner) }
+        func isOwner(_ part: String) -> Bool { owner.map { LyricsFinder.sameArtist(part, $0) } ?? false }
+        func named(_ part: String) -> Bool { knownArtist(part) != nil }
+        // Pieces like `Official Video` say nothing about the song.
+        var parts = pieces(of: title, at: [" | ", " ｜ ", " // ", " • "])
+        let useful = parts.filter { namesSeries($0) || !isJunk($0) }
+        if !useful.isEmpty { parts = useful }
+        // A colon parts the artist from a show only when one side names it: `Mira Vale: Tiny Desk Concert`.
+        if parts.count == 1, let colon = parts[0].range(of: ": ") {
+            let sides = [parts[0][..<colon.lowerBound], parts[0][colon.upperBound...]].map { $0.trimmingCharacters(in: .whitespaces) }
+            if !sides.contains(where: \.isEmpty), sides.contains(where: namesSeries), !sides.allSatisfy(namesSeries) { parts = sides }
         }
-        return (cleanTitle(title), owner)
+        var artist: String?
+        var song: String?
+        var shows: [String] = []
+        if let main = parts.first(where: { dash(in: $0) != nil }), let dash = dash(in: main) {
+            let before = main[..<dash.lowerBound].trimmingCharacters(in: .whitespaces)
+            let after = main[dash.upperBound...].trimmingCharacters(in: .whitespaces)
+            // `Title - Artist` gives itself away by the channel's name or an artist of the library after the dash, and a
+            // show before it: `Harbour Sessions - Mira Vale`.
+            let swapped = (isOwner(after) && !isOwner(before)) || (named(after) && !named(before))
+                || (namesSeries(before) && !namesSeries(after) && !named(before))
+            artist = swapped ? after : before
+            song = swapped ? before : after
+            // The other pieces name a show, which stays with the title, or the channel, which goes.
+            shows = parts.filter { $0 != main && namesSeries($0) }
+        } else if parts.count > 1 {
+            // `ARTIST | SHOW`, `Artist | Title` or `Title | Artist`: the show stays with the title, and the artist is
+            // the piece that names an artist of the library or the channel, or else the first one.
+            let rest = parts.filter { !namesSeries($0) || named($0) }
+            let names = rest.isEmpty ? parts : rest
+            shows = rest.isEmpty ? [] : parts.filter { !rest.contains($0) }
+            let found = names.first(where: named) ?? names.first(where: isOwner) ?? names[0]
+            artist = found
+            song = names.first { $0 != found }
+        } else if let lead = leadingArtist(in: parts[0]), owner.map({ knownArtist($0) == nil }) ?? true {
+            artist = lead.artist
+            shows = [lead.rest]
+        } else {
+            artist = owner
+            song = parts[0]
+        }
+        // A title in capitals, as channels of sessions write them, gets the usual capitals.
+        let letters = title.filter(\.isLetter)
+        let shouts = !letters.isEmpty && letters == letters.uppercased() && letters != letters.lowercased()
+        let cased = { (text: String) in shouts ? displayCase(text) : text }
+        let show = shows.map { cased(cleanTitle($0)) }.joined(separator: " ")
+        var name = song.map { cased(cleanTitle($0)) } ?? ""
+        if !show.isEmpty {
+            let shown = LyricsFinder.normalized(name).contains(LyricsFinder.normalized(show))
+            name = name.isEmpty ? show : shown ? name : "\(name) (\(show))"
+        }
+        if name.isEmpty { name = cleanTitle(title) }
+        return (name, artist.map { knownArtist($0) ?? cased($0) })
+    }
+
+    /// The text between the separators, without empty pieces.
+    private static func pieces(of text: String, at separators: [String]) -> [String] {
+        var parts = [text]
+        for separator in separators {
+            parts = parts.flatMap { $0.components(separatedBy: separator) }
+        }
+        let kept = parts.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return kept.isEmpty ? [text] : kept
+    }
+
+    /// The dash between the artist and the title.
+    private static func dash(in text: String) -> Range<String.Index>? {
+        let found = [" - ", " – ", " — "].compactMap { text.range(of: $0) }.min { $0.lowerBound < $1.lowerBound }
+        guard let found, !text[..<found.lowerBound].trimmingCharacters(in: .whitespaces).isEmpty,
+              !text[found.upperBound...].trimmingCharacters(in: .whitespaces).isEmpty
+        else { return nil }
+        return found
+    }
+
+    /// The words of what video sites add to a title, as in `(Official Video)`.
+    private static let junkWords: Set<String> = ["official", "video", "audio", "lyric", "lyrics", "visualizer", "visualiser", "videoclip", "hd", "hq", "4k", "mv"]
+
+    private static func words(_ text: String) -> [String] {
+        text.lowercased().folding(options: .diacriticInsensitive, locale: nil).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+    }
+
+    /// A piece of a video's title like `Official Music Video` or `4K`, with no other words.
+    private static func isJunk(_ text: String) -> Bool {
+        let found = words(text)
+        return !found.isEmpty && found.allSatisfy { junkWords.contains($0) || $0 == "music" || $0 == "clip" }
+    }
+
+    /// Words that name a show, a series of sessions or a live recording, which a channel writes next to the artist and
+    /// the song in a video's title.
+    private static let seriesWords = [
+        "session", "sessions", "live", "concert", "unplugged", "tiny desk", "colors show", "kexp", "audiotree", "sofar",
+        "jam in the van", "take away show", "blogotheque", "mahogany", "vevo dscvr", "full set", "full performance",
+        "showcase", "in studio", "live lounge", "livestream",
+    ]
+
+    /// Whether a piece of a video's title names a show or a session rather than a song or an artist.
+    static func namesSeries(_ text: String) -> Bool {
+        let joined = " " + words(text).joined(separator: " ") + " "
+        return seriesWords.contains { joined.contains(" \($0) ") }
+    }
+
+    /// A name in capitals, like `MIRA VALE`, in the usual capitals: `Mira Vale`. A single word stays as it is, since
+    /// bands like MGMT and ABBA write their names that way, and so do words of two letters, like DJ.
+    static func displayCase(_ name: String) -> String {
+        let parts = name.split(separator: " ")
+        let letters = name.filter(\.isLetter)
+        guard parts.count >= 2, !letters.isEmpty, letters == letters.uppercased(), letters != letters.lowercased() else { return name }
+        return parts.map { word in
+            word.count <= 2 ? String(word) : word.prefix(1).uppercased() + word.dropFirst().lowercased()
+        }.joined(separator: " ")
+    }
+
+    // MARK: Artists of the library
+
+    /// The artists of the library, by their name in `LyricsFinder.normalized` form, in the spelling the library writes
+    /// them. A video's title that names one of them gives away its artist.
+    private static let known = OSAllocatedUnfairLock<[String: String]>(initialState: [:])
+
+    /// Remembers the artists of the library, for telling the artist of a video apart from its channel and its show.
+    static func rememberArtists(_ artists: some Sequence<String>) {
+        var names: [String: String] = [:]
+        for artist in artists {
+            let key = LyricsFinder.normalized(artist)
+            if key.count >= 3, names[key] == nil { names[key] = artist }
+        }
+        known.withLock { $0 = names }
+    }
+
+    static var knowsArtists: Bool { known.withLock { !$0.isEmpty } }
+
+    /// The library's spelling of an artist that the text names, or nil.
+    static func knownArtist(_ text: String) -> String? {
+        let key = LyricsFinder.normalized(text)
+        guard key.count >= 3 else { return nil }
+        return known.withLock { $0[key] }
+    }
+
+    /// An artist of the library at the start of a title that names a show after it, with no dash or separator between
+    /// them: `Mira Vale Harbour Sessions`.
+    private static func leadingArtist(in title: String) -> (artist: String, rest: String)? {
+        let parts = title.split(separator: " ")
+        guard parts.count >= 2 else { return nil }
+        for count in stride(from: min(5, parts.count - 1), through: 1, by: -1) {
+            let rest = parts[count...].joined(separator: " ")
+            guard namesSeries(rest), let artist = knownArtist(parts[..<count].joined(separator: " ")) else { continue }
+            return (artist, rest)
+        }
+        return nil
     }
 
     // MARK: Files

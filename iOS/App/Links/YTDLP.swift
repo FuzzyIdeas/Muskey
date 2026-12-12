@@ -151,18 +151,8 @@ enum YTDLPParse {
             return (track, artist.components(separatedBy: ", ").first)
         }
         guard let title = page.title else { return (nil, nil) }
-        let channel = channelName(page.uploader ?? page.channel ?? "")
-        if let dash = title.range(of: " - ") ?? title.range(of: " – ") {
-            let named = String(title[..<dash.lowerBound]).trimmingCharacters(in: .whitespaces)
-            let rest = String(title[dash.upperBound...]).trimmingCharacters(in: .whitespaces)
-            // Some channels write `Title - Artist`, which the channel's name gives away when it is the artist after the
-            // dash and not before it.
-            if !channel.isEmpty, LyricsFinder.sameArtist(rest, channel), !LyricsFinder.sameArtist(named, channel) {
-                return (LyricsFinder.clean(named, artist: rest).title, rest)
-            }
-            return (LyricsFinder.clean(rest, artist: named).title, named)
-        }
-        return (LyricsFinder.clean(title, artist: channel).title, channel.isEmpty ? nil : channel)
+        let named = AlbumNames.song(title: title, channel: page.uploader ?? page.channel)
+        return (named.title, named.artist)
     }
 
     /// `Artist - Topic`, `ArtistVEVO` and `Artist Official` name the artist.

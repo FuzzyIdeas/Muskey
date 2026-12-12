@@ -40,6 +40,13 @@ final class YTDLPParseTests: XCTestCase {
         XCTAssertEqual(named.artist, "June Harlow")
     }
 
+    func testSessionChannelNamesTheArtistInTheTitle() throws {
+        let video = try page(#"{"title": "MIRA VALE | HARBOUR SESSIONS", "channel": "Northside TV"}"#)
+        let named = YTDLPParse.song(video)
+        XCTAssertEqual(named.title, "Harbour Sessions")
+        XCTAssertEqual(named.artist, "Mira Vale")
+    }
+
     func testPlaylistKeepsItsSongsAndDropsHiddenOnes() throws {
         let list = try page("""
         {"_type": "playlist", "title": "Album - Night Drive", "uploader": "Coastal RadioVEVO", "playlist_count": 40,
