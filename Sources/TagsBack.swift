@@ -59,7 +59,8 @@ struct TagsBack: View {
             }
             field(.artist, width: nil)
             field(.album, width: nil)
-            // The record's side in the wide layout has no width for Keep beside the hints, so it goes under them.
+            // The record's side in the wide layout has no width for Keep beside the hints, so it goes under them. The
+            // card keeps them at its foot, under the fields.
             if compact {
                 hints
                 HStack {
@@ -67,6 +68,7 @@ struct TagsBack: View {
                     keepButton
                 }
             } else {
+                Spacer(minLength: 0)
                 HStack(spacing: 10) {
                     hints
                     Spacer(minLength: 0)

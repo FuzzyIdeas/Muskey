@@ -241,18 +241,33 @@ struct DownloadsPill: View {
     @State private var hovering = false
 
     private var text: String { "\(count) \(count == 1 ? "download" : "downloads") waiting" }
+    /// Beside the ✕ of the wide layout, where a long key title starts close by.
+    private var short: String { "\(count) \(count == 1 ? "download" : "downloads")" }
 
     var body: some View {
         if compact {
             RoundButton(symbol: "arrow.down.circle", help: "Show the downloads that wait for Keep", label: text, labelAfter: true, palette: palette,
                         action: action)
+                // The count on the button, since its label shows only on hover.
+                .overlay(alignment: .topTrailing) {
+                    Text("\(count)")
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.ink)
+                        .padding(.horizontal, 4)
+                        .frame(minWidth: 14, minHeight: 14)
+                        .background(Capsule().fill(.background).overlay(Capsule().fill(palette.ink.opacity(0.14))))
+                        .fixedSize()
+                        .offset(x: 6, y: -5)
+                        .allowsHitTesting(false)
+                }
         } else {
             Button(action: action) {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.down.circle")
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(palette.muted)
-                    Text(text)
+                    Text(short)
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
                         .foregroundStyle(palette.ink)
                 }
@@ -265,7 +280,7 @@ struct DownloadsPill: View {
             .buttonStyle(.plain)
             .focusable(false)
             .onHover { hovering = $0 }
-            .help("Show the downloads that wait for Keep")
+            .help("Show the \(text)")
             .animation(.easeOut(duration: 0.12), value: hovering)
         }
     }

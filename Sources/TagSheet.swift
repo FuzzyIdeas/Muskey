@@ -400,13 +400,23 @@ struct TagSheetView: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 11) {
-                hint(["↑", "↓", "←", "→"], "cell")
-                hint(["↩"], "edit")
-                hint(["⇥"], "next")
-                hint(["⌘", "C"], "copy")
-                hint(["⌘", "V"], "paste")
-                if table.orders { hint(["⋮⋮"], "drag to reorder", gesture: true) }
-                hint(["⌘", "Z"], "undo")
+                // While a cell is typed into, the keys of the field: Return writes the value into every selected cell of
+                // its column.
+                if table.editing != nil {
+                    let targets = table.editTargets
+                    hint(["↩"], targets > 1 ? "set \(targets) cells" : "set")
+                    hint(["⇥"], "next")
+                    hint(["esc"], "cancel")
+                } else {
+                    hint(["↑", "↓", "←", "→"], "cell")
+                    hint(["⇧", "↑↓←→"], "select")
+                    hint(["↩"], "edit")
+                    hint(["⇥"], "next")
+                    hint(["⌘", "C"], "copy")
+                    hint(["⌘", "V"], "paste")
+                    if table.orders { hint(["⋮⋮"], "drag to reorder", gesture: true) }
+                    hint(["⌘", "Z"], "undo")
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             buttons
@@ -429,7 +439,9 @@ struct TagSheetView: View {
                     .fixedSize()
             }
             if sheet.review {
-                button("Remove", key: "⌘⌫", primary: false, enabled: true) { actions.remove() }
+                // Close leaves the album downloading into Downloads, and Remove stops it and throws its songs away.
+                button("Remove Album", key: "⌘⌫", primary: false, enabled: true) { actions.remove() }
+                button("Close", key: "esc", primary: false, enabled: true) { TagSheet.shared.close(force: true) }
             } else {
                 button("Cancel", key: "esc", primary: false, enabled: true) { TagSheet.shared.close(force: true) }
             }

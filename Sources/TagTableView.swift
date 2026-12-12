@@ -25,7 +25,8 @@ enum TagGrid {
         }
     }
 
-    static func weight(_ field: TagField) -> CGFloat { field == .title ? 1.5 : 1 }
+    /// Titles are set in a heavier weight, so their characters are wider.
+    static func weight(_ field: TagField) -> CGFloat { field == .title ? 1.1 : 1 }
 
     struct Column: Equatable {
         let field: TagField
@@ -55,16 +56,30 @@ enum TagGrid {
         }
     }
 
+    /// How wide a column wants to be, in characters: its longest value as the file has it, with the chip of a
+    /// suggestion or the pill of a failure beside it, between a floor that leaves an empty column room to type in and a
+    /// cap. Typed values don't count, so the columns stay still while cells are typed into.
+    @MainActor static func want(_ field: TagField, _ model: TagTableModel, review: Bool = false) -> CGFloat {
+        let longest = model.rows.map { row -> Int in
+            let value = field.value(of: row.original).count
+            let suggestion = row.suggestion[field]?.count ?? 0
+            let failure = field == .title && !review && model.mode != .downloads ? row.failure?.count ?? 0 : 0
+            return value + (suggestion > 0 ? suggestion + 4 : 0) + (failure > 0 ? failure + 4 : 0)
+        }.max() ?? 0
+        return CGFloat(min(max(longest, field == .title ? 16 : 14), 40)) * weight(field)
+    }
+
     @MainActor static func layout(_ model: TagTableModel, width: CGFloat, review: Bool) -> Layout {
         let lead = model.orders ? grip : inset
         let trail = model.mode == .downloads ? source + actions : review ? progress : inset
         let fixed = model.columns.compactMap(fixed).reduce(0, +)
-        let weights = model.columns.filter { self.fixed($0) == nil }.map(weight).reduce(0, +)
+        let wants = Dictionary(uniqueKeysWithValues: model.columns.filter { self.fixed($0) == nil }.map { ($0, want($0, model, review: review)) })
+        let weights = wants.values.reduce(0, +)
         let flexible = max(width - lead - trail - fixed, 80)
         var x = lead
         var columns: [Column] = []
         for field in model.columns {
-            let w = self.fixed(field) ?? (flexible * weight(field) / max(weights, 1)).rounded(.down)
+            let w = self.fixed(field) ?? (flexible * (wants[field] ?? 1) / max(weights, 1)).rounded(.down)
             columns.append(Column(field: field, x: x, width: w))
             x += w
         }
@@ -186,20 +201,25 @@ private struct TagRowView: View {
     let remove: (String) -> Void
     @Environment(\.renderingPreview) private var renderingPreview
 
+    @Environment(\.colorScheme) private var colorScheme
+
     private var dragged: Bool { model.drag?.rows.contains(index) == true }
     private var selectedRow: Bool { model.active?.row == index }
-    /// A song that can't be written shows why in place of the cells after its title.
+    /// A song that can't be written shows why at the end of its Title cell, and keeps its other values in sight.
     private var failed: Bool { row.failure != nil && !review && model.mode != .downloads }
-    private var columns: [TagGrid.Column] {
-        guard failed, let title = layout.columns.firstIndex(where: { $0.field == .title }) else { return layout.columns }
-        return Array(layout.columns.prefix(through: title))
+    private var titleColumn: TagGrid.Column? { layout.columns.first { $0.field == .title } }
+    /// About the width of the failure's text, and never more than 60% of the title's cell.
+    private var pillWidth: CGFloat { min(CGFloat(row.failure?.count ?? 0) * 6.6 + 22, (titleColumn?.width ?? 0) * 0.6) }
+
+    private func width(of column: TagGrid.Column) -> CGFloat {
+        failed && column.field == .title ? column.width - 4 - pillWidth - 4 : column.width - 4
     }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             // The row of the cell that the keys act on.
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(palette.ink.opacity(selectedRow ? 0.05 : 0))
+                .fill(palette.ink.opacity(selectedRow ? (colorScheme == .light ? 0.07 : 0.05) : 0))
                 .frame(width: layout.width - 4, height: TagGrid.rowHeight - 2)
                 .offset(x: 2, y: 1)
             if model.orders {
@@ -209,15 +229,15 @@ private struct TagRowView: View {
                     .frame(width: TagGrid.grip, height: TagGrid.rowHeight)
                     .accessibilityLabel("Drag to reorder")
             }
-            ForEach(columns, id: \.field) { column in
+            ForEach(layout.columns, id: \.field) { column in
                 TagCellView(model: model, cell: TagCell(row: index, field: column.field), palette: palette)
-                    .frame(width: column.width - 4, height: TagGrid.rowHeight - 4)
+                    .frame(width: width(of: column), height: TagGrid.rowHeight - 4)
                     .offset(x: column.x + 2, y: 2)
             }
-            if failed, let failure = row.failure, let last = columns.last {
+            if failed, let failure = row.failure, let title = titleColumn {
                 failurePill(failure)
-                    .frame(width: max(layout.end - last.x - last.width - 9, 40), height: TagGrid.rowHeight, alignment: .leading)
-                    .offset(x: last.x + last.width + 9)
+                    .frame(width: pillWidth, height: TagGrid.rowHeight, alignment: .trailing)
+                    .offset(x: title.x + title.width - 2 - pillWidth)
             }
             trailing.offset(x: layout.end)
         }
@@ -312,10 +332,12 @@ struct TagCellView: View {
         let changed = model.changed(cell)
         // The light glass is close to white, so its fills need more ink to show.
         let light = colorScheme == .light
+        // An empty cell that takes a value looks like a field to type into.
+        let empty = cell.row != nil && model.editable(cell) && model.value(cell).isEmpty && !model.mixed(cell)
         ZStack(alignment: cell.field == .track ? .trailing : .leading) {
             RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(changed ? TagGrid.changed.opacity(light ? 0.28 : 0.2) : selected ? palette.ink.opacity(light ? 0.12 : 0.1)
-                    : boxed ? palette.ink.opacity(light ? 0.07 : 0.06) : .clear)
+                    : boxed ? palette.ink.opacity(light ? 0.07 : 0.06) : empty ? palette.ink.opacity(light ? 0.045 : 0.05) : .clear)
             if active {
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .strokeBorder(TagGrid.changed.opacity(0.9), lineWidth: 1.5)

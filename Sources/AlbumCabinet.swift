@@ -1125,6 +1125,8 @@ struct AlbumCabinetView<Recents: View>: View {
     @ObservedObject var model: AlbumCabinetModel
     /// The downloads that wait for Keep, in the Downloads tab.
     @ObservedObject var downloads: DownloadsList = .shared
+    /// The table of Downloads, whose hints change while a cell is typed into.
+    @ObservedObject var downloadsTable: TagTableModel = DownloadsList.shared.table
     let recentsCount: Int
     var clearRecents: () -> Void = {}
     /// The buttons of the library window, which shows the vinyl cabinet under its traffic lights instead of in the HUD,
@@ -1415,8 +1417,14 @@ struct AlbumCabinetView<Recents: View>: View {
                 }
             case .downloads:
                 // Keys type into the cells here, so the views take ⌘ with their number.
-                if downloads.count > 0 {
+                if downloads.count > 0, downloadsTable.editing != nil {
+                    // While a cell is typed into, Return and Tab write it and move on to the next field.
+                    hint(["↩", "⇥"], "next")
+                    hint(["esc"], "cancel")
+                    hint(["⌘", "↩"], "keep")
+                } else if downloads.count > 0 {
                     hint(["↑", "↓"], "song")
+                    hint(["⇧", "↑↓←→"], "select")
                     hint(["↩"], "edit")
                     hint(["⇥"], "next")
                     hint(["⌘", "↩"], "keep")
@@ -1424,13 +1432,15 @@ struct AlbumCabinetView<Recents: View>: View {
                     hint(["⌘", "Z"], "undo")
                 }
             }
+            // While a cell of Downloads is typed into, Escape cancels the edit and the library stays open.
+            let typing = model.view == .downloads && downloadsTable.editing != nil
             if model.view == .downloads {
-                hint(["⌘", "1–4"], "view")
+                if !typing { hint(["⌘", "1–4"], "view") }
             } else {
                 hint(["1", "2", "3", "4"], "view")
             }
             if window == nil {
-                hint(["esc"], "close")
+                if !typing { hint(["esc"], "close") }
             } else {
                 hint(["⌘", "M"], "mini player")
             }
