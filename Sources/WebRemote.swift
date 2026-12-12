@@ -477,6 +477,8 @@ struct WebNotes: Encodable {
             return .text("The Synced folder is shared only with Muskey on iPhone", status: 403)
         }
 
+        // The downloads that wait for Keep (`WebDownloads`).
+        if parts.count >= 2, parts[0] == "api", parts[1] == "downloads" { return await WebDownloads.answer(request, parts: parts) }
         // A route of two parts, with an ID as the third for the routes that take one.
         let route = parts.prefix(2).joined(separator: "/")
         let id = parts.count == 3 ? parts[2] : nil

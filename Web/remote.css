@@ -1254,3 +1254,56 @@ html[data-song-title="cover"] .repeat-badge { top: 73%; }
 .tag-error { width: 100%; font-size: 13px; font-weight: 600; color: var(--failed-text); }
 .song-row.tag-failed .pill.red { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .files-bar .analyze { margin-left: 6px; }
+
+/* Downloads on the home view: the fields of each waiting song, with its site, Keep and ✕ beside them. */
+.download-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+}
+.download-row.keeping { opacity: 0.5; pointer-events: none; }
+.download-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+}
+.download-field {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 10px;
+    /* 16 px keeps Safari on the iPhone from zooming in on a tap. */
+    font-size: 16px;
+}
+.download-field[data-field="title"] { font-weight: 600; }
+.download-side {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    flex: none;
+}
+.download-source {
+    font-size: 11px;
+    font-weight: 600;
+    opacity: 0.65;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--fill);
+}
+.download-remove {
+    width: 26px;
+    height: 26px;
+    border: none;
+    border-radius: 50%;
+    font-size: 11px;
+    color: var(--ink);
+    opacity: 0.7;
+    background: var(--fill);
+}

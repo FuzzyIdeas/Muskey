@@ -56,6 +56,8 @@ Tags:
   muskey tags FILE... [--title T] [--artist A] [--album A] [--track N] ...
                          Print or edit the tags of songs (muskey tags --help for every option)
   muskey tags --undo     Undo the last tag edit
+  muskey downloads [keep ID...|--all] [remove ID...]
+                         List the link downloads that wait for Keep, keep them in the library or remove them
 
 Debug logs:
   muskey logs persist on|off|status
@@ -293,6 +295,10 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "logs", CommandL
 // `muskey tags` too. A file named tags still plays with `muskey ./tags`.
 if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "tags" {
     TagsCommand.run(Array(CommandLine.arguments.dropFirst(2)))
+}
+// And `muskey downloads`.
+if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "downloads" {
+    DownloadsCommand.run(Array(CommandLine.arguments.dropFirst(2)))
 }
 
 var options = parse(Array(CommandLine.arguments.dropFirst()))

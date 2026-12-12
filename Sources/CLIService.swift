@@ -325,6 +325,12 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "CLIService")
         case .album:
             guard let id = request.job, let job = AlbumAdder.shared.job(id) else { return CLIResponse(error: "Muskey has no such album", done: true) }
             return Self.response(job)
+        case .downloads:
+            let job = CLIJob()
+            jobs[job.id] = job
+            log.info("cli: downloads \(request.downloads?.action ?? "list", privacy: .public)")
+            Task { @MainActor in await WebDownloads.run(request, job) }
+            return job.response
         case .tags:
             let job = CLIJob()
             jobs[job.id] = job

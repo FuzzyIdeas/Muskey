@@ -6445,3 +6445,154 @@
         if (!$("home").hidden) loadSongs();
     });
 })();
+
+/**
+ * Downloads on the home view: the songs that the Mac's link hotkey and Add Album downloaded, which wait in the
+ * library's Downloads tab until Keep. Each row has the Title, Artist and Album to fix, with Keep and ✕, and Keep All
+ * in the heading keeps every one. Return in a field keeps its song, and the section hides while nothing waits.
+ */
+(() => {
+    const home = document.getElementById("home");
+    if (!home) return;
+    const section = document.createElement("section");
+    section.className = "section downloads-section";
+    section.hidden = true;
+    section.innerHTML = `<div class="label"><span>Downloads</span><span class="label-side"><button class="analyze" id="downloads-keep-all" aria-label="Keep every download">Keep All</button></span></div>
+        <div class="card" id="downloads-list"></div>
+        <div class="error-line" id="downloads-error" hidden></div>`;
+    // Above Recent songs, the last section of the home view.
+    const recent = document.getElementById("songs")?.closest(".section");
+    if (recent) recent.before(section); else home.append(section);
+    const list = section.querySelector("#downloads-list");
+    const error = section.querySelector("#downloads-error");
+    const keepAll = section.querySelector("#downloads-keep-all");
+    let items = [];
+    let busy = false;
+    /** Fields typed into, kept while the list is read again. */
+    const typed = new Map();
+
+    async function call(path, body) {
+        const response = await fetch(path, body === undefined ? { cache: "no-store" } : {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+        });
+        if (!response.ok) throw new Error((await response.text().catch(() => "")).trim() || `The Mac answered ${response.status}`);
+        return response.json();
+    }
+
+    function showError(text) {
+        error.textContent = text || "";
+        error.hidden = !text;
+    }
+
+    function field(item, name, placeholder) {
+        const input = document.createElement("input");
+        input.className = "field download-field";
+        input.dataset.field = name;
+        input.placeholder = placeholder;
+        input.setAttribute("aria-label", placeholder);
+        input.autocomplete = "off";
+        input.spellcheck = false;
+        input.value = typed.get(item.id)?.[name] ?? item[name] ?? "";
+        input.addEventListener("input", () => {
+            const values = typed.get(item.id) || {};
+            values[name] = input.value;
+            typed.set(item.id, values);
+        });
+        input.addEventListener("keydown", (event) => {
+            if (event.key === "Enter") {
+                event.preventDefault();
+                keep([item.id]);
+            }
+        });
+        return input;
+    }
+
+    function render() {
+        section.hidden = items.length === 0;
+        keepAll.hidden = items.length < 2;
+        // A row that is being typed in keeps its fields.
+        const focused = document.activeElement?.closest?.(".download-row")?.dataset.id;
+        if (focused && items.some((item) => item.id === focused) && list.querySelector(`[data-id="${focused}"]`)) return;
+        list.replaceChildren(...items.map((item) => {
+            const row = document.createElement("div");
+            row.className = "row download-row";
+            row.dataset.id = item.id;
+            const fields = document.createElement("div");
+            fields.className = "download-fields";
+            fields.append(field(item, "title", "Title"), field(item, "artist", "Artist"), field(item, "album", "Album"));
+            const side = document.createElement("div");
+            side.className = "download-side";
+            if (item.source) {
+                const source = document.createElement("span");
+                source.className = "download-source";
+                source.textContent = item.source;
+                side.append(source);
+            }
+            const keepButton = document.createElement("button");
+            keepButton.className = "analyze";
+            keepButton.textContent = "Keep";
+            keepButton.setAttribute("aria-label", "Keep in the library");
+            keepButton.addEventListener("click", () => keep([item.id]));
+            const remove = document.createElement("button");
+            remove.className = "download-remove";
+            remove.textContent = "✕";
+            remove.setAttribute("aria-label", "Remove download");
+            remove.addEventListener("click", () => removeDownload(item.id));
+            side.append(keepButton, remove);
+            row.append(fields, side);
+            return row;
+        }));
+    }
+
+    async function load() {
+        if (busy) return;
+        try {
+            items = await call("/api/downloads");
+            for (const id of [...typed.keys()]) if (!items.some((item) => item.id === id)) typed.delete(id);
+            render();
+        } catch {
+            // The home view's other sections say when the Mac doesn't answer.
+        }
+    }
+
+    async function keep(ids) {
+        if (busy || ids.length === 0) return;
+        busy = true;
+        showError("");
+        const values = {};
+        for (const id of ids) if (typed.has(id)) values[id] = typed.get(id);
+        for (const id of ids) list.querySelector(`[data-id="${id}"]`)?.classList.add("keeping");
+        try {
+            const result = await call("/api/downloads/keep", { ids, values });
+            if (result.failed?.length) showError(result.failed[0].error);
+            for (const kept of result.kept || []) typed.delete(kept.id);
+        } catch (failure) {
+            showError(failure.message);
+        } finally {
+            busy = false;
+            load();
+        }
+    }
+
+    async function removeDownload(id) {
+        if (busy) return;
+        busy = true;
+        try {
+            await call("/api/downloads/remove", { ids: [id] });
+            typed.delete(id);
+        } catch (failure) {
+            showError(failure.message);
+        } finally {
+            busy = false;
+            load();
+        }
+    }
+
+    keepAll.addEventListener("click", () => keep(items.map((item) => item.id)));
+    load();
+    // New downloads show while the home view does.
+    setInterval(() => { if (document.visibilityState === "visible" && !home.hidden) load(); }, 4000);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") load(); });
+})();

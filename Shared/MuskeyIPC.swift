@@ -53,6 +53,8 @@ struct CLIRequest: Codable {
         case album
         /// Prints or edits the tags of the input files, or undoes the last tag edit (`muskey tags`). Answers with a job.
         case tags
+        /// Lists, keeps or removes the link downloads that wait for Keep (`muskey downloads`). Answers with a job.
+        case downloads
     }
 
     var command: Command
@@ -94,6 +96,18 @@ struct CLIRequest: Codable {
     var ownChanges: Bool?
     /// What `muskey tags` asks for.
     var tags: CLITags?
+    /// What `muskey downloads` asks for.
+    var downloads: CLIDownloads?
+}
+
+/// What `muskey downloads` asks for: the list, or Keep or Remove of some of the downloads.
+struct CLIDownloads: Codable {
+    /// list, keep or remove.
+    var action = "list"
+    var ids: [String] = []
+    /// Keep every download.
+    var all = false
+    var json = false
 }
 
 /// What `muskey tags` asks for. A nil field stays as it is, and an empty text or a 0 removes the tag.
