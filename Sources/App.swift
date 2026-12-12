@@ -1627,7 +1627,9 @@ final class HUDPanel: NSPanel {
         watchPointer(clickable || albumsOpen)
         updatePassThrough()
         takesKeyboard = keyboard
-        if keyboard { makeKey() }
+        // In the library the HUD takes the keyboard only while the pointer is over its glass, so that the library's
+        // keys keep working. Nothing playing made it key with the pointer over the albums, and ⌘I and 1 to 4 went to it.
+        if keyboard, !docked || overGlass(NSEvent.mouseLocation) { makeKey() }
     }
 
     /// The panel takes the mouse only while the pointer is over the glass. The window server lets left clicks through
@@ -1895,6 +1897,7 @@ final class HUDPanel: NSPanel {
             if !isVisible { alphaValue = 0 }
             orderFront(nil)
             window.addChildWindow(self, ordered: .above)
+            if isKeyWindow, !overGlass(NSEvent.mouseLocation) { window.makeKey() }
             NSAnimationContext.runAnimationGroup { $0.duration = 0.15; animator().alphaValue = 1 }
             return
         }
