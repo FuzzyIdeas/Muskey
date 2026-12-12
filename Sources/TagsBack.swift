@@ -25,6 +25,8 @@ struct TagsBack: View {
     var save: ([TagField: String]) -> Void = { _ in }
     var keep: ([TagField: String]) -> Void = { _ in }
     var close: () -> Void = {}
+    /// Room at the start of the title row, for the ✕ of the card in its corner.
+    var headerInset: CGFloat = 0
     @State private var values: [TagField: String] = [:]
     @State private var active = false
     @FocusState private var focus: TagField?
@@ -50,6 +52,7 @@ struct TagsBack: View {
                 Spacer(minLength: 0)
                 RoundButton(symbol: "xmark", help: "Close tags (esc)", label: "Close tags", key: "esc", palette: palette, action: close)
             }
+            .padding(.leading, headerInset)
             HStack(alignment: .bottom, spacing: 8) {
                 field(.track, width: 34)
                 field(.title, width: nil)

@@ -463,15 +463,15 @@ struct TagSheetView: View {
                     .font(.system(size: 10, weight: .semibold, design: .rounded))
                     .foregroundStyle(palette.ink.opacity(0.55))
             }
-            .foregroundStyle(palette.ink)
+            .foregroundStyle(palette.ink.opacity(enabled ? 1 : 0.4))
             .padding(.horizontal, 12)
             .frame(height: 26)
-            .background(Capsule().fill(palette.ink.opacity(primary ? 0.14 : 0.06)))
+            // A disabled button keeps its pill, which the light glass would wash out with the whole button dimmed.
+            .background(Capsule().fill(palette.ink.opacity(primary ? (enabled ? 0.14 : 0.08) : 0.06)))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.45)
         .fixedSize()
     }
 }

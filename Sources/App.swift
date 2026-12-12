@@ -1069,7 +1069,7 @@ struct HUDView: View {
     @ViewBuilder private func back(_ palette: Palette) -> some View {
         if let draft = model.tagsDraft {
             TagsBack(draft: draft, palette: palette, compact: !model.card, focusRequest: model.tagsFocusRequest, typing: model.onTagsTyping, save: model.onTagsSave,
-                     keep: model.onTagsKeep, close: model.onTagsClose)
+                     keep: model.onTagsKeep, close: model.onTagsClose, headerInset: model.card ? 22 : 0)
                 // The size of the record's side, with the fields from its top like the queue's rows.
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         } else if model.backSide == .album, !model.recentsFlipped, let album = model.album {
