@@ -43,14 +43,13 @@ struct HUDSymbol: View {
             .symbolEffect(.bounce, value: model.phase == .done)
             .contentTransition(.symbolEffect(.replace))
             .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(model.phase == .silent || model.phase == .idle ? palette.muted : palette.accent)
+            .foregroundStyle(model.phase == .idle ? palette.muted : palette.accent)
     }
 
     private var name: String {
         switch model.phase {
         case .listening: "waveform"
         case .done: "music.note"
-        case .silent: "speaker.slash"
         case .failed: "exclamationmark.triangle"
         case .denied: "lock"
         case .idle: "speaker.slash"

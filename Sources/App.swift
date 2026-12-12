@@ -182,7 +182,7 @@ func writeWAV(_ samples: [Float], rate: UInt32, channels: UInt16 = 1, to path: S
 }
 
 final class HUDModel: ObservableObject {
-    enum Phase { case listening, done, silent, failed, denied, idle }
+    enum Phase { case listening, done, failed, denied, idle }
     @Published var phase: Phase = .listening
     @Published var key: DetectedKey?
     @Published var progress: Double = 0
@@ -6905,7 +6905,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         followByPerson = false
         guard peak >= 0.0005, let key = DetectedKey(result) else {
             if target != nil { return followFailed(String(format: "no key found in the new song after %.1fs", elapsed)) }
-            return fail(.silent, String(format: "silence after %.1fs", elapsed))
+            let reason = String(format: "silence after %.1fs", elapsed)
+            // The picker keeps the key that it opened on.
+            if model.picking { return fail(.failed, reason) }
+            // Nothing to show for a listen that heard no key, so the HUD offers what it can play instead: a file,
+            // a link or the vinyl cabinet.
+            redetecting = false
+            log(reason, .notice)
+            return nothingPlays(after: elapsed)
         }
         model.key = key
         model.phase = .done
@@ -9978,8 +9985,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // work from the start, and the ones that change the key, the instruments or the tempo wait for the key.
         let keyed = model.key != nil
         let pasteboard = NSPasteboard.general.changeCount
-        // A listen that heard silence or found no key still leaves the HUD to play, pause and skip the song.
-        let wanted = model.hovering && model.shown && (model.mic != nil || model.picking || [.done, .listening, .idle, .silent, .failed].contains(model.phase))
+        // A listen that found no key still leaves the HUD to play, pause and skip the song.
+        let wanted = model.hovering && model.shown && (model.mic != nil || model.picking || [.done, .listening, .idle, .failed].contains(model.phase))
             && lyricsEditor == nil && !dialogOpen && !loopTyping
         // The lyrics take fewer keys than the key row, so the keys change when the panel does.
         guard wanted == hoverKeys.isEmpty
@@ -11275,7 +11282,6 @@ extension EnvironmentValues {
         // A new song with C minor kept, before its first estimate: it plays in its own key, and the row still has the
         // last song's keys.
         ("listening-waiting-Cm", .listening, a, 0.1, 0, true, false, true),
-        ("silent", .silent, nil, 0, 0, false, false, false),
         ("idle", .idle, nil, 0, 0, false, false, false),
     ]
     // Each state with no song, then with a song and its cover, then with a song that has no cover.
@@ -11291,7 +11297,7 @@ extension EnvironmentValues {
     long.title = "Paper Lanterns (Extended Version, Recorded Live at the Harbour Hall)"
     let songs: [(String, NowPlaying.Track?, NSImage?)] = [("", nil, nil), ("-song", track, cover), ("-nocover", track, nil), ("-long", long, cover)]
     // The single card for the states that change it most, with a song, and the shortcuts once from each layout.
-    let cardStates = ["listening-start", "listening-Csm", "done-Csm+2", "picking-Csm-3", "picking-A-to-Cm", "listening-waiting-Cm", "silent"]
+    let cardStates = ["listening-start", "listening-Csm", "done-Csm+2", "picking-Csm-3", "picking-A-to-Cm", "listening-waiting-Cm", "idle"]
     for (name, phase, result, progress, shift, picking, relative, keep) in states {
         for (suffix, song, artwork) in songs {
         for layout in ["", "-card", "-card-shortcuts", "-shortcuts"] {
@@ -11300,7 +11306,7 @@ extension EnvironmentValues {
                 if song != nil, !["listening-start", "done-Csm+2", "picking-Csm-3", "picking-A-to-Cm", "listening-waiting-Cm"].contains(name) { continue }
                 if song != nil, artwork == nil || suffix == "-long", name != "picking-Csm-3" { continue }
             } else {
-                guard cardStates.contains(name), suffix == "-song" || (suffix.isEmpty && ["listening-start", "silent"].contains(name)) else { continue }
+                guard cardStates.contains(name), suffix == "-song" || (suffix.isEmpty && ["listening-start", "idle"].contains(name)) else { continue }
                 if layout.hasSuffix("-shortcuts"), name != "picking-Csm-3" { continue }
             }
         // Two states once more without the relative keys, once more with Option held, and once with the lyrics.
