@@ -1240,18 +1240,43 @@ html[data-song-title="cover"] .repeat-badge { top: 73%; }
 .tag-form { flex-wrap: wrap; gap: 8px; padding: 10px 14px 12px; background: color-mix(in oklch, var(--honey-tint) 40%, transparent); }
 .tag-form.saving { opacity: 0.6; pointer-events: none; }
 .tag-title { width: 100%; font-size: 13px; font-weight: 650; color: var(--muted); }
-.tag-form .field { flex: 1 1 140px; height: 40px; padding: 0 12px; border-radius: 12px; font-size: 16px; }
-.tag-form .field[name="track"], .tag-form .field[name="year"] { flex: 0 1 88px; }
+/* Each field has its name small inside its top edge, so an empty or "Mixed" field still says what it holds. */
+.tag-box { position: relative; display: block; flex: 1 1 140px; min-width: 0; }
+.tag-box[data-field="track"], .tag-box[data-field="year"] { flex: 0 1 88px; }
+.tag-name { position: absolute; top: 5px; left: 12px; font-size: 10.5px; font-weight: 650; line-height: 1; color: var(--muted); opacity: 0.85; pointer-events: none; }
+.tag-form .field { display: block; width: 100%; height: 46px; padding: 15px 12px 0; border-radius: 12px; font-size: 16px; }
 .tag-form .field::placeholder { color: color-mix(in srgb, var(--muted) 70%, transparent); }
-.tag-cover { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 9px; overflow: hidden; background: var(--fill); cursor: pointer; }
-.tag-cover .cover { width: 40px; height: 40px; border-radius: 0; }
+.tag-cover { display: grid; place-items: center; flex: none; width: 46px; height: 46px; border-radius: 10px; overflow: hidden; background: var(--fill); cursor: pointer; }
+.tag-cover .cover { width: 46px; height: 46px; border-radius: 0; }
 .tag-actions { display: flex; gap: 8px; margin-left: auto; }
-.tag-round { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 20px; background: var(--fill); color: var(--ink); }
+.tag-round { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 22px; background: var(--fill); color: var(--ink); }
 .tag-round.save { background: var(--honey); color: var(--honey-ink); }
 .tag-round .icon { width: 15px; height: 15px; }
 .tag-hints { display: flex; flex-wrap: wrap; gap: 4px 14px; width: 100%; font-size: 12px; color: var(--muted); }
 .tag-hints kbd { font: inherit; font-weight: 650; color: var(--ink); }
 .tag-error { width: 100%; font-size: 13px; font-weight: 600; color: var(--failed-text); }
+/* Suggestion chips above the fields. */
+.tag-chips { display: flex; gap: 6px; width: 100%; overflow-x: auto; scrollbar-width: none; }
+.tag-chips[hidden] { display: none; }
+.tag-chip { display: inline-flex; align-items: center; gap: 6px; flex: none; max-width: 90%; height: 32px; padding: 0 12px; border-radius: 16px; background: var(--honey-tint); color: var(--ink); font-size: 14px; font-weight: 550; }
+.tag-chip-source { flex: none; font-size: 11px; font-weight: 700; color: var(--honey-text); }
+.tag-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The picked songs in their track order, with a handle to drag each one. */
+.tag-order { width: 100%; }
+.tag-order-list { margin: 6px 0 0; padding: 0; list-style: none; }
+.tag-order-row { position: relative; display: flex; align-items: center; gap: 8px; height: 42px; padding-right: 10px; border-radius: 10px; background: var(--card); }
+.tag-order-row + .tag-order-row { margin-top: 4px; }
+.tag-order-row.lifted { z-index: 2; scale: 1.02; box-shadow: 0 8px 22px rgb(0 0 0 / 0.18); pointer-events: none; }
+.tag-handle { display: grid; place-items: center; flex: none; width: 40px; height: 42px; border-radius: 10px; color: var(--muted); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
+.tag-handle .icon { width: 15px; height: 15px; }
+.tag-handle:is(:hover, :focus-visible) { background: var(--fill); }
+.tag-order-row:has(.tag-handle:focus-visible) { outline: 2px solid var(--honey); outline-offset: 1px; }
+.tag-dragging, .tag-dragging * { cursor: grabbing !important; }
+.tag-order-number { flex: none; width: 22px; font-size: 13px; font-weight: 650; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tag-order-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
+.tag-order-list[data-drop]::after { content: ""; position: fixed; top: var(--drop-y); left: var(--drop-x); width: var(--drop-w); height: 3px; border-radius: 2px; background: var(--honey); pointer-events: none; }
+.tag-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .tag-order-row.lifted { scale: none; } }
 .song-row.tag-failed .pill.red { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .files-bar .analyze { margin-left: 6px; }
 

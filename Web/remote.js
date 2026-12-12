@@ -617,6 +617,7 @@
             title.textContent = `${songs.length} songs`;
             parts.push(title);
         }
+        parts.push(tagChips(current, songs, fields));
         parts.push(tagCover(current, songs));
         for (const [key, label] of fields) {
             const values = new Set(songs.map((song) => tagValue(song.tags, key)));
@@ -626,13 +627,14 @@
             input.className = "field tag-field";
             input.name = key;
             input.value = start ?? "";
-            input.placeholder = start === null ? "Mixed" : label;
+            input.placeholder = start === null ? "Mixed" : "";
             input.setAttribute("aria-label", label);
             input.autocomplete = "off";
             input.spellcheck = false;
             if (key === "track" || key === "year") input.inputMode = "numeric";
-            parts.push(input);
+            parts.push(tagFieldBox(input, label));
         }
+        if (songs.length > 1) parts.push(tagOrderList(current, songs));
         const actions = document.createElement("div");
         actions.className = "tag-actions";
         const save = document.createElement("button");
@@ -648,7 +650,9 @@
         actions.append(save, cancel);
         const hints = document.createElement("div");
         hints.className = "tag-hints";
-        for (const [key, text] of [["⏎", "save"], ["⎋", "cancel"], ["⇥", "next field"], ["⌘Z", "undo"]]) {
+        const keys = [["⏎", "save"], ["⎋", "cancel"], ["⇥", "next field"], ["⌘Z", "undo"]];
+        if (songs.length > 1) keys.push(["↑ ↓", "move song"]);
+        for (const [key, text] of keys) {
             const hint = document.createElement("span");
             const kbd = document.createElement("kbd");
             kbd.textContent = key;
@@ -728,6 +732,257 @@
         }
     }
 
+    /** A field with its name small inside its top edge, so a field that is empty or "Mixed" still says what it holds. */
+    function tagFieldBox(input, label) {
+        const box = document.createElement("label");
+        box.className = "tag-box";
+        box.dataset.field = input.name;
+        const name = document.createElement("span");
+        name.className = "tag-name";
+        name.textContent = label;
+        box.append(name, input);
+        return box;
+    }
+
+    const tagSources = { fileName: "File name", page: "Page", noiseblend: "Noiseblend" };
+
+    function tagSuggested(set, key) {
+        if (key === "track") return set.track ? `${set.track}${set.trackCount ? `/${set.trackCount}` : ""}` : "";
+        return set[key] ?? "";
+    }
+
+    /**
+     * The suggestions of TagSuggest above the fields, as chips: a tap fills the fields in, and ✓ or Return saves them.
+     * Several songs take the album-wide fields of the first song's suggestions.
+     */
+    function tagChips(form, songs, fields) {
+        const row = document.createElement("div");
+        row.className = "tag-chips";
+        row.hidden = true;
+        (async () => {
+            let found;
+            try {
+                found = await api(`/api/tags/suggest?song=${encodeURIComponent(songs[0].id)}`);
+            } catch {
+                return;
+            }
+            if (tagForm !== form) return;
+            for (const suggestion of found ?? []) {
+                const values = fields
+                    .map(([key]) => [key, tagSuggested(suggestion.set ?? {}, key)])
+                    .filter(([key, value]) => value && value !== (form.start[key] ?? ""));
+                if (!values.length) continue;
+                const source = tagSources[suggestion.source] ?? suggestion.source;
+                const chip = document.createElement("button");
+                chip.type = "button";
+                chip.className = "tag-chip";
+                chip.setAttribute("aria-label", `Use these tags: ${source}`);
+                const name = document.createElement("span");
+                name.className = "tag-chip-source";
+                name.textContent = source;
+                const text = document.createElement("span");
+                text.className = "tag-chip-text";
+                text.textContent = values.map(([key, value]) => (key === "track" ? `#${value}` : value)).join(" · ");
+                chip.append(name, text);
+                chip.onclick = () => {
+                    for (const [key, value] of values) {
+                        const input = form.element.querySelector(`input.tag-field[name="${key}"]`);
+                        if (input) input.value = value;
+                    }
+                    form.element.querySelector("input.tag-field")?.focus({ preventScroll: true });
+                };
+                row.append(chip);
+            }
+            row.hidden = !row.children.length;
+        })();
+        return row;
+    }
+
+    /**
+     * The picked songs in track order, which a drag by a handle, or ↑ and ↓ on a focused handle, puts in a new order.
+     * Save then numbers them 1…n in that order, as the Mac's table does after a drag.
+     */
+    function tagOrderList(form, songs) {
+        const key = (song) => [song.tags.disc ?? 1, song.tags.track ?? 9999];
+        const sorted = [...songs].sort((a, b) => key(a)[0] - key(b)[0] || key(a)[1] - key(b)[1] || (a.tags.title ?? "").localeCompare(b.tags.title ?? ""));
+        form.order = sorted.map((song) => song.id);
+        form.ordered = false;
+        const wrap = document.createElement("div");
+        wrap.className = "tag-order";
+        const heading = document.createElement("div");
+        heading.className = "tag-title";
+        heading.textContent = "Track order";
+        const list = document.createElement("ol");
+        list.className = "tag-order-list";
+        const live = document.createElement("div");
+        live.className = "tag-live";
+        live.setAttribute("aria-live", "polite");
+        for (const song of sorted) list.append(tagOrderRow(form, list, live, song));
+        numberTagOrder(list);
+        wrap.append(heading, list, live);
+        return wrap;
+    }
+
+    function tagOrderRow(form, list, live, song) {
+        const item = document.createElement("li");
+        item.className = "tag-order-row";
+        item.dataset.id = song.id;
+        const title = song.tags.title || "Untitled";
+        const handle = document.createElement("button");
+        handle.type = "button";
+        handle.className = "tag-handle";
+        handle.setAttribute("aria-label", `Move ${title}`);
+        handle.append(icon("line.3.horizontal"));
+        const number = document.createElement("span");
+        number.className = "tag-order-number";
+        const name = document.createElement("span");
+        name.className = "tag-order-title";
+        name.textContent = title;
+        item.append(handle, number, name);
+        handle.onpointerdown = (event) => dragTagRow(event, form, list, live, item, handle);
+        handle.onkeydown = (event) => {
+            if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+            event.preventDefault();
+            event.stopPropagation();
+            moveTagRow(form, list, live, item, event.key === "ArrowUp" ? -1 : 1);
+            handle.focus({ preventScroll: true });
+        };
+        return item;
+    }
+
+    function numberTagOrder(list) {
+        [...list.children].forEach((row, index) => {
+            row.querySelector(".tag-order-number").textContent = String(index + 1);
+        });
+    }
+
+    /** The list's order after a move: numbered again, and said aloud for a screen reader. */
+    function settleTagOrder(form, list, live, item) {
+        form.order = [...list.children].map((row) => row.dataset.id);
+        form.ordered = true;
+        numberTagOrder(list);
+        const rows = [...list.children];
+        live.textContent = "";
+        clearTimeout(live.timer);
+        live.timer = setTimeout(() => {
+            live.textContent = `${item.querySelector(".tag-order-title").textContent}, ${rows.indexOf(item) + 1} of ${rows.length}`;
+        }, 300);
+        item.scrollIntoView({ block: "nearest" });
+    }
+
+    /** Moves rows with `change`, then lets each one travel from where it was. */
+    function flipTagRows(list, change) {
+        const rows = [...list.children];
+        const before = new Map(rows.map((row) => [row, row.getBoundingClientRect().top]));
+        change();
+        if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        for (const row of rows) {
+            const offset = before.get(row) - row.getBoundingClientRect().top;
+            if (offset) row.animate([{ translate: `0 ${offset}px` }, { translate: "0 0" }], { duration: 200, easing: "ease-out" });
+        }
+    }
+
+    function placeTagRow(list, item, before) {
+        if ("moveBefore" in Element.prototype) list.moveBefore(item, before);
+        else list.insertBefore(item, before);
+    }
+
+    function moveTagRow(form, list, live, item, offset) {
+        const rows = [...list.children];
+        const target = rows.indexOf(item) + offset;
+        if (target < 0 || target >= rows.length) return;
+        flipTagRows(list, () => placeTagRow(list, item, offset < 0 ? rows[target] : rows[target].nextElementSibling));
+        settleTagOrder(form, list, live, item);
+    }
+
+    /** The row that a drag at `y` goes before, or null for the end of the list. */
+    function tagDropSpot(list, item, y) {
+        for (const row of list.children) {
+            if (row === item) continue;
+            const box = row.getBoundingClientRect();
+            if (y < box.top + box.height / 2) return row;
+        }
+        return null;
+    }
+
+    /** A line in the gap where the row lands, while it is dragged. No line where it was picked up. */
+    function drawTagMarker(list, item, spot) {
+        if (spot === item.nextElementSibling) {
+            delete list.dataset.drop;
+            return;
+        }
+        const rows = [...list.children].filter((row) => row !== item);
+        const box = list.getBoundingClientRect();
+        const y = spot ? spot.getBoundingClientRect().top - 3 : rows.at(-1).getBoundingClientRect().bottom + 1;
+        list.dataset.drop = "";
+        list.style.setProperty("--drop-y", `${y}px`);
+        list.style.setProperty("--drop-x", `${box.left}px`);
+        list.style.setProperty("--drop-w", `${box.width}px`);
+    }
+
+    /** A drag by a row's handle: the row follows the pointer, a line shows where it lands, and Escape puts it back. */
+    function dragTagRow(event, form, list, live, item, handle) {
+        if (event.button !== 0 || list.dataset.dragging) return;
+        event.preventDefault();
+        const pointer = event.pointerId;
+        handle.setPointerCapture(pointer);
+        const startY = event.clientY;
+        const startScroll = scrollY;
+        let spot = item.nextElementSibling;
+        list.dataset.dragging = "";
+        item.classList.add("lifted");
+        document.documentElement.classList.add("tag-dragging");
+        const move = (moved) => {
+            if (moved.pointerId !== pointer) return;
+            item.style.translate = `0 ${moved.clientY - startY + (scrollY - startScroll)}px`;
+            spot = tagDropSpot(list, item, moved.clientY);
+            drawTagMarker(list, item, spot);
+        };
+        const end = (ended, cancel) => {
+            if (ended && ended.pointerId !== pointer) return;
+            handle.removeEventListener("pointermove", move);
+            handle.removeEventListener("pointerup", up);
+            handle.removeEventListener("pointercancel", cancelled);
+            handle.removeEventListener("lostpointercapture", lost);
+            document.removeEventListener("keydown", escape, true);
+            document.documentElement.classList.remove("tag-dragging");
+            delete list.dataset.drop;
+            delete list.dataset.dragging;
+            const moves = !cancel && spot !== item.nextElementSibling && spot !== item;
+            flipTagRows(list, () => {
+                item.style.translate = "";
+                if (moves) placeTagRow(list, item, spot);
+            });
+            item.classList.remove("lifted");
+            if (moves) settleTagOrder(form, list, live, item);
+            else if (cancel) live.textContent = "Move cancelled";
+        };
+        const up = (ended) => end(ended, false);
+        const cancelled = (ended) => end(ended, true);
+        const lost = (ended) => end(ended, true);
+        const escape = (key) => {
+            if (key.key !== "Escape") return;
+            key.preventDefault();
+            key.stopPropagation();
+            end(null, true);
+        };
+        handle.addEventListener("pointermove", move);
+        handle.addEventListener("pointerup", up);
+        handle.addEventListener("pointercancel", cancelled);
+        handle.addEventListener("lostpointercapture", lost);
+        document.addEventListener("keydown", escape, true);
+    }
+
+    /** Numbers the songs 1…n in the list's order, by the ids that a save before it gave the songs it moved. */
+    async function saveTagOrder(form, before) {
+        const moved = new Map((before?.done ?? []).map((done) => [done.id, done.newID]));
+        const failed = new Set((before?.failed ?? []).map((failure) => failure.id));
+        const songs = form.order.filter((id) => !failed.has(id)).map((id) => moved.get(id) ?? id);
+        const answer = await api("/api/tags/order", { songs }, 120000);
+        if (!before) return answer;
+        return { done: [...before.done, ...answer.done], failed: [...before.failed, ...answer.failed], canUndo: answer.canUndo };
+    }
+
     function drawTagError(message) {
         if (!tagForm) return;
         let line = tagForm.element.querySelector(".tag-error");
@@ -762,11 +1017,15 @@
             }
         }
         if (form.cover !== undefined) set.cover = form.cover;
-        if (!Object.keys(set).length) return cancelTags();
+        const ordered = form.ordered === true;
+        if (!Object.keys(set).length && !ordered) return cancelTags();
         tagBusy = true;
         form.element.classList.add("saving");
         try {
-            afterTags(await api("/api/tags", { songs: form.ids, set, album: form.ids.length > 1 }, 120000));
+            let answer = null;
+            if (Object.keys(set).length) answer = await api("/api/tags", { songs: form.ids, set, album: form.ids.length > 1 }, 120000);
+            if (ordered) answer = await saveTagOrder(form, answer);
+            afterTags(answer);
         } catch (error) {
             if (tagForm === form) drawTagError(error.message);
         } finally {
