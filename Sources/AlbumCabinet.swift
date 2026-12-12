@@ -23,6 +23,8 @@ enum AlbumsGlass {
     static var height: CGFloat { header + CabinetLayout.height + 1 + hints }
     /// Room at the start of the title row for the HUD's ✕.
     static let closeInset: CGFloat = 40
+    /// Room at the start of the title row of the library window for its close, minimize and zoom buttons.
+    static let trafficLightsInset: CGFloat = 80
     /// The list of the artists in Artists, beside the riffle of the picked artist's albums, wide enough for a shelf of
     /// spines beside each name.
     static let artists: CGFloat = 290
@@ -1062,10 +1064,24 @@ struct CabinetLayout: Equatable {
 
 /// Albums in the HUD's glass, which the HUD draws around it: every album, the artists, or the songs that Muskey Player
 /// played last, which the HUD gives as `recents`.
+/// A button at the right of the title row of the library window: the ways to open a song, which the sources of the HUD
+/// offer too.
+struct CabinetAction: Identifiable {
+    let symbol: String
+    let label: String
+    var key: String?
+    let action: () -> Void
+    var id: String { label }
+    var help: String { key.map { "\(label) (\($0))" } ?? label }
+}
+
 struct AlbumCabinetView<Recents: View>: View {
     @ObservedObject var model: AlbumCabinetModel
     let recentsCount: Int
     var clearRecents: () -> Void = {}
+    /// The buttons of the library window, which shows the vinyl cabinet under its traffic lights instead of in the HUD,
+    /// and has no ✕ of its own. Nil in the HUD.
+    var window: [CabinetAction]? = nil
     @ViewBuilder let recents: () -> Recents
     @Environment(\.colorScheme) private var colorScheme
     @State private var orderFrame: CGRect?
@@ -1127,10 +1143,19 @@ struct AlbumCabinetView<Recents: View>: View {
             if model.view == .recents, recentsCount > 0 {
                 RoundButton(symbol: "trash", help: "Remove every song from Recents", label: "Clear recents", palette: palette, action: clearRecents)
             }
-            RoundButton(symbol: "xmark", help: "Close the vinyl cabinet (esc)", label: "Close vinyl cabinet", key: "esc", palette: palette, action: model.close)
+            if let window {
+                HStack(spacing: 6) {
+                    ForEach(window) { action in
+                        RoundButton(symbol: action.symbol, help: action.help, label: action.label, key: action.key, palette: palette, action: action.action)
+                    }
+                }
+                .padding(.leading, 4)
+            } else {
+                RoundButton(symbol: "xmark", help: "Close the vinyl cabinet (esc)", label: "Close vinyl cabinet", key: "esc", palette: palette, action: model.close)
+            }
         }
-        // Level with the HUD's ✕ in the top left corner, which closes the HUD.
-        .padding(.leading, AlbumsGlass.closeInset)
+        // Level with the HUD's ✕ in the top left corner, which closes the HUD, or after the traffic lights of the window.
+        .padding(.leading, window == nil ? AlbumsGlass.closeInset : AlbumsGlass.trafficLightsInset)
         .padding(.trailing, 12)
         .frame(height: AlbumsGlass.header)
     }
@@ -1292,7 +1317,11 @@ struct AlbumCabinetView<Recents: View>: View {
                 }
             }
             hint(["1", "2", "3"], "view")
-            hint(["esc"], "close")
+            if window == nil {
+                hint(["esc"], "close")
+            } else {
+                hint(["⌘", "M"], "mini player")
+            }
         }
     }
 

@@ -262,7 +262,7 @@ private struct GeneralPane: View {
                     ShortcutRecorder(shortcut: $prefs.cabinetHotkey, recording: $prefs.recordingCabinetHotkey, failed: prefs.cabinetHotkeyFailed,
                                      standard: .cabinet)
                 } label: {
-                    Text("Vinyl cabinet hotkey").frame(minHeight: 24)
+                    Text("Library hotkey").frame(minHeight: 24)
                 }
                 .padding(.vertical, -2)
                 LabeledContent {
@@ -1904,8 +1904,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_: Notification) {
         DispatchQueue.main.async { [self] in
-            // Muskey stays in the Dock while the notes window is open.
-            if !NSApp.windows.contains(where: { $0.isVisible && $0.styleMask.contains(.titled) }) { NSApp.setActivationPolicy(.accessory) }
+            // Muskey stays in the Dock while the library or the notes window is open, or Muskey Player has a song.
+            DockIcon.refresh()
             onClosed()
         }
     }

@@ -264,7 +264,8 @@ func send(_ request: CLIRequest) -> CLIResponse {
         if let response = try sendToMuskey(request) { return response }
         let open = Process()
         open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        open.arguments = appBundle.map { ["-g", $0.path] } ?? ["-g", "-b", "com.lowtechguys.Muskey"]
+        // In the background, as at login: a launch on purpose opens the library window.
+        open.arguments = (appBundle.map { ["-g", $0.path] } ?? ["-g", "-b", "com.lowtechguys.Muskey"]) + ["--args", "--background"]
         try open.run()
         open.waitUntilExit()
         for _ in 0 ..< 80 {

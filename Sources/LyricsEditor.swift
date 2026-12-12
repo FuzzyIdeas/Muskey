@@ -31,8 +31,7 @@ final class LyricsEditorWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_: Notification) {
-        let others = NSApp.windows.contains { $0 !== window && $0.isVisible && $0.styleMask.contains(.titled) }
-        if !others { NSApp.setActivationPolicy(.accessory) }
+        DockIcon.refresh(closing: window)
         onClose()
     }
 }

@@ -1312,7 +1312,7 @@ final class StatusItem: NSObject {
         menu.addItem(menuItem("Open File…", #selector(openFile), key: "o"))
         menu.addItem(menuItem("Open URL…", #selector(openLocation), key: "u"))
         // ⌘L, the key over the HUD, while there is no vinyl cabinet hotkey.
-        menu.addItem(menuItem("Vinyl Cabinet", #selector(albums), key: cabinetHotkey == nil ? "l" : "", hotkey: cabinetHotkey))
+        menu.addItem(menuItem("Library", #selector(albums), key: cabinetHotkey == nil ? "l" : "", hotkey: cabinetHotkey))
         menu.addItem(menuItem("Record from Microphone", #selector(toggleMic), hotkey: micHotkey))
         // Songs added while Muskey Player plays wait in its queue.
         if playing {

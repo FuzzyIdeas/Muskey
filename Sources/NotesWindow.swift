@@ -2655,7 +2655,7 @@ final class NotesWindowController: NSObject, NSWindowDelegate {
         window?.contentView = nil
         // Muskey leaves the Dock once no other window of its own, like Settings, stays open.
         DispatchQueue.main.async {
-            if !NSApp.windows.contains(where: { $0.isVisible && $0.styleMask.contains(.titled) }) { NSApp.setActivationPolicy(.accessory) }
+            DockIcon.refresh()
         }
         onClosed()
     }

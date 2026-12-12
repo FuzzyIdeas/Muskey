@@ -115,8 +115,9 @@ struct ShortcutsSheet: View {
             Row(caps: [.key("⌘"), .key("U")], name: "open URL"),
         ]
         if !linkHotkey.isEmpty { songRows.append(Row(caps: [.key(linkHotkey)], name: "download copied link")) }
-        songRows.append(Row(caps: [.key("⌘"), .key("L")], name: "vinyl cabinet"))
-        if !cabinetHotkey.isEmpty { songRows.append(Row(caps: [.key(cabinetHotkey)], name: "vinyl cabinet", condition: "from any app")) }
+        songRows.append(Row(caps: [.key("⌘"), .key("L")], name: "library"))
+        songRows.append(Row(caps: [.key("⌘"), .key("M")], name: "mini player"))
+        if !cabinetHotkey.isEmpty { songRows.append(Row(caps: [.key(cabinetHotkey)], name: "library", condition: "from any app")) }
         songRows += [
             Row(caps: [.key("esc")], name: "cancel", condition: "while a song opens"),
             Row(caps: [.key("⌫")], name: "continue in background", condition: "while a song opens"),

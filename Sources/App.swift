@@ -667,7 +667,7 @@ struct HUDView: View {
     private static let cardStemsGrowth: CGFloat = 79.5
     /// The wide glass with the key row and the Separate instruments and vocals button, whose top edge stays where it was
     /// while the glass was centred in the panel.
-    private static let wideUsualHeight: CGFloat = 322
+    static let wideUsualHeight: CGFloat = 322
 
     private var cardStemsOpen: Bool { model.card && model.saving == nil && (model.opening == nil || model.openingGlass != nil) && !focus && !library && showsStrip && model.stemsAvailable && model.stemsOpen && !model.shortcuts }
 
@@ -860,7 +860,7 @@ struct HUDView: View {
                     // Albums, to pick what plays next from the music folders. The card has no width for it once the
                     // buttons show their names, so there it stays in the ⋯ menu, with ⌘L.
                     if !focus, !model.card {
-                        RoundButton(symbol: "square.stack", help: "Pick an album from the music folders (⌘L)", label: "Vinyl cabinet", key: "⌘L",
+                        RoundButton(symbol: "square.stack", help: "Open the library (⌘L)", label: "Library", key: "⌘L",
                                     palette: palette, action: model.onAlbums)
                             .transition(.opacity)
                     }
@@ -1753,6 +1753,80 @@ final class HUDPanel: NSPanel {
     /// phone actions on: the panel isn't ordered in, and takes neither clicks nor the keyboard.
     var headless = false
 
+    // MARK: In the library
+
+    /// The library window that the HUD sits in, along its bottom, as a child window that moves with it. Nil while the
+    /// HUD floats over other apps.
+    private(set) weak var dock: LibraryWindow?
+    var docked: Bool { dock != nil }
+    /// The library window to open in, asked each time the HUD opens: the library while it is the window in front.
+    var dockTarget: () -> LibraryWindow? = { nil }
+
+    /// The panel's level and Spaces while it floats over other apps.
+    private static let floatingLevel = NSWindow.Level.statusBar
+    private static let floatingBehavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+
+    /// Where the panel sits in the library: centred across the window, with the top of the glass right under the vinyl
+    /// cabinet. The glass grows down from there, and the window with it.
+    private func dockOrigin(in window: LibraryWindow) -> NSPoint {
+        // The glass frame is in the panel's coordinates, from its top left.
+        let top = model.glassFrame.height > 0 ? model.glassFrame.minY : frame.height / 2 - HUDView.wideUsualHeight / 2
+        return NSPoint(x: (window.frame.midX - frame.width / 2).rounded(), y: (window.hudTop + top - frame.height).rounded())
+    }
+
+    /// The panel moves to its place in the library after the glass changed its shape, unless a drag holds it.
+    func followDock() {
+        guard let dock, pressStart == nil else { return }
+        let origin = dockOrigin(in: dock)
+        if frame.origin != origin { setFrameOrigin(origin) }
+    }
+
+    /// The HUD moves into the library, along its bottom, at the level of normal windows, so that the windows of other
+    /// apps cover it with the library.
+    func attach(to window: LibraryWindow) {
+        if let dock, dock !== window { dock.removeChildWindow(self) }
+        dock = window
+        pushed = .zero
+        heading = nil
+        level = window.level
+        collectionBehavior = [.ignoresCycle, .fullScreenAuxiliary]
+        setFrameOrigin(dockOrigin(in: window))
+        if isVisible { window.addChildWindow(self, ordered: .above) }
+    }
+
+    /// The HUD comes out of the library and floats over other apps: where it is, after a drag, or where it opens over
+    /// the app in front, at `home`.
+    func detach(home: Bool) {
+        guard let window = dock else { return }
+        window.removeChildWindow(self)
+        dock = nil
+        level = Self.floatingLevel
+        collectionBehavior = Self.floatingBehavior
+        guard home else { return }
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+        if let visible = screen?.visibleFrame {
+            let home = Self.home(on: visible, size: frame.size)
+            let dragged = Self.dragged
+            setFrameOrigin(NSPoint(x: home.x + dragged.dx, y: home.y + dragged.dy))
+        }
+        keepOnScreen(animated: false)
+        if isVisible { orderFrontRegardless() }
+    }
+
+    /// A drag of the glass that ends inside the library puts it back in its place.
+    func returnToDock() {
+        guard let dock else { return }
+        let target = NSRect(origin: dockOrigin(in: dock), size: frame.size)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.25
+            animator().setFrame(target, display: true)
+        }
+    }
+
+    /// The glass on the screen, in screen points.
+    var glassOnScreen: CGRect? { glassOnScreen(in: frame) }
+
     func present() {
         guard !headless else { return }
         // A panel that fades out is still up: it fades back in where it is, and the fade's end leaves it alone.
@@ -1764,6 +1838,16 @@ final class HUDPanel: NSPanel {
         }
         // Already up: leave it where it is, even if the pointer has moved to another screen or the glass was dragged.
         guard !isVisible || alphaValue < 1 else { return }
+        // In the library while the library is the window in front, and over the app in front otherwise.
+        if let window = dockTarget() {
+            attach(to: window)
+            if !isVisible { alphaValue = 0 }
+            orderFront(nil)
+            window.addChildWindow(self, ordered: .above)
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.15; animator().alphaValue = 1 }
+            return
+        }
+        if docked { detach(home: false) }
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
         pushed = .zero
@@ -1811,6 +1895,8 @@ final class HUDPanel: NSPanel {
     /// karaoke opens in the middle of it, unless it was dragged since it opened. `start` is the place to keep on the
     /// screen in place of where the panel would be without its push.
     func keepOnScreen(animated: Bool, from start: NSRect? = nil) {
+        // In the library, the HUD stays in its place along the bottom, and the window keeps it on the screen.
+        guard dock == nil else { return }
         if !model.lyricsFocus { karaokeDragged = false }
         let base = heading ?? frame
         let home = start ?? base.offsetBy(dx: -pushed.dx, dy: -pushed.dy)
@@ -1859,6 +1945,7 @@ final class HUDPanel: NSPanel {
     /// holds most of the glass, and forgets the place it was dragged to. Karaoke and the large lyrics are pushed from
     /// there as usual, so karaoke ends in the middle of the screen and the HUD comes back home when it closes.
     func returnHome() {
+        if let dock { return setFrameOrigin(dockOrigin(in: dock)) }
         Self.dragged = .zero
         karaokeDragged = false
         guard let glass = glassOnScreen(in: heading ?? frame), let visible = screen(holding: glass)?.visibleFrame else { return }
@@ -1949,6 +2036,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var panel: HUDPanel = {
         let panel = HUDPanel(model: model)
         panel.log = { [weak self] in self?.log($0, $1) }
+        panel.dockTarget = { [weak self] in self?.hudDockTarget() }
+        MainActor.assumeIsolated { DockIcon.playerHasSong = { [weak self] in self?.filePlayer.hasSong ?? false } }
         panel.pointerMoved = { [weak self] in
             self?.checkClipboard()
             self?.followPointer()
@@ -2078,7 +2167,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             albums.play = { [weak self] album in
                 guard let self else { return }
                 log("albums: playing an album of \(album.songs.count) songs")
-                closeAlbums()
                 open(album.urls)
             }
             albums.queue = { [weak self] album, next in
@@ -2086,22 +2174,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.add(album.urls, next: next)
             }
             albums.queueable = { [weak self] in self?.filePlayer.hasSong ?? false }
-            albums.close = { [weak self] in self?.closeAlbums() }
+            albums.close = { [weak self] in self?.closeLibrary() }
             albums.menuShown = { [weak self] shown in self?.dialogOpen = shown }
-            model.onLibraryClose = { [weak self] in self?.closeAlbums() }
-            model.onLibraryRecentPlay = { [weak self] song in
-                guard let self else { return }
-                closeAlbums()
-                model.onRecentPlay(song)
-            }
+            model.onLibraryClose = { [weak self] in self?.closeLibrary() }
+            model.onLibraryRecentPlay = { [weak self] song in self?.model.onRecentPlay(song) }
             albums.openSettings = { [weak self] in
-                self?.closeAlbums()
                 SettingsRoute.shared.pane = .library
                 self?.settingsWindow.show()
             }
             if Self.logKeys || TestFlags.has("--log-albums") { albums.log = { [weak self] in self?.log($0, .debug) } }
             albums.$view.dropFirst().removeDuplicates().sink { [weak self] view in
-                guard let self, view == .recents, model.libraryShown else { return }
+                guard let self, view == .recents, model.libraryShown || libraryWindow?.isVisible == true else { return }
                 showLibraryRecents()
             }.store(in: &prefChanges)
             // Published before the change, so the keys over the HUD are read again on the next turn.
@@ -2114,7 +2197,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .store(in: &prefChanges)
             // The HUD's own key events reach Albums with the pointer anywhere, and the keys over the HUD with the pointer on it.
             albumsKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, event.window === panel, model.libraryShown, model.mic == nil, model.saving == nil else { return event }
+                guard let self else { return event }
+                // The library window takes the same keys, with the pointer anywhere.
+                if let window = libraryWindow, event.window === window {
+                    let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+                    return handleAlbumsKey(Int(event.keyCode), flags: flags, inWindow: true) ? nil : event
+                }
+                guard event.window === panel, model.libraryShown, model.mic == nil, model.saving == nil else { return event }
                 let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
                 if Self.logKeys { log("albums: key \(event.keyCode)\(event.isARepeat ? " repeat" : "") from the HUD's key events", .debug) }
                 return handleAlbumsKey(Int(event.keyCode), flags: flags) ? nil : event
@@ -2124,67 +2213,156 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var albumsKeyMonitor: Any?
 
-    /// Albums opens in the HUD, or closes when it shows: ⌘L, the Albums buttons and the menus.
+    /// ⌘L, the vinyl cabinet buttons and the menus open the library window, or close it while it is the window in
+    /// front.
     @objc private func showAlbums() {
-        MainActor.assumeIsolated { model.libraryShown ? closeAlbums() : openAlbums() }
+        MainActor.assumeIsolated { libraryInFront ? closeLibrary() : showLibrary() }
     }
 
-    /// Show in Library, on the pill of a song or an album that was added: Albums opens on its album. Albums stays closed
-    /// while the HUD records or saves, and Finder shows the file instead.
+    /// Show in Library, on the pill of a song or an album that was added: the library opens on its album.
     private func showInLibrary(_ url: URL) {
-        MainActor.assumeIsolated {
-            if !model.libraryShown { openAlbums() }
-            guard model.libraryShown else { return NSWorkspace.shared.activateFileViewerSelecting([url]) }
-            model.library.reveal(url)
-        }
+        MainActor.assumeIsolated { showLibrary(reveal: url) }
     }
 
-    /// The HUD was hidden when the vinyl cabinet opened, so the hotkey hides it again when it closes the vinyl cabinet.
-    private var cabinetOpenedHUD = false
-
-    /// The vinyl cabinet hotkey, from any app: opens the vinyl cabinet, or closes it when it shows. A HUD that came up
-    /// for the vinyl cabinet hides with it, while it still shows only the sources.
+    /// The vinyl cabinet hotkey, from any app: opens the library window, or closes it while it is the window in front.
     private func toggleCabinet() {
+        MainActor.assumeIsolated { libraryInFront ? closeLibrary() : showLibrary() }
+    }
+
+    // MARK: Library window
+
+    /// The library window, made the first time it opens.
+    private var libraryWindow: LibraryWindow?
+    /// The library opens with the HUD along its bottom: the HUD that opens until then goes in the library, also while
+    /// macOS hasn't made Muskey the active app yet.
+    private var dockingUntil = Date.distantPast
+
+    /// The library is open and is the window in front, with the keyboard, or the main window under the HUD.
+    private var libraryInFront: Bool {
+        guard let window = libraryWindow, window.isVisible else { return false }
+        return NSApp.isActive && (window.isKeyWindow || window.isMainWindow)
+    }
+
+    private func makeLibraryWindow() -> LibraryWindow {
+        if let libraryWindow { return libraryWindow }
+        let window = LibraryWindow(content: LibraryWindowView(model: model))
+        window.onMinimize = { [weak self] in self?.minimizeToMini(fromLibrary: true) }
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.libraryClosed() }
+        }
+        libraryWindow = window
+        return window
+    }
+
+    /// Opens the library window in front, with the HUD along its bottom: the HUD that floats moves into it, and a
+    /// hidden one shows there with what plays, or with Nothing playing and its buttons. `reveal` brings the album of a
+    /// song or of an album folder to the front.
+    private func showLibrary(reveal url: URL? = nil, showHUD: Bool = true) {
         MainActor.assumeIsolated {
-            if model.libraryShown {
-                closeAlbums()
-                if cabinetOpenedHUD, state == .showing, model.sources, model.phase == .idle { dismiss() }
-                cabinetOpenedHUD = false
-                return
+            let window = makeLibraryWindow()
+            let opening = !window.isVisible
+            if opening {
+                model.library.open()
+                if model.library.view == .recents { showLibraryRecents() }
             }
-            // A recording and a save keep the HUD as it is, hidden for the phone too.
-            guard model.mic == nil, model.saving == nil else { return log("albums: the HUD records or saves, the hotkey does nothing") }
+            if let url { model.library.reveal(url) }
+            miniFolded = nil
+            NSApp.setActivationPolicy(.regular)
+            NSApp.takeFocus()
+            if opening { dockingUntil = Date().addingTimeInterval(2) }
+            window.makeKeyAndOrderFront(nil)
+            guard opening else { return syncMini() }
+            log("library: shown")
             // Someone is at the Mac, so a HUD that ran hidden for the phone shows from now on.
             if panel.headless { revealHeadless() }
-            openAlbums()
+            if model.shown {
+                panel.attach(to: window)
+                fitLibrary(animated: false)
+            } else if showHUD {
+                AudioCapturePermission.granted ? toggle() : showSources()
+            }
+            syncMini()
         }
     }
 
-    /// Albums takes the place of the layout, in a glass that grows to its size, over whatever the HUD shows. With the
-    /// HUD hidden, it shows with nothing playing under Albums, as the hotkey's sources do, without a listen.
-    private func openAlbums() {
-        MainActor.assumeIsolated {
-            // A recording and a save keep the HUD until they end.
-            guard model.mic == nil, model.saving == nil else { return log("albums: the HUD records or saves, Albums stays closed") }
-            // Karaoke is as tall as the screen, so it closes first, and so do the shortcuts and the stem picker of T.
-            if model.lyricsFocus { toggleKaraoke() }
-            model.shortcuts = false
-            closeNotesPicker()
-            cabinetOpenedHUD = !model.shown
-            if !model.shown { showSources() }
-            // A glass held at its size stays held under Albums, which has a size of its own, so the layout comes back
-            // at the same size.
-            // The record leaves from under the pointer, and its keys with it.
-            model.overRecord = false
-            if model.library.view == .recents { showLibraryRecents() }
-            withAnimation(Self.glassResize) { model.libraryShown = true }
-            panel.albumsOpen = true
-            model.library.open()
-            // The HUD takes the keyboard while Albums shows, so ← → ↩ and Escape work with the pointer anywhere.
-            panel.makeKey()
-            log("albums: shown\(Self.logKeys ? ", the HUD \(panel.isKeyWindow ? "has" : "doesn't have") the keyboard, panel at \(panel.frame), glass \(model.glassFrame)" : "")")
+    /// ⌘W, the close button and the vinyl cabinet hotkey close the library window. The song plays on.
+    private func closeLibrary() {
+        libraryWindow?.performClose(nil)
+    }
+
+    /// The library closed: the HUD in it closes with it, except over a recording or a save, which keep their HUD, and
+    /// then it floats.
+    private func libraryClosed() {
+        guard let window = libraryWindow else { return }
+        MainActor.assumeIsolated { model.library.closed() }
+        if panel.docked {
+            panel.detach(home: false)
+            if model.mic == nil, model.saving == nil, state != .idle { dismiss() }
+        }
+        window.fitHUD(nil, animated: false)
+        log("library: closed")
+        DispatchQueue.main.async { [weak self] in
+            self?.refreshDockIcon()
+            self?.syncMini()
         }
     }
+
+    /// Where the HUD opens: in the library while the library is the window in front, or while it opens.
+    private func hudDockTarget() -> LibraryWindow? {
+        let opening = Date() < dockingUntil
+        guard let window = libraryWindow, window.isVisible, opening || libraryInFront else { return nil }
+        window.fitHUD(model.glassFrame.height > 0 ? model.glassFrame.height : HUDView.wideUsualHeight, animated: !opening)
+        return window
+    }
+
+    /// The library reaches down to the bottom of the HUD's glass in it. The HUD leaves the window while it resizes, since
+    /// a child window moves with the bottom edge of its window, and the glass keeps its top under the vinyl cabinet.
+    private func fitLibrary(animated: Bool) {
+        guard let window = panel.dock, window.isVisible else { return }
+        let height = model.glassFrame.height > 0 ? model.glassFrame.height : HUDView.wideUsualHeight
+        window.removeChildWindow(panel)
+        window.fitHUD(height, animated: animated)
+        panel.followDock()
+        if panel.isVisible { window.addChildWindow(panel, ordered: .above) }
+    }
+
+    /// The HUD closed in the library, which gives up the room it had along the bottom.
+    private func hudLeftLibrary() {
+        guard let window = panel.dock else { return }
+        panel.detach(home: false)
+        window.fitHUD(nil, animated: true)
+    }
+
+    /// A drag that takes the HUD out of the library leaves it floating where it was dropped, and the library gives up
+    /// its room. A floating HUD dropped on the library, with no other window between them, goes along its bottom.
+    /// Returns true when the drag ended in the library.
+    private func dockAfterDrag() -> Bool {
+        guard let window = libraryWindow, window.isVisible, let glass = panel.glassOnScreen else { return false }
+        if panel.docked {
+            if window.frame.contains(NSPoint(x: glass.midX, y: glass.midY)) {
+                panel.returnToDock()
+                return true
+            }
+            hudLeftLibrary()
+            log("library: the HUD was dragged out of the library")
+            return false
+        }
+        let under = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: panel.windowNumber)
+        guard under == window.windowNumber, model.mic == nil else { return false }
+        panel.attach(to: window)
+        fitLibrary(animated: true)
+        log("library: the HUD was dropped on the library")
+        return true
+    }
+
+    /// Muskey shows in the Dock while a window of its own is open, like the library or Settings, and while Muskey Player
+    /// has a song, playing or paused.
+    private func refreshDockIcon() {
+        MainActor.assumeIsolated { DockIcon.refresh() }
+    }
+
+    /// The vinyl cabinet opens in the library window, which has taken its place in the HUD.
+    private func openAlbums() { showLibrary() }
 
     /// Albums closes from every path: Escape, its ✕, ⌘L, an album that plays, the HUD hiding, a recording or a save.
     /// The glass shrinks back to the layout under it, and the keyboard goes back to the app in front when that layout
@@ -2221,12 +2399,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// artist's albums beside it, and Return plays the album in front. Recents takes ↑, ↓, Return and Delete, as on the
     /// back of the record. Space, N and P play, pause and skip the song that plays, as in the rest of the HUD. Escape
     /// closes Albums, and so do ⌘W or ⌘L. Returns false for the other keys.
-    private func handleAlbumsKey(_ code: Int, flags: NSEvent.ModifierFlags) -> Bool {
+    private func handleAlbumsKey(_ code: Int, flags: NSEvent.ModifierFlags, inWindow: Bool = false) -> Bool {
         MainActor.assumeIsolated {
             let albums = model.library
             if flags == .command {
+                // In the library window, ⌘M folds it into the mini player, and ⌘W and ⌘L close it.
+                if inWindow, code == kVK_ANSI_M {
+                    minimizeToMini(fromLibrary: true)
+                    return true
+                }
                 guard code == kVK_ANSI_W || code == kVK_ANSI_L else { return false }
-                closeAlbums()
+                inWindow ? closeLibrary() : closeAlbums()
                 return true
             }
             // ⌥↑ and ⌥↓ step the upright riffle beside the grid of Artists, whose arrows move between the artists.
@@ -2237,7 +2420,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             guard flags.isEmpty || flags == .shift else { return false }
             if code == kVK_Escape {
-                closeAlbums()
+                // A window stays open on Escape, as other windows do.
+                if !inWindow { closeAlbums() }
                 return true
             }
             if code == kVK_Tab {
@@ -2255,7 +2439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if albums.view == .recents {
                 guard flags.isEmpty else { return false }
                 // A song that plays closes Albums, as an album does.
-                if code == kVK_Return || code == kVK_ANSI_KeypadEnter, !model.recents.isEmpty { closeAlbums() }
+                if !inWindow, code == kVK_Return || code == kVK_ANSI_KeypadEnter, !model.recents.isEmpty { closeAlbums() }
                 return handleRecentsKey(code)
             }
             if code == kVK_ANSI_S, flags.isEmpty {
@@ -2382,6 +2566,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             // Checked every 0.15 seconds while the button is down, for up to 90 seconds.
             if NSEvent.pressedMouseButtons & 1 != 0, tries < 600 { return panelMoved(tries: tries + 1) }
+            if dockAfterDrag() { return }
             panel.settleAfterDrag()
             log("the HUD was dragged to a new place")
         }
@@ -3102,6 +3287,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         stringOption(name).flatMap(Double.init) ?? fallback
     }
 
+    /// Muskey was opened by a person, from the Dock, Spotlight, Finder or Launchpad, and not by its login item, by the
+    /// command line tool, or by `make install` (`--background`).
+    private var openedOnPurpose = false
+
+    func applicationWillFinishLaunching(_: Notification) {
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let atLogin = event?.eventID == kAEOpenApplication && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+        // Read in release builds too, unlike the test flags: it only keeps the library window closed.
+        openedOnPurpose = !atLogin && !CommandLine.arguments.contains("--background")
+    }
+
     func applicationDidFinishLaunching(_: Notification) {
         if let dir = Self.stringOption("--render") { return renderPreviews(to: dir) }
         if TestFlags.has("--log-playhead") { WaveformView.trace = { [weak self] in self?.log(String(format: "playhead %.3f", $0), .debug) } }
@@ -3320,6 +3516,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // The waveform of another player's song is drawn only while the HUD shows it.
         model.$shown.dropFirst().removeDuplicates().sink { [weak self] _ in DispatchQueue.main.async { self?.syncWaveform() } }.store(in: &prefChanges)
+        // The library reaches down to the bottom of the HUD's glass in it, which keeps its top under the vinyl cabinet.
+        model.$glassFrame.dropFirst().map { CGSize(width: $0.minY.rounded(), height: $0.height.rounded()) }.removeDuplicates()
+            .sink { [weak self] _ in DispatchQueue.main.async { self?.fitLibrary(animated: false) } }.store(in: &prefChanges)
+        // The mini player hides while the HUD shows the song.
+        model.$shown.dropFirst().removeDuplicates().sink { [weak self] shown in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                // The HUD that opens again unfolds the mini player.
+                if shown, !self.panel.headless { self.miniFolded = nil }
+                self.syncMini()
+            }
+        }.store(in: &prefChanges)
         prefs.$rewindEffect.sink { [weak self] effect in
             guard let self else { return }
             pitch.fadeSteps = effect == .fade || fadeToStart || fadeForPhone
@@ -3556,9 +3764,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         model.onMore = { [weak self] in self?.showMoreMenu() }
         filePlayer.onQueue = { [weak self] in self?.syncQueue() }
-        filePlayer.onStarted = { url, song in
+        filePlayer.onStarted = { [weak self] url, song in
             RecentSongs.add(url, song: song)
             SongPlays.add(url)
+            // The library's Recents shows the song at the top as soon as it starts.
+            guard let self, libraryWindow?.isVisible == true, model.library.view == .recents else { return }
+            showLibraryRecents()
+            model.recentsSelection = model.recents.first?.id
         }
         model.onRecentPlay = { [weak self] song in
             self?.log("recents: playing \(song.folder == song.url ? "a folder" : song.url.isFileURL ? "a file" : "a link")")
@@ -3601,6 +3813,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onSkip = { [weak self] in self?.skip($0) }
         model.onLink = { [weak self] url in self?.log("opening \(url.host() ?? url.absoluteString) in the browser") }
         filePlayer.onChange = { [weak self] in
+            self?.refreshDockIcon()
             self?.syncRecording()
             self?.syncChords()
             self?.refreshStatus()
@@ -3890,14 +4103,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             UserDefaults.standard.set(true, forKey: "launchedBefore")
             settingsWindow.show()
         }
-        // The first launch shows the HUD too, as the hotkey does, so that someone who opened Muskey sees more than an
-        // icon in the menu bar: the key of what plays, or Nothing playing with the ways to open a song.
-        if firstLaunch || TestFlags.has("--first-launch") {
+        // Muskey opened on purpose shows the library window, with the HUD along its bottom: the key of what plays, or
+        // Nothing playing with the ways to open a song. A launch at login shows only the icon in the menu bar. Muskey
+        // never asks for System Audio Recording at launch: without it, the HUD offers the ways to open a song, and Live
+        // system sound, which asks when pressed. The first launch shows Settings over the library.
+        if openedOnPurpose || firstLaunch || TestFlags.has("--first-launch") {
+            log("launch: \(openedOnPurpose ? "opened on purpose" : "the first launch"), showing the library")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-                guard let self, state == .idle else { return }
-                // Muskey never asks for System Audio Recording at launch: without it, the HUD offers the ways to open a
-                // song, and Live system sound, which asks when pressed.
-                AudioCapturePermission.granted ? toggle() : showSources()
+                guard let self else { return }
+                if libraryWindow?.isVisible != true { showLibrary() }
+                if firstLaunch || TestFlags.has("--settings") { settingsWindow.show() }
             }
         }
         launched = true
@@ -3971,6 +4186,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let songs = urls.filter { $0.scheme?.lowercased() != "muskey" }
         guard !songs.isEmpty else { return }
         guard launched else { return openedEarly = (openedEarly ?? []) + songs }
+        // A song opened from Finder plays in the library window, as a song picked there does.
+        showLibrary(showHUD: false)
         open(songs)
     }
 
@@ -5701,9 +5918,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Mini player
 
-    /// The mini player floats while Settings has it on and a player names a song.
+    /// What ⌘M folded into the mini player: the library or the HUD. The mini player shows then, also with Settings
+    /// having it off, until the library or the HUD opens again.
+    private enum Folded { case library, hud }
+    private var miniFolded: Folded?
+
+    /// ⌘M, the yellow button and Window > Minimize: the library or the HUD folds into the mini player, and the song
+    /// plays on. The library opens again from the Dock and with ⌘L, and the HUD with the hotkey.
+    private func minimizeToMini(fromLibrary: Bool) {
+        MainActor.assumeIsolated {
+            guard model.track?.title?.isEmpty == false else {
+                log("mini player: no song to show, \(fromLibrary ? "the library closes" : "the HUD closes")")
+                return fromLibrary ? closeLibrary() : closeHUD()
+            }
+            miniFolded = fromLibrary || libraryWindow?.isVisible == true ? .library : .hud
+            log("mini player: the \(miniFolded == .library ? "library" : "HUD") folded into it")
+            if let window = libraryWindow, window.isVisible {
+                // The library hides without closing, and its HUD with it, and the HUD takes nothing along.
+                if panel.docked {
+                    panel.detach(home: false)
+                    panel.orderOut(nil)
+                    window.fitHUD(nil, animated: false)
+                    if model.mic == nil, model.saving == nil, state != .idle { dismiss() }
+                }
+                window.orderOut(nil)
+                model.library.closed()
+            } else if model.shown {
+                closeHUD()
+            }
+            syncMini()
+            DispatchQueue.main.async { [weak self] in self?.refreshDockIcon() }
+        }
+    }
+
+    /// The mini player floats while Settings has it on, or while ⌘M folded the library or the HUD into it, and a player
+    /// names a song. It hides while the library or the HUD shows, which show the song already.
     private func syncMini() {
-        let wanted = prefs.miniPlayer && model.track?.title?.isEmpty == false
+        let covered = libraryWindow?.isVisible == true || model.shown && !panel.headless
+        let wanted = (prefs.miniPlayer || miniFolded != nil) && model.track?.title?.isEmpty == false && !covered
         if mini.key != currentKey { mini.key = currentKey }
         if wanted { miniPanel.show() } else if miniPanel.isVisible { miniPanel.hide() }
         refreshStatus()
@@ -5711,6 +5963,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// M over the HUD or the mini player, and Mini Player in the ⋯ menu.
     @objc private func toggleMiniPlayer() {
+        // A mini player that ⌘M folded hides, whatever Settings says.
+        if miniFolded != nil, !prefs.miniPlayer { return hideMiniPlayer() }
         prefs.miniPlayer.toggle()
         log(prefs.miniPlayer ? "mini player on" : "mini player off")
         if prefs.miniPlayer, model.track?.title?.isEmpty != false { log("the mini player shows once a song plays") }
@@ -5720,6 +5974,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Escape or Delete over the mini player, and Hide Mini Player in its menu.
     private func hideMiniPlayer() {
+        if miniFolded != nil {
+            miniFolded = nil
+            log("mini player: the folded library or HUD stays closed")
+            syncMini()
+        }
         guard prefs.miniPlayer else { return }
         prefs.miniPlayer = false
         log("mini player off")
@@ -5969,7 +6228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         item("Open File…", #selector(openFile), key: "o", modifiers: .command)
         item("Open URL…", #selector(openLocation), key: "u", modifiers: .command)
-        item("Vinyl Cabinet", #selector(showAlbums), key: "l", modifiers: .command)
+        item("Library", #selector(showAlbums), key: "l", modifiers: .command)
         item("Play Copied Songs", #selector(pasteFromMenu), key: "v", modifiers: .command, enabled: !Self.pastedURLs().isEmpty)
         if keyed {
             let changed = model.shift != 0 || currentSpeed != 1 || !model.stemsMuted.isEmpty || !model.stemVolumes.isEmpty
@@ -6576,7 +6835,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dialogOpen = false
             raised.forEach { $0.level = .statusBar }
             if accessory, !NSApp.windows.contains(where: { $0.isVisible && $0.styleMask.contains(.titled) }) {
-                NSApp.setActivationPolicy(.accessory)
+                MainActor.assumeIsolated { DockIcon.refresh() }
                 if let lastOtherApp, lastOtherApp != .current { frontAfterClose(lastOtherApp) }
             }
             done(response == .OK)
@@ -6654,7 +6913,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let file = NSMenu(title: "File")
         file.addItem(withTitle: "Open File…", action: #selector(openFile), keyEquivalent: "o").target = self
         file.addItem(withTitle: "Open URL…", action: #selector(openLocation), keyEquivalent: "u").target = self
-        file.addItem(withTitle: "Vinyl Cabinet", action: #selector(showAlbums), keyEquivalent: "l").target = self
+        file.addItem(withTitle: "Library", action: #selector(showAlbums), keyEquivalent: "l").target = self
         file.addItem(withTitle: "Add Files to Queue…", action: #selector(addFiles), keyEquivalent: "O").target = self
         file.addItem(withTitle: "Add URL to Queue…", action: #selector(addLocation), keyEquivalent: "U").target = self
         file.addItem(withTitle: "Save Song…", action: #selector(saveFromMenu), keyEquivalent: "s").target = self
@@ -6669,6 +6928,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll), keyEquivalent: "a")
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose), keyEquivalent: "w")
+        // The library folds into the mini player instead of the Dock (LibraryWindow.performMiniaturize).
+        window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize), keyEquivalent: "m")
         for submenu in [app, file, edit, window] {
             menu.addItem(withTitle: submenu.title, action: nil, keyEquivalent: "").submenu = submenu
         }
@@ -6709,26 +6970,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Opening the app again while it runs, from Finder, the Dock or Spotlight, shows the HUD as the hotkey does. While
-    /// the HUD, the mini player or a window of Muskey shows, it changes nothing: app switchers like rcmd send the same
-    /// event when they only bring Muskey to the front, as when the notes window is focused. Settings opens with ⌘, from
-    /// the HUD, and from the menu bar icon.
+    /// Opening the app again while it runs, from Finder, the Dock or Spotlight, opens the library window, also over the
+    /// HUD or the mini player. While a window of Muskey shows, it changes nothing: app switchers like rcmd send the same
+    /// event when they only bring Muskey to the front, as when the notes window is focused.
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
-        let windows = NSApp.windows.filter { window in
-            window.isVisible && window.screen != nil && (window.styleMask.contains(.titled) || window === miniPanel)
-        }
-        if model.shown || !windows.isEmpty {
-            let names = windows.map { $0 === miniPanel ? "mini player" : $0.title.isEmpty ? "untitled window" : $0.title }
-            log("reopen: \(model.shown ? "the HUD" : names.joined(separator: ", ")) already shows")
+        let windows = NSApp.windows.filter { $0.isVisible && $0.screen != nil && $0.styleMask.contains(.titled) }
+        if !windows.isEmpty {
+            log("reopen: \(windows.map { $0.title.isEmpty ? "untitled window" : $0.title }.joined(separator: ", ")) already shows")
             return false
         }
-        // A listen always shows the HUD, so the state is idle unless the HUD is still fading out.
-        guard state == .idle else {
-            log("reopen: the HUD is closing")
-            return false
-        }
-        log("reopen: showing the HUD")
-        toggle()
+        log("reopen: showing the library")
+        showLibrary()
         return false
     }
 
@@ -6746,13 +6998,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return showMic()
         }
         if state != .idle, panel.headless { return revealHeadless() }
-        // A second press soon after the first one opened the HUD opens the other mode instead of closing it. The
-        // first press acts at once, so the HUD never waits to find out whether a second one follows.
+        // A second press soon after the first one opened the HUD opens the library window instead of closing the HUD.
+        // The first press acts at once, so the HUD never waits to find out whether a second one follows.
         let opened = hotkeyOpenedAt
         hotkeyOpenedAt = nil
         if fromHotkey, let opened, state != .idle, Date().timeIntervalSince(opened) < Self.doublePress {
-            log("hotkey pressed twice")
-            return model.sources ? listenFromSources() : showSources()
+            log("hotkey pressed twice: the library")
+            return showLibrary()
+        }
+        // The HUD in a library that another app covers comes out over that app, as the hotkey shows it over the app in
+        // front, with what it showed in the library.
+        if fromHotkey, let window = panel.dock, state != .idle, !libraryInFront {
+            panel.detach(home: true)
+            window.fitHUD(nil, animated: false)
+            hotkeyOpenedAt = Date()
+            log("hotkey: the HUD comes out of the library over the app in front")
+            return
         }
         switch state {
         case .idle:
@@ -7395,6 +7656,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
             // A song that opens keeps the HUD until it plays, and a recording from the microphone keeps it until it stops.
             guard session == current, !model.picking, model.opening == nil, model.mic == nil else { return }
+            // In the library, the HUD stays until it is closed, as the library does.
+            if panel.docked { return }
             // The pointer is on the result, likely on its way to Change Key.
             // Albums keeps the HUD up while it shows, like the pointer.
             if model.hovering || model.libraryShown { return dismiss(after: 1.5) }
@@ -10388,6 +10651,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(kVK_ANSI_O, cmdKey, "open") { [weak self] in self?.openFile() }
         add(kVK_ANSI_U, cmdKey, "link") { [weak self] in self?.openLocation() }
         add(kVK_ANSI_L, cmdKey, "albums") { [weak self] in self?.showAlbums() }
+        // ⌘M folds the HUD, or the library that holds it, into the mini player.
+        add(kVK_ANSI_M, cmdKey, "mini player") { [weak self] in self?.minimizeToMini(fromLibrary: self?.panel.docked ?? false) }
         // ⇧⌘O, ⇧⌘U and ⇧⌘V add to the queue.
         add(kVK_ANSI_O, cmdKey | shiftKey, "add file") { [weak self] in self?.addFiles() }
         add(kVK_ANSI_U, cmdKey | shiftKey, "add link") { [weak self] in self?.addLocation() }
@@ -11273,7 +11538,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         raisedForOpening = false
         let current = session
         panel.fadeOut { [self] in
-            if session == current { panel.orderOut(nil); model.shown = false; model.overRecord = false; model.wave.clearEnd() }
+            guard session == current else { return }
+            // The library gives up the room that the HUD had along its bottom.
+            hudLeftLibrary()
+            panel.orderOut(nil)
+            model.shown = false
+            model.overRecord = false
+            model.wave.clearEnd()
         }
         autoListenIfNeeded()
     }
