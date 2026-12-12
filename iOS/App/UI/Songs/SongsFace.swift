@@ -430,11 +430,12 @@ private struct SongsSearchSections: View {
         if let link {
             SongsLinkSections(url: link, state: state)
         }
-        let results = link == nil ? model.library.search(state.query) : []
+        // Jump to: songs, albums and artists, ranked as the Mac ranks them.
+        let results = link == nil ? model.library.jump(state.query) : []
         if results.isEmpty {
             if link == nil {
                 Section {
-                    Text("No songs match")
+                    Text("No songs, albums or artists match")
                         .font(Theme.font(15))
                         .foregroundStyle(Theme.muted.opacity(0.7))
                         .frame(maxWidth: .infinity)
@@ -444,15 +445,76 @@ private struct SongsSearchSections: View {
             }
         } else {
             Section {
-                ForEach(results.prefix(300)) { song in
-                    SongsRow(song: song, context: .search, subtitle: "\(song.artist) · \(song.album)", state: state, testID: "search")
-                        .songsSwipes(song, state: state)
-                        .listRowBackground(Theme.card)
+                ForEach(results) { hit in
+                    switch hit {
+                    case let .song(song):
+                        SongsRow(song: song, context: .search, subtitle: song.untagged == true ? song.album : "\(song.artist) · \(song.album)", state: state,
+                                 testID: "search")
+                            .songsSwipes(song, state: state)
+                            .listRowBackground(Theme.card)
+                    case let .album(album):
+                        SongsJumpRow(title: album.title, subtitle: album.untagged ? songCount(album.songs.count) : "\(album.artist) · \(songCount(album.songs.count))",
+                                     kind: "Album", cover: album.coverSong, round: false) { state.playAlbum(album) }
+                            .contextMenu {
+                                Button { state.queueAlbum(album) } label: { Label("Queue", systemImage: "text.line.last.and.arrowtriangle.forward") }
+                                Button { state.reveal(album) } label: { Label("Show in Library", systemImage: "square.stack") }
+                            }
+                            .accessibilityIdentifier("search-album.\(album.title)")
+                            .listRowBackground(Theme.card)
+                    case let .artist(name, albums):
+                        SongsJumpRow(title: name, subtitle: albums.count == 1 ? "1 album" : "\(albums.count) albums", kind: "Artist",
+                                     cover: albums.first?.coverSong, round: true) { state.playArtist(name) }
+                            .contextMenu {
+                                if let first = albums.first {
+                                    Button { state.reveal(first) } label: { Label("Show in Library", systemImage: "square.stack") }
+                                }
+                            }
+                            .accessibilityIdentifier("search-artist.\(name)")
+                            .listRowBackground(Theme.card)
+                    }
                 }
             } header: {
-                SongsHeader("Songs")
+                SongsHeader("Results")
             }
         }
+    }
+
+    private func songCount(_ count: Int) -> String { count == 1 ? "1 song" : "\(spacedCount(count)) songs" }
+}
+
+/// An album or an artist among the results of Jump to: a tap plays it.
+private struct SongsJumpRow: View {
+    let title: String
+    let subtitle: String
+    let kind: String
+    let cover: Song?
+    let round: Bool
+    let play: () -> Void
+
+    var body: some View {
+        Button(action: play) {
+            HStack(spacing: 12) {
+                SongsCover(song: cover, size: 44, radius: round ? 22 : 10)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(Theme.font(16, .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(Theme.font(14))
+                        .foregroundStyle(Theme.muted.opacity(0.8))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Pill(text: kind, textColor: Theme.muted)
+            }
+            .frame(minHeight: 44)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(SongsPressStyle())
+        .accessibilityLabel(title)
+        .accessibilityValue("\(kind), \(subtitle)")
     }
 }
 

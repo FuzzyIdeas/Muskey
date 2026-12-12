@@ -74,6 +74,9 @@ targets:
       # The Smart order of the albums, the same in the Mac's vinyl cabinet.
       - path: ../Sources/SmartOrder.swift
         group: Mac
+      # Jump to's ranking of songs, albums and artists, the same on the Mac and in the web remote.
+      - path: ../Sources/JumpSearch.swift
+        group: Mac
       - path: ../Sources/HeardLyrics.swift
         group: Mac
       - path: ../Sources/HostedModels.swift

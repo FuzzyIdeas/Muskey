@@ -260,7 +260,7 @@ struct SongsFloatingControls: View {
                 .submitLabel(.search)
                 .focused($focused)
                 .onSubmit {
-                    if state.query.isEmpty { withAnimation(morph) { state.closeSearch() } }
+                    if state.query.isEmpty { withAnimation(morph) { state.closeSearch() } } else { state.playFirstResult() }
                 }
                 .accessibilityIdentifier("search")
             Button {

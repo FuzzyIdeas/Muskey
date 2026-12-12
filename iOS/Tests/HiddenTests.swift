@@ -77,11 +77,14 @@ final class HiddenTests: XCTestCase {
         XCTAssertEqual(library.recents.map(\.id), [kept.id])
         XCTAssertEqual(library.visibleLocalSongs.map(\.id), [kept.id])
         XCTAssertEqual(library.search("quiet").count, 0)
+        XCTAssertTrue(library.jump("quiet").isEmpty, "Jump to leaves out a hidden artist's albums and songs")
+        XCTAssertTrue(library.jump("mira").isEmpty, "Jump to leaves out a hidden artist")
         XCTAssertEqual(library.songs(in: .iPhone).map(\.id), [kept.id])
         XCTAssertTrue(library.macFolders(macID: "m").isEmpty, "a folder whose songs are all hidden has no row")
         XCTAssertEqual(library.queue.map(\.id), [gone.id], "the Queue still finds a hidden song by its id")
         library.hidden = HiddenSet()
         XCTAssertEqual(library.artists.count, 3)
+        XCTAssertEqual(library.jump("mira os").first?.id, "artist:Mira Os", "the artist comes before their album and songs")
         XCTAssertEqual(library.recents.count, 2)
     }
 

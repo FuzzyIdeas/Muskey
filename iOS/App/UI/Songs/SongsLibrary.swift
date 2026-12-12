@@ -1,5 +1,46 @@
 import Foundation
 
+/// A result of Jump to: a song, an album, or an artist with their albums.
+enum JumpHit: Identifiable {
+    case song(Song)
+    case album(Album)
+    case artist(name: String, albums: [Album])
+
+    var id: String {
+        switch self {
+        case let .song(song): "song:\(song.id)"
+        case let .album(album): "album:\(album.id)"
+        case let .artist(name, _): "artist:\(name)"
+        }
+    }
+}
+
+extension SongsState {
+    /// Return in the search bar plays the first result of Jump to.
+    func playFirstResult() {
+        guard linkInQuery == nil, let hit = library.jump(query).first else { return }
+        switch hit {
+        case let .song(song): play(song, .search)
+        case let .album(album): playAlbum(album)
+        case let .artist(name, _): playArtist(name)
+        }
+    }
+}
+
+/// Jump to's index of the library, kept until the songs or the plays change.
+struct JumpIndex {
+    struct Key: Equatable {
+        let generation: Int
+        let recent: String?
+        let recents: Int
+        let plays: Int
+    }
+
+    let key: Key
+    let index: JumpSearch.Index
+    let hits: [JumpHit]
+}
+
 /// The songs of one folder inside a folder that the songs face opens, in the order that the player plays them.
 struct FolderGroup: Identifiable {
     /// The player's folder ID, which a song played from this group passes as its `PlaybackContext`.
@@ -49,6 +90,51 @@ extension Library {
     /// Text without case or accents, which a search is checked against.
     static func folded(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+
+    /// Jump to: the songs, albums and artists that the words of the query name, best first, ranked the way the Mac
+    /// ranks them. Hidden songs are left out, as the albums and the artists leave them out.
+    func jump(_ query: String) -> [JumpHit] {
+        let key = JumpIndex.Key(generation: generation, recent: recentIDs.first, recents: recentIDs.count, plays: albumPlays.values.reduce(0, +))
+        if jumpIndex?.key != key { jumpIndex = makeJumpIndex(key) }
+        guard let jumpIndex else { return [] }
+        return jumpIndex.index.search(query, limits: JumpSearch.Limits(artists: 5, albums: 10, songs: 300, total: 320)).map { jumpIndex.hits[$0.index] }
+    }
+
+    private func makeJumpIndex(_ key: JumpIndex.Key) -> JumpIndex {
+        // Recents keeps no dates, so the place of a song in it stands for when it played.
+        var played: [String: Date] = [:]
+        for (rank, id) in recentIDs.enumerated() where played[id] == nil {
+            played[id] = Date(timeIntervalSinceReferenceDate: Double(recentIDs.count - rank))
+        }
+        var items: [JumpSearch.Item] = []
+        var hits: [JumpHit] = []
+        var seen: Set<String> = []
+        for artist in artists {
+            var artistPlays = 0
+            var artistPlayed: Date?
+            for album in artist.albums {
+                var albumPlayed: Date?
+                for song in album.songs where seen.insert(song.id).inserted {
+                    let date = played[song.id]
+                    items.append(JumpSearch.Item(kind: .song, title: song.title, artist: song.untagged == true ? "" : song.artist, album: song.album,
+                                                 played: date))
+                    hits.append(.song(song))
+                    if let date { albumPlayed = max(albumPlayed ?? date, date) }
+                }
+                let plays = plays(of: album)
+                items.append(JumpSearch.Item(kind: .album, title: album.title, artist: album.untagged ? "" : album.artist, plays: plays,
+                                             played: albumPlayed))
+                hits.append(.album(album))
+                artistPlays += plays
+                if let albumPlayed { artistPlayed = max(artistPlayed ?? albumPlayed, albumPlayed) }
+            }
+            // A folder of files without tags has no artist.
+            guard !artist.albums.allSatisfy(\.untagged) else { continue }
+            items.append(JumpSearch.Item(kind: .artist, title: artist.name, plays: artistPlays, played: artistPlayed))
+            hits.append(.artist(name: artist.name, albums: artist.albums))
+        }
+        return JumpIndex(key: key, index: JumpSearch.Index(items), hits: hits)
     }
 
     /// Songs whose title, artist or album has every word of the query, without case or accents.

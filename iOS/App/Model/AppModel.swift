@@ -181,6 +181,8 @@ final class Library {
     var scanning = false
     /// Bumped each time the songs change, for lists that keep what they found among them until they do.
     private(set) var generation = 0
+    /// Jump to's words of the songs, albums and artists, made again after the songs or the plays change.
+    @ObservationIgnored var jumpIndex: JumpIndex?
 
     init() {
         recentIDs = UserDefaults.standard.stringArray(forKey: "recents") ?? []

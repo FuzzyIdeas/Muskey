@@ -512,7 +512,7 @@ final class SongsSleeveFlowTests: SongsFaceTestCase {
         search.typeText("ECHOES")
         XCTAssertTrue(app.buttons["search.Échoes"].appears(within: 3))
         search.typeText("zzz")
-        XCTAssertTrue(app.staticTexts["No songs match"].appears(within: 3))
+        XCTAssertTrue(app.staticTexts["No songs, albums or artists match"].appears(within: 3))
     }
 
     func testPlayFromQueue() {
@@ -1595,7 +1595,7 @@ final class SongsLinkRowTests: SongsFaceTestCase {
         launch("songs")
         paste("Listen to this: youtu.be/abc ")
         XCTAssertTrue(app.buttons["link-song"].appears(within: 6))
-        XCTAssertFalse(app.staticTexts["No songs match"].exists)
+        XCTAssertFalse(app.staticTexts["No songs, albums or artists match"].exists)
     }
 
     func testUnreadableLinkShowsRetry() {

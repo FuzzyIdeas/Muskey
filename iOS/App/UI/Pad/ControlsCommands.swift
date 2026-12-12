@@ -67,6 +67,12 @@ private struct ControlsMenu: View {
                 NotificationCenter.default.post(name: .muskeySearch, object: nil)
             }
             .keyboardShortcut("f", modifiers: .command)
+            // J, as in Winamp: the same search bar, which ranks songs, albums and artists.
+            Button("Jump to") {
+                model.face = .songs
+                NotificationCenter.default.post(name: .muskeySearch, object: nil)
+            }
+            .keyboardShortcut("j", modifiers: [])
         }
     }
 }
