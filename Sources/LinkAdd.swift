@@ -5,8 +5,9 @@ import os
 
 private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
 
-/// The link hotkey (Settings > General > Link hotkey): adds the link on the clipboard to the library without asking
-/// anything. A link to an album or a playlist goes to Add Album, which writes `Artist/Album/01 Title.m4a`. Any other
+/// The link hotkey (Settings > General > Download music from copied URL): adds the link on the clipboard to the
+/// library without asking anything. A link to an album or a playlist goes to Add Album, which writes
+/// `Artist/Album/01 Title.m4a`. Any other
 /// link downloads one song, written at the top of the library as `Artist - Title.m4a` with its title, artist, album
 /// and cover but no track number, the way the iPhone writes the songs of its links, so that the iPhone lists it in the
 /// artist's Singles or Live. The library is the synced folder, or else the first folder of Settings > Remote. The songs

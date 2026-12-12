@@ -1257,8 +1257,8 @@ final class StatusItem: NSObject {
     /// `playing` is true while Muskey Player has a song, which the menu can stop, so the icon shows then too.
     /// `savable` is true while the song can be saved with its changes.
     func update(shift: Int, from original: DetectedKey?, heard: DetectedKey?, kept: DetectedKey?, keptTempo: Bool, keptInstruments: Bool,
-                current: DetectedKey?, stems: [Stem]?, alwaysShown: Bool, playing: Bool, savable: Bool, miniPlayer: Bool, hotkey: Shortcut,
-                micHotkey: Shortcut, recording: String? = nil)
+                current: DetectedKey?, stems: [Stem]?, alwaysShown: Bool, playing: Bool, savable: Bool, miniPlayer: Bool, hotkey: Shortcut?,
+                micHotkey: Shortcut?, cabinetHotkey: Shortcut?, recording: String? = nil)
     {
         if let recording { return showRecording(recording, micHotkey: micHotkey) }
         let changing = shift != 0 || kept != nil || keptTempo || keptInstruments || stems != nil
@@ -1313,7 +1313,8 @@ final class StatusItem: NSObject {
         menu.addItem(.separator())
         menu.addItem(menuItem("Open File…", #selector(openFile), key: "o"))
         menu.addItem(menuItem("Open URL…", #selector(openLocation), key: "l"))
-        menu.addItem(menuItem("Albums", #selector(albums), key: "b"))
+        // ⌘B, the key over the HUD, while there is no vinyl cabinet hotkey.
+        menu.addItem(menuItem("Vinyl Cabinet", #selector(albums), key: cabinetHotkey == nil ? "b" : "", hotkey: cabinetHotkey))
         menu.addItem(menuItem("Record from Microphone", #selector(toggleMic), hotkey: micHotkey))
         // Songs added while Muskey Player plays wait in its queue.
         if playing {
@@ -1388,7 +1389,7 @@ final class StatusItem: NSObject {
 
     /// While the microphone records: a red dot and what it hears, at the width of the longest status, so the icons
     /// beside it don't move as the status changes.
-    private func showRecording(_ status: String, micHotkey: Shortcut) {
+    private func showRecording(_ status: String, micHotkey: Shortcut?) {
         let item = item ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         self.item = item
         if let button = item.button {

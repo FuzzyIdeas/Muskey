@@ -155,7 +155,7 @@ struct MicCard: View {
                                 .help(mic.paused ? "Resume recording (space)" : "Pause recording (space)")
                         }
                         HUDButton(title: mic.failed ? "Close" : "Stop", symbol: mic.failed ? "xmark" : "stop.fill", palette: palette, small: true, action: stop)
-                            .help(mic.failed ? "Close (↩)" : "Stop recording and play it back (↩ or \(mic.hotkey))")
+                            .help(mic.failed ? "Close (↩)" : "Stop recording and play it back (↩\(mic.hotkey.isEmpty ? "" : " or \(mic.hotkey)"))")
                         if !mic.failed {
                             HUDButton(title: "Cancel", symbol: "trash", palette: palette, isOn: true, small: true, action: cancel)
                                 .help("Stop recording and delete it (esc)")

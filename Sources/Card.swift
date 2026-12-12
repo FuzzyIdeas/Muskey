@@ -255,13 +255,14 @@ struct IdleActions: View {
         VStack(spacing: 8) {
             if liveSound {
                 IdleButton(symbol: "waveform", title: "Live system sound", key: model.hotkeySymbols, palette: palette, action: model.onListen)
-                    .help("Listen to the song that plays (\(model.hotkeySymbols))")
+                    .help("Listen to the song that plays" + (model.hotkeySymbols.isEmpty ? "" : " (\(model.hotkeySymbols))"))
             }
             // A narrower HUD leaves the keys out of the buttons, and the card, too narrow for four in a row, puts them
-            // in two rows of two with their keys.
+            // in two rows of two with their keys. The wide glass takes the width of the row with the keys, which
+            // has to fit the panel beside the recents.
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { first(keys: true); second(keys: true) }
-                HStack(spacing: 8) { first(keys: false); second(keys: false) }
+                HStack(spacing: 6) { first(keys: true); second(keys: true) }
+                HStack(spacing: 6) { first(keys: false); second(keys: false) }
                 VStack(spacing: 6) {
                     HStack(spacing: 6) { first(keys: true, tight: true) }
                     HStack(spacing: 6) { second(keys: true, tight: true) }
@@ -276,10 +277,10 @@ struct IdleActions: View {
     }
 
     @ViewBuilder private func second(keys: Bool, tight: Bool = false) -> some View {
-        IdleButton(symbol: "square.stack", title: "Albums", key: keys ? "⌘B" : "", tight: tight, palette: palette, action: model.onAlbums)
+        IdleButton(symbol: "square.stack", title: "Vinyl cabinet", key: keys ? "⌘B" : "", tight: tight, palette: palette, action: model.onAlbums)
             .help("Pick an album from the music folders (⌘B)")
         IdleButton(symbol: "mic", title: "Microphone", key: keys ? model.micHotkey : "", tight: tight, palette: palette, action: model.onMic)
-            .help("Record from the microphone and find the key of what plays (\(model.micHotkey))")
+            .help("Record from the microphone and find the key of what plays" + (model.micHotkey.isEmpty ? "" : " (\(model.micHotkey))"))
     }
 }
 
@@ -327,7 +328,7 @@ private struct IdleButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: tight ? 4 : 6) {
+            HStack(spacing: tight ? 4 : 5) {
                 Image(systemName: symbol)
                     .font(.system(size: tight ? 11 : 12, weight: .semibold))
                 Text(title)
@@ -340,7 +341,7 @@ private struct IdleButton: View {
             }
             .fixedSize()
             .foregroundStyle(palette.ink)
-            .padding(.horizontal, tight ? 9 : 12)
+            .padding(.horizontal, tight ? 9 : 10)
             .padding(.vertical, 7)
             .background(Capsule().fill(palette.ink.opacity(hovering ? 0.14 : 0.08)))
             .contentShape(Capsule())

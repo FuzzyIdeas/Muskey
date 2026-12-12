@@ -260,11 +260,18 @@ private struct GeneralPane: View {
                 }
                 .padding(.vertical, -2)
                 LabeledContent {
+                    ShortcutRecorder(shortcut: $prefs.cabinetHotkey, recording: $prefs.recordingCabinetHotkey, failed: prefs.cabinetHotkeyFailed,
+                                     standard: .cabinet)
+                } label: {
+                    Text("Vinyl cabinet hotkey").frame(minHeight: 24)
+                }
+                .padding(.vertical, -2)
+                LabeledContent {
                     ShortcutRecorder(shortcut: $prefs.linkHotkey, recording: $prefs.recordingLinkHotkey, failed: prefs.linkHotkeyFailed, standard: .link)
                 } label: {
-                    Text("Link hotkey")
-                    Text("Download the copied link into the library")
+                    Text("Download music from copied URL").frame(minHeight: 24)
                 }
+                .padding(.vertical, -2)
             }
             Section("Trackpad") {
                 Toggle(isOn: $prefs.naturalSwipes) {
@@ -1680,9 +1687,9 @@ private struct Pill: View {
     }
 }
 
-/// Records the next key pressed with ⌘, ⌃ or ⌥. Escape cancels.
+/// Records the next key pressed with ⌘, ⌃ or ⌥. Escape cancels, and Delete or the ✕ removes the hotkey.
 struct ShortcutRecorder: View {
-    @Binding var shortcut: Shortcut
+    @Binding var shortcut: Shortcut?
     @Binding var recording: Bool
     let failed: Bool
     /// The shortcut that the reset button puts back.
@@ -1690,15 +1697,24 @@ struct ShortcutRecorder: View {
     @State private var monitor: Any?
 
     var body: some View {
+        // The recorder stays at the trailing edge, in line with the recorders of the other rows, and its buttons
+        // come and go on its left.
         HStack(spacing: 6) {
             if shortcut != standard, !recording {
                 Button { shortcut = standard } label: { Image(systemName: "arrow.counterclockwise") }
                     .buttonStyle(.borderless)
                     .help("Reset to \(standard.symbols)")
             }
+            if shortcut != nil, !recording {
+                Button { shortcut = nil } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Remove the hotkey")
+                    .accessibilityLabel("Remove the hotkey")
+            }
             Button(action: recording ? stop : start) {
-                Text(recording ? "press a shortcut" : shortcut.symbols)
-                    .foregroundStyle(recording ? Color.secondary : failed ? Color.red : Color.primary)
+                Text(recording ? "press a shortcut" : shortcut?.symbols ?? "none")
+                    .foregroundStyle(recording || shortcut == nil ? Color.secondary : failed ? Color.red : Color.primary)
                     .frame(minWidth: 100)
             }
             .tint(failed ? .red : nil)
@@ -1709,7 +1725,11 @@ struct ShortcutRecorder: View {
     private func start() {
         recording = true
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
             if event.keyCode == UInt16(kVK_Escape) {
+                stop()
+            } else if [kVK_Delete, kVK_ForwardDelete].contains(Int(event.keyCode)), flags.isEmpty {
+                shortcut = nil
                 stop()
             } else if let new = Shortcut(event: event) {
                 shortcut = new

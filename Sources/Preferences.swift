@@ -14,6 +14,8 @@ struct Shortcut: Codable, Equatable {
     static let mic = Shortcut(keyCode: kVK_ANSI_M, modifiers: controlKey | optionKey | cmdKey, key: "M")
     /// Downloads the link on the clipboard into the library. macOS and the keys over the HUD (L, ⌘L, ⇧⌘L) leave ⌃⌥⌘L free.
     static let link = Shortcut(keyCode: kVK_ANSI_L, modifiers: controlKey | optionKey | cmdKey, key: "L")
+    /// Opens the vinyl cabinet from any app: ⌘B over the HUD with ⌃⌥, the way ⌃⌥⌘L is ⌘L. macOS leaves ⌃⌥⌘B free.
+    static let cabinet = Shortcut(keyCode: kVK_ANSI_B, modifiers: controlKey | optionKey | cmdKey, key: "B")
 
     init(keyCode: Int, modifiers: Int, key: String) {
         self.keyCode = keyCode
@@ -191,8 +193,10 @@ final class Preferences: ObservableObject {
 
     private let defaults = UserDefaults.standard
 
-    @Published var hotkey: Shortcut {
-        didSet { defaults.set(try? JSONEncoder().encode(hotkey), forKey: "hotkey") }
+    /// Each hotkey is nil once it was removed in Settings, which is saved apart from one that was never set, so the
+    /// default doesn't come back at the next launch.
+    @Published var hotkey: Shortcut? {
+        didSet { Self.save(hotkey, "hotkey") }
     }
     /// What a press of the hotkey opens: a listen to the system sound, or the HUD with the sources and no listen, for
     /// people who mostly open files and links. A double press opens the other one (Settings > General > Hotkey action).
@@ -200,16 +204,23 @@ final class Preferences: ObservableObject {
         didSet { defaults.set(hotkeyAction.rawValue, forKey: "hotkeyAction") }
     }
     /// Records from the microphone, and stops the recording (Settings > General > Microphone hotkey).
-    @Published var micHotkey: Shortcut {
-        didSet { defaults.set(try? JSONEncoder().encode(micHotkey), forKey: "micHotkey") }
+    @Published var micHotkey: Shortcut? {
+        didSet { Self.save(micHotkey, "micHotkey") }
     }
     @Published var micHotkeyFailed = false
-    /// Downloads the link on the clipboard into the library, a song or a whole album (Settings > General > Link hotkey).
-    @Published var linkHotkey: Shortcut {
-        didSet { defaults.set(try? JSONEncoder().encode(linkHotkey), forKey: "linkHotkey") }
+    /// Downloads the link on the clipboard into the library, a song or a whole album (Settings > General > Download
+    /// music from copied URL).
+    @Published var linkHotkey: Shortcut? {
+        didSet { Self.save(linkHotkey, "linkHotkey") }
     }
     @Published var linkHotkeyFailed = false
     @Published var recordingLinkHotkey = false
+    /// Opens the vinyl cabinet in the HUD from any app, and closes it (Settings > General > Vinyl cabinet hotkey).
+    @Published var cabinetHotkey: Shortcut? {
+        didSet { Self.save(cabinetHotkey, "cabinetHotkey") }
+    }
+    @Published var cabinetHotkeyFailed = false
+    @Published var recordingCabinetHotkey = false
     /// The microphone that records, by its unique ID, empty for the one that macOS uses (Settings > Listening >
     /// Microphone). Its name is kept for the message when it isn't there.
     @Published var micDevice: String {
@@ -413,12 +424,24 @@ final class Preferences: ObservableObject {
         didSet { defaults.set(errorReports, forKey: "enableSentry") }
     }
 
+    /// A removed hotkey is saved as JSON null.
+    private static func save(_ shortcut: Shortcut?, _ key: String) {
+        UserDefaults.standard.set(try? JSONEncoder().encode(shortcut), forKey: key)
+    }
+
+    /// The default for a hotkey that was never set or can't be read, and nil for one that was removed.
+    private static func load(_ key: String, _ standard: Shortcut) -> Shortcut? {
+        guard let data = UserDefaults.standard.data(forKey: key) else { return standard }
+        do { return try JSONDecoder().decode(Shortcut?.self, from: data) } catch { return standard }
+    }
+
     private init() {
         defaults.register(defaults: ["launchAtLogin": true, "rememberKeys": true, "onlineKeys": false, "relativeKeys": false, "listenSeconds": 20, "karaokeMutesVocals": true, "karaokeRestarts": true, "karaokeBackdrop": true, "lyricsLiveTiming": true, "pauseStop": true, "pauseStopSeconds": 10, "autoHide": false, "autoHideSeconds": 6, "cacheCleanup": CacheCleanup.weekly.rawValue, "waveform": true, "enableSentry": true])
-        hotkey = defaults.data(forKey: "hotkey").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .default
+        hotkey = Self.load("hotkey", .default)
         hotkeyAction = defaults.string(forKey: "hotkeyAction").flatMap(HotkeyAction.init) ?? .listen
-        micHotkey = defaults.data(forKey: "micHotkey").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .mic
-        linkHotkey = defaults.data(forKey: "linkHotkey").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .link
+        micHotkey = Self.load("micHotkey", .mic)
+        linkHotkey = Self.load("linkHotkey", .link)
+        cabinetHotkey = Self.load("cabinetHotkey", .cabinet)
         micDevice = defaults.string(forKey: "micDevice") ?? ""
         micDeviceName = defaults.string(forKey: "micDeviceName") ?? ""
         micSensitivity = defaults.data(forKey: "micSensitivity").flatMap { try? JSONDecoder().decode(RecordingSensitivity.self, from: $0) } ?? RecordingSensitivity()

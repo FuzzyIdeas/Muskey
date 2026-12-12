@@ -806,7 +806,7 @@ struct AlbumCabinetView<Recents: View>: View {
             if model.view == .recents, recentsCount > 0 {
                 RoundButton(symbol: "trash", help: "Remove every song from Recents", label: "Clear recents", palette: palette, action: clearRecents)
             }
-            RoundButton(symbol: "xmark", help: "Close the albums (esc)", label: "Close albums", key: "esc", palette: palette, action: model.close)
+            RoundButton(symbol: "xmark", help: "Close the vinyl cabinet (esc)", label: "Close vinyl cabinet", key: "esc", palette: palette, action: model.close)
         }
         // Level with the HUD's ✕ in the top left corner, which closes the HUD.
         .padding(.leading, AlbumsGlass.closeInset)

@@ -749,8 +749,9 @@ struct HUDView: View {
                 // Every key and gesture, in place of the layout that they work on, until ?, Escape or the ✕ closes
                 // them. A key opens them, so they show at once.
                 ShortcutsSheet(card: model.card, otherMode: model.key.map { $0.minor != model.relative ? "major" : "minor" } ?? "major",
-                               hotkey: Preferences.shared.hotkey.symbols, sourcesFirst: Preferences.shared.hotkeyAction == .sources,
-                               linkHotkey: Preferences.shared.linkHotkey.symbols, palette: palette) { model.shortcuts = false }
+                               hotkey: Preferences.shared.hotkey?.symbols ?? "", sourcesFirst: Preferences.shared.hotkeyAction == .sources,
+                               linkHotkey: Preferences.shared.linkHotkey?.symbols ?? "", cabinetHotkey: Preferences.shared.cabinetHotkey?.symbols ?? "",
+                               palette: palette) { model.shortcuts = false }
             } else if focus {
                 lyricsFocus(palette)
             } else if model.card, let picking = model.notesPicking {
@@ -846,7 +847,8 @@ struct HUDView: View {
                     }
                     // Starts a recording from the microphone, and shows that Muskey can record at all.
                     if !focus {
-                        RoundButton(symbol: "record.circle", help: "Record from the microphone (\(model.micHotkey))", label: "Record", key: model.micHotkey,
+                        RoundButton(symbol: "record.circle", help: "Record from the microphone" + (model.micHotkey.isEmpty ? "" : " (\(model.micHotkey))"),
+                                    label: "Record", key: model.micHotkey.isEmpty ? nil : model.micHotkey,
                                     tint: recordRed, palette: palette, action: model.onMic)
                             .transition(.opacity)
                     }
@@ -858,7 +860,7 @@ struct HUDView: View {
                     // Albums, to pick what plays next from the music folders. The card has no width for it once the
                     // buttons show their names, so there it stays in the ⋯ menu, with ⌘B.
                     if !focus, !model.card {
-                        RoundButton(symbol: "square.stack", help: "Pick an album from the music folders (⌘B)", label: "Albums", key: "⌘B",
+                        RoundButton(symbol: "square.stack", help: "Pick an album from the music folders (⌘B)", label: "Vinyl cabinet", key: "⌘B",
                                     palette: palette, action: model.onAlbums)
                             .transition(.opacity)
                     }
@@ -2115,6 +2117,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The HUD was hidden when the vinyl cabinet hotkey opened it, so the next press hides it again.
+    private var cabinetOpenedHUD = false
+
+    /// The vinyl cabinet hotkey, from any app: opens the vinyl cabinet, or closes it when it shows. A HUD that the
+    /// hotkey brought up for it hides with it, while it still shows only the sources.
+    private func toggleCabinet() {
+        MainActor.assumeIsolated {
+            if model.libraryShown {
+                closeAlbums()
+                if cabinetOpenedHUD, state == .showing, model.sources, model.phase == .idle { dismiss() }
+                cabinetOpenedHUD = false
+                return
+            }
+            // Someone is at the Mac, so a HUD that ran hidden for the phone shows from now on.
+            if panel.headless { revealHeadless() }
+            cabinetOpenedHUD = !model.shown
+            openAlbums()
+        }
+    }
+
     /// Albums takes the place of the layout, in a glass that grows to its size, over whatever the HUD shows. With the
     /// HUD hidden, it shows with nothing playing under Albums, as the hotkey's sources do, without a listen.
     private func openAlbums() {
@@ -3151,16 +3173,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         prefs.$cacheCleanup.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.sweepCaches() } }.store(in: &prefChanges)
         cacheSweeper = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in self?.sweepCaches() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.sweepCaches() }
-        prefs.$hotkey.combineLatest(prefs.$recordingHotkey).sink { [weak self] shortcut, recording in
+        // Every hotkey is off while a recorder in Settings waits for a shortcut, so it can record one that another
+        // hotkey of Muskey holds, to swap two of them.
+        let recordingAny = prefs.$recordingHotkey.combineLatest(prefs.$recordingMicHotkey, prefs.$recordingLinkHotkey, prefs.$recordingCabinetHotkey)
+            .map { $0 || $1 || $2 || $3 }.removeDuplicates()
+        prefs.$hotkey.combineLatest(recordingAny).sink { [weak self] shortcut, recording in
             self?.registerHotKey(recording ? nil : shortcut)
-            self?.model.hotkeySymbols = shortcut.symbols
+            self?.model.hotkeySymbols = shortcut?.symbols ?? ""
         }.store(in: &prefChanges)
-        prefs.$micHotkey.combineLatest(prefs.$recordingMicHotkey).sink { [weak self] shortcut, recording in
+        prefs.$micHotkey.combineLatest(recordingAny).sink { [weak self] shortcut, recording in
             self?.registerMicHotKey(recording ? nil : shortcut)
-            self?.model.micHotkey = shortcut.symbols
+            self?.model.micHotkey = shortcut?.symbols ?? ""
         }.store(in: &prefChanges)
-        prefs.$linkHotkey.combineLatest(prefs.$recordingLinkHotkey).sink { [weak self] shortcut, recording in
+        prefs.$linkHotkey.combineLatest(recordingAny).sink { [weak self] shortcut, recording in
             self?.registerLinkHotKey(recording ? nil : shortcut)
+        }.store(in: &prefChanges)
+        prefs.$cabinetHotkey.combineLatest(recordingAny).sink { [weak self] shortcut, recording in
+            self?.registerCabinetHotKey(recording ? nil : shortcut)
         }.store(in: &prefChanges)
         prefs.$launchAtLogin.sink { [weak self] in self?.updateLoginItem($0) }.store(in: &prefChanges)
         prefs.$relativeKeys.sink { [weak self] in self?.model.relativeKeys = $0 }.store(in: &prefChanges)
@@ -3216,7 +3245,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.syncPauseStop()
             }
         }.store(in: &prefChanges)
-        prefs.$menuBarIcon.combineLatest(prefs.$hotkey).sink { [weak self] _ in
+        // The menu bar menu shows the hotkeys beside their items.
+        prefs.$menuBarIcon.combineLatest(prefs.$hotkey, prefs.$micHotkey, prefs.$cabinetHotkey).sink { [weak self] _ in
             DispatchQueue.main.async { self?.refreshStatus() }
         }.store(in: &prefChanges)
         // Published before the change, so the new value is read on the next turn of the run loop.
@@ -5831,7 +5861,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         item("Open File…", #selector(openFile), key: "o", modifiers: .command)
         item("Open URL…", #selector(openLocation), key: "l", modifiers: .command)
-        item("Albums", #selector(showAlbums), key: "b", modifiers: .command)
+        item("Vinyl Cabinet", #selector(showAlbums), key: "b", modifiers: .command)
         item("Play Copied Songs", #selector(pasteFromMenu), key: "v", modifiers: .command, enabled: !Self.pastedURLs().isEmpty)
         if keyed {
             let changed = model.shift != 0 || currentSpeed != 1 || !model.stemsMuted.isEmpty || !model.stemVolumes.isEmpty
@@ -6512,7 +6542,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let file = NSMenu(title: "File")
         file.addItem(withTitle: "Open File…", action: #selector(openFile), keyEquivalent: "o").target = self
         file.addItem(withTitle: "Open URL…", action: #selector(openLocation), keyEquivalent: "l").target = self
-        file.addItem(withTitle: "Albums", action: #selector(showAlbums), keyEquivalent: "b").target = self
+        file.addItem(withTitle: "Vinyl Cabinet", action: #selector(showAlbums), keyEquivalent: "b").target = self
         file.addItem(withTitle: "Add Files to Queue…", action: #selector(addFiles), keyEquivalent: "O").target = self
         file.addItem(withTitle: "Add URL to Queue…", action: #selector(addLocation), keyEquivalent: "L").target = self
         file.addItem(withTitle: "Save Song…", action: #selector(saveFromMenu), keyEquivalent: "s").target = self
@@ -10697,7 +10727,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                           keptTempo: keptSpeed != nil, keptInstruments: keptStems != nil, current: currentKey,
                           stems: model.stemsAdjusted ? Stem.shown.filter { !model.stemsMuted.contains($0) } : nil,
                           alwaysShown: prefs.menuBarIcon == .always, playing: filePlayer.hasSong, savable: model.savable, miniPlayer: prefs.miniPlayer,
-                          hotkey: prefs.hotkey, micHotkey: prefs.micHotkey, recording: model.mic?.status)
+                          hotkey: prefs.hotkey, micHotkey: prefs.micHotkey, cabinetHotkey: prefs.cabinetHotkey, recording: model.mic?.status)
     }
 
     private func logShift() {
@@ -10726,8 +10756,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recoveredURL: URL?
 
     private var linkHotKey: HotKey?
+    private var cabinetHotKey: HotKey?
 
-    /// Settings > General > Link hotkey, which downloads the copied link into the library.
+    /// Settings > General > Vinyl cabinet hotkey, which opens the vinyl cabinet from any app and closes it.
+    private func registerCabinetHotKey(_ shortcut: Shortcut?) {
+        cabinetHotKey = nil
+        prefs.cabinetHotkeyFailed = false
+        guard let shortcut else { return }
+        do {
+            cabinetHotKey = try HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers) { [weak self] in self?.toggleCabinet() }
+        } catch {
+            prefs.cabinetHotkeyFailed = true
+            log("\(error); is \(shortcut.symbols) taken by another app?", .error)
+        }
+    }
+
+    /// Settings > General > Download music from copied URL, which downloads the copied link into the library.
     private func registerLinkHotKey(_ shortcut: Shortcut?) {
         linkHotKey = nil
         prefs.linkHotkeyFailed = false
@@ -10838,7 +10882,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.micMeter.reset()
         var started = RecordingAnalysis(rate: 48000)
         started.sensitivity = prefs.micSensitivity
-        model.mic = MicState(analysis: started, hotkey: prefs.micHotkey.symbols, phone: recorder.fromPhone)
+        model.mic = MicState(analysis: started, hotkey: prefs.micHotkey?.symbols ?? "", phone: recorder.fromPhone)
         recorder.start { [weak self] error in
             guard let self, micRecorder === recorder else { return }
             if let error {
