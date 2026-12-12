@@ -4029,7 +4029,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.syncSpeed()
             self?.syncWaveform()
         }
-        filePlayer.onCurrent = { [weak self] in self?.syncRecording() }
+        filePlayer.onCurrent = { [weak self] in
+            self?.syncRecording()
+            // The links that the file keeps, for the ⋯ menu's Links, which shows without waiting for the file.
+            if let path = self?.filePlayer.current?.path { Task.detached(priority: .utility) { _ = await SourceLinkFiles.shared.read(path) } }
+        }
         filePlayer.onMove = { [weak self] in self?.playerMoved(to: $0) }
         filePlayer.onClock = { [weak self] elapsed, at, rate in
             self?.nowPlaying.clock(elapsed: elapsed, at: at, rate: rate, bundleID: FilePlayer.bundleID)
@@ -6394,17 +6398,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// found, with its key beside it.
     @objc private func jumpFromMenu() { toggleJump() }
 
-    private func showMoreMenu() { showMoreMenu(linksRead: false) }
-
-    private func showMoreMenu(linksRead: Bool) {
-        // The links that the file of the song keeps are read first, which takes a moment once per song.
-        if !linksRead, playsInFilePlayer, let path = filePlayer.current?.path, SourceLinkFiles.shared.cached(path) == nil {
-            Task { @MainActor in
-                _ = await SourceLinkFiles.shared.read(path)
-                self.showMoreMenu(linksRead: true)
-            }
-            return
-        }
+    private func showMoreMenu() {
         if !model.picking, model.shown { pickKey() }
         let menu = NSMenu()
         func item(_ title: String, _ action: Selector, key: String = "", modifiers: NSEvent.ModifierFlags = [], on: Bool = false, enabled: Bool = true) {

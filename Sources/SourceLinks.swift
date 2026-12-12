@@ -238,21 +238,24 @@ final class SourceLinkFiles: @unchecked Sendable {
     private let lock = NSLock()
     private var files: [String: (modified: Date?, links: SourceLinks.Pair)] = [:]
 
-    /// The links of a file that was read before and hasn't changed since, or nil.
+    /// The links of a file that was read before, or nil. The file isn't looked at, so this is safe on the main thread.
     func cached(_ path: String) -> SourceLinks.Pair? {
-        let modified = Self.modified(path)
-        return lock.withLock { files[path].flatMap { $0.modified == modified ? $0.links : nil } }
+        lock.withLock { files[path]?.links }
     }
 
+    /// The links of a file, read again when its date changed. The file is looked at off the main thread, since it can
+    /// be on a network volume.
     func read(_ path: String) async -> SourceLinks.Pair {
-        if let links = cached(path) { return links }
-        let modified = Self.modified(path)
-        let links = await SourceLinks.read(file: URL(fileURLWithPath: path))
-        lock.withLock {
-            if files.count > 200 { files.removeAll() }
-            files[path] = (modified, links)
-        }
-        return links
+        await Task.detached(priority: .utility) { [self] in
+            let modified = Self.modified(path)
+            if let known = lock.withLock({ files[path] }), known.modified == modified { return known.links }
+            let links = await SourceLinks.read(file: URL(fileURLWithPath: path))
+            lock.withLock {
+                if files.count > 200 { files.removeAll() }
+                files[path] = (modified, links)
+            }
+            return links
+        }.value
     }
 
     private static func modified(_ path: String) -> Date? {

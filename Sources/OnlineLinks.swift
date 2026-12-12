@@ -67,9 +67,20 @@ actor OnlineLinks {
         Self.key(subject).flatMap { load()[$0]?.id }
     }
 
-    /// The links of a page for `subject`, with the Spotify id that Noiseblend gave before.
+    /// The links of a page for `subject`, with the Spotify id that Noiseblend gave before. Noiseblend may name a page
+    /// on the click only with Online key lookup on, for a subject that it can be asked about and that it didn't say it
+    /// doesn't know lately.
     nonisolated func links(for subject: LinkSubject) -> [OutLink] {
-        SourceLinks.links(for: subject, found: known(subject), lookups: Self.allowed)
+        let key = Self.key(subject)
+        let entry = key.flatMap { load()[$0] }
+        return SourceLinks.links(for: subject, found: entry?.id, lookups: Self.asks(key: key, entry: entry, allowed: Self.allowed))
+    }
+
+    /// Noiseblend may be asked about a subject that has a key, unless it said lately that it doesn't know it.
+    static func asks(key: String?, entry: Entry?, allowed: Bool, now: Date = Date()) -> Bool {
+        guard allowed, key != nil else { return false }
+        guard let entry else { return true }
+        return entry.id != nil || now.timeIntervalSince(entry.date) >= askAgainAfter
     }
 
     /// The address that a link opens: the page itself once Noiseblend names it, or else the link's address. Noiseblend
@@ -173,7 +184,14 @@ actor OnlineLinks {
     private struct Thing: Decodable {
         let id: String?
         let durationMs: Double?
+        /// An artist's genres and followers.
+        let genres: [String]?
+        let followers: Int?
     }
+
+    /// A Spotify artist with no genres and fewer followers than this is taken for a show or a channel, which is
+    /// also a Spotify artist when it puts its videos there.
+    static let showFollowers = 10000
 
     private struct Match: Decodable {
         let track: Thing?
@@ -195,6 +213,7 @@ actor OnlineLinks {
                 thing = found
             }
             guard let id = thing?.id, isID(id) else { return .unknown }
+            if subject.kind == .artist, thing?.genres?.isEmpty != false, (thing?.followers ?? 0) < showFollowers { return .unknown }
             if subject.kind == .song, let duration = subject.duration, duration > 0, let ms = thing?.durationMs, ms > 0,
                abs(ms / 1000 - duration) > lengthTolerance {
                 return .unknown

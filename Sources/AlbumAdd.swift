@@ -14,6 +14,9 @@ struct AlbumPlan {
         var link: String?
         /// The length that a search result has to match, from Spotify.
         var duration: Double?
+        /// The song's page on Spotify for a Spotify album, which the file keeps in place of the video that it downloads
+        /// from, as the link hotkey keeps a Spotify song's link.
+        var page: String? = nil
     }
 
     var title: String
@@ -91,7 +94,7 @@ enum AlbumReader {
         let songs = tracks.enumerated().map { index, track in
             AlbumPlan.Song(tags: AlbumTags(title: track.title, artist: track.artists.isEmpty ? albumArtist : track.artists.joined(separator: ", "),
                                            album: answer.title, albumArtist: albumArtist, track: index + 1, tracks: tracks.count),
-                           link: nil, duration: track.duration)
+                           link: nil, duration: track.duration, page: SourceLinks.clean(track.uri))
         }
         let cover = answer.cover ?? tracks.first?.cover
         return AlbumPlan(title: answer.title, artist: albumArtist, covers: cover.map { [AlbumNames.largeSpotifyCover($0), $0] } ?? [], songs: songs)
@@ -569,7 +572,7 @@ final class AlbumJob: @unchecked Sendable {
             var tags = plan.songs[index].tags
             tags.year = year
             tags.discs = max(tags.discs, discs)
-            tags.links = SourceLinks.Pair(song: plan.songs[index].link, album: job.link)
+            tags.links = SourceLinks.Pair(song: plan.songs[index].page ?? plan.songs[index].link, album: job.link)
             if let target = await AlbumNames.write(file, tags: tags, cover: art, to: folder.appending(path: names[index])) {
                 added += 1
                 if let page = plan.songs[index].link { written[Self.pageKey(page)] = target }

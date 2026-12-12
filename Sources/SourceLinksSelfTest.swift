@@ -83,6 +83,11 @@ enum SourceLinksSelfTest {
             (.artist("Mira Vale"), 502, nil, #"{"error":"spotify"}"#, .failed("HTTP 502")),
             (.artist("Mira Vale"), 200, nil, "<html>", .failed("unreadable answer")),
             (.artist("Mira Vale"), 200, nil, #"{"id":"../../etc"}"#, .unknown),
+            (.artist("Mira Vale"), 200, nil, #"{"name":"Mira Vale","id":"0aB1cD2eF3gH4iJ5kL6mN7","genres":["indie folk"],"followers":48211}"#,
+             .found("0aB1cD2eF3gH4iJ5kL6mN7")),
+            // A show or a channel that puts its videos on Spotify: no genres and few followers.
+            (.artist("Harbour Sessions TV"), 200, nil, #"{"name":"Harbour Sessions TV","id":"0aB1cD2eF3gH4iJ5kL6mN8","genres":[],"followers":3100}"#,
+             .unknown),
         ]
         let wrong = answers.filter { OnlineLinks.answer(for: $0.0, status: $0.1, retryAfter: $0.2, body: Data($0.3.utf8)) != $0.4 }.map { "\($0.1) \($0.3)" }
         report(wrong.isEmpty, "online links     \(answers.count) answers read\(wrong.isEmpty ? "" : ", wrong: " + wrong.joined(separator: "; "))")
@@ -93,7 +98,21 @@ enum SourceLinksSelfTest {
                "online requests  \(requests)")
         report(OnlineLinks.key(.song("Lantern Song", artist: nil)) == nil && OnlineLinks.key(.artist("Mira Vale")) != nil,
                "online keys      a song without an artist is never asked for")
+        let key = OnlineLinks.key(song)
+        let asks = [
+            OnlineLinks.asks(key: key, entry: nil, allowed: true),
+            OnlineLinks.asks(key: key, entry: nil, allowed: false),
+            OnlineLinks.asks(key: nil, entry: nil, allowed: true),
+            OnlineLinks.asks(key: key, entry: OnlineLinks.Entry(id: nil, date: Date().addingTimeInterval(-3600)), allowed: true),
+            OnlineLinks.asks(key: key, entry: OnlineLinks.Entry(id: nil, date: Date().addingTimeInterval(-8 * 86400)), allowed: true),
+        ]
+        report(asks == [true, false, false, false, true], "online asks      \(asks)")
         report(WebLibrary.staleSelfTest(), "library tags     tags read before the links are read again")
+
+        // A Spotify album's songs keep their pages on Spotify rather than the videos that they download from.
+        let spotify = #"{"type":"album","uri":"spotify:album:1a2B3c4D5e6F7g8H9i0J1k","title":"Harbour Lights","owner":"Mira Vale","tracks":[{"uri":"spotify:track:4uLU6hMCjMI75M1A2tKUQC","title":"Lantern Song","artists":["Mira Vale"],"duration":214}]}"#
+        let page = (try? JSONDecoder().decode(SpotifyLinks.Answer.self, from: Data(spotify.utf8))).flatMap(AlbumReader.plan(spotify:))?.songs.first?.page
+        report(page == "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC", "album pages      \(page ?? "none")")
     }
 
     // MARK: Files

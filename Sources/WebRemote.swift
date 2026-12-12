@@ -1061,7 +1061,10 @@ struct WebNotes: Encodable {
     nonisolated static func links(of state: State, shown: Bool) async -> [OutLink]? {
         guard let title = state.title, !title.isEmpty else { return nil }
         var source: SourceLinks.Pair?
-        if let file = state.file { source = await SourceLinkFiles.shared.read(file) }
+        if let file = state.file {
+            source = SourceLinkFiles.shared.cached(file)
+            if source == nil { source = await SourceLinkFiles.shared.read(file) }
+        }
         let subject = LinkSubject.song(title, artist: state.artist.flatMap { $0.isEmpty ? nil : $0 }, album: state.album,
                                        duration: state.duration, source: source?.song)
         let links = OnlineLinks.shared.links(for: subject)
