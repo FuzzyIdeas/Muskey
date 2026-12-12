@@ -3134,6 +3134,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Thread.sleep(forTimeInterval: seconds)
             }
         }
+        if TestFlags.has("--show-albums") {
+            // Opens Albums 3 s after the launch, for screenshots of the real glass, which renders can't draw.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.openAlbums() }
+        }
         Updates.shared.onNewVersion = { [weak self] version in
             self?.model.newVersion = version
             self?.refreshStatus()
