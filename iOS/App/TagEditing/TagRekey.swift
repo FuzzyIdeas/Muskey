@@ -70,13 +70,11 @@ enum TagRekey {
         let library = model.library
         let olds: [(Song, URL)] = done.compactMap { change in
             guard let path = relative(change.from) else { return nil }
-            let song = library.song(id: "local:" + path) ?? model.downloads.song(path: path)
-            return song.map { ($0, change.to) }
+            return library.song(id: "local:" + path).map { ($0, change.to) }
         }
         await library.scanLocal()
-        await model.downloads.reload()
         let pairs = olds.compactMap { old, to -> Pair? in
-            guard let path = relative(to), let new = library.song(id: "local:" + path) ?? model.downloads.song(path: path) else { return nil }
+            guard let path = relative(to), let new = library.song(id: "local:" + path) else { return nil }
             return Pair(old: old, new: new)
         }
         carry(pairs, stores: .of(model))

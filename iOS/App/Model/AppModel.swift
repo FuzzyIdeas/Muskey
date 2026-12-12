@@ -1238,7 +1238,6 @@ final class AppModel {
         self.studio = studio
         self.notes = notes
         artwork.mac = mac
-        downloads.model = self
         player.model = self
         self.voice.model = self
         keys.model = self
@@ -1313,9 +1312,7 @@ final class AppModel {
         // The menu bar is built again without the Controls keys, which would take the arrows of the tag table.
         didSet { if tagEditorOpen != oldValue { UIMenuSystem.main.setNeedsRebuild() } }
     }
-    /// The songs that the iPhone downloaded, waiting in the Downloads list until Keep (PhoneDownloads.swift).
-    let downloads = PhoneDownloads()
-    /// Reads and writes tags, for the Edit sheet, the iPad's table and the Downloads list (TagEditor.swift).
+    /// Reads and writes tags, for the Edit sheet and the iPad's table (TagEditor.swift).
     var tags: TagBackend {
         if let tagBackend { return tagBackend }
         let made = TagBackends.make(self)

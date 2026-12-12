@@ -115,8 +115,7 @@ private struct SongsFaceContent: View {
             SongsAlbumSheet(album: album, state: state).environment(model).testAnimationsOff()
         }
         .songsDeleteDialogs(state: state, active: !(riffle && state.expandedAlbumID != nil))
-        .songsTagEditor(state: state, active: !(riffle && state.expandedAlbumID != nil) && !state.downloadsOpen, downloads: true)
-        .overlay(alignment: .topTrailing) { DownloadsPill(state: state) }
+        .songsTagEditor(state: state, active: !(riffle && state.expandedAlbumID != nil))
         .task(id: macID) { await state.loadMacSongs() }
         .task(id: state.linkInQuery) { await state.readLink() }
         .onChange(of: model.sharedLink, initial: true) { _, link in

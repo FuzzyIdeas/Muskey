@@ -3,8 +3,7 @@ import AVFoundation
 import XCTest
 
 /// The tag editor's real path on the app's own model: a save through `LiveTagBackend` writes and moves a file in the
-/// Muskey folder, the library reads it again, Recents follow the new id, and Undo moves it back. Keep moves a song
-/// that waits in Downloads into the Muskey folder.
+/// Muskey folder, the library reads it again, Recents follow the new id, and Undo moves it back.
 @MainActor
 final class TagLiveTests: XCTestCase {
     private var made: [URL] = []
@@ -80,32 +79,5 @@ final class TagLiveTests: XCTestCase {
         XCTAssertEqual(model.library.song(id: "local:" + first)?.title, "Harbour Test", "the old title is back")
         XCTAssertEqual(model.library.recentIDs.first, "local:" + first, "Recents follow the song back")
         model.library.recentIDs.removeAll { $0.contains("Mira Vale Tests") }
-    }
-
-    func testKeepMovesADownloadIntoTheMuskeyFolder() async throws {
-        let model = try model()
-        let waiting = PhoneDownloads.root.appendingPathComponent("tag-live-download.m4a")
-        try makeSong(waiting)
-        let kept = "June Harlow Tests - Paper Test.m4a"
-        made += [waiting, Library.folder.appendingPathComponent(kept)]
-
-        // A song in Downloads gets its tags in place: the moves after an edit leave hidden folders alone.
-        let tagged = await TagEdit.apply([TagEdit.Edit(url: waiting, change: TagEdit.Change(title: "Paper Test", artist: "June Harlow Tests"))])
-        XCTAssertEqual(tagged.failed.count, 0)
-        XCTAssertEqual(tagged.done.first?.to.path, waiting.path, "a song in Downloads stays where it is")
-        await TagRekey.pending?.value
-
-        await model.downloads.reload()
-        let group = try XCTUnwrap(model.downloads.groups.first { $0.songs.contains { $0.id == "local:.Downloads/tag-live-download.m4a" } },
-                                  "Downloads lists the song")
-        XCTAssertEqual(group.title, "Paper Test")
-        await model.library.scanLocal()
-        XCTAssertNil(model.library.song(id: "local:.Downloads/tag-live-download.m4a"), "the library leaves a waiting song out")
-
-        await model.downloads.keep(group)
-        XCTAssertTrue(exists(kept), "Keep moved the song to the top of the Muskey folder, named by its tags")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: waiting.path))
-        XCTAssertNotNil(model.library.song(id: "local:" + kept), "the library lists the kept song")
-        XCTAssertFalse(model.downloads.songs.contains { $0.id.hasSuffix("tag-live-download.m4a") }, "Downloads no longer lists it")
     }
 }

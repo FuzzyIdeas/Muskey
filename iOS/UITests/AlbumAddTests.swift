@@ -1,8 +1,8 @@
 import XCTest
 
 /// Add Album of a pasted link: the progress of each song, a slow song, an add that stops and goes on with Resume,
-/// also after a launch, where the add runs, the album that the songs face turns to once the Mac added it, the Downloads
-/// list that an add on the iPhone waits in until Keep, and Play all of the added album.
+/// also after a launch, where the add runs, the album that the songs face turns to once it is added, and Play all of
+/// the added album.
 final class SongsAlbumAddTests: SongsFaceTestCase {
     private let album = "https://music.youtube.com/playlist?list=OLAK5uy_mock"
 
@@ -73,12 +73,7 @@ final class SongsAlbumAddTests: SongsFaceTestCase {
         let progress = app.descendants(matching: .any)["link-album-progress"]
         XCTAssertTrue(progress.appears(within: 3))
         XCTAssertTrue(progress.label.contains("3 of 6") || progress.label.contains("4 of 6"), progress.label)
-        // The iPhone's add waits in the Downloads list until Keep, which moves it into the library.
-        let keep = app.buttons["downloads-keep-Night Drive"]
-        XCTAssertTrue(keep.appears(within: 12), "the album waits in Downloads")
-        shot("album-add-downloads")
-        keep.tap()
-        XCTAssertTrue(keep.disappears(within: 5), "Keep took the album out of Downloads")
+        waitForProbe("query=|open=Night Drive", timeout: 12)
     }
 
     func testAMacThatGoesAwayStopsTheAddUntilResume() {
@@ -109,7 +104,7 @@ final class SongsAlbumAddTests: SongsFaceTestCase {
         XCTAssertTrue(row("Motorway Hymn").label.contains("42%"), row("Motorway Hymn").label)
         shot("album-add-reminder-link")
         app.buttons["link-album-resume"].tap()
-        XCTAssertTrue(app.buttons["downloads-keep-Night Drive"].appears(within: 12), "the album waits in Downloads")
+        waitForProbe("query=|open=Night Drive", timeout: 12)
     }
 
     func testAnAddThatTheMacRunsIsFollowedAfterALaunch() {

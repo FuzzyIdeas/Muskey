@@ -175,8 +175,6 @@ final class SongsState {
     /// The Edit sheet of a song or an album, and the iPad's tag table in a wide window (SongsTagEditing.swift).
     var tagSheet: TagEditor?
     var tagTable: TagEditor?
-    /// The Downloads list of the songs that the iPhone downloaded, until Keep.
-    var downloadsOpen = false
     /// A shake asks whether to undo the last tag edit.
     var tagShaken = false
     var link: LinkJob?
@@ -889,7 +887,6 @@ final class SongsState {
     /// brought, or the current Mac's.
     private func song(atAlbumFile file: String) -> Song? {
         if let local = library.song(id: "local:" + file) { return local }
-        if let waiting = model.downloads.song(path: PhoneDownloads.folderName + "/" + file) { return waiting }
         let macID = model.mac?.current?.id
         return library.macSongs.first { song in
             guard song.macID == macID, let path = song.source.path else { return false }
@@ -1072,7 +1069,8 @@ final class SongsState {
             }
             background?.end(success: status?.error == nil)
             albumBackgrounds[url] = nil
-            // The songs wait in the Downloads list, and Keep hands them to the folder sync.
+            // The folder sync carries the album to the Mac.
+            if (status?.added ?? 0) > 0, model.mac?.current != nil { try? await model.mac?.sync() }
         }
         guard let status else { return }
         endAlbum(url, status: status)
@@ -1095,11 +1093,6 @@ final class SongsState {
         addingAlbum?.status = status
         addingAlbum?.failed = status.error != nil
         guard status.error == nil, status.synced else { return }
-        // An album that the iPhone added waits in the Downloads list, which opens once it is whole.
-        if addingAlbum?.place.onIPhone == true {
-            if linkInQuery == url || query.isEmpty, path.isEmpty, !showSettings, !showPairing, !showSetup { downloadsOpen = true }
-            return
-        }
         Task { await showAdded(url, status: status) }
     }
 
@@ -1254,14 +1247,9 @@ final class SongsState {
         }
     }
 
-    /// Puts a file into the Muskey folder (if it isn't there already) and into the list of iPhone songs. A song that
-    /// the iPhone downloaded stays in the Downloads list until Keep.
+    /// Puts a file into the Muskey folder (if it isn't there already) and into the list of iPhone songs.
     func importFile(_ file: URL) async -> Song {
-        if let path = TagRekey.relative(file), path.hasPrefix(PhoneDownloads.folderName + "/") {
-            if model.downloads.song(path: path) == nil { await model.downloads.reload() }
-            if let song = model.downloads.song(path: path) { return song }
-        }
-        return await library.importFile(file)
+        await library.importFile(file)
     }
 
     // MARK: The Mac

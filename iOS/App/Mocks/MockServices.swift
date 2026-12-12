@@ -74,27 +74,8 @@ enum MockServices {
         // No test starts with the album that another one added, unless it asks for one with `--album-kept`.
         let kept = MockLinks.keptAdd()
         AlbumAddStore.save(kept)
-        model.downloads.mock = true
-        if kept?.place.onIPhone == true { model.downloads.set((0 ..< 3).map(MockLinks.waiting)) }
-        // `--downloads` lists two songs and an album that the iPhone downloaded, waiting for Keep.
-        if ProcessInfo.processInfo.arguments.contains("--downloads") { downloads(model) }
+        if kept?.place.onIPhone == true { model.library.localSongs += (0 ..< 3).map(MockLinks.song) }
         return model
-    }
-
-    static func downloads(_ model: AppModel) {
-        func single(_ title: String, artist: String, minutes: Double) -> Song {
-            let path = PhoneDownloads.folderName + "/\(artist) - \(title).m4a"
-            return Song(id: "local:" + path, source: .local(path: path), title: title, artist: artist, album: "", trackNumber: 0, discNumber: 1,
-                        duration: minutes * 60, size: 5_000_000, untagged: false, downloadedAlone: true)
-        }
-        let now = Date()
-        let singles = [single("Harbour Lights (Official Video) [4K]", artist: "June Harlow VEVO", minutes: 3.9),
-                       single("Paper Boats", artist: "Mira Vale", minutes: 3.2)]
-        let album = (0 ..< 4).map(MockLinks.waiting)
-        var added: [String: Date] = [:]
-        for (n, song) in singles.enumerated() { added[song.id] = now.addingTimeInterval(Double(-n * 60)) }
-        for song in album { added[song.id] = now.addingTimeInterval(-600) }
-        model.downloads.set(singles + album, added: added)
     }
 
     /// `--synced-folder` stands for a Mac whose Synced folder is one of its folders too, numbered Music 2 since another

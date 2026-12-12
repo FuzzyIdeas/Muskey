@@ -1,7 +1,7 @@
 import XCTest
 
-/// The Edit sheet of a song and of an album, the bar over the keyboard, Undo after a save, and the Downloads list that
-/// the iPhone's own downloads wait in until Keep.
+/// The Edit sheet of a song and of an album, the bar over the keyboard, Undo after a save, and a Mac song while the Mac
+/// is away.
 final class SongsTagEditorTests: SongsFaceTestCase {
     private func field(_ id: String) -> XCUIElement { app.textFields[id] }
 
@@ -99,29 +99,6 @@ final class SongsTagEditorTests: SongsFaceTestCase {
         XCTAssertTrue(app.buttons["tag-undo"].appears(within: 5))
         app.buttons["tag-close"].tap()
         XCTAssertTrue(album.disappears(within: 4))
-    }
-
-    func testDownloadsWaitUntilKeep() {
-        launch("songs", ["--downloads"])
-        let pill = app.buttons["downloads-pill"]
-        XCTAssertTrue(pill.appears(within: 5))
-        shot("downloads-pill")
-        pill.tap()
-        let keep = app.buttons["downloads-keep-Paper Boats"]
-        XCTAssertTrue(keep.appears(within: 3))
-        XCTAssertTrue(app.buttons["downloads-keep-Night Drive"].exists, "an album waits as one group")
-        shot("downloads")
-        app.buttons["downloads-edit-Harbour Lights (Official Video) [4K]"].tap()
-        let title = field("tag-title")
-        XCTAssertTrue(title.appears(within: 5), "a download's tags get fixed from the list")
-        replace(title, with: "Harbour Lights")
-        app.buttons["tag-done"].tap()
-        XCTAssertTrue(app.buttons["tag-undo"].appears(within: 5))
-        app.buttons["tag-close"].tap()
-        XCTAssertTrue(app.buttons["downloads-keep-Harbour Lights"].appears(within: 4))
-        keep.tap()
-        XCTAssertTrue(keep.disappears(within: 4), "Keep moves the song out of Downloads")
-        shot("downloads-kept")
     }
 
     func testMacSongWhileTheMacIsAwayIsNotReachable() {

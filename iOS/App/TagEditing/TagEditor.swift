@@ -24,7 +24,7 @@ protocol TagBackend: AnyObject {
     func suggestions(for song: Song, tags: TagEdit.Tags) async -> [TagSuggest.Suggestion]
     /// The song's tags can be written now: an iPhone song, or a song of the Mac in use while it answers.
     func reachable(_ song: Song) -> Bool
-    /// The song with this id after a save, from the library or the Downloads list.
+    /// The song with this id after a save, from the library.
     func song(id: String) -> Song?
 }
 
@@ -112,7 +112,7 @@ final class LiveTagBackend: TagBackend {
 
     private var link: MacLink? { model?.mac as? MacLink }
 
-    func song(id: String) -> Song? { model?.library.song(id: id) ?? model?.downloads.song(id: id) }
+    func song(id: String) -> Song? { model?.library.song(id: id) }
 
     func reachable(_ song: Song) -> Bool {
         guard !song.isLocal else { return true }
@@ -235,7 +235,7 @@ final class LiveTagBackend: TagBackend {
         guard let model, let link, let mac = link.current else { return }
         link.followPhoneEdits(done.compactMap { change in
             guard let from = TagRekey.relative(change.from), let to = TagRekey.relative(change.to) else { return nil }
-            return (from, to, change.newHash, PhoneDownloads.size(change.to))
+            return (from, to, change.newHash, Int64((try? change.to.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0))
         }, mac: mac.id)
         model.library.macSongs = link.listedSongs()
         guard model.macAnswers(mac.id) else { return }
@@ -370,7 +370,7 @@ final class MockTagBackend: TagBackend {
 
     var canUndo: Bool { !steps.isEmpty }
 
-    func song(id: String) -> Song? { model?.library.song(id: id) ?? model?.downloads.song(id: id) }
+    func song(id: String) -> Song? { model?.library.song(id: id) }
 
     func reachable(_ song: Song) -> Bool {
         song.isLocal || model?.macAnswers(song.macID) == true
@@ -421,9 +421,6 @@ final class MockTagBackend: TagBackend {
         guard let model else { return }
         if let i = model.library.localSongs.firstIndex(where: { $0.id == song.id }) { model.library.localSongs[i] = song }
         if let i = model.library.macSongs.firstIndex(where: { $0.id == song.id }) { model.library.macSongs[i] = song }
-        if let found = model.downloads.song(id: song.id), found != song {
-            model.downloads.set(model.downloads.songs.map { $0.id == song.id ? song : $0 })
-        }
         if model.player.song?.id == song.id, let old = model.player.song { model.player.retagged(from: old, to: song) }
     }
 
