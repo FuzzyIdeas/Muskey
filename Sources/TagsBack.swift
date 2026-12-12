@@ -12,17 +12,18 @@ struct TagsDraft: Equatable {
 }
 
 /// The back of the record after a link download: #, Title, Artist and Album as fields. A click on a field or Tab starts
-/// typing, Tab moves to the next field, Return writes the tags into the song, ⌘↩ keeps it in the library, and Escape
-/// turns the record back without changing the tags.
+/// typing, Tab moves to the next field, Return and ⌘↩ write the tags into the song and keep it in the library, and
+/// Escape turns the record back without changing the tags.
 struct TagsBack: View {
     let draft: TagsDraft
     let palette: Palette
     var compact = false
     /// Counts the presses of Tab over the HUD, which start typing in the Title.
     var focusRequest = 0
+    /// Counts the presses of Return over the HUD with no field typed into, which keep the song like ⌘↩.
+    var keepRequest = 0
     /// Typing takes the keyboard from the HUD's keys, and gives it back.
     var typing: (Bool) -> Void = { _ in }
-    var save: ([TagField: String]) -> Void = { _ in }
     var keep: ([TagField: String]) -> Void = { _ in }
     var close: () -> Void = {}
     /// Room at the start of the title row, for the ✕ of the card in its corner.
@@ -80,6 +81,7 @@ struct TagsBack: View {
         .onAppear { values = draft.values }
         .onChange(of: draft.id) { _, _ in values = draft.values }
         .onChange(of: focusRequest) { _, _ in start(.title) }
+        .onChange(of: keepRequest) { _, _ in finish { keep(values) } }
         .onChange(of: focus) { _, field in
             // A click elsewhere ends the typing, and the HUD's keys come back.
             if field == nil, active {
@@ -115,7 +117,7 @@ struct TagsBack: View {
                         .multilineTextAlignment(field == .track ? .trailing : .leading)
                         .focused($focus, equals: field)
                         .padding(.horizontal, 7)
-                        .onSubmit { finish { save(values) } }
+                        .onSubmit { finish { keep(values) } }
                         .onExitCommand { finish(close) }
                         .onKeyPress(.tab, phases: .down) { press in
                             step(from: field, by: press.modifiers.contains(.shift) ? -1 : 1)
@@ -155,7 +157,7 @@ struct TagsBack: View {
 
     private var hints: some View {
         HStack(spacing: 10) {
-            hint("↩", "save")
+            hint("↩", "keep")
             hint("⇥", "next")
             hint("esc", "close tags")
         }
@@ -165,7 +167,7 @@ struct TagsBack: View {
         Button { finish { keep(values) } } label: {
             HStack(spacing: 5) {
                 Text("Keep").font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                Text("⌘↩").font(.system(size: 9.5, weight: .semibold, design: .rounded)).foregroundStyle(palette.ink.opacity(0.55))
+                Text("↩").font(.system(size: 9.5, weight: .semibold, design: .rounded)).foregroundStyle(palette.ink.opacity(0.55))
             }
             .foregroundStyle(palette.ink)
             .padding(.horizontal, 10)
@@ -176,7 +178,7 @@ struct TagsBack: View {
         .buttonStyle(.plain)
         .focusable(false)
         .keyboardShortcut(.return, modifiers: .command)
-        .help("Keep the song in the library (⌘↩)")
+        .help("Keep the song in the library (↩)")
         .fixedSize()
     }
 

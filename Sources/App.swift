@@ -477,8 +477,8 @@ final class HUDModel: ObservableObject {
     @Published var tagsDraft: TagsDraft?
     /// Tab over the HUD starts typing in the Title of the tags, on each change.
     @Published var tagsFocusRequest = 0
+    @Published var tagsKeepRequest = 0
     var onTagsTyping: (Bool) -> Void = { _ in }
-    var onTagsSave: ([TagField: String]) -> Void = { _ in }
     var onTagsKeep: ([TagField: String]) -> Void = { _ in }
     var onTagsClose: () -> Void = {}
     /// Link downloads that wait for Keep, for the gentle reminder beside the ✕.
@@ -1068,7 +1068,7 @@ struct HUDView: View {
     /// and the queue otherwise.
     @ViewBuilder private func back(_ palette: Palette) -> some View {
         if let draft = model.tagsDraft {
-            TagsBack(draft: draft, palette: palette, compact: !model.card, focusRequest: model.tagsFocusRequest, typing: model.onTagsTyping, save: model.onTagsSave,
+            TagsBack(draft: draft, palette: palette, compact: !model.card, focusRequest: model.tagsFocusRequest, keepRequest: model.tagsKeepRequest, typing: model.onTagsTyping,
                      keep: model.onTagsKeep, close: model.onTagsClose, headerInset: model.card ? 22 : 0)
                 // The size of the record's side, with the fields from its top like the queue's rows.
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -2386,8 +2386,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
             model.onTagsTyping = { [weak self] in self?.loopTyping($0) }
-            model.onTagsSave = { [weak self] values in self?.saveTags(values, keep: false) }
-            model.onTagsKeep = { [weak self] values in self?.saveTags(values, keep: true) }
+            model.onTagsKeep = { [weak self] values in self?.keepTags(values) }
             model.onTagsClose = { [weak self] in self?.closeTags() }
             LinkAdder.shared.waiting = { WaitingDownloads.shared }
             LinkAdder.shared.onWaiting = { [weak self] url in self?.downloadWaits(url) }
@@ -2457,12 +2456,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Return on the back of the record writes the tags into the waiting song, and ⌘↩ keeps it in the library too.
-    private func saveTags(_ values: [TagField: String], keep: Bool) {
+    /// Return or ⌘↩ on the back of the record writes the tags into the waiting song and keeps it in the library.
+    private func keepTags(_ values: [TagField: String]) {
         guard let draft = model.tagsDraft else { return }
         model.tagsDraft = nil
         MainActor.assumeIsolated {
-            DownloadsList.shared.write(draft.id, values: values, keep: keep)
+            DownloadsList.shared.write(draft.id, values: values, keep: true)
         }
     }
 
@@ -8369,10 +8368,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if code == kVK_Escape { model.shortcuts = false }
             return true
         }
-        // The tags of a download on the back of the record: Tab starts typing in its Title, and Escape turns the record
-        // back without changing them.
-        if model.tagsDraft != nil, !shift, !option, code == kVK_Tab || code == kVK_Escape {
-            if code == kVK_Tab { model.tagsFocusRequest += 1 } else { closeTags() }
+        // The tags of a download on the back of the record: Tab starts typing in its Title, Return keeps the song with
+        // its tags, and Escape turns the record back without changing them.
+        if model.tagsDraft != nil, !shift, !option, [kVK_Tab, kVK_Escape, kVK_Return, kVK_ANSI_KeypadEnter].contains(code) {
+            switch code {
+            case kVK_Tab: model.tagsFocusRequest += 1
+            case kVK_Escape: closeTags()
+            default: model.tagsKeepRequest += 1
+            }
             return true
         }
         // After K, the lock is open, and K, T or I toggles Lock Key, Lock Tempo or Lock Instruments, ahead of what
@@ -11132,7 +11135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Q shows the queue, which takes the arrows, Return and Delete while it shows, and M the mini player.
         if !model.lyricsFocus { keys += (model.otherPlayer ? [] : [(kVK_ANSI_Q, 0)]) + [(kVK_ANSI_T, 0), (kVK_ANSI_J, 0)] }
         keys.append((kVK_ANSI_M, 0))
-        if model.tagsDraft != nil { keys.append((kVK_Tab, 0)) }
+        if model.tagsDraft != nil { keys += [kVK_Tab, kVK_Return, kVK_ANSI_KeypadEnter].map { ($0, 0) } }
         if model.recentsFlipped { keys += [kVK_UpArrow, kVK_DownArrow, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Delete, kVK_ForwardDelete].map { ($0, 0) } }
         if model.albumShown { keys += [kVK_UpArrow, kVK_DownArrow, kVK_Return, kVK_ANSI_KeypadEnter].map { ($0, 0) } }
         if model.queueShown {
