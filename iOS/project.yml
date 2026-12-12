@@ -58,6 +58,13 @@ targets:
       # Add Album's names, tags and covers, the same as the Mac writes them.
       - path: ../Sources/AlbumNames.swift
         group: Mac
+      # The tag editor: reading and writing tags, and the place a song gets in a music folder, the same as the Mac.
+      - path: ../Sources/TagEdit.swift
+        group: Mac
+      - path: ../Sources/TagEditID3.swift
+        group: Mac
+      - path: ../Sources/MusicPlace.swift
+        group: Mac
       - path: ../Shared/AlbumStatus.swift
         group: Mac
       # The link that a song was downloaded from, kept in its file, and the links of the pages to other sites.

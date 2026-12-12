@@ -2031,6 +2031,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             exit(0)
         }
         if TestFlags.has("--source-links-selftest") { SourceLinksSelfTest.runAll() }
+        // Tag edits on songs made in a temporary folder: merges, moves, undo, track order, covers and the caches.
+        if TestFlags.has("--tags-selftest") { exit(TagEditSelfTest.run()) }
         // Only the trackpad swipe's checks, which need no window and no sound.
         if TestFlags.has("--swipe-selftest") {
             var failures: Int32 = 0

@@ -1,0 +1,338 @@
+import AVFoundation
+import CoreGraphics
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// `--tags-selftest`: writes tags into short songs made on the spot, in a temporary folder, and checks that every tag
+/// that wasn't edited survives, that the audio stays the same, and the moves, undo, track order and covers.
+enum TagEditSelfTest {
+    final class Report: @unchecked Sendable {
+        var failures: Int32 = 0
+        func check(_ ok: Bool, _ line: String) {
+            if !ok { failures += 1 }
+            print((ok ? "PASS  " : "FAIL  ") + line)
+        }
+    }
+
+    static func run(extra: ((Report) async -> Void)? = nil) -> Int32 {
+        let report = Report()
+        final class Flag: @unchecked Sendable { var done = false }
+        let flag = Flag()
+        Task.detached {
+            let root = FileManager.default.temporaryDirectory.appending(path: "muskey-tags-selftest-\(UUID().uuidString.prefix(8))")
+            defer { try? FileManager.default.removeItem(at: root) }
+            do {
+                try await runAll(root, report)
+                await extra?(report)
+            } catch {
+                report.check(false, "self-test stopped: \(error)")
+            }
+            DispatchQueue.main.async { flag.done = true }
+        }
+        // The edits ask the main thread for the app's folders, so it keeps running while they wait.
+        let deadline = Date().addingTimeInterval(300)
+        while !flag.done, Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
+        if !flag.done { report.check(false, "self-test didn't finish in 5 minutes") }
+        return report.failures
+    }
+
+    private static func runAll(_ folder: URL, _ report: Report) async throws {
+        let fm = FileManager.default
+        let root = folder.appending(path: "Music")
+        let outside = folder.appending(path: "Elsewhere")
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        let realRoot = TagEdit.resolved(root)
+        final class Changes: @unchecked Sendable { var done: [TagEdit.Done] = []; var moves: [(URL, URL)] = [] }
+        let changes = Changes()
+        await MainActor.run {
+            TagEdit.host = TagEdit.Host(roots: { [realRoot] }, willMove: { changes.moves.append(($0, $1)) }, didChange: { changes.done += $0 })
+        }
+
+        // MARK: An M4A with tags of every kind
+
+        let plain = outside.appending(path: "plain.m4a")
+        try makeSong(plain, format: kAudioFormatMPEG4AAC)
+        let song = root.appending(path: "June Harlow/Harbour/03 Slow Signal.m4a")
+        try await tag(plain, into: song, title: "Slow Signal", artist: "June Harlow", album: "Harbour", track: 3, count: 9, cover: true)
+        let tags = try await TagEdit.read(song)
+        report.check(tags.title == "Slow Signal" && tags.artist == "June Harlow" && tags.album == "Harbour", "read: title, artist and album")
+        report.check(tags.track == 3 && tags.trackCount == 9 && tags.disc == 1, "read: track 3 of 9, disc 1")
+        report.check(tags.year == "2014" && tags.genre == "Rock" && tags.hasCover && tags.encoder == AlbumNames.encoder,
+                     "read: year, genre from its number, cover and encoder (\(tags.year ?? "-"), \(tags.genre ?? "-"))")
+        report.check(tags.editable && tags.format == "m4a" && tags.duration > 2.9, "read: editable M4A of 3 s")
+
+        let inode = fileNumber(song)
+        let added = TagWriter.addedDate(song)
+        let oldHash = ContentHash.of(song)
+        let oldAudio = try decode(song)
+        var change = TagEdit.Change()
+        change.title = "Slow Signals"
+        change.genre = "Soul"
+        var result = await TagEdit.apply([TagEdit.Edit(url: song, change: change)])
+        let moved = root.appending(path: "June Harlow/Harbour/03 Slow Signals.m4a")
+        report.check(result.failed.isEmpty && result.done.count == 1, "write: one song written")
+        report.check(result.done.first?.to.path == TagEdit.resolved(moved).path && !fm.fileExists(atPath: song.path),
+                     "move: the file was renamed after its new title")
+        report.check(fileNumber(moved) == inode, "write: the file keeps its file number")
+        report.check(TagWriter.addedDate(moved)?.tv_sec == added?.tv_sec, "move: the file keeps the date it was added")
+        report.check(ContentHash.of(moved) != oldHash && result.done.first?.newHash == ContentHash.of(moved), "write: the content hash changed")
+        let items = try await AVURLAsset(url: moved).load(.metadata)
+        let ids = items.compactMap { $0.identifier?.rawValue }
+        report.check(ids.contains("itsk/%A9lyr") && ids.contains("itsk/%A9cmt") && ids.contains("itlk/com.example.test.FLAG") && ids.contains("itsk/covr")
+            && ids.contains("itsk/%A9too"), "merge: lyrics, comment, a freeform tag, the cover and the encoder survive")
+        report.check(!ids.contains("itsk/gnre") && ids.contains("itsk/%A9gen"), "merge: a text genre replaces the numbered one")
+        let common = try await AVURLAsset(url: moved).load(.commonMetadata)
+        let commonTitle = try await common.first { $0.commonKey == .commonKeyTitle }?.load(.stringValue)
+        report.check(commonTitle == "Slow Signals", "merge: players read the new title from the common tags")
+        let newAudio = try decode(moved)
+        report.check(same(newAudio, oldAudio), "write: the decoded audio is the same (\(oldAudio.count) and \(newAudio.count) samples)")
+        report.check(changes.done.count == 1 && changes.moves.count == 1, "host: told about the move and the change")
+
+        result = await TagEdit.apply([TagEdit.Edit(url: moved, change: change)])
+        report.check(result.done.isEmpty && result.failed.isEmpty, "write: the same change again writes nothing")
+
+        change = TagEdit.Change()
+        change.year = "2015"
+        result = await TagEdit.apply([TagEdit.Edit(url: moved, change: change)])
+        let again = try await AVURLAsset(url: moved).load(.metadata).compactMap { $0.identifier?.rawValue }
+        let doubled = Dictionary(grouping: again, by: { $0 }).filter { $0.value.count > 1 }.keys.sorted()
+        report.check(result.done.count == 1 && doubled.isEmpty, "write twice: no tag appears twice \(doubled)")
+        report.check(try await TagEdit.read(moved).year == "2015" && fm.fileExists(atPath: moved.path), "write: the year, without a move")
+        report.check(same(try decode(moved), oldAudio), "write twice: the decoded audio is still the same")
+
+        // MARK: Undo
+
+        var undone = await TagEdit.undo()
+        report.check(try await TagEdit.read(moved).year == "2014" && undone?.done.first?.undo == true, "undo: the year is back")
+        undone = await TagEdit.undo()
+        let back = try await TagEdit.read(song)
+        report.check(fm.fileExists(atPath: song.path) && !fm.fileExists(atPath: moved.path), "undo: the file moved back")
+        report.check(back.title == "Slow Signal" && back.genre == "Rock", "undo: the title and genre are back (\(back.genre ?? "-"))")
+        report.check(await !TagEdit.canUndo, "undo: nothing left to take back")
+
+        // MARK: Album-wide edits and folder names
+
+        for (number, title) in ["Tide", "Coast"].enumerated() {
+            try await tag(plain, into: root.appending(path: "mira vale/Open Water/0\(number + 1) \(title).m4a"), title: title, artist: "mira vale",
+                          album: "Open Water", track: number + 1, count: 2)
+        }
+        let album = ["01 Tide.m4a", "02 Coast.m4a"].map { root.appending(path: "mira vale/Open Water/\($0)") }
+        result = await TagEdit.apply(TagEdit.album(album, TagEdit.Change(artist: "Mira Vale", albumArtist: "Mira Vale")))
+        let folders = (try? fm.contentsOfDirectory(atPath: root.path)) ?? []
+        report.check(result.done.count == 2 && folders.contains("Mira Vale") && !folders.contains("mira vale"),
+                     "case: the artist's folder took the new case (\(folders.sorted()))")
+        report.check(result.done.allSatisfy { $0.to.path.contains("/Mira Vale/Open Water/") } && result.done.allSatisfy { fm.fileExists(atPath: $0.to.path) },
+                     "case: the songs report their new paths")
+
+        // MARK: A place that is taken
+
+        try await tag(plain, into: root.appending(path: "Ada/North/01 Rain.m4a"), title: "Rain", artist: "Ada", album: "North", track: 1, count: 1)
+        let other = root.appending(path: "Ada/South/01 Rain.m4a")
+        try await tag(plain, into: other, title: "Rain", artist: "Ada", album: "South", track: 1, count: 1)
+        result = await TagEdit.apply([TagEdit.Edit(url: other, change: TagEdit.Change(album: "North"))])
+        let south = (try? fm.contentsOfDirectory(atPath: root.appending(path: "Ada/South").path)) ?? []
+        report.check(result.done.first?.to.lastPathComponent == "01 Rain 2.m4a" && !fm.fileExists(atPath: root.appending(path: "Ada/South").path),
+                     "taken: the song gets a numbered name and its empty folder goes (\(result.done.first?.to.lastPathComponent ?? "-"), \(south))")
+
+        // MARK: Track order
+
+        let three = ["One", "Two", "Three"].enumerated().map { root.appending(path: "Ada/Three/0\($0 + 1) \($1).m4a") }
+        for (number, url) in three.enumerated() {
+            try await tag(plain, into: url, title: ["One", "Two", "Three"][number], artist: "Ada", album: "Three", track: number + 1, count: 0)
+        }
+        result = await TagEdit.apply(TagEdit.order([three[2], three[0], three[1]]))
+        let names = (try? fm.contentsOfDirectory(atPath: root.appending(path: "Ada/Three").path).sorted()) ?? []
+        report.check(names == ["01 Three.m4a", "02 One.m4a", "03 Two.m4a"], "order: renumbered 1…3 in the new order \(names)")
+        report.check(try await TagEdit.read(root.appending(path: "Ada/Three/02 One.m4a")).trackCount == 3, "order: the track count is 3")
+
+        // MARK: Cover and removing a field
+
+        let cover = TagEdit.cover(from: picture(width: 1200, height: 900, png: true)) ?? Data()
+        let tide = result.done.isEmpty ? URL(fileURLWithPath: "/") : root.appending(path: "Mira Vale/Open Water/01 Tide.m4a")
+        result = await TagEdit.apply([TagEdit.Edit(url: tide, change: TagEdit.Change(albumArtist: "Mira Vale", cover: cover))])
+        let written = await TagEdit.cover(of: tide)
+        report.check(written.map(pixels) == 800 && written?.starts(with: [0xFF, 0xD8]) == true, "cover: a square JPEG of 800 pixels")
+        result = await TagEdit.apply([TagEdit.Edit(url: tide, change: TagEdit.Change(albumArtist: "", cover: Data()))])
+        let removed = try await TagEdit.read(tide)
+        report.check(removed.albumArtist == nil && !removed.hasCover, "remove: album artist and cover are gone")
+
+        // MARK: Songs that stay where they are
+
+        let mix = root.appending(path: "My Mix/Wave.m4a")
+        try await tag(plain, into: mix, title: "Wave", artist: "Ada", album: "Coast", track: 0, count: 0)
+        result = await TagEdit.apply([TagEdit.Edit(url: mix, change: TagEdit.Change(artist: "Ada Vale"))])
+        report.check(result.done.first?.moved == false && fm.fileExists(atPath: mix.path), "stay: a song in a folder of its own choosing stays")
+        let away = outside.appending(path: "Away.m4a")
+        try await tag(plain, into: away, title: "Away", artist: "Ada", album: "Coast", track: 0, count: 0)
+        result = await TagEdit.apply([TagEdit.Edit(url: away, change: TagEdit.Change(artist: "Ada Vale"))])
+        report.check(result.done.first?.moved == false && fm.fileExists(atPath: away.path), "stay: a song outside the music folders stays")
+
+        // MARK: ALAC and MP4
+
+        let alac = root.appending(path: "lossless.m4a")
+        try makeSong(alac, format: kAudioFormatAppleLossless)
+        let alacAudio = try decode(alac)
+        result = await TagEdit.apply([TagEdit.Edit(url: alac, change: TagEdit.Change(title: "Glass", artist: "Ada", album: "Clear"))])
+        let placed = root.appending(path: "Ada/Clear/Glass.m4a")
+        report.check(fm.fileExists(atPath: placed.path), "ALAC: a loose song moved to its place")
+        report.check(try await codec(placed) == kAudioFormatAppleLossless && same(try decode(placed), alacAudio), "ALAC: still lossless, the same audio")
+
+        let mp4 = outside.appending(path: "video-audio.mp4")
+        try await export(plain, to: mp4, type: .mp4)
+        result = await TagEdit.apply([TagEdit.Edit(url: mp4, change: TagEdit.Change(title: "Clip", year: "2020"))])
+        let mp4Tags = try await TagEdit.read(mp4)
+        report.check(result.failed.isEmpty && mp4Tags.title == "Clip" && mp4Tags.year == "2020", "MP4: tags written")
+
+        // MARK: MP3
+
+        let mp3 = outside.appending(path: "song.mp3")
+        let mp3Data = makeMP3(frames: 120)
+        try mp3Data.write(to: mp3)
+        let mp3Audio = mp3Data.suffix(from: Int(ID3Tag.audioStart(try FileHandle(forReadingFrom: mp3)) ?? 0))
+        result = await TagEdit.apply([TagEdit.Edit(url: mp3, change: TagEdit.Change(title: "New", album: "Coast", track: 2, trackCount: 10, year: "2019"))])
+        let mp3Tags = try await TagEdit.read(mp3)
+        report.check(result.failed.isEmpty && mp3Tags.title == "New" && mp3Tags.album == "Coast" && mp3Tags.track == 2 && mp3Tags.trackCount == 10,
+                     "MP3: title, album and track read back (\(result.failed.first?.failure.message ?? "written"))")
+        report.check(mp3Tags.artist == "Ada Vale" && mp3Tags.hasCover && mp3Tags.encoder == AlbumNames.encoder, "MP3: artist, cover and encoder survive")
+        let frames = try ID3Tag.parse([UInt8](Data(contentsOf: mp3)))?.frames.map(\.id) ?? []
+        report.check(frames.contains("TXXX") && frames.contains("COMM") && !frames.contains("TSOT"), "MP3: other frames survive, the old sort title goes \(frames)")
+        let newData = try Data(contentsOf: mp3)
+        let newAudio3 = newData.suffix(from: Int(ID3Tag.audioStart(try FileHandle(forReadingFrom: mp3)) ?? 0))
+        report.check(newAudio3 == mp3Audio && newData.count == mp3Data.count, "MP3: the audio is the same bytes at the same place")
+
+        // MARK: Formats that aren't written
+
+        let wav = outside.appending(path: "song.wav")
+        try makeSong(wav, format: kAudioFormatLinearPCM)
+        result = await TagEdit.apply([TagEdit.Edit(url: wav, change: TagEdit.Change(title: "Nope"))])
+        report.check(result.failed.first?.failure == .format("WAV") && result.failed.first?.failure.message == "WAV tags can't be edited",
+                     "WAV: refused with a message")
+
+        // MARK: A file that has to grow
+
+        let grow = outside.appending(path: "grow.m4a")
+        try fm.copyItem(at: mix, to: grow)
+        let before = ContentHash.of(grow)
+        try TagWriter.lengthen(grow, format: "m4a")
+        let grown = try await TagEdit.read(grow)
+        report.check(ContentHash.of(grow) != before && grown.title == "Wave" && abs(grown.duration - 3) < 0.1, "grow: still plays, with another hash")
+    }
+
+    // MARK: Making songs
+
+    static func makeSong(_ url: URL, format: AudioFormatID, seconds: Double = 3) throws {
+        try? FileManager.default.removeItem(at: url)
+        var settings: [String: Any] = [AVFormatIDKey: format, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 2]
+        if format == kAudioFormatMPEG4AAC { settings[AVEncoderBitRateKey] = 128_000 }
+        if format == kAudioFormatAppleLossless { settings[AVEncoderBitDepthHintKey] = 16 }
+        if format == kAudioFormatLinearPCM {
+            settings[AVLinearPCMBitDepthKey] = 16
+            settings[AVLinearPCMIsFloatKey] = false
+        }
+        let file = try AVAudioFile(forWriting: url, settings: settings)
+        let frames = AVAudioFrameCount(seconds * 44100)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames) else { return }
+        buffer.frameLength = frames
+        for channel in 0 ..< Int(file.processingFormat.channelCount) {
+            for frame in 0 ..< Int(frames) {
+                buffer.floatChannelData?[channel][frame] = Float(sin(Double(frame) * 2 * .pi * 440 / 44100) * 0.3)
+            }
+        }
+        try file.write(from: buffer)
+    }
+
+    /// Writes `source` at `target` with tags like a download of Muskey, plus lyrics, a comment, a numbered genre and a
+    /// freeform tag of another app.
+    static func tag(_ source: URL, into target: URL, title: String, artist: String, album: String, track: Int, count: Int, cover: Bool = false) async throws {
+        var tags = AlbumTags(title: title, artist: artist, album: album, albumArtist: artist, track: track, tracks: count, year: 2014)
+        tags.disc = 1
+        var items = AlbumNames.metadata(tags, cover: cover ? TagEdit.cover(from: picture(width: 300, height: 300, png: false)) : nil)
+        if track == 0 { items.removeAll { $0.identifier == .iTunesMetadataTrackNumber || $0.identifier == .iTunesMetadataDiscNumber } }
+        func add(_ identifier: AVMetadataIdentifier, _ value: any NSCopying & NSObjectProtocol, type: CFString? = nil) {
+            let item = AVMutableMetadataItem()
+            item.identifier = identifier
+            item.value = value
+            if let type { item.dataType = type as String }
+            items.append(item)
+        }
+        add(.iTunesMetadataLyrics, "la la la" as NSString)
+        add(.iTunesMetadataUserComment, "a comment" as NSString)
+        add(.iTunesMetadataPredefinedGenre, Data([0, 18]) as NSData, type: kCMMetadataBaseDataType_RawData)
+        let freeform = AVMutableMetadataItem()
+        freeform.keySpace = AVMetadataKeySpace(rawValue: "itlk")
+        freeform.key = "com.example.test.FLAG" as NSString
+        freeform.value = "1" as NSString
+        freeform.dataType = kCMMetadataBaseDataType_UTF8 as String
+        items.append(freeform)
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard await AlbumNames.write(source, metadata: items, to: target) == target else { throw TagEdit.Failure.notWritten }
+    }
+
+    static func export(_ source: URL, to target: URL, type: AVFileType) async throws {
+        try? FileManager.default.removeItem(at: target)
+        guard let session = AVAssetExportSession(asset: AVURLAsset(url: source), presetName: AVAssetExportPresetPassthrough) else { return }
+        try await session.export(to: target, as: type)
+    }
+
+    /// Silent MPEG-1 Layer III frames at 128 kbit/s, after an ID3 v2.3 tag with the frames of other apps.
+    static func makeMP3(frames: Int) -> Data {
+        func text(_ id: String, _ value: String) -> ID3Tag.Frame { ID3Tag.Frame(id: id, flags: [0, 0], body: ID3Tag.textBody(value, major: 3)) }
+        let jpeg = [UInt8](TagEdit.cover(from: picture(width: 64, height: 64, png: false)) ?? Data())
+        let tagFrames = [
+            text("TIT2", "Old"), text("TSOT", "Old"), text("TPE1", "Ada Vale"), text("TSSE", AlbumNames.encoder),
+            ID3Tag.Frame(id: "TXXX", flags: [0, 0], body: [0] + Array("custom".utf8) + [0] + Array("keep".utf8)),
+            ID3Tag.Frame(id: "COMM", flags: [0, 0], body: [0] + Array("eng".utf8) + [0] + Array("a comment".utf8)),
+            ID3Tag.Frame(id: "APIC", flags: [0, 0], body: [0] + Array("image/jpeg".utf8) + [0, 3, 0] + jpeg),
+        ]
+        var data = Data(ID3Tag.build(major: 3, frames: tagFrames, room: nil))
+        let frame = [UInt8(0xFF), 0xFB, 0x90, 0x00] + [UInt8](repeating: 0, count: 413)
+        for _ in 0 ..< frames { data.append(contentsOf: frame) }
+        return data
+    }
+
+    static func picture(width: Int, height: Int, png: Bool) -> Data {
+        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.setFillColor(CGColor(red: 0.6, green: 0.4, blue: 0.2, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let out = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(out, (png ? UTType.png : UTType.jpeg).identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        CGImageDestinationFinalize(destination)
+        return out as Data
+    }
+
+    static func pixels(_ data: Data) -> Int {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return 0 }
+        return image.width == image.height ? image.width : -1
+    }
+
+    // MARK: Checks
+
+    static func fileNumber(_ url: URL) -> UInt64? {
+        var info = stat()
+        return stat(url.path, &info) == 0 ? UInt64(info.st_ino) : nil
+    }
+
+    /// The decoded samples of the first channel.
+    static func decode(_ url: URL) throws -> [Float] {
+        let file = try AVAudioFile(forReading: url)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)) else { return [] }
+        try file.read(into: buffer)
+        guard let channel = buffer.floatChannelData?[0] else { return [] }
+        return Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+    }
+
+    /// The same samples, apart from the rounding of the decoder, which differs by a few ten-millionths between runs.
+    static func same(_ a: [Float], _ b: [Float]) -> Bool {
+        a.count == b.count && zip(a, b).allSatisfy { abs($0 - $1) < 1e-4 }
+    }
+
+    static func codec(_ url: URL) async throws -> AudioFormatID? {
+        let track = try await AVURLAsset(url: url).loadTracks(withMediaType: .audio).first
+        guard let description = try await track?.load(.formatDescriptions).first else { return nil }
+        return CMFormatDescriptionGetMediaSubType(description)
+    }
+}
