@@ -572,13 +572,18 @@ private final class CabinetTicker: NSObject {
         clean[id] = label
     }
 
+    /// The cover at most `pixels` on a side, without the black bars of a video thumbnail.
     nonisolated static func small(_ data: Data, pixels: Int) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: pixels,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-        ] as CFDictionary)
+        func decode(_ pixels: Int) -> CGImage? {
+            CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: pixels,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+            ] as CFDictionary)
+        }
+        guard let large = decode(pixels * 2) else { return nil }
+        return CoverTrim.filled(large, pixels: pixels) ?? decode(pixels)
     }
 
     /// The cover with the styles of its sleeve drawn in, or the clean cover when they can't be drawn.

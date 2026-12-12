@@ -40,6 +40,23 @@ enum CoverTrim {
         return image.cropping(to: rect)
     }
 
+    /// The cover without its bars and cropped to a square, at most `pixels` on a side, in a bitmap of its own. Nil when it
+    /// is already a square without bars. Decode the cover at twice `pixels` first, so that a 16:9 thumbnail still has
+    /// enough pixels once its bars are cropped.
+    static func filled(_ image: CGImage, pixels: Int) -> CGImage? {
+        guard let filled = filled(image) else { return nil }
+        // A crop shares the memory of the whole image, so it is drawn into its own bitmap even when it is small enough.
+        let scale = min(1, Double(pixels) / Double(max(filled.width, filled.height)))
+        let width = max(1, Int((Double(filled.width) * scale).rounded())), height = max(1, Int((Double(filled.height) * scale).rounded()))
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return filled }
+        context.interpolationQuality = .high
+        context.draw(filled, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage() ?? filled
+    }
+
     static func bars(in image: CGImage) -> Bars {
         guard image.width > 8, image.height > 8 else { return Bars() }
         let scale = min(1, Double(sampleSide) / Double(max(image.width, image.height)))

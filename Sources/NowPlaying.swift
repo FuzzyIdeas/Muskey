@@ -326,12 +326,16 @@ final class NowPlaying {
               let type = CGImageSourceGetType(source) as String?,
               ["public.jpeg", "public.png", "public.heic", "org.webmproject.webp"].contains(type)
         else { return nil }
-        let options = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 600,
-        ] as CFDictionary
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
+        func decode(_ pixels: Int) -> CGImage? {
+            let options = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: pixels,
+            ] as CFDictionary
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+        }
+        // A video's thumbnail loses its black bars, so the record shows the picture.
+        guard let large = decode(1200), let image = CoverTrim.filled(large, pixels: 600) ?? decode(600) else { return nil }
         return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
     }
 

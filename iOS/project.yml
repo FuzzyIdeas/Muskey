@@ -68,6 +68,9 @@ targets:
         group: Mac
       - path: ../Sources/SleeveStyleDrawing.swift
         group: Mac
+      # The black bars cropped off video thumbnails, the same on the Mac.
+      - path: ../Sources/CoverTrim.swift
+        group: Mac
       - path: ../Sources/HeardLyrics.swift
         group: Mac
       - path: ../Sources/HostedModels.swift

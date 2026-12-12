@@ -66,14 +66,19 @@ struct QueueItem: Identifiable, Equatable {
     }
 
     /// A row draws its cover at 30 points, and a queue of a folder holds up to 2000 rows, so each keeps a small copy
-    /// of its cover instead of the megabyte that a file can carry. The cover at its full size is read with `cover(of:)`.
+    /// of its cover instead of the megabyte that a file can carry, without the black bars of a video thumbnail. The
+    /// cover at its full size is read with `cover(of:)`.
     static func thumbnail(_ data: Data) -> NSImage? {
-        guard data.count > 60000, let source = CGImageSourceCreateWithData(data as CFData, nil) else { return NSImage(data: data) }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 400,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-        ]
-        guard let small = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return NSImage(data: data) }
+        func decode(_ pixels: Int) -> CGImage? {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: pixels,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+            ]
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        }
+        let trimmed = decode(800).flatMap { CoverTrim.filled($0, pixels: 400) }
+        guard trimmed != nil || data.count > 60000, let small = trimmed ?? decode(400),
               let jpeg = NSBitmapImageRep(cgImage: small).representation(using: .jpeg, properties: [.compressionFactor: 0.85])
         else { return NSImage(data: data) }
         return NSImage(data: jpeg)
