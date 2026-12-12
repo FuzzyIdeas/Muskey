@@ -16,6 +16,8 @@ struct Shortcut: Codable, Equatable {
     static let link = Shortcut(keyCode: kVK_ANSI_D, modifiers: controlKey | optionKey | cmdKey, key: "D")
     /// Opens the vinyl cabinet from any app: L for Library, ⌘L over the HUD with ⌃⌥. macOS leaves ⌃⌥⌘L free.
     static let cabinet = Shortcut(keyCode: kVK_ANSI_L, modifiers: controlKey | optionKey | cmdKey, key: "L")
+    /// Opens Jump to from any app: J for Jump, as in Winamp, and J over the HUD with ⌃⌥⌘. macOS leaves ⌃⌥⌘J free.
+    static let jump = Shortcut(keyCode: kVK_ANSI_J, modifiers: controlKey | optionKey | cmdKey, key: "J")
     /// The defaults before the keys were named after what they do: ⌃⌥⌘M, ⌃⌥⌘L and ⌃⌥⌘B.
     static let oldDefaults: [(key: String, old: Shortcut, new: Shortcut)] = [
         ("micHotkey", Shortcut(keyCode: kVK_ANSI_M, modifiers: controlKey | optionKey | cmdKey, key: "M"), .mic),
@@ -247,6 +249,16 @@ final class Preferences: ObservableObject {
     }
     @Published var cabinetHotkeyFailed = false
     @Published var recordingCabinetHotkey = false
+    /// Opens Jump to from any app, the search over the library's songs, albums and artists (Settings > General > Jump
+    /// to hotkey).
+    @Published var jumpHotkey: Shortcut? {
+        didSet {
+            Self.save(jumpHotkey, "jumpHotkey")
+            release(jumpHotkey, keeping: \.jumpHotkey)
+        }
+    }
+    @Published var jumpHotkeyFailed = false
+    @Published var recordingJumpHotkey = false
     /// The microphone that records, by its unique ID, empty for the one that macOS uses (Settings > Listening >
     /// Microphone). Its name is kept for the message when it isn't there.
     @Published var micDevice: String {
@@ -466,7 +478,7 @@ final class Preferences: ObservableObject {
     /// shortcut before is removed, which is how two of them are swapped in Settings.
     private func release(_ shortcut: Shortcut?, keeping kept: ReferenceWritableKeyPath<Preferences, Shortcut?>) {
         guard let shortcut else { return }
-        for key in [\Preferences.hotkey, \.micHotkey, \.linkHotkey, \.cabinetHotkey] where key != kept {
+        for key in [\Preferences.hotkey, \.micHotkey, \.linkHotkey, \.cabinetHotkey, \.jumpHotkey] where key != kept {
             if let held = self[keyPath: key], held.keyCode == shortcut.keyCode, held.modifiers == shortcut.modifiers {
                 self[keyPath: key] = nil
             }
@@ -504,6 +516,7 @@ final class Preferences: ObservableObject {
         micHotkey = Self.load("micHotkey", .mic)
         linkHotkey = Self.load("linkHotkey", .link)
         cabinetHotkey = Self.load("cabinetHotkey", .cabinet)
+        jumpHotkey = Self.load("jumpHotkey", .jump)
         micDevice = defaults.string(forKey: "micDevice") ?? ""
         micDeviceName = defaults.string(forKey: "micDeviceName") ?? ""
         micSensitivity = defaults.data(forKey: "micSensitivity").flatMap { try? JSONDecoder().decode(RecordingSensitivity.self, from: $0) } ?? RecordingSensitivity()

@@ -1,0 +1,747 @@
+import AppKit
+import SwiftUI
+
+/// The library as Jump to searches it: the songs of the music folders in Settings > Library, their albums and their
+/// artists, with the plays that decide between results that match as well.
+struct JumpLibrary: Sendable {
+    /// What a result plays: a song of an album, an album, or the albums of an artist.
+    enum Target: Sendable {
+        case song(MacAlbum.Song, album: Int)
+        case album(Int)
+        case artist(id: String, name: String, albums: [Int])
+    }
+
+    let albums: [MacAlbum]
+    let targets: [Target]
+    let index: JumpSearch.Index
+    /// Songs whose tags aren't read yet, which count as songs without tags until they are.
+    let pending: Int
+
+    /// Made off the main thread. `plays` are the plays of each file by its path and `played` when each one played
+    /// last, from `SongPlays` and `RecentSongs`.
+    static func build(albums: [MacAlbum], pending: Int, plays: [String: Int], played: [String: Date]) -> JumpLibrary {
+        var items: [JumpSearch.Item] = []
+        var targets: [Target] = []
+        var artistOrder: [String] = []
+        var artists: [String: (name: String, albums: [Int], plays: Int, played: Date?)] = [:]
+        func later(_ a: Date?, _ b: Date?) -> Date? {
+            guard let a else { return b }
+            guard let b else { return a }
+            return max(a, b)
+        }
+        for (a, album) in albums.enumerated() {
+            var albumPlays = 0
+            var albumPlayed: Date?
+            for song in album.songs {
+                let path = song.url.standardizedFileURL.path
+                let count = plays[path] ?? 0
+                let date = played[path]
+                // A song without tags has its folder's name as its artist and its album, which the album names once.
+                items.append(JumpSearch.Item(kind: .song, title: song.title, artist: album.untagged ? "" : album.artist, album: album.title,
+                                             plays: count, played: date))
+                targets.append(.song(song, album: a))
+                albumPlays += count
+                albumPlayed = later(albumPlayed, date)
+            }
+            items.append(JumpSearch.Item(kind: .album, title: album.title, artist: album.untagged ? "" : album.artist, plays: albumPlays,
+                                         played: albumPlayed))
+            targets.append(.album(a))
+            guard !album.untagged else { continue }
+            let id = album.artist.lowercased()
+            if artists[id] == nil {
+                artistOrder.append(id)
+                artists[id] = (album.artist, [], 0, nil)
+            }
+            artists[id]!.albums.append(a)
+            artists[id]!.plays += albumPlays
+            artists[id]!.played = later(artists[id]!.played, albumPlayed)
+        }
+        for id in artistOrder {
+            guard let artist = artists[id] else { continue }
+            items.append(JumpSearch.Item(kind: .artist, title: artist.name, plays: artist.plays, played: artist.played))
+            targets.append(.artist(id: id, name: artist.name, albums: artist.albums))
+        }
+        return JumpLibrary(albums: albums, targets: targets, index: JumpSearch.Index(items), pending: pending)
+    }
+
+    /// The files that a result plays, in order: the albums of an artist in the order that the library lists them.
+    func urls(_ target: Target) -> [URL] {
+        switch target {
+        case let .song(song, _): [song.url]
+        case let .album(a): albums[a].urls
+        case let .artist(_, _, list): list.flatMap { albums[$0].urls }
+        }
+    }
+
+    /// The album whose cover a result shows: an artist shows the cover of their first album.
+    func coverAlbum(_ target: Target) -> MacAlbum? {
+        switch target {
+        case let .song(_, a): albums[a]
+        case let .album(a): albums[a]
+        case let .artist(_, _, list): list.first.map { albums[$0] }
+        }
+    }
+}
+
+/// A result of Jump to, as its row shows it.
+struct JumpRow: Identifiable, Equatable {
+    let id: Int
+    let kind: JumpSearch.Kind
+    let title: String
+    let subtitle: String
+    /// The album whose cover the row shows, by its id.
+    let cover: String?
+
+    static func of(_ result: JumpSearch.Result, in library: JumpLibrary) -> JumpRow {
+        let target = library.targets[result.index]
+        let subtitle: String
+        switch target {
+        case let .song(_, a):
+            let album = library.albums[a]
+            subtitle = album.untagged ? album.title : "\(album.artist) · \(album.title)"
+        case let .album(a):
+            let album = library.albums[a]
+            let songs = album.songs.count == 1 ? "1 song" : "\(spaced(album.songs.count)) songs"
+            subtitle = album.untagged ? songs : "\(album.artist) · \(songs)"
+        case let .artist(_, _, list):
+            let songs = list.reduce(0) { $0 + library.albums[$1].songs.count }
+            subtitle = "\(list.count == 1 ? "1 album" : "\(list.count) albums") · \(songs == 1 ? "1 song" : "\(spaced(songs)) songs")"
+        }
+        return JumpRow(id: result.index, kind: result.kind, title: library.index.items[result.index].title, subtitle: subtitle,
+                       cover: library.coverAlbum(target)?.id)
+    }
+
+    /// Counts of five digits and more get a narrow space between the thousands.
+    static func spaced(_ count: Int) -> String {
+        guard count >= 10000 else { return "\(count)" }
+        var digits = Array(String(count))
+        var i = digits.count - 3
+        while i > 0 {
+            digits.insert("\u{202F}", at: i)
+            i -= 3
+        }
+        return String(digits)
+    }
+
+    var pill: String {
+        switch kind {
+        case .song: "Song"
+        case .album: "Album"
+        case .artist: "Artist"
+        }
+    }
+}
+
+/// The search bar of Jump to and its results.
+@MainActor final class JumpModel: ObservableObject {
+    enum Command { case up, down, play, queue, reveal, close }
+    enum Status { case loading, noFolders, ready }
+
+    @Published var query = "" {
+        didSet { if query != oldValue { search() } }
+    }
+    @Published private(set) var rows: [JumpRow] = []
+    /// The rows are the songs played last, before a letter is typed.
+    @Published private(set) var showsRecent = false
+    /// The highlighted row, which Return plays.
+    @Published var selection: Int?
+    @Published private(set) var status = Status.loading
+    @Published private(set) var pending = 0
+    /// Bumped to give the field the keyboard with its text selected.
+    @Published var focus = 0
+    @Published private(set) var covers: [String: NSImage] = [:]
+
+    private(set) var library: JumpLibrary?
+    private var requested: Set<String> = []
+    /// Where the pointer was when a row was last highlighted by it. Rows that move under a pointer that stays still
+    /// don't take the highlight.
+    private var pointer: NSPoint?
+
+    var play: (JumpLibrary.Target, JumpLibrary) -> Void = { _, _ in }
+    var queue: (JumpLibrary.Target, JumpLibrary) -> Void = { _, _ in }
+    var reveal: (JumpLibrary.Target, JumpLibrary) -> Void = { _, _ in }
+    var close: () -> Void = {}
+
+    func reset() {
+        query = ""
+        pointer = NSEvent.mouseLocation
+        search()
+        focus += 1
+    }
+
+    func set(_ library: JumpLibrary?, status: Status) {
+        self.library = library
+        self.status = status
+        pending = library?.pending ?? 0
+        search(keepSelection: true)
+    }
+
+    /// For renders, which show covers without reading files.
+    func setCovers(_ covers: [String: NSImage]) {
+        self.covers = covers
+        requested = Set(covers.keys)
+    }
+
+    private func search(keepSelection: Bool = false) {
+        guard let library else {
+            rows = []
+            selection = nil
+            return
+        }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let selected = selection.flatMap { rows.indices.contains($0) ? rows[$0].id : nil }
+        showsRecent = trimmed.isEmpty
+        let results = trimmed.isEmpty ? library.index.recent(limit: 8) : library.index.search(trimmed)
+        rows = results.map { JumpRow.of($0, in: library) }
+        if keepSelection, let selected, let at = rows.firstIndex(where: { $0.id == selected }) {
+            selection = at
+        } else {
+            selection = showsRecent || rows.isEmpty ? nil : 0
+        }
+        requestCovers()
+    }
+
+    private func requestCovers() {
+        guard let library else { return }
+        for row in rows.prefix(12) {
+            guard let id = row.cover, !requested.contains(id), let album = library.coverAlbum(library.targets[row.id]) else { continue }
+            requested.insert(id)
+            Task { @MainActor [weak self] in
+                guard let data = await WebLibrary.shared.cover(of: album),
+                      let image = await Task.detached(priority: .userInitiated, operation: { CabinetCovers.small(data, pixels: 96) }).value
+                else { return }
+                self?.covers[id] = CabinetCovers.image(image)
+            }
+        }
+    }
+
+    /// The keys that the field passes on.
+    func command(_ command: Command) -> Bool {
+        switch command {
+        case .down:
+            guard !rows.isEmpty else { return false }
+            selection = min((selection ?? -1) + 1, rows.count - 1)
+        case .up:
+            guard let selection else { return false }
+            self.selection = selection == 0 ? (showsRecent ? nil : 0) : selection - 1
+        case .play, .queue, .reveal:
+            guard let selection, rows.indices.contains(selection), let library else { return true }
+            let target = library.targets[rows[selection].id]
+            close()
+            switch command {
+            case .queue: queue(target, library)
+            case .reveal: reveal(target, library)
+            default: play(target, library)
+            }
+        case .close:
+            close()
+        }
+        return true
+    }
+
+    /// A click on a row plays it.
+    func click(_ row: Int) {
+        selection = row
+        _ = command(.play)
+    }
+
+    /// The pointer moved over a row.
+    func hover(_ row: Int) {
+        let location = NSEvent.mouseLocation
+        guard location != pointer else { return }
+        pointer = location
+        if selection != row { selection = row }
+    }
+}
+
+/// Jump to: a search bar in a glass like the HUD's, over the HUD, over the library window when that is in front, or near
+/// the top of the screen. Its results are the library's songs, albums and artists, and Return plays the highlighted
+/// one. It closes when another window is clicked, and the app that was in front gets the keyboard back.
+@MainActor final class JumpPanel: NSObject, NSWindowDelegate {
+    var onClose: () -> Void = {}
+    var onLog: (String) -> Void = { _ in }
+
+    static let size = CGSize(width: JumpView.width + JumpView.margin * 2, height: JumpView.height + JumpView.margin * 2)
+    let model = JumpModel()
+    /// The last library read, shown at once on the next open while it is read again.
+    private var library: JumpLibrary?
+    private var reading: Task<Void, Never>?
+
+    private lazy var panel: JumpKeyPanel = {
+        let panel = JumpKeyPanel(contentRect: NSRect(origin: .zero, size: Self.size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+                                 defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.level = .statusBar
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.delegate = self
+        panel.onQueue = { [weak self] in _ = self?.model.command(.queue) }
+        panel.contentView = FirstClickHostingView(rootView: JumpView(model: model))
+        return panel
+    }()
+
+    var isShown: Bool { panel.isVisible }
+
+    /// Shows the search bar over the library window when `window` is given, above the HUD's glass when `glass` is,
+    /// and near the top of the screen with the pointer otherwise.
+    func show(over window: NSWindow?, above glass: NSRect?) {
+        model.set(library, status: Preferences.shared.remoteFolders.isEmpty ? .noFolders : library == nil ? .loading : .ready)
+        model.reset()
+        let size = Self.size
+        let margin = JumpView.margin
+        var origin: NSPoint
+        let screen: NSScreen?
+        if let window {
+            // Under the library's title bar, over the vinyl cabinet.
+            screen = window.screen
+            origin = NSPoint(x: window.frame.midX - size.width / 2, y: window.frame.maxY - 64 - size.height + margin)
+        } else if let glass {
+            // Its glass ends a little above the HUD's.
+            screen = NSScreen.screens.first { $0.frame.intersects(glass) } ?? NSScreen.main
+            origin = NSPoint(x: glass.midX - size.width / 2, y: glass.maxY + 8 - margin)
+        } else {
+            let mouse = NSEvent.mouseLocation
+            screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+            let visible = screen?.visibleFrame ?? .zero
+            origin = NSPoint(x: visible.midX - size.width / 2, y: visible.maxY - visible.height * 0.16 - size.height)
+        }
+        if let visible = screen?.visibleFrame {
+            origin.x = min(max(origin.x, visible.minX - margin), visible.maxX - size.width + margin)
+            origin.y = min(max(origin.y, visible.minY - margin), visible.maxY - size.height + margin)
+        }
+        panel.setFrame(NSRect(origin: origin, size: size), display: false)
+        panel.alphaValue = 1
+        // macOS gives the keyboard to a panel of an app in the background only right after a click in that app, so
+        // Muskey comes in front while the panel is open.
+        NSApp.takeFocus()
+        panel.makeKeyAndOrderFront(nil)
+        read()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+            onLog("jump to: key \(panel.isKeyWindow), Muskey in front \(NSApp.isActive), first responder \(panel.firstResponder.map { String(describing: type(of: $0)) } ?? "none")")
+        }
+    }
+
+    func close() {
+        guard panel.isVisible, !closing else { return }
+        closing = true
+        reading?.cancel()
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.1; panel.animator().alphaValue = 0 }) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.panel.orderOut(nil)
+                self.closing = false
+                self.onClose()
+            }
+        }
+    }
+
+    private var closing = false
+
+    func windowDidResignKey(_: Notification) {
+        onLog("jump to: lost the keyboard to \(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "another app")")
+        close()
+    }
+
+    /// Reads the library, and reads it again every two seconds while the tags of new files are read and the search
+    /// bar shows.
+    private func read() {
+        reading?.cancel()
+        reading = Task { @MainActor [weak self] in
+            var reads = 0
+            while let self, !Task.isCancelled {
+                guard !Preferences.shared.remoteFolders.isEmpty else { return model.set(nil, status: .noFolders) }
+                let index = await WebRemote.shared.folderIndex()
+                let read = await WebLibrary.shared.albumTags(index)
+                let plays = SongPlays.all
+                let played = Dictionary(RecentSongs.load().filter(\.url.isFileURL).map { ($0.url.standardizedFileURL.path, $0.played) },
+                                        uniquingKeysWith: max)
+                let built = await Task.detached(priority: .userInitiated) {
+                    JumpLibrary.build(albums: MacAlbums.group(index, tags: read.tags), pending: read.pending, plays: plays, played: played)
+                }.value
+                guard !Task.isCancelled else { return }
+                library = built
+                model.set(built, status: .ready)
+                if reads == 0 { onLog("jump to: \(built.albums.count) albums, \(built.targets.count) results to search, \(built.pending) songs to read") }
+                reads += 1
+                guard built.pending > 0, reads < 60 else { return }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+}
+
+/// Takes the keyboard as a borderless panel, gives the field the editing shortcuts in case the main menu doesn't
+/// answer them, and adds the highlighted result to the queue on ⌘↩.
+final class JumpKeyPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    var onQueue: () -> Void = {}
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // Return and the Enter key of the keypad.
+        if flags == .command || flags == [.command, .numericPad], event.keyCode == 36 || event.keyCode == 76 {
+            onQueue()
+            return true
+        }
+        let action: Selector? = switch (flags, event.charactersIgnoringModifiers?.lowercased()) {
+        case (.command, "v"): #selector(NSText.paste(_:))
+        case (.command, "c"): #selector(NSText.copy(_:))
+        case (.command, "x"): #selector(NSText.cut(_:))
+        case (.command, "a"): #selector(NSText.selectAll(_:))
+        case (.command, "z"): Selector(("undo:"))
+        case ([.command, .shift], "z"): Selector(("redo:"))
+        default: nil
+        }
+        if let action, NSApp.sendAction(action, to: nil, from: self) { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+struct JumpView: View {
+    @ObservedObject var model: JumpModel
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.renderingPreview) private var renderingPreview
+
+    static let width: CGFloat = 560
+    /// Room for the glass's shadow around it.
+    static let margin: CGFloat = 20
+    static let rowHeight: CGFloat = 46
+    static let visibleRows = 8
+    static let fieldHeight: CGFloat = 56
+    static let hintsHeight: CGFloat = 38
+    /// The list keeps its height whatever it holds, so the bar doesn't move while the results change.
+    static let listHeight = rowHeight * CGFloat(visibleRows) + 16
+    static let height = fieldHeight + 1 + listHeight + 1 + hintsHeight
+
+    private var palette: Palette { Palette.of(colorScheme) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            field
+            Rectangle().fill(palette.ink.opacity(0.08)).frame(height: 1)
+            list.frame(height: Self.listHeight)
+            Rectangle().fill(palette.ink.opacity(0.08)).frame(height: 1)
+            hints
+        }
+        .frame(width: Self.width, height: Self.height)
+        .modifier(HUDBackground(tint: .current, scheme: colorScheme))
+        .padding(Self.margin)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private var field: some View {
+        HStack(spacing: 11) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(palette.muted)
+            Group {
+                if renderingPreview {
+                    // ImageRenderer draws no AppKit view, so a preview shows the text the field would hold.
+                    Text(model.query.isEmpty ? "Song, album or artist" : model.query)
+                        .font(.system(size: 17, weight: .medium, design: .rounded))
+                        .foregroundStyle(model.query.isEmpty ? palette.muted.opacity(0.6) : palette.ink)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    JumpField(text: $model.query, focus: model.focus, palette: palette, command: model.command)
+                }
+            }
+            if model.pending > 0 {
+                Text("Reading tags")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(palette.muted)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(palette.ink.opacity(0.07)))
+                    .fixedSize()
+            }
+        }
+        .padding(.horizontal, 18)
+        .frame(height: Self.fieldHeight)
+    }
+
+    @ViewBuilder private var list: some View {
+        if model.rows.isEmpty {
+            Text(emptyText)
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundStyle(palette.muted)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            if renderingPreview {
+                // ImageRenderer draws nothing inside a scroll view.
+                rowsStack.frame(maxHeight: .infinity, alignment: .top).clipped()
+            } else {
+                ScrollViewReader { reader in
+                    ScrollView(.vertical, showsIndicators: false) { rowsStack }
+                        .onChange(of: model.selection) { _, selection in
+                            guard let selection, model.rows.indices.contains(selection) else { return }
+                            reader.scrollTo(model.rows[selection].id)
+                        }
+                }
+            }
+        }
+    }
+
+    private var rowsStack: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if model.showsRecent {
+                Text("Recent")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(palette.muted.opacity(0.8))
+                    .padding(.horizontal, 10)
+                    .padding(.top, 4)
+                    .padding(.bottom, 3)
+            }
+            ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
+                self.row(row, highlighted: model.selection == index)
+                    .id(row.id)
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.click(index) }
+                    .onContinuousHover { phase in
+                        if case .active = phase { model.hover(index) }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { model.click(index) }
+            }
+        }
+        .padding(8)
+    }
+
+    private var emptyText: String {
+        switch model.status {
+        case .noFolders: "Add a music folder in Settings > Library"
+        case .loading: "Reading the library"
+        case .ready: model.query.trimmingCharacters(in: .whitespaces).isEmpty ? "" : "No songs, albums or artists match"
+        }
+    }
+
+    private func row(_ row: JumpRow, highlighted: Bool) -> some View {
+        HStack(spacing: 10) {
+            cover(row)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(row.title)
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(palette.ink)
+                Text(row.subtitle)
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(palette.muted)
+            }
+            .lineLimit(1)
+            Spacer(minLength: 8)
+            Text(row.pill)
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .foregroundStyle(palette.muted)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(palette.ink.opacity(0.07)))
+                .fixedSize()
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .frame(height: Self.rowHeight - 2)
+        .background(RoundedRectangle(cornerRadius: 10).fill(palette.ink.opacity(highlighted ? 0.09 : 0)))
+    }
+
+    /// The album's cover, round for an artist.
+    private func cover(_ row: JumpRow) -> some View {
+        let shape = row.kind == .artist ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 6))
+        return Group {
+            if let id = row.cover, let image = model.covers[id] {
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+            } else {
+                ZStack {
+                    palette.ink.opacity(0.08)
+                    Image(systemName: row.kind == .artist ? "person.fill" : row.kind == .album ? "square.stack" : "music.note")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(palette.muted.opacity(0.7))
+                }
+            }
+        }
+        .frame(width: 34, height: 34)
+        .clipShape(shape)
+    }
+
+    private var hints: some View {
+        HStack(spacing: 13) {
+            hint(["↑", "↓"], "select")
+            hint(["↩"], "play")
+            hint(["⌘", "↩"], "add to queue")
+            hint(["⌥", "↩"], "show in library")
+            hint(["esc"], "close")
+            Spacer(minLength: 0)
+        }
+        .opacity(0.62)
+        .padding(.horizontal, 18)
+        .frame(height: Self.hintsHeight)
+    }
+
+    private func hint(_ keys: [String], _ name: String) -> some View {
+        HStack(spacing: 5) {
+            HStack(spacing: 3) { ForEach(keys, id: \.self) { Keycap(text: $0, palette: palette) } }
+            Text(name)
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundStyle(palette.muted)
+                .fixedSize()
+        }
+    }
+}
+
+/// The text field of Jump to. An AppKit field, since its field editor reports the arrows, Return with and without
+/// Option, and Esc.
+private struct JumpField: NSViewRepresentable {
+    @Binding var text: String
+    let focus: Int
+    let palette: Palette
+    let command: (JumpModel.Command) -> Bool
+
+    static let font: NSFont = {
+        let base = NSFont.systemFont(ofSize: 17, weight: .medium)
+        return base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 17) } ?? base
+    }()
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> FocusingField {
+        let field = FocusingField(string: text)
+        field.isBordered = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.usesSingleLineMode = true
+        field.lineBreakMode = .byClipping
+        field.cell?.isScrollable = true
+        field.cell?.wraps = false
+        field.font = Self.font
+        field.delegate = context.coordinator
+        field.setAccessibilityLabel("Jump to")
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return field
+    }
+
+    func updateNSView(_ field: FocusingField, context: Context) {
+        context.coordinator.parent = self
+        if field.stringValue != text { field.stringValue = text }
+        field.textColor = NSColor(palette.ink)
+        field.placeholderAttributedString = NSAttributedString(
+            string: "Song, album or artist",
+            attributes: [.font: Self.font, .foregroundColor: NSColor(palette.muted).withAlphaComponent(0.55)]
+        )
+        guard context.coordinator.focused != focus else { return }
+        context.coordinator.focused = focus
+        field.focus()
+    }
+
+    /// Takes the keyboard once it is in the panel: on the first open, SwiftUI makes the field before it puts it in the
+    /// window.
+    final class FocusingField: NSTextField {
+        private var wantsFocus = false
+
+        func focus() {
+            wantsFocus = true
+            DispatchQueue.main.async { [weak self] in self?.focusInWindow() }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            focusInWindow()
+        }
+
+        private func focusInWindow() {
+            guard wantsFocus, let window else { return }
+            wantsFocus = false
+            window.makeFirstResponder(self)
+            currentEditor()?.selectAll(nil)
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: JumpField
+        var focused = 0
+
+        init(_ parent: JumpField) { self.parent = parent }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField else { return }
+            parent.text = field.stringValue
+        }
+
+        func control(_: NSControl, textView _: NSTextView, doCommandBy selector: Selector) -> Bool {
+            switch selector {
+            case #selector(NSResponder.moveUp(_:)): parent.command(.up)
+            case #selector(NSResponder.moveDown(_:)): parent.command(.down)
+            case #selector(NSResponder.insertNewline(_:)): parent.command(.play)
+            // ⌥↩
+            case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)): parent.command(.reveal)
+            case #selector(NSResponder.cancelOperation(_:)): parent.command(.close)
+            default: false
+            }
+        }
+    }
+}
+
+/// `--jump-render DIR`: Jump to with invented songs, empty, with results and with nothing found, in light and dark,
+/// without starting the app.
+@MainActor func renderJumpPreviews(to dir: String) {
+    let songs: [(String, String, String, Int, Double?)] = [
+        ("Paper Moon", "Mira Vale", "Night Garden", 4, 1), ("Lighthouse", "Mira Vale", "Night Garden", 2, 3),
+        ("Paper Moon (Live)", "Mira Vale", "Live at the Harbour", 0, nil), ("Lighthouse", "June Harlow", "Forest Lights", 0, nil),
+        ("Love Yourself Slowly", "June Harlow", "Forest Lights", 1, 6), ("Blue Delta Fever", "Dorian Sage", "Rivers", 0, nil),
+        ("Valerie Street", "Dorian Sage", "Rivers", 0, nil), ("Summer Rain (feat. Ola Brennan)", "June Harlow", "Forest Lights", 0, nil),
+    ]
+    var albums: [MacAlbum] = []
+    for (title, artist, album, _, _) in songs {
+        let url = URL(fileURLWithPath: "/music/\(artist)/\(album)/\(title).m4a")
+        let song = MacAlbum.Song(url: url, title: title, track: 0, disc: 1, duration: 200)
+        if let at = albums.firstIndex(where: { $0.title == album && $0.artist == artist }) {
+            let old = albums[at]
+            albums[at] = MacAlbum(id: old.id, title: old.title, artist: old.artist, songs: old.songs + [song], untagged: false, added: old.added)
+        } else {
+            albums.append(MacAlbum(id: MacAlbum.id(artist: artist, album: album), title: album, artist: artist, songs: [song], untagged: false,
+                                   added: Date()))
+        }
+    }
+    albums.sort { ($0.artist, $0.title) < ($1.artist, $1.title) }
+    var plays: [String: Int] = [:], played: [String: Date] = [:]
+    for (title, artist, album, count, days) in songs {
+        let path = URL(fileURLWithPath: "/music/\(artist)/\(album)/\(title).m4a").standardizedFileURL.path
+        plays[path] = count
+        if let days { played[path] = Date().addingTimeInterval(-days * 86400) }
+    }
+    let library = JumpLibrary.build(albums: albums, pending: 0, plays: plays, played: played)
+    // Flat colours stand in for covers.
+    let tones: [NSColor] = [.systemBrown, .systemGray, .systemTeal.blended(withFraction: 0.6, of: .gray) ?? .gray, .systemIndigo.blended(withFraction: 0.6, of: .gray) ?? .gray]
+    var covers: [String: NSImage] = [:]
+    for (i, album) in albums.enumerated() {
+        covers[album.id] = NSImage(size: NSSize(width: 68, height: 68), flipped: false) { rect in
+            tones[i % tones.count].setFill()
+            rect.fill()
+            return true
+        }
+    }
+    for (name, query, selection) in [("jump-recent", "", 1), ("jump-results", "mira", 0), ("jump-typed", "lighthuose", 1), ("jump-none", "qqq", 0)] {
+        for (scheme, backdrop) in [("light", Color(white: 0.85)), ("dark", Color(white: 0.12))] {
+            let model = JumpModel()
+            model.setCovers(covers)
+            model.set(library, status: .ready)
+            model.query = query
+            if !model.rows.isEmpty { model.selection = selection }
+            let view = JumpView(model: model)
+                .frame(width: JumpPanel.size.width, height: JumpPanel.size.height)
+                .background(backdrop)
+                .environment(\.colorScheme, scheme == "dark" ? .dark : .light)
+                .environment(\.renderingPreview, true)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: dir).appending(path: "\(name)-\(scheme).png"))
+            }
+        }
+    }
+}

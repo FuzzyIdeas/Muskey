@@ -1230,6 +1230,7 @@ final class StatusItem: NSObject {
     var onOpenFile: () -> Void = {}
     var onOpenLocation: () -> Void = {}
     var onAlbums: () -> Void = {}
+    var onJump: () -> Void = {}
     var onStopPlaying: () -> Void = {}
     var onSave: () -> Void = {}
     var onAddFiles: () -> Void = {}
@@ -1256,7 +1257,7 @@ final class StatusItem: NSObject {
     /// `savable` is true while the song can be saved with its changes.
     func update(shift: Int, from original: DetectedKey?, heard: DetectedKey?, kept: DetectedKey?, keptTempo: Bool, keptInstruments: Bool,
                 current: DetectedKey?, stems: [Stem]?, alwaysShown: Bool, playing: Bool, savable: Bool, miniPlayer: Bool, hotkey: Shortcut?,
-                micHotkey: Shortcut?, cabinetHotkey: Shortcut?, recording: String? = nil)
+                micHotkey: Shortcut?, cabinetHotkey: Shortcut?, jumpHotkey: Shortcut? = nil, recording: String? = nil)
     {
         if let recording { return showRecording(recording, micHotkey: micHotkey) }
         let changing = shift != 0 || kept != nil || keptTempo || keptInstruments || stems != nil
@@ -1313,6 +1314,7 @@ final class StatusItem: NSObject {
         menu.addItem(menuItem("Open URL…", #selector(openLocation), key: "u"))
         // ⌘L, the key over the HUD, while there is no vinyl cabinet hotkey.
         menu.addItem(menuItem("Library", #selector(albums), key: cabinetHotkey == nil ? "l" : "", hotkey: cabinetHotkey))
+        menu.addItem(menuItem("Jump to…", #selector(jump), hotkey: jumpHotkey))
         menu.addItem(menuItem("Record from Microphone", #selector(toggleMic), hotkey: micHotkey))
         // Songs added while Muskey Player plays wait in its queue.
         if playing {
@@ -1360,6 +1362,7 @@ final class StatusItem: NSObject {
     @objc private func openFile() { onOpenFile() }
     @objc private func openLocation() { onOpenLocation() }
     @objc private func albums() { onAlbums() }
+    @objc private func jump() { onJump() }
     @objc private func stopPlaying() { onStopPlaying() }
     @objc private func addFiles() { onAddFiles() }
     @objc private func addLocation() { onAddLocation() }

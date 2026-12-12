@@ -90,6 +90,9 @@ enum SongPlays {
         return paths.contains(where: recents.contains) ? 1 : 0
     }
 
+    /// The plays of every file counted, by path, for Jump to.
+    static var all: [String: Int] { counts }
+
     /// The paths of the files in Recents, for `of(_:recents:)`.
     static func recentPaths() -> Set<String> {
         Set(RecentSongs.load().lazy.filter(\.url.isFileURL).map { $0.url.standardizedFileURL.path })

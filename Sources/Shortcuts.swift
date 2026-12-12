@@ -16,6 +16,8 @@ struct ShortcutsSheet: View {
     var linkHotkey = Shortcut.link.symbols
     /// The vinyl cabinet hotkey from Settings, which opens it from any app.
     var cabinetHotkey = Shortcut.cabinet.symbols
+    /// The Jump to hotkey from Settings, which searches the library from any app.
+    var jumpHotkey = Shortcut.jump.symbols
     /// The tallest that the sheet can be, nil for no limit. The wide glass has less height below its top than the
     /// sheet needs, so there the groups scroll under the title.
     var maxHeight: CGFloat?
@@ -117,6 +119,8 @@ struct ShortcutsSheet: View {
         songRows.append(Row(caps: [.key("⌘"), .key("L")], name: "library"))
         songRows.append(Row(caps: [.key("⌘"), .key("M")], name: "mini player"))
         if !cabinetHotkey.isEmpty { songRows.append(Row(caps: [.key(cabinetHotkey)], name: "library", condition: "from any app")) }
+        songRows.append(Row(caps: [.key("J")], name: "jump to"))
+        if !jumpHotkey.isEmpty { songRows.append(Row(caps: [.key(jumpHotkey)], name: "jump to", condition: "from any app")) }
         songRows += [
             Row(caps: [.key("esc")], name: "cancel", condition: "while a song opens"),
             Row(caps: [.key("⌫")], name: "continue in background", condition: "while a song opens"),

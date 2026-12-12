@@ -224,6 +224,8 @@ struct LibraryArtist: Identifiable, Equatable {
     private var keptFront: String?
     /// Show in Library: the path of a song or an album folder whose album comes to the front once it is read.
     private var revealing: String?
+    /// Show in Library for an artist of Jump to: the artist that Artists picks once the albums are read.
+    private var pendingArtist: String?
 
     var play: (MacAlbum) -> Void = { _ in }
     var queue: (MacAlbum, Bool) -> Void = { _, _ in }
@@ -280,6 +282,12 @@ struct LibraryArtist: Identifiable, Equatable {
         revealIfRead()
     }
 
+    /// Show in Library for an artist of Jump to: Artists opens on the artist, once the albums are read.
+    func revealArtist(_ id: String) {
+        pendingArtist = id
+        if view != .artists { view = .artists } else { arrange(switching: true) }
+    }
+
     private func revealIfRead() {
         guard let path = revealing, view == .albums else { return }
         let folder = path.hasSuffix("/") ? path : path + "/"
@@ -293,6 +301,7 @@ struct LibraryArtist: Identifiable, Equatable {
 
     func closed() {
         revealing = nil
+        pendingArtist = nil
         generation += 1
         reading?.cancel()
         reading = nil
@@ -320,6 +329,11 @@ struct LibraryArtist: Identifiable, Equatable {
         // Recents has no riffle, and the album that was in front before it comes back after it.
         if let id = frontAlbum?.id { keptFront = id }
         let frontID = frontAlbum?.id ?? (switching ? keptFront : nil)
+        if view == .artists, let id = pendingArtist, artists.contains(where: { $0.id == id }) {
+            pendingArtist = nil
+            artist = id
+            log("albums: artist \(id) shown from Jump to")
+        }
         if view == .artists, artist == nil || !artists.contains(where: { $0.id == artist }) { artist = artists.first?.id }
         let next: [MacAlbum] = switch view {
         case .albums: ordered()
@@ -1321,6 +1335,7 @@ struct AlbumCabinetView<Recents: View>: View {
                 hint(["esc"], "close")
             } else {
                 hint(["⌘", "M"], "mini player")
+                hint(["J"], "jump to")
             }
         }
     }

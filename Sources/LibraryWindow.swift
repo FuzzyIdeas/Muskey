@@ -91,6 +91,7 @@ struct LibraryWindowView: View {
 
     private var actions: [CabinetAction] {
         [
+            CabinetAction(symbol: "magnifyingglass", label: "Jump to", key: "J", action: model.onJump),
             CabinetAction(symbol: "waveform", label: "Live system sound", key: model.hotkeySymbols.isEmpty ? nil : model.hotkeySymbols, action: model.onListen),
             CabinetAction(symbol: "doc", label: "Open File", key: "⌘O", action: model.onOpenFile),
             CabinetAction(symbol: "link", label: "Open URL", key: "⌘U", action: model.onOpenLocation),

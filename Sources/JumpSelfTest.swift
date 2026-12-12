@@ -1,0 +1,189 @@
+import Foundation
+
+/// `--jump-selftest`: the ranking of Jump to with a small library of invented songs, and its speed on a large invented
+/// library. Exits before the app starts.
+enum JumpSelfTest {
+    static func run() -> Int32 {
+        var failed = 0
+        run { ok, line in
+            print("\(ok ? "ok  " : "FAIL") \(line)")
+            if !ok { failed += 1 }
+        }
+        return failed == 0 ? 0 : 1
+    }
+
+    private static let day: TimeInterval = 86400
+
+    /// Songs as (title, artist, album, plays, days since played).
+    private static let songs: [(String, String, String, Int, Double?)] = [
+        ("Paper Moon", "Mira Vale", "Night Garden", 0, nil),
+        ("Paper Moon (Live)", "Mira Vale", "Live at the Harbour", 0, nil),
+        ("Lighthouse", "June Harlow", "Forest Lights", 0, nil),
+        ("Lighthouse", "Mira Vale", "Night Garden", 5, 2),
+        ("Love Yourself Slowly", "June Harlow", "Forest Lights", 1, 30),
+        ("Lovers in the Snow", "Dorian Sage", "Rivers", 0, nil),
+        ("Blue Delta Fever", "Dorian Sage", "Rivers", 0, nil),
+        ("Don't Look Back", "The Lantern Keepers", "Lamps", 0, nil),
+        ("Café du Soir", "Élodie Marchand", "Rue Calme", 0, nil),
+        ("Midnight Train", "Arc/Volt", "Static", 0, nil),
+        ("Summer Rain (feat. Ola Brennan)", "June Harlow", "Forest Lights", 0, nil),
+        ("Valerie Street", "Dorian Sage", "Rivers", 0, nil),
+        ("The Long Road", "Tomas Reed", "Miles", 0, nil),
+        ("Long Roads Home", "Tomas Reed", "Miles", 0, nil),
+        ("Velvet Hour - 2019 Remaster", "Tomas Reed", "Miles", 0, nil),
+        ("Live Wire", "Arc/Volt", "Static", 9, 1),
+    ]
+
+    /// The library of `songs` as Jump to sees it: each song, each album and each artist, with the plays of their songs.
+    static func library(_ songs: [(String, String, String, Int, Double?)], now: Date = Date()) -> [JumpSearch.Item] {
+        var items: [JumpSearch.Item] = []
+        var albums: [String: JumpSearch.Item] = [:], albumOrder: [String] = []
+        var artists: [String: JumpSearch.Item] = [:], artistOrder: [String] = []
+        func later(_ a: Date?, _ b: Date?) -> Date? {
+            guard let a else { return b }
+            guard let b else { return a }
+            return max(a, b)
+        }
+        for (title, artist, album, plays, days) in songs {
+            let played = days.map { now.addingTimeInterval(-$0 * day) }
+            items.append(JumpSearch.Item(kind: .song, title: title, artist: artist, album: album, plays: plays, played: played))
+            let albumID = "\(artist)\u{1F}\(album)"
+            if albums[albumID] == nil {
+                albumOrder.append(albumID)
+                albums[albumID] = JumpSearch.Item(kind: .album, title: album, artist: artist)
+            }
+            albums[albumID]!.plays += plays
+            albums[albumID]!.played = later(albums[albumID]!.played, played)
+            if artists[artist] == nil {
+                artistOrder.append(artist)
+                artists[artist] = JumpSearch.Item(kind: .artist, title: artist)
+            }
+            artists[artist]!.plays += plays
+            artists[artist]!.played = later(artists[artist]!.played, played)
+        }
+        return items + albumOrder.map { albums[$0]! } + artistOrder.map { artists[$0]! }
+    }
+
+    static func run(report: (Bool, String) -> Void) {
+        let index = JumpSearch.Index(library(songs))
+        func names(_ query: String, _ count: Int = 3) -> [String] {
+            index.search(query).prefix(count).map { result in
+                let item = index.items[result.index]
+                return "\(result.kind.rawValue):\(item.title)" + (item.kind == .artist ? "" : " / \(item.artist)")
+            }
+        }
+        func first(_ query: String, is expected: String, _ what: String) {
+            let found = names(query)
+            report(found.first == expected, "\(what): \"\(query)\" → \(found.joined(separator: ", "))")
+        }
+        func finds(_ query: String, _ expected: String, _ what: String) {
+            let found = names(query, 50)
+            report(found.contains(expected), "\(what): \"\(query)\" finds \(expected)")
+        }
+        func none(_ query: String, _ unexpected: String, _ what: String) {
+            let found = names(query, 50)
+            report(!found.contains(unexpected), "\(what): \"\(query)\" leaves out \(unexpected)")
+        }
+
+        first("harlow love", is: "song:Love Yourself Slowly / June Harlow", "words across artist and title")
+        first("love harlow", is: "song:Love Yourself Slowly / June Harlow", "word order")
+        first("bdf", is: "song:Blue Delta Fever / Dorian Sage", "initials")
+        first("dont look back", is: "song:Don't Look Back / The Lantern Keepers", "apostrophe")
+        first("lantern keepers", is: "artist:The Lantern Keepers", "the left out")
+        first("the lantern keepers", is: "artist:The Lantern Keepers", "the typed")
+        first("cafe soir", is: "song:Café du Soir / Élodie Marchand", "accents in the title")
+        first("élodie", is: "artist:Élodie Marchand", "accents in the query")
+        first("ELODIE", is: "artist:Élodie Marchand", "case")
+        first("arcvolt", is: "artist:Arc/Volt", "punctuation joined")
+        first("arc volt", is: "artist:Arc/Volt", "punctuation split")
+        first("paper moon", is: "song:Paper Moon / Mira Vale", "version left out ranks the plain song first")
+        first("paper moon live", is: "song:Paper Moon (Live) / Mira Vale", "version typed ranks that version first")
+        finds("paper moon", "song:Paper Moon (Live) / Mira Vale", "version doesn't block")
+        first("summer rain", is: "song:Summer Rain (feat. Ola Brennan) / June Harlow", "featured artist doesn't block")
+        finds("summer rain ola", "song:Summer Rain (feat. Ola Brennan) / June Harlow", "featured artist matches")
+        first("summer rain feat", is: "song:Summer Rain (feat. Ola Brennan) / June Harlow", "feat typed")
+        first("velvet hour", is: "song:Velvet Hour - 2019 Remaster / Tomas Reed", "version after a dash")
+        first("lighthouse", is: "song:Lighthouse / Mira Vale", "ties go to the song played more")
+        first("lighthuose", is: "song:Lighthouse / Mira Vale", "one typo")
+        first("ligthhouse", is: "song:Lighthouse / Mira Vale", "one letter added")
+        first("ligthouse", is: "song:Lighthouse / Mira Vale", "two letters swapped")
+        first("lighthous", is: "song:Lighthouse / Mira Vale", "word start")
+        none("lvo", "song:Love Yourself Slowly / June Harlow", "no typo under four letters")
+        none("lighthxyz", "song:Lighthouse / Mira Vale", "only one typo")
+        first("vale", is: "artist:Mira Vale", "a whole word beats a word start")
+        finds("vale", "song:Valerie Street / Dorian Sage", "word start")
+        first("mira vale", is: "artist:Mira Vale", "artist before its songs")
+        let mira = names("mira vale", 4)
+        report(mira.dropFirst().prefix(2).allSatisfy { $0.hasPrefix("album:") }, "albums before songs that only the artist names: \(mira.joined(separator: ", "))")
+        first("night garden", is: "album:Night Garden / Mira Vale", "album before its songs")
+        first("the long road", is: "song:The Long Road / Tomas Reed", "the typed in a title")
+        first("long road", is: "song:The Long Road / Tomas Reed", "the left out of a title")
+        finds("harbour", "album:Live at the Harbour / Mira Vale", "album title")
+        finds("ightho", "song:Lighthouse / Mira Vale", "inside a word")
+        first("live", is: "song:Live Wire / Arc/Volt", "played and whole word")
+        first("love", is: "song:Love Yourself Slowly / June Harlow", "plays don't lift a typo over a whole word")
+        let love = names("love", 50)
+        report((love.firstIndex(of: "song:Lovers in the Snow / Dorian Sage") ?? 99) < (love.firstIndex(of: "song:Live Wire / Arc/Volt") ?? 99),
+               "plays don't lift a typo over a word start: \(love.joined(separator: ", "))")
+        report(index.search("").isEmpty, "empty query finds nothing")
+        report(index.search("qqqq zzzz").isEmpty, "no match")
+        report(index.recent().first.map { index.items[$0.index].title } == "Live Wire", "recent songs, newest first")
+
+        speed(report: report)
+    }
+
+    /// A large invented library: songs of made-up words, a tenth of them played.
+    private static func speed(report: (Bool, String) -> Void) {
+        var random = Seeded(state: 7)
+        let syllables = ["ka", "lo", "mi", "ra", "ven", "tor", "sa", "el", "dun", "ri", "ol", "fen", "mar", "qui", "zo", "bel", "an", "cor", "lu", "pe"]
+        func word() -> String {
+            (0 ..< Int.random(in: 2 ... 3, using: &random)).map { _ in syllables.randomElement(using: &random)! }.joined()
+        }
+        func name(_ words: ClosedRange<Int>) -> String {
+            (0 ..< Int.random(in: words, using: &random)).map { _ in word().capitalized }.joined(separator: " ")
+        }
+        let artists = (0 ..< 300).map { _ in name(1 ... 2) }
+        var songs: [(String, String, String, Int, Double?)] = []
+        for _ in 0 ..< 700 {
+            let artist = artists.randomElement(using: &random)!
+            let album = name(1 ... 3)
+            for _ in 0 ..< 8 {
+                let title = name(1 ... 4) + (Int.random(in: 0 ..< 10, using: &random) == 0 ? " (Live)" : "")
+                let played = Int.random(in: 0 ..< 10, using: &random) == 0
+                songs.append((title, artist, album, played ? Int.random(in: 1 ... 20, using: &random) : 0, played ? Double.random(in: 0 ... 90, using: &random) : nil))
+            }
+        }
+        let items = library(songs)
+        let built = Date()
+        let index = JumpSearch.Index(items)
+        let buildTime = Date().timeIntervalSince(built)
+        // What a person types: a word as it grows letter by letter, then a second word.
+        var queries: [String] = []
+        for song in songs.shuffled(using: &random).prefix(40) {
+            let words = song.0.split(separator: " ").map(String.init)
+            let artist = song.1.split(separator: " ").first.map(String.init) ?? ""
+            for end in 1 ... words[0].count { queries.append(String(words[0].prefix(end))) }
+            queries.append("\(words[0]) \(artist.prefix(3))")
+        }
+        let started = Date()
+        var results = 0
+        for query in queries { results += index.search(query).count }
+        let elapsed = Date().timeIntervalSince(started)
+        let average = elapsed / Double(queries.count) * 1000
+        report(results > 0 && average < 50, String(format: "speed: %d songs, %d items, index in %.0f ms, %d queries at %.2f ms each",
+                                                   songs.count, items.count, buildTime * 1000, queries.count, average))
+    }
+
+    /// SplitMix64, which gives the same library on every run.
+    private struct Seeded: RandomNumberGenerator {
+        var state: UInt64
+
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+}

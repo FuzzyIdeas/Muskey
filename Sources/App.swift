@@ -252,6 +252,8 @@ final class HUDModel: ObservableObject {
     var onOpenLocation: () -> Void = {}
     /// Albums: the albums of the music folders as vinyl sleeves, in the glass in place of either style (⌘L).
     var onAlbums: () -> Void = {}
+    /// Jump to: a search over the library's songs, albums and artists (J).
+    var onJump: () -> Void = {}
     @Published var libraryShown = false
     /// A song of Recents plays from Albums, which closes.
     var onLibraryRecentPlay: (QueueItem) -> Void = { _ in }
@@ -753,7 +755,7 @@ struct HUDView: View {
                 ShortcutsSheet(card: model.card, otherMode: model.key.map { $0.minor != model.relative ? "major" : "minor" } ?? "major",
                                hotkey: Preferences.shared.hotkey?.symbols ?? "", sourcesFirst: Preferences.shared.hotkeyAction == .sources,
                                linkHotkey: Preferences.shared.linkHotkey?.symbols ?? "", cabinetHotkey: Preferences.shared.cabinetHotkey?.symbols ?? "",
-                               maxHeight: model.card ? nil : wideMaxHeight, palette: palette) { model.shortcuts = false }
+                               jumpHotkey: Preferences.shared.jumpHotkey?.symbols ?? "", maxHeight: model.card ? nil : wideMaxHeight, palette: palette) { model.shortcuts = false }
             } else if focus {
                 lyricsFocus(palette)
             } else if model.card, let picking = model.notesPicking {
@@ -2023,6 +2025,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static func main() {
         if TestFlags.has("--selftest") { exit(PitchSelfTest.run()) }
         if TestFlags.has("--links-selftest") { exit(LinkDetailsSelfTest.run()) }
+        if TestFlags.has("--jump-selftest") { exit(JumpSelfTest.run()) }
+        if let dir = TestFlags.value("--jump-render") {
+            MainActor.assumeIsolated { renderJumpPreviews(to: dir) }
+            exit(0)
+        }
         // Only the trackpad swipe's checks, which need no window and no sound.
         if TestFlags.has("--swipe-selftest") {
             var failures: Int32 = 0
@@ -2173,6 +2180,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return panel
     }()
+    private lazy var jumpPanel: JumpPanel = MainActor.assumeIsolated {
+        let jump = JumpPanel()
+        jump.model.play = { [weak self] target, library in
+            guard let self else { return }
+            log("jump to: playing \(library.urls(target).count) songs")
+            open(library.urls(target))
+        }
+        jump.model.queue = { [weak self] target, library in
+            self?.log("jump to: adding \(library.urls(target).count) songs to the queue")
+            self?.add(library.urls(target), next: false)
+        }
+        jump.model.reveal = { [weak self] target, library in
+            guard let self else { return }
+            if case let .artist(id, _, _) = target {
+                showLibrary(showHUD: false)
+                model.library.revealArtist(id)
+            } else if let url = library.urls(target).first {
+                showLibrary(reveal: url, showHUD: false)
+            }
+        }
+        jump.model.close = { [weak jump] in jump?.close() }
+        if Self.logKeys || TestFlags.has("--log-albums") { jump.onLog = { [weak self] in self?.log($0, .debug) } }
+        // The app that was in front gets the keyboard back, unless a window of Muskey shows.
+        jump.onClose = { [weak self] in
+            guard let self else { return }
+            dialogOpen = false
+            if model.picking, self.panel.isVisible { return self.panel.makeKey() }
+            if NSApp.isActive, !NSApp.windows.contains(where: { $0.isVisible && $0.styleMask.contains(.titled) }),
+               let lastOtherApp, lastOtherApp != .current { frontAfterClose(lastOtherApp) }
+        }
+        return jump
+    }
+
+    /// Jump to, from its hotkey, J over the HUD and in the library, the menu and the library's button: over the library
+    /// window while it is in front, above the HUD while it shows, and near the top of the screen otherwise. It closes
+    /// when it shows already. A recording and a save keep the HUD to themselves.
+    private func toggleJump() {
+        MainActor.assumeIsolated {
+            if jumpPanel.isShown { return jumpPanel.close() }
+            guard model.mic == nil, model.saving == nil else { return }
+            let window = libraryInFront ? libraryWindow : nil
+            dialogOpen = true
+            jumpPanel.show(over: window, above: window == nil && model.shown && !panel.docked ? panel.glassOnScreen : nil)
+        }
+    }
+
     /// Albums' actions, set once: an album plays or goes to the queue, and Settings opens on the music folders.
     private func setUpAlbums() {
         MainActor.assumeIsolated {
@@ -2561,6 +2614,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if flags.isEmpty, [kVK_Space, kVK_ANSI_N, kVK_ANSI_P].contains(code) {
                 if code == kVK_Space { playPause() } else { skip(code == kVK_ANSI_N ? 1 : -1) }
+                return true
+            }
+            if flags.isEmpty, code == kVK_ANSI_J {
+                toggleJump()
                 return true
             }
             if albums.view == .recents {
@@ -3602,7 +3659,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Every hotkey is off while a recorder in Settings waits for a shortcut, so it can record one that another
         // hotkey of Muskey holds. That hotkey is then removed (Preferences.release), and two of them can be swapped.
         let recordingAny = prefs.$recordingHotkey.combineLatest(prefs.$recordingMicHotkey, prefs.$recordingLinkHotkey, prefs.$recordingCabinetHotkey)
-            .map { $0 || $1 || $2 || $3 }.removeDuplicates()
+            .map { $0 || $1 || $2 || $3 }.combineLatest(prefs.$recordingJumpHotkey).map { $0 || $1 }.removeDuplicates()
         prefs.$hotkey.combineLatest(recordingAny).sink { [weak self] shortcut, recording in
             self?.registerHotKey(recording ? nil : shortcut)
             self?.model.hotkeySymbols = shortcut?.symbols ?? ""
@@ -3616,6 +3673,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }.store(in: &prefChanges)
         prefs.$cabinetHotkey.combineLatest(recordingAny).sink { [weak self] shortcut, recording in
             self?.registerCabinetHotKey(recording ? nil : shortcut)
+        }.store(in: &prefChanges)
+        prefs.$jumpHotkey.combineLatest(recordingAny).sink { [weak self] shortcut, recording in
+            self?.registerJumpHotKey(recording ? nil : shortcut)
         }.store(in: &prefChanges)
         prefs.$launchAtLogin.sink { [weak self] in self?.updateLoginItem($0) }.store(in: &prefChanges)
         prefs.$relativeKeys.sink { [weak self] in self?.model.relativeKeys = $0 }.store(in: &prefChanges)
@@ -3684,9 +3744,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }.store(in: &prefChanges)
         // The menu bar menu shows the hotkeys beside their items.
-        prefs.$menuBarIcon.combineLatest(prefs.$hotkey, prefs.$micHotkey, prefs.$cabinetHotkey).sink { [weak self] _ in
-            DispatchQueue.main.async { self?.refreshStatus() }
-        }.store(in: &prefChanges)
+        prefs.$menuBarIcon.combineLatest(prefs.$hotkey, prefs.$micHotkey, prefs.$cabinetHotkey).map { _ in () }.merge(with: prefs.$jumpHotkey.map { _ in () })
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { self?.refreshStatus() }
+            }.store(in: &prefChanges)
         // Published before the change, so the new value is read on the next turn of the run loop.
         prefs.$alwaysListen.dropFirst().removeDuplicates().sink { [weak self] on in
             DispatchQueue.main.async { [weak self] in
@@ -3819,6 +3880,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.onOpenFile = { [weak self] in self?.openFile() }
         statusItem.onOpenLocation = { [weak self] in self?.openLocation() }
         statusItem.onAlbums = { [weak self] in self?.showAlbums() }
+        statusItem.onJump = { [weak self] in self?.toggleJump() }
         statusItem.onMic = { [weak self] in self?.toggleMic() }
         statusItem.onShowMic = { [weak self] in self?.showMic() }
         statusItem.onCancelMic = { [weak self] in self?.cancelMic() }
@@ -3950,6 +4012,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onStemsClose = { [weak self] in self?.closeStems() }
         model.onOpenLocation = { [weak self] in self?.openLocation() }
         model.onAlbums = { [weak self] in self?.showAlbums() }
+        model.onJump = { [weak self] in self?.toggleJump() }
         setUpAlbums()
         slow.onReturn = { [weak self] progress in self?.model.tempoReturn = progress }
         slow.onEnd = { [weak self] in self?.stopPitchIfUnwanted() }
@@ -8079,6 +8142,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
         // Q turns the record over to the queue, in both layouts.
+        // J searches the library.
+        if code == kVK_ANSI_J, !shift, !option, !model.lyricsFocus {
+            toggleJump()
+            return true
+        }
         if code == kVK_ANSI_Q, !shift, !option, !model.lyricsFocus, !model.otherPlayer {
             toggleQueue()
             return true
@@ -10706,6 +10774,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // once it closes.
             add(kVK_ANSI_L, cmdKey, "close albums") { [weak self] in self?.closeAlbums() }
             add(kVK_ANSI_W, cmdKey, "close albums") { [weak self] in self?.closeAlbums() }
+            add(kVK_ANSI_J, 0, "jump") { [weak self] in self?.toggleJump() }
             add(kVK_ANSI_C, cmdKey | optionKey, "home") { [weak self] in self?.panel.returnHome() }
             return
         }
@@ -10742,7 +10811,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Over the tab of an end of the region loop, the arrows nudge it.
         if model.loop != nil, model.wave.loopEnd != nil { keys += [kVK_LeftArrow, kVK_RightArrow].flatMap { [($0, 0), ($0, optionKey)] } }
         // Q shows the queue, which takes the arrows, Return and Delete while it shows, and M the mini player.
-        if !model.lyricsFocus { keys += (model.otherPlayer ? [] : [(kVK_ANSI_Q, 0)]) + [(kVK_ANSI_T, 0)] }
+        if !model.lyricsFocus { keys += (model.otherPlayer ? [] : [(kVK_ANSI_Q, 0)]) + [(kVK_ANSI_T, 0), (kVK_ANSI_J, 0)] }
         keys.append((kVK_ANSI_M, 0))
         if model.recentsFlipped { keys += [kVK_UpArrow, kVK_DownArrow, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Delete, kVK_ForwardDelete].map { ($0, 0) } }
         if model.albumShown { keys += [kVK_UpArrow, kVK_DownArrow, kVK_Return, kVK_ANSI_KeypadEnter].map { ($0, 0) } }
@@ -11266,7 +11335,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                           keptTempo: keptSpeed != nil, keptInstruments: keptStems != nil, current: currentKey,
                           stems: model.stemsAdjusted ? Stem.shown.filter { !model.stemsMuted.contains($0) } : nil,
                           alwaysShown: prefs.menuBarIcon == .always, playing: filePlayer.hasSong, savable: model.savable, miniPlayer: prefs.miniPlayer,
-                          hotkey: prefs.hotkey, micHotkey: prefs.micHotkey, cabinetHotkey: prefs.cabinetHotkey, recording: model.mic?.status)
+                          hotkey: prefs.hotkey, micHotkey: prefs.micHotkey, cabinetHotkey: prefs.cabinetHotkey, jumpHotkey: prefs.jumpHotkey,
+                          recording: model.mic?.status)
     }
 
     private func logShift() {
@@ -11296,6 +11366,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var linkHotKey: HotKey?
     private var cabinetHotKey: HotKey?
+    private var jumpHotKey: HotKey?
+
+    /// Settings > General > Jump to hotkey, which opens Jump to from any app and closes it.
+    private func registerJumpHotKey(_ shortcut: Shortcut?) {
+        jumpHotKey = nil
+        prefs.jumpHotkeyFailed = false
+        guard let shortcut else { return }
+        do {
+            jumpHotKey = try HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers) { [weak self] in self?.toggleJump() }
+        } catch {
+            prefs.jumpHotkeyFailed = true
+            log("\(error); is \(shortcut.symbols) taken by another app?", .error)
+        }
+    }
 
     /// Settings > General > Vinyl cabinet hotkey, which opens the vinyl cabinet from any app and closes it.
     private func registerCabinetHotKey(_ shortcut: Shortcut?) {
@@ -11988,6 +12072,7 @@ extension EnvironmentValues {
     if only == nil || only?.hasPrefix("mini") == true { renderMiniPreviews(to: dir) }
     if only == nil || only?.hasPrefix("albums") == true { renderAlbumPreviews(to: dir) }
     if only == nil || only?.hasPrefix("hud-tiles") == true { renderHUDTilePictures(to: dir) }
+    if only == nil || only?.hasPrefix("jump") == true { renderJumpPreviews(to: dir) }
     let csm = EKResult(pitchClass: 1, minor: 1, strength: 0.8)
     let a = EKResult(pitchClass: 9, minor: 0, strength: 0.8)
     // Name, phase, key, progress, shift, picking, relative, Lock Key.

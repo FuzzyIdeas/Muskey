@@ -266,6 +266,12 @@ private struct GeneralPane: View {
                 }
                 .padding(.vertical, -2)
                 LabeledContent {
+                    ShortcutRecorder(shortcut: $prefs.jumpHotkey, recording: $prefs.recordingJumpHotkey, failed: prefs.jumpHotkeyFailed, standard: .jump)
+                } label: {
+                    Text("Jump to hotkey").frame(minHeight: 24)
+                }
+                .padding(.vertical, -2)
+                LabeledContent {
                     ShortcutRecorder(shortcut: $prefs.linkHotkey, recording: $prefs.recordingLinkHotkey, failed: prefs.linkHotkeyFailed, standard: .link)
                 } label: {
                     Text("Download music from copied URL").frame(minHeight: 24)
