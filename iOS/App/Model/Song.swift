@@ -45,7 +45,7 @@ struct Song: Identifiable, Hashable, Codable, Sendable {
     /// top of the Muskey folder. Nil when unknown, as for the songs of an index written before it was read.
     var albumFromFolder: Bool?
     /// True for a song that a link downloaded on its own: Muskey is its encoder and it has no track number. A Mac with
-    /// Add downloads to Music moves such a song from the top of the folder into the place that Music gives it, so this
+    /// Add downloads to Apple Music moves such a song from the top of the folder into the place that Music gives it, so this
     /// still marks it there. Nil for the songs of an index written before it was read.
     var downloadedAlone: Bool?
 

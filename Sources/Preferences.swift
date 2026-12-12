@@ -183,6 +183,14 @@ enum HotkeyAction: String, CaseIterable {
         }
     }
 
+    /// What a double press of the hotkey does, under the item in the menu of Settings > General > Hotkey.
+    var doublePress: String {
+        switch self {
+        case .listen: "Double press to show sources"
+        case .sources: "Double press to listen to system sound"
+        }
+    }
+
     var other: HotkeyAction { self == .listen ? .sources : .listen }
 }
 
@@ -202,7 +210,7 @@ final class Preferences: ObservableObject {
         }
     }
     /// What a press of the hotkey opens: a listen to the system sound, or the HUD with the sources and no listen, for
-    /// people who mostly open files and links. A double press opens the other one (Settings > General > Hotkey action).
+    /// people who mostly open files and links. A double press opens the other one (the menu beside the hotkey in Settings > General).
     @Published var hotkeyAction: HotkeyAction {
         didSet { defaults.set(hotkeyAction.rawValue, forKey: "hotkeyAction") }
     }
@@ -417,7 +425,7 @@ final class Preferences: ObservableObject {
     @Published var remoteFolders: [String] {
         didSet { defaults.set(remoteFolders, forKey: "remoteFolders") }
     }
-    /// Settings > Library > Add downloads to Music: downloads that arrive in the Music folders are handed to the Music app
+    /// Settings > Library > Add downloads to Apple Music: downloads that arrive in the Music folders are handed to the Music app
     /// through its Automatically Add folder (`MusicAutoAdd`). Off by default.
     @Published var addToMusic: Bool {
         didSet { defaults.set(addToMusic, forKey: "addToMusic") }

@@ -11,10 +11,12 @@ enum MuskeyPermissions {
     /// The row whose pane the reminders of the features that hear other apps open.
     @MainActor static var systemAudioRecording: PermissionRow { rows[0] }
 
+    /// System Audio Recording is optional: files, links and the vinyl cabinet play in Muskey Player, which needs no
+    /// permission, and Muskey asks for it only when the hotkey listens to a song that another app plays.
     @MainActor static var rows: [PermissionRow] {
         [
             PermissionRow(
-                id: "systemAudioRecording", kind: .systemAudioRecording, section: .required,
+                id: "systemAudioRecording", kind: .systemAudioRecording, section: .optional,
                 use: "Needed for analyzing and applying adjustments to the live audio playing from other apps",
                 without: "App will only work with files and URLs",
                 note: "Listed under Screen & System Audio Recording",

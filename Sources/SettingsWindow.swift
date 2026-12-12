@@ -244,21 +244,14 @@ private struct GeneralPane: View {
                 // the row with more space below it than above. A label as tall as the button centres both, and the
                 // negative padding keeps the row as tall as the others.
                 LabeledContent {
-                    ShortcutRecorder(shortcut: $prefs.hotkey, recording: $prefs.recordingHotkey, failed: prefs.hotkeyFailed)
+                    HStack(spacing: 8) {
+                        HotkeyActionPicker(action: $prefs.hotkeyAction).fixedSize()
+                        ShortcutRecorder(shortcut: $prefs.hotkey, recording: $prefs.recordingHotkey, failed: prefs.hotkeyFailed)
+                    }
                 } label: {
                     Text("Hotkey").frame(minHeight: 24)
                 }
                 .padding(.vertical, -2)
-                LabeledContent {
-                    Picker("Hotkey action", selection: $prefs.hotkeyAction) {
-                        ForEach(HotkeyAction.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                } label: {
-                    Text("Hotkey action")
-                    Text(prefs.hotkeyAction == .listen ? "Double press to show sources" : "Double press to listen to system sound")
-                }
                 LabeledContent {
                     ShortcutRecorder(shortcut: $prefs.micHotkey, recording: $prefs.recordingMicHotkey, failed: prefs.micHotkeyFailed, standard: .mic)
                 } label: {
@@ -677,7 +670,7 @@ private struct SyncedFolder: View {
 
 /// The music folders, whose songs the vinyl cabinet and the web remote list, each with the count of its songs. The count is made off the main
 /// thread while the pane shows, which also asks macOS for access to a protected folder while someone is at the Mac.
-/// Add downloads to Music, with the songs that wait for the Music app to open, or a red pill when the Music app's
+/// Add downloads to Apple Music, with the songs that wait for the Music app to open, or a red pill when the Music app's
 /// Automatically Add folder is missing.
 private struct AddToMusicRow: View {
     @ObservedObject var prefs: Preferences
@@ -686,7 +679,7 @@ private struct AddToMusicRow: View {
     var body: some View {
         Toggle(isOn: $prefs.addToMusic) {
             HStack(spacing: 8) {
-                Text("Add downloads to Music")
+                Text("Add downloads to Apple Music")
                 if prefs.addToMusic, adder.missingFolder {
                     Pill(text: "No Automatically Add folder", color: .red)
                 } else if prefs.addToMusic, adder.waiting > 0 {
@@ -1767,6 +1760,43 @@ private struct Pill: View {
     }
 }
 
+/// The action of the hotkey, as a menu on the left of its recorder, with what a double press does under each item.
+/// SwiftUI's Picker has no subtitles for its items, so this is AppKit's pop-up button.
+private struct HotkeyActionPicker: NSViewRepresentable {
+    @Binding var action: HotkeyAction
+
+    func makeCoordinator() -> Coordinator { Coordinator(action: $action) }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        for action in HotkeyAction.allCases {
+            let item = NSMenuItem(title: action.title, action: nil, keyEquivalent: "")
+            item.subtitle = action.doublePress
+            button.menu?.addItem(item)
+        }
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.picked(_:))
+        button.setAccessibilityLabel("Hotkey action")
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        context.coordinator.action = $action
+        button.selectItem(at: HotkeyAction.allCases.firstIndex(of: action) ?? 0)
+    }
+
+    @MainActor final class Coordinator: NSObject {
+        var action: Binding<HotkeyAction>
+
+        init(action: Binding<HotkeyAction>) { self.action = action }
+
+        @objc func picked(_ button: NSPopUpButton) {
+            let all = HotkeyAction.allCases
+            if all.indices.contains(button.indexOfSelectedItem) { action.wrappedValue = all[button.indexOfSelectedItem] }
+        }
+    }
+}
+
 /// Records the next key pressed with ⌘, ⌃ or ⌥. Escape cancels, and Delete or the ✕ removes the hotkey.
 struct ShortcutRecorder: View {
     @Binding var shortcut: Shortcut?
@@ -1785,22 +1815,28 @@ struct ShortcutRecorder: View {
                     .buttonStyle(.borderless)
                     .help("Reset to \(standard.symbols)")
             }
-            if shortcut != nil, !recording {
-                Button { shortcut = nil } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
-                    .help("Remove the hotkey")
-                    .accessibilityLabel("Remove the hotkey")
-                    // Out of the keyboard focus loop, so a Space press on the first row of Settings can't remove the
-                    // hotkey. Delete in the recorder removes it from the keyboard.
-                    .focusable(false)
-            }
             Button(action: recording ? stop : start) {
                 Text(recording ? "press a shortcut" : shortcut?.symbols ?? "none")
                     .foregroundStyle(recording || shortcut == nil ? Color.secondary : failed ? Color.red : Color.primary)
                     .frame(minWidth: 100)
+                    // Room on both sides for the ✕ on the right, so the shortcut stays in the middle.
+                    .padding(.horizontal, 14)
             }
             .tint(failed ? .red : nil)
+            // The ✕ sits inside the recorder, on its right.
+            .overlay(alignment: .trailing) {
+                if shortcut != nil, !recording {
+                    Button { shortcut = nil } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 12)) }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                        .help("Remove the hotkey")
+                        .accessibilityLabel("Remove the hotkey")
+                        // Out of the keyboard focus loop, so a Space press on the first row of Settings can't remove
+                        // the hotkey. Delete in the recorder removes it from the keyboard.
+                        .focusable(false)
+                        .padding(.trailing, 7)
+                }
+            }
         }
         .onDisappear(perform: stop)
     }

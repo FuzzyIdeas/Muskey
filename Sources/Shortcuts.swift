@@ -10,7 +10,7 @@ struct ShortcutsSheet: View {
     /// The hotkey from Settings, which finds the key of the song that plays. Empty for a hotkey that was removed in
     /// Settings, which leaves its rows out, like the other hotkeys.
     let hotkey: String
-    /// The hotkey shows the sources, and a double press listens (Settings > General > Hotkey action).
+    /// The hotkey shows the sources, and a double press listens (the menu beside the hotkey in Settings > General).
     var sourcesFirst = false
     /// The link hotkey from Settings, which downloads the copied link into the library.
     var linkHotkey = Shortcut.link.symbols

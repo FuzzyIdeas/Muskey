@@ -6,7 +6,7 @@ import os
 
 private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "MusicAutoAdd")
 
-/// Add downloads to Music: songs that Muskey downloaded (Add Album or a link, on this Mac, another Mac or the iPhone)
+/// Add downloads to Apple Music: songs that Muskey downloaded (Add Album or a link, on this Mac, another Mac or the iPhone)
 /// and that land in the music folders of Settings > Library are handed to the Music app through its "Automatically Add
 /// to Music" folder, which Music watches and adds to its library. Muskey never talks to Music and never reads its
 /// library.
