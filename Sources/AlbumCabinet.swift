@@ -1091,6 +1091,11 @@ private struct ArtistList: View {
                         guard let id else { return }
                         withAnimation(.easeOut(duration: 0.15)) { reader.scrollTo(id) }
                     }
+                    // A new order moves the picked artist, and the list follows it.
+                    .onChange(of: model.artistOrder) { _, _ in
+                        guard let id = model.artist else { return }
+                        reader.scrollTo(id, anchor: .center)
+                    }
                 }
             }
         }
