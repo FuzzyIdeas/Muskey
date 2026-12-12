@@ -572,16 +572,24 @@ private final class CabinetTicker: NSObject {
 // MARK: Layout
 
 /// Where the flow stands in the glass: the front sleeve a little left of the middle, with its record peeking out on its
-/// right and its title under it, and stacks that reach both edges of the glass.
+/// right and its title under it, and stacks that reach both edges of the glass. A stack of a few albums spreads them
+/// apart to reach its edge as well.
 struct CabinetLayout: Equatable {
     let size: CGSize
     let centre: CGPoint
     let step: Double
     let range: Double
+    /// How far the stacks reach past the front sleeve, on its left and on its right.
+    let reachBefore: CGFloat
+    let reachAfter: CGFloat
 
     static let side: CGFloat = 288
     /// The share of the sleeve that its record peeks out by.
     static let peek: CGFloat = 0.08
+    /// The widest spacing of a stack of a few albums, as a share of the side.
+    static let maxSpread = 0.45
+    /// How far inside the edge of the glass a stack of a few albums ends, where the stacks start fading out.
+    static let spreadInset: CGFloat = 24
     /// The room above the front sleeve, and under it for its title and artist.
     static let top: CGFloat = 22
     static let caption: CGFloat = 58
@@ -593,11 +601,33 @@ struct CabinetLayout: Equatable {
         size = CGSize(width: width, height: Self.height)
         let side = Self.side
         centre = CGPoint(x: (width / 2 - side * Self.peek / 2).rounded(), y: Self.top + side / 2)
-        let reach = max(centre.x - side / 2, width - centre.x - side / 2)
-        (step, range) = Self.stack(side: side, reach: reach)
+        reachBefore = centre.x - side / 2
+        reachAfter = width - centre.x - side / 2
+        (step, range) = Self.stack(side: side, reach: max(reachBefore, reachAfter))
     }
 
     var geometry: SleeveFlowGeometry { SleeveFlowGeometry(side: side, vertical: false, range: range, step: step) }
+
+    /// The flow on each side of the front sleeve, with the flow at `pos` among `count` albums. Each side holds the albums
+    /// up to the end of the list, and a side with fewer albums than its stack reaches the edge with spreads them out.
+    func sides(pos: Double, count: Int) -> (before: SleeveFlowGeometry, after: SleeveFlowGeometry) {
+        var before = geometry, after = geometry
+        before.step = spread(pos, reach: reachBefore)
+        after.step = spread(Double(count - 1) - pos, reach: reachAfter)
+        return (before, after)
+    }
+
+    /// The spacing that ends a stack of `n` albums `reach` points past the front sleeve, never closer than `step`. The
+    /// first album of a stack stands where it always does, so the spacing grows with the albums after it, as the flow
+    /// moves, and the stack never jumps.
+    func spread(_ n: Double, reach: CGFloat) -> Double {
+        guard n > 1 else { return step }
+        let none = Self.end(side: side, step: 0, d: n)
+        let tenth = Self.end(side: side, step: 0.1, d: n)
+        guard tenth > none else { return step }
+        let spread = 0.1 * Double(reach - Self.spreadInset - none) / Double(tenth - none)
+        return min(max(step, spread), max(step, Self.maxSpread))
+    }
     var front: CGRect { CGRect(x: centre.x - side / 2, y: centre.y - side / 2, width: side, height: side) }
     var radius: CGFloat { (side * 0.02).rounded() }
     var pointsPerAlbum: Double { SleeveFlowMotion.pointsPerAlbum(side: Double(side)) }
@@ -630,13 +660,15 @@ struct CabinetLayout: Equatable {
         guard count > 0 else { return nil }
         let local = CGPoint(x: point.x - front.minX, y: point.y - front.minY)
         let geometry = geometry
+        let sides = sides(pos: pos, count: count)
         let lo = max(0, Int((pos - geometry.range).rounded(.up)))
         let hi = min(count - 1, Int((pos + geometry.range).rounded(.down)))
         guard lo <= hi else { return nil }
         let front = min(max(Int(pos.rounded()), 0), count - 1)
         var best: (index: Int, z: Double)?
         for i in lo ... hi {
-            let placement = geometry.place(Double(i) - pos)
+            let d = Double(i) - pos
+            let placement = (d < 0 ? sides.before : sides.after).place(d)
             let width = i == front ? side * (1 + Self.peek) : side
             guard SleeveFlowGeometry.contains(local, placement.transform, width: width, height: side) else { continue }
             if best == nil || placement.zIndex > best!.z { best = (i, placement.zIndex) }
@@ -1009,12 +1041,14 @@ private struct CabinetStage: View {
         let count = albums.count
         let side = layout.side
         let geometry = layout.geometry
+        let sides = layout.sides(pos: pos, count: count)
         let lo = max(0, Int((pos - geometry.range).rounded(.up)))
         let hi = min(count - 1, Int((pos + geometry.range).rounded(.down)))
         return ZStack {
             if lo <= hi {
                 ForEach(Array(albums[lo ... hi].enumerated()), id: \.element.id) { offset, album in
-                    let placement = geometry.place(Double(lo + offset) - pos)
+                    let d = Double(lo + offset) - pos
+                    let placement = (d < 0 ? sides.before : sides.after).place(d)
                     CabinetSleeve(album: album, cover: covers.images[album.id], side: side, radius: layout.radius, palette: palette)
                         .equatable()
                         .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade)) }
@@ -1335,7 +1369,7 @@ final class CabinetInputView: NSView {
 // MARK: Renders
 
 /// `--render DIR --render-only albums`: Albums in the HUD, in both layouts, with made-up albums, at rest, in the middle of a riffle, at the last
-/// album, without covers, and empty, in light and dark.
+/// album, without covers, empty, and with only a few albums, in light and dark.
 @MainActor func renderAlbumPreviews(to dir: String) {
     let names = [("Low Tide Radio", "Mira Vale"), ("Northern Lines", "The Field Notes"), ("Salt and Copper", "Ana Ruiz"),
                  ("Paper Lanterns", "Mira Vale"), ("Quiet Machines", "Odd Harbour"), ("Golden Hour", "Lune"), ("Static Bloom", "Kite Theory"),
@@ -1382,7 +1416,11 @@ final class CabinetInputView: NSView {
         ("nofolders", nil, false, .noFolders, .albums, .artist), ("nosongs", nil, false, .noSongs, .albums, .artist),
         ("title", 3, true, .ready, .albums, .title), ("artists", 1, true, .ready, .artists, .artist), ("recents", nil, true, .ready, .recents, .artist),
         ("recents-empty", nil, true, .ready, .recents, .artist),
+        ("few", 4, true, .ready, .albums, .artist), ("few-riffle", 4.45, true, .ready, .albums, .artist), ("few-start", 0, true, .ready, .albums, .artist),
+        ("five", 2, true, .ready, .albums, .artist), ("three", 1, true, .ready, .albums, .artist),
     ]
+    // Libraries of a few albums, whose stacks spread out to reach the edges.
+    let counts = ["few": 9, "few-riffle": 9, "few-start": 9, "five": 5, "three": 3]
     let only = TestFlags.value("--render-only")
     for (name, position, covered, status, view, order) in states {
         for layout in ["", "-card"] {
@@ -1402,7 +1440,8 @@ final class CabinetInputView: NSView {
                 model.remembers = false
                 model.view = view
                 if order != model.order { model.setOrder(order) }
-                model.preview(albums: status == .ready ? albums : [], status: status)
+                let shown = counts[name].map { Array(albums.prefix($0)) } ?? albums
+                model.preview(albums: status == .ready ? shown : [], status: status)
                 // Mira Vale has three albums.
                 if view == .artists { model.selectArtist("mira vale") }
                 if covered {
