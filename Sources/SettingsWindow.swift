@@ -378,9 +378,9 @@ private struct RemotePane: View {
     }
 }
 
-/// The folders of songs: the music folders that the vinyl cabinet, the web remote and the iPhone app list, where the
-/// link hotkey downloads, the folder that syncs with the iPhone, and how the vinyl cabinet opens. None of it needs the
-/// web remote, except the sync with the iPhone.
+/// The folders of songs: the music folders that the vinyl cabinet, the web remote and the iPhone app list, with the one
+/// that syncs with the iPhone marked in the same list, where the link hotkey downloads, and how the vinyl cabinet opens.
+/// None of it needs the web remote, except the sync with the iPhone.
 private struct LibraryPane: View {
     @ObservedObject var prefs: Preferences
     @ObservedObject var cabinet: AlbumCabinetModel
@@ -400,16 +400,6 @@ private struct LibraryPane: View {
             Section("Downloads") {
                 DownloadFolderPicker(prefs: prefs)
                 AddToMusicRow(prefs: prefs)
-            }
-            Section {
-                SyncedFolder(prefs: prefs)
-            } header: {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Synced folder")
-                    Text("Songs copied both ways with Muskey on iPhone")
-                        .font(.subheadline.weight(.regular))
-                        .foregroundStyle(.secondary)
-                }
             }
             Section("Vinyl cabinet") {
                 // What the vinyl cabinet opens on. Each is also picked in the vinyl cabinet, which keeps the last pick.
@@ -448,7 +438,8 @@ private struct LibraryPane: View {
     }
 }
 
-/// Where the link hotkey downloads: Automatic, which is the Synced folder or else the first music folder, or one of
+/// Where the link hotkey downloads: Automatic, which is the folder that syncs with the iPhone or else the first music
+/// folder, or one of
 /// those folders. Only shown with two folders or more, since one folder leaves nothing to pick.
 private struct DownloadFolderPicker: View {
     @ObservedObject var prefs: Preferences
@@ -602,79 +593,6 @@ private struct PairingCode: View {
     }
 }
 
-/// The folder that the iPhone app syncs with its Muskey folder, drawn like a row of the music folders. A folder that
-/// the sync can't reach shows a red pill: the sync with the iPhone stops until it is back.
-private struct SyncedFolder: View {
-    @ObservedObject var prefs: Preferences
-    /// Why the sync can't reach the folder now, or nil while it can.
-    @State private var problem: String?
-
-    var body: some View {
-        if let path = prefs.remoteSyncFolder {
-            HStack(spacing: 10) {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: path))
-                    .resizable()
-                    .frame(width: 22, height: 22)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: (path as NSString).lastPathComponent)
-                    Text(verbatim: (path as NSString).abbreviatingWithTildeInPath)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Spacer(minLength: 8)
-                // The iPhone reaches the folder through the web remote, so the sync waits while it is off.
-                if let problem {
-                    Pill(text: problem, color: .red)
-                } else if !prefs.webRemote {
-                    Pill(text: "Web remote off", color: .secondary)
-                }
-                Button {
-                    prefs.remoteSyncFolder = nil
-                } label: {
-                    Image(systemName: "minus.circle.fill")
-                        .font(.system(size: 15))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Stop syncing the folder")
-            }
-            // Off the main thread, since a folder on a network disk can take seconds to answer. Listing it also asks
-            // macOS for access to a protected folder while someone is at the Mac, instead of during a sync.
-            .task(id: path) {
-                problem = await Task.detached(priority: .utility) { Self.problem(path) }.value
-            }
-        } else {
-            Text("No folder").foregroundStyle(.secondary)
-        }
-        HStack {
-            Spacer()
-            Button("Choose Folder…", action: choose)
-        }
-    }
-
-    private func choose() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.canCreateDirectories = true
-        panel.prompt = "Choose"
-        panel.message = "Folder that syncs with Muskey on iPhone"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        prefs.remoteSyncFolder = url.path
-    }
-
-    nonisolated private static func problem(_ path: String) -> String? {
-        var isFolder: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue else { return "Not found" }
-        return (try? FileManager.default.contentsOfDirectory(atPath: path)) == nil ? "No access" : nil
-    }
-}
-
 /// The music folders, whose songs the vinyl cabinet and the web remote list, each with the count of its songs. The count is made off the main
 /// thread while the pane shows, which also asks macOS for access to a protected folder while someone is at the Mac.
 /// Add downloads to Apple Music, with the songs that wait for the Music app to open, or a red pill when the Music app's
@@ -697,9 +615,14 @@ private struct AddToMusicRow: View {
     }
 }
 
+/// The music folders, each with the count of its songs, and the one folder that syncs with Muskey on iPhone and iPad
+/// marked by its Two-way sync button. The sync used to have a section of its own, the Synced folder, merged into this list on
+/// 2026-12-12: the two were the same kind of folder, and the iPhone's songs belong in the vinyl cabinet too.
 private struct RemoteFolders: View {
     @ObservedObject var prefs: Preferences
     @State private var counts: [String: Int] = [:]
+    /// Why the sync can't reach the folder that syncs with iPhone and iPad, or nil while it can.
+    @State private var problem: String?
 
     /// Past this many songs, a folder shows a count with a plus.
     private static let countLimit = 10000
@@ -731,7 +654,19 @@ private struct RemoteFolders: View {
                         .background(Capsule().fill(.quaternary))
                         .fixedSize()
                 }
+                if path == prefs.remoteSyncFolder {
+                    // The iPhone and the iPad reach the folder through the web remote, so the sync waits while it is off.
+                    if let problem {
+                        Pill(text: problem, color: .red)
+                    } else if !prefs.webRemote {
+                        Pill(text: "Web remote off", color: .secondary)
+                    }
+                }
+                SyncButton(on: path == prefs.remoteSyncFolder) {
+                    prefs.remoteSyncFolder = path == prefs.remoteSyncFolder ? nil : path
+                }
                 Button {
+                    if path == prefs.remoteSyncFolder { prefs.remoteSyncFolder = nil }
                     prefs.remoteFolders.removeAll { $0 == path }
                 } label: {
                     Image(systemName: "minus.circle.fill")
@@ -752,6 +687,13 @@ private struct RemoteFolders: View {
             Spacer()
             Button("Add Folder…", action: add)
         }
+        // On a row that is always there, since a view of its own would add an empty row to the Form. Off the main
+        // thread, since a folder on a network disk can take seconds to answer. Listing it also asks macOS for access to
+        // a protected folder while someone is at the Mac, instead of during a sync.
+        .task(id: prefs.remoteSyncFolder) {
+            guard let path = prefs.remoteSyncFolder else { return problem = nil }
+            problem = await Task.detached(priority: .utility) { Self.problem(path) }.value
+        }
     }
 
     private func add() {
@@ -764,6 +706,12 @@ private struct RemoteFolders: View {
         guard panel.runModal() == .OK else { return }
         let paths = panel.urls.map(\.path).filter { !prefs.remoteFolders.contains($0) }
         prefs.remoteFolders.append(contentsOf: paths)
+    }
+
+    nonisolated private static func problem(_ path: String) -> String? {
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue else { return "Not found" }
+        return (try? FileManager.default.contentsOfDirectory(atPath: path)) == nil ? "No access" : nil
     }
 
     /// The audio files in a folder and the folders inside it, up to `countLimit` and one more.
@@ -1750,6 +1698,36 @@ private struct ModelRow: View {
 
     private var size: String {
         download.size >= 1_000_000_000 ? String(format: "%.1f GB", Double(download.size) / 1e9) : "\(Int((Double(download.size) / 1e6).rounded())) MB"
+    }
+}
+
+/// The Two-way sync button of a music folder: filled on the one folder that syncs with Muskey on iPhone and iPad, faint
+/// on the others, where a click moves the sync to that folder. It names no single device, since an iPad syncs too.
+private struct SyncButton: View {
+    let on: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "ipad.and.iphone")
+                    .font(.system(size: 11, weight: .medium))
+                Text("Two-way sync")
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(on ? .primary : .tertiary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(on ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.clear)))
+            .overlay(Capsule().strokeBorder(.quaternary, lineWidth: on ? 0 : 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help(on ? "Disable two-way syncing between this Mac and Muskey on iPhone and iPad"
+            : "Enable two-way syncing between this Mac and Muskey on iPhone and iPad (songs removed on one side are moved to the Trash on the other)")
+        .accessibilityLabel("Two-way sync")
+        .accessibilityValue(on ? "On" : "Off")
     }
 }
 

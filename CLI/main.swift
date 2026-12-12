@@ -33,10 +33,10 @@ Notes:
       --view VIEW        tab, sheet or roll
 
 Library:
-  -a, --add              Download the album or playlist of each link instead of playing it, into the folder that
-                         Muskey on iPhone syncs with (Settings > Library > Synced folder). Songs already in the
-                         Music folders of Settings > Library are skipped. Without a synced folder, the album goes
-                         to Downloads. With -o, it goes to that folder.
+  -a, --add              Download the album or playlist of each link instead of playing it, into the music folder
+                         with Two-way sync in Settings > Library, which Muskey on iPhone and iPad syncs with. Songs
+                         already in the Music folders of Settings > Library are skipped. Without a folder with
+                         Two-way sync, the album goes to Downloads. With -o, it goes to that folder.
 
 Output:
   -o, --output PATH      Write a file instead of playing in Muskey. The extension picks what is written:

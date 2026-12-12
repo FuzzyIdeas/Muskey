@@ -4,7 +4,7 @@ import os
 
 private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "WebSync")
 
-/// The folder of Settings > Library > Synced folder, which the iPhone app syncs with its Muskey folder in both
+/// The music folder with Two-way sync in Settings > Library, which the iPhone app syncs with its Muskey folder in both
 /// directions. The Mac lists its files with a content hash, and keeps a tombstone for 30 days for each file that was
 /// removed, whether from the iPhone or in Finder, so the iPhone removes its copy instead of sending it back. The iPhone
 /// decides what goes where: the Mac only lists, sends, receives, moves and removes files inside the folder.

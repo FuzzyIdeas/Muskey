@@ -440,7 +440,8 @@ final class Preferences: ObservableObject {
     @Published var wornSleeves: Bool {
         didSet { defaults.set(wornSleeves, forKey: "wornSleeves") }
     }
-    /// Settings > Library > Synced folder: the folder that the iPhone app syncs with its Muskey folder, by path.
+    /// Settings > Library > Music folders, the folder with Two-way sync: the one music folder that the iPhone and iPad
+    /// app syncs with its Muskey folder, by path. Always one of `remoteFolders`.
     @Published var remoteSyncFolder: String? {
         didSet {
             if let remoteSyncFolder {
@@ -531,7 +532,15 @@ final class Preferences: ObservableObject {
         webRemote = defaults.bool(forKey: "webRemote")
         remoteAddress = defaults.string(forKey: WebAddresses.choiceKey)
         remoteHTTPS = defaults.bool(forKey: WebLinks.httpsKey)
-        remoteFolders = defaults.stringArray(forKey: "remoteFolders") ?? []
+        var folders = defaults.stringArray(forKey: "remoteFolders") ?? []
+        // The Synced folder had a section of its own until it became a mark in the list of music folders, so a synced
+        // folder that wasn't a music folder joins the list once. Observers don't run in an initializer, hence the write.
+        if let synced = defaults.string(forKey: WebSync.folderKey),
+           !folders.contains(where: { ($0 as NSString).standardizingPath == (synced as NSString).standardizingPath }) {
+            folders.append(synced)
+            defaults.set(folders, forKey: "remoteFolders")
+        }
+        remoteFolders = folders
         addToMusic = defaults.bool(forKey: "addToMusic")
         downloadFolder = defaults.string(forKey: "downloadFolder")
         wornSleeves = defaults.object(forKey: "wornSleeves") as? Bool ?? true

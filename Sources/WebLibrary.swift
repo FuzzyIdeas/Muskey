@@ -60,8 +60,8 @@ actor WebLibrary {
         let pending: Int
         /// The folders hold more songs than the index takes.
         let full: Bool
-        /// The name of the folder that is also Settings > Library > Synced folder, whose songs the iPhone has as its own,
-        /// or empty when none of the folders is.
+        /// The name of the music folder with Two-way sync in Settings > Library, whose songs the iPhone has as its own, or
+        /// empty when none of the folders has it.
         let synced: String
     }
 
