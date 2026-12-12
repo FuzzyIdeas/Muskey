@@ -105,6 +105,11 @@ final class LiveEngine: AudioEngine {
     /// The song that the player shows.
     var shownSong: () -> String? = { AppModel.shared?.player.song?.id }
 
+    /// The song that plays got a new id with an edit of its tags, so the engine's song still counts as the one shown.
+    func retagged(from old: String, to new: String) {
+        if songID == old { songID = new }
+    }
+
     init(output: Output = .device) {
         self.output = output
         lastEnds = core.state.ends

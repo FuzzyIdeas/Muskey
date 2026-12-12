@@ -49,8 +49,12 @@ final class PhoneLinks: PhoneLinkService {
         return try await YTDLP.shared.details(of: link).details
     }
 
+    /// The iPhone's own downloads wait in the Downloads list until Keep, where their tags get fixed.
     func download(link: URL, names: MacWire.LinkNames?, progress: @Sendable @escaping (Double) -> Void) async throws -> URL {
-        try await timedDownload(link: link, names: names, progress: progress).file
+        try FileManager.default.createDirectory(at: PhoneDownloads.root, withIntermediateDirectories: true)
+        let file = try await timedDownload(link: link, names: names, into: PhoneDownloads.root, addToLibrary: false, progress: progress).file
+        await AppModel.shared?.downloads.reload()
+        return file
     }
 
     func albumLinks(searching query: String) async throws -> [URL] {
@@ -139,11 +143,13 @@ final class PhoneLinks: PhoneLinkService {
         let folder = AlbumNames.folder(albumArtist: albumArtist, album: album)
         let places = songs.indices.map { folder + "/" + AlbumNames.fileName(title: songs[$0].title, track: $0 + 1) }
         let work = Self.albumWork(for: link)
+        // The songs wait in the Downloads list until Keep moves the album into the Muskey folder.
+        let downloads = PhoneDownloads.root
 
         var status = AlbumStatus(id: previous?.id ?? UUID().uuidString, link: link.absoluteString, title: album, artist: albumArtist,
                                  synced: true, folder: folder)
         status.start(songs.indices.map { (songs[$0].title, entries[$0].link) }, places: places, previous: previous,
-                     written: { FileManager.default.fileExists(atPath: Library.folder.appending(path: $0).path) },
+                     written: { place in [Library.folder, downloads].contains { FileManager.default.fileExists(atPath: $0.appending(path: place).path) } },
                      known: { index in known.contains { AlbumNames.sameSong($0, songs[index]) } },
                      kept: { Self.keptPart(in: work.appending(path: "\($0 + 1)")) })
 
@@ -169,7 +175,7 @@ final class PhoneLinks: PhoneLinkService {
                                      track: index + 1, tracks: entries.count,
                                      links: SourceLinks.Pair(song: SourceLinks.songSource(link: entries[index].link, uri: entries[index].uri),
                                                              album: link.absoluteString))
-                let target = Library.folder.appending(path: places[index])
+                let target = downloads.appending(path: places[index])
                 let wrote = await AlbumNames.write(song.file, tags: tags, cover: cover, to: target) != nil
                 if wrote {
                     try? FileManager.default.removeItem(at: song.file)
@@ -189,7 +195,7 @@ final class PhoneLinks: PhoneLinkService {
                 run.failed(index)
             }
         }
-        await AppModel.shared?.library.scanLocal()
+        await AppModel.shared?.downloads.reload()
         status = run.status
         status.done = true
         if status.failed > 0 {

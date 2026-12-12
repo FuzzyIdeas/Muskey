@@ -1,0 +1,345 @@
+import Foundation
+
+/// A field of the tag editor, in the order that the iPad's table shows its columns.
+enum TagField: String, CaseIterable, Codable, Hashable, Sendable {
+    case track, title, artist, album, albumArtist, year, genre
+
+    var name: String {
+        switch self {
+        case .track: "Track"
+        case .title: "Title"
+        case .artist: "Artist"
+        case .album: "Album"
+        case .albumArtist: "Album artist"
+        case .year: "Year"
+        case .genre: "Genre"
+        }
+    }
+
+    /// The fields that an album's songs share, which the Edit sheet of an album shows once for all of them.
+    static let albumWide: [TagField] = [.album, .albumArtist, .year, .genre]
+
+    var numeric: Bool { self == .track || self == .year }
+
+    /// The text of this field in `tags`, as the editor shows it.
+    func text(in tags: TagEdit.Tags) -> String {
+        switch self {
+        case .track: tags.track.map(String.init) ?? ""
+        case .title: tags.title ?? ""
+        case .artist: tags.artist ?? ""
+        case .album: tags.album ?? ""
+        case .albumArtist: tags.albumArtist ?? ""
+        case .year: tags.year ?? ""
+        case .genre: tags.genre ?? ""
+        }
+    }
+
+    /// Writes `text` into `change`. An empty text removes the field.
+    func write(_ text: String, into change: inout TagEdit.Change) {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch self {
+        case .track: change.track = Int(value) ?? 0
+        case .title: change.title = value
+        case .artist: change.artist = value
+        case .album: change.album = value
+        case .albumArtist: change.albumArtist = value
+        case .year: change.year = value
+        case .genre: change.genre = value
+        }
+    }
+
+    /// The value of this field in a suggestion, nil when the suggestion says nothing about it.
+    func text(in change: TagEdit.Change) -> String? {
+        switch self {
+        case .track: change.track.map(String.init)
+        case .title: change.title
+        case .artist: change.artist
+        case .album: change.album
+        case .albumArtist: change.albumArtist
+        case .year: change.year
+        case .genre: change.genre
+        }
+    }
+}
+
+/// One song in the tag editor: the tags that its file has, and the text of each field now.
+struct TagRow: Identifiable, Equatable, Sendable {
+    /// `Song.id`.
+    let id: String
+    var tags: TagEdit.Tags
+    var values: [TagField: String]
+    /// Set by a new order of the rows: the number of songs, written as the track count.
+    var trackCount: Int?
+    /// A new cover as JPEG, or empty data to remove the cover.
+    var cover: Data?
+    /// Why the tags of this song can't be edited, or why the last save left it alone.
+    var error: String?
+
+    init(id: String, tags: TagEdit.Tags, error: String? = nil) {
+        self.id = id
+        self.tags = tags
+        values = Dictionary(uniqueKeysWithValues: TagField.allCases.map { ($0, $0.text(in: tags)) })
+        self.error = error ?? (tags.editable ? nil : "Tags can't be read")
+    }
+
+    var editable: Bool { tags.editable }
+
+    subscript(_ field: TagField) -> String {
+        get { values[field] ?? "" }
+        set { values[field] = newValue }
+    }
+
+    /// What a save writes into this song's file: the fields whose text changed, the new order and the new cover.
+    var change: TagEdit.Change {
+        var change = TagEdit.Change()
+        for field in TagField.allCases where self[field].trimmingCharacters(in: .whitespacesAndNewlines) != field.text(in: tags) {
+            field.write(self[field], into: &change)
+        }
+        if let trackCount, trackCount != tags.trackCount {
+            change.trackCount = trackCount
+            change.track = Int(self[.track]) ?? 0
+        }
+        change.cover = cover
+        return change
+    }
+
+    var changed: Bool { editable && !change.isEmpty }
+}
+
+/// A cell of the iPad's table.
+struct TagCell: Hashable, Sendable {
+    let row: String
+    let field: TagField
+}
+
+/// The edits of the Edit sheet and of the iPad's table before a save: the rows of the songs, the cells picked in the
+/// table, and the steps that ⌘Z takes back before anything is saved.
+///
+/// Typing with several cells picked writes the text into all of them. Copy takes the picked cells in reading order,
+/// and Paste writes them into the picked cells of any column: one value goes into every cell, several go in order and
+/// start over when there are more cells. A new order of the rows numbers the tracks 1…n.
+struct TagDraft: Equatable, Sendable {
+    var rows: [TagRow]
+    var selection: Set<TagCell> = []
+    /// The cell that a Shift-tap picks from, and that the keys move from.
+    var anchor: TagCell?
+    /// The rows were put in a new order since the last save.
+    private(set) var reordered = false
+    private var history: [[TagRow]] = []
+    private var orderHistory: [Bool] = []
+
+    init(rows: [TagRow] = []) {
+        self.rows = rows
+    }
+
+    static func == (a: TagDraft, b: TagDraft) -> Bool {
+        a.rows == b.rows && a.selection == b.selection && a.anchor == b.anchor && a.reordered == b.reordered
+    }
+
+    var changed: Bool { rows.contains(where: \.changed) }
+    var canUndo: Bool { !history.isEmpty }
+
+    func index(of id: String) -> Int? { rows.firstIndex { $0.id == id } }
+
+    subscript(_ cell: TagCell) -> String {
+        get { index(of: cell.row).map { rows[$0][cell.field] } ?? "" }
+    }
+
+    /// Remembers the rows before a change, for ⌘Z. A field that starts being typed into calls it once, so ⌘Z takes
+    /// back the whole text typed into it.
+    mutating func checkpoint() {
+        history.append(rows)
+        orderHistory.append(reordered)
+        if history.count > 50 {
+            history.removeFirst()
+            orderHistory.removeFirst()
+        }
+    }
+
+    mutating func undo() {
+        guard let rows = history.popLast() else { return }
+        self.rows = rows
+        reordered = orderHistory.popLast() ?? false
+    }
+
+    // MARK: Typing
+
+    /// Sets one cell. A row that can't be edited keeps its text.
+    mutating func set(_ text: String, row id: String, field: TagField, remember: Bool = true) {
+        guard let i = index(of: id), rows[i].editable, rows[i][field] != text else { return }
+        if remember { checkpoint() }
+        rows[i][field] = text
+    }
+
+    /// Type once for all: the text goes into every picked cell, or into `cell` when it isn't picked.
+    mutating func type(_ text: String, at cell: TagCell, remember: Bool = true) {
+        let cells = selection.contains(cell) && selection.count > 1 ? Array(selection) : [cell]
+        guard cells.contains(where: { c in index(of: c.row).map { rows[$0].editable && rows[$0][c.field] != text } ?? false }) else { return }
+        if remember { checkpoint() }
+        for c in cells { set(text, row: c.row, field: c.field, remember: false) }
+    }
+
+    // MARK: Album
+
+    /// The text that every editable row has in `field`, or nil when they differ ("Mixed").
+    func shared(_ field: TagField) -> String? {
+        let values = Set(rows.filter(\.editable).map { $0[field] })
+        return values.count <= 1 ? (values.first ?? "") : nil
+    }
+
+    /// Writes `text` into `field` of every row, for the album-wide fields of an album's Edit sheet.
+    mutating func setAll(_ field: TagField, _ text: String) {
+        guard rows.contains(where: { $0.editable && $0[field] != text }) else { return }
+        checkpoint()
+        for i in rows.indices where rows[i].editable { rows[i][field] = text }
+    }
+
+    /// A new cover for every row, or empty data to remove it.
+    mutating func setCover(_ jpeg: Data, rows ids: [String]? = nil) {
+        checkpoint()
+        for i in rows.indices where rows[i].editable && (ids?.contains(rows[i].id) ?? true) { rows[i].cover = jpeg }
+    }
+
+    /// The fields of a suggestion, written into one row or, with `albumOnly`, the album-wide fields of every row.
+    mutating func accept(_ change: TagEdit.Change, row id: String?, albumOnly: Bool = false) {
+        checkpoint()
+        for i in rows.indices where rows[i].editable && (id == nil || rows[i].id == id) {
+            for field in albumOnly ? TagField.albumWide : TagField.allCases {
+                if let text = field.text(in: change) { rows[i][field] = text }
+            }
+        }
+    }
+
+    // MARK: Order
+
+    /// Moves rows, as a drag by their handle does, and numbers the tracks 1…n in the new order.
+    mutating func move(fromOffsets source: IndexSet, toOffset destination: Int) {
+        var moved = rows
+        let picked = source.sorted().map { moved[$0] }
+        for i in source.sorted(by: >) { moved.remove(at: i) }
+        let before = source.filter { $0 < destination }.count
+        moved.insert(contentsOf: picked, at: destination - before)
+        guard moved.map(\.id) != rows.map(\.id) else { return }
+        checkpoint()
+        rows = moved
+        renumber()
+        reordered = true
+    }
+
+    mutating func move(_ id: String, by offset: Int) {
+        guard let i = index(of: id) else { return }
+        let target = min(max(i + offset, 0), rows.count - 1)
+        guard target != i else { return }
+        move(fromOffsets: IndexSet(integer: i), toOffset: target > i ? target + 1 : target)
+    }
+
+    private mutating func renumber() {
+        for i in rows.indices where rows[i].editable {
+            rows[i][.track] = String(i + 1)
+            rows[i].trackCount = rows.count
+        }
+    }
+
+    // MARK: Picking cells
+
+    /// The picked cells in reading order: row by row, and left to right inside a row.
+    var orderedSelection: [TagCell] {
+        let rowOrder = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($1.id, $0) })
+        let fieldOrder = Dictionary(uniqueKeysWithValues: TagField.allCases.enumerated().map { ($1, $0) })
+        return selection.sorted { a, b in
+            let ra = rowOrder[a.row] ?? 0, rb = rowOrder[b.row] ?? 0
+            return ra != rb ? ra < rb : (fieldOrder[a.field] ?? 0) < (fieldOrder[b.field] ?? 0)
+        }
+    }
+
+    /// A tap picks one cell, ⌘ adds or takes away one, and ⇧ picks the rectangle from the anchor.
+    mutating func pick(_ cell: TagCell, extend: Bool = false, toggle: Bool = false) {
+        if toggle {
+            if selection.contains(cell) { selection.remove(cell) } else { selection.insert(cell) }
+            anchor = cell
+        } else if extend, let anchor {
+            selection = rectangle(from: anchor, to: cell)
+        } else {
+            selection = [cell]
+            anchor = cell
+        }
+    }
+
+    /// The cells between two corners, as a drag across cells picks them.
+    func rectangle(from a: TagCell, to b: TagCell) -> Set<TagCell> {
+        guard let ra = index(of: a.row), let rb = index(of: b.row),
+              let fa = TagField.allCases.firstIndex(of: a.field), let fb = TagField.allCases.firstIndex(of: b.field) else { return [b] }
+        var cells: Set<TagCell> = []
+        for r in min(ra, rb) ... max(ra, rb) {
+            for f in min(fa, fb) ... max(fa, fb) { cells.insert(TagCell(row: rows[r].id, field: TagField.allCases[f])) }
+        }
+        return cells
+    }
+
+    /// The cell next to the anchor, for the arrow keys, ⇥ and ↩. Nil at an edge.
+    func neighbour(of cell: TagCell, rows dr: Int, columns dc: Int) -> TagCell? {
+        guard let r = index(of: cell.row), let f = TagField.allCases.firstIndex(of: cell.field) else { return nil }
+        var row = r + dr, column = f + dc
+        let columns = TagField.allCases.count
+        // ⇥ past the last column goes on to the next row.
+        if dr == 0, column >= columns, r + 1 < rows.count { row = r + 1; column = 0 }
+        if dr == 0, column < 0, r > 0 { row = r - 1; column = columns - 1 }
+        guard rows.indices.contains(row), (0 ..< columns).contains(column) else { return nil }
+        return TagCell(row: rows[row].id, field: TagField.allCases[column])
+    }
+
+    // MARK: Copy and paste
+
+    /// The text of the picked cells in reading order.
+    func copy() -> [String] { orderedSelection.map { self[$0] } }
+
+    /// The picked cells as rows of tab-separated text, for the system clipboard.
+    func copyText() -> String {
+        var lines: [String] = []
+        var last: String?
+        for cell in orderedSelection {
+            if cell.row != last { lines.append(self[cell]) } else { lines[lines.count - 1] += "\t" + self[cell] }
+            last = cell.row
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Text from the clipboard as values: a cell per tab and per line.
+    static func values(from text: String) -> [String] {
+        text.split(separator: "\n", omittingEmptySubsequences: false).flatMap { $0.split(separator: "\t", omittingEmptySubsequences: false) }
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    /// Writes copied values into the picked cells, in any column. One value goes into every cell; several go in
+    /// reading order and start over when there are more cells. With one cell picked, the values go down the column
+    /// from it, one per row.
+    mutating func paste(_ values: [String]) {
+        guard !values.isEmpty, !selection.isEmpty else { return }
+        var targets = orderedSelection
+        if targets.count == 1, values.count > 1, let first = targets.first, let start = index(of: first.row) {
+            targets = rows[start...].prefix(values.count).map { TagCell(row: $0.id, field: first.field) }
+        }
+        checkpoint()
+        for (n, cell) in targets.enumerated() {
+            set(values[n % values.count], row: cell.row, field: cell.field, remember: false)
+        }
+    }
+
+    // MARK: Saving
+
+    /// The rows with a change to write.
+    var edits: [(id: String, change: TagEdit.Change)] {
+        rows.filter(\.changed).map { ($0.id, $0.change) }
+    }
+
+    /// After a save: each row starts again from the tags that its file has now.
+    mutating func saved(_ rows: [TagRow]) {
+        self.rows = rows
+        history = []
+        orderHistory = []
+        reordered = false
+        let ids = Set(rows.map(\.id))
+        selection = selection.filter { ids.contains($0.row) }
+        if let anchor, !ids.contains(anchor.row) { self.anchor = nil }
+    }
+}

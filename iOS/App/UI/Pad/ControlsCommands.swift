@@ -21,8 +21,9 @@ extension Notification.Name {
 
 private struct ControlsMenu: View {
     var body: some View {
-        // The model is made when the app finishes launching, which can come after the menu bar is built.
-        if let model = AppModel.shared {
+        // The model is made when the app finishes launching, which can come after the menu bar is built. The tag
+        // editor takes the arrows, the space and the letters for its cells while it is open.
+        if let model = AppModel.shared, !model.tagEditorOpen {
             let player = model.player
             let none = player.song == nil
             Button(player.isPlaying ? "Pause" : "Play") { player.togglePlay() }

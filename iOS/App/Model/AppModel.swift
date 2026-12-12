@@ -141,6 +141,17 @@ final class SongMemoryStore {
 
     func save(_ memory: SongMemory, for song: Song) {
         if memory.isDefault { entries[song.memoryKey] = nil } else { entries[song.memoryKey] = memory }
+        write()
+    }
+
+    /// A song's file changed with an edit of its tags, and its memory follows it to its new key.
+    func rekey(from old: String, to new: String) {
+        guard old != new, let memory = entries.removeValue(forKey: old) else { return }
+        if entries[new] == nil { entries[new] = memory }
+        write()
+    }
+
+    private func write() {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(entries).write(to: url, options: .atomic)
     }
@@ -692,6 +703,15 @@ final class Player {
     func setActivity(_ activity: Activity?) { self.activity = activity }
     func setStreaming(_ streaming: Bool) { self.streaming = streaming }
     func setDuration(_ duration: TimeInterval) { self.duration = duration }
+    /// The song that plays got new tags, and maybe a new file name: it plays on under its new id, and an album that
+    /// plays follows it to the album's new id.
+    func retagged(from old: Song, to new: Song) {
+        guard song?.id == old.id else { return }
+        song = new
+        if case let .album(id) = context, id == old.albumID, old.albumID != new.albumID { context = .album(id: new.albumID) }
+        model?.voice.songChanged(new)
+    }
+
     /// The song that plays got a key or a tempo from the analyzer.
     func songChanged(_ song: Song) {
         guard self.song?.id == song.id else { return }
@@ -1218,6 +1238,7 @@ final class AppModel {
         self.studio = studio
         self.notes = notes
         artwork.mac = mac
+        downloads.model = self
         player.model = self
         self.voice.model = self
         keys.model = self
@@ -1280,9 +1301,26 @@ final class AppModel {
     /// couldn't be asked from a Mac that didn't answer is asked again once it does.
     func coverRequest(_ song: Song?) -> String {
         guard let song else { return "" }
-        guard let id = song.macID else { return song.coverID }
-        return song.coverID + (macStatuses[id] == .connected ? "|answers" : "|away")
+        let edits = coverEdits == 0 ? "" : "|\(coverEdits)"
+        guard let id = song.macID else { return song.coverID + edits }
+        return song.coverID + (macStatuses[id] == .connected ? "|answers" : "|away") + edits
     }
+
+    /// Goes up after each tag edit, which may have changed a cover, so the views ask for their covers again.
+    var coverEdits = 0
+    /// The Edit sheet or the iPad's tag table is open, which takes the keys of the Controls menu.
+    var tagEditorOpen = false
+    /// The songs that the iPhone downloaded, waiting in the Downloads list until Keep (PhoneDownloads.swift).
+    let downloads = PhoneDownloads()
+    /// Reads and writes tags, for the Edit sheet, the iPad's table and the Downloads list (TagEditor.swift).
+    var tags: TagBackend {
+        if let tagBackend { return tagBackend }
+        let made = TagBackends.make(self)
+        tagBackend = made
+        return made
+    }
+
+    @ObservationIgnored private var tagBackend: TagBackend?
 
     /// The song can play now: a song of the iPhone, a Mac song with a copy on the iPhone, or a song of a Mac that
     /// answers. The others are dimmed, and skipped by Next and at the end of a song, until their Mac answers again.

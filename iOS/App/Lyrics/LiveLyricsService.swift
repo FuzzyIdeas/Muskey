@@ -414,6 +414,15 @@ final class LyricsCache: @unchecked Sendable {
         }
     }
 
+    /// A song's title, artist, album or length changed with an edit of its tags, and its lyrics follow it.
+    func move(_ old: String, to new: String) {
+        guard old != new else { return }
+        change { entries in
+            guard let entry = entries.removeValue(forKey: old), entries[new] == nil else { return }
+            entries[new] = entry
+        }
+    }
+
     func removeAll() {
         lock.withLock {
             entries = [:]

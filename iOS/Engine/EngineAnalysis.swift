@@ -133,6 +133,13 @@ final class SongAnalysisStore {
         store(entry, forID: Self.id(of: song))
     }
 
+    /// A song got a new id or a new size with an edit of its tags, and what Analyze found follows it.
+    func rekey(from old: Song, to new: Song) {
+        let from = Self.id(of: old), to = Self.id(of: new)
+        guard from != to, let entry = entries.removeValue(forKey: from) else { return }
+        store(entry, forID: to)
+    }
+
     func store(_ entry: Entry, forID id: String) {
         entries[id] = entry
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

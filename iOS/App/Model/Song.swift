@@ -58,6 +58,12 @@ struct Song: Identifiable, Hashable, Codable, Sendable {
         return false
     }
 
+    /// A song that only plays on the Mac from another app, which has no file and no tags to edit.
+    var isStream: Bool {
+        if case .macStream = source { return true }
+        return false
+    }
+
     var macID: String? {
         switch source {
         case .local: nil

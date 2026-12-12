@@ -120,7 +120,7 @@ enum MockLinks {
                 status.failed(index)
             } else {
                 status.finished(index, file: place(index))
-                if onIPhone { join([index]) }
+                if onIPhone { wait([index]) }
             }
             if status.completed < status.total { progress(status) }
         }
@@ -132,6 +132,23 @@ enum MockLinks {
         }
         if !onIPhone, synced { join(status.tracks?.indices.filter { status.tracks?[$0].state == .done } ?? []) }
         return status
+    }
+
+    /// A song that the iPhone's add wrote, which waits in the Downloads list until Keep.
+    static func waiting(_ index: Int) -> Song {
+        var song = song(index)
+        let path = PhoneDownloads.folderName + "/" + place(index)
+        song.id = "local:" + path
+        song.source = .local(path: path)
+        return song
+    }
+
+    /// The songs that the iPhone's add wrote join the Downloads list.
+    static func wait(_ indices: [Int]) {
+        guard let downloads = AppModel.shared?.downloads else { return }
+        let new = indices.map(waiting).filter { downloads.song(id: $0.id) == nil }
+        guard !new.isEmpty else { return }
+        downloads.set(downloads.songs + new, added: Dictionary(uniqueKeysWithValues: new.map { ($0.id, Date()) }))
     }
 
     /// The written songs join the library, unless they are there already.

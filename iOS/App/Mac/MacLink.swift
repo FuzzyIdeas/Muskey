@@ -605,6 +605,27 @@ final class MacLink: MacService {
         (try? Data(contentsOf: listingURL(id))).flatMap { try? JSONDecoder().decode(MacWire.Library.self, from: $0) }
     }
 
+    /// Tag edits of the iPhone's songs, which the Mac's copies in its Synced folder follow in the listing until the next
+    /// sync lists them again: their new paths, hashes and sizes, so the library still finds them as copies of the
+    /// iPhone's songs. Paths are inside the Muskey folder.
+    func followPhoneEdits(_ edits: [(from: String, to: String, hash: String?, size: Int64)], mac macID: String) {
+        guard var listing = listings[macID], let root = listing.synced, !root.isEmpty else { return }
+        var changed = false
+        for edit in edits {
+            guard let i = listing.songs.firstIndex(where: { $0.path == "\(root)/\(edit.from)" }) else { continue }
+            listing.songs[i].path = "\(root)/\(edit.to)"
+            listing.songs[i].hash = edit.hash
+            listing.songs[i].size = edit.size
+            changed = true
+        }
+        if changed { keep(listing, of: macID) }
+    }
+
+    /// The path of the song that the Mac lists under its own id, after a tag edit gave the song a new id.
+    func listedPath(ofEntry id: String, mac macID: String) -> String? {
+        listings[macID]?.songs.first { $0.id == id }?.path
+    }
+
     /// The Mac's own entry of a song, which has the id that its requests take.
     func entry(of song: Song) async -> MacWire.LibrarySong? {
         guard case let .mac(macID, path) = song.source else { return nil }

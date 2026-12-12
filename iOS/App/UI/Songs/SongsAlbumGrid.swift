@@ -359,6 +359,7 @@ struct SongsOpenAlbumHeader: View {
                         }
                         OutLinkMenuSection(subject: .artist(album.artist), header: album.artist)
                     }
+                    Button { state.editTags(album) } label: { Label("Edit Album", systemImage: "pencil") }
                     Button { state.hide(.album(album)) } label: { Label("Hide Album", systemImage: "eye.slash") }
                     if !album.untagged {
                         Button { state.hide(.artist(album.artist)) } label: { Label("Hide Artist", systemImage: "eye.slash") }
@@ -551,6 +552,7 @@ struct SongsAlbumSheet: View {
         .environment(\.defaultMinListRowHeight, 40)
         .overlay(alignment: .bottom) { SongsToastView(state: state) }
         .songsDeleteDialogs(state: state)
+        .songsTagEditor(state: state)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .accessibilityIdentifier("album-sheet")

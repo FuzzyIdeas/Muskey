@@ -41,6 +41,16 @@ final class ArtworkStore {
         image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
     }
 
+    /// Forgets a cover, in memory and on disk, after a new cover was written into the songs of `key`.
+    func forget(_ key: String) {
+        large.removeObject(forKey: key as NSString)
+        small.removeObject(forKey: key as NSString)
+        // The styled covers are kept by the cover and the sleeve's styles together.
+        worn.removeAllObjects()
+        missing.remove(key)
+        try? FileManager.default.removeItem(at: Self.file(for: key))
+    }
+
     /// The large cover, when it is in memory already.
     func cached(_ song: Song) -> UIImage? { large.object(forKey: song.coverID as NSString) }
 

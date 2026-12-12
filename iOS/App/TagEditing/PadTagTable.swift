@@ -1,0 +1,498 @@
+import SwiftUI
+import UIKit
+
+/// The tag table of a wide iPad window: a row for each song, with rows tall enough for a finger. A tap picks a cell and
+/// a second tap edits it; ⇧ or ⌘ with a tap, or a drag from a picked cell, picks more. Typing with several cells picked
+/// writes the text into all of them, and Copy and Paste work across columns. A drag by a row's handle puts the songs
+/// in a new order, which numbers the tracks 1…n. With a hardware keyboard: arrows, ⇥ and ↩ move and edit, ⌘↩ saves,
+/// ⌘Z undoes, ⌘C and ⌘V copy and paste, and ⎋ stops editing a cell.
+struct PadTagTable: View {
+    @Bindable var editor: TagEditor
+    var closed: (Bool) -> Void = { _ in }
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var editing: TagCell?
+    @State private var asking = false
+    @State private var saved = false
+    @State private var shaken = false
+    @State private var dragging: (id: String, start: Int, offset: CGFloat)?
+    @State private var frames: [TagCell: CGRect] = [:]
+    @State private var clipboard: (text: String, values: [String])?
+    @FocusState private var tableFocused: Bool
+    @FocusState private var fieldFocused: TagCell?
+
+    static let rowHeight: CGFloat = 52
+    private static let space = "tag-table"
+
+    var body: some View {
+        VStack(spacing: 0) {
+            bar
+            if !editor.suggestions.isEmpty {
+                TagChips(suggestions: editor.suggestions, fields: TagField.albumWide) { editor.accept($0) }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 10)
+            }
+            GeometryReader { geometry in
+                let widths = Self.widths(geometry.size.width - 40)
+                VStack(spacing: 0) {
+                    header(widths)
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(editor.draft.rows.enumerated()), id: \.element.id) { index, row in
+                                rowView(row, index: index, widths: widths)
+                            }
+                        }
+                        .coordinateSpace(name: Self.space)
+                        .onPreferenceChange(TagCellFrames.self) { frames = $0 }
+                        .padding(.bottom, 20)
+                    }
+                    .scrollDismissesKeyboard(.never)
+                }
+                .padding(.horizontal, 20)
+            }
+            TagKeyHints(hints: [("arrows", "move"), ("⇥", "next cell"), ("↩", "edit"), ("⇧ or ⌘ tap", "picks more cells"),
+                                ("typing", "fills every picked cell"), ("⌘C", "copy"), ("⌘V", "paste"), ("⌘↩", "save"), ("⌘Z", "undo")])
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.card)
+        }
+        .background(Theme.background)
+        .focusable()
+        .focused($tableFocused)
+        .focusEffectDisabled()
+        .onKeyPress(phases: .down) { press in key(press) }
+        .task {
+            await editor.load()
+            if let first = editor.draft.rows.first { editor.draft.pick(TagCell(row: first.id, field: .title)) }
+            tableFocused = true
+        }
+        .onAppear { model.tagEditorOpen = true }
+        .onDisappear {
+            model.tagEditorOpen = false
+            closed(saved)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .muskeyShake)) { _ in
+            if editor.canUndo || editor.draft.canUndo { shaken = true }
+        }
+        .alert("Undo Tag Edit", isPresented: $shaken) {
+            Button("Undo") { Task { await editor.undo() } }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Unsaved tag edits", isPresented: $asking, titleVisibility: .visible) {
+            Button("Save") {
+                Task {
+                    await editor.save()
+                    saved = true
+                    dismiss()
+                }
+            }
+            Button("Discard Edits", role: .destructive) { dismiss() }
+        }
+    }
+
+    // MARK: Bar
+
+    private var bar: some View {
+        HStack(spacing: 12) {
+            Button { close() } label: {
+                Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).frame(width: 40, height: 40).background(Theme.fill, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close tag editor")
+            .accessibilityIdentifier("tag-close")
+            .keyboardShortcut(editing == nil ? .cancelAction : nil)
+            Text(title)
+                .font(Theme.font(19, .semibold))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+            Spacer()
+            Button("Copy") { copy() }
+                .keyboardShortcut("c", modifiers: .command)
+                .disabled(editing != nil || editor.draft.selection.isEmpty)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+            Button("Paste") { paste() }
+                .keyboardShortcut("v", modifiers: .command)
+                .disabled(editing != nil || editor.draft.selection.isEmpty)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+            if editor.canUndo || editor.draft.canUndo {
+                Button("Undo") { Task { await editor.undo() } }
+                    .font(Theme.font(16, .medium))
+                    .keyboardShortcut("z", modifiers: .command)
+                    .accessibilityIdentifier("tag-undo")
+            }
+            Button {
+                editing = nil
+                Task {
+                    await editor.save()
+                    saved = true
+                    tableFocused = true
+                }
+            } label: {
+                Text("Save").font(Theme.font(16, .semibold)).padding(.horizontal, 18).frame(height: 40)
+                    .background(editor.changed ? Color(Theme.honey) : Theme.fill, in: Capsule())
+                    .foregroundStyle(editor.changed ? Color(Theme.honeyInk) : Theme.muted)
+            }
+            .buttonStyle(.plain)
+            .disabled(!editor.changed || editor.saving)
+            .keyboardShortcut(.return, modifiers: .command)
+            .accessibilityIdentifier("tag-save")
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+    }
+
+    private var title: String {
+        if case let .album(name) = editor.mode { return name }
+        return "\(editor.draft.rows.count) songs"
+    }
+
+    private func close() {
+        if editing != nil {
+            editing = nil
+            tableFocused = true
+            return
+        }
+        if editor.changed { asking = true } else { dismiss() }
+    }
+
+    // MARK: Columns
+
+    /// The width of the handle and of each column.
+    struct Widths {
+        var handle: CGFloat = 40
+        var columns: [TagField: CGFloat]
+    }
+
+    static func widths(_ total: CGFloat) -> Widths {
+        let fixed: [TagField: CGFloat] = [.track: 56, .year: 76, .genre: 120]
+        let shares: [TagField: CGFloat] = [.title: 2, .artist: 1.5, .album: 1.5, .albumArtist: 1.3]
+        let left = max(0, total - 40 - fixed.values.reduce(0, +))
+        var columns = fixed
+        let sum = shares.values.reduce(0, +)
+        for (field, share) in shares { columns[field] = left * share / sum }
+        return Widths(columns: columns)
+    }
+
+    private func header(_ widths: Widths) -> some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: widths.handle)
+            ForEach(TagField.allCases, id: \.self) { field in
+                Text(field == .track ? "#" : field.name)
+                    .font(Theme.font(12, .semibold))
+                    .foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 10)
+                    .frame(width: widths.columns[field] ?? 80, alignment: .leading)
+            }
+        }
+        .frame(height: 30)
+    }
+
+    // MARK: Rows
+
+    private func rowView(_ row: TagRow, index: Int, widths: Widths) -> some View {
+        let lifted = dragging?.id == row.id
+        return HStack(spacing: 0) {
+            handle(row, index: index)
+                .frame(width: widths.handle, height: Self.rowHeight)
+            ForEach(TagField.allCases, id: \.self) { field in
+                cell(TagCell(row: row.id, field: field), row: row)
+                    .frame(width: widths.columns[field] ?? 80, height: Self.rowHeight)
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if let error = row.error {
+                Text(error)
+                    .font(Theme.font(12, .semibold))
+                    .foregroundStyle(Theme.redText)
+                    .padding(.horizontal, 9)
+                    .frame(height: 24)
+                    .background(Theme.redTint, in: Capsule())
+                    .padding(.trailing, 8)
+                    .allowsHitTesting(false)
+            }
+        }
+        .background(index.isMultiple(of: 2) ? Theme.card : Theme.card.opacity(0.6))
+        .overlay(alignment: .bottom) { Theme.separator.frame(height: 0.5) }
+        .opacity(row.editable ? 1 : 0.55)
+        .offset(y: lifted ? dragging?.offset ?? 0 : 0)
+        .scaleEffect(lifted ? 1.01 : 1)
+        .shadow(color: lifted ? Theme.shadow : .clear, radius: 10, y: 4)
+        .zIndex(lifted ? 1 : 0)
+        .overlay(alignment: .top) {
+            if let line = dropLine, line == index {
+                Color(Theme.honey).frame(height: 3).offset(y: -1.5).allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let line = dropLine, line == editor.draft.rows.count, index == editor.draft.rows.count - 1 {
+                Color(Theme.honey).frame(height: 3).offset(y: 1.5).allowsHitTesting(false)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("tag-row-\(index)")
+    }
+
+    /// The gap that a dragged row lands in, as the index of the row under it.
+    private var dropLine: Int? {
+        guard let dragging else { return nil }
+        let target = Self.target(start: dragging.start, offset: dragging.offset, count: editor.draft.rows.count)
+        guard target != dragging.start else { return nil }
+        return target > dragging.start ? target + 1 : target
+    }
+
+    static func target(start: Int, offset: CGFloat, count: Int) -> Int {
+        min(max(start + Int((offset / rowHeight).rounded()), 0), max(count - 1, 0))
+    }
+
+    private func handle(_ row: TagRow, index: Int) -> some View {
+        Image(systemName: "line.3.horizontal")
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(Theme.muted.opacity(0.7))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 2, coordinateSpace: .named(Self.space))
+                    .onChanged { value in dragging = (row.id, index, value.translation.height) }
+                    .onEnded { value in
+                        let target = Self.target(start: index, offset: value.translation.height, count: editor.draft.rows.count)
+                        withAnimation(.spring(duration: 0.3)) {
+                            dragging = nil
+                            editor.draft.move(fromOffsets: IndexSet(integer: index), toOffset: target > index ? target + 1 : target)
+                        }
+                    }
+            )
+            .accessibilityLabel("Move \(row[.title])")
+            .accessibilityIdentifier("tag-handle-\(index)")
+            .accessibilityAction(named: "Move up") { editor.draft.move(row.id, by: -1) }
+            .accessibilityAction(named: "Move down") { editor.draft.move(row.id, by: 1) }
+    }
+
+    @ViewBuilder private func cell(_ cell: TagCell, row: TagRow) -> some View {
+        let picked = editor.draft.selection.contains(cell)
+        ZStack(alignment: .leading) {
+            if picked {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Theme.honeyTint)
+                    .padding(3)
+                if editor.draft.anchor == cell {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color(Theme.honey), lineWidth: 2)
+                        .padding(3)
+                }
+            }
+            if editing == cell {
+                TextField(cell.field.name, text: Binding(get: { editor.draft[cell] }, set: { editor.draft.type($0, at: cell, remember: false) }))
+                    .font(Theme.font(16, .medium))
+                    .foregroundStyle(Theme.ink)
+                    .keyboardType(cell.field.numeric ? .numberPad : .default)
+                    .autocorrectionDisabled()
+                    .focused($fieldFocused, equals: cell)
+                    .padding(.horizontal, 10)
+                    .onSubmit { finishEditing(moving: 1) }
+                    .onKeyPress(.tab) {
+                        finishEditing(moving: 0, columns: 1)
+                        return .handled
+                    }
+                    .onKeyPress(.escape) {
+                        finishEditing(moving: 0)
+                        return .handled
+                    }
+                    .accessibilityIdentifier("tag-field")
+            } else {
+                Text(editor.draft[cell])
+                    .font(Theme.font(cell.field == .title ? 16 : 15, cell.field == .title ? .medium : .regular))
+                    .foregroundStyle(cell.field == .title ? Theme.ink : Theme.muted)
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .background(GeometryReader { proxy in
+            Color.clear.preference(key: TagCellFrames.self, value: [cell: proxy.frame(in: .named(Self.space))])
+        })
+        .overlay {
+            if editing != cell {
+                CellTouches(picked: picked) { flags in
+                    tap(cell, row: row, flags: flags)
+                } dragged: { point in
+                    extend(to: point)
+                }
+            }
+        }
+        .contextMenu {
+            Button("Copy", systemImage: "doc.on.doc") {
+                if !picked { editor.draft.pick(cell) }
+                copy()
+            }
+            Button("Paste", systemImage: "doc.on.clipboard") {
+                if !picked { editor.draft.pick(cell) }
+                paste()
+            }
+            .disabled(!row.editable)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("tag-cell-\(cell.field.rawValue)-\(editor.draft.index(of: cell.row) ?? 0)")
+        .accessibilityAddTraits(picked ? .isSelected : [])
+    }
+
+    // MARK: Picking and editing
+
+    private func tap(_ cell: TagCell, row: TagRow, flags: UIKeyModifierFlags) {
+        if flags.contains(.shift) {
+            editor.draft.pick(cell, extend: true)
+        } else if flags.contains(.command) {
+            editor.draft.pick(cell, toggle: true)
+        } else if editor.draft.selection.contains(cell), editor.draft.anchor == cell, row.editable {
+            startEditing(cell)
+        } else if editor.draft.selection.contains(cell), editor.draft.selection.count > 1, row.editable {
+            // A tap on one of several picked cells edits it, and the text goes into all of them.
+            editor.draft.anchor = cell
+            startEditing(cell)
+        } else {
+            editor.draft.pick(cell)
+        }
+        tableFocused = editing == nil
+    }
+
+    private func extend(to point: CGPoint) {
+        guard let anchor = editor.draft.anchor, let cell = frames.first(where: { $0.value.contains(point) })?.key else { return }
+        editor.draft.selection = editor.draft.rectangle(from: anchor, to: cell)
+    }
+
+    private func startEditing(_ cell: TagCell, typing text: String? = nil) {
+        guard let i = editor.draft.index(of: cell.row), editor.draft.rows[i].editable else { return }
+        editor.draft.checkpoint()
+        if !editor.draft.selection.contains(cell) { editor.draft.pick(cell) }
+        if let text { editor.draft.type(text, at: cell, remember: false) }
+        editing = cell
+        fieldFocused = cell
+    }
+
+    /// Leaves the cell, and moves the anchor down by `rows` or along by `columns`.
+    private func finishEditing(moving rows: Int, columns: Int = 0) {
+        guard let cell = editing else { return }
+        editing = nil
+        fieldFocused = nil
+        if rows != 0 || columns != 0, let next = editor.draft.neighbour(of: cell, rows: rows, columns: columns) { editor.draft.pick(next) }
+        tableFocused = true
+    }
+
+    private func key(_ press: KeyPress) -> KeyPress.Result {
+        guard editing == nil, !press.modifiers.contains(.command) else { return .ignored }
+        guard let anchor = editor.draft.anchor else { return .ignored }
+        let extend = press.modifiers.contains(.shift)
+        func go(_ rows: Int, _ columns: Int) -> KeyPress.Result {
+            guard let next = editor.draft.neighbour(of: anchor, rows: rows, columns: columns) else { return .handled }
+            if extend {
+                let corner = editor.draft.anchor ?? anchor
+                editor.draft.selection.formUnion(editor.draft.rectangle(from: corner, to: next))
+            } else {
+                editor.draft.pick(next)
+            }
+            return .handled
+        }
+        switch press.key {
+        case .upArrow: return go(-1, 0)
+        case .downArrow: return go(1, 0)
+        case .leftArrow: return go(0, -1)
+        case .rightArrow: return go(0, 1)
+        case .tab: return go(0, extend ? -1 : 1)
+        case .return:
+            startEditing(anchor)
+            return .handled
+        case .escape:
+            close()
+            return .handled
+        case .delete, .deleteForward:
+            editor.draft.checkpoint()
+            editor.draft.type("", at: anchor, remember: false)
+            return .handled
+        default:
+            let text = press.characters
+            guard !text.isEmpty, text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { return .ignored }
+            startEditing(anchor, typing: text)
+            return .handled
+        }
+    }
+
+    // MARK: Copy and paste
+
+    private func copy() {
+        let text = editor.draft.copyText()
+        clipboard = (text, editor.draft.copy())
+        UIPasteboard.general.string = text
+    }
+
+    /// Pastes the cells copied here, or text from another app split at tabs and lines.
+    private func paste() {
+        let text = UIPasteboard.general.string ?? ""
+        let values = clipboard.flatMap { $0.text == text ? $0.values : nil } ?? TagDraft.values(from: text)
+        editor.draft.paste(values)
+    }
+}
+
+/// Where each cell of the table is, for a drag across cells.
+struct TagCellFrames: PreferenceKey {
+    static let defaultValue: [TagCell: CGRect] = [:]
+    static func reduce(value: inout [TagCell: CGRect], nextValue: () -> [TagCell: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+/// The touches of a cell: a tap with the modifier keys that a hardware keyboard holds, and a drag that starts on a
+/// picked cell, which picks the cells that it crosses. A drag on a cell that isn't picked scrolls the table.
+private struct CellTouches: UIViewRepresentable {
+    let picked: Bool
+    let tapped: (UIKeyModifierFlags) -> Void
+    let dragged: (CGPoint) -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap(_:)))
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pan(_:)))
+        pan.isEnabled = picked
+        view.addGestureRecognizer(tap)
+        view.addGestureRecognizer(pan)
+        context.coordinator.pan = pan
+        return view
+    }
+
+    func updateUIView(_: UIView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.pan?.isEnabled = picked
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject {
+        var parent: CellTouches
+        weak var pan: UIPanGestureRecognizer?
+        init(_ parent: CellTouches) { self.parent = parent }
+
+        @objc func tap(_ recognizer: UITapGestureRecognizer) {
+            parent.tapped(recognizer.modifierFlags)
+        }
+
+        @objc func pan(_ recognizer: UIPanGestureRecognizer) {
+            guard let view = recognizer.view, let table = Self.table(of: view) else { return }
+            parent.dragged(recognizer.location(in: table))
+        }
+
+        /// The scroll view of the rows: its bounds start at the top of the rows, where the cells' frames start.
+        private static func table(of view: UIView) -> UIView? {
+            var current: UIView? = view
+            while let candidate = current {
+                if candidate is UIScrollView { return candidate }
+                current = candidate.superview
+            }
+            return nil
+        }
+    }
+}

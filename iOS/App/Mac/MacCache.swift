@@ -104,6 +104,15 @@ final class MacCache {
 
     func isKept(_ song: Song) -> Bool { entries[song.id]?.kept == true }
 
+    /// A Mac song moved with an edit of its tags: its copy stays, under the song's new id and hash.
+    func rekey(from old: String, to new: String, hash: String?) {
+        guard old != new, var entry = entries.removeValue(forKey: old) else { return }
+        entry.song = new
+        if entry.hash != nil { entry.hash = hash }
+        if entries[new] == nil { entries[new] = entry }
+        save()
+    }
+
     /// Moves a copy out of the caches, so that iOS and the weekly sweep leave it alone.
     func keep(_ song: Song) throws {
         guard var entry = entries[song.id], !entry.kept else { return }

@@ -67,6 +67,10 @@ enum Services {
         // whether the Mac answers or not. Its kept and cached songs play from the iPhone either way.
         if let link = AppModel.shared.macLink { AppModel.shared.library.macSongs = link.listedSongs() }
         TagEditPhone.install(AppModel.shared)
-        Task { await AppModel.shared.library.scanLocal() }
+        TagRekey.install(AppModel.shared)
+        Task {
+            await AppModel.shared.library.scanLocal()
+            await AppModel.shared.downloads.reload()
+        }
     }
 }

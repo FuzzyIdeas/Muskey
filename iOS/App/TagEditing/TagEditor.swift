@@ -1,0 +1,557 @@
+import Foundation
+import os
+import UIKit
+
+private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "tags")
+
+/// What a save or an undo did: the new id of each song written, and why a song was left alone.
+struct TagSaved: Equatable, Sendable {
+    var ids: [String: String] = [:]
+    var failed: [String: String] = [:]
+}
+
+/// Reads and writes the tags of songs. The iPhone's own songs are written on the iPhone, and the two-way sync carries
+/// the change to the Mac; songs only on a Mac are written by that Mac while it answers.
+@MainActor
+protocol TagBackend: AnyObject {
+    func read(_ songs: [Song]) async -> [TagRow]
+    /// Writes the edits as one step of Undo for each side. `order` holds the songs in their new order after a drag,
+    /// which numbers them 1…n.
+    func save(_ edits: [(song: Song, change: TagEdit.Change)], order: [Song]?, album: Bool) async -> TagSaved
+    /// Takes back the last save. Nil when there is nothing to take back.
+    func undo() async -> TagSaved?
+    var canUndo: Bool { get }
+    func suggestions(for song: Song, tags: TagEdit.Tags) async -> [TagSuggest.Suggestion]
+    /// The song's tags can be written now: an iPhone song, or a song of the Mac in use while it answers.
+    func reachable(_ song: Song) -> Bool
+    /// The song with this id after a save, from the library or the Downloads list.
+    func song(id: String) -> Song?
+}
+
+@MainActor
+enum TagBackends {
+    static func make(_ model: AppModel) -> TagBackend {
+        ProcessInfo.processInfo.arguments.contains("--mock") ? MockTagBackend(model: model) : LiveTagBackend(model: model)
+    }
+
+    /// The tags that a song shows when its file can't be read, for a dimmed row.
+    static func shown(_ song: Song) -> TagEdit.Tags {
+        var tags = TagEdit.Tags()
+        tags.title = song.title
+        tags.artist = song.artist
+        tags.album = song.album
+        tags.track = song.trackNumber > 0 ? song.trackNumber : nil
+        tags.duration = song.duration
+        return tags
+    }
+
+    static let unreachable = "Not reachable"
+}
+
+/// The Mac's answers of `/api/tags`.
+enum TagWire {
+    struct Tags: Decodable {
+        struct Song: Decodable {
+            let id: String
+            let tags: TagEdit.Tags?
+            let error: String?
+        }
+
+        let songs: [Song]
+        let canUndo: Bool
+    }
+
+    struct Result: Decodable {
+        struct Done: Decodable {
+            let id: String
+            let newID: String
+        }
+
+        struct Failed: Decodable {
+            let id: String
+            let error: String
+        }
+
+        let done: [Done]
+        let failed: [Failed]
+        let canUndo: Bool
+    }
+
+    struct Suggestion: Decodable {
+        let source: String
+        let set: TagEdit.Change
+        let cover: String?
+        let score: Double?
+    }
+
+    /// A change as the JSON that the Mac takes, with a cover as base64.
+    static func json(_ change: TagEdit.Change) -> [String: Any] {
+        guard let data = try? JSONEncoder().encode(change), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        return object
+    }
+}
+
+// MARK: Live
+
+@MainActor
+final class LiveTagBackend: TagBackend {
+    private weak var model: AppModel?
+    /// Each save made one step on each side that it wrote: the iPhone's, and the Mac's with the number of its steps.
+    private enum Side {
+        case phone
+        case mac(String, steps: Int)
+    }
+
+    private var steps: [[Side]] = []
+
+    init(model: AppModel) {
+        self.model = model
+    }
+
+    var canUndo: Bool { !steps.isEmpty }
+
+    private var link: MacLink? { model?.mac as? MacLink }
+
+    func song(id: String) -> Song? { model?.library.song(id: id) ?? model?.downloads.song(id: id) }
+
+    func reachable(_ song: Song) -> Bool {
+        guard !song.isLocal else { return true }
+        guard let model, let macID = song.macID, macID == model.mac?.current?.id else { return false }
+        return model.macAnswers(macID)
+    }
+
+    private func file(_ song: Song) -> URL? {
+        guard song.isLocal, let path = song.source.path else { return nil }
+        return Library.folder.appendingPathComponent(path)
+    }
+
+    func read(_ songs: [Song]) async -> [TagRow] {
+        var rows: [String: TagRow] = [:]
+        for song in songs where song.isLocal {
+            guard let url = file(song) else { continue }
+            do {
+                let tags = try await TagEdit.read(url)
+                let refused = TagEdit.writable.contains(tags.format) ? TagEdit.Failure.protected : TagEdit.Failure.format(tags.format.uppercased())
+                rows[song.id] = TagRow(id: song.id, tags: tags, error: tags.editable ? nil : refused.message)
+            } catch {
+                rows[song.id] = TagRow(id: song.id, tags: TagBackends.shown(song), error: (error as? TagEdit.Failure)?.message ?? "Tags can't be read")
+            }
+        }
+        let fromMac = songs.filter { !$0.isLocal && reachable($0) }
+        if let link, let macID = fromMac.first?.macID, let mac = link.mac(id: macID) {
+            var songOf: [String: String] = [:]
+            for song in fromMac { if let entry = await link.entry(of: song) { songOf[entry.id] = song.id } }
+            if !songOf.isEmpty {
+                do {
+                    let answer: TagWire.Tags = try await link.get("/api/tags", query: [URLQueryItem(name: "songs", value: songOf.keys.joined(separator: ","))],
+                                                                  mac: mac)
+                    for item in answer.songs {
+                        guard let id = songOf[item.id], let song = songs.first(where: { $0.id == id }) else { continue }
+                        rows[id] = TagRow(id: id, tags: item.tags ?? TagBackends.shown(song), error: item.error)
+                    }
+                } catch {
+                    log.error("tags: the Mac's tags couldn't be read: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+        }
+        return songs.map { song in
+            rows[song.id] ?? TagRow(id: song.id, tags: TagBackends.shown(song), error: reachable(song) ? "Tags can't be read" : TagBackends.unreachable)
+        }
+    }
+
+    func save(_ edits: [(song: Song, change: TagEdit.Change)], order: [Song]?, album: Bool) async -> TagSaved {
+        var saved = TagSaved()
+        var sides: [Side] = []
+        let phone = edits.filter { $0.song.isLocal }
+        if !phone.isEmpty {
+            let result = await TagEdit.apply(phone.compactMap { edit in file(edit.song).map { TagEdit.Edit(url: $0, change: edit.change) } })
+            absorb(result, into: &saved)
+            if !result.done.isEmpty { sides.append(.phone) }
+            await TagRekey.pending?.value
+            if !result.done.isEmpty { syncSoon(result.done) }
+        }
+        let macEdits = edits.filter { !$0.song.isLocal }
+        let macOrder = (order ?? []).filter { !$0.isLocal }
+        if !macEdits.isEmpty || macOrder.count > 1 {
+            let count = await saveOnMac(macEdits, order: macOrder.count > 1 ? macOrder : nil, album: album, into: &saved)
+            if count > 0, let macID = (macEdits.first?.song ?? macOrder.first)?.macID { sides.append(.mac(macID, steps: count)) }
+        }
+        if !sides.isEmpty { steps.append(sides) }
+        if steps.count > 30 { steps.removeFirst() }
+        return saved
+    }
+
+    func undo() async -> TagSaved? {
+        guard let sides = steps.popLast() else { return nil }
+        var saved = TagSaved()
+        for side in sides.reversed() {
+            switch side {
+            case .phone:
+                guard let result = await TagEdit.undo() else { continue }
+                absorb(result, into: &saved)
+                await TagRekey.pending?.value
+                syncSoon(result.done)
+            case let .mac(macID, count):
+                guard let link, let mac = link.mac(id: macID) else { continue }
+                var moves: [(from: String, to: String)] = []
+                for _ in 0 ..< count {
+                    guard let answer: TagWire.Result = try? await link.post("/api/tags/undo", [:], mac: mac, asks: true) else { break }
+                    for done in answer.done { moves.append((done.id, done.newID)) }
+                }
+                await followMac(macID, entries: moves, into: &saved)
+            }
+        }
+        return saved
+    }
+
+    func suggestions(for song: Song, tags: TagEdit.Tags) async -> [TagSuggest.Suggestion] {
+        if let url = file(song) {
+            return await TagSuggest.suggest(for: url, tags: tags, online: UserDefaults.standard.bool(forKey: OnlineLinks.allowedKey))
+        }
+        guard reachable(song), let link, let mac = link.mac(id: song.macID), let entry = await link.entry(of: song) else { return [] }
+        let found: [TagWire.Suggestion]? = try? await link.get("/api/tags/suggest", query: [URLQueryItem(name: "song", value: entry.id)], mac: mac)
+        return (found ?? []).compactMap { item in
+            guard let source = TagSuggest.Suggestion.Source(rawValue: item.source) else { return nil }
+            return TagSuggest.Suggestion(source: source, change: item.set, cover: item.cover.flatMap(URL.init(string:)), score: item.score)
+        }
+    }
+
+    // MARK: iPhone
+
+    private func absorb(_ result: TagEdit.Result, into saved: inout TagSaved) {
+        for done in result.done {
+            guard let from = TagRekey.relative(done.from), let to = TagRekey.relative(done.to) else { continue }
+            saved.ids["local:" + from] = "local:" + to
+        }
+        for failed in result.failed {
+            guard let path = TagRekey.relative(failed.url) else { continue }
+            saved.failed["local:" + path] = failed.failure.message
+        }
+    }
+
+    /// The Mac lists the iPhone's songs of its Synced folder by their old names and hashes until the next sync, which
+    /// would show each edited song twice: its listing follows the edit at once, and a sync runs while it answers.
+    private func syncSoon(_ done: [TagEdit.Done]) {
+        guard let model, let link, let mac = link.current else { return }
+        link.followPhoneEdits(done.compactMap { change in
+            guard let from = TagRekey.relative(change.from), let to = TagRekey.relative(change.to) else { return nil }
+            return (from, to, change.newHash, PhoneDownloads.size(change.to))
+        }, mac: mac.id)
+        model.library.macSongs = link.listedSongs()
+        guard model.macAnswers(mac.id) else { return }
+        Task { @MainActor in
+            try? await link.sync()
+            await link.refreshSongs()
+        }
+    }
+
+    // MARK: Mac
+
+    /// Writes the edits of Mac songs: a new order as one request, then one request for each set of songs that get
+    /// the same change, since a request takes one change for all its songs. Gives the number of steps that the Mac's
+    /// Undo now holds for this save.
+    private func saveOnMac(_ edits: [(song: Song, change: TagEdit.Change)], order: [Song]?, album: Bool, into saved: inout TagSaved) async -> Int {
+        let songs = edits.map(\.song) + (order ?? [])
+        guard let link, let macID = songs.first?.macID, let mac = link.mac(id: macID) else {
+            for song in songs { saved.failed[song.id] = TagBackends.unreachable }
+            return 0
+        }
+        var entryOf: [String: String] = [:]
+        for song in songs where entryOf[song.id] == nil {
+            guard reachable(song), let entry = await link.entry(of: song) else {
+                saved.failed[song.id] = TagBackends.unreachable
+                continue
+            }
+            entryOf[song.id] = entry.id
+        }
+        // The id of each entry after the requests so far, since a song that moved gets a new one.
+        var latest: [String: String] = [:]
+        var moves: [(from: String, to: String)] = []
+        var count = 0
+        func absorb(_ answer: TagWire.Result) {
+            for done in answer.done {
+                moves.append((done.id, done.newID))
+                if let original = latest.first(where: { $0.value == done.id })?.key ?? entryOf.values.first(where: { $0 == done.id }) {
+                    latest[original] = done.newID
+                }
+            }
+            for failed in answer.failed {
+                let original = latest.first(where: { $0.value == failed.id })?.key ?? failed.id
+                if let song = entryOf.first(where: { $0.value == original })?.key { saved.failed[song] = failed.error }
+            }
+            if !answer.done.isEmpty { count += 1 }
+        }
+        if let order {
+            let ids = order.compactMap { entryOf[$0.id] }
+            do {
+                let answer: TagWire.Result = try await link.post("/api/tags/order", ["songs": ids], mac: mac, asks: true)
+                absorb(answer)
+            } catch {
+                for song in order { saved.failed[song.id] = (error as? MacLink.Failure).map { "\($0)" } ?? TagBackends.unreachable }
+            }
+        }
+        var groups: [(change: TagEdit.Change, ids: [String])] = []
+        for edit in edits {
+            var change = edit.change
+            if order != nil {
+                change.track = nil
+                change.trackCount = nil
+            }
+            guard !change.isEmpty, let entry = entryOf[edit.song.id] else { continue }
+            let id = latest[entry] ?? entry
+            if let i = groups.firstIndex(where: { $0.change == change }) { groups[i].ids.append(id) } else { groups.append((change, [id])) }
+        }
+        for group in groups {
+            do {
+                let answer: TagWire.Result = try await link.post("/api/tags", ["songs": group.ids, "set": TagWire.json(group.change), "album": album],
+                                                                 mac: mac, asks: true)
+                absorb(answer)
+            } catch {
+                log.error("tags: the Mac didn't take an edit: \(error.localizedDescription, privacy: .public)")
+                for id in group.ids {
+                    let original = latest.first(where: { $0.value == id })?.key ?? id
+                    if let song = entryOf.first(where: { $0.value == original })?.key { saved.failed[song] = "Tags couldn't be written" }
+                }
+            }
+        }
+        await followMac(macID, entries: moves, into: &saved)
+        return count
+    }
+
+    /// After the Mac wrote or moved its songs: its list is read again, and what the iPhone keeps by the old songs is
+    /// carried to the new ones.
+    private func followMac(_ macID: String, entries moves: [(from: String, to: String)], into saved: inout TagSaved) async {
+        guard let model, let link else { return }
+        // The paths before the edit come from the list that the iPhone has now, the new ones from the Mac's new list.
+        var olds: [(Song, String)] = []
+        for (from, to) in moves {
+            guard let path = link.listedPath(ofEntry: from, mac: macID), let song = model.library.song(id: "mac:\(macID):\(path)") else { continue }
+            olds.append((song, to))
+        }
+        await link.refreshSongs()
+        var pairs: [TagRekey.Pair] = []
+        for (old, entry) in olds {
+            guard let path = link.listedPath(ofEntry: entry, mac: macID) else { continue }
+            let id = "mac:\(macID):\(path)"
+            saved.ids[old.id] = id
+            if let new = model.library.song(id: id) { pairs.append(TagRekey.Pair(old: old, new: new)) }
+        }
+        TagRekey.carry(pairs, stores: .of(model))
+        model.coverEdits += 1
+    }
+}
+
+// MARK: Mock
+
+/// Tags of the mock songs, written into the songs of the library, for UI tests (`--mock`).
+@MainActor
+final class MockTagBackend: TagBackend {
+    private weak var model: AppModel?
+    private var steps: [[Song]] = []
+
+    init(model: AppModel) {
+        self.model = model
+    }
+
+    var canUndo: Bool { !steps.isEmpty }
+
+    func song(id: String) -> Song? { model?.library.song(id: id) ?? model?.downloads.song(id: id) }
+
+    func reachable(_ song: Song) -> Bool {
+        song.isLocal || model?.macAnswers(song.macID) == true
+    }
+
+    func read(_ songs: [Song]) async -> [TagRow] {
+        songs.map { song in
+            var tags = TagBackends.shown(song)
+            tags.editable = reachable(song)
+            tags.format = "m4a"
+            return TagRow(id: song.id, tags: tags, error: reachable(song) ? nil : TagBackends.unreachable)
+        }
+    }
+
+    func save(_ edits: [(song: Song, change: TagEdit.Change)], order: [Song]?, album: Bool) async -> TagSaved {
+        guard let model else { return TagSaved() }
+        var saved = TagSaved()
+        var before: [Song] = []
+        var changes = edits
+        for (n, song) in (order ?? []).enumerated() where !changes.contains(where: { $0.song.id == song.id }) {
+            changes.append((song, TagEdit.Change(track: n + 1, trackCount: order?.count)))
+        }
+        for (song, change) in changes {
+            guard reachable(song), let current = self.song(id: song.id) else {
+                saved.failed[song.id] = TagBackends.unreachable
+                continue
+            }
+            before.append(current)
+            var new = current
+            if let title = change.title { new.title = title }
+            if let artist = change.artist { new.artist = artist }
+            if let album = change.album { new.album = album }
+            if let track = change.track { new.trackNumber = track }
+            write(new)
+            saved.ids[song.id] = song.id
+        }
+        if !before.isEmpty { steps.append(before) }
+        return saved
+    }
+
+    func undo() async -> TagSaved? {
+        guard let songs = steps.popLast() else { return nil }
+        for song in songs { write(song) }
+        return TagSaved(ids: Dictionary(uniqueKeysWithValues: songs.map { ($0.id, $0.id) }))
+    }
+
+    private func write(_ song: Song) {
+        guard let model else { return }
+        if let i = model.library.localSongs.firstIndex(where: { $0.id == song.id }) { model.library.localSongs[i] = song }
+        if let i = model.library.macSongs.firstIndex(where: { $0.id == song.id }) { model.library.macSongs[i] = song }
+        if let found = model.downloads.song(id: song.id), found != song {
+            model.downloads.set(model.downloads.songs.map { $0.id == song.id ? song : $0 })
+        }
+        if model.player.song?.id == song.id, let old = model.player.song { model.player.retagged(from: old, to: song) }
+    }
+
+    func suggestions(for song: Song, tags: TagEdit.Tags) async -> [TagSuggest.Suggestion] {
+        var found: [TagSuggest.Suggestion] = []
+        if let dash = song.title.range(of: " - ") {
+            found.append(TagSuggest.Suggestion(source: .fileName, change: TagEdit.Change(title: String(song.title[dash.upperBound...]),
+                                                                                         artist: String(song.title[..<dash.lowerBound]))))
+        }
+        found.append(TagSuggest.Suggestion(source: .noiseblend, change: TagEdit.Change(albumArtist: song.artist, album: song.album, year: "2019"),
+                                           score: 0.9))
+        return found
+    }
+}
+
+// MARK: Editor
+
+/// The edits of one Edit sheet or one iPad table: the songs, their rows, and the song that the sheet shows.
+@MainActor @Observable
+final class TagEditor: Identifiable {
+    enum Mode: Equatable {
+        /// One song at a time, with ↑ and ↓ moving through the list that it was opened from.
+        case song
+        /// An album: its shared fields first, and its songs under them.
+        case album(title: String)
+    }
+
+    let id = UUID()
+    let mode: Mode
+    private(set) var songs: [Song]
+    var draft = TagDraft()
+    /// The row that the sheet of one song shows.
+    var current = 0
+    private(set) var loading = true
+    private(set) var saving = false
+    /// A save went through, so Undo shows in the sheet.
+    private(set) var canUndo = false
+    private(set) var suggestions: [TagSuggest.Suggestion] = []
+    @ObservationIgnored let backend: TagBackend
+    @ObservationIgnored private var suggesting: Task<Void, Never>?
+
+    init(songs: [Song], mode: Mode, start: Song? = nil, backend: TagBackend) {
+        self.songs = songs
+        self.mode = mode
+        self.backend = backend
+        current = start.flatMap { song in songs.firstIndex { $0.id == song.id } } ?? 0
+        canUndo = backend.canUndo
+    }
+
+    /// The Edit sheet of one song, with the songs around it in its list for ↑ and ↓.
+    static func song(_ song: Song, in list: [Song], backend: TagBackend) -> TagEditor {
+        let index = list.firstIndex { $0.id == song.id }
+        var around = [song]
+        if let index {
+            let low = max(0, index - 25), high = min(list.count, index + 26)
+            around = Array(list[low ..< high])
+        }
+        return TagEditor(songs: around, mode: .song, start: song, backend: backend)
+    }
+
+    static func album(_ album: Album, backend: TagBackend) -> TagEditor {
+        TagEditor(songs: album.songs, mode: .album(title: album.title), backend: backend)
+    }
+
+    var isAlbum: Bool { mode != .song }
+    var row: TagRow? { draft.rows.indices.contains(current) ? draft.rows[current] : nil }
+    var currentSong: Song? { row.flatMap { row in songs.first { $0.id == row.id } } }
+    var changed: Bool { draft.changed || draft.reordered }
+
+    func load() async {
+        loading = true
+        draft = TagDraft(rows: await backend.read(songs))
+        loading = false
+        suggest()
+    }
+
+    func move(by offset: Int) {
+        let next = current + offset
+        guard draft.rows.indices.contains(next) else { return }
+        current = next
+        suggest()
+    }
+
+    /// The suggestions of TagSuggest for the song that the sheet shows, or for the album's first song.
+    func suggest() {
+        suggesting?.cancel()
+        suggestions = []
+        guard let row = isAlbum ? draft.rows.first(where: \.editable) : row, row.editable, let song = songs.first(where: { $0.id == row.id }) else { return }
+        let tags = row.tags
+        suggesting = Task { @MainActor in
+            let found = await backend.suggestions(for: song, tags: tags)
+            guard !Task.isCancelled else { return }
+            suggestions = found.filter { suggestion in
+                let fields = isAlbum ? TagField.albumWide : TagField.allCases
+                return fields.contains { field in field.text(in: suggestion.change).map { $0 != row[field] } ?? false }
+            }
+        }
+    }
+
+    /// Fills in the fields of a suggestion. Nothing is written until Save.
+    func accept(_ suggestion: TagSuggest.Suggestion) {
+        draft.accept(suggestion.change, row: isAlbum ? nil : row?.id, albumOnly: isAlbum)
+        if let cover = suggestion.cover {
+            Task { @MainActor in
+                guard let (data, _) = try? await URLSession.shared.data(from: cover), let jpeg = TagEdit.cover(from: data) else { return }
+                draft.setCover(jpeg, rows: isAlbum ? nil : row.map { [$0.id] })
+            }
+        }
+    }
+
+    /// Writes every changed row, as one step of Undo.
+    func save() async {
+        guard changed, !saving else { return }
+        let edits = draft.edits.compactMap { edit in songs.first { $0.id == edit.id }.map { (song: $0, change: edit.change) } }
+        let order = draft.reordered ? draft.rows.compactMap { row in songs.first { $0.id == row.id } } : nil
+        saving = true
+        let result = await backend.save(edits, order: order, album: isAlbum)
+        await reload(after: result)
+        saving = false
+        Haptics.tap()
+    }
+
+    /// Takes back the edits since the last save, and the last save when there are none.
+    func undo() async {
+        if draft.canUndo {
+            draft.undo()
+            return
+        }
+        guard !saving, let result = await backend.undo() else { return }
+        saving = true
+        await reload(after: result)
+        saving = false
+    }
+
+    private func reload(after result: TagSaved) async {
+        songs = songs.map { song in result.ids[song.id].flatMap(backend.song(id:)) ?? backend.song(id: song.id) ?? song }
+        var rows = await backend.read(songs)
+        for i in rows.indices {
+            let old = result.ids.first { $0.value == rows[i].id }?.key ?? rows[i].id
+            if let failure = result.failed[old] ?? result.failed[rows[i].id] { rows[i].error = failure }
+        }
+        draft.saved(rows)
+        canUndo = backend.canUndo
+        suggest()
+    }
+}

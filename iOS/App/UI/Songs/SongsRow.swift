@@ -7,6 +7,7 @@ enum SongsTints {
     static let keep = Color(Theme.oklch(0.55, 0.06, 150))
     static let remove = Color(Theme.oklch(0.55, 0.15, 25))
     static let hide = Color(Theme.oklch(0.5, 0.02, 70))
+    static let edit = Color(Theme.oklch(0.52, 0.03, 245))
 }
 
 /// A press that dims the row, like the web remote's `:active` rows. A List row with more than one button needs a
@@ -38,6 +39,8 @@ struct SongsRow: View {
     var selected: Bool?
     var select: (() -> Void)?
     @Environment(AppModel.self) private var model
+    /// A long press opened the Edit sheet, so the tap that ends it doesn't also play the song.
+    @State private var longPressed = false
 
     private var isCurrent: Bool { model.player.song?.id == song.id }
 
@@ -60,9 +63,24 @@ struct SongsRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Button {
+                guard !longPressed else {
+                    longPressed = false
+                    return
+                }
                 if let select { select() } else { state.play(song, context) }
             } label: { content }
                 .buttonStyle(SongsPressStyle())
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
+                    guard select == nil, !song.isStream else { return }
+                    longPressed = true
+                    state.editTags(song)
+                    // A long press that ends off the row sends no tap, which would leave the next tap ignored.
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(1))
+                        longPressed = false
+                    }
+                })
+                .accessibilityAction(named: "Edit tags") { state.editTags(song) }
                 .accessibilityAddTraits(selected == true ? .isSelected : [])
                 .accessibilityValue(waiting && state.rowFailures[song.id] == nil ? "Not reachable" : "")
                 .accessibilityIdentifier("\(testID).\(song.title)")
@@ -192,6 +210,11 @@ extension View {
                 Label("Hide", systemImage: "eye.slash")
             }
             .tint(SongsTints.hide)
+            Button { state.editTags(song) } label: {
+                Label("Edit", systemImage: "pencil")
+            }
+            .tint(SongsTints.edit)
+            .accessibilityLabel("Edit tags")
             if case .mac = song.source, !state.isKept(song) {
                 Button { state.keep(song) } label: {
                     Label("Keep on iPhone", systemImage: "arrow.down.circle")

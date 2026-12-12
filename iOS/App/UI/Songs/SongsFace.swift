@@ -115,6 +115,8 @@ private struct SongsFaceContent: View {
             SongsAlbumSheet(album: album, state: state).environment(model).testAnimationsOff()
         }
         .songsDeleteDialogs(state: state, active: !(riffle && state.expandedAlbumID != nil))
+        .songsTagEditor(state: state, active: !(riffle && state.expandedAlbumID != nil) && !state.downloadsOpen, downloads: true)
+        .overlay(alignment: .topTrailing) { DownloadsPill(state: state) }
         .task(id: macID) { await state.loadMacSongs() }
         .task(id: state.linkInQuery) { await state.readLink() }
         .onChange(of: model.sharedLink, initial: true) { _, link in
@@ -408,6 +410,7 @@ struct SongsRecentRecord: View {
             if case .mac = song.source, !state.isKept(song) {
                 Button { state.keep(song) } label: { Label("Keep on iPhone", systemImage: "arrow.down.circle") }
             }
+            Button { state.editTags(song, in: model.library.recents) } label: { Label("Edit", systemImage: "pencil") }
             Button { state.hide(.song(song)) } label: { Label("Hide", systemImage: "eye.slash") }
             Button(role: .destructive) { state.askDelete([song], name: song.title, from: .song(song.id)) } label: {
                 Label("Delete", systemImage: "trash")
@@ -458,6 +461,7 @@ private struct SongsSearchSections: View {
                             .contextMenu {
                                 Button { state.queueAlbum(album) } label: { Label("Queue", systemImage: "text.line.last.and.arrowtriangle.forward") }
                                 Button { state.reveal(album) } label: { Label("Show in Library", systemImage: "square.stack") }
+                                Button { state.editTags(album) } label: { Label("Edit Album", systemImage: "pencil") }
                             }
                             .accessibilityIdentifier("search-album.\(album.title)")
                             .listRowBackground(Theme.card)

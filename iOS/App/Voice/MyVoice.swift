@@ -76,8 +76,19 @@ final class MyVoice {
         if model.suggestedShift != suggestion { model.suggestedShift = suggestion }
     }
 
+    /// A song's file changed with an edit of its tags, and its melody range follows it to its new key.
+    func rekey(from old: String, to new: String) {
+        guard old != new, let melody = melodies.removeValue(forKey: old) else { return }
+        if melodies[new] == nil { melodies[new] = melody }
+        write()
+    }
+
     private func keep(_ melody: Range, for song: Song) {
         melodies[song.memoryKey] = melody
+        write()
+    }
+
+    private func write() {
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(melodies).write(to: url, options: .atomic)
