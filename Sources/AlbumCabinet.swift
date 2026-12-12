@@ -23,8 +23,9 @@ enum AlbumsGlass {
     static var height: CGFloat { header + CabinetLayout.height + 1 + hints }
     /// Room at the start of the title row for the HUD's ✕.
     static let closeInset: CGFloat = 40
-    /// The list of the artists in Artists, beside the riffle of the picked artist's albums.
-    static let artists: CGFloat = 250
+    /// The list of the artists in Artists, beside the riffle of the picked artist's albums, wide enough for a shelf of
+    /// spines beside each name.
+    static let artists: CGFloat = 290
     /// The list of Recents, in the middle of the glass.
     static let recents: CGFloat = 600
 }
@@ -112,8 +113,20 @@ struct LibraryArtist: Identifiable, Equatable {
     let id: String
     let name: String
     let albums: [MacAlbum]
-    /// How many times Muskey Player started the songs of the artist's albums (`SongPlays`).
+    /// How many times Muskey Player started the songs of the artist's albums (`SongPlays`), counted for Most played.
     var plays = 0
+    /// The plays of each album, in the order of `albums`, counted for Most played.
+    var albumPlays: [Int] = []
+}
+
+/// The album in front of the riffle, for the artist list, which only redraws the picked artist's record and shelf when
+/// it changes, and not on each frame of the flow.
+@MainActor final class PickedFront: ObservableObject {
+    @Published private(set) var index = 0
+
+    func set(_ index: Int) {
+        if index != self.index { self.index = index }
+    }
 }
 
 /// The albums of Albums, read from the music folders each time it opens, and read again while the tags of new files
@@ -145,6 +158,9 @@ struct LibraryArtist: Identifiable, Equatable {
     }
     @Published private(set) var order = LibraryOrder(rawValue: UserDefaults.standard.string(forKey: "libraryOrder") ?? "") ?? .artist
     @Published private(set) var artistOrder = ArtistOrder(rawValue: UserDefaults.standard.string(forKey: "artistOrder") ?? "") ?? .name
+    /// The most plays of one album, which the tallest spine on the shelves of Most played stands for.
+    private(set) var mostAlbumPlays = 1
+    let pickedFront = PickedFront()
     let flow = CabinetFlow()
     let covers = CabinetCovers()
     /// The ids of the albums in the order of the last draw of Random, which holds while the tags of new files are read
@@ -239,7 +255,7 @@ struct LibraryArtist: Identifiable, Equatable {
         status = noFolders ? .noFolders : grouped.isEmpty ? (pending > 0 ? .loading : .noSongs) : .ready
         guard changed || grouped != albums else { return }
         albums = grouped
-        artists = Self.sorted(Self.artists(of: grouped), by: artistOrder)
+        setArtists(Self.sorted(Self.artists(of: grouped), by: artistOrder))
         arrange(switching: false)
         if changed { log("albums: \(grouped.count) albums, \(artists.count) artists, \(pending) songs to read") }
     }
@@ -318,8 +334,24 @@ struct LibraryArtist: Identifiable, Equatable {
         artistOrder = order
         if remembers { UserDefaults.standard.set(order.rawValue, forKey: "artistOrder") }
         log("albums: artists ordered by \(order.title)")
-        artists = Self.sorted(artists, by: order)
+        setArtists(Self.sorted(artists, by: order))
     }
+
+    private func setArtists(_ list: [LibraryArtist]) {
+        mostAlbumPlays = max(1, list.lazy.flatMap(\.albumPlays).max() ?? 1)
+        artists = list
+    }
+
+    /// Picks the artist, when another one is picked, and brings their album at `index` to the front, for a click on a
+    /// spine of a shelf.
+    func showAlbum(_ index: Int, of id: String) {
+        if id != artist { selectArtist(id) }
+        guard view == .artists, shown.indices.contains(index), index != flow.front else { return }
+        flow.jump(to: index)
+    }
+
+    /// Plays of each album for renders, which have no plays to count.
+    static var renderPlays: ((MacAlbum) -> Int)?
 
     /// The artists in `order`, with their plays counted again for Most played.
     static func sorted(_ artists: [LibraryArtist], by order: ArtistOrder) -> [LibraryArtist] {
@@ -333,7 +365,8 @@ struct LibraryArtist: Identifiable, Equatable {
             let recents = SongPlays.recentPaths()
             let counted = artists.map { artist in
                 var artist = artist
-                artist.plays = artist.albums.reduce(0) { $0 + SongPlays.of($1, recents: recents) }
+                artist.albumPlays = artist.albums.map { renderPlays?($0) ?? SongPlays.of($0, recents: recents) }
+                artist.plays = artist.albumPlays.reduce(0, +)
                 return artist
             }
             return counted.sorted { $0.plays != $1.plays ? $0.plays > $1.plays : byName($0, $1) }
@@ -402,6 +435,7 @@ struct LibraryArtist: Identifiable, Equatable {
     }
 
     private func frontChanged(_ front: Int) {
+        pickedFront.set(front)
         covers.request(shown, around: front)
         if let album = frontAlbum { log("albums: \(album.title) in front, \(front + 1) of \(shown.count)") }
     }
@@ -634,6 +668,10 @@ private final class CabinetTicker: NSObject {
 @MainActor final class CabinetCovers: ObservableObject {
     @Published private(set) var images: [String: NSImage] = [:]
     @Published private(set) var clean: [String: NSImage] = [:]
+    /// Tiny covers that the spines on the artists' shelves are cut from, kept apart from the sleeves since an artist list
+    /// shows many more albums than the riffle.
+    @Published private(set) var spines: [String: NSImage] = [:]
+    private var spinesAsked: Set<String> = []
     /// Settings > Library > Worn sleeves. Off, the sleeves show the clean cover and no shrink wrap sheen.
     @Published private(set) var worn = Preferences.shared.wornSleeves
     private var asked: Set<String> = []
@@ -683,6 +721,27 @@ private final class CabinetTicker: NSObject {
                     missing.insert(album.id)
                 }
             }
+        }
+    }
+
+    /// The longest side of a cover for a spine, in pixels.
+    nonisolated static let spinePixels = 48
+
+    /// Asks for the covers of an artist's spines, made together and shown together, so a row's shelf fills at once.
+    func requestSpines(_ albums: some Collection<MacAlbum>) {
+        let wanted = albums.filter { spines[$0.id] == nil && !spinesAsked.contains($0.id) }
+        guard !wanted.isEmpty else { return }
+        spinesAsked.formUnion(wanted.map(\.id))
+        Task { @MainActor [weak self] in
+            var made: [String: NSImage] = [:]
+            for album in wanted {
+                guard let data = await WebLibrary.shared.cover(of: album) else { continue }
+                let image = await Task.detached(priority: .utility) { Self.small(data, pixels: Self.spinePixels).map(Self.image) }.value
+                if let image { made[album.id] = image }
+            }
+            guard let self, !made.isEmpty else { return }
+            if spines.count > 4000 { spines.removeAll() }
+            spines.merge(made) { $1 }
         }
     }
 
@@ -736,6 +795,7 @@ private final class CabinetTicker: NSObject {
     func set(_ image: NSImage, for id: String) {
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
         keep(worn ? Self.worn(cg, wear: SleeveWear.of(album: id)) : image, image, for: id)
+        spines[id] = image
     }
 }
 
@@ -1105,17 +1165,8 @@ private struct ArtistList: View {
 
     private func row(_ artist: LibraryArtist) -> some View {
         let on = artist.id == model.artist
-        let first = artist.albums[0]
         return HStack(spacing: 10) {
-            Group {
-                if let cover = covers.clean[first.id] {
-                    Image(nsImage: cover).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
-                } else {
-                    palette.ink.opacity(0.08)
-                }
-            }
-            .frame(width: 34, height: 34)
-            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            ArtistRecord(artist: artist, picked: on, front: model.pickedFront, covers: covers)
             VStack(alignment: .leading, spacing: 1) {
                 Text(artist.name)
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
@@ -1126,26 +1177,234 @@ private struct ArtistList: View {
             }
             .lineLimit(1)
             .truncationMode(.tail)
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
+            ArtistShelf(artist: artist, picked: on, plays: model.artistOrder == .plays ? model.mostAlbumPlays : nil,
+                        front: model.pickedFront, covers: covers, palette: palette) { model.showAlbum($0, of: artist.id) }
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 5)
+        .padding(.vertical, 4)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.ink.opacity(on ? 0.12 : hovered == artist.id ? 0.06 : 0)))
         .contentShape(Rectangle())
         .onTapGesture { model.selectArtist(artist.id) }
         .onHover { hovered = $0 ? artist.id : hovered == artist.id ? nil : hovered }
-        .onAppear { covers.request([first], around: 0) }
+        .onAppear {
+            covers.request([artist.albums[0]], around: 0)
+            covers.requestSpines(artist.albums.prefix(ArtistShelf.most))
+        }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 
-    /// A folder of songs without tags counts its songs, and an artist their albums.
+    /// A folder of songs without tags counts its songs, an artist their albums, and Most played the plays.
     private func detail(_ artist: LibraryArtist) -> String {
-        if artist.albums.count == 1, artist.albums[0].untagged {
-            let songs = artist.albums[0].songs.count
-            return "\(FeedbackKit.spaced(songs)) \(songs == 1 ? "song" : "songs")"
+        func count(_ n: Int, _ one: String, _ many: String) -> String { "\(FeedbackKit.spaced(n)) \(n == 1 ? one : many)" }
+        if model.artistOrder == .plays { return count(artist.plays, "play", "plays") }
+        if artist.albums.count == 1, artist.albums[0].untagged { return count(artist.albums[0].songs.count, "song", "songs") }
+        return count(artist.albums.count, "album", "albums")
+    }
+}
+
+/// An artist's record in the list: black vinyl with a band of grooves for each album, the cover on its label, or the
+/// artist's initials when there is no cover. The picked artist's record turns, with the album in front on its label.
+private struct ArtistRecord: View {
+    let artist: LibraryArtist
+    let picked: Bool
+    @ObservedObject var front: PickedFront
+    @ObservedObject var covers: CabinetCovers
+    @Environment(\.renderingPreview) private var renderingPreview
+    @Environment(\.displayScale) private var displayScale
+
+    static let size: CGFloat = 40
+    /// Seconds for one turn.
+    static let turn: Double = 3.4
+    /// More bands than this would be thinner than a groove.
+    static let bands = 12
+
+    var body: some View {
+        let turns = picked && !renderingPreview && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        Group {
+            if turns {
+                // Core Animation turns a picture of the record, so the app draws nothing on each frame of the turn,
+                // which SwiftUI would draw again and again.
+                TurningRecord(image: picture, turn: Self.turn)
+            } else {
+                disc
+            }
         }
-        return "\(FeedbackKit.spaced(artist.albums.count)) \(artist.albums.count == 1 ? "album" : "albums")"
+        // The light on the vinyl stays still while the record turns under it.
+        .overlay(Circle().fill(AngularGradient(colors: [.white.opacity(0), .white.opacity(0.09), .white.opacity(0), .white.opacity(0.07), .white.opacity(0)],
+                                               center: .center, angle: .degrees(20))))
+        .frame(width: Self.size, height: Self.size)
+        .shadow(color: .black.opacity(0.3), radius: 1.5, y: 1)
+    }
+
+    /// The record drawn once, for Core Animation to turn.
+    private var picture: CGImage? {
+        let renderer = ImageRenderer(content: disc.frame(width: Self.size, height: Self.size))
+        renderer.scale = displayScale
+        return renderer.cgImage
+    }
+
+    private var disc: some View {
+        let bands = max(1, min(artist.albums.count, Self.bands))
+        return ZStack {
+            Canvas { context, size in
+                let r = size.width / 2
+                func circle(_ radius: CGFloat) -> Path { Path(ellipseIn: CGRect(x: r - radius, y: r - radius, width: 2 * radius, height: 2 * radius)) }
+                context.fill(circle(r), with: .color(Color(white: 0.09)))
+                let inner = r * 0.51, outer = r * 0.95
+                let width = (outer - inner) / CGFloat(bands)
+                context.stroke(circle(inner), with: .color(.white.opacity(0.1)), lineWidth: 0.5)
+                for band in 1 ... bands {
+                    context.stroke(circle(inner + width * CGFloat(band) - 0.35), with: .color(.white.opacity(0.13)), lineWidth: 0.7)
+                }
+            }
+            label
+                .frame(width: Self.size * 0.475, height: Self.size * 0.475)
+                .clipShape(Circle())
+            Circle().fill(Color(white: 0.02)).frame(width: 2.4, height: 2.4)
+        }
+    }
+
+    @ViewBuilder private var label: some View {
+        let album = picked && artist.albums.indices.contains(front.index) ? artist.albums[front.index] : artist.albums[0]
+        if let cover = covers.clean[album.id] ?? covers.spines[album.id] {
+            Image(nsImage: cover).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
+        } else {
+            ZStack {
+                Color(white: 0.32)
+                Text(initials)
+                    .font(.system(size: 6.5, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .offset(y: 3.5)
+            }
+        }
+    }
+
+    private var initials: String {
+        String(artist.name.split(separator: " ").prefix(2).compactMap(\.first)).uppercased()
+    }
+}
+
+/// A picture turning clockwise in a layer, at one turn each `turn` seconds.
+private struct TurningRecord: NSViewRepresentable {
+    let image: CGImage?
+    let turn: Double
+
+    func makeNSView(context _: Context) -> TurningRecordView {
+        TurningRecordView(turn: turn)
+    }
+
+    func updateNSView(_ view: TurningRecordView, context _: Context) {
+        view.disc.contents = image
+    }
+}
+
+final class TurningRecordView: NSView {
+    init(turn: Double) {
+        self.turn = turn
+        super.init(frame: .zero)
+        wantsLayer = true
+        disc.contentsGravity = .resizeAspect
+        layer?.addSublayer(disc)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError() }
+
+    let disc = CALayer()
+
+    /// Clicks go to the row under the record.
+    override func hitTest(_: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        disc.bounds = bounds
+        disc.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        CATransaction.commit()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        disc.contentsScale = window?.backingScaleFactor ?? 2
+        guard window != nil, disc.animation(forKey: "turn") == nil else { return }
+        let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+        spin.fromValue = 0
+        spin.toValue = -2 * Double.pi
+        spin.duration = turn
+        spin.repeatCount = .infinity
+        spin.isRemovedOnCompletion = false
+        disc.add(spin, forKey: "turn")
+    }
+
+    private let turn: Double
+}
+
+/// An artist's albums as spines on a shelf, on the right of their row, with the album in front of the riffle raised.
+/// Under Most played, the height of a spine stands for the album's plays. A click on a spine brings that album to the
+/// front.
+private struct ArtistShelf: View {
+    let artist: LibraryArtist
+    let picked: Bool
+    /// The most plays of one album, under Most played.
+    let plays: Int?
+    @ObservedObject var front: PickedFront
+    @ObservedObject var covers: CabinetCovers
+    let palette: Palette
+    let pick: (Int) -> Void
+
+    /// The spines that a shelf shows at most.
+    static let most = 16
+    /// The width that the spines of a long shelf share.
+    static let room: CGFloat = 90
+
+    var body: some View {
+        let albums = Array(artist.albums.prefix(Self.most))
+        let width = max(3, min(7, Self.room / CGFloat(albums.count) - 1.5))
+        HStack(alignment: .bottom, spacing: 1.5) {
+            ForEach(Array(albums.enumerated()), id: \.element.id) { index, album in
+                spine(album, index: index, width: width)
+            }
+        }
+        .padding(.horizontal, 3)
+        .padding(.bottom, 3)
+        .background(alignment: .bottom) {
+            RoundedRectangle(cornerRadius: 1.5).fill(palette.ink.opacity(0.14)).frame(height: 3).padding(.horizontal, -3)
+        }
+        .frame(height: ArtistRecord.size, alignment: .bottom)
+        .animation(.easeOut(duration: 0.2), value: picked ? front.index : -1)
+    }
+
+    private func spine(_ album: MacAlbum, index: Int, width: CGFloat) -> some View {
+        let raised = picked && index == front.index
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 1.5, topTrailingRadius: 1.5)
+        return Group {
+            if let cover = covers.spines[album.id] ?? covers.clean[album.id] {
+                Image(nsImage: cover).resizable().interpolation(.medium).aspectRatio(contentMode: .fill)
+            } else {
+                palette.ink.opacity(0.22)
+            }
+        }
+        .frame(width: width, height: height(album, index: index))
+        .clipShape(shape)
+        // The band of a label near the top of the spine.
+        .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.55)).frame(height: 1.5).padding(.horizontal, width > 4 ? 1 : 0).padding(.top, 4) }
+        .offset(y: raised ? -4 : 0)
+        .contentShape(shape)
+        .onTapGesture { pick(index) }
+        .help(album.title)
+    }
+
+    /// The same height for an album each time, from its name, or its share of the plays under Most played.
+    private func height(_ album: MacAlbum, index: Int) -> CGFloat {
+        if let plays {
+            let share = artist.albumPlays.indices.contains(index) ? Double(artist.albumPlays[index]) / Double(max(plays, 1)) : 0
+            return 8 + 24 * sqrt(share)
+        }
+        let seed = album.id.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xFFFF }
+        return 22 + CGFloat(seed % 9)
     }
 }
 
@@ -1624,6 +1883,7 @@ final class CabinetInputView: NSView {
                  ("Midnight Ferry", "The Lanterns"), ("Second Spring", "Cora Bell"), ("Open Water", "Tall Pines"), ("Dust and Gold", "Rue Marlow"),
                  ("Afterglow", "Night Swim"), ("Blue Hours", "Mira Vale"), ("Wild Orchard", "Fennel"), ("City of Bells", "Atlas Choir"),
                  ("Little Comets", "Pip Harlow"), ("Far Shore", "The Coastals"), ("Echo Park", "Vera Lind"), ("Long Way Home", "Ivy Lane"),
+                 ("Tin Roof", "Odd Harbour"), ("Low Ceilings", "Odd Harbour"), ("Moth Light", "Lune"), ("Neon Fields", "Kite Theory"),
                  ("Field Recordings", "Folder of loose songs")]
     let made: [MacAlbum] = names.enumerated().map { i, pair in
         let songs = (1 ... 10).map { MacAlbum.Song(url: URL(fileURLWithPath: "/music/\(pair.1)/\(pair.0)/\($0).m4a"), title: "Song \($0)", track: $0, disc: 1, duration: 200) }
@@ -1661,7 +1921,8 @@ final class CabinetInputView: NSView {
         ("rest", 6, true, .ready, .albums, .artist), ("riffle", 9.45, true, .ready, .albums, .artist), ("start", 0, true, .ready, .albums, .artist),
         ("end", Double(names.count - 1), true, .ready, .albums, .artist), ("nocovers", 4, false, .ready, .albums, .artist),
         ("nofolders", nil, false, .noFolders, .albums, .artist), ("nosongs", nil, false, .noSongs, .albums, .artist),
-        ("title", 3, true, .ready, .albums, .title), ("artists", 1, true, .ready, .artists, .artist), ("recents", nil, true, .ready, .recents, .artist),
+        ("title", 3, true, .ready, .albums, .title), ("artists", 1, true, .ready, .artists, .artist),
+        ("artists-albums", 1, true, .ready, .artists, .artist), ("artists-plays", 1, true, .ready, .artists, .artist), ("recents", nil, true, .ready, .recents, .artist),
         ("recents-empty", nil, true, .ready, .recents, .artist),
         ("few", 4, true, .ready, .albums, .artist), ("few-riffle", 4.45, true, .ready, .albums, .artist), ("few-start", 0, true, .ready, .albums, .artist),
         ("five", 2, true, .ready, .albums, .artist), ("three", 1, true, .ready, .albums, .artist),
@@ -1669,6 +1930,8 @@ final class CabinetInputView: NSView {
     // Libraries of a few albums, whose stacks spread out to reach the edges.
     let counts = ["few": 9, "few-riffle": 9, "few-start": 9, "five": 5, "three": 3]
     let only = TestFlags.value("--render-only")
+    // Plays that differ from album to album, for Most played.
+    AlbumCabinetModel.renderPlays = { album in album.id.utf8.reduce(7) { ($0 &* 33 &+ Int($1)) % 977 } * 3 }
     for (name, position, covered, status, view, order) in states {
         for layout in ["", "-card"] {
             for scheme in [ColorScheme.light, .dark] {
@@ -1687,6 +1950,7 @@ final class CabinetInputView: NSView {
                 model.remembers = false
                 model.view = view
                 if order != model.order { model.setOrder(order) }
+                model.setArtistOrder(name == "artists-plays" ? .plays : name == "artists-albums" ? .albums : .name)
                 let shown = counts[name].map { Array(albums.prefix($0)) } ?? albums
                 model.preview(albums: status == .ready ? shown : [], status: status)
                 // Mira Vale has three albums.
