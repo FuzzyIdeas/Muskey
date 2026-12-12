@@ -777,15 +777,6 @@ struct AlbumCabinetView<Recents: View>: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 8) {
             tabs
-            if let count {
-                Text(count)
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(palette.muted)
-                    .padding(.horizontal, 8)
-                    .frame(height: 20)
-                    .background(Capsule().fill(palette.ink.opacity(0.07)))
-                    .fixedSize()
-            }
             Spacer(minLength: 0)
             if model.view == .albums, model.status == .ready { order }
             if model.view == .recents, recentsCount > 0 {
@@ -876,6 +867,25 @@ struct AlbumCabinetView<Recents: View>: View {
 
     private var hints: some View {
         HStack(spacing: 13) {
+            keys
+                .opacity(0.62)
+            Spacer(minLength: 0)
+            if let count {
+                Text(count)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(palette.muted)
+                    .padding(.horizontal, 8)
+                    .frame(height: 20)
+                    .background(Capsule().fill(palette.ink.opacity(0.07)))
+                    .fixedSize()
+            }
+        }
+        .padding(.horizontal, 20)
+        .frame(maxHeight: .infinity)
+    }
+
+    @ViewBuilder private var keys: some View {
+        HStack(spacing: 13) {
             switch model.view {
             case .albums:
                 hint(["←", "→"], "album")
@@ -897,11 +907,7 @@ struct AlbumCabinetView<Recents: View>: View {
             }
             hint(["1", "2", "3"], "view")
             hint(["esc"], "close")
-            Spacer(minLength: 0)
         }
-        .opacity(0.62)
-        .padding(.horizontal, 20)
-        .frame(maxHeight: .infinity)
     }
 
     private var riffle: some View {
