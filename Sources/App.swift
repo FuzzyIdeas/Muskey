@@ -751,7 +751,7 @@ struct HUDView: View {
                 ShortcutsSheet(card: model.card, otherMode: model.key.map { $0.minor != model.relative ? "major" : "minor" } ?? "major",
                                hotkey: Preferences.shared.hotkey?.symbols ?? "", sourcesFirst: Preferences.shared.hotkeyAction == .sources,
                                linkHotkey: Preferences.shared.linkHotkey?.symbols ?? "", cabinetHotkey: Preferences.shared.cabinetHotkey?.symbols ?? "",
-                               palette: palette) { model.shortcuts = false }
+                               maxHeight: model.card ? nil : wideMaxHeight, palette: palette) { model.shortcuts = false }
             } else if focus {
                 lyricsFocus(palette)
             } else if model.card, let picking = model.notesPicking {
@@ -1064,7 +1064,7 @@ struct HUDView: View {
             VStack(spacing: 12) {
             TitleLine(model: model, palette: palette, optionHint: true)
             if model.phase == .idle {
-                IdleActions(model: model, palette: palette)
+                IdleActions(model: model, palette: palette, rowWidth: IdleActions.wideRowWidth)
                     .transition(.opacity)
             }
             if model.pending ?? model.heard != nil {
@@ -1304,6 +1304,12 @@ struct HUDView: View {
     private static var focusWidth: CGFloat { focusLyricsWidth + 56 }
 
     /// The large lyrics fill the screen's height, with a margin, up to a height that still reads as one glass.
+    /// The tallest that the wide glass gets: from its top, which stays where a glass of the usual height has it, down
+    /// to the bottom of the panel less the room of its shadow, and never taller than the screen.
+    private var wideMaxHeight: CGFloat {
+        min(HUDPanel.size.height / 2 + Self.wideUsualHeight / 2 - GlassShadow.margin, model.screenHeight - 2 * HUDPanel.screenMargin)
+    }
+
     private var focusHeight: CGFloat { min(Self.focusMaxHeight, max(560, model.screenHeight - 2 * HUDPanel.screenMargin)) }
     static let focusMaxHeight: CGFloat = 1000
     private static let focusLyricsWidth: CGFloat = 600
@@ -3163,6 +3169,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Opens Albums 3 s after the launch, for screenshots of the real glass, which renders can't draw.
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.openAlbums() }
         }
+        if TestFlags.has("--show-shortcuts") {
+            // Shows the HUD with the shortcuts 3 s after the launch, for checking their scroll in the wide layout.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                guard let self else { return }
+                if !model.shown { showSources() }
+                model.shortcuts = true
+            }
+        }
         Updates.shared.onNewVersion = { [weak self] version in
             self?.model.newVersion = version
             self?.refreshStatus()
@@ -3573,6 +3587,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if model.saving != nil || model.opening != nil || model.shortcuts || model.mic != nil {
                 // A song that starts in the middle of a turn still lets the record finish it.
                 if step == .ended, recordSwipe?.turning == true { _ = turnRecord(event, step) }
+                // The shortcuts scroll in the wide layout, where they are taller than the glass.
+                if model.shortcuts, model.saving == nil, model.opening == nil, model.mic == nil { return event }
                 return nil
             }
             // A swipe down on the record turns it over to the queue or the album, and a swipe up turns it back.
@@ -11883,7 +11899,8 @@ extension EnvironmentValues {
                 model.recentsSelection = model.recents[0].id
                 model.sources = name.hasPrefix("idle-sources")
                 model.hotkeySymbols = "⌃⌘M"
-                model.micHotkey = "⌃⌥⌘M"
+                // `--render-mic-hotkey ⌃⌥⇧⌘M` checks that a longer hotkey leaves the keys out of the row.
+                model.micHotkey = TestFlags.value("--render-mic-hotkey") ?? "⌃⌥⌘M"
                 RecentsView.previewHover = hover ? model.recents[1].id : nil
                 let view = HUDView(model: model)
                     .frame(width: HUDPanel.size.width, height: HUDPanel.size.height)

@@ -250,6 +250,13 @@ struct IdleActions: View {
     let palette: Palette
     /// Live system sound above the buttons, on the back of the card, which hides the title.
     var liveSound = false
+    /// The widest that the row of buttons can be, nil for the width that the layout proposes.
+    var rowWidth: CGFloat?
+
+    /// The width that the wide glass leaves for the row beside the record and the recents, within the panel. Measured
+    /// in a render: the record, the recents and the paddings take 320 points, and the row with the default hotkeys
+    /// is 567.5 points wide.
+    static var wideRowWidth: CGFloat { HUDPanel.size.width - 2 * GlassShadow.margin - 320 }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -268,6 +275,9 @@ struct IdleActions: View {
                     HStack(spacing: 6) { second(keys: true, tight: true) }
                 }
             }
+            // The HUD takes its content at its ideal width, where the first row always fits, so the wide layout gives
+            // the row a width that it can't pass. A row with longer hotkeys than ⌃⌥⌘M then leaves out the keys.
+            .frame(idealWidth: rowWidth, maxWidth: rowWidth ?? .infinity)
         }
     }
 

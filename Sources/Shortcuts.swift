@@ -16,8 +16,19 @@ struct ShortcutsSheet: View {
     var linkHotkey = Shortcut.link.symbols
     /// The vinyl cabinet hotkey from Settings, which opens it from any app.
     var cabinetHotkey = Shortcut.cabinet.symbols
+    /// The tallest that the sheet can be, nil for no limit. The wide glass has less height below its top than the
+    /// sheet needs, so there the groups scroll under the title.
+    var maxHeight: CGFloat?
     let palette: Palette
     let close: () -> Void
+
+    @State private var groupsHeight: CGFloat = 0
+    @Environment(\.renderingPreview) private var renderingPreview
+    /// Rows of the groups are below the bottom edge of the scroll view.
+    @State private var moreBelow = false
+
+    /// The title, its spacing and the padding above and below the groups.
+    private static let chrome: CGFloat = 22 + 14 + 10 + 20
 
     private struct KeyGroup: Identifiable {
         let name: String
@@ -162,19 +173,36 @@ struct ShortcutsSheet: View {
                 .font(.system(size: 15, weight: .bold, design: .rounded))
                 .foregroundStyle(palette.ink)
                 .frame(height: 22)
-            HStack(alignment: .top, spacing: 12) {
-                ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
-                    VStack(spacing: 12) {
-                        // The last group of each column reaches the bottom of the tallest one, so the columns end
-                        // on one line.
-                        ForEach(column) { GroupTile(group: $0, fills: $0.id == column.last?.id, palette: palette) }
-                    }
-                    // As wide as its widest group, the mouse and trackpad's chips with their words included.
-                    .frame(minWidth: Self.width)
-                    .fixedSize(horizontal: true, vertical: false)
+            if let maxHeight {
+                // The HUD takes its content at its ideal height, which a scroll view doesn't have, so the groups are
+                // measured and the scroll view gets their height up to the limit.
+                let limit = max(120, maxHeight - Self.chrome)
+                if renderingPreview {
+                    // ImageRenderer draws no scroll view, so `--render` gets the top of the groups, cut at the limit.
+                    groups
+                        .frame(height: limit, alignment: .top)
+                        .clipped()
+                } else {
+                ScrollView(.vertical) {
+                    groups.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { groupsHeight = $0 }
                 }
+                .scrollIndicators(groupsHeight > limit ? .visible : .hidden)
+                .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.containerSize.height < $0.contentSize.height - 2 } action: { _, below in
+                    moreBelow = below
+                }
+                .frame(height: min(groupsHeight > 0 ? groupsHeight : limit, limit))
+                // The rows cut off at the bottom edge fade out, which shows that more of them scroll in.
+                .mask {
+                    VStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(colors: [.black, .black.opacity(moreBelow ? 0 : 1)], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 28)
+                    }
+                }
+                }
+            } else {
+                groups
             }
-            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 20)
         .padding(.top, 10)
@@ -183,6 +211,23 @@ struct ShortcutsSheet: View {
             RoundButton(symbol: "questionmark", help: "Close the shortcuts (?)", isOn: true, palette: palette, action: close)
                 .padding(10)
         }
+    }
+
+    /// The columns of groups.
+    private var groups: some View {
+        HStack(alignment: .top, spacing: 12) {
+            ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
+                VStack(spacing: 12) {
+                    // The last group of each column reaches the bottom of the tallest one, so the columns end
+                    // on one line.
+                    ForEach(column) { GroupTile(group: $0, fills: $0.id == column.last?.id, palette: palette) }
+                }
+                // As wide as its widest group, the mouse and trackpad's chips with their words included.
+                .frame(minWidth: Self.width)
+                .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// A group: its symbol in a tile of its hue and its name, then a row for each key or gesture. The keycaps take
