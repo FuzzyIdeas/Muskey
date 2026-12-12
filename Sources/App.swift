@@ -2368,6 +2368,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         log("library: the HUD went back into the library")
     }
 
+    /// Karaoke blurs the whole screen, over the library too, so the HUD in the library comes out above the blur while
+    /// karaoke lasts, and goes back into the library once karaoke closes.
+    private var karaokeLeftLibrary = false
+    private func karaokeLeavesLibrary(_ on: Bool) {
+        if on, let window = panel.dock {
+            karaokeLeftLibrary = true
+            panel.detach(home: false)
+            window.fitHUD(nil, animated: false)
+            log("library: the HUD comes out of the library for karaoke")
+        } else if !on, karaokeLeftLibrary {
+            karaokeLeftLibrary = false
+            // Published before the change: the glass takes its size from before karaoke on the next turn.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let window = libraryWindow, window.isVisible, model.shown, !panel.docked else { return }
+                panel.attach(to: window)
+                fitLibrary(animated: false)
+                log("library: the HUD went back into the library after karaoke")
+            }
+        }
+    }
+
     /// ⌘W, the close button and the vinyl cabinet hotkey close the library window. The song plays on.
     private func closeLibrary() {
         libraryWindow?.performClose(nil)
@@ -2420,19 +2441,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// its room. A floating HUD dropped on the library, with no other window between them, goes along its bottom.
     /// Returns true when the drag ended in the library.
     private func dockAfterDrag() -> Bool {
-        panel.draggedOut = true
-        guard let window = libraryWindow, window.isVisible, let glass = panel.glassOnScreen else { return false }
+        guard let window = libraryWindow, window.isVisible, let glass = panel.glassOnScreen else {
+            panel.draggedOut = true
+            return false
+        }
         if panel.docked {
             if window.frame.contains(NSPoint(x: glass.midX, y: glass.midY)) {
                 panel.returnToDock()
                 return true
             }
+            panel.draggedOut = true
             hudLeftLibrary()
             log("library: the HUD was dragged out of the library")
             return false
         }
         let under = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: panel.windowNumber)
-        guard under == window.windowNumber, model.mic == nil else { return false }
+        guard under == window.windowNumber, model.mic == nil else {
+            panel.draggedOut = true
+            return false
+        }
         panel.attach(to: window)
         fitLibrary(animated: true)
         log("library: the HUD was dropped on the library")
@@ -4135,6 +4162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         karaokeChange = model.$lyricsFocus.removeDuplicates().dropFirst().sink { [weak self] on in
             self?.focusChangedAt = Date()
+            self?.karaokeLeavesLibrary(on)
             // Published before the change. The stems and the pitch change start once karaoke's first frame is drawn,
             // since they hold the main thread for a moment.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.karaokeChanged(on) }
