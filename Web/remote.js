@@ -1024,7 +1024,17 @@
         try {
             let answer = null;
             if (Object.keys(set).length) answer = await api("/api/tags", { songs: form.ids, set, album: form.ids.length > 1 }, 120000);
-            if (ordered) answer = await saveTagOrder(form, answer);
+            if (ordered) {
+                try {
+                    answer = await saveTagOrder(form, answer);
+                } catch (error) {
+                    if (!answer) throw error;
+                    // The tags were written, so the lists are drawn with them, and the songs whose order wasn't set are marked.
+                    const moved = new Map(answer.done.map((done) => [done.id, done.newID]));
+                    const unordered = form.order.map((id) => ({ id: moved.get(id) ?? id, error: error.message }));
+                    answer = { ...answer, failed: [...answer.failed, ...unordered] };
+                }
+            }
             afterTags(answer);
         } catch (error) {
             if (tagForm === form) drawTagError(error.message);

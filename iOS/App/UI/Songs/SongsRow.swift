@@ -71,7 +71,8 @@ struct SongsRow: View {
             } label: { content }
                 .buttonStyle(SongsPressStyle())
                 .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
-                    guard select == nil, !song.isStream else { return }
+                    // A long press on a row of the queue starts a move of the row.
+                    guard select == nil, !song.isStream, context != .queue else { return }
                     longPressed = true
                     state.editTags(song)
                     // A long press that ends off the row sends no tap, which would leave the next tap ignored.
