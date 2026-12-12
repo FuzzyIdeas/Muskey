@@ -1488,7 +1488,7 @@ final class HUDPanel: NSPanel {
     func setInteraction(clickable: Bool, keyboard: Bool) {
         let clickable = clickable && !headless, keyboard = keyboard && !headless
         wantsClicks = clickable
-        watchPointer(clickable)
+        watchPointer(clickable || albumsOpen)
         updatePassThrough()
         takesKeyboard = keyboard
         if keyboard { makeKey() }
@@ -1499,13 +1499,22 @@ final class HUDPanel: NSPanel {
     /// the pointer over the margin counted as over the HUD, which took its keys.
     private var wantsClicks = false
     private var pointerMonitors: [Any] = []
+    /// Albums takes the clicks over the glass while it shows, whatever the layout under it asks for. A listen that
+    /// ended under Albums used to turn the clicks off, and they went to the app behind the HUD.
+    var albumsOpen = false {
+        didSet {
+            guard albumsOpen != oldValue, !headless else { return }
+            watchPointer(wantsClicks || albumsOpen)
+            updatePassThrough()
+        }
+    }
 
     func updatePassThrough() {
         // While the button is held after a press on the glass, the panel keeps the mouse, since a fast drag can take
         // the pointer past the edge of the glass before the panel catches up with it.
         // So does a riffle of Albums, which can leave the glass too.
         let held = pressStart != nil || (stagePressed && NSEvent.pressedMouseButtons & 1 != 0)
-        let ignore = !held && !(wantsClicks && overGlass(NSEvent.mouseLocation))
+        let ignore = !held && !((wantsClicks || albumsOpen && !headless) && overGlass(NSEvent.mouseLocation))
         if ignoresMouseEvents != ignore {
             ignoresMouseEvents = ignore
             if TestFlags.has("--log-keys") {
@@ -2044,6 +2053,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.overRecord = false
             if model.library.view == .recents { showLibraryRecents() }
             withAnimation(Self.glassResize) { model.libraryShown = true }
+            panel.albumsOpen = true
             model.library.open()
             // The HUD takes the keyboard while Albums shows, so ← → ↩ and Escape work with the pointer anywhere.
             panel.makeKey()
@@ -2059,6 +2069,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard model.libraryShown else { return }
             model.library.closed()
             withAnimation(Self.glassResize) { model.libraryShown = false }
+            panel.albumsOpen = false
             log("albums: closed")
             if Self.logKeys {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
@@ -10992,6 +11003,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lyricsSong = nil
         lyricsSync.end()
         updateLyricsClock(shown: model.shown)
+        // The HUD fades out with Albums still in it, and lets the clicks through while it does.
+        panel.albumsOpen = false
         panel.setInteraction(clickable: false, keyboard: false)
         session += 1
         state = .idle
