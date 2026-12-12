@@ -134,6 +134,11 @@ final class PadTagTableTests: SongsFaceTestCase {
 
     private func cell(_ field: String, _ row: Int) -> XCUIElement { app.descendants(matching: .any)["tag-cell-\(field)-\(row)"] }
 
+    /// An item of a cell's menu, rather than the bar's button for the same key.
+    private func menuItem(_ label: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == %@ AND NOT (identifier BEGINSWITH 'tag-')", label)).firstMatch
+    }
+
     private func openTable() {
         XCUIDevice.shared.orientation = .landscapeLeft
         launch("songs")
@@ -144,15 +149,21 @@ final class PadTagTableTests: SongsFaceTestCase {
 
     func testTypingFillsEveryPickedCellAndUndoTakesItBack() {
         openTable()
+        XCTAssertTrue(app.staticTexts["Low Tide"].exists, "the songs of one album are named by their album")
         cell("genre", 0).tap()
         XCUIElement.perform(withKeyModifiers: .shift) { self.cell("genre", 2).tap() }
         XCTAssertTrue(cell("genre", 1).isSelected, "⇧ with a tap picks the cells between")
-        app.typeText("Folk")
-        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+        shot("tag-table-picked")
+        // A tap on one of the picked cells edits it, and the text goes into every picked cell.
+        cell("genre", 1).tap()
+        let field = app.textFields["tag-field"]
+        XCTAssertTrue(field.appears(within: 3))
+        field.typeText("Folk")
+        shot("tag-table-typing")
+        field.typeText("\n")
         for row in 0 ... 2 { XCTAssertTrue(poll(2) { self.cell("genre", row).label == "Folk" }, "row \(row): \(cell("genre", row).label)") }
-        shot("tag-table-typed")
-        app.typeKey("z", modifierFlags: .command)
-        for row in 0 ... 2 { XCTAssertTrue(poll(2) { self.cell("genre", row).label != "Folk" }) }
+        app.buttons["tag-undo"].tap()
+        for row in 0 ... 2 { XCTAssertTrue(poll(2) { self.cell("genre", row).label != "Folk" }, "undo takes back every cell") }
     }
 
     func testCopiedTitlesPasteIntoTheAlbumColumn() {
@@ -160,11 +171,17 @@ final class PadTagTableTests: SongsFaceTestCase {
         let titles = (0 ... 1).map { cell("title", $0).label }
         cell("title", 0).tap()
         XCUIElement.perform(withKeyModifiers: .shift) { self.cell("title", 1).tap() }
-        app.typeKey("c", modifierFlags: .command)
+        cell("title", 0).press(forDuration: 1.2)
+        let copy = menuItem("Copy")
+        XCTAssertTrue(copy.appears(within: 3), "a cell's menu has Copy")
+        copy.tap()
         cell("album", 0).tap()
-        app.typeKey("v", modifierFlags: .command)
+        cell("album", 0).press(forDuration: 1.2)
+        let paste = menuItem("Paste")
+        XCTAssertTrue(paste.appears(within: 3))
+        paste.tap()
         XCTAssertTrue(poll(2) { self.cell("album", 0).label == titles[0] }, cell("album", 0).label)
-        XCTAssertTrue(cell("album", 1).label == titles[1], "the second value goes down the column")
+        XCTAssertEqual(cell("album", 1).label, titles[1], "the second value goes down the column")
         shot("tag-table-pasted")
     }
 
@@ -175,7 +192,11 @@ final class PadTagTableTests: SongsFaceTestCase {
         let moved = cell("title", last).label
         let handle = app.descendants(matching: .any)["tag-handle-\(last)"]
         let top = app.descendants(matching: .any)["tag-handle-0"]
-        handle.press(forDuration: 0.2, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 0.3)
+        // A screenshot during the drag is taken from outside the simulator, while the row is held over its new place.
+        if let dir = ProcessInfo.processInfo.environment["SONGS_SHOTS"] {
+            try? Data().write(to: URL(fileURLWithPath: dir).appendingPathComponent("drag-start"))
+        }
+        handle.press(forDuration: 0.2, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 3)
         XCTAssertTrue(poll(3) { self.cell("title", 0).label == moved }, "the dragged song is first: \(cell("title", 0).label)")
         for row in 0 ... last { XCTAssertEqual(cell("track", row).label, "\(row + 1)") }
         shot("tag-table-reordered")

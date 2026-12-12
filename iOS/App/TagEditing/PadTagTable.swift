@@ -18,6 +18,9 @@ struct PadTagTable: View {
     @State private var dragging: (id: String, start: Int, offset: CGFloat)?
     @State private var frames: [TagCell: CGRect] = [:]
     @State private var clipboard: (text: String, values: [String])?
+    /// The text of the open field: what every picked cell holds, or nothing when they differ.
+    @State private var fieldText = ""
+    @State private var fieldMixed = false
     /// The far corner of a selection that ⇧ and the arrows grow from the anchor.
     @State private var corner: TagCell?
     @FocusState private var tableFocused: Bool
@@ -111,12 +114,14 @@ struct PadTagTable: View {
             Spacer()
             Button("Copy") { copy() }
                 .keyboardShortcut("c", modifiers: .command)
+                .accessibilityIdentifier("tag-copy-key")
                 .disabled(editing != nil || editor.draft.selection.isEmpty)
                 .opacity(0)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
             Button("Paste") { paste() }
                 .keyboardShortcut("v", modifiers: .command)
+                .accessibilityIdentifier("tag-paste-key")
                 .disabled(editing != nil || editor.draft.selection.isEmpty)
                 .opacity(0)
                 .frame(width: 0, height: 0)
@@ -150,6 +155,8 @@ struct PadTagTable: View {
 
     private var title: String {
         if case let .album(name) = editor.mode { return name }
+        // The songs of one album, opened from one of them, are named by their album.
+        if let album = editor.draft.shared(.album), !album.isEmpty { return album }
         return "\(editor.draft.rows.count) songs"
     }
 
@@ -288,7 +295,12 @@ struct PadTagTable: View {
                 }
             }
             if editing == cell {
-                TextField(cell.field.name, text: Binding(get: { editor.draft[cell] }, set: { editor.draft.type($0, at: cell, remember: false) }))
+                TextField(cell.field.name, text: Binding(get: { fieldText }, set: { text in
+                    // A field that gets the focus can hand its text back unchanged, which must not reach the other cells.
+                    guard text != fieldText else { return }
+                    fieldText = text
+                    editor.draft.type(text, at: cell, remember: false)
+                }), prompt: Text(fieldMixed ? "Mixed" : "").foregroundStyle(Theme.muted.opacity(0.5)))
                     .font(Theme.font(16, .medium))
                     .foregroundStyle(Theme.ink)
                     .keyboardType(cell.field.numeric ? .numberPad : .default)
@@ -338,7 +350,8 @@ struct PadTagTable: View {
             }
             .disabled(!row.editable)
         }
-        .accessibilityElement(children: .combine)
+        // The cell reads as one element, except while its field is open, which then takes the text.
+        .accessibilityElement(children: editing == cell ? .contain : .combine)
         .accessibilityIdentifier("tag-cell-\(cell.field.rawValue)-\(editor.draft.index(of: cell.row) ?? 0)")
         .accessibilityAddTraits(picked ? .isSelected : [])
     }
@@ -372,7 +385,13 @@ struct PadTagTable: View {
         guard let i = editor.draft.index(of: cell.row), editor.draft.rows[i].editable else { return }
         editor.draft.checkpoint()
         if !editor.draft.selection.contains(cell) { editor.draft.pick(cell) }
-        if let text { editor.draft.type(text, at: cell, remember: false) }
+        let picked = editor.draft.selection.contains(cell) ? Set(editor.draft.selection.map { editor.draft[$0] }) : [editor.draft[cell]]
+        fieldMixed = picked.count > 1
+        fieldText = fieldMixed ? "" : editor.draft[cell]
+        if let text {
+            fieldText = text
+            editor.draft.type(text, at: cell, remember: false)
+        }
         editing = cell
         fieldFocused = cell
     }
