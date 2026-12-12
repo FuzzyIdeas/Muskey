@@ -1523,35 +1523,93 @@ private struct ReportsRowsUnderTitleRow: ViewModifier {
     }
 }
 
-/// A blur behind the title row while a grid's rows sit under it, across the whole row, which fades out a little below
-/// it, so the tabs and buttons stay readable over the covers and records. SwiftUI's edge effect under a bar always ends
-/// in a hard line on macOS, whatever its style, and a SwiftUI material also blurs the desktop behind the window, which
-/// greyed the band over a dark desktop. The blur here takes only what the window draws.
+/// A blur behind the title row while a grid's rows sit under it, across the whole row, like the blur under a toolbar
+/// in macOS 27: the rows blur more the closer they get to the top edge and turn sharp again a little below the row,
+/// under a light tint of the glass that keeps the tabs and buttons readable. SwiftUI's edge effect under a bar ends in
+/// a hard line on macOS, whatever its style, and a material blurs evenly, which left a band.
 private struct TitleRowBlur: View {
     @Environment(\.libraryCorner) private var corner
+    @Environment(\.colorScheme) private var colorScheme
+
+    static var height: CGFloat { AlbumsGlass.header + 20 }
 
     var body: some View {
-        WindowContentBlur()
-            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.5),
-                                         .init(color: .black.opacity(0.75), location: 0.65), .init(color: .black.opacity(0.4), location: 0.8),
-                                         .init(color: .black.opacity(0.12), location: 0.92), .init(color: .clear, location: 1)],
-                                 startPoint: .top, endPoint: .bottom))
-            .frame(height: AlbumsGlass.header + 16)
-            .clipShape(UnevenRoundedRectangle(topLeadingRadius: corner, topTrailingRadius: corner, style: .continuous))
-            .allowsHitTesting(false)
+        let dark = colorScheme == .dark
+        ZStack(alignment: .top) {
+            VariableBlur(radius: 12)
+            LinearGradient(stops: [.init(color: tint(dark).opacity(dark ? 0.45 : 0.6), location: 0),
+                                   .init(color: tint(dark).opacity(dark ? 0.25 : 0.35), location: 0.45),
+                                   .init(color: tint(dark).opacity(0), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+        }
+        .frame(height: Self.height)
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: corner, topTrailingRadius: corner, style: .continuous))
+        .allowsHitTesting(false)
+    }
+
+    /// The colour of the glass: warm white in light mode, near black in dark mode.
+    private func tint(_ dark: Bool) -> Color {
+        dark ? Color(red: 0.08, green: 0.05, blue: 0.06) : Color(red: 0.99, green: 0.95, blue: 0.93)
     }
 }
 
-private struct WindowContentBlur: NSViewRepresentable {
-    func makeNSView(context _: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.blendingMode = .withinWindow
-        view.material = .underWindowBackground
-        view.state = .active
-        return view
+/// A blur whose radius grows from nothing at the bottom to `radius` at the top, through Core Animation's variable blur
+/// filter on a backdrop layer, which blurs what the window draws behind it. Both are private, so without them the
+/// view draws nothing and the title row only has its tint.
+private struct VariableBlur: NSViewRepresentable {
+    let radius: CGFloat
+
+    func makeNSView(context _: Context) -> VariableBlurView { VariableBlurView(radius: radius) }
+
+    func updateNSView(_: VariableBlurView, context _: Context) {}
+}
+
+final class VariableBlurView: NSView {
+    init(radius: CGFloat) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        guard let backdropClass = NSClassFromString("CABackdropLayer") as? CALayer.Type,
+              let filterClass = NSClassFromString("CAFilter") as? NSObject.Type,
+              filterClass.responds(to: NSSelectorFromString("filterWithType:")),
+              let filter = filterClass.perform(NSSelectorFromString("filterWithType:"), with: "variableBlur")?.takeUnretainedValue() as? NSObject
+        else { return }
+        filter.setValue(radius, forKey: "inputRadius")
+        filter.setValue(Self.mask, forKey: "inputMaskImage")
+        filter.setValue(true, forKey: "inputNormalizeEdges")
+        let backdrop = backdropClass.init()
+        backdrop.filters = [filter]
+        layer?.addSublayer(backdrop)
     }
 
-    func updateNSView(_: NSVisualEffectView, context _: Context) {}
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.sublayers?.first?.frame = bounds
+        CATransaction.commit()
+    }
+
+    override func hitTest(_: NSPoint) -> NSView? { nil }
+
+    /// Full blur over the top third, then an eased fall to none at the bottom, so no edge shows where it ends.
+    private static let mask: CGImage? = {
+        let height = 128
+        guard let context = CGContext(data: nil, width: 1, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
+                                      bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue)
+        else { return nil }
+        for row in 0 ..< height {
+            // CoreGraphics counts rows up from the bottom.
+            let fromTop = 1 - (Double(row) + 0.5) / Double(height)
+            let t = min(1, max(0, (fromTop - 0.3) / 0.7))
+            let alpha = 1 - t * t * (3 - 2 * t)
+            context.setFillColor(CGColor(gray: 0, alpha: alpha))
+            context.fill(CGRect(x: 0, y: row, width: 1, height: 1))
+        }
+        return context.makeImage()
+    }()
 }
 
 /// The albums as covers in rows, the album picked filled in. A click on a cover picks its album, a click on the album
