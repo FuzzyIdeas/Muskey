@@ -516,14 +516,19 @@ private final class CabinetTicker: NSObject {
 // MARK: Covers
 
 /// The covers of the albums near the front, made small off the main thread from the covers that the iPhone gets too.
+/// The sleeves show each cover with the worn styles of its sleeve drawn in, the same styles that the album's sleeve has
+/// on the iPhone. The record's label and the list of artists show the clean cover.
 @MainActor final class CabinetCovers: ObservableObject {
     @Published private(set) var images: [String: NSImage] = [:]
+    @Published private(set) var clean: [String: NSImage] = [:]
     private var asked: Set<String> = []
     /// Albums without a cover, or whose tags weren't read when it was asked for.
     private var missing: Set<String> = []
 
     /// The longest side of a cover, in pixels: twice the front sleeve, for Retina screens.
-    static let pixels = 2 * Int(CabinetLayout.side)
+    nonisolated static let pixels = 2 * Int(CabinetLayout.side)
+    /// The longest side of a clean cover, for the record's label.
+    nonisolated static let cleanPixels = 2 * Int(CabinetLayout.side * CabinetRecord.label)
     static let reach = 14
 
     func request(_ albums: [MacAlbum], around front: Int) {
@@ -538,12 +543,16 @@ private final class CabinetTicker: NSObject {
             asked.insert(album.id)
             Task { @MainActor [weak self] in
                 let data = await WebLibrary.shared.cover(of: album)
-                let image = await Task.detached(priority: .userInitiated) { data.flatMap { Self.small($0, pixels: Self.pixels) } }.value
+                let wear = SleeveWear.of(album: album.id)
+                let made = await Task.detached(priority: .userInitiated) { () -> (NSImage, NSImage)? in
+                    guard let data, let cover = Self.small(data, pixels: Self.pixels), let label = Self.small(data, pixels: Self.cleanPixels)
+                    else { return nil }
+                    return (Self.worn(cover, wear: wear), Self.image(label))
+                }.value
                 guard let self else { return }
                 asked.remove(album.id)
-                if let image {
-                    if images.count > 240 { images.removeAll() }
-                    images[album.id] = image
+                if let (sleeve, label) = made {
+                    keep(sleeve, label, for: album.id)
                 } else {
                     missing.insert(album.id)
                 }
@@ -554,19 +563,36 @@ private final class CabinetTicker: NSObject {
     /// Covers that were missing are asked for again once more tags were read.
     func retryMissing() { missing.removeAll() }
 
-    nonisolated static func small(_ data: Data, pixels: Int) -> NSImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                  kCGImageSourceCreateThumbnailFromImageAlways: true,
-                  kCGImageSourceThumbnailMaxPixelSize: pixels,
-                  kCGImageSourceCreateThumbnailWithTransform: true,
-              ] as CFDictionary)
-        else { return nil }
-        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+    private func keep(_ sleeve: NSImage, _ label: NSImage, for id: String) {
+        if images.count > 240 {
+            images.removeAll()
+            clean.removeAll()
+        }
+        images[id] = sleeve
+        clean[id] = label
     }
 
+    nonisolated static func small(_ data: Data, pixels: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: pixels,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ] as CFDictionary)
+    }
+
+    /// The cover with the styles of its sleeve drawn in, or the clean cover when they can't be drawn.
+    nonisolated static func worn(_ cover: CGImage, wear: SleeveWear) -> NSImage {
+        image(SleeveStyleDrawing.draw(cover, wear: wear, pixels: pixels) ?? cover)
+    }
+
+    nonisolated static func image(_ cg: CGImage) -> NSImage { NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)) }
+
     /// Covers for renders, which have no files to read.
-    func set(_ image: NSImage, for id: String) { images[id] = image }
+    func set(_ image: NSImage, for id: String) {
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+        keep(Self.worn(cg, wear: SleeveWear.of(album: id)), image, for: id)
+    }
 }
 
 // MARK: Layout
@@ -629,7 +655,8 @@ struct CabinetLayout: Equatable {
         return min(max(step, spread), max(step, Self.maxSpread))
     }
     var front: CGRect { CGRect(x: centre.x - side / 2, y: centre.y - side / 2, width: side, height: side) }
-    var radius: CGFloat { (side * 0.02).rounded() }
+    /// As round as the iPhone's sleeves.
+    var radius: CGFloat { (side * 0.025).rounded() }
     var pointsPerAlbum: Double { SleeveFlowMotion.pointsPerAlbum(side: Double(side)) }
     var screenLength: Double { Double(size.width) }
 
@@ -925,7 +952,7 @@ private struct ArtistList: View {
         let first = artist.albums[0]
         return HStack(spacing: 10) {
             Group {
-                if let cover = covers.images[first.id] {
+                if let cover = covers.clean[first.id] {
                     Image(nsImage: cover).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
                 } else {
                     palette.ink.opacity(0.08)
@@ -1049,8 +1076,15 @@ private struct CabinetStage: View {
                 ForEach(Array(albums[lo ... hi].enumerated()), id: \.element.id) { offset, album in
                     let d = Double(lo + offset) - pos
                     let placement = (d < 0 ? sides.before : sides.after).place(d)
-                    CabinetSleeve(album: album, cover: covers.images[album.id], side: side, radius: layout.radius, palette: palette)
+                    let cover = covers.images[album.id]
+                    CabinetSleeve(album: album, cover: cover, side: side, radius: layout.radius, palette: palette)
                         .equatable()
+                        .overlay {
+                            // The shrink wrap's sheen, which slides as the sleeve tilts. A sleeve without a cover has no styles.
+                            if cover != nil, let sheen = SleeveWear.of(album: album.id).sheen {
+                                SleeveSheenBands(shape: sheen, side: side, radius: layout.radius, offset: d, vertical: false)
+                            }
+                        }
                         .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade)) }
                         .projectionEffect(ProjectionTransform(placement.transform))
                         .opacity(placement.opacity)
@@ -1060,7 +1094,7 @@ private struct CabinetStage: View {
                 let placement = geometry.place(Double(front) - pos)
                 let record = side * 0.92
                 // One record for whichever sleeve is in front, behind it, so the records don't pile up in the stacks.
-                CabinetRecord(cover: covers.images[albums[front].id], size: record)
+                CabinetRecord(cover: covers.clean[albums[front].id], size: record)
                     .offset(x: side * (1 + CabinetLayout.peek) - record)
                     .frame(width: side, height: side, alignment: .leading)
                     .projectionEffect(ProjectionTransform(placement.transform))
@@ -1148,6 +1182,9 @@ private struct CabinetRecord: View {
     let cover: NSImage?
     let size: CGFloat
 
+    /// The label's share of the record.
+    nonisolated static let label: CGFloat = 0.36
+
     var body: some View {
         ZStack {
             Circle().fill(Color(white: 0.06))
@@ -1166,7 +1203,7 @@ private struct CabinetRecord: View {
                     Color(white: 0.3)
                 }
             }
-            .frame(width: size * 0.36, height: size * 0.36)
+            .frame(width: size * Self.label, height: size * Self.label)
             .clipShape(Circle())
             Circle().fill(Color(white: 0.02)).frame(width: size * 0.025, height: size * 0.025)
         }

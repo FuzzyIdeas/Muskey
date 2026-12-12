@@ -53,11 +53,12 @@ enum SleeveStyle: String, CaseIterable, Sendable {
     static let drawingOrder: [SleeveStyle] = [.sunfade, .offset, .matte, .linen, .cockle, .bow, .ringwear, .crease, .cracked,
                                               .sticker, .pencil, .shelfwear, .fingerprint, .gloss, .bevel, .shrink, .dogear]
 
-    /// With mocks, `--sleeve-style=crease` draws one style on every sleeve, `--sleeve-style=crease,linen` a pair, and
+    /// With mocks or renders, `--sleeve-style=crease` draws one style on every sleeve, `--sleeve-style=crease,linen` a pair, and
     /// `--sleeve-style=none` leaves every sleeve clean.
     static let forced: [SleeveStyle]? = {
         let args = ProcessInfo.processInfo.arguments
-        guard args.contains("--mock"), let flag = args.first(where: { $0.hasPrefix("--sleeve-style=") }) else { return nil }
+        guard args.contains("--mock") || args.contains("--render"), let flag = args.first(where: { $0.hasPrefix("--sleeve-style=") })
+        else { return nil }
         return flag.dropFirst(15).split(separator: ",").compactMap { SleeveStyle(rawValue: String($0)) }
     }()
 }
@@ -163,34 +164,17 @@ struct SleeveSheenShape: Hashable, Sendable {
     }
 }
 
-/// The shrink wrap's sheen over a sleeve of the riffle. It slides along the flow as the sleeve tilts toward the stacks,
-/// as a reflection on the plastic would, while the rest of the style stays drawn in the cover. A sleeve without a cover
-/// gets no styles, so it gets no sheen either.
-struct SleeveSheen: View {
-    let song: Song?
+/// The shrink wrap's sheen over a sleeve of a riffle. It slides along the flow as the sleeve tilts toward the stacks,
+/// as a reflection on the plastic would, while the rest of the style stays drawn in the cover.
+struct SleeveSheenBands: View {
     let shape: SleeveSheenShape
     let side: CGFloat
     let radius: CGFloat
     /// How far the sleeve stands from the front one, in albums, which sets its tilt.
     let offset: Double
     let vertical: Bool
-    @Environment(AppModel.self) private var model
-    @State private var covered = false
 
     var body: some View {
-        if covered || song.map({ model.artwork.cachedThumbnail($0) != nil }) == true {
-            sheen
-        } else {
-            Color.clear
-                .allowsHitTesting(false)
-                .task(id: song?.coverID) {
-                    guard let song else { return }
-                    covered = await model.artwork.thumbnail(for: song) != nil
-                }
-        }
-    }
-
-    private var sheen: some View {
         let tilt = min(max(offset, -1), 1)
         let slide = -tilt * 0.5 * side
         let n = CGPoint(x: cos(shape.angle), y: sin(shape.angle))

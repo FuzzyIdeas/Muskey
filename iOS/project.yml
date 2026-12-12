@@ -63,6 +63,11 @@ targets:
       # The vinyl cabinet's motion and geometry, the same as the Mac's album cabinet.
       - path: ../Sources/SleeveFlow.swift
         group: Mac
+      # The worn styles of the sleeves, drawn the same on the Mac.
+      - path: ../Sources/SleeveStyles.swift
+        group: Mac
+      - path: ../Sources/SleeveStyleDrawing.swift
+        group: Mac
       - path: ../Sources/HeardLyrics.swift
         group: Mac
       - path: ../Sources/HostedModels.swift
