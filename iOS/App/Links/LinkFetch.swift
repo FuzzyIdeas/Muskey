@@ -191,6 +191,8 @@ enum LinkFile {
         var artist: String?
         var album: String?
         var cover: String?
+        /// The page that the song was downloaded from and its album's link, which the file keeps.
+        var links: SourceLinks.Pair? = nil
     }
 
     /// `Artist - Title`, without the characters that a file name can't hold.
@@ -247,6 +249,6 @@ enum LinkFile {
             item(.commonIdentifierAlbumName, names.album.flatMap { $0.isEmpty ? nil : $0 as NSString }),
             item(.commonIdentifierArtwork, cover as NSData?),
             item(.iTunesMetadataEncodingTool, AlbumNames.encoder as NSString),
-        ].compactMap { $0 }
+        ].compactMap { $0 } + SourceLinks.items(names.links)
     }
 }

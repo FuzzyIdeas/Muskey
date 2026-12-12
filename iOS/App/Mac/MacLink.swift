@@ -590,6 +590,8 @@ final class MacLink: MacService {
 
     private func keep(_ library: MacWire.Library, of id: String) {
         listings[id] = library
+        // The Mac's Online key lookup also lets the iPhone ask Noiseblend for the Spotify pages of the links.
+        if id == current?.id { UserDefaults.standard.set(library.online == true, forKey: OnlineLinks.allowedKey) }
         try? FileManager.default.createDirectory(at: Self.listingURL(id).deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(library).write(to: Self.listingURL(id), options: .atomic)
     }
@@ -1212,6 +1214,8 @@ final class MacLink: MacService {
             body["artist"] = names.artist
             body["album"] = names.album
             body["cover"] = names.cover
+            body["source"] = names.source
+            body["albumSource"] = names.albumSource
         }
         var job: MacWire.Job = try await post("/api/open", body, mac: mac)
         guard let id = job.job else { throw Failure.mac(job.error ?? "The Mac couldn't download the link") }

@@ -65,6 +65,8 @@ enum MacWire {
         var full: Bool
         /// The folder that is also the Mac's Synced folder, empty when none is. Missing from Macs too old to say.
         var synced: String?
+        /// The Mac has Online key lookup on, so the iPhone may ask Noiseblend for the Spotify pages of its links.
+        var online: Bool?
     }
 
     /// `POST /api/library/trash`: what the Mac did with each path that the iPhone sent, songs of its folders and files
@@ -96,6 +98,9 @@ enum MacWire {
         var bpm: Double?
         var melodyLow: Double?
         var melodyHigh: Double?
+        /// The page that the song was downloaded from and its album's link, for a song that Muskey downloaded.
+        var source: String?
+        var albumSource: String?
 
         /// The song as the songs face lists it. Songs without tags are grouped under their folder's name.
         func song(macID: String) -> Song {
@@ -103,7 +108,8 @@ enum MacWire {
             return Song(id: "mac:\(macID):\(path)", source: .mac(macID: macID, songID: path), title: title,
                         artist: artist ?? folder, album: album ?? folder, trackNumber: track, discNumber: max(disc, 1),
                         duration: duration, size: size, key: key, bpm: bpm, melodyLow: melodyLow, melodyHigh: melodyHigh, contentHash: hash,
-                        untagged: artist == nil, albumFromFolder: artist != nil && album == nil)
+                        untagged: artist == nil, albumFromFolder: artist != nil && album == nil,
+                        sourceLink: SourceLinks.clean(source), albumSourceLink: SourceLinks.clean(albumSource))
         }
     }
 
@@ -161,6 +167,18 @@ enum MacWire {
         var artist: String?
         var album: String?
         var cover: String?
+        /// The page that the file keeps as the song's: its Spotify page for a Spotify song, whose link is a search.
+        var source: String? = nil
+        /// The link of the playlist or the album that the song is part of.
+        var albumSource: String? = nil
+
+        /// The names of `of(_:in:)` with the links that the downloaded file keeps.
+        static func download(_ entry: LinkDetails.Entry, in details: LinkDetails) -> LinkNames {
+            var names = of(entry, in: details) ?? LinkNames()
+            names.source = SourceLinks.songSource(link: entry.link, uri: entry.uri)
+            names.albumSource = details.kind == .list ? details.link ?? details.uri : nil
+            return names
+        }
 
         /// A Spotify song keeps the names that Spotify gives it, and the cover of its album.
         static func of(_ entry: LinkDetails.Entry, in details: LinkDetails) -> LinkNames? {

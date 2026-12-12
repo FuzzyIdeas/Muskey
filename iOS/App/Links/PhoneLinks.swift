@@ -106,7 +106,7 @@ final class PhoneLinks: PhoneLinkService {
             bytes = Int64((try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         }
 
-        let named = Self.names(names, page: page)
+        let named = Self.names(names, page: page, link: link)
         let cover = await Self.coverJPEG(named.cover)
         let ext = source.pathExtension.isEmpty ? (audio.ext ?? "m4a") : source.pathExtension
         let file = try await LinkFile.finish(source, ext: ext, names: named, cover: cover, into: destination ?? Library.folder)
@@ -166,7 +166,9 @@ final class PhoneLinks: PhoneLinkService {
                     Task { @MainActor in run.part(index, max(part, from)) }
                 }
                 let tags = AlbumTags(title: songs[index].title, artist: songs[index].artist ?? albumArtist, album: album, albumArtist: albumArtist,
-                                     track: index + 1, tracks: entries.count)
+                                     track: index + 1, tracks: entries.count,
+                                     links: SourceLinks.Pair(song: SourceLinks.songSource(link: entries[index].link, uri: entries[index].uri),
+                                                             album: link.absoluteString))
                 let target = Library.folder.appending(path: places[index])
                 let wrote = await AlbumNames.write(song.file, tags: tags, cover: cover, to: target) != nil
                 if wrote {
@@ -260,12 +262,14 @@ final class PhoneLinks: PhoneLinkService {
         return nil
     }
 
-    /// A Spotify song keeps the names that Spotify gives it; a video is named from its page, as on the Mac.
-    nonisolated static func names(_ given: MacWire.LinkNames?, page: YTDLPPage) -> LinkFile.Names {
+    /// A Spotify song keeps the names that Spotify gives it; a video is named from its page, as on the Mac. The file
+    /// keeps the link that it was downloaded from, or the Spotify page that `given` names for a song from a search.
+    nonisolated static func names(_ given: MacWire.LinkNames?, page: YTDLPPage, link: URL? = nil) -> LinkFile.Names {
         let named = YTDLPParse.song(page)
         let title = given?.title ?? named.title.map(YTDLPParse.plainTitle) ?? page.title ?? "Song"
+        let links = SourceLinks.Pair(song: given?.source ?? link?.absoluteString, album: given?.albumSource)
         return LinkFile.Names(title: title, artist: given?.artist ?? named.artist, album: given?.album ?? page.album,
-                              cover: given?.cover ?? YTDLPParse.cover(page.thumbnails, fallback: page.thumbnail))
+                              cover: given?.cover ?? YTDLPParse.cover(page.thumbnails, fallback: page.thumbnail), links: links.isEmpty ? nil : links)
     }
 
     /// The cover as JPEG, which M4A tags hold; YouTube's thumbnails are often WebP.

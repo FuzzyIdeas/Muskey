@@ -968,7 +968,7 @@ final class SongsState {
         playingAll = LinkJob(url: list, progress: 0)
         Task {
             do {
-                let file = try await fetch(url, names: .of(first, in: details)) { progress in
+                let file = try await fetch(url, names: .download(first, in: details)) { progress in
                     Task { @MainActor [weak self] in
                         guard let self, self.playingAll?.url == list, self.playingAll?.failed == false else { return }
                         self.playingAll?.progress = progress
@@ -1230,7 +1230,7 @@ final class SongsState {
             pending = pending.dropFirst()
             guard canDownload, let url = URL(string: entry.link) else { continue }
             do {
-                let file = try await fetch(url, names: .of(entry, in: details)) { _ in }
+                let file = try await fetch(url, names: .download(entry, in: details)) { _ in }
                 guard !Task.isCancelled else { return }
                 let song = await importFile(file)
                 ids.insert(song.id)

@@ -48,6 +48,10 @@ struct Song: Identifiable, Hashable, Codable, Sendable {
     /// Add downloads to Apple Music moves such a song from the top of the folder into the place that Music gives it, so this
     /// still marks it there. Nil for the songs of an index written before it was read.
     var downloadedAlone: Bool?
+    /// The page that the song was downloaded from, and the link of its album or playlist, which Muskey keeps in the
+    /// files that it downloads.
+    var sourceLink: String? = nil
+    var albumSourceLink: String? = nil
 
     var isLocal: Bool {
         if case .local = source { return true }

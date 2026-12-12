@@ -309,7 +309,7 @@ private struct SongsLinkEntryRow: View {
 
     private func download() {
         guard let url = URL(string: entry.link) else { return }
-        state.download(url, names: .of(entry, in: details))
+        state.download(url, names: .download(entry, in: details))
     }
 }
 

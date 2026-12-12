@@ -60,6 +60,11 @@ targets:
         group: Mac
       - path: ../Shared/AlbumStatus.swift
         group: Mac
+      # The link that a song was downloaded from, kept in its file, and the links of the pages to other sites.
+      - path: ../Sources/SourceLinks.swift
+        group: Mac
+      - path: ../Sources/OnlineLinks.swift
+        group: Mac
       # The vinyl cabinet's motion and geometry, the same as the Mac's album cabinet.
       - path: ../Sources/SleeveFlow.swift
         group: Mac

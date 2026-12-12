@@ -344,9 +344,14 @@ final class Library {
         var song: Song
     }
 
-    /// The second index. The first one was written before the track and disc numbers of M4A files were read, so every
-    /// song in it has track 0 and its albums are in the order of their titles.
+    /// The third index. The first one was written before the track and disc numbers of M4A files were read, so every
+    /// song in it has track 0 and its albums are in the order of their titles. The second one was written before the
+    /// links that songs were downloaded from were read.
     private nonisolated static var indexURL: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("library-index-3.json")
+    }
+
+    private nonisolated static var secondIndexURL: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("library-index-2.json")
     }
 
@@ -357,14 +362,15 @@ final class Library {
     private nonisolated static func loadIndex() -> [String: ScannedFile] {
         let decode = { (url: URL) in (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String: ScannedFile].self, from: $0) } }
         if let index = decode(indexURL) { return index }
-        // The songs of the first index show at once, and with no date that matches, every file is read again.
-        guard var index = decode(firstIndexURL) else { return [:] }
+        // The songs of an older index show at once, and with no date that matches, every file is read again.
+        guard var index = decode(secondIndexURL) ?? decode(firstIndexURL) else { return [:] }
         for rel in index.keys { index[rel]?.modified = -1 }
         return index
     }
 
     private nonisolated static func saveIndex(_ index: [String: ScannedFile]) {
         try? JSONEncoder().encode(index).write(to: indexURL, options: .atomic)
+        try? FileManager.default.removeItem(at: secondIndexURL)
         try? FileManager.default.removeItem(at: firstIndexURL)
     }
 
@@ -432,7 +438,9 @@ final class Library {
         }
         var disc = 1
         var fromMuskey = false
-        if let all = try? await asset.load(.metadata) {
+        let all = (try? await asset.load(.metadata)) ?? []
+        let links = await SourceLinks.read(all)
+        do {
             for item in all {
                 guard let identifier = item.identifier else { continue }
                 if identifier == .iTunesMetadataEncodingTool || identifier == .id3MetadataEncodedWith {
@@ -463,7 +471,7 @@ final class Library {
                     album: album.isEmpty ? (folderName == "Documents" ? "iPhone" : folderName) : album,
                     trackNumber: track, discNumber: disc, duration: duration.isFinite ? duration : 0, size: size,
                     contentHash: ContentHash.of(file), untagged: artist.isEmpty, albumFromFolder: !artist.isEmpty && album.isEmpty,
-                    downloadedAlone: fromMuskey && track == 0)
+                    downloadedAlone: fromMuskey && track == 0, sourceLink: links.song, albumSourceLink: links.album)
     }
 }
 

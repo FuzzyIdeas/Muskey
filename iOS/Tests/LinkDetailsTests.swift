@@ -55,8 +55,12 @@ final class LinkAnswerTests: XCTestCase {
         XCTAssertEqual(song.artist, "Rick Astley")
         XCTAssertEqual(song.link, "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
         XCTAssertEqual(timeText(song.duration ?? 0), "3:33")
-        // A YouTube song keeps the names that its page gives.
+        // A YouTube song keeps the names that its page gives, and its file keeps the video's link.
         XCTAssertNil(MacWire.LinkNames.of(song, in: details))
+        let download = MacWire.LinkNames.download(song, in: details)
+        XCTAssertEqual(download.source, "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        XCTAssertNil(download.albumSource)
+        XCTAssertNil(download.title)
     }
 
     func testSpotifyAlbum() throws {
@@ -81,6 +85,11 @@ final class LinkAnswerTests: XCTestCase {
         let names = try XCTUnwrap(MacWire.LinkNames.of(entries[0], in: details))
         XCTAssertEqual(names, MacWire.LinkNames(title: "Give Life Back to Music", artist: "Daft Punk", album: "Random Access Memories",
                                                cover: "https://image-cdn-fa.spotifycdn.com/image/ab67616d00001e029b9b36b0e22870b9f542d937"))
+        // The file keeps the song's Spotify page rather than the search that it downloads from, and the album's link.
+        let download = MacWire.LinkNames.download(entries[0], in: details)
+        XCTAssertEqual(download.source, "https://open.spotify.com/track/0dEIca2nhcxDUV8C5QkPYb")
+        XCTAssertEqual(download.albumSource, "https://open.spotify.com/album/4m2880jivSbbyEGAKfITCa")
+        XCTAssertEqual(download.title, "Give Life Back to Music")
     }
 
     func testSpotifyPlaylistHasNoAlbum() throws {
