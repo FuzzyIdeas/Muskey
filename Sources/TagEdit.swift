@@ -334,8 +334,9 @@ enum TagEdit {
 
     // MARK: Helpers
 
-    /// The freeform key of the link that a download came from, written by Muskey.
-    static let linkKey = "com.lowtechguys.Muskey.link"
+    /// The freeform key of the page that a download came from: the `source` atom of `SourceLinks.songIdentifier`. The
+    /// album's link (`album-source`) is never edited here and stays as it is.
+    static let linkKey = "com.lowtechguys.Muskey.source"
 
     /// Text without spaces or line breaks at its ends.
     static func clean(_ text: String) -> String {

@@ -83,6 +83,10 @@ enum TagEditSelfTest {
         report.check(ids.contains("itsk/%A9lyr") && ids.contains("itsk/%A9cmt") && ids.contains("itlk/com.example.test.FLAG") && ids.contains("itsk/covr")
             && ids.contains("itsk/%A9too"), "merge: lyrics, comment, a freeform tag, the cover and the encoder survive")
         report.check(!ids.contains("itsk/gnre") && ids.contains("itsk/%A9gen"), "merge: a text genre replaces the numbered one")
+        let links = await SourceLinks.read(file: moved)
+        let linkTag = try await TagEdit.read(moved).link
+        report.check(links.song == "https://example.com/watch?v=song" && links.album == "https://example.com/album" && linkTag == links.song,
+                     "merge: the song's and the album's source links survive, and the source reads as the link")
         let common = try await AVURLAsset(url: moved).load(.commonMetadata)
         let commonTitle = try await common.first { $0.commonKey == .commonKeyTitle }?.load(.stringValue)
         report.check(commonTitle == "Slow Signals", "merge: players read the new title from the common tags")
@@ -95,7 +99,11 @@ enum TagEditSelfTest {
 
         change = TagEdit.Change()
         change.year = "2015"
+        change.link = "https://example.com/watch?v=other"
         result = await TagEdit.apply([TagEdit.Edit(url: moved, change: change)])
+        let edited = await SourceLinks.read(file: moved)
+        report.check(edited.song == "https://example.com/watch?v=other" && edited.album == "https://example.com/album",
+                     "write: the link goes into the source atom, and the album's link stays")
         let again = try await AVURLAsset(url: moved).load(.metadata).compactMap { $0.identifier?.rawValue }
         let doubled = Dictionary(grouping: again, by: { $0 }).filter { $0.value.count > 1 }.keys.sorted()
         report.check(result.done.count == 1 && doubled.isEmpty, "write twice: no tag appears twice \(doubled)")
@@ -106,6 +114,8 @@ enum TagEditSelfTest {
 
         var undone = await TagEdit.undo()
         report.check(try await TagEdit.read(moved).year == "2014" && undone?.done.first?.undo == true, "undo: the year is back")
+        let linkBack = await SourceLinks.read(file: moved).song
+        report.check(linkBack == "https://example.com/watch?v=song", "undo: the link is back")
         undone = await TagEdit.undo()
         let back = try await TagEdit.read(song)
         report.check(fm.fileExists(atPath: song.path) && !fm.fileExists(atPath: moved.path), "undo: the file moved back")
@@ -260,12 +270,16 @@ enum TagEditSelfTest {
         add(.iTunesMetadataLyrics, "la la la" as NSString)
         add(.iTunesMetadataUserComment, "a comment" as NSString)
         add(.iTunesMetadataPredefinedGenre, Data([0, 18]) as NSData, type: kCMMetadataBaseDataType_RawData)
-        let freeform = AVMutableMetadataItem()
-        freeform.keySpace = AVMetadataKeySpace(rawValue: "itlk")
-        freeform.key = "com.example.test.FLAG" as NSString
-        freeform.value = "1" as NSString
-        freeform.dataType = kCMMetadataBaseDataType_UTF8 as String
-        items.append(freeform)
+        for (key, value) in [("com.example.test.FLAG", "1"), ("com.lowtechguys.Muskey.source", "https://example.com/watch?v=song"),
+                             ("com.lowtechguys.Muskey.album-source", "https://example.com/album")]
+        {
+            let freeform = AVMutableMetadataItem()
+            freeform.keySpace = AVMetadataKeySpace(rawValue: "itlk")
+            freeform.key = key as NSString
+            freeform.value = value as NSString
+            freeform.dataType = kCMMetadataBaseDataType_UTF8 as String
+            items.append(freeform)
+        }
         try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard await AlbumNames.write(source, metadata: items, to: target) == target else { throw TagEdit.Failure.notWritten }
     }
