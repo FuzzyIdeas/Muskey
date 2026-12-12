@@ -1510,6 +1510,7 @@ final class CabinetInputView: NSView {
                 renderer.scale = 2
                 if let image = renderer.nsImage, let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
                     try? png.write(to: URL(fileURLWithPath: dir).appending(path: "\(file).png"))
+                    renderBreathe()
                 }
             }
         }

@@ -3011,6 +3011,7 @@ extension NotesModel {
             let name = "notes-\(view.rawValue)-\(shape).png"
             if let image = renderer.nsImage, let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
                 try? png.write(to: URL(fileURLWithPath: dir).appending(path: name))
+                renderBreathe()
                 print("wrote \(dir)/\(name)")
             }
         }

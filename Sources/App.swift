@@ -11111,6 +11111,7 @@ extension EnvironmentValues {
         renderer.scale = 2
         if let image = renderer.nsImage, let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
             try? png.write(to: URL(fileURLWithPath: dir).appending(path: "mini-\(name).png"))
+            renderBreathe()
         }
     }
     // The song on the record: three, two and one lines, long lines (a title of 72 characters), the smallest and the
@@ -11170,6 +11171,7 @@ extension EnvironmentValues {
             renderer.scale = 2
             if let image = renderer.nsImage, let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
                 try? png.write(to: URL(fileURLWithPath: dir).appending(path: "mini-\(name)-\(scheme).png"))
+                renderBreathe()
             }
         }
     }
@@ -11200,6 +11202,7 @@ extension EnvironmentValues {
         renderer.scale = 2
         if let image = renderer.nsImage, let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
             try? png.write(to: URL(fileURLWithPath: dir).appending(path: "\(name).png"))
+            renderBreathe()
         }
     }
     // Settings > Mini player > Background for a tinted glass, a colour and none. Its pickers, sliders and switches are
@@ -11247,6 +11250,7 @@ extension EnvironmentValues {
         renderer.scale = 2
         if let image = renderer.nsImage, let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
             try? png.write(to: URL(fileURLWithPath: dir).appending(path: "mini-settings-\(scheme == .dark ? "dark" : "light").png"))
+            renderBreathe()
         }
     }
 }
@@ -11265,8 +11269,19 @@ extension EnvironmentValues {
     if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
         host.cacheDisplay(in: host.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        renderBreathe()
     }
     window.contentView = nil
+}
+
+/// Render mode draws every picture during launch, without going back to the event loop, and macOS then reported
+/// Muskey as not responding while a render of every state ran for minutes. Each picture written lets AppKit take the
+/// events that came in meanwhile.
+@MainActor func renderBreathe() {
+    for _ in 0 ..< 200 {
+        guard let event = NSApp.nextEvent(matching: .any, until: nil, inMode: .default, dequeue: true) else { return }
+        NSApp.sendEvent(event)
+    }
 }
 
 @MainActor func renderPreviews(to dir: String) {
@@ -11604,6 +11619,7 @@ extension EnvironmentValues {
             if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
                let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
                 try? png.write(to: URL(fileURLWithPath: dir).appending(path: "\(name)\(suffix)\(layout)\(variant)-\(scheme).png"))
+                renderBreathe()
             }
         }
         }
@@ -11656,6 +11672,7 @@ extension EnvironmentValues {
             if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
                let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
                 try? png.write(to: URL(fileURLWithPath: dir).appending(path: "\(name)-\(scheme).png"))
+                renderBreathe()
             }
         }
     }
@@ -11704,6 +11721,7 @@ extension EnvironmentValues {
                 if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
                    let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
                     try? png.write(to: URL(fileURLWithPath: dir).appending(path: "\(name)\(song)\(layout)-\(scheme).png"))
+                    renderBreathe()
                 }
             }
         }
@@ -11746,6 +11764,7 @@ extension EnvironmentValues {
                 if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
                    let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
                     try? png.write(to: URL(fileURLWithPath: dir).appending(path: "\(name)\(layout)-\(scheme).png"))
+                    renderBreathe()
                 }
             }
         }
@@ -11765,6 +11784,7 @@ extension EnvironmentValues {
             if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
                let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
                 try? png.write(to: URL(fileURLWithPath: dir).appending(path: "\(name)-\(scheme).png"))
+                renderBreathe()
             }
         }
     }
