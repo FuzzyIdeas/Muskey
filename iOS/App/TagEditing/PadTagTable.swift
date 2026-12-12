@@ -155,8 +155,10 @@ struct PadTagTable: View {
 
     private var title: String {
         if case let .album(name) = editor.mode { return name }
-        // The songs of one album, opened from one of them, are named by their album.
-        if let album = editor.draft.shared(.album), !album.isEmpty { return album }
+        // The songs of one album, opened from one of them, are named by the album that they had when the table opened,
+        // so the title stays put while the Album column is edited.
+        let albums = Set(editor.songs.map(\.album))
+        if albums.count == 1, let album = albums.first, !album.isEmpty { return album }
         return "\(editor.draft.rows.count) songs"
     }
 
@@ -225,12 +227,14 @@ struct PadTagTable: View {
                     .allowsHitTesting(false)
             }
         }
-        .background(index.isMultiple(of: 2) ? Theme.card : Theme.card.opacity(0.6))
+        .background(index.isMultiple(of: 2) || lifted ? Theme.card : Theme.card.opacity(0.6))
+        // A lifted row hides the rows that it passes over.
+        .background(lifted ? Theme.background : .clear)
         .overlay(alignment: .bottom) { Theme.separator.frame(height: 0.5) }
         .opacity(row.editable ? 1 : 0.55)
         .offset(y: lifted ? dragging?.offset ?? 0 : 0)
         .scaleEffect(lifted ? 1.01 : 1)
-        .shadow(color: lifted ? Theme.shadow : .clear, radius: 10, y: 4)
+        .shadow(color: lifted ? Theme.shadow : .clear, radius: 14, y: 6)
         .zIndex(lifted ? 1 : 0)
         .overlay(alignment: .top) {
             if let line = dropLine, line == index {
