@@ -406,7 +406,7 @@ private struct LibraryPane: View {
             } header: {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Synced folder")
-                    Text("Files removed on iPhone go to the Trash")
+                    Text("Songs copied both ways with Muskey on iPhone")
                         .font(.subheadline.weight(.regular))
                         .foregroundStyle(.secondary)
                 }

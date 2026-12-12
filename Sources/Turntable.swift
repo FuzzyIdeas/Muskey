@@ -526,9 +526,9 @@ struct MiniRecord: View {
                 if renderingPreview {
                     Record(artwork: artwork, label: Self.label, spindle: false)
                 } else {
-                    // Half the frames of the HUD's record: the mini player turns all the time, over every Space, and 30
-                    // frames a second roughly halves the window server's work for it.
-                    SpinningRecord(artwork: artwork, spinning: spinning, side: side, label: Self.label, spindle: false, step: 3)
+                    // The same frames as the HUD's record. With a step of 3 points the mini record turned at 30 frames a
+                    // second at the usual sizes and speeds, which read as a stutter next to the HUD's record.
+                    SpinningRecord(artwork: artwork, spinning: spinning, side: side, label: Self.label, spindle: false, step: 2)
                         .background(Circle().fill(Color(white: 0.09)).shadow(color: .black.opacity(0.45), radius: 9, y: 5))
                 }
                 Sheen()

@@ -893,7 +893,7 @@ struct HUDView: View {
         // Opened by a key or a drop, so the step shows almost at once, and its changes don't animate the layout.
         .animation(.easeOut(duration: 0.12), value: model.opening == nil)
         .modifier(HUDBackground(tint: tint, scheme: colorScheme))
-        .onDrop(of: SongDrop.types, delegate: SongDrop(model: model))
+        .modifier(SongDropTarget(model: model))
         .environment(\.recordRewinds, model.rewinds)
         .environment(\.songArriving, model.songArriving)
         .environment(\.recordActions, RecordActions(playPause: { model.onPlayPause() }, skip: { model.onSkip($0) }, scroll: model.scroll, scrub: model.scrub,
@@ -1385,10 +1385,26 @@ struct Tint: Hashable {
     static let current = Tint()
 }
 
+/// Songs dropped on the HUD. Renders leave the drop target out, because ImageRenderer draws a placeholder for it, which
+/// shows through the see-through glass of the pictures in Settings > HUD.
+private struct SongDropTarget: ViewModifier {
+    let model: HUDModel
+    @Environment(\.renderingPreview) private var renderingPreview
+
+    func body(content: Content) -> some View {
+        if renderingPreview {
+            content
+        } else {
+            content.onDrop(of: SongDrop.types, delegate: SongDrop(model: model))
+        }
+    }
+}
+
 struct HUDBackground: ViewModifier {
     let tint: Tint
     let scheme: ColorScheme
     @Environment(\.renderingPreview) private var renderingPreview
+    @Environment(\.glassStandIn) private var glassStandIn
 
     private static func rgb(_ r: Double, _ g: Double, _ b: Double) -> Color { Color(red: r, green: g, blue: b) }
     // Warm skin tones in light mode, near black warmed with ember in dark mode.
@@ -1421,7 +1437,7 @@ struct HUDBackground: ViewModifier {
         }
         if renderingPreview {
             // ImageRenderer draws neither glass nor what sits inside it, so previews put the layers on a flat stand-in.
-            painted.background(shape.fill(Color(white: dark ? 0.2 : 0.97))).background { GlassShadow(corner: 26, dark: dark) }
+            painted.background(shape.fill(Color(white: dark ? 0.2 : 0.97).opacity(glassStandIn))).background { GlassShadow(corner: 26, dark: dark) }
         } else {
             painted.glassEffect(.regular, in: shape).background { GlassShadow(corner: 26, dark: dark) }
         }
@@ -3930,6 +3946,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // A song that a person opens shows, also over one that keeps opening in the background.
             openingInBackground = false
             raisesHUD = true
+            openedByPerson = true
             keptSkipped = false
             filePlayer.open(urls, folders: folders)
             raisesHUD = false
@@ -4662,6 +4679,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A person opens a song right now, so a step that it starts with shows the HUD. A song of the queue that starts
     /// to download when the one before it ends leaves a closed HUD closed, and shows in the activity pill.
     private var raisesHUD = false
+    /// A person opened a song (Open File…, a drop, the vinyl cabinet, Recents, the phone), so its listen shows the HUD
+    /// even when the HUD was closed. When Muskey Player moves on to the next song by itself, or with the media keys or
+    /// the mini player, a HUD that the person closed stays closed.
+    private var openedByPerson = false
     /// The HUD was closed when the song started to open, so Cancel closes it again.
     private var raisedForOpening = false
     /// Continue in Background over a song with changes: the HUD shows that song again, and the song that opens shows
@@ -5666,6 +5687,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !model.otherPlayer else { return open(urls) }
         withFolders(urls) { [self] urls, folders in
             raisesHUD = true
+            // Songs added to an empty player start to play.
+            if !filePlayer.hasSong { openedByPerson = true }
             filePlayer.add(urls, next: next, folders: folders)
             raisesHUD = false
         }
@@ -5731,6 +5754,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A double click or Return in the queue plays the song.
     private func playFromQueue(_ id: UUID) {
         log("playing a song of the queue")
+        openedByPerson = true
         filePlayer.play(id)
     }
 
@@ -6208,6 +6232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if album.songs[index].url != current {
             log("playing the album from song \(index + 1) of \(album.songs.count)")
             // Each song goes to Recents on its own: a row for the folder would open every song under it.
+            openedByPerson = true
             filePlayer.open(album.songs.map(\.url), start: index)
         }
         closeBack()
@@ -6416,8 +6441,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileStartedAt = Date()
         syncStemsCache()
         raisedForOpening = false
-        // The HUD that showed the song while it opened, or that offered to open one, goes on to the listen.
-        guard state == .idle || (state == .showing && model.phase == .idle && model.shown) else { return }
+        let opened = openedByPerson
+        openedByPerson = false
+        // The HUD that showed the song while it opened, or that offered to open one, goes on to the listen. A closed
+        // HUD shows only for a song that a person opened: the next song of the queue leaves it closed.
+        guard (state == .idle && opened) || (state == .showing && model.phase == .idle && model.shown) else { return }
         (pitchActive && changesNeedPitch) || keptKey != nil ? pickKey() : start()
     }
 
@@ -11127,6 +11155,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func dismiss() {
+        // A song that opened and failed, or a HUD closed while its song opened, leaves no listen for a later song.
+        openedByPerson = false
         stopCapture()
         analyzer = nil
         follow = nil
@@ -11180,6 +11210,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 extension EnvironmentValues {
     @Entry var renderingPreview = false
+    /// How opaque the flat stand-in for the HUD's glass is in renders: see-through in the pictures of Settings > HUD,
+    /// which draw a blurred wallpaper under it.
+    @Entry var glassStandIn: Double = 1
     /// The region loop of the song, for the time bar and the lyrics.
     @Entry var songLoop: LoopRegion?
     @Entry var songChords: SongChords?
@@ -11431,6 +11464,23 @@ extension EnvironmentValues {
     }
 }
 
+/// The pictures of the tiles of Settings > HUD, as Settings draws them, in both schemes.
+@MainActor func renderHUDTilePictures(to dir: String) {
+    let tiles: [(String, Bool, Bool, Bool, (shown: Bool, style: WaveformStyle)?)] = [
+        ("wide", false, false, false, nil), ("card", true, false, false, nil), ("keys", false, false, true, nil),
+        ("keys-relative", false, true, true, nil), ("waveform-off", false, false, true, (false, .ribbon)), ("waveform-strip", false, false, true, (true, .strip)),
+    ]
+    for (name, card, relative, keysOnly, waveform) in tiles {
+        for scheme in [ColorScheme.light, .dark] {
+            let size = CGSize(width: 272, height: card ? 150 : keysOnly ? 130 : 150)
+            guard let picture = HUDSample.picture(card: card, relative: relative, keysOnly: keysOnly, waveform: waveform, scheme: scheme, size: size, scale: 2),
+                  let tiff = picture.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+            else { continue }
+            try? png.write(to: URL(fileURLWithPath: dir).appending(path: "hud-tiles-\(name)-\(scheme == .dark ? "dark" : "light").png"))
+        }
+    }
+}
+
 @MainActor func renderPreviews(to dir: String) {
     // `--render-only TEXT` renders only the states whose file name holds TEXT, and `--render-waveform FILE` draws the
     // waveform from a file of the waveform cache instead of the made-up one, for comparing a few variants on real songs.
@@ -11439,6 +11489,7 @@ extension EnvironmentValues {
         .flatMap { try? JSONDecoder().decode(SongWaveform.self, from: $0) }
     if only == nil || only?.hasPrefix("mini") == true { renderMiniPreviews(to: dir) }
     if only == nil || only?.hasPrefix("albums") == true { renderAlbumPreviews(to: dir) }
+    if only == nil || only?.hasPrefix("hud-tiles") == true { renderHUDTilePictures(to: dir) }
     let csm = EKResult(pitchClass: 1, minor: 1, strength: 0.8)
     let a = EKResult(pitchClass: 9, minor: 0, strength: 0.8)
     // Name, phase, key, progress, shift, picking, relative, Lock Key.

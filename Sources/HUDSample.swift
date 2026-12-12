@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import SwiftUI
 
 /// The real HUD with a made-up song, for the pictures in Settings > HUD: the same view as the panel, with its glass,
@@ -125,8 +126,13 @@ import SwiftUI
     }
 }
 
-/// The live HUD in a tile, with its own model, so nothing in it reaches the real HUD. `keysOnly` shows the key column of
-/// the wide layout without the record.
+/// The HUD in a tile of Settings > HUD, drawn once into a picture: the wallpaper, a blurred patch of it where the glass
+/// sits, and the HUD with a see-through stand-in for its glass. `keysOnly` shows the key column of the wide layout
+/// without the record.
+///
+/// The tiles used to hold live HUDs, each with real glass, a turning record and views that measured themselves. A scroll
+/// through the pane drew all of them again on every frame, in Muskey and in the window server, and the scroll stuttered.
+/// A picture costs nothing to scroll.
 struct HUDSampleView: View {
     let card: Bool
     let relative: Bool
@@ -134,36 +140,92 @@ struct HUDSampleView: View {
     /// The waveform as a tile in Settings shows it, or nil for the waveform that Settings has.
     var waveform: (shown: Bool, style: WaveformStyle)?
     @Environment(\.colorScheme) private var scheme
-    @State private var model: HUDModel
-
-    init(card: Bool, relative: Bool, keysOnly: Bool = false, waveform: (shown: Bool, style: WaveformStyle)? = nil) {
-        self.card = card
-        self.relative = relative
-        self.keysOnly = keysOnly
-        self.waveform = waveform
-        _model = State(initialValue: HUDSample.model(card: card, relative: relative, waveform: waveform))
-    }
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         GeometryReader { proxy in
-            if let glass = HUDSample.glass(card: card, relative: relative, scheme: scheme) {
-                let shown = keysOnly ? CGRect(x: glass.minX, y: glass.minY, width: glass.width * 0.68, height: glass.height) : glass
-                let room = CGSize(width: proxy.size.width - 20, height: proxy.size.height - 20)
-                let scale = min(room.width / shown.width, room.height / shown.height)
-                HUDView(model: model)
-                    .frame(width: HUDPanel.size.width, height: HUDPanel.size.height)
-                    .allowsHitTesting(false)
-                    .scaleEffect(scale, anchor: .topLeading)
-                    .offset(x: proxy.size.width / 2 - shown.midX * scale, y: proxy.size.height / 2 - shown.midY * scale)
-                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-                    .mask {
-                        RoundedRectangle(cornerRadius: keysOnly ? 8 : 26 * scale, style: .continuous)
-                            .frame(width: shown.width * scale + (keysOnly ? 0 : 12), height: shown.height * scale + (keysOnly ? 0 : 12))
-                    }
+            if let picture = HUDSample.picture(card: card, relative: relative, keysOnly: keysOnly, waveform: waveform, scheme: scheme,
+                                               size: proxy.size, scale: displayScale)
+            {
+                Image(nsImage: picture).resizable()
             }
         }
-        .onChange(of: relative) { model.relativeKeys = relative }
         .accessibilityHidden(true)
+    }
+}
+
+extension HUDSample {
+    /// Pictures by everything they're drawn from, dropped when there are many, since each size of the window makes
+    /// new ones.
+    private static var pictures: [String: NSImage] = [:]
+
+    /// The wallpaper blurred about as much as the glass blurs it in a tile, made once.
+    private static let blurredWallpaper: NSImage? = {
+        guard let image = Wallpaper.image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let input = CIImage(cgImage: cg)
+        let blurred = input.clampedToExtent().applyingGaussianBlur(sigma: 18).cropped(to: input.extent)
+        // Eight bits a channel in sRGB, like the wallpaper that it blurs.
+        guard let out = CIContext().createCGImage(blurred, from: input.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        else { return nil }
+        return NSImage(cgImage: out, size: image.size)
+    }()
+
+    /// The HUD of a tile, scaled to fit `size` with the glass in the middle, drawn into a picture with the wallpaper
+    /// behind it.
+    static func picture(card: Bool, relative: Bool, keysOnly: Bool, waveform: (shown: Bool, style: WaveformStyle)?, scheme: ColorScheme,
+                        size: CGSize, scale: CGFloat) -> NSImage?
+    {
+        guard size.width > 20, size.height > 20, let glass = glass(card: card, relative: relative, scheme: scheme) else { return nil }
+        let wave = waveform.map { "\($0.shown) \($0.style)" } ?? "\(Preferences.shared.waveform) \(Preferences.shared.waveformStyle)"
+        let id = "\(card) \(relative) \(keysOnly) \(wave) \(scheme) \(Int(size.width))×\(Int(size.height)) \(scale)"
+        if let picture = pictures[id] { return picture }
+
+        let shown = keysOnly ? CGRect(x: glass.minX, y: glass.minY, width: glass.width * 0.68, height: glass.height) : glass
+        let fit = min((size.width - 20) / shown.width, (size.height - 20) / shown.height)
+        let origin = CGPoint(x: size.width / 2 - shown.midX * fit, y: size.height / 2 - shown.midY * fit)
+        let window = RoundedRectangle(cornerRadius: keysOnly ? 8 : 26 * fit, style: .continuous)
+            .frame(width: shown.width * fit + (keysOnly ? 0 : 12), height: shown.height * fit + (keysOnly ? 0 : 12))
+        let wallpaper = Wallpaper.image
+        let view = ZStack(alignment: .topLeading) {
+            if let wallpaper, let blurred = blurredWallpaper {
+                backdrop(wallpaper, size)
+                backdrop(blurred, size)
+                    .mask {
+                        RoundedRectangle(cornerRadius: 26 * fit, style: .continuous)
+                            .frame(width: glass.width * fit, height: glass.height * fit)
+                            .offset(x: origin.x + glass.minX * fit, y: origin.y + glass.minY * fit)
+                            .frame(width: size.width, height: size.height, alignment: .topLeading)
+                    }
+                    .mask { window }
+            }
+            HUDView(model: model(card: card, relative: relative, waveform: waveform))
+                .frame(width: HUDPanel.size.width, height: HUDPanel.size.height)
+                .scaleEffect(fit, anchor: .topLeading)
+                .offset(x: origin.x, y: origin.y)
+                .frame(width: size.width, height: size.height, alignment: .topLeading)
+                .mask { window }
+        }
+        .frame(width: size.width, height: size.height)
+        .environment(\.colorScheme, scheme)
+        .environment(\.renderingPreview, true)
+        // See-through over the blurred wallpaper, like the glass. Without a wallpaper, the tile's own backdrop shows
+        // behind an opaque stand-in, as in the renders.
+        .environment(\.glassStandIn, wallpaper == nil ? 1 : scheme == .dark ? 0.5 : 0.62)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = scale
+        guard let picture = renderer.nsImage else { return nil }
+        if pictures.count > 40 { pictures.removeAll() }
+        pictures[id] = picture
+        return picture
+    }
+
+    /// The wallpaper filling the tile from its top, as the tile draws it.
+    private static func backdrop(_ image: NSImage, _ size: CGSize) -> some View {
+        Image(nsImage: image)
+            .resizable()
+            .aspectRatio(contentMode: .fill)
+            .frame(width: size.width, height: size.height, alignment: .top)
+            .clipped()
     }
 }
 

@@ -34,8 +34,8 @@ Notes:
 
 Library:
   -a, --add              Download the album or playlist of each link instead of playing it, into the folder that
-                         Muskey on iPhone syncs with (Settings > Remote > Synced folder). Songs already in the
-                         music folders of Settings > Remote are skipped. Without a synced folder, the album goes
+                         Muskey on iPhone syncs with (Settings > Library > Synced folder). Songs already in the
+                         Music folders of Settings > Library are skipped. Without a synced folder, the album goes
                          to Downloads. With -o, it goes to that folder.
 
 Output:
