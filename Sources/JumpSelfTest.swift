@@ -32,6 +32,7 @@ enum JumpSelfTest {
         ("Long Roads Home", "Tomas Reed", "Miles", 0, nil),
         ("Velvet Hour - 2019 Remaster", "Tomas Reed", "Miles", 0, nil),
         ("Live Wire", "Arc/Volt", "Static", 9, 1),
+        ("Reef", "Ola Brennan", "Tides", 0, nil),
     ]
 
     /// The library of `songs` as Jump to sees it: each song, each album and each artist, with the plays of their songs.
@@ -108,6 +109,11 @@ enum JumpSelfTest {
         first("ligthhouse", is: "song:Lighthouse / Mira Vale", "one letter added")
         first("ligthouse", is: "song:Lighthouse / Mira Vale", "two letters swapped")
         first("lighthous", is: "song:Lighthouse / Mira Vale", "word start")
+        // An artist typed in full brings their songs before a title that is one letter off.
+        let reed = names("reed", 50)
+        let reef = reed.firstIndex(of: "song:Reef / Ola Brennan") ?? -1
+        let lastReedSong = reed.lastIndex { $0.hasPrefix("song:") && $0.hasSuffix("/ Tomas Reed") } ?? -1
+        report(reef > lastReedSong && lastReedSong > 0, "an artist's songs before a typo of a title: \"reed\" → \(reed.prefix(6).joined(separator: ", "))")
         none("lvo", "song:Love Yourself Slowly / June Harlow", "no typo under four letters")
         none("lighthxyz", "song:Lighthouse / Mira Vale", "only one typo")
         first("vale", is: "artist:Mira Vale", "a whole word beats a word start")

@@ -453,9 +453,13 @@ enum JumpSearch {
             var total = 0
             var covered = [UInt64](repeating: 0, count: names.count)
             var primaryOnly = true
+            // A typo or a word inside another word finds the item, but never earns the bonuses for a whole title, or a
+            // typo of a title would beat the songs of an artist whose name was typed in full ("cole" for J. Cole).
+            var strong = true
             var required = 0
             for (q, word) in query.enumerated() {
                 var best = 0, bestField = -1
+                var bestTier = Tier.none
                 var bestMask: UInt64 = 0
                 let table = tiers[q]
                 for w in range {
@@ -468,6 +472,7 @@ enum JumpSearch {
                     if word.position == 0, tier.rawValue >= Tier.prefix.rawValue { points += 2 }
                     if points > best {
                         best = points
+                        bestTier = tier
                         bestField = Int(word.field)
                         let span = UInt64(word.span)
                         bestMask = span >= 64 ? .max : ((1 << span) - 1) << UInt64(word.position)
@@ -479,6 +484,7 @@ enum JumpSearch {
                         let points = Tier.initials.points * Self.roleWeights[Int(name.role)]
                         guard points > best else { continue }
                         best = points
+                        bestTier = .initials
                         bestField = f
                         bestMask = places.prefix(typed).reduce(0) { $0 | (1 << UInt64($1)) }
                     }
@@ -492,12 +498,13 @@ enum JumpSearch {
                 if !word.optional {
                     required += 1
                     if bestField != 0 { primaryOnly = false }
+                    if bestTier.rawValue < Tier.initials.rawValue { strong = false }
                 }
             }
             // Every word in the title or the name itself: the item is what was typed, not something by it or on it.
-            if primaryOnly, required > 0 { total += 30 }
+            if primaryOnly, required > 0, strong { total += 30 }
             // The whole title or name was typed, versions left out, and its version too or it has none.
-            if let primary = names.first {
+            if strong, let primary = names.first {
                 let base = primary.base
                 let whole = base == 0 ? covered[0] != 0 : covered[0] & base == base
                 if whole {
