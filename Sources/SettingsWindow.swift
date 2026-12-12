@@ -1711,6 +1711,9 @@ struct ShortcutRecorder: View {
                     .foregroundStyle(.secondary)
                     .help("Remove the hotkey")
                     .accessibilityLabel("Remove the hotkey")
+                    // Out of the keyboard focus loop, so a Space press on the first row of Settings can't remove the
+                    // hotkey. Delete in the recorder removes it from the keyboard.
+                    .focusable(false)
             }
             Button(action: recording ? stop : start) {
                 Text(recording ? "press a shortcut" : shortcut?.symbols ?? "none")
