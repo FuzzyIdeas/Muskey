@@ -24,10 +24,12 @@ struct TagSheet: View {
                         }
                     }
                     .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                 }
                 if editor.loading {
                     Section { ProgressView().frame(maxWidth: .infinity) }.listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
                 } else if editor.isAlbum {
                     albumFields
                     songRows
@@ -39,9 +41,11 @@ struct TagSheet: View {
                         TagKeyHints(hints: [("⌘↩", "save"), ("⌘Z", "undo"), ("⎋", "close")])
                     }
                     .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
                 }
             }
             .listStyle(.insetGrouped)
+            .listSectionSpacing(.compact)
             .scrollContentBackground(.hidden)
             .background(Theme.background)
             .environment(\.editMode, .constant(editor.isAlbum ? .active : .inactive))
@@ -164,6 +168,7 @@ struct TagSheet: View {
                 }
             }
             .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             if let error = row.error {
                 errorPill(error)
@@ -185,6 +190,7 @@ struct TagSheet: View {
                 }
             }
             .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
         }
         .disabled(disabled)
@@ -200,6 +206,15 @@ struct TagSheet: View {
 
     /// Return moves to the next field, and saves after the last one.
     private func advance(from cell: TagCell) {
+        if cell.row == Self.albumRow {
+            let fields = TagField.albumWide
+            if let i = fields.firstIndex(of: cell.field), i + 1 < fields.count {
+                focus = TagCell(row: Self.albumRow, field: fields[i + 1])
+            } else if let first = editor.draft.rows.first {
+                focus = TagCell(row: first.id, field: .track)
+            }
+            return
+        }
         let order: [TagField] = editor.isAlbum ? [.track, .title] : [.track, .title, .artist, .album, .albumArtist, .year, .genre]
         if let i = order.firstIndex(of: cell.field), i + 1 < order.count {
             focus = TagCell(row: cell.row, field: order[i + 1])
@@ -219,6 +234,7 @@ struct TagSheet: View {
             .frame(height: 26)
             .background(Theme.redTint, in: Capsule())
             .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             .accessibilityIdentifier("tag-error")
     }
 
@@ -235,20 +251,29 @@ struct TagSheet: View {
                 }
             }
             .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             HStack(spacing: 8) {
                 albumBox(.year).frame(width: 110)
                 albumBox(.genre)
             }
             .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
         }
     }
 
+    /// The focus of an album-wide field, which belongs to no single row.
+    static let albumRow = "\u{1F}album"
+
     private func albumBox(_ field: TagField) -> some View {
         let shared = editor.draft.shared(field)
-        return TagFieldBox(name: field.name, text: Binding(get: { shared ?? "" }, set: { editor.draft.setAll(field, $0) }),
+        let cell = TagCell(row: Self.albumRow, field: field)
+        // A field that gets the focus remembers the rows once, so Undo takes back the whole text typed into it.
+        return TagFieldBox(name: field.name, text: Binding(get: { shared ?? "" }, set: { editor.draft.setAll(field, $0, remember: false) }),
                            placeholder: shared == nil ? "Mixed" : "", numeric: field.numeric, identifier: "tag-album-\(field.rawValue)")
+            .focused($focus, equals: cell)
+            .onSubmit { advance(from: cell) }
     }
 
     /// The album's songs, which a drag by their handle puts in a new order, numbered 1…n.
@@ -263,6 +288,7 @@ struct TagSheet: View {
                     if let error = row.error { errorPill(error).scaleEffect(0.85).offset(y: 10) }
                 }
                 .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 8))
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("tag-song-\(row[.title])")

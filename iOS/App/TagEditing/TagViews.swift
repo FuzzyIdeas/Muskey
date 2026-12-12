@@ -211,7 +211,8 @@ struct TagKeyHints: View {
         @ViewBuilder private var items: some View {
             ForEach(Array(hints.enumerated()), id: \.offset) { _, hint in
                 HStack(spacing: 4) {
-                    Text(hint.key).fontWeight(.semibold).foregroundStyle(Theme.ink)
+                    // ↩ draws as an emoji unless it asks for its text form.
+                    Text(hint.key.replacingOccurrences(of: "↩", with: "↩\u{FE0E}")).fontWeight(.semibold).foregroundStyle(Theme.ink)
                     Text(hint.text)
                 }
             }

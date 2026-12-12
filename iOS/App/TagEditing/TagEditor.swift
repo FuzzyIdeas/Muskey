@@ -318,13 +318,28 @@ final class LiveTagBackend: TagBackend {
         return count
     }
 
+    /// Moves joined end to end: A to B and then B to C is A to C.
+    static func chained(_ moves: [(from: String, to: String)]) -> [(from: String, to: String)] {
+        var first: [String: String] = [:]
+        var order: [String] = []
+        var last: [String: String] = [:]
+        for (from, to) in moves {
+            let start = first[from] ?? from
+            if last[start] == nil { order.append(start) }
+            last[start] = to
+            first[to] = start
+        }
+        return order.compactMap { start in last[start].map { (start, $0) } }
+    }
+
     /// After the Mac wrote or moved its songs: its list is read again, and what the iPhone keeps by the old songs is
     /// carried to the new ones.
     private func followMac(_ macID: String, entries moves: [(from: String, to: String)], into saved: inout TagSaved) async {
         guard let model, let link else { return }
-        // The paths before the edit come from the list that the iPhone has now, the new ones from the Mac's new list.
+        // The paths before the edit come from the list that the iPhone has now, the new ones from the Mac's new list. A
+        // song that two requests moved, a new order and then new tags, goes from its first id to its last.
         var olds: [(Song, String)] = []
-        for (from, to) in moves {
+        for (from, to) in Self.chained(moves) {
             guard let path = link.listedPath(ofEntry: from, mac: macID), let song = model.library.song(id: "mac:\(macID):\(path)") else { continue }
             olds.append((song, to))
         }

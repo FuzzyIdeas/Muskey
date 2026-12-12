@@ -1,0 +1,185 @@
+import XCTest
+
+/// The Edit sheet of a song and of an album, the bar over the keyboard, Undo after a save, and the Downloads list that
+/// the iPhone's own downloads wait in until Keep.
+final class SongsTagEditorTests: SongsFaceTestCase {
+    private func field(_ id: String) -> XCUIElement { app.textFields[id] }
+
+    /// Types `text` over what the field holds.
+    func replace(_ element: XCUIElement, with text: String) {
+        element.tap()
+        let old = element.value as? String ?? ""
+        if !old.isEmpty {
+            // The tap puts the caret where it lands, so the whole text is picked before it is deleted.
+            element.typeKey("a", modifierFlags: .command)
+            element.typeText(XCUIKeyboardKey.delete.rawValue)
+            let left = element.value as? String ?? ""
+            if !left.isEmpty, left != element.placeholderValue {
+                element.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: .command)
+                element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: left.count + 2))
+            }
+        }
+        element.typeText(text)
+        XCTAssertEqual(element.value as? String, text)
+    }
+
+    func testSwipeEditSavesAndUndoTakesItBack() {
+        launch("songs")
+        openAlbum("Low Tide")
+        swipeAndTap(reveal(app.buttons["album.Northbound"]), right: false, action: "Edit tags")
+        let title = field("tag-title")
+        XCTAssertTrue(title.appears(within: 5))
+        XCTAssertEqual(title.value as? String, "Northbound")
+        XCTAssertTrue(app.staticTexts["Album artist"].exists, "every field shows its name")
+        shot("tag-sheet-song")
+        replace(title, with: "Northbound (Live)")
+        XCTAssertTrue(app.buttons["tag-next"].appears(within: 3), "the bar over the keyboard has the next song")
+        shot("tag-sheet-keyboard")
+        app.buttons["tag-done"].tap()
+        XCTAssertTrue(app.buttons["tag-undo"].appears(within: 5), "Undo shows after a save")
+        shot("tag-sheet-saved")
+        app.buttons["tag-close"].tap()
+        XCTAssertTrue(title.disappears(within: 4))
+        XCTAssertTrue(app.buttons["album.Northbound (Live)"].appears(within: 5))
+        // The pill that shows after the sheet closed takes the save back.
+        let undo = app.buttons["Undo"]
+        XCTAssertTrue(undo.appears(within: 3))
+        undo.tap()
+        XCTAssertTrue(app.buttons["album.Northbound"].appears(within: 5))
+    }
+
+    func testKeyboardBarMovesToTheNextSong() {
+        launch("songs")
+        openAlbum("Low Tide")
+        reveal(app.buttons["album.Northbound"]).press(forDuration: 0.8)
+        let title = field("tag-title")
+        XCTAssertTrue(title.appears(within: 5), "a long press opens the Edit sheet")
+        title.tap()
+        let next = app.buttons["tag-next"]
+        XCTAssertTrue(next.appears(within: 3))
+        let first = title.value as? String
+        next.tap()
+        XCTAssertTrue(poll(3) { (self.field("tag-title").value as? String) != first }, "↓ shows the next song")
+        app.buttons["tag-previous"].tap()
+        XCTAssertTrue(poll(3) { (self.field("tag-title").value as? String) == first })
+    }
+
+    func testUnsavedEditsAskBeforeTheSheetCloses() {
+        launch("songs")
+        openAlbum("Low Tide")
+        swipeAndTap(reveal(app.buttons["album.Northbound"]), right: false, action: "Edit tags")
+        let artist = field("tag-artist")
+        XCTAssertTrue(artist.appears(within: 5))
+        replace(artist, with: "June Harlow")
+        app.buttons["tag-close"].tap()
+        let discard = app.buttons["Discard Edits"]
+        XCTAssertTrue(discard.appears(within: 3))
+        shot("tag-sheet-unsaved")
+        discard.tap()
+        XCTAssertTrue(artist.disappears(within: 4))
+        XCTAssertTrue(app.buttons["album.Northbound"].exists)
+    }
+
+    func testAlbumSheetShowsSharedFieldsAndItsSongs() {
+        launch("songs")
+        openAlbum("Low Tide")
+        let more = app.buttons["album-more"]
+        XCTAssertTrue(more.appears(within: 3))
+        more.tap()
+        let edit = app.buttons["Edit Album"]
+        XCTAssertTrue(edit.appears(within: 3))
+        edit.tap()
+        let album = field("tag-album-album")
+        XCTAssertTrue(album.appears(within: 5))
+        XCTAssertEqual(album.value as? String, "Low Tide")
+        XCTAssertTrue(app.descendants(matching: .any)["tag-song-Northbound"].exists, "the album's songs show under its fields")
+        shot("tag-sheet-album")
+        replace(album, with: "Low Tide (Deluxe)")
+        app.buttons["tag-save"].tap()
+        XCTAssertTrue(app.buttons["tag-undo"].appears(within: 5))
+        app.buttons["tag-close"].tap()
+        XCTAssertTrue(album.disappears(within: 4))
+    }
+
+    func testDownloadsWaitUntilKeep() {
+        launch("songs", ["--downloads"])
+        let pill = app.buttons["downloads-pill"]
+        XCTAssertTrue(pill.appears(within: 5))
+        pill.tap()
+        let keep = app.buttons["downloads-keep-Paper Boats"]
+        XCTAssertTrue(keep.appears(within: 3))
+        XCTAssertTrue(app.buttons["downloads-keep-Night Drive"].exists, "an album waits as one group")
+        shot("downloads")
+        app.buttons["downloads-edit-Harbour Lights (Official Video) [4K]"].tap()
+        let title = field("tag-title")
+        XCTAssertTrue(title.appears(within: 5), "a download's tags get fixed from the list")
+        replace(title, with: "Harbour Lights")
+        app.buttons["tag-done"].tap()
+        XCTAssertTrue(app.buttons["tag-undo"].appears(within: 5))
+        app.buttons["tag-close"].tap()
+        XCTAssertTrue(app.buttons["downloads-keep-Harbour Lights"].appears(within: 4))
+        keep.tap()
+        XCTAssertTrue(keep.disappears(within: 4), "Keep moves the song out of Downloads")
+        shot("downloads-kept")
+    }
+}
+
+/// The tag table of a wide iPad window: picking cells, typing once for all of them, copy and paste between columns, a
+/// new order by a drag of a handle, and undo. They run only on an iPad; on an iPhone they are skipped.
+final class PadTagTableTests: SongsFaceTestCase {
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("The tag table is for a wide iPad window") }
+    }
+
+    private func cell(_ field: String, _ row: Int) -> XCUIElement { app.descendants(matching: .any)["tag-cell-\(field)-\(row)"] }
+
+    private func openTable() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launch("songs")
+        openAlbum("Low Tide")
+        swipeAndTap(reveal(app.buttons["album.Northbound"]), right: false, action: "Edit tags")
+        XCTAssertTrue(cell("title", 0).appears(within: 5), "the table opens in a wide window")
+    }
+
+    func testTypingFillsEveryPickedCellAndUndoTakesItBack() {
+        openTable()
+        cell("genre", 0).tap()
+        XCUIElement.perform(withKeyModifiers: .shift) { self.cell("genre", 2).tap() }
+        XCTAssertTrue(cell("genre", 1).isSelected, "⇧ with a tap picks the cells between")
+        app.typeText("Folk")
+        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+        for row in 0 ... 2 { XCTAssertTrue(poll(2) { self.cell("genre", row).label == "Folk" }, "row \(row): \(cell("genre", row).label)") }
+        shot("tag-table-typed")
+        app.typeKey("z", modifierFlags: .command)
+        for row in 0 ... 2 { XCTAssertTrue(poll(2) { self.cell("genre", row).label != "Folk" }) }
+    }
+
+    func testCopiedTitlesPasteIntoTheAlbumColumn() {
+        openTable()
+        let titles = (0 ... 1).map { cell("title", $0).label }
+        cell("title", 0).tap()
+        XCUIElement.perform(withKeyModifiers: .shift) { self.cell("title", 1).tap() }
+        app.typeKey("c", modifierFlags: .command)
+        cell("album", 0).tap()
+        app.typeKey("v", modifierFlags: .command)
+        XCTAssertTrue(poll(2) { self.cell("album", 0).label == titles[0] }, cell("album", 0).label)
+        XCTAssertTrue(cell("album", 1).label == titles[1], "the second value goes down the column")
+        shot("tag-table-pasted")
+    }
+
+    func testDragByTheHandleRenumbersTheTracks() {
+        openTable()
+        let last = (0 ..< 12).last { cell("title", $0).exists } ?? 0
+        XCTAssertGreaterThan(last, 0)
+        let moved = cell("title", last).label
+        let handle = app.descendants(matching: .any)["tag-handle-\(last)"]
+        let top = app.descendants(matching: .any)["tag-handle-0"]
+        handle.press(forDuration: 0.2, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(poll(3) { self.cell("title", 0).label == moved }, "the dragged song is first: \(cell("title", 0).label)")
+        for row in 0 ... last { XCTAssertEqual(cell("track", row).label, "\(row + 1)") }
+        shot("tag-table-reordered")
+        app.buttons["tag-save"].tap()
+        XCTAssertTrue(app.buttons["tag-undo"].appears(within: 5))
+    }
+}

@@ -188,9 +188,9 @@ struct TagDraft: Equatable, Sendable {
     }
 
     /// Writes `text` into `field` of every row, for the album-wide fields of an album's Edit sheet.
-    mutating func setAll(_ field: TagField, _ text: String) {
+    mutating func setAll(_ field: TagField, _ text: String, remember: Bool = true) {
         guard rows.contains(where: { $0.editable && $0[field] != text }) else { return }
-        checkpoint()
+        if remember { checkpoint() }
         for i in rows.indices where rows[i].editable { rows[i][field] = text }
     }
 

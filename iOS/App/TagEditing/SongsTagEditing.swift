@@ -186,7 +186,9 @@ struct DownloadsSheet: View {
                 Text("\(group.artist) · \(group.songs.count) songs").font(Theme.font(13)).foregroundStyle(Theme.muted).lineLimit(1)
             }
             Spacer()
-            Button { edit(group) } label: { Image(systemName: "pencil").frame(width: 34, height: 30).background(Theme.fill, in: Capsule()) }
+            Button { edit(group) } label: {
+                Image(systemName: "pencil").foregroundStyle(Theme.ink).frame(width: 34, height: 30).background(Theme.fill, in: Capsule())
+            }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Edit tags")
                 .accessibilityIdentifier("downloads-edit-\(group.title)")

@@ -18,6 +18,8 @@ struct PadTagTable: View {
     @State private var dragging: (id: String, start: Int, offset: CGFloat)?
     @State private var frames: [TagCell: CGRect] = [:]
     @State private var clipboard: (text: String, values: [String])?
+    /// The far corner of a selection that ⇧ and the arrows grow from the anchor.
+    @State private var corner: TagCell?
     @FocusState private var tableFocused: Bool
     @FocusState private var fieldFocused: TagCell?
 
@@ -344,6 +346,7 @@ struct PadTagTable: View {
     // MARK: Picking and editing
 
     private func tap(_ cell: TagCell, row: TagRow, flags: UIKeyModifierFlags) {
+        corner = nil
         if flags.contains(.shift) {
             editor.draft.pick(cell, extend: true)
         } else if flags.contains(.command) {
@@ -388,12 +391,14 @@ struct PadTagTable: View {
         guard let anchor = editor.draft.anchor else { return .ignored }
         let extend = press.modifiers.contains(.shift)
         func go(_ rows: Int, _ columns: Int) -> KeyPress.Result {
-            guard let next = editor.draft.neighbour(of: anchor, rows: rows, columns: columns) else { return .handled }
+            let from = extend ? corner ?? anchor : anchor
+            guard let next = editor.draft.neighbour(of: from, rows: rows, columns: columns) else { return .handled }
             if extend {
-                let corner = editor.draft.anchor ?? anchor
-                editor.draft.selection.formUnion(editor.draft.rectangle(from: corner, to: next))
+                editor.draft.selection = editor.draft.rectangle(from: anchor, to: next)
+                corner = next
             } else {
                 editor.draft.pick(next)
+                corner = nil
             }
             return .handled
         }
@@ -402,7 +407,12 @@ struct PadTagTable: View {
         case .downArrow: return go(1, 0)
         case .leftArrow: return go(0, -1)
         case .rightArrow: return go(0, 1)
-        case .tab: return go(0, extend ? -1 : 1)
+        case .tab:
+            // ⇧⇥ steps back rather than growing the selection.
+            corner = nil
+            let next = editor.draft.neighbour(of: anchor, rows: 0, columns: extend ? -1 : 1)
+            if let next { editor.draft.pick(next) }
+            return .handled
         case .return:
             startEditing(anchor)
             return .handled
