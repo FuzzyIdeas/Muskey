@@ -87,24 +87,25 @@ import SwiftUI
                 .background(backdrop(scheme)), "tags-sheet-songs", scheme)
         }
 
-        // The review of an album that downloads: six songs done, two downloading and two queued, with a title typed
-        // before its song arrived.
-        do {
+        // An album that downloads into the library: six songs done, two downloading and two queued, with a title typed
+        // before its song arrived. Once every song is written, Save takes the typed tags.
+        for (name, done) in [("tags-review", false), ("tags-review-done", true)] {
             let rows = albumRows().enumerated().map { index, row in
                 var row = row
-                row.download = index < 6 ? nil : index == 6 ? .downloading(0.62) : index == 7 ? .downloading(0.14) : .queued
-                if index >= 6 { row.url = nil }
+                row.download = done || index < 6 ? nil : index == 6 ? .downloading(0.62) : index == 7 ? .downloading(0.14) : .queued
+                if !done, index >= 6 { row.url = nil }
                 row.source = "Spotify"
                 return row
             }
             let table = TagTableModel(mode: .album, rows: rows)
             table.coverImage = cover
             table.set("Glass Weather (Demo)", cells: [TagCell(row: 5, field: .title)])
-            let sheet = TagSheetModel(table: table, title: "Harbour", kind: .review("render"))
-            sheet.downloaded = 6
+            let sheet = TagSheetModel(table: table, title: "Harbour", kind: .adding("render"))
+            sheet.downloaded = done ? 10 : 6
             sheet.total = 10
+            sheet.ready = done
             write(TagSheetView(sheet: sheet, table: table).frame(width: TagSheet.width + TagSheet.margin * 2, height: TagSheet.height(for: sheet) + TagSheet.margin * 2)
-                .background(backdrop(scheme)), "tags-review", scheme)
+                .background(backdrop(scheme)), name, scheme)
         }
 
         // The Downloads tab, in the library, with the suggestions of each song.
@@ -167,6 +168,11 @@ import SwiftUI
             model.waitingDownloads = 2
             write(HUDView(model: model).frame(width: HUDPanel.size.width, height: HUDPanel.size.height).background(backdrop(scheme)),
                   "tags-reminder\(card ? "-card" : "")", scheme)
+            // A long key title, which starts close to the reminder in the wide layout.
+            guard !card else { continue }
+            model.key = DetectedKey(pitchClass: 6, minor: false)
+            model.waitingDownloads = 12
+            write(HUDView(model: model).frame(width: HUDPanel.size.width, height: HUDPanel.size.height).background(backdrop(scheme)), "tags-reminder-long", scheme)
         }
     }
 }

@@ -128,13 +128,11 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
             log.info("adding an album from a link")
             // Add Album's pill takes over, unless a song still downloads.
             if running == nil { show(nil) }
-            // The album waits in Downloads until Keep, checked against the songs of the library.
-            if place.kind != .folder, let waiting = waiting() {
-                return .album(AlbumAdder.shared.add(link, into: waiting.albumFolder(for: link), library: true))
-            }
+            // An album goes straight into the library, and the tag sheet shows its songs while they download. Downloads
+            // holds only single songs.
             let job = switch place.kind {
-            case .synced: AlbumAdder.shared.add(link)
-            case .library: AlbumAdder.shared.add(link, into: place.root, library: true)
+            case .synced: AlbumAdder.shared.add(link, review: true)
+            case .library: AlbumAdder.shared.add(link, into: place.root, library: true, review: true)
             case .folder: AlbumAdder.shared.add(link, into: place.root)
             }
             return .album(job)

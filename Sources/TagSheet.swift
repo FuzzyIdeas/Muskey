@@ -10,8 +10,11 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     enum Kind: Equatable {
         /// ⌘I: songs of the library, saved with ⌘↩.
         case edit
-        /// An album of Add Album, whose songs wait until Keep. The id of its job.
+        /// An album that an older version downloaded into Downloads, whose songs wait until Keep. The id of its job.
         case review(String)
+        /// An album of Add Album that downloads into the library, saved with ⌘↩ once its songs are written. The id of
+        /// its job.
+        case adding(String)
     }
 
     @Published var table: TagTableModel
@@ -34,6 +37,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     }
 
     var review: Bool { if case .review = kind { true } else { false } }
+    /// An album that downloads: each row shows how its song downloads.
+    var downloads: Bool { if case .edit = kind { false } else { true } }
 
     var saveTitle: String {
         if review { return total > 0 ? "Keep \(total) \(total == 1 ? "Song" : "Songs")" : "Keep" }
@@ -41,7 +46,13 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
         return count == 0 ? "Save" : "Save \(count) \(count == 1 ? "Song" : "Songs")"
     }
 
-    var canSave: Bool { review ? ready && !table.busy : table.hasChanges && !table.busy }
+    var canSave: Bool {
+        switch kind {
+        case .edit: table.hasChanges && !table.busy
+        case .review: ready && !table.busy
+        case .adding: ready && table.hasChanges && !table.busy
+        }
+    }
 }
 
 /// The tag sheet over the library window: ⌘I on an album or on songs, or the album that Add Album downloads. It stays
@@ -110,7 +121,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
         window?.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
         onShown(true)
-        log.info("tag sheet: \(sheet.table.rows.count) songs\(sheet.review ? " of an album that downloads" : "", privacy: .public)")
+        log.info("tag sheet: \(sheet.table.rows.count) songs\(sheet.downloads ? " of an album that downloads" : "", privacy: .public)")
         DispatchQueue.main.async { sheet.table.focusGrid() }
     }
 
@@ -135,6 +146,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
         parent?.removeChildWindow(panel)
         panel.orderOut(nil)
         self.panel = nil
+        // An album in the library that finished needs its sheet no more.
+        if let sheet, case let .adding(id) = sheet.kind, sheet.ready { TagEditorApp.forgetReview(id) }
         sheet = nil
         onShown(false)
         parent?.makeKeyAndOrderFront(nil)
@@ -166,6 +179,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
             guard sheet.ready else { return }
             return keepReview(id, sheet)
         }
+        // The songs of an album in the library are saved once they are all written.
+        if case .adding = sheet.kind, !sheet.ready { return }
         let edits = sheet.table.edits()
         guard !edits.isEmpty else { return close(force: true) }
         sheet.table.busy = true
@@ -273,7 +288,7 @@ struct TagSheetView: View {
         VStack(spacing: 0) {
             if table.mode == .album { header } else { titleRow }
             Rectangle().fill(palette.ink.opacity(0.08)).frame(height: 1)
-            TagGridView(model: table, palette: palette, width: TagSheet.width - 16, review: sheet.review, actions: actions)
+            TagGridView(model: table, palette: palette, width: TagSheet.width - 16, review: sheet.downloads, actions: actions)
                 .padding(.horizontal, 8)
                 .padding(.bottom, 8)
             Rectangle().fill(palette.ink.opacity(0.08)).frame(height: 1)
@@ -297,7 +312,7 @@ struct TagSheetView: View {
                     field(.year, width: 90)
                     field(.genre, width: 200)
                     Spacer(minLength: 0)
-                    if sheet.review { reviewCount }
+                    if sheet.downloads { reviewCount }
                 }
             }
         }
@@ -442,6 +457,9 @@ struct TagSheetView: View {
                 // Close leaves the album downloading into Downloads, and Remove stops it and throws its songs away.
                 button("Remove Album", key: "⌘⌫", primary: false, enabled: true) { actions.remove() }
                 button("Close", key: "esc", primary: false, enabled: true) { TagSheet.shared.close(force: true) }
+            } else if sheet.downloads {
+                // The album keeps downloading into the library after the sheet closes.
+                button("Close", key: "esc", primary: false, enabled: true) { TagSheet.shared.close() }
             } else {
                 button("Cancel", key: "esc", primary: false, enabled: true) { TagSheet.shared.close(force: true) }
             }

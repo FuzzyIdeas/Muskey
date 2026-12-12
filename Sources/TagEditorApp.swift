@@ -5,8 +5,8 @@ import os
 private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
 
 /// What the app does for the tag editor's screens: reads the songs for the tag sheet, sets the cover dropped on a
-/// sleeve, carries a kept download's place in the player, Recents and caches along, and shows the review of an album
-/// that downloads into the list of waiting downloads.
+/// sleeve, carries a kept download's place in the player, Recents and caches along, and shows the songs of an album
+/// that downloads from the Mac in the tag sheet.
 @MainActor enum TagEditorApp {
     // MARK: The tag sheet
 
@@ -84,16 +84,24 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
 
     // MARK: Albums that download
 
-    /// The review of each album that downloads into the list of waiting downloads, by the id of its job.
+    /// The sheet of each album that downloads from the Mac, by the id of its job: into the library, or into the list of
+    /// waiting downloads for an album that an older version started.
     private static var reviews: [String: TagSheetModel] = [:]
 
     static func forgetReview(_ id: String) { reviews[id] = nil }
 
-    /// The album's job changed. An album that waits for Keep opens the tag sheet as soon as its page names its songs,
-    /// and each row shows how its song downloads. True for an album that waits.
+    /// An album that downloads into the list of waiting downloads, which an older version started, and that waits for
+    /// Keep.
+    private static func waits(_ job: AlbumJob) -> Bool {
+        job.into.map { WaitingDownloads.shared.holds($0) } ?? false
+    }
+
+    /// The album's job changed. An album added from the Mac opens the tag sheet as soon as its page names its songs,
+    /// and each row shows how its song downloads. True for an album that waits for Keep.
     @discardableResult
     static func albumChanged(_ job: AlbumJob, over window: NSWindow?) -> Bool {
-        guard let into = job.into, WaitingDownloads.shared.holds(into) else { return false }
+        let waits = waits(job)
+        guard waits || job.review else { return false }
         if reviews[job.id] == nil, let plan = job.plan, !job.cancelled, job.status.error == nil {
             let site = LinkParse.siteName(job.link)
             let rows = plan.songs.enumerated().map { index, song in
@@ -110,15 +118,15 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
                 return TagTableModel.Row(id: "\(job.id)-\(index)", url: nil, tags: tags, download: .queued, source: site)
             }
             let table = TagTableModel(mode: .album, rows: rows)
-            let sheet = TagSheetModel(table: table, title: plan.title, kind: .review(job.id))
+            let sheet = TagSheetModel(table: table, title: plan.title, kind: waits ? .review(job.id) : .adding(job.id))
             reviews[job.id] = sheet
             Task { @MainActor in
                 if let cover = await AlbumReader.cover(plan.covers) { table.coverImage = NSImage(data: cover) }
             }
             if !job.quiet { TagSheet.shared.show(sheet, over: window) }
-            log.info("tags: the review of an album of \(rows.count) songs")
+            log.info("tags: the sheet of an album of \(rows.count) songs that downloads")
         }
-        guard let sheet = reviews[job.id] else { return true }
+        guard let sheet = reviews[job.id] else { return waits }
         let status = job.status
         for (index, track) in (status.tracks ?? []).enumerated() {
             let id = "\(job.id)-\(index)"
@@ -137,17 +145,20 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
         if status.done {
             sheet.ready = !job.files.isEmpty
             if TagSheet.shared.sheet === sheet { TagSheet.shared.resize() }
-            if job.files.isEmpty { reviews[job.id] = nil }
+            // An album in the library whose sheet was closed needs it no more, and one that wrote nothing has nothing
+            // to save or keep.
+            if job.files.isEmpty || !waits && TagSheet.shared.sheet !== sheet { reviews[job.id] = nil }
         }
-        return true
+        return waits
     }
 
-    /// The songs of an album were written into the list of waiting downloads: they wait for Keep, and the review's
-    /// rows get their files, keeping what was typed into them.
+    /// The songs of an album were written, into the library or into the list of waiting downloads where they wait for
+    /// Keep. The sheet's rows get their files, keeping what was typed into them.
     static func albumWritten(_ job: AlbumJob) {
-        guard let into = job.into, WaitingDownloads.shared.holds(into) else { return }
-        let files = job.files.keys.sorted().compactMap { job.files[$0] }
-        WaitingDownloads.shared.addAlbum(files, job: job.id, link: job.link, title: job.plan?.title)
+        if waits(job) {
+            let files = job.files.keys.sorted().compactMap { job.files[$0] }
+            WaitingDownloads.shared.addAlbum(files, job: job.id, link: job.link, title: job.plan?.title)
+        }
         guard let sheet = reviews[job.id] else { return }
         Task { @MainActor in
             for (index, url) in job.files {

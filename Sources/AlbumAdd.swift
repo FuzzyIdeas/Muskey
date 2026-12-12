@@ -348,6 +348,9 @@ final class AlbumJob: @unchecked Sendable {
     /// `into` is one of the music folders in Settings > Library, where the link hotkey adds albums on a Mac without a synced
     /// folder, so the album's songs are checked against every song of those folders, as they are for the synced folder.
     let library: Bool
+    /// Added from the Mac, with Open URL's Add Album or the link hotkey: the tag sheet shows its songs while they
+    /// download, for their tags to be fixed and saved.
+    let review: Bool
     fileprivate(set) var status: AlbumStatus
     /// The album's folder, for Show in Finder.
     fileprivate(set) var folder: URL?
@@ -363,11 +366,12 @@ final class AlbumJob: @unchecked Sendable {
     /// Set with `cancelled`, for the threads that watch yt-dlp.
     let stop = StopFlag()
 
-    init(link: String, quiet: Bool, into: URL? = nil, library: Bool = false) {
+    init(link: String, quiet: Bool, into: URL? = nil, library: Bool = false, review: Bool = false) {
         self.link = link
         self.quiet = quiet
         self.into = into
         self.library = library
+        self.review = review
         status = AlbumStatus(id: id, link: link)
     }
 }
@@ -421,9 +425,9 @@ final class AlbumJob: @unchecked Sendable {
     /// Adds the album of a link after the albums that are being added already, into the synced folder or into
     /// `folder`, which is a folder of the library with `library`. A link that is being added into the same place gives
     /// the job that adds it.
-    func add(_ link: String, quiet: Bool = false, into folder: URL? = nil, library: Bool = false) -> AlbumJob {
+    func add(_ link: String, quiet: Bool = false, into folder: URL? = nil, library: Bool = false, review: Bool = false) -> AlbumJob {
         if let running = jobs.values.first(where: { $0.link == link && $0.into == folder && !$0.status.done && !$0.cancelled }) { return running }
-        let job = AlbumJob(link: link, quiet: quiet, into: folder, library: library)
+        let job = AlbumJob(link: link, quiet: quiet, into: folder, library: library, review: review)
         // An album that was added is asked about for a while after, by a phone that was in the background.
         jobs = jobs.filter { Date().timeIntervalSince(finished[$0.key] ?? Date()) < 3600 }
         jobs[job.id] = job

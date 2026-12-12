@@ -2218,7 +2218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             addingLocation ? add([url], next: false) : open([url])
         }
         // The album waits in Downloads until Keep, as the link hotkey's albums do.
-        panel.onAddAlbum = { link in MainActor.assumeIsolated { _ = AlbumAdder.shared.add(link, into: WaitingDownloads.shared.albumFolder(for: link), library: true) } }
+        panel.onAddAlbum = { link in MainActor.assumeIsolated { _ = AlbumAdder.shared.add(link, review: true) } }
         if Self.logKeys { panel.onLog = { [weak self] in self?.log($0, .debug) } }
         // The HUD takes the keyboard back while a key is picked, and the app that was in front otherwise. Jump to, opened
         // over Open URL, keeps both.
@@ -4146,7 +4146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if openActivity == nil, saveActivity == nil, case .albumFailed = albumActivity, let job = albumShown {
                 albumActivity = nil
                 // The songs that were added are in the library now, so only the missing ones download again.
-                return albumChanged(MainActor.assumeIsolated { AlbumAdder.shared.add(job.link, into: job.into, library: job.library) })
+                return albumChanged(MainActor.assumeIsolated { AlbumAdder.shared.add(job.link, into: job.into, library: job.library, review: job.review) })
             }
             filePlayer.retry()
         }
