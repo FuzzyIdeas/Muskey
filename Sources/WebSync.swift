@@ -103,6 +103,16 @@ enum WebSync {
         let hash: String?
     }
 
+    /// A file that Muskey moved inside the folder after an edit of its tags, with its hash before and after the edit.
+    struct Move: Codable, Sendable, Equatable {
+        let from: String
+        let to: String
+        let fromHash: String?
+        let toHash: String?
+        /// Seconds since 1970.
+        let date: Double
+    }
+
     struct Listing: Encodable, Sendable {
         let name: String
         /// Made when the setting points at a folder, so the iPhone keeps what it knows of each folder apart, even of
@@ -112,6 +122,9 @@ enum WebSync {
         let tombstones: [Tombstone]
         /// Files and folders that are there but couldn't be read this time. The iPhone leaves them alone.
         let held: [String]
+        /// The moves of the last 30 days, oldest first, so the iPhone renames its copy instead of removing it and
+        /// downloading it again. The old path still gets its tombstone, for iPhone apps that don't read the moves.
+        let moves: [Move]
     }
 
     /// The files as the last listing found them, which tells the removed ones apart, and the tombstones.
@@ -120,7 +133,11 @@ enum WebSync {
         var id: String?
         var files: [String: File] = [:]
         var tombstones: [String: Tombstone] = [:]
+        var moves: [Move]?
     }
+
+    /// The moves kept, at most this many.
+    static let movesLimit = 2000
 
     struct Failure: LocalizedError {
         let errorDescription: String?
@@ -190,9 +207,10 @@ enum WebSync {
             for path in scan.files.keys { state.tombstones[path] = nil }
             state.tombstones = state.tombstones.filter { now.timeIntervalSince1970 - $0.value.deleted < tombstoneAge }
             state.files = kept
+            state.moves = state.moves?.filter { now.timeIntervalSince1970 - $0.date < tombstoneAge }
             saveState(state)
             return Listing(name: folder.lastPathComponent, id: state.id ?? "", files: scan.files.values.sorted { $0.path < $1.path },
-                           tombstones: state.tombstones.values.sorted { $0.path < $1.path }, held: scan.held.sorted())
+                           tombstones: state.tombstones.values.sorted { $0.path < $1.path }, held: scan.held.sorted(), moves: state.moves ?? [])
         }
     }
 
@@ -410,24 +428,92 @@ enum WebSync {
         }
     }
 
-    /// Renames the Mac's copy of a file that changed on both sides, before the iPhone sends its own copy. With `hash`,
-    /// a file that changed since the iPhone's listing stays where it is. Nothing at `to` is ever replaced.
-    static func move(_ from: String, to: String, hash: String? = nil) throws -> File {
+    /// Renames the Mac's copy of a file, before the iPhone sends its own copy of a file that changed on both sides, or
+    /// after the iPhone moved its copy when its tags were edited. With `hash`, a file that changed since the iPhone's
+    /// listing stays where it is. Nothing at `to` is ever replaced, apart from the file itself when only the case of
+    /// its name changes.
+    /// With `record`, the move came from an edit of the file's tags on an iPhone, and is listed for the other ones.
+    static func move(_ from: String, to: String, hash: String? = nil, record: Bool = false, now: Date = Date()) throws -> File {
         try lock.withLock {
             guard let folder, let source = resolve(from), let target = resolve(to) else { throw Failure("That path isn't in the synced folder") }
             guard let existing = try currentHash(source) else { throw Failure("The file isn't there") }
             if let hash, existing != hash { throw Failure(changedText) }
-            guard try currentHash(target) == nil else { throw Failure("A file is already there") }
+            let caseOnly = sameName(from, to) && sameFile(source, target)
+            if !caseOnly, try currentHash(target) != nil { throw Failure("A file is already there") }
             var state = loadState(folder)
             try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try renameExclusive(source, to: target)
+            if caseOnly {
+                guard rename(source.path, target.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            } else {
+                try renameExclusive(source, to: target)
+            }
             let file = try entry(target, path: to)
             state.files[from] = nil
             state.files[to] = file
             state.tombstones[to] = nil
+            if record {
+                var moves = state.moves ?? []
+                moves.append(Move(from: from, to: to, fromHash: existing, toHash: existing, date: now.timeIntervalSince1970))
+                if moves.count > movesLimit { moves.removeFirst(moves.count - movesLimit) }
+                state.moves = moves
+                // A song moved to the place of its new tags leaves its old album folder behind.
+                let top = folder.standardizedFileURL.path + "/"
+                var parent = source.deletingLastPathComponent()
+                while parent.standardizedFileURL.path.hasPrefix(top),
+                      let names = try? FileManager.default.contentsOfDirectory(atPath: parent.path), names.allSatisfy({ $0 == ".DS_Store" }) {
+                    for name in names { try? FileManager.default.removeItem(at: parent.appendingPathComponent(name)) }
+                    guard (try? FileManager.default.removeItem(at: parent)) != nil else { break }
+                    parent = parent.deletingLastPathComponent()
+                }
+            }
             saveState(state)
             return file
         }
+    }
+
+    /// Two paths that a Mac disk takes for one file: they differ only by case or by how their accents are written.
+    static func sameName(_ a: String, _ b: String) -> Bool {
+        a.precomposedStringWithCanonicalMapping.lowercased() == b.precomposedStringWithCanonicalMapping.lowercased()
+    }
+
+    /// Both paths name the same file, as two spellings of a name do on a disk that ignores case.
+    static func sameFile(_ a: URL, _ b: URL) -> Bool {
+        var first = stat(), second = stat()
+        guard lstat(a.path, &first) == 0, lstat(b.path, &second) == 0 else { return false }
+        return first.st_dev == second.st_dev && first.st_ino == second.st_ino
+    }
+
+    /// Keeps a move that Muskey made inside the folder after an edit of a song's tags, for the next listings. Paths
+    /// outside the folder, and edits that didn't move the file, are left out.
+    static func recordMove(from: URL, to: URL, fromHash: String?, toHash: String?, now: Date = Date()) {
+        guard from.path != to.path else { return }
+        lock.withLock {
+            guard let folder else { return }
+            // The folder and the file may be named with or without the links that macOS puts in paths, like /private.
+            let roots = Set([folder.path, folder.standardizedFileURL.path, realPathOf(folder.path)]).map { $0 + "/" }
+            func inside(_ url: URL) -> String? {
+                for path in Set([url.path, url.standardizedFileURL.path]) {
+                    guard let root = roots.first(where: { path.hasPrefix($0) }) else { continue }
+                    let relative = String(path.dropFirst(root.count))
+                    return relative.isEmpty || relative.split(separator: "/").contains(where: { $0.hasPrefix(".") }) ? nil : relative
+                }
+                return nil
+            }
+            guard let old = inside(from), let new = inside(to) else { return }
+            var state = loadState(folder)
+            var moves = state.moves ?? []
+            moves.append(Move(from: old, to: new, fromHash: fromHash, toHash: toHash, date: now.timeIntervalSince1970))
+            moves.removeAll { now.timeIntervalSince1970 - $0.date >= tombstoneAge }
+            if moves.count > movesLimit { moves.removeFirst(moves.count - movesLimit) }
+            state.moves = moves
+            saveState(state)
+        }
+    }
+
+    private static func realPathOf(_ path: String) -> String {
+        guard let resolved = realpath(path, nil) else { return path }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 
     private static func entry(_ url: URL, path: String) throws -> File {

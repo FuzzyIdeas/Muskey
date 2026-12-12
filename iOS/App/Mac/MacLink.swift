@@ -1420,6 +1420,10 @@ final class MacLink: MacService {
         func move(_ path: String, to: String, hash: String) async throws {
             try await link.post("/api/sync/move", ["from": path, "to": to, "hash": hash], mac: mac, asks: true)
         }
+
+        func moveAfterTagEdit(_ path: String, to: String, hash: String) async throws {
+            try await link.post("/api/sync/move", ["from": path, "to": to, "hash": hash, "tags": "1"], mac: mac, asks: true)
+        }
     }
 
     private func setHasSyncedFolder(_ value: Bool) {

@@ -265,6 +265,47 @@ check(recorded("New.m4a") == nil && listing().tombstones.contains { $0.path == "
 try! fm.removeItem(at: synced.appendingPathComponent("Recordings"))
 WebSync.testRecordingsFolder = nil
 
+// MARK: Moves after a tag edit
+
+write("Tags/mira vale/Open Water/01 Tide.m4a", "tide")
+_ = listing()
+let tideFrom = synced.appendingPathComponent("Tags/mira vale/Open Water/01 Tide.m4a")
+let tideTo = synced.appendingPathComponent("Tags/Mira Vale/Open Water/01 Tide.m4a")
+try! fm.moveItem(at: tideFrom, to: tideFrom.deletingLastPathComponent().appendingPathComponent("01 Tides.m4a"))
+WebSync.recordMove(from: tideFrom, to: tideFrom.deletingLastPathComponent().appendingPathComponent("01 Tides.m4a"), fromHash: hash("tide"),
+                   toHash: hash("tide"))
+var afterMove = listing()
+check(afterMove.moves.map(\.from) == ["Tags/mira vale/Open Water/01 Tide.m4a"] && afterMove.moves.first?.to == "Tags/mira vale/Open Water/01 Tides.m4a",
+      "a move after a tag edit is listed")
+check(afterMove.tombstones.contains { $0.path == "Tags/mira vale/Open Water/01 Tide.m4a" }, "the old path still gets its tombstone for older iPhone apps")
+WebSync.recordMove(from: outside.appendingPathComponent("a.m4a"), to: outside.appendingPathComponent("b.m4a"), fromHash: nil, toHash: nil)
+WebSync.recordMove(from: tideTo, to: tideTo, fromHash: nil, toHash: nil)
+check(listing().moves.count == 1, "moves outside the folder and edits in place aren't listed")
+check(listing(now: Date().addingTimeInterval(31 * 24 * 3600)).moves.isEmpty, "moves go after 30 days")
+
+// A move from the iPhone that only changes the case of a name renames the file in place.
+write("Tags/ada/Song.m4a", "ada")
+_ = listing()
+let caseMoved = try? WebSync.move("Tags/ada/Song.m4a", to: "Tags/ada/song.m4a", hash: hash("ada"))
+let names = (try? fm.contentsOfDirectory(atPath: synced.appendingPathComponent("Tags/ada").path)) ?? []
+check(caseMoved?.path == "Tags/ada/song.m4a" && names == ["song.m4a"], "a move that changes only the case renames the file \(names)")
+write("Tags/ada/Other.m4a", "other")
+check(throwsError { _ = try WebSync.move("Tags/ada/song.m4a", to: "Tags/ada/Other.m4a", hash: hash("ada")) }, "a move never replaces another file")
+afterMove = listing()
+check(!afterMove.tombstones.contains { $0.path == "Tags/ada/Song.m4a" }, "a move from the iPhone leaves no tombstone")
+write("Tags/june harlow/Lanterns/02 Ember.m4a", "ember")
+_ = listing()
+_ = try? WebSync.move("Tags/june harlow/Lanterns/02 Ember.m4a", to: "Tags/Ada Brook/Lanterns/02 Ember.m4a", hash: hash("ember"), record: true)
+afterMove = listing()
+check(afterMove.moves.contains { $0.from == "Tags/june harlow/Lanterns/02 Ember.m4a" && $0.fromHash == hash("ember") },
+      "a move after a tag edit on the iPhone is listed for its other devices")
+check(!afterMove.tombstones.contains { $0.path == "Tags/june harlow/Lanterns/02 Ember.m4a" } && read("Tags/Ada Brook/Lanterns/02 Ember.m4a") == "ember",
+      "the file moved without a tombstone")
+let tagFolders = (try? fm.contentsOfDirectory(atPath: synced.appendingPathComponent("Tags").path)) ?? []
+check(!tagFolders.contains("june harlow"), "the folder that the move left empty is removed \(tagFolders)")
+try! fm.removeItem(at: synced.appendingPathComponent("Tags"))
+_ = listing()
+
 // MARK: State
 
 check(fm.fileExists(atPath: base.appendingPathComponent("sync.json").path), "the state is saved")

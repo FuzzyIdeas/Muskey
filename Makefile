@@ -414,3 +414,5 @@ sync-test:
 	mkdir -p $(BUILD)
 	swiftc -O -target $(TARGET) Shared/Logging.swift Sources/ContentHash.swift Sources/MusicFolderApps.swift Sources/WebSync.swift Scripts/websync-tests/main.swift -o $(BUILD)/websync-tests
 	$(BUILD)/websync-tests
+	swiftc -O -target $(TARGET) Shared/Logging.swift Sources/ContentHash.swift Sources/MusicFolderApps.swift Sources/WebSync.swift iOS/App/Mac/FolderSync.swift Scripts/foldersync-tests/shim.swift Scripts/foldersync-tests/main.swift -o $(BUILD)/foldersync-tests
+	$(BUILD)/foldersync-tests

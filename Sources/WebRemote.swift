@@ -885,8 +885,15 @@ struct WebNotes: Encodable {
                 return .text("No path", status: 400)
             }
             let hash = body["hash"]
+            // A move after an edit of tags on an iPhone, which the Mac's other iPhones and iPads follow too.
+            let tags = body["tags"] == "1"
             do {
-                return json(try await Task.detached(priority: .userInitiated) { try WebSync.move(from, to: to, hash: hash) }.value)
+                let file = try await Task.detached(priority: .userInitiated) { try WebSync.move(from, to: to, hash: hash, record: tags) }.value
+                if tags, let old = WebSync.resolve(from), let new = WebSync.resolve(to) {
+                    await MainActor.run { TagEditMac.followed(from: old, to: new) }
+                }
+                await shared.forgetFolderIndex()
+                return json(file)
             } catch {
                 return .text(error.localizedDescription, status: 409)
             }

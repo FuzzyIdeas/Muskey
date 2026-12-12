@@ -234,6 +234,8 @@ enum MacWire {
         var tombstones: [SyncTombstone]
         /// Files and folders that the Mac couldn't read this time, which the sync leaves alone. Missing from older Macs.
         var held: [String]?
+        /// Files that the Mac moved after edits of their tags in the last 30 days, oldest first. Missing from older Macs.
+        var moves: [SyncMove]?
     }
 }
 

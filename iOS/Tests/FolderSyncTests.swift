@@ -295,6 +295,12 @@ final class LoopbackRemote: SyncRemote {
         _ = try WebSync.move(path, to: to, hash: hash)
         if fault == .after { throw URLError(.networkConnectionLost) }
     }
+
+    func moveAfterTagEdit(_ path: String, to: String, hash: String) async throws {
+        let fault = try start(.move)
+        _ = try WebSync.move(path, to: to, hash: hash, record: true)
+        if fault == .after { throw URLError(.networkConnectionLost) }
+    }
 }
 
 /// An iPhone folder and a Mac folder in a temporary folder, each with a Trash of its own, synced through the Mac's
@@ -307,6 +313,8 @@ final class SyncWorld {
     let phoneTrash: URL
     let macTrash: URL
     var state = SyncState()
+    /// The iPhone's moves after tag edits, in place of the app's journal.
+    var moves: [SyncMove] = []
     let remote: LoopbackRemote
     var phoneNow = Date(timeIntervalSince1970: 2_000_000_000)
 
@@ -339,7 +347,8 @@ final class SyncWorld {
         let trash = phoneTrash
         var state = state
         defer { self.state = state }
-        return try await SyncRun.run(root: phone, remote: remote, state: &state, macID: "mac", macName: "Studio Mac", answer: answer, now: phoneNow) { url in
+        return try await SyncRun.run(root: phone, remote: remote, state: &state, macID: "mac", macName: "Studio Mac", answer: answer, now: phoneNow,
+                                     moves: moves) { url in
             let moved = trash.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent)
             try FileManager.default.moveItem(at: url, to: moved)
             return moved
@@ -568,6 +577,91 @@ final class FolderSyncTests: XCTestCase {
         try await world.sync()
         XCTAssertEqual(world.contents(world.phone), ["a.mp3": "phone", "a (Studio Mac 2).mp3": "mac", "a (Studio Mac).mp3": "taken"])
         XCTAssertEqual(world.contents(world.mac), world.contents(world.phone))
+    }
+
+    // MARK: Moves after tag edits
+
+    /// A song that Muskey moved on one side after an edit of its tags, as `TagEdit` does: new content, new path.
+    private func retag(_ side: URL, _ from: String, _ to: String, _ text: String) -> SyncMove {
+        let old = side.appendingPathComponent(from), new = side.appendingPathComponent(to)
+        let fromHash = ContentHash.of(old)
+        try? FileManager.default.createDirectory(at: new.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: old, to: new)
+        try? Data(text.utf8).write(to: new)
+        var folder = old.deletingLastPathComponent()
+        for _ in 0 ..< 4 where (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.isEmpty == true && folder != side {
+            try? FileManager.default.removeItem(at: folder)
+            folder = folder.deletingLastPathComponent()
+        }
+        return SyncMove(from: from, to: to, fromHash: fromHash, toHash: ContentHash.of(new), date: world.phoneNow.timeIntervalSince1970)
+    }
+
+    func testAMoveOnTheMacRenamesTheIPhoneCopy() async throws {
+        world.write(world.mac, "Unknown Artist/Unknown Album/Tide.m4a", "tide")
+        try await world.sync()
+        let move = retag(world.mac, "Unknown Artist/Unknown Album/Tide.m4a", "Mira Vale/Open Water/01 Tides.m4a", "tides")
+        WebSync.recordMove(from: world.mac.appendingPathComponent(move.from), to: world.mac.appendingPathComponent(move.to), fromHash: move.fromHash,
+                           toHash: move.toHash)
+        let report = try await world.sync()
+        XCTAssertTrue(report.failures.isEmpty)
+        XCTAssertEqual(report.moved.map(\.to), ["Mira Vale/Open Water/01 Tides.m4a"])
+        XCTAssertEqual(world.contents(world.phone), ["Mira Vale/Open Water/01 Tides.m4a": "tides"])
+        XCTAssertTrue(world.contents(world.phoneTrash).isEmpty || world.contents(world.phoneTrash).values.allSatisfy { $0 == "tide" })
+        XCTAssertEqual(report.actions, [.download("Mira Vale/Open Water/01 Tides.m4a")], "the new tags come down as a change, not a new file")
+        XCTAssertNil(SyncPlanner.stop(report.actions, localCount: 1, remoteCount: 1))
+        // The folder that the move emptied is gone.
+        XCTAssertFalse(FileManager.default.fileExists(atPath: world.phone.appendingPathComponent("Unknown Artist").path))
+        let again = try await world.sync()
+        XCTAssertTrue(again.actions.isEmpty && again.moved.isEmpty, "\(again.actions)")
+    }
+
+    func testAMoveOnTheIPhoneRenamesTheMacCopy() async throws {
+        world.write(world.phone, "june harlow/Lanterns/02 Ember.m4a", "ember")
+        try await world.sync()
+        world.moves = [retag(world.phone, "june harlow/Lanterns/02 Ember.m4a", "Ada Brook/Lanterns/02 Ember.m4a", "ember 2")]
+        let report = try await world.sync()
+        XCTAssertTrue(report.failures.isEmpty)
+        XCTAssertEqual(report.moved.map(\.from), ["june harlow/Lanterns/02 Ember.m4a"])
+        XCTAssertEqual(report.actions, [.upload("Ada Brook/Lanterns/02 Ember.m4a")])
+        XCTAssertEqual(world.contents(world.mac), ["Ada Brook/Lanterns/02 Ember.m4a": "ember 2"])
+        // The old version went to the Mac's Trash when the new one replaced it, and nothing else did.
+        XCTAssertEqual(world.contents(world.macTrash).values.sorted(), ["ember"])
+        // The Mac lists the move for its other iPhones and iPads.
+        let listing = try WebSync.list(now: Date())
+        XCTAssertEqual(listing.moves.map(\.to), ["Ada Brook/Lanterns/02 Ember.m4a"])
+        let again = try await world.sync()
+        XCTAssertTrue(again.actions.isEmpty && again.moved.isEmpty, "\(again.actions)")
+    }
+
+    func testAMoveIsNotFollowedWhenTheOtherCopyChanged() async throws {
+        world.write(world.mac, "a/Song.m4a", "one")
+        try await world.sync()
+        world.write(world.phone, "a/Song.m4a", "edited on the iPhone")
+        let move = retag(world.mac, "a/Song.m4a", "b/Song.m4a", "two")
+        WebSync.recordMove(from: world.mac.appendingPathComponent(move.from), to: world.mac.appendingPathComponent(move.to), fromHash: move.fromHash,
+                           toHash: move.toHash)
+        let report = try await world.sync()
+        XCTAssertTrue(report.moved.isEmpty)
+        // The edit on the iPhone stays, and the Mac's new file comes down next to it.
+        XCTAssertEqual(world.contents(world.phone)["b/Song.m4a"], "two")
+        XCTAssertTrue(world.contents(world.phone).values.contains("edited on the iPhone")
+            || world.contents(world.mac).values.contains("edited on the iPhone"))
+    }
+
+    func testMovesThatPlannersFollow() {
+        let move = SyncMove(from: "a/1.m4a", to: "b/1.m4a", fromHash: "old", toHash: "new", date: 1)
+        XCTAssertEqual(SyncPlanner.follow([move], local: ["a/1.m4a": "old"], remote: ["b/1.m4a"], base: ["a/1.m4a": "old"]), [move])
+        // The Mac still has the old path, so it was moved back or made again.
+        XCTAssertEqual(SyncPlanner.follow([move], local: ["a/1.m4a": "old"], remote: ["a/1.m4a", "b/1.m4a"], base: [:]), [])
+        // Something else is at the new path on the iPhone, even by another case.
+        XCTAssertEqual(SyncPlanner.follow([move], local: ["a/1.m4a": "old", "B/1.m4a": "x"], remote: ["b/1.m4a"], base: [:]), [])
+        // The iPhone's copy changed since.
+        XCTAssertEqual(SyncPlanner.follow([move], local: ["a/1.m4a": "mine"], remote: ["b/1.m4a"], base: ["a/1.m4a": "old"]), [])
+        // Two moves in a row are followed in order.
+        let next = SyncMove(from: "b/1.m4a", to: "c/1.m4a", fromHash: "new", toHash: "newer", date: 2)
+        XCTAssertEqual(SyncPlanner.follow([next, move], local: ["a/1.m4a": "old"], remote: ["c/1.m4a"], base: ["a/1.m4a": "old"]), [move, next])
+        XCTAssertEqual(SyncPlanner.send([move], local: ["b/1.m4a"], remote: ["a/1.m4a": "old"], base: ["a/1.m4a": "old"]), [move])
+        XCTAssertEqual(SyncPlanner.send([move], local: ["a/1.m4a", "b/1.m4a"], remote: ["a/1.m4a": "old"], base: [:]), [])
     }
 
     func testAccentsWrittenTwoWays() async throws {

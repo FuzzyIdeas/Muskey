@@ -26,6 +26,17 @@ struct SyncTombstone: Codable, Hashable, Sendable {
     var hash: String?
 }
 
+/// A file that was moved inside a synced folder after an edit of its tags, on the Mac or on the iPhone, with its hash
+/// before and after the edit.
+struct SyncMove: Codable, Hashable, Sendable {
+    var from: String
+    var to: String
+    var fromHash: String?
+    var toHash: String?
+    /// Seconds since 1970.
+    var date: Double
+}
+
 enum SyncAction: Hashable, Sendable {
     case upload(String)
     case download(String)
@@ -140,6 +151,44 @@ enum SyncPlanner {
     /// A name as a case-insensitive disk compares it.
     static func fold(_ path: String) -> String { path.lowercased() }
 
+    // MARK: Moves
+
+    /// The Mac's moves that the iPhone's copy follows, renaming its file in place of a removal and a download. A move
+    /// is followed only while the iPhone has the file at `from` as the last sync left it, or as the Mac had it before
+    /// the move, nothing else is at `to` on the iPhone, and the Mac no longer has `from`. Anything else falls back to
+    /// the tombstone of the old path and the new file, as before. `local` and `base` give hashes by path; a move of a
+    /// file that an earlier move put in place follows it, oldest first.
+    static func follow(_ moves: [SyncMove], local: [String: String], remote: Set<String>, base: [String: String]) -> [SyncMove] {
+        var local = local, base = base
+        var followed: [SyncMove] = []
+        for move in moves.sorted(by: { $0.date < $1.date }) where move.from != move.to {
+            guard let hash = local[move.from], hash == base[move.from] || hash == move.fromHash, !remote.contains(move.from),
+                  !local.keys.contains(where: { $0 != move.from && fold($0) == fold(move.to) })
+            else { continue }
+            local[move.to] = local.removeValue(forKey: move.from)
+            if let old = base.removeValue(forKey: move.from) { base[move.to] = old }
+            followed.append(move)
+        }
+        return followed
+    }
+
+    /// The iPhone's moves that the Mac's copy follows, renaming its file in place of a removal and a new file. A move is
+    /// sent only while the Mac has the file at `from` as the last sync left it, or as it was before the move, has
+    /// nothing at `to`, and the iPhone no longer has `from`. `remote` and `base` give hashes by path.
+    static func send(_ moves: [SyncMove], local: Set<String>, remote: [String: String], base: [String: String]) -> [SyncMove] {
+        var remote = remote, base = base
+        var sent: [SyncMove] = []
+        for move in moves.sorted(by: { $0.date < $1.date }) where move.from != move.to {
+            guard !local.contains(move.from), let hash = remote[move.from], hash == base[move.from] || hash == move.fromHash,
+                  !remote.keys.contains(where: { $0 != move.from && fold($0) == fold(move.to) })
+            else { continue }
+            remote[move.to] = remote.removeValue(forKey: move.from)
+            if let old = base.removeValue(forKey: move.from) { base[move.to] = old }
+            sent.append(move)
+        }
+        return sent
+    }
+
     /// `Song (Studio Mac).mp3`, or `Song (Studio Mac 2).mp3` when that is taken too, by a name that differs only by
     /// case as well.
     static func conflictName(_ path: String, macName: String, taken: Set<String>) -> String {
@@ -223,6 +272,36 @@ struct SyncState: Codable, Sendable {
     func save() {
         try? FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(self).write(to: Self.url, options: .atomic)
+    }
+}
+
+/// The moves that the iPhone made in its own folder after edits of tags, kept for 30 days so that every Mac it syncs
+/// with renames its copy too. Kept in Application Support.
+enum SyncJournal {
+    static var url: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("MacSync/moves.json")
+    }
+
+    static func load(now: Date = Date()) -> [SyncMove] {
+        let moves = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([SyncMove].self, from: $0) } ?? []
+        return moves.filter { now.timeIntervalSince1970 - $0.date < SyncPlanner.tombstoneAge }
+    }
+
+    /// Keeps a move inside the folder `root`. Paths outside it are left out.
+    static func record(from: URL, to: URL, fromHash: String?, toHash: String?, root: URL, now: Date = Date()) {
+        let prefixes = Set([root.path, root.standardizedFileURL.path, root.resolvingSymlinksInPath().path]).map { $0 + "/" }
+        func inside(_ url: URL) -> String? {
+            for path in Set([url.path, url.standardizedFileURL.path]) {
+                if let prefix = prefixes.first(where: { path.hasPrefix($0) }) { return String(path.dropFirst(prefix.count)) }
+            }
+            return nil
+        }
+        guard from.path != to.path, let old = inside(from), let new = inside(to) else { return }
+        var moves = load(now: now)
+        moves.append(SyncMove(from: old, to: new, fromHash: fromHash, toHash: toHash, date: now.timeIntervalSince1970))
+        if moves.count > 2000 { moves.removeFirst(moves.count - 2000) }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(moves).write(to: url, options: .atomic)
     }
 }
 
@@ -385,6 +464,27 @@ enum LocalFolder {
         guard renamex_np(from.path, to.path, UInt32(RENAME_EXCL)) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     }
 
+    /// Moves a file of the folder to another path inside it, for a move that the Mac made, and removes the folders that
+    /// it leaves empty. A file at `to` is never replaced.
+    static func move(_ from: URL, to: URL, root: URL) throws {
+        try FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var first = stat(), second = stat()
+        if lstat(from.path, &first) == 0, lstat(to.path, &second) == 0, first.st_dev == second.st_dev, first.st_ino == second.st_ino {
+            // Another case of the same name, on a disk that ignores case.
+            guard rename(from.path, to.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        } else {
+            try renameExclusive(from, to: to)
+        }
+        var folder = from.deletingLastPathComponent()
+        let top = root.standardizedFileURL.path
+        while folder.standardizedFileURL.path.hasPrefix(top + "/") {
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path), names.allSatisfy({ $0 == ".DS_Store" }) else { break }
+            for name in names { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
+            guard (try? FileManager.default.removeItem(at: folder)) != nil else { break }
+            folder = folder.deletingLastPathComponent()
+        }
+    }
+
     /// Puts a file downloaded from the Mac at `target`, once it is checked to be the whole file that the Mac listed.
     /// The file at `target` must still have the hash `previous` that the listing saw (nil for no file), and goes to the
     /// Trash. The new file waits under a hidden name next to its place until the rename, so a target never holds part
@@ -426,6 +526,8 @@ enum LocalFolder {
     func delete(_ path: String, hash: String) async throws
     /// The Mac renames its file at `path`, unless it no longer has the hash `hash` or a file is at `to`.
     func move(_ path: String, to: String, hash: String) async throws
+    /// A move that the iPhone made after an edit of the file's tags: the Mac keeps it for its other iPhones and iPads.
+    func moveAfterTagEdit(_ path: String, to: String, hash: String) async throws
 }
 
 /// The answer to a sync that stopped: remove the files it named, or keep them and copy them back where they're missing.
@@ -442,6 +544,9 @@ struct SyncReport {
     var failures: [(action: SyncAction, error: Error)] = []
     /// Set when the sync stopped before doing anything, since it would remove many files.
     var stop: SyncStop?
+    /// Files that one side moved after an edit of their tags, and that the other side moved too, by their old and new
+    /// paths. The iPhone app carries what it keeps by path to the new paths.
+    var moved: [(from: String, to: String)] = []
 }
 
 @MainActor
@@ -454,19 +559,67 @@ enum SyncRun {
     /// hash that the listing saw, a file from the Mac replaces nothing until it is checked whole, and a file replaced
     /// or removed on either side goes to its Trash. Copies run before removals, so a sync cut short leaves a file in
     /// both places rather than in neither.
+    ///
+    /// Files moved after an edit of their tags are renamed on the other side first: the Mac's moves come with its
+    /// listing, and the iPhone's own come from `moves` (`SyncJournal` when nil).
     static func run(root: URL, remote: some SyncRemote, state: inout SyncState, macID: String, macName: String, answer: SyncAnswer? = nil,
-                    now: Date = Date(), recycle: @escaping (URL) throws -> URL? = LocalFolder.recycle) async throws -> SyncReport {
-        let listing = try await remote.list()
+                    now: Date = Date(), moves: [SyncMove]? = nil, recycle: @escaping (URL) throws -> URL? = LocalFolder.recycle) async throws -> SyncReport {
+        var listing = try await remote.list()
         let known = state.lastLocal
-        guard let scan = await Task.detached(priority: .utility, operation: { LocalFolder.scan(root, known: known) }).value else {
+        guard var scan = await Task.detached(priority: .utility, operation: { LocalFolder.scan(root, known: known) }).value else {
             throw SyncFailure.unreadable
         }
-        let original = state
-        state.tombstones = SyncPlanner.tombstones(previous: state.lastLocal, current: scan.files, held: scan.held, tombstones: state.tombstones, now: now)
         let key = "\(macID)/\(listing.id ?? listing.name)"
         // What the iPhone knew of the folder by its name, from before the Mac named its folders by id.
         let oldKey = "\(macID)/\(listing.name)"
-        let base = state.bases[key] ?? (listing.id != nil ? state.bases[oldKey] : nil) ?? [:]
+        var base = state.bases[key] ?? (listing.id != nil ? state.bases[oldKey] : nil) ?? [:]
+        var moved: [(from: String, to: String)] = []
+
+        // The Mac's moves: the iPhone renames its copy, which keeps the path's base and gets no tombstone.
+        let localHashes = Dictionary(scan.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
+        for move in SyncPlanner.follow(listing.moves ?? [], local: localHashes, remote: Set(listing.files.map(\.path)), base: base) {
+            guard let from = LocalFolder.resolve(move.from, in: root), let to = LocalFolder.resolve(move.to, in: root),
+                  let index = scan.files.firstIndex(where: { $0.path == move.from })
+            else { continue }
+            do {
+                try LocalFolder.move(from, to: to, root: root)
+            } catch {
+                log.error("sync: a move from the Mac failed: \(error.localizedDescription, privacy: .public)")
+                continue
+            }
+            scan.files[index].path = move.to
+            if var entry = state.lastLocal.removeValue(forKey: move.from) {
+                entry.path = move.to
+                state.lastLocal[move.to] = entry
+            }
+            if let hash = base.removeValue(forKey: move.from) { base[move.to] = hash }
+            moved.append((move.from, move.to))
+        }
+        // The iPhone's moves: the Mac renames its copy, and the iPhone's new content goes up as a change of it.
+        let remoteHashes = Dictionary(listing.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
+        for move in SyncPlanner.send(moves ?? SyncJournal.load(now: now), local: Set(scan.files.map(\.path)), remote: remoteHashes, base: base) {
+            guard let index = listing.files.firstIndex(where: { $0.path == move.from }) else { continue }
+            do {
+                try await remote.moveAfterTagEdit(move.from, to: move.to, hash: listing.files[index].hash)
+            } catch {
+                log.error("sync: a move on the Mac failed: \(error.localizedDescription, privacy: .public)")
+                continue
+            }
+            listing.files[index].path = move.to
+            if var entry = state.lastLocal.removeValue(forKey: move.from) {
+                entry.path = move.to
+                state.lastLocal[move.to] = entry
+            }
+            if let hash = base.removeValue(forKey: move.from) { base[move.to] = hash }
+            moved.append((move.from, move.to))
+        }
+        if !moved.isEmpty {
+            state.bases[key] = base
+            log.info("sync: \(moved.count) files moved after tag edits")
+        }
+
+        let original = state
+        state.tombstones = SyncPlanner.tombstones(previous: state.lastLocal, current: scan.files, held: scan.held, tombstones: state.tombstones, now: now)
         var remoteTombstones = listing.tombstones
         if case let .keep(stop) = answer {
             // The iPhone forgets that it removed these, and takes no removal of these from the Mac, so each file goes
@@ -479,6 +632,7 @@ enum SyncRun {
         let actions = SyncPlanner.plan(local: scan.files, remote: listing.files, localTombstones: Array(state.tombstones.values),
                                        remoteTombstones: remoteTombstones, base: base, macName: macName, held: heldHere + heldThere)
         var report = SyncReport(folder: listing.name, actions: actions)
+        report.moved = moved
         if let stop = SyncPlanner.stop(actions, localCount: scan.files.count, remoteCount: listing.files.count) {
             var answered = false
             if case let .remove(given) = answer { answered = given.covers(stop) }
