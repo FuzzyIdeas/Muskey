@@ -247,8 +247,7 @@ final class LiveTagBackend: TagBackend {
 
     // MARK: Mac
 
-    /// Writes the edits of Mac songs: a new order as one request, then one request for each set of songs that get
-    /// the same change, since a request takes one change for all its songs. Gives the number of steps that the Mac's
+    /// Writes the edits of Mac songs and their new order in one request. Gives the number of steps that the Mac's
     /// Undo now holds for this save.
     private func saveOnMac(_ edits: [(song: Song, change: TagEdit.Change)], order: [Song]?, album: Bool, into saved: inout TagSaved) async -> Int {
         let songs = edits.map(\.song) + (order ?? [])
@@ -264,32 +263,8 @@ final class LiveTagBackend: TagBackend {
             }
             entryOf[song.id] = entry.id
         }
-        // The id of each entry after the requests so far, since a song that moved gets a new one.
-        var latest: [String: String] = [:]
-        var moves: [(from: String, to: String)] = []
-        var count = 0
-        func absorb(_ answer: TagWire.Result) {
-            for done in answer.done {
-                moves.append((done.id, done.newID))
-                if let original = latest.first(where: { $0.value == done.id })?.key ?? entryOf.values.first(where: { $0 == done.id }) {
-                    latest[original] = done.newID
-                }
-            }
-            for failed in answer.failed {
-                let original = latest.first(where: { $0.value == failed.id })?.key ?? failed.id
-                if let song = entryOf.first(where: { $0.value == original })?.key { saved.failed[song] = failed.error }
-            }
-            if !answer.done.isEmpty { count += 1 }
-        }
-        if let order {
-            let ids = order.compactMap { entryOf[$0.id] }
-            do {
-                let answer: TagWire.Result = try await link.post("/api/tags/order", ["songs": ids], mac: mac, asks: true)
-                absorb(answer)
-            } catch {
-                for song in order { saved.failed[song.id] = (error as? MacLink.Failure).map { "\($0)" } ?? TagBackends.unreachable }
-            }
-        }
+        // One request for the whole save, a change for each set of songs and the new order, so it is one step of the
+        // Mac's Undo. The order numbers the tracks, so the changes leave them out.
         var groups: [(change: TagEdit.Change, ids: [String])] = []
         for edit in edits {
             var change = edit.change
@@ -298,20 +273,23 @@ final class LiveTagBackend: TagBackend {
                 change.trackCount = nil
             }
             guard !change.isEmpty, let entry = entryOf[edit.song.id] else { continue }
-            let id = latest[entry] ?? entry
-            if let i = groups.firstIndex(where: { $0.change == change }) { groups[i].ids.append(id) } else { groups.append((change, [id])) }
+            if let i = groups.firstIndex(where: { $0.change == change }) { groups[i].ids.append(entry) } else { groups.append((change, [entry])) }
         }
-        for group in groups {
+        var body: [String: Any] = ["edits": groups.map { ["songs": $0.ids, "set": TagWire.json($0.change), "album": album] as [String: Any] }]
+        if let order { body["order"] = order.compactMap { entryOf[$0.id] } }
+        var moves: [(from: String, to: String)] = []
+        var count = 0
+        if !groups.isEmpty || order != nil {
             do {
-                let answer: TagWire.Result = try await link.post("/api/tags", ["songs": group.ids, "set": TagWire.json(group.change), "album": album],
-                                                                 mac: mac, asks: true)
-                absorb(answer)
+                let answer: TagWire.Result = try await link.post("/api/tags", body, mac: mac, asks: true)
+                moves = answer.done.map { ($0.id, $0.newID) }
+                for failed in answer.failed {
+                    if let song = entryOf.first(where: { $0.value == failed.id })?.key { saved.failed[song] = failed.error }
+                }
+                if !answer.done.isEmpty { count = 1 }
             } catch {
                 log.error("tags: the Mac didn't take an edit: \(error.localizedDescription, privacy: .public)")
-                for id in group.ids {
-                    let original = latest.first(where: { $0.value == id })?.key ?? id
-                    if let song = entryOf.first(where: { $0.value == original })?.key { saved.failed[song] = "Tags couldn't be written" }
-                }
+                for song in songs where entryOf[song.id] != nil { saved.failed[song.id] = (error as? MacLink.Failure).map { "\($0)" } ?? "Tags couldn't be written" }
             }
         }
         await followMac(macID, entries: moves, into: &saved)

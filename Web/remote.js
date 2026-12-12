@@ -634,7 +634,8 @@
             if (key === "track" || key === "year") input.inputMode = "numeric";
             parts.push(tagFieldBox(input, label));
         }
-        if (songs.length > 1) parts.push(tagOrderList(current, songs));
+        // Several songs of one album list the whole album, which Save numbers 1…n.
+        if (songs.length > 1) parts.push(tagOrderList(current, answer.album?.length > songs.length ? answer.album.filter((song) => song.tags) : songs));
         const actions = document.createElement("div");
         actions.className = "tag-actions";
         const save = document.createElement("button");
@@ -661,7 +662,10 @@
         }
         form.replaceChildren(...parts, actions, hints);
         form.onkeydown = (event) => {
-            if (event.key === "Enter" && !event.isComposing) {
+            // Return on a handle does nothing: the handle moves its song with ↑ and ↓.
+            if (event.key === "Enter" && event.target.closest?.(".tag-handle")) {
+                event.preventDefault();
+            } else if (event.key === "Enter" && !event.isComposing) {
                 event.preventDefault();
                 saveTags();
             } else if (event.key === "Escape") {
@@ -799,8 +803,8 @@
     }
 
     /**
-     * The picked songs in track order, which a drag by a handle, or ↑ and ↓ on a focused handle, puts in a new order.
-     * Save then numbers them 1…n in that order, as the Mac's table does after a drag.
+     * The songs in track order, which a drag by a handle, or ↑ and ↓ on a focused handle, puts in a new order. Save
+     * then numbers them 1…n in that order, as the Mac's table does after a drag.
      */
     function tagOrderList(form, songs) {
         const key = (song) => [song.tags.disc ?? 1, song.tags.track ?? 9999];
@@ -973,16 +977,6 @@
         document.addEventListener("keydown", escape, true);
     }
 
-    /** Numbers the songs 1…n in the list's order, by the ids that a save before it gave the songs it moved. */
-    async function saveTagOrder(form, before) {
-        const moved = new Map((before?.done ?? []).map((done) => [done.id, done.newID]));
-        const failed = new Set((before?.failed ?? []).map((failure) => failure.id));
-        const songs = form.order.filter((id) => !failed.has(id)).map((id) => moved.get(id) ?? id);
-        const answer = await api("/api/tags/order", { songs }, 120000);
-        if (!before) return answer;
-        return { done: [...before.done, ...answer.done], failed: [...before.failed, ...answer.failed], canUndo: answer.canUndo };
-    }
-
     function drawTagError(message) {
         if (!tagForm) return;
         let line = tagForm.element.querySelector(".tag-error");
@@ -1022,19 +1016,11 @@
         tagBusy = true;
         form.element.classList.add("saving");
         try {
-            let answer = null;
-            if (Object.keys(set).length) answer = await api("/api/tags", { songs: form.ids, set, album: form.ids.length > 1 }, 120000);
-            if (ordered) {
-                try {
-                    answer = await saveTagOrder(form, answer);
-                } catch (error) {
-                    if (!answer) throw error;
-                    // The tags were written, so the lists are drawn with them, and the songs whose order wasn't set are marked.
-                    const moved = new Map(answer.done.map((done) => [done.id, done.newID]));
-                    const unordered = form.order.map((id) => ({ id: moved.get(id) ?? id, error: error.message }));
-                    answer = { ...answer, failed: [...answer.failed, ...unordered] };
-                }
-            }
+            // One request, so the fields and the new order are one step of the Mac's Undo.
+            const body = {};
+            if (Object.keys(set).length) body.edits = [{ songs: form.ids, set, album: form.ids.length > 1 }];
+            if (ordered) body.order = form.order;
+            const answer = await api("/api/tags", body, 120000);
             afterTags(answer);
         } catch (error) {
             if (tagForm === form) drawTagError(error.message);
