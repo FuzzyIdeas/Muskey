@@ -1309,7 +1309,10 @@ final class AppModel {
     /// Goes up after each tag edit, which may have changed a cover, so the views ask for their covers again.
     var coverEdits = 0
     /// The Edit sheet or the iPad's tag table is open, which takes the keys of the Controls menu.
-    var tagEditorOpen = false
+    var tagEditorOpen = false {
+        // The menu bar is built again without the Controls keys, which would take the arrows of the tag table.
+        didSet { if tagEditorOpen != oldValue { UIMenuSystem.main.setNeedsRebuild() } }
+    }
     /// The songs that the iPhone downloaded, waiting in the Downloads list until Keep (PhoneDownloads.swift).
     let downloads = PhoneDownloads()
     /// Reads and writes tags, for the Edit sheet, the iPad's table and the Downloads list (TagEditor.swift).

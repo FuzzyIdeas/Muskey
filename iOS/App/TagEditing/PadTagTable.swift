@@ -20,6 +20,7 @@ struct PadTagTable: View {
     @State private var clipboard: (text: String, values: [String])?
     /// The text of the open field: what every picked cell holds, or nothing when they differ.
     @State private var fieldText = ""
+    @State private var lastCommand = Date.distantPast
     @State private var fieldMixed = false
     /// The far corner of a selection that ⇧ and the arrows grow from the anchor.
     @State private var corner: TagCell?
@@ -63,10 +64,16 @@ struct PadTagTable: View {
                 .background(Theme.card)
         }
         .background(Theme.background)
-        .focusable()
+        // Edit interactions keep the arrows and ⇥ for the cells, rather than for moving the focus between views.
+        .focusable(interactions: .edit)
         .focused($tableFocused)
         .focusEffectDisabled()
         .onKeyPress(phases: .down) { press in key(press) }
+        // Edit > Copy and Paste in the menu bar, and their ⌘C and ⌘V.
+        .copyable(copyCommand())
+        .pasteDestination(for: String.self) { texts in pasteCommand(texts) } validator: { texts in
+            editing == nil && !editor.draft.selection.isEmpty ? texts : []
+        }
         .task {
             await editor.load()
             if let first = editor.draft.rows.first { editor.draft.pick(TagCell(row: first.id, field: .title)) }
@@ -112,14 +119,14 @@ struct PadTagTable: View {
                 .foregroundStyle(Theme.ink)
                 .lineLimit(1)
             Spacer()
-            Button("Copy") { copy() }
+            Button("Copy") { once(copy) }
                 .keyboardShortcut("c", modifiers: .command)
                 .accessibilityIdentifier("tag-copy-key")
                 .disabled(editing != nil || editor.draft.selection.isEmpty)
                 .opacity(0)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
-            Button("Paste") { paste() }
+            Button("Paste") { once(paste) }
                 .keyboardShortcut("v", modifiers: .command)
                 .accessibilityIdentifier("tag-paste-key")
                 .disabled(editing != nil || editor.draft.selection.isEmpty)
@@ -127,19 +134,12 @@ struct PadTagTable: View {
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
             if editor.canUndo || editor.draft.canUndo {
-                Button("Undo") { Task { await editor.undo() } }
+                Button("Undo") { once(undo) }
                     .font(Theme.font(16, .medium))
                     .keyboardShortcut("z", modifiers: .command)
                     .accessibilityIdentifier("tag-undo")
             }
-            Button {
-                editing = nil
-                Task {
-                    await editor.save()
-                    saved = true
-                    tableFocused = true
-                }
-            } label: {
+            Button { once(save) } label: {
                 Text("Save").font(Theme.font(16, .semibold)).padding(.horizontal, 18).frame(height: 40)
                     .background(editor.changed ? Color(Theme.honey) : Theme.fill, in: Capsule())
                     .foregroundStyle(editor.changed ? Color(Theme.honeyInk) : Theme.muted)
@@ -160,6 +160,26 @@ struct PadTagTable: View {
         let albums = Set(editor.songs.map(\.album))
         if albums.count == 1, let album = albums.first, !album.isEmpty { return album }
         return "\(editor.draft.rows.count) songs"
+    }
+
+    private func save() {
+        editing = nil
+        Task {
+            await editor.save()
+            saved = true
+            tableFocused = true
+        }
+    }
+
+    private func undo() {
+        Task { await editor.undo() }
+    }
+
+    /// Runs a key command once: it can reach the table from its button's shortcut and from the table's keys both.
+    private func once(_ action: () -> Void) {
+        guard Date().timeIntervalSince(lastCommand) > 0.25 else { return }
+        lastCommand = Date()
+        action()
     }
 
     private func close() {
@@ -410,7 +430,8 @@ struct PadTagTable: View {
     }
 
     private func key(_ press: KeyPress) -> KeyPress.Result {
-        guard editing == nil, !press.modifiers.contains(.command) else { return .ignored }
+        guard editing == nil else { return .ignored }
+        if press.modifiers.contains(.command) { return command(press) }
         guard let anchor = editor.draft.anchor else { return .ignored }
         let extend = press.modifiers.contains(.shift)
         func go(_ rows: Int, _ columns: Int) -> KeyPress.Result {
@@ -454,6 +475,22 @@ struct PadTagTable: View {
         }
     }
 
+    /// ⌘C, ⌘V, ⌘Z and ⌘↩, which the bar's buttons also have as shortcuts.
+    private func command(_ press: KeyPress) -> KeyPress.Result {
+        let shift = press.modifiers.contains(.shift)
+        switch press.key {
+        case .return: if editor.changed, !editor.saving { once(save) }
+        default:
+            switch press.characters.lowercased() {
+            case "c" where !shift: if !editor.draft.selection.isEmpty { once(copy) }
+            case "v" where !shift: if !editor.draft.selection.isEmpty { once(paste) }
+            case "z" where !shift: if editor.canUndo || editor.draft.canUndo { once(undo) }
+            default: return .ignored
+            }
+        }
+        return .handled
+    }
+
     // MARK: Copy and paste
 
     private func copy() {
@@ -464,9 +501,27 @@ struct PadTagTable: View {
 
     /// Pastes the cells copied here, or text from another app split at tabs and lines.
     private func paste() {
-        let text = UIPasteboard.general.string ?? ""
+        paste(text: UIPasteboard.general.string ?? "")
+    }
+
+    private func paste(text: String) {
         let values = clipboard.flatMap { $0.text == text ? $0.values : nil } ?? TagDraft.values(from: text)
         editor.draft.paste(values)
+    }
+
+    /// The text of the picked cells for Edit > Copy, which also keeps their values for a paste here.
+    private func copyCommand() -> [String] {
+        guard editing == nil, !editor.draft.selection.isEmpty else { return [] }
+        let text = editor.draft.copyText()
+        lastCommand = Date()
+        clipboard = (text, editor.draft.copy())
+        return [text]
+    }
+
+    private func pasteCommand(_ texts: [String]) {
+        guard editing == nil, !editor.draft.selection.isEmpty, let text = texts.first else { return }
+        lastCommand = Date()
+        paste(text: text)
     }
 }
 

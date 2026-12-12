@@ -105,6 +105,7 @@ final class SongsTagEditorTests: SongsFaceTestCase {
         launch("songs", ["--downloads"])
         let pill = app.buttons["downloads-pill"]
         XCTAssertTrue(pill.appears(within: 5))
+        shot("downloads-pill")
         pill.tap()
         let keep = app.buttons["downloads-keep-Paper Boats"]
         XCTAssertTrue(keep.appears(within: 3))
@@ -121,6 +122,19 @@ final class SongsTagEditorTests: SongsFaceTestCase {
         keep.tap()
         XCTAssertTrue(keep.disappears(within: 4), "Keep moves the song out of Downloads")
         shot("downloads-kept")
+    }
+
+    func testMacSongWhileTheMacIsAwayIsNotReachable() {
+        launch("songs", ["--mac-offline"])
+        openAlbum("Field Notes")
+        swipeAndTap(reveal(app.buttons["album.Copper Sky"]), right: false, action: "Edit tags")
+        let title = field("tag-title")
+        XCTAssertTrue(title.appears(within: 5))
+        XCTAssertFalse(title.isEnabled, "a Mac song's fields are dimmed while the Mac is away")
+        XCTAssertTrue(app.descendants(matching: .any)["tag-error"].label.contains("Not reachable"))
+        shot("tag-sheet-not-reachable")
+        app.buttons["tag-close"].tap()
+        XCTAssertTrue(title.disappears(within: 4))
     }
 }
 
@@ -183,6 +197,33 @@ final class PadTagTableTests: SongsFaceTestCase {
         XCTAssertTrue(poll(2) { self.cell("album", 0).label == titles[0] }, cell("album", 0).label)
         XCTAssertEqual(cell("album", 1).label, titles[1], "the second value goes down the column")
         shot("tag-table-pasted")
+    }
+
+    func testDraggingFromAPickedCellPicksTheCellsItCrosses() {
+        openTable()
+        cell("artist", 0).tap()
+        XCTAssertTrue(cell("artist", 0).isSelected)
+        cell("artist", 0).press(forDuration: 0.1, thenDragTo: cell("album", 2), withVelocity: .slow, thenHoldForDuration: 0.3)
+        for row in 0 ... 2 {
+            for field in ["artist", "album"] { XCTAssertTrue(poll(2) { self.cell(field, row).isSelected }, "\(field) \(row) is picked") }
+        }
+        XCTAssertFalse(cell("title", 0).isSelected)
+        XCTAssertFalse(cell("artist", 3).isSelected)
+        XCTAssertTrue(cell("title", 0).isHittable, "the table didn't scroll during the drag")
+        shot("tag-table-drag-picked")
+    }
+
+    /// The arrows, ⎋ and the ⌘ keys aren't tested here: the simulator never delivered them from `typeKey` to the table.
+    func testTypedLetterOpensThePickedCell() {
+        openTable()
+        cell("genre", 0).tap()
+        app.typeKey("f", modifierFlags: [])
+        let field = app.textFields["tag-field"]
+        XCTAssertTrue(field.appears(within: 3), "a typed letter opens the picked cell")
+        XCTAssertEqual(field.value as? String, "f")
+        field.typeText("\n")
+        XCTAssertTrue(field.disappears(within: 3), "↩ stops editing the cell")
+        XCTAssertEqual(cell("genre", 0).label, "f")
     }
 
     func testDragByTheHandleRenumbersTheTracks() {
