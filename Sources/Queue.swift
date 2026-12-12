@@ -379,9 +379,12 @@ struct RecentsView: View {
                 // The card has room for the keys of the list where the queue shows its count, but not for Delete, which
                 // the ✕ over each row stands in for.
                 if !compact {
-                    keys(remove: false)
-                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-                        .padding(.trailing, 6)
+                    HStack(spacing: 8) {
+                        keys(remove: false)
+                        tagsKey
+                    }
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                    .padding(.trailing, 6)
                 }
                 Color.clear.frame(width: 46, height: 20)
             }
@@ -424,9 +427,20 @@ struct RecentsView: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame($0) }
                 .onDisappear { frame(nil) }
             }
-            // Beside the record, the column is too narrow for them next to the title.
+            // Beside the record, the column is too narrow for them next to the title, and ⌘I goes on a second row
+            // when the first one fills it.
             if compact {
-                keys(remove: true).padding(.horizontal, 4)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        keys(remove: true)
+                        tagsKey
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        keys(remove: true)
+                        tagsKey
+                    }
+                }
+                .padding(.horizontal, 4)
             }
         }
     }
@@ -446,6 +460,20 @@ struct RecentsView: View {
         .font(.system(size: 10.5, weight: .medium, design: .rounded))
         .foregroundStyle(palette.muted)
         .fixedSize()
+    }
+
+    /// ⌘I, for the tags of the highlighted song.
+    @ViewBuilder private var tagsKey: some View {
+        if editTags != nil {
+            HStack(spacing: 4) {
+                Keycap(text: "⌘", palette: palette, small: true)
+                Keycap(text: "I", palette: palette, small: true)
+                Text("tags")
+            }
+            .font(.system(size: 10.5, weight: .medium, design: .rounded))
+            .foregroundStyle(palette.muted)
+            .fixedSize()
+        }
     }
 
     private func lit(_ song: QueueItem) -> Bool {

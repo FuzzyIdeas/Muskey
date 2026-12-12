@@ -7039,6 +7039,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Keys while the album shows: ↑ and ↓ move the highlight, Return plays the album from it, and Q and Escape turn the
     /// record back. Space, N and P still play, pause and skip, and the other keys do nothing.
+    /// ⌘I over the back of the record: the highlighted song of Recents, the highlighted song of the album, or the whole
+    /// album when none is highlighted.
+    private func editBackTags() {
+        MainActor.assumeIsolated {
+            if model.recentsFlipped {
+                guard let song = model.recents.first(where: { $0.id == model.recentsSelection }) else { return }
+                model.onRecentEditTags(song)
+            } else if model.albumShown, let album = model.album {
+                model.onAlbumEditTags(album.songs.firstIndex { $0.id == model.albumSelection })
+            }
+        }
+    }
+
     private func handleAlbumKey(_ code: Int) -> Bool {
         guard let album = model.album else { return false }
         switch code {
@@ -11161,6 +11174,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         if model.savable { add(kVK_ANSI_S, cmdKey, "save") { [weak self] in self?.saveSong() } }
+        // ⌘I on the back of the record: the tags of the highlighted song of Recents or of the album, or of the whole album.
+        if model.recentsFlipped || model.albumShown { add(kVK_ANSI_I, cmdKey, "tags") { [weak self] in self?.editBackTags() } }
         if keyed { add(kVK_Delete, cmdKey, "reset") { [weak self] in self?.resetAll() } }
         // ⌘V over the HUD plays the files or the link on the clipboard. A clipboard with other text leaves ⌘V to the
         // app in front.
