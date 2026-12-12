@@ -1263,10 +1263,10 @@ html[data-song-title="cover"] .repeat-badge { top: 73%; }
 .tag-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The picked songs in their track order, with a handle to drag each one. */
 .tag-order { width: 100%; }
-.tag-order-list { margin: 6px 0 0; padding: 0; list-style: none; }
+.tag-order-list { position: relative; margin: 6px 0 0; padding: 0; list-style: none; }
 .tag-order-row { position: relative; display: flex; align-items: center; gap: 8px; height: 42px; padding-right: 10px; border-radius: 10px; background: var(--card); }
 .tag-order-row + .tag-order-row { margin-top: 4px; }
-.tag-order-row.lifted { z-index: 2; scale: 1.02; box-shadow: 0 8px 22px rgb(0 0 0 / 0.18); pointer-events: none; }
+.tag-order-row.lifted { z-index: 2; scale: 1.02; box-shadow: 0 8px 22px rgb(0 0 0 / 0.18); }
 .tag-handle { display: grid; place-items: center; flex: none; width: 40px; height: 42px; border-radius: 10px; color: var(--muted); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
 .tag-handle .icon { width: 15px; height: 15px; }
 .tag-handle:is(:hover, :focus-visible) { background: var(--fill); }
@@ -1274,7 +1274,7 @@ html[data-song-title="cover"] .repeat-badge { top: 73%; }
 .tag-dragging, .tag-dragging * { cursor: grabbing !important; }
 .tag-order-number { flex: none; width: 22px; font-size: 13px; font-weight: 650; color: var(--muted); font-variant-numeric: tabular-nums; }
 .tag-order-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
-.tag-order-list[data-drop]::after { content: ""; position: fixed; top: var(--drop-y); left: var(--drop-x); width: var(--drop-w); height: 3px; border-radius: 2px; background: var(--honey); pointer-events: none; }
+.tag-order-list[data-drop]::after { content: ""; position: absolute; z-index: 3; top: var(--drop-y); left: 0; right: 0; height: 3px; border-radius: 2px; background: var(--honey); pointer-events: none; }
 .tag-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .tag-order-row.lifted { scale: none; } }
 .song-row.tag-failed .pill.red { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

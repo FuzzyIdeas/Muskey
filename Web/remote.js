@@ -806,6 +806,7 @@
         const key = (song) => [song.tags.disc ?? 1, song.tags.track ?? 9999];
         const sorted = [...songs].sort((a, b) => key(a)[0] - key(b)[0] || key(a)[1] - key(b)[1] || (a.tags.title ?? "").localeCompare(b.tags.title ?? ""));
         form.order = sorted.map((song) => song.id);
+        form.startOrder = form.order.join("\n");
         form.ordered = false;
         const wrap = document.createElement("div");
         wrap.className = "tag-order";
@@ -859,7 +860,8 @@
     /** The list's order after a move: numbered again, and said aloud for a screen reader. */
     function settleTagOrder(form, list, live, item) {
         form.order = [...list.children].map((row) => row.dataset.id);
-        form.ordered = true;
+        // A song moved back to where it was leaves the track numbers alone.
+        form.ordered = form.order.join("\n") !== form.startOrder;
         numberTagOrder(list);
         const rows = [...list.children];
         live.textContent = "";
@@ -912,12 +914,10 @@
             return;
         }
         const rows = [...list.children].filter((row) => row !== item);
-        const box = list.getBoundingClientRect();
+        const top = list.getBoundingClientRect().top;
         const y = spot ? spot.getBoundingClientRect().top - 3 : rows.at(-1).getBoundingClientRect().bottom + 1;
         list.dataset.drop = "";
-        list.style.setProperty("--drop-y", `${y}px`);
-        list.style.setProperty("--drop-x", `${box.left}px`);
-        list.style.setProperty("--drop-w", `${box.width}px`);
+        list.style.setProperty("--drop-y", `${y - top}px`);
     }
 
     /** A drag by a row's handle: the row follows the pointer, a line shows where it lands, and Escape puts it back. */
