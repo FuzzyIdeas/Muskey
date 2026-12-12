@@ -894,6 +894,8 @@ struct HUDView: View {
         .animation(.smooth(duration: 0.3), value: model.saving == nil)
         // Opened by a key or a drop, so the step shows almost at once, and its changes don't animate the layout.
         .animation(.easeOut(duration: 0.12), value: model.opening == nil)
+        // In the library, the glass is as wide as the vinyl cabinet above it.
+        .frame(width: model.docked ? AlbumsGlass.width : nil)
         .modifier(HUDBackground(tint: tint, scheme: colorScheme))
         .modifier(SongDropTarget(model: model))
         .environment(\.recordRewinds, model.rewinds)
