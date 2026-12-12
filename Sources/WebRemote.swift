@@ -1382,11 +1382,13 @@ struct WebNotes: Encodable {
         let ids = body.ids
         let files = await tagFiles(ids)
         // A song in several sets, or in a set and the order, gets the fields of each, so the request is one step of Undo.
-        var changes: [URL: TagEdit.Change] = [:]
+        // Songs are matched by their resolved path, since Recent songs and the music folders can spell one file two ways.
+        var changes: [String: TagEdit.Change] = [:]
         var urls: [URL] = []
         func add(_ url: URL, _ change: TagEdit.Change) {
-            if let old = changes[url] { changes[url] = Self.merged(old, change) } else {
-                changes[url] = change
+            let path = TagEdit.resolved(url).path
+            if let old = changes[path] { changes[path] = Self.merged(old, change) } else {
+                changes[path] = change
                 urls.append(url)
             }
         }
@@ -1403,7 +1405,7 @@ struct WebNotes: Encodable {
         if let order = body.order {
             for edit in TagEdit.order(order.compactMap { files[$0] }) { add(edit.url, edit.change) }
         }
-        let result = await TagEdit.apply(urls.compactMap { url in changes[url].map { TagEdit.Edit(url: url, change: $0) } })
+        let result = await TagEdit.apply(urls.compactMap { url in changes[TagEdit.resolved(url).path].map { TagEdit.Edit(url: url, change: $0) } })
         return await tagAnswer(result, files: files, missing: ids.filter { files[$0] == nil })
     }
 
