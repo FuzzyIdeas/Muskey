@@ -1,0 +1,272 @@
+import AVFoundation
+import Foundation
+
+/// `--tags-ui-selftest`: the tag table's model and the list of waiting downloads, on songs made in a temporary folder.
+/// It never reads or writes the app's own list of downloads or its settings.
+enum TagTableSelfTest {
+    @MainActor static func run() -> Int32 {
+        let report = TagEditSelfTest.Report()
+        final class Flag: @unchecked Sendable { var done = false }
+        let flag = Flag()
+        Task { @MainActor in
+            let root = FileManager.default.temporaryDirectory.appending(path: "muskey-tags-ui-selftest-\(UUID().uuidString.prefix(8))")
+            defer { try? FileManager.default.removeItem(at: root) }
+            model(report)
+            do {
+                try await files(root, report)
+                try await waiting(root, report)
+            } catch {
+                report.check(false, "self-test stopped: \(error)")
+            }
+            flag.done = true
+        }
+        let deadline = Date().addingTimeInterval(240)
+        while !flag.done, Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
+        if !flag.done { report.check(false, "self-test didn't finish in 4 minutes") }
+        print(report.failures == 0 ? "tag table: every check passed" : "tag table: \(report.failures) checks failed")
+        return report.failures
+    }
+
+    private static func tags(_ title: String, _ artist: String, track: Int?) -> TagEdit.Tags {
+        var tags = TagEdit.Tags()
+        tags.title = title
+        tags.artist = artist
+        tags.album = "Harbour"
+        tags.albumArtist = "June Harlow"
+        tags.track = track
+        tags.year = "2014"
+        tags.format = "m4a"
+        tags.editable = true
+        return tags
+    }
+
+    @MainActor private static func sample(_ mode: TagTableModel.Mode = .album) -> TagTableModel {
+        let rows = [("Slow Signal", "June Harlow", 1), ("Low Tide", "June Harlow", 2), ("Paper Moon", "Mira Vale", 3), ("Lighthouse", "Dorian Sage", 4)]
+            .map { TagTableModel.Row(id: $0.0, url: URL(fileURLWithPath: "/music/\($0.0).m4a"), tags: tags($0.0, $0.1, track: $0.2)) }
+        return TagTableModel(mode: mode, rows: rows)
+    }
+
+    // MARK: The model
+
+    @MainActor private static func model(_ report: TagEditSelfTest.Report) {
+        let title = { (row: Int) in TagCell(row: row, field: .title) }
+        let artist = { (row: Int) in TagCell(row: row, field: .artist) }
+
+        // Selection
+        var m = sample()
+        report.check(m.active == title(0) && m.selection == [title(0)], "selection: starts on the first title")
+        m.click(artist(1))
+        m.click(title(3), shift: true)
+        report.check(m.selection == Set([title(1), title(2), title(3), artist(1), artist(2), artist(3)]), "selection: shift-click selects the block")
+        m.click(artist(0), command: true)
+        report.check(m.selection.count == 7 && m.active == artist(0), "selection: ⌘-click adds a cell")
+        m.click(artist(0), command: true)
+        report.check(m.selection.count == 6 && !m.selection.contains(artist(0)), "selection: ⌘-click takes it away again")
+        m.drag(from: title(0), to: artist(2))
+        report.check(m.selection == Set([title(0), title(1), title(2), artist(0), artist(1), artist(2)]), "selection: a drag across cells selects the block")
+        m.click(title(1))
+        m.move(1, 0)
+        m.move(0, 1, extend: true)
+        report.check(m.active == artist(2) && m.selection == Set([artist(1), artist(2)]), "selection: arrows move, shift-arrows grow the block")
+        m.click(title(0))
+        m.move(0, -1)
+        report.check(m.active?.row == nil, "selection: ↑ from the first row goes to the album's fields")
+        m.move(0, 1)
+        report.check(m.active?.row == 0, "selection: ↓ from the album's fields goes back to the rows")
+
+        // Typing once for all of a column
+        m = sample()
+        m.drag(from: artist(0), to: artist(2))
+        m.type("O")
+        report.check(m.editing == artist(2) && m.draft == "O", "typing: a key starts an edit that replaces the cell")
+        m.commit("Ola Brennan")
+        report.check((0 ... 2).allSatisfy { m.rows[$0].value(.artist) == "Ola Brennan" } && m.rows[3].value(.artist) == "Dorian Sage",
+                     "typing: the text goes into every selected cell of the column")
+        report.check(m.changed(artist(0)) && m.changed(artist(1)) && m.changed(artist(2)) && !m.changed(artist(3)) && !m.changed(title(0)),
+                     "tint: the changed cells show as changed, the others don't")
+        report.check(m.edits().count == 3 && m.edits().allSatisfy { $0.change.artist == "Ola Brennan" && $0.change.title == nil },
+                     "save: one edit for each changed song, with only the changed field")
+        m.click(title(0))
+        m.type("7")
+        m.cancelEdit()
+        report.check(m.rows[0].value(.title) == "Slow Signal", "typing: escape keeps the cell's text")
+        m.click(TagCell(row: 0, field: .track))
+        m.type("x")
+        report.check(m.editing == nil, "typing: a letter doesn't start an edit of the track number")
+        m.undo()
+        report.check(m.rows[0].value(.artist) == "June Harlow" && m.edits().isEmpty, "undo: ⌘Z takes the typed text back")
+
+        // The album's fields
+        m = sample()
+        report.check(m.albumValue(.album) == "Harbour" && !m.mixed(TagCell(row: nil, field: .album)), "album fields: a value that every song shares")
+        m.set("Open Water", cells: [TagCell(row: nil, field: .album)])
+        report.check(m.rows.allSatisfy { $0.value(.album) == "Open Water" } && m.edits().count == 4, "album fields: typed once, written into every song")
+        m.set("Low Tide (Live)", cells: [title(1)])
+        m.set("Night Garden", cells: [TagCell(row: 2, field: .album)])
+        report.check(m.mixed(TagCell(row: nil, field: .album)), "album fields: different albums show as mixed")
+
+        // Copy and paste
+        m = sample()
+        m.drag(from: artist(0), to: artist(1))
+        let copied = m.copy()
+        report.check(copied == "June Harlow\nJune Harlow", "copy: a column of cells, one per line")
+        m.drag(from: artist(2), to: artist(3))
+        let swapped = m.copy()
+        m.drag(from: title(2), to: title(3))
+        m.paste(swapped)
+        report.check(m.rows[2].value(.title) == "Mira Vale" && m.rows[3].value(.title) == "Dorian Sage", "paste: values of one column into another column")
+        m.undo()
+        m.drag(from: title(0), to: artist(1))
+        let block = m.copy()
+        report.check(block == "Slow Signal\tJune Harlow\nLow Tide\tJune Harlow", "copy: a block as rows with tabs")
+        m.click(title(2))
+        m.paste(block)
+        report.check(m.rows[2].value(.title) == "Slow Signal" && m.rows[3].value(.artist) == "June Harlow" && m.rows[3].value(.title) == "Low Tide",
+                     "paste: a block from the cell selected alone")
+        m.click(artist(0))
+        m.click(title(3), command: true)
+        m.click(TagCell(row: 1, field: .track), command: true)
+        m.paste("Sea")
+        report.check(m.rows[0].value(.artist) == "Sea" && m.rows[3].value(.title) == "Sea" && m.rows[1].value(.track) == "2",
+                     "paste: one value into many cells, and a word never into a track number")
+        m.click(TagCell(row: 0, field: .track))
+        m.paste("12")
+        report.check(m.rows[0].value(.track) == "12", "paste: a number into a track number")
+
+        // Order
+        m = sample()
+        m.moveRows([2], to: 0)
+        report.check(m.rows.map(\.id) == ["Paper Moon", "Slow Signal", "Low Tide", "Lighthouse"], "order: a dragged row goes to its new place")
+        report.check(m.rows.map { $0.value(.track) } == ["1", "2", "3", "4"] && m.reordered, "order: the rows are numbered 1 to 4 by themselves")
+        let ordered = m.edits()
+        report.check(ordered.count == 4 && ordered.allSatisfy { $0.change.trackCount == 4 } && ordered[0].change.track == 1 && ordered[0].url.lastPathComponent == "Paper Moon.m4a",
+                     "order: the save numbers every song with the count")
+        m.moveRows([0, 1], to: 4)
+        report.check(m.rows.map(\.id) == ["Low Tide", "Lighthouse", "Paper Moon", "Slow Signal"], "order: two rows dragged together to the end")
+        m.undo()
+        m.undo()
+        report.check(m.rows.map(\.id) == ["Slow Signal", "Low Tide", "Paper Moon", "Lighthouse"] && !m.reordered, "order: ⌘Z puts the old order back")
+        let songs = sample(.songs)
+        songs.moveRows([2], to: 0)
+        report.check(songs.rows.first?.id == "Slow Signal", "order: songs of several albums keep their order")
+
+        // Suggestions and ⇥
+        m = sample(.downloads)
+        var change = TagEdit.Change()
+        change.title = "Babylon"
+        change.artist = "Bosquito"
+        m.suggest([TagSuggest.Suggestion(source: .page, change: change)], for: "Slow Signal")
+        report.check(m.suggestion(title(0)) == "Babylon" && m.suggestion(artist(0)) == "Bosquito", "suggestions: dimmed values for the row")
+        m.next()
+        report.check(m.rows[0].value(.title) == "Babylon" && m.active == artist(0), "suggestions: ⇥ takes the suggestion and moves to the next cell")
+        m.next(-1)
+        report.check(m.active == title(0), "keys: ⇧⇥ goes back a cell")
+
+        // Saving
+        m = sample()
+        m.set("Ola Brennan", cells: [artist(0)])
+        let done = TagEdit.Done(from: URL(fileURLWithPath: "/music/Slow Signal.m4a"), to: URL(fileURLWithPath: "/music/Ola Brennan/Harbour/01 Slow Signal.m4a"),
+                                before: m.rows[0].original, after: { var t = m.rows[0].original; t.artist = "Ola Brennan"; return t }(), oldSize: 0,
+                                oldModified: Date(), oldHash: nil, newHash: nil, undo: false)
+        m.saved(TagEdit.Result(done: [done], failed: [TagEdit.Failed(url: URL(fileURLWithPath: "/music/Low Tide.m4a"), failure: .format("FLAC"))]))
+        report.check(m.rows[0].url?.lastPathComponent == "01 Slow Signal.m4a" && !m.changed(artist(0)), "save: the row takes the moved file and loses its tint")
+        report.check(m.rows[1].failure == "FLAC tags can't be edited", "save: a song that wasn't written shows why")
+    }
+
+    // MARK: Files
+
+    /// A save of the table's edits writes the files, as ⌘↩ does.
+    @MainActor private static func files(_ folder: URL, _ report: TagEditSelfTest.Report) async throws {
+        let fm = FileManager.default
+        let root = folder.appending(path: "Music")
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let plain = folder.appending(path: "plain.m4a")
+        try TagEditSelfTest.makeSong(plain, format: kAudioFormatMPEG4AAC, seconds: 1)
+        var urls: [URL] = []
+        for (index, title) in ["Slow Signal", "Low Tide", "Paper Moon"].enumerated() {
+            let url = root.appending(path: "June Harlow/Harbour/0\(index + 1) \(title).m4a")
+            try await TagEditSelfTest.tag(plain, into: url, title: title, artist: "June Harlow", album: "Harbour", track: index + 1, count: 3)
+            urls.append(url)
+        }
+        let realRoot = TagEdit.resolved(root)
+        TagEdit.host = TagEdit.Host(roots: { [realRoot] })
+        var songs: [(url: URL, tags: TagEdit.Tags)] = []
+        for url in urls { songs.append((url, try await TagEdit.read(url))) }
+        let m = TagTableModel(mode: .album, rows: TagTableModel.rows(songs.reversed(), mode: .album))
+        report.check(m.rows.map { $0.value(.track) } == ["1", "2", "3"], "files: an album's rows in the order of their numbers")
+        m.set("2015", cells: [TagCell(row: nil, field: .year)])
+        m.moveRows([2], to: 0)
+        let result = await TagEdit.apply(m.edits())
+        m.saved(result)
+        report.check(result.failed.isEmpty && result.done.count == 3, "files: ⌘↩ writes every song")
+        guard let paperURL = m.rows[0].url, let paper = try? await TagEdit.read(paperURL) else {
+            let moves = result.done.map { "\($0.from.lastPathComponent) → \($0.to.path)" }.joined(separator: ", ")
+            report.check(false, "files: the first row has no file at \(m.rows[0].url?.path ?? "nil") after \(moves)")
+            return
+        }
+        report.check(paper.title == "Paper Moon" && paper.track == 1 && paper.trackCount == 3 && paper.year == "2015", "files: the new order and the year are in the file")
+        report.check(m.rows[0].url?.lastPathComponent == "01 Paper Moon.m4a" && !m.hasChanges, "files: the rows follow the moved files and lose their tint")
+    }
+
+    // MARK: Waiting downloads
+
+    @MainActor private static func waiting(_ folder: URL, _ report: TagEditSelfTest.Report) async throws {
+        let fm = FileManager.default
+        let staging = folder.appending(path: "Waiting")
+        let library = folder.appending(path: "Library")
+        try fm.createDirectory(at: library, withIntermediateDirectories: true)
+        TagEdit.host = TagEdit.Host(roots: { [TagEdit.resolved(library)] })
+        let plain = folder.appending(path: "plain.m4a")
+        try TagEditSelfTest.makeSong(plain, format: kAudioFormatMPEG4AAC, seconds: 1)
+
+        let store = WaitingDownloads(folder: staging)
+        store.trash = { try FileManager.default.removeItem(at: $0) }
+        store.load()
+        let file = store.newSongFolder().appending(path: "June Harlow - Low Tide (Official Video).m4a")
+        try await TagEditSelfTest.tag(plain, into: file, title: "Low Tide (Official Video)", artist: "JuneHarlowVEVO", album: "", track: 0, count: 0)
+        let song = store.add(file, link: "https://www.youtube.com/watch?v=lowtide", site: "YouTube", pageTitle: "June Harlow - Low Tide (Official Video)",
+                             channel: "JuneHarlowVEVO")
+        report.check(song != nil && store.songs.count == 1 && store.holds(file), "waiting: a download waits in its own folder")
+        store.setTyped(song!.id, [.title: "Low Tide", .artist: "June Harlow"])
+        let other = store.newSongFolder().appending(path: "Mira Vale - Paper Moon.m4a")
+        try await TagEditSelfTest.tag(plain, into: other, title: "Paper Moon", artist: "Mira Vale", album: "", track: 0, count: 0)
+        store.add(other, link: "https://www.youtube.com/watch?v=paper", site: "YouTube", pageTitle: nil, channel: nil)
+
+        let relaunched = WaitingDownloads(folder: staging)
+        relaunched.load()
+        let back = relaunched.song(song!.id)
+        report.check(relaunched.songs.count == 2 && back?.typedFields[.title] == "Low Tide" && back?.page?.title == "June Harlow - Low Tide (Official Video)",
+                     "waiting: the list and the typed values survive a relaunch")
+        report.check(relaunched.song(link: "https://www.youtube.com/watch?v=lowtide")?.id == song!.id, "waiting: the same link finds the song that waits")
+
+        var moved: [(URL, URL)] = []
+        relaunched.onMoved = { moved.append(($0, $1)) }
+        let kept = await relaunched.keep([song!.id], into: library)
+        let target = library.appending(path: "June Harlow - Low Tide.m4a")
+        report.check(kept.kept.count == 1 && fm.fileExists(atPath: target.path) && !fm.fileExists(atPath: file.path), "keep: the song moves into the library by its new name")
+        let keptTags = try await TagEdit.read(target)
+        report.check(keptTags.title == "Low Tide" && keptTags.artist == "June Harlow" && keptTags.encoder?.hasPrefix("Muskey") != false,
+                     "keep: the typed tags are in the file")
+        report.check(moved.count == 1 && relaunched.songs.map(\.id) != [song!.id] && relaunched.songs.count == 1, "keep: the song leaves the list")
+        report.check(!fm.fileExists(atPath: file.deletingLastPathComponent().path), "keep: the song's empty folder goes")
+
+        let third = WaitingDownloads(folder: staging)
+        third.trash = { try FileManager.default.removeItem(at: $0) }
+        third.load()
+        report.check(third.songs.count == 1 && third.songs.first?.file.hasSuffix("Paper Moon.m4a") == true, "keep: a relaunch lists only the song that still waits")
+        third.remove([third.songs[0].id])
+        let fourth = WaitingDownloads(folder: staging)
+        fourth.load()
+        report.check(fourth.songs.isEmpty && !fm.fileExists(atPath: other.path), "remove: the file goes and the list is empty after a relaunch")
+
+        var albumTags = TagEdit.Tags()
+        albumTags.title = "Slow Signal"
+        albumTags.artist = "June Harlow"
+        albumTags.album = "Harbour"
+        albumTags.track = 3
+        report.check(WaitingDownloads.place(for: albumTags, file: URL(fileURLWithPath: "/x/a.m4a"), inAlbum: true) == "June Harlow/Harbour/03 Slow Signal.m4a",
+                     "keep: a song of an album goes into its album's folder")
+        report.check(WaitingDownloads.place(for: albumTags, file: URL(fileURLWithPath: "/x/a.m4a"), inAlbum: false) == "June Harlow - Slow Signal.m4a",
+                     "keep: a song alone goes to the top as Artist - Title")
+    }
+}

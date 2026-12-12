@@ -1,0 +1,717 @@
+import AppKit
+import Foundation
+
+/// A field of the tag table: a column of its rows, or one of the album's fields above them.
+enum TagField: String, CaseIterable, Codable, Sendable {
+    case track, title, artist, album, albumArtist, year, genre
+
+    var title: String {
+        switch self {
+        case .track: "#"
+        case .title: "Title"
+        case .artist: "Artist"
+        case .album: "Album"
+        case .albumArtist: "Album artist"
+        case .year: "Year"
+        case .genre: "Genre"
+        }
+    }
+
+    var numeric: Bool { self == .track }
+
+    func value(of tags: TagEdit.Tags) -> String {
+        switch self {
+        case .track: tags.track.map(String.init) ?? ""
+        case .title: tags.title ?? ""
+        case .artist: tags.artist ?? ""
+        case .album: tags.album ?? ""
+        case .albumArtist: tags.albumArtist ?? ""
+        case .year: tags.year ?? ""
+        case .genre: tags.genre ?? ""
+        }
+    }
+
+    func value(of change: TagEdit.Change) -> String? {
+        switch self {
+        case .track: change.track.map { $0 > 0 ? String($0) : "" }
+        case .title: change.title
+        case .artist: change.artist
+        case .album: change.album
+        case .albumArtist: change.albumArtist
+        case .year: change.year
+        case .genre: change.genre
+        }
+    }
+
+    /// The text is a value of this field: any text, and for the track a whole number or nothing.
+    func accepts(_ text: String) -> Bool {
+        guard numeric else { return true }
+        let cleaned = TagEdit.clean(text)
+        return cleaned.isEmpty || (Int(cleaned).map { $0 >= 0 && $0 < 10000 } ?? false)
+    }
+
+    /// Writes the text into the change. Nothing removes the field.
+    func set(_ text: String, in change: inout TagEdit.Change) {
+        let cleaned = TagEdit.clean(text)
+        switch self {
+        case .track: change.track = Int(cleaned) ?? 0
+        case .title: change.title = cleaned
+        case .artist: change.artist = cleaned
+        case .album: change.album = cleaned
+        case .albumArtist: change.albumArtist = cleaned
+        case .year: change.year = cleaned
+        case .genre: change.genre = cleaned
+        }
+    }
+}
+
+/// A cell of the tag table. The album's fields above the rows have no row, and a value written there goes into every
+/// row.
+struct TagCell: Hashable, Sendable, CustomStringConvertible {
+    var row: Int?
+    var field: TagField
+
+    var description: String { "\(row.map(String.init) ?? "album") \(field.rawValue)" }
+}
+
+/// The tag table of ⌘I, of the Downloads list and of an album that downloads: rows of songs with a cell for each
+/// field, selected by cells like a spreadsheet. Typing replaces the cell, and with several cells of a column selected
+/// the text goes into each of them. Cells copy and paste between any columns, one value into many or a block into a
+/// block of the same shape. Rows dragged into a new order are numbered 1…n. The edits wait, tinted, until they are
+/// saved as one change for every song (`edits()`), and ⌘Z takes back the last one while they wait.
+@MainActor final class TagTableModel: ObservableObject {
+    enum Mode: Equatable {
+        /// One album: its shared fields above the rows, rows numbered by their order.
+        case album
+        /// Songs of any album, from Recents or a few rows of an album.
+        case songs
+        /// The downloads that wait in the library for Keep.
+        case downloads
+    }
+
+    enum Download: Equatable {
+        case queued
+        /// The part done, from 0 to 1.
+        case downloading(Double)
+        case failed
+    }
+
+    struct Row: Identifiable, Equatable {
+        let id: String
+        var url: URL?
+        /// The tags of the file, or of the album's page while the song downloads.
+        var original: TagEdit.Tags
+        var values: [TagField: String]
+        /// A song of an album that still downloads, nil once its file is there.
+        var download: Download?
+        /// The site that the song came from, like YouTube.
+        var source: String?
+        /// Values to offer in place of the ones the row has, which ⇥ takes.
+        var suggestion: [TagField: String] = [:]
+        /// Why the last save didn't write this song.
+        var failure: String?
+        var editable = true
+
+        init(id: String, url: URL?, tags: TagEdit.Tags, download: Download? = nil, source: String? = nil) {
+            self.id = id
+            self.url = url
+            original = tags
+            values = Dictionary(uniqueKeysWithValues: TagField.allCases.map { ($0, $0.value(of: tags)) })
+            self.download = download
+            self.source = source
+            editable = url == nil || tags.editable
+        }
+
+        func value(_ field: TagField) -> String { values[field] ?? "" }
+        func changed(_ field: TagField) -> Bool { TagEdit.clean(value(field)) != field.value(of: original) }
+        var changed: Bool { TagField.allCases.contains { changed($0) } }
+    }
+
+    private struct Snapshot {
+        var rows: [Row]
+        var cover: Data?
+        var coverImage: NSImage?
+        var reordered: Bool
+    }
+
+    let mode: Mode
+    /// The columns of the rows, left to right.
+    let columns: [TagField]
+    /// The album's fields above the rows, written into every row.
+    let albumFields: [TagField]
+
+    @Published private(set) var rows: [Row]
+    @Published private(set) var selection: Set<TagCell> = []
+    /// The cell that the keys act on, inside the selection.
+    @Published private(set) var active: TagCell?
+    /// The cell that an edit happens in, with the text that the edit starts with.
+    @Published private(set) var editing: TagCell?
+    @Published private(set) var draft = ""
+    /// The edit started from a key, which replaced the text of the cell, rather than from Return or a double click.
+    @Published private(set) var draftTyped = false
+    /// A new cover for every song, as JPEG, until it is saved.
+    @Published private(set) var cover: Data?
+    /// The cover that the tile shows: the new one, or the one the songs have.
+    @Published var coverImage: NSImage?
+    /// The rows were dragged into a new order, which numbers them.
+    @Published private(set) var reordered = false
+    /// Rows being dragged, and the place between rows where they would go, for the line that shows it.
+    @Published var drag: (rows: [Int], to: Int)?
+    /// A save or a Keep is running.
+    @Published var busy = false
+
+    /// The cell that a shift-click or a drag extends the selection from.
+    private var anchor: TagCell?
+    private var history: [Snapshot] = []
+    /// Called after each change of the values, which the Downloads list keeps until Keep.
+    var onChange: () -> Void = {}
+    /// Gives the keyboard back to the grid after an edit, set by the view that takes its keys.
+    var focusGrid: () -> Void = {}
+    var log: (String) -> Void = { _ in }
+
+    init(mode: Mode, rows: [Row], columns: [TagField]? = nil, albumFields: [TagField]? = nil) {
+        self.mode = mode
+        self.rows = rows
+        switch mode {
+        case .album:
+            self.columns = columns ?? [.track, .title, .artist]
+            self.albumFields = albumFields ?? [.album, .albumArtist, .year, .genre]
+        case .songs:
+            self.columns = columns ?? [.track, .title, .artist, .album, .year]
+            self.albumFields = albumFields ?? []
+        case .downloads:
+            self.columns = columns ?? [.title, .artist, .album]
+            self.albumFields = albumFields ?? []
+        }
+        let first = TagCell(row: rows.isEmpty ? nil : 0, field: self.columns.contains(.title) ? .title : self.columns[0])
+        if !rows.isEmpty || !self.albumFields.isEmpty {
+            let cell = rows.isEmpty ? TagCell(row: nil, field: self.albumFields[0]) : first
+            selection = [cell]
+            active = cell
+            anchor = cell
+        }
+    }
+
+    /// The rows of these songs, in the album's order for an album.
+    static func rows(_ songs: [(url: URL, tags: TagEdit.Tags)], mode: Mode) -> [Row] {
+        var rows = songs.map { Row(id: $0.url.path, url: $0.url, tags: $0.tags) }
+        if mode == .album {
+            rows.sort { a, b in
+                let ad = a.original.disc ?? 1, bd = b.original.disc ?? 1
+                if ad != bd { return ad < bd }
+                let at = a.original.track ?? Int.max, bt = b.original.track ?? Int.max
+                if at != bt { return at < bt }
+                return (a.original.title ?? "").localizedStandardCompare(b.original.title ?? "") == .orderedAscending
+            }
+        }
+        return rows
+    }
+
+    // MARK: Reading
+
+    /// Rows can be dragged into a new order, which numbers them.
+    var orders: Bool { mode == .album }
+
+    func value(_ cell: TagCell) -> String {
+        guard let row = cell.row else { return albumValue(cell.field) ?? "" }
+        return rows.indices.contains(row) ? rows[row].value(cell.field) : ""
+    }
+
+    /// The value that every row has in this field, nil when they differ.
+    func albumValue(_ field: TagField) -> String? {
+        let values = Set(rows.map { TagEdit.clean($0.value(field)) })
+        return values.count <= 1 ? values.first ?? "" : nil
+    }
+
+    func mixed(_ cell: TagCell) -> Bool { cell.row == nil && albumValue(cell.field) == nil }
+
+    /// The cell holds a value that isn't saved yet.
+    func changed(_ cell: TagCell) -> Bool {
+        if let row = cell.row {
+            guard rows.indices.contains(row) else { return false }
+            return rows[row].changed(cell.field)
+        }
+        return rows.contains { $0.changed(cell.field) }
+    }
+
+    func suggestion(_ cell: TagCell) -> String? {
+        guard let row = cell.row, rows.indices.contains(row), let value = rows[row].suggestion[cell.field] else { return nil }
+        return TagEdit.clean(value) == TagEdit.clean(rows[row].value(cell.field)) ? nil : value
+    }
+
+    func editable(_ cell: TagCell) -> Bool {
+        guard let row = cell.row else { return rows.contains(where: \.editable) }
+        return rows.indices.contains(row) && rows[row].editable
+    }
+
+    /// The songs with a change that isn't saved yet.
+    var changedRows: [Int] {
+        rows.indices.filter { rows[$0].editable && (rows[$0].changed || cover != nil || reordered) }
+    }
+
+    var hasChanges: Bool { !changedRows.isEmpty }
+
+    /// The rows that have a selected cell, or the row of the active cell.
+    var selectedRows: [Int] {
+        var picked = Set(selection.compactMap(\.row))
+        if let row = active?.row { picked.insert(row) }
+        return picked.filter { rows.indices.contains($0) }.sorted()
+    }
+
+    // MARK: Selection
+
+    /// Every cell in the order that ⇥ steps through them: the album's fields, then each row left to right.
+    private var order: [TagCell] {
+        albumFields.map { TagCell(row: nil, field: $0) } + rows.indices.flatMap { row in columns.map { TagCell(row: row, field: $0) } }
+    }
+
+    /// The cells between two cells of the rows, both included.
+    func block(_ a: TagCell, _ b: TagCell) -> Set<TagCell> {
+        guard let ar = a.row, let br = b.row, let ac = columns.firstIndex(of: a.field), let bc = columns.firstIndex(of: b.field) else { return [b] }
+        var cells = Set<TagCell>()
+        for row in min(ar, br) ... max(ar, br) {
+            for column in min(ac, bc) ... max(ac, bc) { cells.insert(TagCell(row: row, field: columns[column])) }
+        }
+        return cells
+    }
+
+    /// A click: the cell alone, the block from the anchor to it with Shift, or the cell added or taken away with ⌘.
+    func click(_ cell: TagCell, shift: Bool = false, command: Bool = false) {
+        if editing != nil { endEditing() }
+        if shift, let anchor {
+            selection = command ? selection.union(block(anchor, cell)) : block(anchor, cell)
+        } else if command {
+            if selection.contains(cell), selection.count > 1 {
+                selection.remove(cell)
+                if active == cell { active = selection.sorted(by: Self.reading).first }
+                anchor = cell
+                return
+            }
+            selection.insert(cell)
+            anchor = cell
+        } else {
+            selection = [cell]
+            anchor = cell
+        }
+        active = cell
+    }
+
+    /// The selection that a drag across the cells makes, from the cell that it started on, added to `base` for a drag
+    /// that started with ⌘.
+    func drag(from start: TagCell, to cell: TagCell, adding base: Set<TagCell> = []) {
+        anchor = start
+        selection = base.union(block(start, cell))
+        active = cell
+    }
+
+    /// Selects every cell of these rows, as a click on their handles does.
+    func selectRows(_ picked: [Int], adding: Bool = false) {
+        let valid = picked.filter { rows.indices.contains($0) }
+        guard let first = valid.first else { return }
+        let cells = Set(valid.flatMap { row in columns.map { TagCell(row: row, field: $0) } })
+        selection = adding ? selection.union(cells) : cells
+        let field = columns.contains(.title) ? TagField.title : columns[0]
+        active = TagCell(row: first, field: field)
+        anchor = active
+    }
+
+    func selectAll() {
+        guard !rows.isEmpty else { return }
+        selectRows(Array(rows.indices))
+    }
+
+    /// The arrows: one cell over, or the block grows with Shift. ↑ from the first row goes to the album's fields.
+    func move(_ dx: Int, _ dy: Int, extend: Bool = false) {
+        if editing != nil { endEditing() }
+        guard let from = active else { return select(order.first) }
+        var to = from
+        if let row = from.row {
+            let column = columns.firstIndex(of: from.field) ?? 0
+            let newRow = row + dy
+            if newRow < 0, !albumFields.isEmpty, !extend {
+                to = TagCell(row: nil, field: albumFields[min(column, albumFields.count - 1)])
+            } else {
+                to = TagCell(row: min(max(newRow, 0), max(rows.count - 1, 0)), field: columns[min(max(column + dx, 0), columns.count - 1)])
+            }
+        } else {
+            let index = albumFields.firstIndex(of: from.field) ?? 0
+            if dy > 0, !rows.isEmpty {
+                to = TagCell(row: 0, field: columns[min(index, columns.count - 1)])
+            } else {
+                to = TagCell(row: nil, field: albumFields[min(max(index + dx, 0), albumFields.count - 1)])
+            }
+        }
+        if extend, from.row != nil, to.row != nil, let anchor, anchor.row != nil {
+            selection = block(anchor, to)
+            active = to
+        } else {
+            select(to)
+        }
+    }
+
+    private func select(_ cell: TagCell?) {
+        guard let cell else { return }
+        selection = [cell]
+        active = cell
+        anchor = cell
+    }
+
+    /// ⇥ and ⇧⇥: the next cell, after taking the suggestion of this one when it has one.
+    func next(_ by: Int = 1, take: Bool = true) {
+        let edited = editing != nil
+        if let editing { commit(draft, at: editing) }
+        // A cell that was just typed into keeps what was typed.
+        if take, !edited, by > 0, let cell = active, let suggested = suggestion(cell) {
+            set(suggested, cells: [cell])
+            rows[cell.row!].suggestion[cell.field] = nil
+            log("tag table: took the suggestion for \(cell.field.rawValue)")
+        }
+        let all = order
+        guard !all.isEmpty else { return }
+        guard let cell = active, let at = all.firstIndex(of: cell) else { return select(all.first) }
+        select(all[((at + by) % all.count + all.count) % all.count])
+    }
+
+    // MARK: Editing
+
+    /// Return or a double click: the cell's text, to change.
+    func beginEdit() {
+        guard let cell = active, editable(cell), rows.isEmpty == false || cell.row == nil else { return }
+        editing = cell
+        draft = value(cell)
+        draftTyped = false
+    }
+
+    /// A key typed on a cell that isn't edited: the text replaces the cell's.
+    func type(_ text: String) {
+        guard let cell = active, editable(cell) else { return }
+        if cell.field.numeric, !text.allSatisfy(\.isNumber) { return }
+        // Keys typed fast reach the table before its field takes the keyboard, and go after the first one.
+        if editing == cell, draftTyped {
+            draft += text
+            return
+        }
+        editing = cell
+        draft = text
+        draftTyped = true
+    }
+
+    /// The text of the field while it is edited, kept so ⇥ and a click elsewhere save it.
+    func update(draft text: String) {
+        draft = text
+    }
+
+    /// Ends an edit and writes its text: into every selected cell of the edited column, or into the cell alone.
+    func commit(_ text: String, at cell: TagCell? = nil) {
+        guard let cell = cell ?? editing else { return }
+        editing = nil
+        draftTyped = false
+        guard text != value(cell) || mixed(cell) else { return }
+        var targets: [TagCell] = [cell]
+        if selection.contains(cell), cell.row != nil {
+            targets = selection.filter { $0.field == cell.field && $0.row != nil }.sorted(by: Self.reading)
+        }
+        set(text, cells: targets)
+        log("tag table: wrote \(cell.field.rawValue) into \(targets.count) cell\(targets.count == 1 ? "" : "s")")
+    }
+
+    /// Escape in a field: the cell keeps its text.
+    func cancelEdit() {
+        editing = nil
+        draftTyped = false
+    }
+
+    /// A click elsewhere or an arrow ends the edit and keeps what was typed.
+    func endEditing() {
+        guard let editing else { return }
+        commit(draft, at: editing)
+    }
+
+    /// Delete on cells that aren't edited: they become empty.
+    func clearSelection() {
+        let cells = selection.isEmpty ? Array(active.map { [$0] } ?? []) : selection.sorted(by: Self.reading)
+        set("", cells: cells)
+    }
+
+    /// Writes a value into cells, as one step that ⌘Z takes back. A value of the album's fields goes into every row,
+    /// and a track that isn't a number is left out.
+    func set(_ text: String, cells: [TagCell]) {
+        set(cells.map { ($0, text) })
+    }
+
+    private func set(_ pairs: [(TagCell, String)]) {
+        var next = rows
+        var wrote = false
+        for (cell, text) in pairs {
+            guard cell.field.accepts(text) else { continue }
+            let cleaned = cell.field.numeric ? TagEdit.clean(text) : text.trimmingCharacters(in: .newlines)
+            let targets = cell.row.map { [$0] } ?? Array(next.indices)
+            for row in targets where next.indices.contains(row) && next[row].editable {
+                guard next[row].values[cell.field] != cleaned else { continue }
+                next[row].values[cell.field] = cleaned
+                next[row].failure = nil
+                wrote = true
+            }
+        }
+        guard wrote else { return }
+        remember()
+        rows = next
+        onChange()
+    }
+
+    private func remember() {
+        history.append(Snapshot(rows: rows, cover: cover, coverImage: coverImage, reordered: reordered))
+        if history.count > 100 { history.removeFirst() }
+    }
+
+    /// ⌘Z: the last change that isn't saved yet goes back. False with nothing to take back.
+    @discardableResult
+    func undo() -> Bool {
+        if editing != nil {
+            cancelEdit()
+            return true
+        }
+        guard let last = history.popLast() else { return false }
+        let ids = rows.map(\.id)
+        rows = last.rows
+        cover = last.cover
+        coverImage = last.coverImage
+        reordered = last.reordered
+        if ids != rows.map(\.id) { selection = selection.filter { $0.row.map { rows.indices.contains($0) } ?? true } }
+        onChange()
+        log("tag table: took back a change")
+        return true
+    }
+
+    var canUndo: Bool { !history.isEmpty }
+
+    /// The values of some fields of the rows, which the Downloads list keeps between launches.
+    func restore(_ values: [String: [TagField: String]]) {
+        for index in rows.indices {
+            guard let kept = values[rows[index].id] else { continue }
+            for (field, value) in kept { rows[index].values[field] = value }
+        }
+    }
+
+    // MARK: Copy and paste
+
+    /// The selected cells as text: a block as rows of values with tabs between them, other cells one per line.
+    func copy() -> String {
+        let cells = (selection.isEmpty ? Set(active.map { [$0] } ?? []) : selection).sorted(by: Self.reading)
+        guard !cells.isEmpty else { return "" }
+        let tableCells = cells.filter { $0.row != nil }
+        if tableCells.count == cells.count, let first = tableCells.first, let last = tableCells.last, block(first, last) == Set(cells) {
+            let rowsInBlock = Set(cells.compactMap(\.row)).sorted()
+            return rowsInBlock.map { row in
+                cells.filter { $0.row == row }.map { value($0) }.joined(separator: "\t")
+            }.joined(separator: "\n")
+        }
+        return cells.map { value($0) }.joined(separator: "\n")
+    }
+
+    /// Pastes text into the selected cells: one value into every one of them, as many values as cells in their
+    /// order, or a block from the cell that is selected alone.
+    func paste(_ text: String) {
+        if editing != nil { endEditing() }
+        var lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        while lines.count > 1, lines.last?.isEmpty == true { lines.removeLast() }
+        let grid = lines.map { $0.components(separatedBy: "\t") }
+        let flat = grid.flatMap { $0 }
+        let targets = (selection.isEmpty ? Set(active.map { [$0] } ?? []) : selection).sorted(by: Self.reading)
+        guard !flat.isEmpty, !targets.isEmpty else { return }
+        var pairs: [(TagCell, String)] = []
+        if flat.count == 1 {
+            pairs = targets.map { ($0, flat[0]) }
+        } else if targets.count == flat.count {
+            pairs = Array(zip(targets, flat))
+        } else if targets.count == 1, let start = targets.first, let row = start.row, let column = columns.firstIndex(of: start.field) {
+            for (i, line) in grid.enumerated() where rows.indices.contains(row + i) {
+                for (j, text) in line.enumerated() where columns.indices.contains(column + j) {
+                    pairs.append((TagCell(row: row + i, field: columns[column + j]), text))
+                }
+            }
+            selection = Set(pairs.map(\.0))
+        } else {
+            pairs = targets.enumerated().map { ($1, flat[$0 % flat.count]) }
+        }
+        set(pairs)
+        log("tag table: pasted \(flat.count) value\(flat.count == 1 ? "" : "s") into \(pairs.count) cell\(pairs.count == 1 ? "" : "s")")
+    }
+
+    // MARK: Order
+
+    /// Moves rows to the place before row `to` (or after the last), and numbers every row 1…n in the new order.
+    func moveRows(_ picked: [Int], to: Int) {
+        guard orders else { return }
+        let moving = picked.filter { rows.indices.contains($0) }.sorted()
+        guard !moving.isEmpty else { return }
+        let target = min(max(to, 0), rows.count)
+        let moved = moving.map { rows[$0] }
+        var rest = rows.indices.filter { !moving.contains($0) }.map { rows[$0] }
+        let insert = target - moving.filter { $0 < target }.count
+        rest.insert(contentsOf: moved, at: min(max(insert, 0), rest.count))
+        guard rest.map(\.id) != rows.map(\.id) else { return }
+        remember()
+        for index in rest.indices { rest[index].values[.track] = String(index + 1) }
+        rows = rest
+        reordered = true
+        let now = moved.compactMap { row in rows.firstIndex { $0.id == row.id } }
+        selectRows(now)
+        onChange()
+        log("tag table: moved \(moved.count) row\(moved.count == 1 ? "" : "s"), numbered 1 to \(rows.count)")
+    }
+
+    // MARK: Cover
+
+    /// A new cover for every song, from an image in any format that ImageIO reads. False when the image can't be read.
+    @discardableResult
+    func setCover(_ image: Data) -> Bool {
+        guard let jpeg = TagEdit.cover(from: image) else { return false }
+        remember()
+        cover = jpeg
+        coverImage = NSImage(data: jpeg)
+        onChange()
+        log("tag table: new cover of \(jpeg.count) bytes")
+        return true
+    }
+
+    // MARK: Suggestions
+
+    /// The suggestions of a row, best first: Noiseblend's match, the page, then the file name. Each field takes the
+    /// value of the best suggestion that has one.
+    func suggest(_ suggestions: [TagSuggest.Suggestion], for id: String) {
+        guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
+        let ranked = suggestions.sorted { Self.rank($0.source) < Self.rank($1.source) }
+        var picked: [TagField: String] = [:]
+        for suggestion in ranked {
+            for field in TagField.allCases where picked[field] == nil {
+                if let value = field.value(of: suggestion.change), !value.isEmpty { picked[field] = value }
+            }
+        }
+        rows[index].suggestion = picked.filter { TagEdit.clean($0.value) != TagEdit.clean(rows[index].value($0.key)) }
+    }
+
+    private static func rank(_ source: TagSuggest.Suggestion.Source) -> Int {
+        switch source {
+        case .noiseblend: 0
+        case .page: 1
+        case .fileName: 2
+        }
+    }
+
+    // MARK: Saving
+
+    /// The changes as one edit for each song that has one: the values that differ from the file, the numbers of a new
+    /// order with the count, and the new cover.
+    func edits() -> [TagEdit.Edit] {
+        rows.indices.compactMap { index -> TagEdit.Edit? in
+            let row = rows[index]
+            guard let url = row.url, row.editable else { return nil }
+            let change = change(of: index)
+            return change.isEmpty ? nil : TagEdit.Edit(url: url, change: change)
+        }
+    }
+
+    /// The change of one row, whatever its file.
+    func change(of index: Int) -> TagEdit.Change {
+        let row = rows[index]
+        var change = TagEdit.Change()
+        for field in TagField.allCases where row.changed(field) { field.set(row.value(field), in: &change) }
+        if reordered {
+            change.track = index + 1
+            change.trackCount = rows.count
+        }
+        if let cover { change.cover = cover }
+        return change
+    }
+
+    /// After a save: the rows take the files' new places and tags, and the rows that weren't written show why.
+    func saved(_ result: TagEdit.Result) {
+        for done in result.done {
+            guard let index = rows.firstIndex(where: { row in row.url.map { Self.same($0, done.from) } ?? false }) else { continue }
+            var row = Row(id: rows[index].id, url: done.to, tags: done.after, source: rows[index].source)
+            row.suggestion = rows[index].suggestion
+            rows[index] = row
+        }
+        for failed in result.failed {
+            guard let index = rows.firstIndex(where: { $0.url.map { Self.same($0, failed.url) } ?? false }) else { continue }
+            rows[index].failure = failed.failure.message
+        }
+        if result.failed.isEmpty {
+            history = []
+            cover = nil
+            reordered = false
+        }
+        onChange()
+    }
+
+    /// The file of a song that downloaded, for a row that showed the album's page until then. The values typed
+    /// before stay over the file's tags.
+    func arrived(_ id: String, url: URL, tags: TagEdit.Tags) {
+        guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
+        let old = rows[index]
+        var row = Row(id: id, url: url, tags: tags, source: old.source)
+        for field in TagField.allCases where old.changed(field) { row.values[field] = old.value(field) }
+        row.suggestion = old.suggestion
+        rows[index] = row
+    }
+
+    func setFailure(_ id: String, _ message: String?) {
+        guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
+        rows[index].failure = message
+    }
+
+    func setDownload(_ id: String, _ download: Download?) {
+        guard let index = rows.firstIndex(where: { $0.id == id }), rows[index].download != download else { return }
+        rows[index].download = download
+    }
+
+    /// The values typed into each row that differ from its file, by row, for the Downloads list to keep.
+    var typed: [String: [TagField: String]] {
+        var kept: [String: [TagField: String]] = [:]
+        for row in rows {
+            let fields = TagField.allCases.filter { row.changed($0) }
+            if !fields.isEmpty { kept[row.id] = Dictionary(uniqueKeysWithValues: fields.map { ($0, row.value($0)) }) }
+        }
+        return kept
+    }
+
+    /// Replaces the rows, as the Downloads list does when downloads come and go, keeping the selection on the same
+    /// songs.
+    func replace(rows next: [Row]) {
+        let activeID = active?.row.flatMap { rows.indices.contains($0) ? rows[$0].id : nil }
+        let field = active?.field
+        let ids = Set(selection.compactMap { cell in cell.row.flatMap { rows.indices.contains($0) ? "\(rows[$0].id)|\(cell.field.rawValue)" : nil } })
+        rows = next
+        selection = Set(rows.indices.flatMap { row in columns.compactMap { ids.contains("\(rows[row].id)|\($0.rawValue)") ? TagCell(row: row, field: $0) : nil } })
+        if let activeID, let row = rows.firstIndex(where: { $0.id == activeID }), let field {
+            active = TagCell(row: row, field: field)
+        } else if !rows.isEmpty {
+            active = TagCell(row: 0, field: columns.contains(.title) ? .title : columns[0])
+            if selection.isEmpty, let active { selection = [active] }
+        } else {
+            active = nil
+            selection = []
+        }
+        anchor = active
+        if let editing, editing.row.map({ !rows.indices.contains($0) }) ?? false { cancelEdit() }
+    }
+
+    /// The two paths name the same file, with the links of their folders resolved, also after the file moved away.
+    nonisolated static func same(_ a: URL, _ b: URL) -> Bool {
+        func key(_ url: URL) -> String { TagEdit.resolved(url.deletingLastPathComponent()).appending(path: url.lastPathComponent).path }
+        return TagEdit.samePath(key(a), key(b))
+    }
+
+    /// Cells in reading order: the album's fields first, then row by row, left to right.
+    nonisolated static func reading(_ a: TagCell, _ b: TagCell) -> Bool {
+        switch (a.row, b.row) {
+        case (nil, nil): return TagField.allCases.firstIndex(of: a.field)! < TagField.allCases.firstIndex(of: b.field)!
+        case (nil, _): return true
+        case (_, nil): return false
+        case let (ar?, br?):
+            if ar != br { return ar < br }
+            return TagField.allCases.firstIndex(of: a.field)! < TagField.allCases.firstIndex(of: b.field)!
+        }
+    }
+}

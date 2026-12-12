@@ -125,6 +125,10 @@ struct ActivityPillView: View {
             working("Adding \(name)", progress: progress, queued: queued)
         case let .songAdded(name):
             done("\(name) added") { button("Show in Library", action: model.reveal) }
+        case let .songWaiting(name):
+            done("\(name) downloaded") { button("Show in Downloads", action: model.reveal) }
+        case let .albumWaiting(name):
+            done("\(name) downloaded") { button("Show in Downloads", action: model.reveal) }
         case let .songFailed(name, retry):
             failure("Adding \(name) failed") { if retry { button("Retry", action: model.retry) } }
         case .noLink:

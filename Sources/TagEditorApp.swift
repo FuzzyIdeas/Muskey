@@ -1,0 +1,160 @@
+import AppKit
+import Foundation
+import os
+
+private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
+
+/// What the app does for the tag editor's screens: reads the songs for the tag sheet, sets the cover dropped on a
+/// sleeve, carries a kept download's place in the player, Recents and caches along, and shows the review of an album
+/// that downloads into the list of waiting downloads.
+@MainActor enum TagEditorApp {
+    // MARK: The tag sheet
+
+    /// The sheet for the songs of an album, by their order, or for songs of any album.
+    static func sheet(for urls: [URL], title: String, album: Bool) async -> TagSheetModel {
+        var songs: [(url: URL, tags: TagEdit.Tags)] = []
+        for url in urls {
+            var tags = (try? await TagEdit.read(url)) ?? TagEdit.Tags()
+            if (try? url.checkResourceIsReachable()) != true { tags.editable = false }
+            songs.append((url, tags))
+        }
+        let mode: TagTableModel.Mode = album && urls.count > 1 ? .album : .songs
+        let table = TagTableModel(mode: mode, rows: TagTableModel.rows(songs, mode: mode))
+        if mode == .album, let first = urls.first, let cover = await TagEdit.cover(of: first) { table.coverImage = NSImage(data: cover) }
+        let name = mode == .album ? title : urls.count == 1 ? (songs.first?.tags.title ?? title) : "\(urls.count) songs"
+        return TagSheetModel(table: table, title: name)
+    }
+
+    /// An image dropped or pasted on a sleeve: the cover of every song of the album, as one change that ⌘Z in the tag
+    /// sheet takes back.
+    static func setCover(_ image: Data, of urls: [URL]) async -> TagEdit.Result? {
+        guard let jpeg = TagEdit.cover(from: image) else {
+            log.notice("tags: a dropped image can't be read")
+            return nil
+        }
+        var change = TagEdit.Change()
+        change.cover = jpeg
+        return await TagEdit.apply(urls.filter(\.isFileURL).map { TagEdit.Edit(url: $0, change: change) }, move: false)
+    }
+
+    // MARK: Waiting downloads
+
+    /// A kept download moved into the library: Muskey Player, Recents, the plays and the caches named by its path
+    /// follow it, and the library reads it.
+    static func moved(from: URL, to: URL) {
+        TagEditMac.followed(from: from, to: to)
+        let attributes = try? FileManager.default.attributesOfItem(atPath: to.path)
+        let size = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
+        let date = attributes?[.modificationDate] as? Date ?? Date()
+        let tags = TagEdit.Tags()
+        TagEditMac.Caches.carry(TagEdit.Done(from: from, to: to, before: tags, after: tags, oldSize: size, oldModified: date, oldHash: nil, newHash: nil,
+                                             undo: false))
+        WebRemote.shared.forgetFolderIndex()
+        NotificationCenter.default.post(name: TagEditMac.changed, object: [TagEdit.Done]())
+    }
+
+    /// The tags of a waiting song for the back of the record.
+    static func draft(for song: WaitingSong) async -> TagsDraft? {
+        let url = WaitingDownloads.shared.url(of: song)
+        guard let tags = try? await TagEdit.read(url) else { return nil }
+        let fields: [TagField] = [.track, .title, .artist, .album]
+        let original = Dictionary(uniqueKeysWithValues: fields.map { ($0, $0.value(of: tags)) })
+        var values = original
+        for (field, value) in song.typedFields where fields.contains(field) { values[field] = value }
+        // The suggestion of the page or of Noiseblend fills an empty field, which ⇥ in Downloads would take too.
+        let suggestions = await TagSuggest.suggest(for: url, tags: tags, page: song.page, online: Preferences.shared.onlineKeys)
+        if let best = suggestions.sorted(by: { rank($0.source) < rank($1.source) }).first {
+            for field in fields where values[field]?.isEmpty != false {
+                if let value = field.value(of: best.change), !value.isEmpty { values[field] = value }
+            }
+            // A title read from a video's page, like `Artist - Title (Official Video)`, is offered cleaned up.
+            if let title = best.change.title, values[.title] == original[.title] { values[.title] = title }
+            if let artist = best.change.artist, values[.artist] == original[.artist] { values[.artist] = artist }
+        }
+        return TagsDraft(id: song.id, values: values, original: original, source: song.site)
+    }
+
+    private static func rank(_ source: TagSuggest.Suggestion.Source) -> Int {
+        switch source {
+        case .noiseblend: 0
+        case .page: 1
+        case .fileName: 2
+        }
+    }
+
+    // MARK: Albums that download
+
+    /// The review of each album that downloads into the list of waiting downloads, by the id of its job.
+    private static var reviews: [String: TagSheetModel] = [:]
+
+    static func forgetReview(_ id: String) { reviews[id] = nil }
+
+    /// The album's job changed. An album that waits for Keep opens the tag sheet as soon as its page names its songs,
+    /// and each row shows how its song downloads. True for an album that waits.
+    @discardableResult
+    static func albumChanged(_ job: AlbumJob, over window: NSWindow?) -> Bool {
+        guard let into = job.into, WaitingDownloads.shared.holds(into) else { return false }
+        if reviews[job.id] == nil, let plan = job.plan, !job.cancelled, job.status.error == nil {
+            let site = LinkParse.siteName(job.link)
+            let rows = plan.songs.enumerated().map { index, song in
+                var tags = TagEdit.Tags()
+                tags.title = song.tags.title
+                tags.artist = song.tags.artist ?? plan.artist
+                tags.album = plan.title
+                tags.albumArtist = plan.artist
+                tags.track = song.tags.track
+                tags.trackCount = song.tags.tracks
+                tags.disc = song.tags.disc
+                tags.year = song.tags.year.map(String.init)
+                tags.editable = true
+                return TagTableModel.Row(id: "\(job.id)-\(index)", url: nil, tags: tags, download: .queued, source: site)
+            }
+            let table = TagTableModel(mode: .album, rows: rows)
+            let sheet = TagSheetModel(table: table, title: plan.title, kind: .review(job.id))
+            reviews[job.id] = sheet
+            Task { @MainActor in
+                if let cover = await AlbumReader.cover(plan.covers) { table.coverImage = NSImage(data: cover) }
+            }
+            if !job.quiet { TagSheet.shared.show(sheet, over: window) }
+            log.info("tags: the review of an album of \(rows.count) songs")
+        }
+        guard let sheet = reviews[job.id] else { return true }
+        let status = job.status
+        for (index, track) in (status.tracks ?? []).enumerated() {
+            let id = "\(job.id)-\(index)"
+            guard sheet.table.rows.contains(where: { $0.id == id && $0.url == nil }) else { continue }
+            switch track.state {
+            case .waiting: sheet.table.setDownload(id, .queued)
+            case .downloading: sheet.table.setDownload(id, .downloading(track.progress ?? 0))
+            case .failed: sheet.table.setDownload(id, .failed)
+            // Downloaded, and written into the album at the end, or already in the library.
+            case .done: sheet.table.setDownload(id, .downloading(1))
+            case .skipped: sheet.table.setFailure(id, "In the library")
+            }
+        }
+        sheet.downloaded = status.completed
+        sheet.total = status.total
+        if status.done {
+            sheet.ready = !job.files.isEmpty
+            if TagSheet.shared.sheet === sheet { TagSheet.shared.resize() }
+            if job.files.isEmpty { reviews[job.id] = nil }
+        }
+        return true
+    }
+
+    /// The songs of an album were written into the list of waiting downloads: they wait for Keep, and the review's
+    /// rows get their files, keeping what was typed into them.
+    static func albumWritten(_ job: AlbumJob) {
+        guard let into = job.into, WaitingDownloads.shared.holds(into) else { return }
+        let files = job.files.keys.sorted().compactMap { job.files[$0] }
+        WaitingDownloads.shared.addAlbum(files, job: job.id, link: job.link, title: job.plan?.title)
+        guard let sheet = reviews[job.id] else { return }
+        Task { @MainActor in
+            for (index, url) in job.files {
+                guard let tags = try? await TagEdit.read(url) else { continue }
+                sheet.table.arrived("\(job.id)-\(index)", url: url, tags: tags)
+            }
+            sheet.total = job.files.count
+        }
+    }
+}

@@ -78,6 +78,10 @@ enum OpenActivity: Equatable {
     case addingSong(name: String, progress: Double?, queued: Int = 0)
     /// The song is in the library, and Show in Library opens the vinyl cabinet on it.
     case songAdded(name: String)
+    /// The song downloaded and waits in the library's Downloads tab for Keep, and Show in Downloads opens it there.
+    case songWaiting(name: String)
+    /// The album downloaded and waits in Downloads for Keep.
+    case albumWaiting(name: String)
     /// The song couldn't be downloaded, and Retry tries again. A link to a list that isn't an album offers nothing.
     case songFailed(name: String, retry: Bool)
     /// The link hotkey found no link on the clipboard, and Retry reads it again.

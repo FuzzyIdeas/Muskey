@@ -1,0 +1,187 @@
+import SwiftUI
+
+/// The tags of a link download that waits for Keep, which the back of the record shows once the song downloaded.
+struct TagsDraft: Equatable {
+    /// The id of the waiting song.
+    var id: String
+    var values: [TagField: String]
+    /// The tags of the file, which a changed field is tinted against.
+    var original: [TagField: String]
+    /// The site that the song came from, like YouTube.
+    var source: String?
+}
+
+/// The back of the record after a link download: #, Title, Artist and Album as fields. A click on a field or Tab starts
+/// typing, Tab moves to the next field, Return writes the tags into the song, ⌘↩ keeps it in the library, and Escape
+/// turns the record back without changing the tags.
+struct TagsBack: View {
+    let draft: TagsDraft
+    let palette: Palette
+    var compact = false
+    /// Counts the presses of Tab over the HUD, which start typing in the Title.
+    var focusRequest = 0
+    /// Typing takes the keyboard from the HUD's keys, and gives it back.
+    var typing: (Bool) -> Void = { _ in }
+    var save: ([TagField: String]) -> Void = { _ in }
+    var keep: ([TagField: String]) -> Void = { _ in }
+    var close: () -> Void = {}
+    @State private var values: [TagField: String] = [:]
+    @State private var active = false
+    @FocusState private var focus: TagField?
+    @Environment(\.renderingPreview) private var renderingPreview
+
+    private static let order: [TagField] = [.track, .title, .artist, .album]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: compact ? 8 : 10) {
+            HStack(spacing: 8) {
+                Text("Tags")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(palette.ink)
+                if let source = draft.source {
+                    Text(source)
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(palette.muted)
+                        .padding(.horizontal, 7)
+                        .frame(height: 18)
+                        .background(Capsule().fill(palette.ink.opacity(0.07)))
+                        .fixedSize()
+                }
+                Spacer(minLength: 0)
+                RoundButton(symbol: "xmark", help: "Close tags (esc)", label: "Close tags", key: "esc", palette: palette, action: close)
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                field(.track, width: 34)
+                field(.title, width: nil)
+            }
+            field(.artist, width: nil)
+            field(.album, width: nil)
+            // The record's side in the wide layout has no width for Keep beside the hints, so it goes under them.
+            if compact {
+                hints
+                HStack {
+                    Spacer(minLength: 0)
+                    keepButton
+                }
+            } else {
+                HStack(spacing: 10) {
+                    hints
+                    Spacer(minLength: 0)
+                    keepButton
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .onAppear { values = draft.values }
+        .onChange(of: draft.id) { _, _ in values = draft.values }
+        .onChange(of: focusRequest) { _, _ in start(.title) }
+        .onChange(of: focus) { _, field in
+            // A click elsewhere ends the typing, and the HUD's keys come back.
+            if field == nil, active {
+                active = false
+                typing(false)
+            }
+        }
+    }
+
+    private func field(_ field: TagField, width: CGFloat?) -> some View {
+        let changed = TagEdit.clean(values[field] ?? "") != (draft.original[field] ?? "")
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(field.title)
+                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(palette.muted)
+            ZStack(alignment: field == .track ? .trailing : .leading) {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(changed ? TagGrid.changed.opacity(0.17) : palette.ink.opacity(0.06))
+                if focus == field {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(TagGrid.changed.opacity(0.9), lineWidth: 1.5)
+                }
+                if renderingPreview || !active {
+                    Text(values[field] ?? "")
+                        .font(.system(size: 12.5, weight: field == .title ? .semibold : .medium, design: .rounded))
+                        .foregroundStyle(palette.ink)
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
+                } else {
+                    TextField("", text: Binding(get: { values[field] ?? "" }, set: { values[field] = $0 }))
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5, weight: field == .title ? .semibold : .medium, design: .rounded))
+                        .foregroundStyle(palette.ink)
+                        .multilineTextAlignment(field == .track ? .trailing : .leading)
+                        .focused($focus, equals: field)
+                        .padding(.horizontal, 7)
+                        .onSubmit { finish { save(values) } }
+                        .onExitCommand { finish(close) }
+                        .onKeyPress(.tab, phases: .down) { press in
+                            step(from: field, by: press.modifiers.contains(.shift) ? -1 : 1)
+                            return .handled
+                        }
+                }
+            }
+            .frame(width: width, height: 24)
+            .frame(maxWidth: width == nil ? .infinity : nil)
+            .contentShape(Rectangle())
+            .onTapGesture { start(field) }
+        }
+    }
+
+    private func start(_ field: TagField) {
+        if !active {
+            active = true
+            typing(true)
+        }
+        DispatchQueue.main.async { focus = field }
+    }
+
+    private func step(from field: TagField, by: Int) {
+        let all = Self.order
+        let at = all.firstIndex(of: field) ?? 0
+        focus = all[((at + by) % all.count + all.count) % all.count]
+    }
+
+    private func finish(_ action: () -> Void) {
+        focus = nil
+        if active {
+            active = false
+            typing(false)
+        }
+        action()
+    }
+
+    private var hints: some View {
+        HStack(spacing: 10) {
+            hint("↩", "save")
+            hint("⇥", "next")
+            hint("esc", "close tags")
+        }
+    }
+
+    private var keepButton: some View {
+        Button { finish { keep(values) } } label: {
+            HStack(spacing: 5) {
+                Text("Keep").font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                Text("⌘↩").font(.system(size: 9.5, weight: .semibold, design: .rounded)).foregroundStyle(palette.ink.opacity(0.55))
+            }
+            .foregroundStyle(palette.ink)
+            .padding(.horizontal, 10)
+            .frame(height: 22)
+            .background(Capsule().fill(palette.ink.opacity(0.12)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .keyboardShortcut(.return, modifiers: .command)
+        .help("Keep the song in the library (⌘↩)")
+        .fixedSize()
+    }
+
+    private func hint(_ key: String, _ name: String) -> some View {
+        HStack(spacing: 4) {
+            Keycap(text: key, palette: palette)
+            Text(name)
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundStyle(palette.muted)
+                .fixedSize()
+        }
+    }
+}

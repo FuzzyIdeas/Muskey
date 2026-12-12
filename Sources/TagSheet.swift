@@ -1,0 +1,477 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+import os
+
+private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
+
+/// What the tag sheet shows: the tags of songs of the library, or an album that downloads from a link.
+@MainActor final class TagSheetModel: ObservableObject {
+    enum Kind: Equatable {
+        /// ⌘I: songs of the library, saved with ⌘↩.
+        case edit
+        /// An album of Add Album, whose songs wait until Keep. The id of its job.
+        case review(String)
+    }
+
+    @Published var table: TagTableModel
+    @Published var title: String
+    @Published var kind: Kind
+    /// A short note on the footer: Unsaved changes, Saving 12 songs.
+    @Published var notice: String?
+    /// Songs of a review that downloaded, and every song of it.
+    @Published var downloaded = 0
+    @Published var total = 0
+    /// The review's album ended, with its songs waiting in Downloads.
+    @Published var ready = false
+    /// Escape was pressed once over changes that aren't saved.
+    var warned = false
+
+    init(table: TagTableModel, title: String, kind: Kind = .edit) {
+        self.table = table
+        self.title = title
+        self.kind = kind
+    }
+
+    var review: Bool { if case .review = kind { true } else { false } }
+
+    var saveTitle: String {
+        if review { return total > 0 ? "Keep \(total) \(total == 1 ? "Song" : "Songs")" : "Keep" }
+        let count = table.changedRows.count
+        return count == 0 ? "Save" : "Save \(count) \(count == 1 ? "Song" : "Songs")"
+    }
+
+    var canSave: Bool { review ? ready && !table.busy : table.hasChanges && !table.busy }
+}
+
+/// The tag sheet over the library window: ⌘I on an album or on songs, or the album that Add Album downloads. It stays
+/// over the library until ⌘↩ saves or Escape closes it, and the HUD's keys stay off while it shows.
+@MainActor final class TagSheet: NSObject, NSWindowDelegate {
+    static let shared = TagSheet()
+
+    var onShown: (Bool) -> Void = { _ in }
+    /// Keep of a review: the typed tags were written into the album's waiting songs.
+    var onKeepAlbum: (String) -> Void = { _ in }
+    /// Remove of a review: the album's songs go and its download stops.
+    var onRemoveAlbum: (String) -> Void = { _ in }
+
+    static let width: CGFloat = 760
+    static let margin: CGFloat = 20
+    static let headerHeight: CGFloat = 112
+    static let titleHeight: CGFloat = 46
+    /// The key hints on a row of their own, over the notice and the buttons.
+    static let footerHeight: CGFloat = 74
+
+    private(set) var sheet: TagSheetModel?
+    private var panel: TagSheetPanel?
+    private weak var parent: NSWindow?
+
+    var isShown: Bool { panel?.isVisible == true }
+
+    static func height(for sheet: TagSheetModel) -> CGFloat {
+        let top = sheet.table.mode == .album ? headerHeight : titleHeight
+        let rows = CGFloat(max(min(sheet.table.rows.count, 12), 3)) * TagGrid.rowHeight
+        return top + 1 + TagGrid.headerHeight + 1 + rows + 8 + 1 + footerHeight
+    }
+
+    /// Shows the sheet over `window`, the library window, or in the middle of the screen without one.
+    func show(_ sheet: TagSheetModel, over window: NSWindow?) {
+        if isShown { close(force: true) }
+        self.sheet = sheet
+        sheet.table.log = { log.info("\($0, privacy: .public)") }
+        let size = CGSize(width: Self.width + Self.margin * 2, height: Self.height(for: sheet) + Self.margin * 2)
+        let panel = TagSheetPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.delegate = self
+        panel.tags = sheet
+        panel.actions = actions
+        panel.contentView = FirstClickHostingView(rootView: TagSheetView(sheet: sheet, table: sheet.table, actions: actions))
+        var origin: NSPoint
+        if let window {
+            origin = NSPoint(x: window.frame.midX - size.width / 2, y: window.frame.maxY - 40 - size.height + Self.margin)
+        } else {
+            let visible = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+            origin = NSPoint(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2)
+            panel.level = .floating
+        }
+        if let visible = (window?.screen ?? NSScreen.main)?.visibleFrame {
+            origin.x = min(max(origin.x, visible.minX - Self.margin), visible.maxX - size.width + Self.margin)
+            origin.y = min(max(origin.y, visible.minY - Self.margin), visible.maxY - size.height + Self.margin)
+        }
+        panel.setFrame(NSRect(origin: origin, size: size), display: false)
+        self.panel = panel
+        parent = window
+        NSApp.takeFocus()
+        window?.addChildWindow(panel, ordered: .above)
+        panel.makeKeyAndOrderFront(nil)
+        onShown(true)
+        log.info("tag sheet: \(sheet.table.rows.count) songs\(sheet.review ? " of an album that downloads" : "", privacy: .public)")
+        DispatchQueue.main.async { sheet.table.focusGrid() }
+    }
+
+    /// The table grew or shrank, as an album's page names its songs.
+    func resize() {
+        guard let panel, let sheet else { return }
+        let height = Self.height(for: sheet) + Self.margin * 2
+        guard abs(panel.frame.height - height) > 1 else { return }
+        var frame = panel.frame
+        frame.origin.y += frame.height - height
+        frame.size.height = height
+        panel.setFrame(frame, display: true)
+    }
+
+    func close(force: Bool = false) {
+        guard let panel else { return }
+        if !force, let sheet, sheet.table.hasChanges, !sheet.review, !sheet.warned {
+            sheet.warned = true
+            sheet.notice = "Unsaved changes"
+            return
+        }
+        parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+        self.panel = nil
+        sheet = nil
+        onShown(false)
+        parent?.makeKeyAndOrderFront(nil)
+        log.info("tag sheet closed")
+    }
+
+    func windowDidResignKey(_: Notification) {}
+
+    private var actions: TagGridActions {
+        TagGridActions(
+            save: { [weak self] in self?.save() },
+            escape: { [weak self] in self?.close() },
+            remove: { [weak self] in self?.remove() },
+            undoSaved: { [weak self] in self?.undoSaved() },
+            pasteImage: { [weak self] data in self?.setCover(data) }
+        )
+    }
+
+    func setCover(_ data: Data) {
+        guard let sheet, sheet.table.mode == .album else { return }
+        if !sheet.table.setCover(data) { sheet.notice = "That image can't be read" }
+    }
+
+    /// ⌘↩: writes the changes, or keeps the album of a review.
+    func save() {
+        guard let sheet else { return }
+        sheet.table.endEditing()
+        if case let .review(id) = sheet.kind {
+            guard sheet.ready else { return }
+            return keepReview(id, sheet)
+        }
+        let edits = sheet.table.edits()
+        guard !edits.isEmpty else { return close(force: true) }
+        sheet.table.busy = true
+        sheet.notice = "Saving \(edits.count) \(edits.count == 1 ? "song" : "songs")"
+        Task { @MainActor in
+            let result = await TagEdit.apply(edits)
+            sheet.table.saved(result)
+            sheet.table.busy = false
+            sheet.notice = nil
+            log.info("tag sheet: saved \(result.done.count) songs, \(result.failed.count) not written")
+            if result.failed.isEmpty, self.sheet === sheet { close(force: true) }
+        }
+    }
+
+    /// The typed tags go into the album's waiting songs, then the songs move into the library.
+    private func keepReview(_ id: String, _ sheet: TagSheetModel) {
+        let edits = sheet.table.edits()
+        sheet.table.busy = true
+        sheet.notice = "Keeping \(sheet.total) songs"
+        Task { @MainActor in
+            if !edits.isEmpty {
+                let result = await TagEdit.apply(edits, move: false)
+                sheet.table.saved(result)
+                guard result.failed.isEmpty else {
+                    sheet.table.busy = false
+                    sheet.notice = nil
+                    return
+                }
+            }
+            sheet.table.busy = false
+            sheet.notice = nil
+            onKeepAlbum(id)
+            if self.sheet === sheet { close(force: true) }
+        }
+    }
+
+    private func remove() {
+        guard let sheet, case let .review(id) = sheet.kind else { return }
+        onRemoveAlbum(id)
+        close(force: true)
+    }
+
+    private func undoSaved() {
+        guard let sheet, !sheet.review else { return }
+        Task { @MainActor in
+            guard let result = await TagEdit.undo() else { return }
+            log.info("tag sheet: took back the last save of \(result.done.count) songs")
+            sheet.table.saved(result)
+        }
+    }
+}
+
+/// Takes the keyboard as a borderless panel. ⌘↩ saves from the field of a cell too, and the editing shortcuts reach
+/// the field in case the main menu doesn't answer them.
+final class TagSheetPanel: NSPanel {
+    var tags: TagSheetModel?
+    var actions = TagGridActions()
+
+    override var canBecomeKey: Bool { true }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags == .command || flags == [.command, .numericPad], event.keyCode == 36 || event.keyCode == 76 {
+            MainActor.assumeIsolated {
+                tags?.table.endEditing()
+                actions.save()
+            }
+            return true
+        }
+        if firstResponder is NSTextView {
+            let action: Selector? = switch (flags, event.charactersIgnoringModifiers?.lowercased()) {
+            case (.command, "v"): #selector(NSText.paste(_:))
+            case (.command, "c"): #selector(NSText.copy(_:))
+            case (.command, "x"): #selector(NSText.cut(_:))
+            case (.command, "a"): #selector(NSText.selectAll(_:))
+            case (.command, "z"): Selector(("undo:"))
+            case ([.command, .shift], "z"): Selector(("redo:"))
+            default: nil
+            }
+            if let action, NSApp.sendAction(action, to: nil, from: self) { return true }
+        } else if let tags, flags.contains(.command) {
+            if MainActor.assumeIsolated({ TagGridKeys.handle(event, model: tags.table, actions: actions) }) { return true }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func cancelOperation(_: Any?) {
+        MainActor.assumeIsolated { actions.escape() }
+    }
+}
+
+// MARK: The view
+
+struct TagSheetView: View {
+    @ObservedObject var sheet: TagSheetModel
+    @ObservedObject var table: TagTableModel
+    var actions = TagGridActions()
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.renderingPreview) private var renderingPreview
+    @State private var coverTargeted = false
+
+    private var palette: Palette { Palette.of(colorScheme) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if table.mode == .album { header } else { titleRow }
+            Rectangle().fill(palette.ink.opacity(0.08)).frame(height: 1)
+            TagGridView(model: table, palette: palette, width: TagSheet.width - 16, review: sheet.review, actions: actions)
+                .padding(.horizontal, 8)
+                .padding(.bottom, 8)
+            Rectangle().fill(palette.ink.opacity(0.08)).frame(height: 1)
+            footer
+        }
+        .frame(width: TagSheet.width, height: TagSheet.height(for: sheet))
+        .modifier(HUDBackground(tint: .current, scheme: colorScheme))
+        .padding(TagSheet.margin)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 16) {
+            cover
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    field(.album, width: 300)
+                    field(.albumArtist, width: nil)
+                }
+                HStack(spacing: 10) {
+                    field(.year, width: 90)
+                    field(.genre, width: 200)
+                    Spacer(minLength: 0)
+                    if sheet.review { reviewCount }
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(height: TagSheet.headerHeight, alignment: .top)
+    }
+
+    private var reviewCount: some View {
+        Text(sheet.ready ? "\(sheet.total) of \(sheet.total)" : "\(sheet.downloaded) of \(sheet.total)")
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(palette.muted)
+            .padding(.horizontal, 9)
+            .frame(height: 20)
+            .background(Capsule().fill(palette.ink.opacity(0.07)))
+            .fixedSize()
+            .frame(height: 42, alignment: .bottom)
+    }
+
+    private var titleRow: some View {
+        HStack {
+            Text(sheet.title)
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .foregroundStyle(palette.ink)
+                .lineLimit(1)
+            Spacer()
+        }
+        .padding(.horizontal, 18)
+        .frame(height: TagSheet.titleHeight)
+    }
+
+    @ViewBuilder private var cover: some View {
+        let tile = ZStack {
+            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.ink.opacity(0.07))
+            if let image = table.coverImage {
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+            } else {
+                Image(systemName: "photo")
+                    .font(.system(size: 22, weight: .light))
+                    .foregroundStyle(palette.muted.opacity(0.6))
+            }
+            if table.cover != nil {
+                RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(TagGrid.changed.opacity(0.9), lineWidth: 2)
+            } else if coverTargeted {
+                RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(palette.ink.opacity(0.4), lineWidth: 2)
+            }
+        }
+        .frame(width: 86, height: 86)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .help("Drop or paste an image to set the cover (⌘V)")
+        .accessibilityLabel("Cover")
+        if renderingPreview {
+            tile
+        } else {
+            tile.onDrop(of: [.image, .fileURL], isTargeted: $coverTargeted) { providers in
+                TagSheetView.loadImage(providers) { data in TagSheet.shared.setCover(data) }
+                return true
+            }
+        }
+    }
+
+    /// The image of a drop: an image file, or image data.
+    static func loadImage(_ providers: [NSItemProvider], done: @escaping @MainActor (Data) -> Void) {
+        guard let provider = providers.first else { return }
+        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url, let data = try? Data(contentsOf: url) else { return }
+                Task { @MainActor in done(data) }
+            }
+        } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+            provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                guard let data else { return }
+                Task { @MainActor in done(data) }
+            }
+        }
+    }
+
+    private func field(_ field: TagField, width: CGFloat?) -> some View {
+        let cell = TagCell(row: nil, field: field)
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(field.title)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(palette.muted)
+            TagCellView(model: table, cell: cell, palette: palette, boxed: true)
+                .frame(height: 26)
+                .onTapGesture(count: 2) {
+                    table.click(cell)
+                    table.beginEdit()
+                }
+                .simultaneousGesture(TapGesture().onEnded {
+                    table.click(cell)
+                    table.focusGrid()
+                })
+        }
+        .frame(width: width)
+        .frame(maxWidth: width == nil ? .infinity : nil)
+    }
+
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 11) {
+                hint(["↑", "↓", "←", "→"], "cell")
+                hint(["↩"], "edit")
+                hint(["⇥"], "next")
+                hint(["⌘", "C"], "copy")
+                hint(["⌘", "V"], "paste")
+                if table.orders { hint(["⋮⋮"], "drag to reorder", gesture: true) }
+                hint(["⌘", "Z"], "undo")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            buttons
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .frame(height: TagSheet.footerHeight)
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 12) {
+            Spacer(minLength: 0)
+            if let notice = sheet.notice {
+                Text(notice)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(palette.muted)
+                    .padding(.horizontal, 9)
+                    .frame(height: 20)
+                    .background(Capsule().fill(palette.ink.opacity(0.07)))
+                    .fixedSize()
+            }
+            if sheet.review {
+                button("Remove", key: "⌘⌫", primary: false, enabled: true) { actions.remove() }
+            } else {
+                button("Cancel", key: "esc", primary: false, enabled: true) { TagSheet.shared.close(force: true) }
+            }
+            button(sheet.saveTitle, key: "⌘↩", primary: true, enabled: sheet.canSave) { actions.save() }
+        }
+    }
+
+    private func hint(_ keys: [String], _ name: String, gesture: Bool = false) -> some View {
+        HStack(spacing: 4) {
+            if gesture {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(palette.ink.opacity(0.8))
+                    .frame(width: 18, height: 16)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(palette.ink.opacity(0.08)))
+            } else {
+                HStack(spacing: 2) { ForEach(keys, id: \.self) { Keycap(text: $0, palette: palette) } }
+            }
+            Text(name)
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundStyle(palette.muted)
+                .fixedSize()
+        }
+    }
+
+    private func button(_ title: String, key: String, primary: Bool, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(title).font(.system(size: 12, weight: .semibold, design: .rounded))
+                Text(key)
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundStyle(palette.ink.opacity(0.55))
+            }
+            .foregroundStyle(palette.ink)
+            .padding(.horizontal, 12)
+            .frame(height: 26)
+            .background(Capsule().fill(palette.ink.opacity(primary ? 0.14 : 0.06)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.45)
+        .fixedSize()
+    }
+}

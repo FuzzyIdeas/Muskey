@@ -470,9 +470,20 @@ final class HUDModel: ObservableObject {
     /// The recent song that Return plays, which ↑ and ↓ move.
     @Published var recentsSelection: UUID?
     /// The record shows the recents: nothing plays and the queue doesn't show.
-    var recentsFlipped: Bool { recentsShown && phase == .idle && !queueShown && !albumShown }
-    /// The record shows the queue, the album or the recents on its back.
-    var backShown: Bool { queueShown || albumShown || recentsFlipped }
+    var recentsFlipped: Bool { recentsShown && phase == .idle && !queueShown && !albumShown && tagsDraft == nil }
+    /// The record shows the queue, the album, the recents or the tags of a download on its back.
+    var backShown: Bool { queueShown || albumShown || recentsFlipped || tagsDraft != nil }
+    /// The tags of a link download that waits for Keep, on the back of the record once it downloaded.
+    @Published var tagsDraft: TagsDraft?
+    /// Tab over the HUD starts typing in the Title of the tags, on each change.
+    @Published var tagsFocusRequest = 0
+    var onTagsTyping: (Bool) -> Void = { _ in }
+    var onTagsSave: ([TagField: String]) -> Void = { _ in }
+    var onTagsKeep: ([TagField: String]) -> Void = { _ in }
+    var onTagsClose: () -> Void = {}
+    /// Link downloads that wait for Keep, for the gentle reminder beside the ✕.
+    @Published var waitingDownloads = 0
+    var onDownloads: () -> Void = {}
     /// The album of a song that Muskey Player plays alone, which a swipe down on the record shows in place of a queue
     /// of one song.
     @Published var album: SongAlbum?
@@ -495,7 +506,7 @@ final class HUDModel: ObservableObject {
     /// A swipe holds the record turned, with its back to the front past half the turn, nil without a swipe.
     @Published var heldBack: Bool?
     /// The queue or the album shows on the back of the record, or the back faces the front under a swipe.
-    var listBack: Bool { heldBack ?? (queueShown || albumShown) }
+    var listBack: Bool { heldBack ?? (queueShown || albumShown || tagsDraft != nil) }
     /// The pointer rests on the record, whose gestures the hints show in place of the keys.
     @Published var recordHintsShown = false
     /// The pointer is over the card's record, and not over the song's title under it.
@@ -694,6 +705,14 @@ struct HUDView: View {
         return version
     }
 
+    /// The gentle reminder of link downloads that wait for Keep, where the update's reminder goes.
+    private var downloadsShown: Int? {
+        guard model.waitingDownloads > 0, updateShown == nil, !focus, !library, model.mic == nil, model.saving == nil, model.opening == nil,
+              !model.shortcuts, showsStrip || model.phase == .idle, !(model.card && model.backShown), model.tagsDraft == nil
+        else { return nil }
+        return model.waitingDownloads
+    }
+
     /// The large lyrics take the place of either layout.
     private var focus: Bool { model.saving == nil && model.opening == nil && !model.shortcuts && !library && model.lyricsFocus && model.lyricsShown && showsStrip }
 
@@ -789,7 +808,7 @@ struct HUDView: View {
         .overlay(alignment: .topLeading) {
             // In karaoke, the close button, the timing of the lyrics, the key, the lyrics' source and the karaoke button
             // sit in one row.
-            if closable || karaokeTiming != nil || showsSave || updateShown != nil {
+            if closable || karaokeTiming != nil || showsSave || updateShown != nil || downloadsShown != nil {
                 HStack(spacing: 10) {
                     if closable {
                         // Over the shortcuts, the ✕ closes them and leaves the HUD open, as Escape does.
@@ -815,6 +834,10 @@ struct HUDView: View {
                             UpdatePill(version: version, palette: palette, action: model.onUpdate)
                                 .transition(.opacity)
                         }
+                    }
+                    if let count = downloadsShown {
+                        DownloadsPill(count: count, compact: model.card, palette: palette, action: model.onDownloads)
+                            .transition(.opacity)
                     }
                     if let timing = karaokeTiming {
                         LyricsTimingStatus(timing: timing, downloading: model.lyricsDownloading, writing: model.lyricsWriting && !model.lyricsSkipped,
@@ -1040,7 +1063,12 @@ struct HUDView: View {
     /// The back of the record: the recents while nothing plays, the album of a song opened alone after a swipe down,
     /// and the queue otherwise.
     @ViewBuilder private func back(_ palette: Palette) -> some View {
-        if model.backSide == .album, !model.recentsFlipped, let album = model.album {
+        if let draft = model.tagsDraft {
+            TagsBack(draft: draft, palette: palette, compact: !model.card, focusRequest: model.tagsFocusRequest, typing: model.onTagsTyping, save: model.onTagsSave,
+                     keep: model.onTagsKeep, close: model.onTagsClose)
+                // The size of the record's side, with the fields from its top like the queue's rows.
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } else if model.backSide == .album, !model.recentsFlipped, let album = model.album {
             AlbumView(album: album, current: model.queue.first { $0.id == model.queueCurrent }?.url, selection: model.albumSelection, palette: palette,
                       compact: !model.card, play: model.onAlbumPlay, close: model.onAlbumClose, frame: { model.queueFrame = $0 },
                       headerInset: model.card ? 22 : 0)
@@ -2030,6 +2058,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if TestFlags.has("--selftest") { exit(PitchSelfTest.run()) }
         if TestFlags.has("--links-selftest") { exit(LinkDetailsSelfTest.run()) }
         if TestFlags.has("--jump-selftest") { exit(JumpSelfTest.run()) }
+        // The tag sheet, the Downloads tab, the back of the record with the tags of a download and an album's review.
+        if let dir = TestFlags.value("--tags-render") {
+            MainActor.assumeIsolated { renderTagPreviews(to: dir) }
+            exit(0)
+        }
         if let dir = TestFlags.value("--jump-render") {
             MainActor.assumeIsolated { renderJumpPreviews(to: dir) }
             exit(0)
@@ -2037,6 +2070,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if TestFlags.has("--source-links-selftest") { SourceLinksSelfTest.runAll() }
         // Tag edits on songs made in a temporary folder: merges, moves, undo, track order, covers and the caches.
         if TestFlags.has("--tags-selftest") { exit(TagEditSelfTest.run(extra: TagEditMac.selfTest)) }
+        // The tag table's selection, typing, copy and paste, order and saves, and the downloads that wait for Keep.
+        if TestFlags.has("--tags-ui-selftest") { exit(MainActor.assumeIsolated { TagTableSelfTest.run() }) }
         // Only the trackpad swipe's checks, which need no window and no sound.
         if TestFlags.has("--swipe-selftest") {
             var failures: Int32 = 0
@@ -2175,7 +2210,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             addingLocation ? add([url], next: false) : open([url])
         }
-        panel.onAddAlbum = { link in MainActor.assumeIsolated { _ = AlbumAdder.shared.add(link) } }
+        // The album waits in Downloads until Keep, as the link hotkey's albums do.
+        panel.onAddAlbum = { link in MainActor.assumeIsolated { _ = AlbumAdder.shared.add(link, into: WaitingDownloads.shared.albumFolder(for: link), library: true) } }
         if Self.logKeys { panel.onLog = { [weak self] in self?.log($0, .debug) } }
         // The HUD takes the keyboard back while a key is picked, and the app that was in front otherwise. Jump to, opened
         // over Open URL, keeps both.
@@ -2250,6 +2286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             albums.queueable = { [weak self] in self?.filePlayer.hasSong ?? false }
             albums.close = { [weak self] in self?.closeLibrary() }
             albums.menuShown = { [weak self] shown in self?.dialogOpen = shown }
+            setUpTagEditor()
             model.onLibraryClose = { [weak self] in self?.closeLibrary() }
             model.onLibraryRecentPlay = { [weak self] song in self?.model.onRecentPlay(song) }
             albums.openSettings = { [weak self] in
@@ -2282,6 +2319,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 // The library window takes the same keys, with the pointer anywhere.
                 if let window = libraryWindow, event.window === window {
+                    // Downloads types into its cells, and the field of a cell takes its own keys.
+                    if model.library.view == .downloads {
+                        switch DownloadsList.shared.handle(event, in: window) {
+                        case .used: return nil
+                        case .field: return event
+                        case .library: break
+                        }
+                    }
                     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
                     return handleAlbumsKey(Int(event.keyCode), flags: flags, inWindow: true) ? nil : event
                 }
@@ -2290,6 +2335,140 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if Self.logKeys { log("albums: key \(event.keyCode)\(event.isARepeat ? " repeat" : "") from the HUD's key events", .debug) }
                 return handleAlbumsKey(Int(event.keyCode), flags: flags) ? nil : event
             }
+        }
+    }
+
+    /// ⌘I and Edit Tags… open the tag sheet over the library, and the link hotkey's downloads wait in the Downloads
+    /// tab until Keep, with their tags on the back of the record once they downloaded.
+    private func setUpTagEditor() {
+        MainActor.assumeIsolated {
+            let albums = model.library
+            albums.editTags = { [weak self] album in self?.editTags(album.urls, title: album.title, album: true) }
+            albums.setCover = { [weak self] album, data in self?.setCover(data, of: album) }
+            TagSheet.shared.onShown = { [weak self] shown in self?.dialogOpen = shown }
+            TagSheet.shared.onKeepAlbum = { [weak self] id in self?.keepAlbumDownload(id) }
+            TagSheet.shared.onRemoveAlbum = { [weak self] id in self?.removeAlbumDownload(id) }
+            let waiting = WaitingDownloads.shared
+            waiting.onMoved = { from, to in TagEditorApp.moved(from: from, to: to) }
+            waiting.onKept = { _ in WebRemote.shared.forgetFolderIndex() }
+            let downloads = DownloadsList.shared
+            downloads.onKept = { [weak self] urls in self?.downloadsKept(urls) }
+            downloads.onNoLibrary = { [weak self] in self?.linkActivity = .noLibrary }
+            downloads.$count.removeDuplicates().sink { [weak self] count in self?.model.waitingDownloads = count }.store(in: &prefChanges)
+            downloads.table.$editing.map { $0 != nil }.removeDuplicates().sink { [weak self] editing in self?.tagsTyping = editing }.store(in: &prefChanges)
+            downloads.refresh()
+            model.onDownloads = { [weak self] in self?.showDownloads() }
+            model.onTagsTyping = { [weak self] in self?.loopTyping($0) }
+            model.onTagsSave = { [weak self] values in self?.saveTags(values, keep: false) }
+            model.onTagsKeep = { [weak self] values in self?.saveTags(values, keep: true) }
+            model.onTagsClose = { [weak self] in self?.closeTags() }
+            LinkAdder.shared.waiting = { WaitingDownloads.shared }
+            LinkAdder.shared.onWaiting = { [weak self] url in self?.downloadWaits(url) }
+            AlbumAdder.shared.onWritten = { job in TagEditorApp.albumWritten(job) }
+        }
+    }
+
+    /// ⌘I in the library: the album in front, or the selected song of Recents.
+    private func editSelectedTags() {
+        MainActor.assumeIsolated {
+            let albums = model.library
+            switch albums.view {
+            case .albums, .artists:
+                guard let album = albums.frontAlbum else { return }
+                editTags(album.urls, title: album.title, album: true)
+            case .recents:
+                guard let id = model.recentsSelection, let song = model.recents.first(where: { $0.id == id }), let url = song.file else { return }
+                editTags([url], title: song.title, album: false)
+            case .downloads:
+                break
+            }
+        }
+    }
+
+    /// The tag sheet for songs, over the library window.
+    private func editTags(_ urls: [URL], title: String, album: Bool) {
+        let files = urls.filter(\.isFileURL)
+        guard !files.isEmpty else { return }
+        log("tags: the tag sheet for \(files.count) songs")
+        Task { @MainActor [weak self] in
+            let sheet = await TagEditorApp.sheet(for: files, title: title, album: album)
+            guard let self else { return }
+            TagSheet.shared.show(sheet, over: libraryWindow?.isVisible == true ? libraryWindow : nil)
+        }
+    }
+
+    /// An image dropped or pasted on a sleeve: the cover of every song of the album.
+    private func setCover(_ data: Data, of album: MacAlbum) {
+        Task { @MainActor [weak self] in
+            let result = await TagEditorApp.setCover(data, of: album.urls)
+            self?.log("tags: a new cover for \(result?.done.count ?? 0) songs of an album")
+        }
+    }
+
+    /// The library on its Downloads tab.
+    private func showDownloads() {
+        MainActor.assumeIsolated {
+            showLibrary(showHUD: false)
+            model.library.view = .downloads
+        }
+    }
+
+    /// A song of the link hotkey downloaded and waits for Keep: it plays at once, and its tags show on the back of the
+    /// record.
+    private func downloadWaits(_ url: URL) {
+        MainActor.assumeIsolated {
+            open([url])
+            guard let song = WaitingDownloads.shared.song(at: url) else { return }
+            Task { @MainActor [weak self] in
+                guard let self, let draft = await TagEditorApp.draft(for: song) else { return }
+                model.queueShown = false
+                model.albumShown = false
+                model.backSide = .queue
+                model.tagsDraft = draft
+                log("tags: the back of the record shows the tags of a download")
+            }
+        }
+    }
+
+    /// Return on the back of the record writes the tags into the waiting song, and ⌘↩ keeps it in the library too.
+    private func saveTags(_ values: [TagField: String], keep: Bool) {
+        guard let draft = model.tagsDraft else { return }
+        model.tagsDraft = nil
+        MainActor.assumeIsolated {
+            DownloadsList.shared.write(draft.id, values: values, keep: keep)
+        }
+    }
+
+    /// Escape on the back of the record: it turns back, and the tags stay as they are.
+    private func closeTags() {
+        guard model.tagsDraft != nil else { return }
+        model.tagsDraft = nil
+        if loopTyping { loopTyping(false) }
+        log("tags: the back of the record turned back")
+    }
+
+    /// Songs were kept in the library from Downloads.
+    private func downloadsKept(_ urls: [URL]) {
+        log("downloads: \(urls.count) songs kept in the library")
+        if let draft = model.tagsDraft, MainActor.assumeIsolated({ WaitingDownloads.shared.song(draft.id) == nil }) { model.tagsDraft = nil }
+    }
+
+    /// Keep in the review of an album: its songs move into the library.
+    private func keepAlbumDownload(_ id: String) {
+        MainActor.assumeIsolated {
+            let ids = WaitingDownloads.shared.songs.filter { $0.album == id }.map(\.id)
+            log("downloads: keeping an album of \(ids.count) songs")
+            DownloadsList.shared.keep(ids)
+        }
+    }
+
+    /// Remove in the review of an album: its download stops and its songs go to the Trash.
+    private func removeAlbumDownload(_ id: String) {
+        MainActor.assumeIsolated {
+            AlbumAdder.shared.cancel(id)
+            DownloadsList.shared.remove(WaitingDownloads.shared.songs.filter { $0.album == id }.map(\.id))
+            TagEditorApp.forgetReview(id)
+            log("downloads: removed the download of an album")
         }
     }
 
@@ -2330,7 +2509,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Show in Library, on the pill of a song or an album that was added: the library opens on its album.
     private func showInLibrary(_ url: URL) {
-        MainActor.assumeIsolated { showLibrary(reveal: url) }
+        MainActor.assumeIsolated {
+            // A download that waits for Keep shows in the Downloads tab.
+            if WaitingDownloads.shared.holds(url) {
+                showLibrary(showHUD: false)
+                model.library.view = .downloads
+                DownloadsList.shared.select(url)
+                return
+            }
+            showLibrary(reveal: url)
+        }
     }
 
     /// The vinyl cabinet hotkey, from any app: opens the library window, or closes it while it is the window in front.
@@ -2594,6 +2782,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // In the library window, ⌘M folds it into the mini player, and ⌘W and ⌘L close it.
                 if inWindow, code == kVK_ANSI_M {
                     minimizeToMini(fromLibrary: true)
+                    return true
+                }
+                // ⌘I: the tags of the album in front, or of the selected song of Recents.
+                if code == kVK_ANSI_I {
+                    editSelectedTags()
+                    return true
+                }
+                // ⌘1 to ⌘4 pick a view, also from Downloads, where the numbers type into the cells.
+                if let digit = Self.digitKeys.firstIndex(of: code), let view = LibraryView.allCases.first(where: { $0.key == "\(digit)" }) {
+                    albums.view = view
                     return true
                 }
                 guard code == kVK_ANSI_W || code == kVK_ANSI_L else { return false }
@@ -3947,6 +4145,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onOpenBackground = { [weak self] in self?.continueOpeningInBackground() }
         activityPill.onReveal = { [weak self] in
             if self?.pillShowsLink == true { return MainActor.assumeIsolated { LinkAdder.shared.reveal() } }
+            if self?.saveActivity == nil, case .albumWaiting = self?.albumActivity {
+                self?.albumActivity = nil
+                self?.showDownloads()
+                return
+            }
             if self?.saveActivity == nil, case let .albumAdded(_, inDownloads) = self?.albumActivity, let folder = self?.albumShown?.folder {
                 if inDownloads { NSWorkspace.shared.activateFileViewerSelecting([folder]) } else { self?.showInLibrary(folder) }
                 self?.albumActivity = nil
@@ -8126,6 +8329,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if code == kVK_Escape { model.shortcuts = false }
             return true
         }
+        // The tags of a download on the back of the record: Tab starts typing in its Title, and Escape turns the record
+        // back without changing them.
+        if model.tagsDraft != nil, !shift, !option, code == kVK_Tab || code == kVK_Escape {
+            if code == kVK_Tab { model.tagsFocusRequest += 1 } else { closeTags() }
+            return true
+        }
         // After K, the lock is open, and K, T or I toggles Lock Key, Lock Tempo or Lock Instruments, ahead of what
         // those keys do alone: T opens the notes picker only when K came before it. Escape folds the lock, and any
         // other key folds it and does what it does alone.
@@ -8431,6 +8640,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func albumChanged(_ job: AlbumJob) {
+        // An album that waits for Keep shows its songs in the tag sheet while they download.
+        let waits = MainActor.assumeIsolated { TagEditorApp.albumChanged(job, over: libraryWindow?.isVisible == true ? libraryWindow : nil) }
         // An album that the iPhone adds with Hide HUD for phone actions on shows nothing on the Mac.
         guard !job.quiet else { return }
         // An album that waits for the one before it leaves the pill to that one, as `muskey --add` queues several.
@@ -8449,10 +8660,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             albumActivity = .albumFailed(name: name)
         } else {
             // An album that `muskey --add -o` wrote into a folder of its own is neither synced nor in Downloads.
-            albumActivity = .albumAdded(name: name, inDownloads: !s.synced && job.into == nil)
+            albumActivity = waits ? .albumWaiting(name: name) : .albumAdded(name: name, inDownloads: !s.synced && job.into == nil)
             // The pill of an album that was added goes away after a while, as the pill of a save does.
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
-                if case .albumAdded = self?.albumActivity, self?.albumShown === job { self?.albumActivity = nil }
+                guard self?.albumShown === job else { return }
+                switch self?.albumActivity {
+                case .albumAdded, .albumWaiting: self?.albumActivity = nil
+                default: break
+                }
             }
         }
     }
@@ -10711,6 +10926,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hoverKeysForQueue = false
     private var hoverKeysForAlbum = false
     private var hoverKeysForRecents = false
+    private var hoverKeysForTags = false
+    /// A cell of the Downloads tab is edited, so the keys over the HUD in the library type into it instead.
+    private var tagsTyping = false {
+        didSet { if tagsTyping != oldValue { updateHoverKeys() } }
+    }
     private var hoverKeysForChords = false
     private var hoverKeysForLockChord = false
     private var hoverKeysForLoopEnd = false
@@ -10756,7 +10976,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let pasteboard = NSPasteboard.general.changeCount
         // A listen that found no key still leaves the HUD to play, pause and skip the song.
         let wanted = model.hovering && model.shown && (model.mic != nil || model.picking || [.done, .listening, .idle, .failed].contains(model.phase))
-            && lyricsEditor == nil && !dialogOpen && !loopTyping
+            && lyricsEditor == nil && !dialogOpen && !loopTyping && !tagsTyping
         // The lyrics take fewer keys than the key row, so the keys change when the panel does.
         guard wanted == hoverKeys.isEmpty
             || (wanted && (hoverKeysForKey != keyed || hoverKeysPasteboard != pasteboard
@@ -10764,7 +10984,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 || hoverKeysForSpeed != model.speedAdjustable || hoverKeysForSeek != model.seekable
                 || hoverKeysForRestart != model.restartable || hoverKeysForSave != model.savable
                 || hoverKeysForRecord != model.overRecord || hoverKeysForWaveform != model.wave.hovered || hoverKeysForBars != waveformNumbersBars
-                || hoverKeysForQueue != model.queueShown || hoverKeysForAlbum != model.albumShown || hoverKeysForRecents != model.recentsFlipped || hoverKeysForLoopEnd != (model.wave.loopEnd != nil)
+                || hoverKeysForQueue != model.queueShown || hoverKeysForAlbum != model.albumShown || hoverKeysForRecents != model.recentsFlipped
+                || hoverKeysForTags != (model.tagsDraft != nil) || hoverKeysForLoopEnd != (model.wave.loopEnd != nil)
                 || hoverKeysForChords != !model.chords.isEmpty || hoverKeysForNotes != (model.notesPicking != nil) || hoverKeysLock != lock || hoverKeysQuestion != LayoutKey.questionMark
                 || hoverKeysForLockChord != model.lockChord))
         else { return }
@@ -10799,6 +11020,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hoverKeysForQueue = model.queueShown
         hoverKeysForAlbum = model.albumShown
         hoverKeysForRecents = model.recentsFlipped
+        hoverKeysForTags = model.tagsDraft != nil
         hoverKeysForLoopEnd = model.wave.loopEnd != nil
         hoverKeysForChords = !model.chords.isEmpty
         hoverKeysForLockChord = model.lockChord
@@ -10812,7 +11034,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let keys = [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow, kVK_Tab].flatMap { [($0, 0), ($0, shiftKey)] }
                 + [(kVK_UpArrow, optionKey), (kVK_DownArrow, optionKey)]
                 + ([kVK_Home, kVK_End, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Escape, kVK_ANSI_S, kVK_ANSI_O, kVK_Space, kVK_ANSI_N, kVK_ANSI_P,
-                    kVK_Delete, kVK_ForwardDelete] + Self.digitKeys[1 ... 3]).map { ($0, 0) }
+                    kVK_Delete, kVK_ForwardDelete] + Self.digitKeys[1 ... 4]).map { ($0, 0) }
             for (code, modifiers) in keys { add(code, modifiers) }
             // A kind of their own, since a key is registered again only when its kind changes, and ⌘L opens Albums
             // once it closes.
@@ -10857,6 +11079,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Q shows the queue, which takes the arrows, Return and Delete while it shows, and M the mini player.
         if !model.lyricsFocus { keys += (model.otherPlayer ? [] : [(kVK_ANSI_Q, 0)]) + [(kVK_ANSI_T, 0), (kVK_ANSI_J, 0)] }
         keys.append((kVK_ANSI_M, 0))
+        if model.tagsDraft != nil { keys.append((kVK_Tab, 0)) }
         if model.recentsFlipped { keys += [kVK_UpArrow, kVK_DownArrow, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Delete, kVK_ForwardDelete].map { ($0, 0) } }
         if model.albumShown { keys += [kVK_UpArrow, kVK_DownArrow, kVK_Return, kVK_ANSI_KeypadEnter].map { ($0, 0) } }
         if model.queueShown {

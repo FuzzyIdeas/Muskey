@@ -353,6 +353,10 @@ final class AlbumJob: @unchecked Sendable {
     fileprivate(set) var folder: URL?
     /// False while the album waits for the one before it.
     fileprivate(set) var started = false
+    /// The album's page, once it is read: the titles, numbers and links of its songs.
+    fileprivate(set) var plan: AlbumPlan?
+    /// The file written for each song of `plan`, by its index.
+    fileprivate(set) var files: [Int: URL] = [:]
     /// Ctrl-C in `muskey --add`: the songs that download stop, no new song starts downloading, and nothing more is
     /// written.
     fileprivate(set) var cancelled = false
@@ -377,6 +381,8 @@ final class AlbumJob: @unchecked Sendable {
 
     /// Every change of a job, for the pill at the top right of the screen.
     var onChange: (AlbumJob) -> Void = { _ in }
+    /// The songs of an album were written, before the job ends.
+    var onWritten: (AlbumJob) -> Void = { _ in }
     /// The songs that the library has, which an album's songs are checked against.
     var librarySongs: () async -> [(title: String, artist: String?)] = { await AlbumAdder.macLibrary() }
     /// The folder that albums go into, or nil for the Downloads folder.
@@ -503,6 +509,7 @@ final class AlbumJob: @unchecked Sendable {
             return end(job, error: error.localizedDescription)
         }
         guard !job.cancelled else { return stop(job) }
+        job.plan = plan
         let root = job.into ?? destination()
         let folder: URL
         if let root {
@@ -575,12 +582,14 @@ final class AlbumJob: @unchecked Sendable {
             tags.links = SourceLinks.Pair(song: plan.songs[index].page ?? plan.songs[index].link, album: job.link)
             if let target = await AlbumNames.write(file, tags: tags, cover: art, to: folder.appending(path: names[index])) {
                 added += 1
+                job.files[index] = target
                 if let page = plan.songs[index].link { written[Self.pageKey(page)] = target }
                 AlbumRun.forget(index, in: work)
             } else {
                 update(job) { $0.failed(index) }
             }
         }
+        onWritten(job)
         let failed = job.status.failed
         log.info("\(String(format: "added an album in %.1f s: %d songs added, %d in the library already, %d failed, cover %@", Date().timeIntervalSince(started), added, skipped, failed, art.map { "\($0.count) bytes" } ?? "missing"), privacy: .public)")
         if failed > 0 {

@@ -39,7 +39,7 @@ enum AlbumsGlass {
 /// What Albums shows: every album in a riffle, the artists in a list beside a riffle of the picked artist's albums, or
 /// the songs that Muskey Player played last. 1, 2 and 3 pick one, and Albums opens on the one that showed last.
 enum LibraryView: String, CaseIterable, Identifiable {
-    case albums, artists, recents
+    case albums, artists, recents, downloads
 
     var id: String { rawValue }
 
@@ -48,6 +48,7 @@ enum LibraryView: String, CaseIterable, Identifiable {
         case .albums: "Albums"
         case .artists: "Artists"
         case .recents: "Recents"
+        case .downloads: "Downloads"
         }
     }
 
@@ -57,6 +58,7 @@ enum LibraryView: String, CaseIterable, Identifiable {
         case .albums: "1"
         case .artists: "2"
         case .recents: "3"
+        case .downloads: "4"
         }
     }
 
@@ -236,12 +238,30 @@ struct LibraryArtist: Identifiable, Equatable {
     /// instead of waiting for it to close and then closing Albums.
     var menuShown: (Bool) -> Void = { _ in }
     var log: (String) -> Void = { _ in }
+    /// Edit Tags… on a sleeve: the tag sheet for the album's songs.
+    var editTags: (MacAlbum) -> Void = { _ in }
+    /// An image dropped or pasted on a sleeve: the cover of every song of the album.
+    var setCover: (MacAlbum, Data) -> Void = { _, _ in }
+    /// The albums are read while the library shows, and read again after a tag edit.
+    private var isOpen = false
+    private var tagsObserver: NSObjectProtocol?
 
     /// Bumped on each open and close, so a read that started before stops.
     private var generation = 0
     private var reading: Task<Void, Never>?
 
     init() {
+        // A tag edit renames albums and moves songs, so the albums are read again, with the album that was edited in
+        // front under its new name.
+        tagsObserver = NotificationCenter.default.addObserver(forName: TagEditMac.changed, object: nil, queue: .main) { [weak self] note in
+            let moved = (note.object as? [TagEdit.Done])?.first?.to
+            MainActor.assumeIsolated {
+                guard let self, self.isOpen else { return }
+                if let moved, self.view == .albums || self.view == .artists { self.revealing = moved.standardizedFileURL.path }
+                self.log("albums: read again after a tag edit")
+                self.open()
+            }
+        }
         flow.onFront = { [weak self] front in self?.frontChanged(front) }
         covers.onReset = { [weak self] in
             guard let self, !shown.isEmpty, riffles else { return }
@@ -252,6 +272,7 @@ struct LibraryArtist: Identifiable, Equatable {
     /// Reads the albums, and reads them again every few seconds while tags of new files are read, for at most four
     /// minutes, or until Albums closes.
     func open() {
+        isOpen = true
         generation += 1
         let generation = generation
         reading?.cancel()
@@ -300,6 +321,7 @@ struct LibraryArtist: Identifiable, Equatable {
     }
 
     func closed() {
+        isOpen = false
         revealing = nil
         pendingArtist = nil
         generation += 1
@@ -338,7 +360,7 @@ struct LibraryArtist: Identifiable, Equatable {
         let next: [MacAlbum] = switch view {
         case .albums: ordered()
         case .artists: artists.first { $0.id == artist }?.albums ?? []
-        case .recents: []
+        case .recents, .downloads: []
         }
         let changed = next.map(\.id) != shown.map(\.id)
         guard changed || next != shown else { return }
@@ -563,6 +585,9 @@ struct LibraryArtist: Identifiable, Equatable {
             item("Add to Queue", #selector(CabinetMenuTarget.addToQueue))
         }
         menu.addItem(.separator())
+        item("Edit Tags…", #selector(CabinetMenuTarget.editTags))
+        menu.items.last?.keyEquivalent = "i"
+        menu.items.last?.keyEquivalentModifierMask = .command
         item("Show in Finder", #selector(CabinetMenuTarget.showInFinder))
         // A folder without tags is named after the folder, which no other site knows.
         if !album.untagged {
@@ -616,6 +641,7 @@ private final class CabinetMenuTarget: NSObject {
     @objc func playNext() { MainActor.assumeIsolated { model?.queue(album, true) } }
     @objc func addToQueue() { MainActor.assumeIsolated { model?.queue(album, false) } }
     @objc func showInFinder() { NSWorkspace.shared.activateFileViewerSelecting(Array(album.urls.prefix(1))) }
+    @objc func editTags() { MainActor.assumeIsolated { model?.editTags(album) } }
 }
 
 // MARK: Flow
@@ -1097,6 +1123,8 @@ struct CabinetAction: Identifiable {
 
 struct AlbumCabinetView<Recents: View>: View {
     @ObservedObject var model: AlbumCabinetModel
+    /// The downloads that wait for Keep, in the Downloads tab.
+    @ObservedObject var downloads: DownloadsList = .shared
     let recentsCount: Int
     var clearRecents: () -> Void = {}
     /// The buttons of the library window, which shows the vinyl cabinet under its traffic lights instead of in the HUD,
@@ -1127,7 +1155,9 @@ struct AlbumCabinetView<Recents: View>: View {
     }
 
     @ViewBuilder private var content: some View {
-        if model.view == .recents {
+        if model.view == .downloads {
+            DownloadsView(list: downloads, table: downloads.table, palette: palette, width: AlbumsGlass.width, height: CabinetLayout.height)
+        } else if model.view == .recents {
             if recentsCount == 0 {
                 empty(symbol: "clock", "No recent songs", settings: false)
             } else {
@@ -1163,9 +1193,24 @@ struct AlbumCabinetView<Recents: View>: View {
         HStack(alignment: .center, spacing: 8) {
             tabs
             Spacer(minLength: 0)
-            if model.view != .recents, model.status == .ready {
+            if model.view == .albums || model.view == .artists, model.status == .ready {
                 layoutSwitch
                 order
+            }
+            if model.view == .downloads, downloads.count > 1 {
+                Button { downloads.keepAll() } label: {
+                    Text("Keep All")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(palette.ink)
+                        .padding(.horizontal, 10)
+                        .frame(height: 20)
+                        .background(Capsule().strokeBorder(palette.ink.opacity(0.22), lineWidth: 1))
+                        .contentShape(Capsule())
+                        .fixedSize()
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .help("Keep every download in the library")
             }
             if model.view == .recents, recentsCount > 0 {
                 RoundButton(symbol: "trash", help: "Remove every song from Recents", label: "Clear recents", palette: palette, action: clearRecents)
@@ -1202,7 +1247,19 @@ struct AlbumCabinetView<Recents: View>: View {
             ForEach(LibraryView.allCases) { view in
                 let on = model.view == view
                 Button { model.view = view } label: {
-                    Text(view.title)
+                    HStack(spacing: 5) {
+                        Text(view.title)
+                        // The downloads that wait, as the mockup's tab shows them.
+                        if view == .downloads, downloads.count > 0 {
+                            Text("\(downloads.count)")
+                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(palette.ink.opacity(0.75))
+                                .padding(.horizontal, 5)
+                                .frame(minWidth: 16, minHeight: 15)
+                                .background(Capsule().fill(palette.ink.opacity(0.1)))
+                        }
+                    }
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
                         .foregroundStyle(on ? palette.ink : palette.muted)
                         .padding(.horizontal, 10)
@@ -1213,7 +1270,7 @@ struct AlbumCabinetView<Recents: View>: View {
                 }
                 .buttonStyle(.plain)
                 .focusable(false)
-                .help("\(view.title) (\(view.key))")
+                .help(view == .downloads ? "\(view.title) (\(view.key), ⌘\(view.key))" : "\(view.title) (\(view.key))")
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
@@ -1275,6 +1332,8 @@ struct AlbumCabinetView<Recents: View>: View {
         switch model.view {
         case .recents:
             return recentsCount == 0 ? nil : count(recentsCount, "song", "songs")
+        case .downloads:
+            return downloads.count == 0 ? nil : count(downloads.count, "download", "downloads")
         case .albums, .artists:
             if model.pending > 0 { return "Reading \(count(model.pending, "song", "songs"))" }
             guard model.status == .ready else { return nil }
@@ -1351,14 +1410,28 @@ struct AlbumCabinetView<Recents: View>: View {
                     hint(["↩"], "play")
                     hint(["⌫"], "remove")
                 }
+            case .downloads:
+                // Keys type into the cells here, so the views take ⌘ with their number.
+                if downloads.count > 0 {
+                    hint(["↑", "↓"], "song")
+                    hint(["↩"], "edit")
+                    hint(["⇥"], "next")
+                    hint(["⌘", "↩"], "keep")
+                    hint(["⌘", "⌫"], "remove")
+                    hint(["⌘", "Z"], "undo")
+                }
             }
-            hint(["1", "2", "3"], "view")
+            if model.view == .downloads {
+                hint(["⌘", "1–4"], "view")
+            } else {
+                hint(["1", "2", "3", "4"], "view")
+            }
             if window == nil {
                 hint(["esc"], "close")
             } else {
                 hint(["⌘", "M"], "mini player")
             }
-            hint(["J"], "jump to")
+            if model.view != .downloads { hint(["J"], "jump to") }
         }
     }
 
@@ -2657,6 +2730,12 @@ extension AlbumCabinetModel {
     /// Albums for renders, without reading the folders.
     func preview(albums: [MacAlbum], status: Status) {
         apply(albums, pending: 0, noFolders: status == .noFolders)
+    }
+
+    /// A view for renders, which isn't remembered for the next launch.
+    func previewView(_ view: LibraryView) {
+        remembers = false
+        self.view = view
     }
 }
 

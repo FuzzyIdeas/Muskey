@@ -58,6 +58,11 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
     private var progress: Double?
     /// Show in Library: the vinyl cabinet opens on the song's album.
     var showInLibrary: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+    /// The list of downloads that wait for Keep. With one, a song and an album wait there instead of going straight
+    /// into the library. The command line's adds and `--add-link-to` have none.
+    var waiting: () -> WaitingDownloads? = { nil }
+    /// A song downloaded into the list of waiting downloads, which plays at once.
+    var onWaiting: (URL) -> Void = { _ in }
 
     /// Songs download or wait to.
     var busy: Bool { running != nil || !queue.isEmpty }
@@ -123,6 +128,10 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
             log.info("adding an album from a link")
             // Add Album's pill takes over, unless a song still downloads.
             if running == nil { show(nil) }
+            // The album waits in Downloads until Keep, checked against the songs of the library.
+            if place.kind != .folder, let waiting = waiting() {
+                return .album(AlbumAdder.shared.add(link, into: waiting.albumFolder(for: link), library: true))
+            }
             let job = switch place.kind {
             case .synced: AlbumAdder.shared.add(link)
             case .library: AlbumAdder.shared.add(link, into: place.root, library: true)
@@ -165,6 +174,13 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
         name = "song"
         showAdding(nil)
         guard let place = place() else { return show(.noLibrary) }
+        let waiting = place.kind == .folder ? nil : waiting()
+        // The same link copied again plays the song that waits, rather than downloading it again.
+        if let waiting, let known = waiting.song(link: link) {
+            name = known.pageTitle ?? "song"
+            log.info("the song of a link waits in Downloads already")
+            return added(waiting.url(of: known), waits: true)
+        }
         let direct = Self.direct(link)
         var page = URL(string: link)
         var names: LinkNames?
@@ -200,8 +216,15 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
         let artist = names?.artist ?? song.artist ?? own.artist
         let album = names?.album ?? song.album ?? own.album
         name = title
-        let target = place.root.appending(path: Self.fileName(title: title, artist: artist))
+        let inLibrary = place.root.appending(path: Self.fileName(title: title, artist: artist))
+        let target = waiting.map { $0.newSongFolder().appending(path: Self.fileName(title: title, artist: artist)) } ?? inLibrary
         // The same link added again finds the song that it wrote, rather than writing a second copy.
+        if FileManager.default.fileExists(atPath: inLibrary.path) {
+            // The empty folder that the song would have waited in.
+            if waiting != nil { try? FileManager.default.removeItem(at: target.deletingLastPathComponent()) }
+            log.info("the song of a link is in the library already")
+            return added(inLibrary)
+        }
         if FileManager.default.fileExists(atPath: target.path) {
             log.info("the song of a link is in the library already")
             return added(target)
@@ -213,6 +236,12 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
         // that it downloaded from.
         let items = Self.metadata(title: title, artist: artist, album: album, cover: cover) + SourceLinks.items(SourceLinks.Pair(song: link))
         guard let written = await AlbumNames.write(source, metadata: items, to: target) else { return failed(link) }
+        if let waiting {
+            // The page's title and channel, which the suggestions of the Downloads list read.
+            waiting.add(written, link: link, site: LinkParse.siteName(link), pageTitle: song.title ?? names?.title, channel: song.artist)
+            log.info("\(String(format: "downloaded the song of a link in %.1f s, waiting for Keep, cover %@", Date().timeIntervalSince(started), cover == nil ? "missing" : "written"), privacy: .public)")
+            return added(written, waits: true)
+        }
         log.info("\(String(format: "added the song of a link in %.1f s into the %@, cover %@", Date().timeIntervalSince(started), place.kind == .synced ? "synced folder" : "library", cover == nil ? "missing" : "written"), privacy: .public)")
         added(written)
     }
@@ -241,16 +270,25 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
         if queue.isEmpty { show(.songFailed(name: failedSongs.count == 1 ? name : "\(failedSongs.count) songs", retry: true)) }
     }
 
-    private func added(_ file: URL) {
+    private func added(_ file: URL, waits: Bool = false) {
         addedFile = file
-        // The song lists of the phone show the new song at once, instead of after the next walk of the folders.
-        WebRemote.shared.forgetFolderIndex()
-        show(.songAdded(name: name))
+        if waits {
+            // The song plays at once, and waits in Downloads for its tags and Keep.
+            show(.songWaiting(name: name))
+            onWaiting(file)
+        } else {
+            // The song lists of the phone show the new song at once, instead of after the next walk of the folders.
+            WebRemote.shared.forgetFolderIndex()
+            show(.songAdded(name: name))
+        }
         // The pill of a song that was added goes away after a while, as the pill of an album does.
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, case .songAdded = self.activity, self.addedFile == file else { return }
-                self.show(nil)
+                guard let self, self.addedFile == file else { return }
+                switch self.activity {
+                case .songAdded, .songWaiting: self.show(nil)
+                default: break
+                }
             }
         }
     }
