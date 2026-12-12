@@ -68,13 +68,15 @@ enum OpenActivity: Equatable {
     case recordingFailed(name: String)
     /// Add Album downloads the songs of an album, with the songs done out of all of them (`3 of 12`).
     case addingAlbum(name: String, detail: String?, progress: Double?)
-    /// The album was added, and Show in Finder shows its folder. Without a synced folder it went into Downloads.
+    /// The album was added, and Show in Library opens the vinyl cabinet on it. Without a synced folder it went into
+    /// Downloads, and Show in Finder shows its folder there.
     case albumAdded(name: String, inDownloads: Bool)
     /// Some songs of the album couldn't be downloaded, and Retry adds the ones that are missing.
     case albumFailed(name: String)
-    /// The link hotkey downloads a song into the library, named `song` until the page names it.
-    case addingSong(name: String, progress: Double?)
-    /// The song is in the library, and Show in Finder shows its file.
+    /// The link hotkey downloads a song into the library, named `song` until the page names it, with the number of
+    /// links that wait for it.
+    case addingSong(name: String, progress: Double?, queued: Int = 0)
+    /// The song is in the library, and Show in Library opens the vinyl cabinet on it.
     case songAdded(name: String)
     /// The song couldn't be downloaded, and Retry tries again. A link to a list that isn't an album offers nothing.
     case songFailed(name: String, retry: Bool)

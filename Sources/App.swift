@@ -2105,6 +2105,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated { model.libraryShown ? closeAlbums() : openAlbums() }
     }
 
+    /// Show in Library, on the pill of a song or an album that was added: Albums opens on its album. Albums stays closed
+    /// while the HUD records or saves, and Finder shows the file instead.
+    private func showInLibrary(_ url: URL) {
+        MainActor.assumeIsolated {
+            if !model.libraryShown { openAlbums() }
+            guard model.libraryShown else { return NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            model.library.reveal(url)
+        }
+    }
+
     /// Albums takes the place of the layout, in a glass that grows to its size, over whatever the HUD shows. With the
     /// HUD hidden, it shows with nothing playing under Albums, as the hotkey's sources do, without a listen.
     private func openAlbums() {
@@ -3349,6 +3359,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             AlbumAdder.shared.onChange = { [weak self] in self?.albumChanged($0) }
             LinkAdder.shared.onActivity = { [weak self] in self?.linkActivity = $0 }
+            LinkAdder.shared.showInLibrary = { [weak self] in self?.showInLibrary($0) }
             MusicAutoAdd.shared.start()
         }
         filePlayer.onPlaying = { [weak self] in self?.filePlays() }
@@ -3392,8 +3403,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onOpenBackground = { [weak self] in self?.continueOpeningInBackground() }
         activityPill.onReveal = { [weak self] in
             if self?.pillShowsLink == true { return MainActor.assumeIsolated { LinkAdder.shared.reveal() } }
-            if self?.saveActivity == nil, case .albumAdded = self?.albumActivity, let folder = self?.albumShown?.folder {
-                NSWorkspace.shared.activateFileViewerSelecting([folder])
+            if self?.saveActivity == nil, case let .albumAdded(_, inDownloads) = self?.albumActivity, let folder = self?.albumShown?.folder {
+                if inDownloads { NSWorkspace.shared.activateFileViewerSelecting([folder]) } else { self?.showInLibrary(folder) }
                 self?.albumActivity = nil
                 return
             }
@@ -11709,6 +11720,7 @@ extension EnvironmentValues {
         // The link hotkey: a song before and after its page names it, added, failed, a list that isn't an album, and
         // the two failures that come before any download.
         ("pill-song-starting", .addingSong(name: "song", progress: nil)), ("pill-song-adding", .addingSong(name: "Paper Lanterns", progress: 0.45)),
+        ("pill-song-queued", .addingSong(name: "Paper Lanterns", progress: 0.45, queued: 2)),
         ("pill-song-added", .songAdded(name: "Paper Lanterns")), ("pill-song-failed", .songFailed(name: "Paper Lanterns", retry: true)),
         ("pill-song-list", .songFailed(name: "Road Trip", retry: false)), ("pill-no-link", .noLink), ("pill-no-library", .noLibrary),
     ]

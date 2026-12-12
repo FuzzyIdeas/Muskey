@@ -51,8 +51,12 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
     /// The link that waits for yt-dlp to be installed, or nil when Retry reads the clipboard again.
     private var pending: String?
     private var install: DownloaderInstall?
-    /// The file of the last song added, for Show in Finder.
+    /// The file of the last song added, for Show in Library.
     private var addedFile: URL?
+    /// The progress of the song that downloads, kept for the pill that shows it again when another link waits.
+    private var progress: Double?
+    /// Show in Library: the vinyl cabinet opens on the song's album.
+    var showInLibrary: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
 
     /// Songs download or wait to.
     var busy: Bool { running != nil || !queue.isEmpty }
@@ -120,6 +124,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
         if !busy { failedSongs = [] }
         if running != song, !queue.contains(song) { queue.append(song) }
         next()
+        // The pill of the song that downloads counts the links that wait for it.
+        if running != nil, case .addingSong = activity { showAdding(progress) }
         return .song
     }
 
@@ -146,7 +152,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
     private func download(_ link: String) async {
         let started = Date()
         name = "song"
-        show(.addingSong(name: name, progress: nil))
+        showAdding(nil)
         guard let place = place() else { return show(.noLibrary) }
         let direct = Self.direct(link)
         var page = URL(string: link)
@@ -163,7 +169,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
             }
             page = target
             if details.site == "Spotify" { names = LinkNames(title: details.title, artist: details.artist, album: nil, cover: details.cover) }
-            show(.addingSong(name: name, progress: nil))
+            showAdding(nil)
         }
         guard let page else { return failed(link) }
         // A Spotify song keeps Spotify's title, rather than the title of the video that it downloads from.
@@ -172,7 +178,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if !named, let title = found?.title, !title.isEmpty { self.name = title }
-                self.show(.addingSong(name: self.name, progress: step == .downloading ? progress : nil))
+                self.showAdding(step == .downloading ? progress : nil)
             }
         }
         guard let song else { return failed(link) }
@@ -281,7 +287,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
 
     /// Show in Finder on a song that was added.
     func reveal() {
-        if let addedFile { NSWorkspace.shared.activateFileViewerSelecting([addedFile]) }
+        if let addedFile { showInLibrary(addedFile) }
         show(nil)
     }
 
@@ -291,6 +297,11 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
         install = nil
         failedSongs = []
         show(nil)
+    }
+
+    private func showAdding(_ progress: Double?) {
+        self.progress = progress
+        show(.addingSong(name: name, progress: progress, queued: queue.count))
     }
 
     private func show(_ next: OpenActivity?) {
@@ -409,7 +420,7 @@ enum LinkAddSelfTest {
             }
             adder.onActivity = { activity in
                 guard let activity else { return say("pill: none") }
-                if case let .addingSong(name, progress) = activity {
+                if case let .addingSong(name, progress, _) = activity {
                     // A line for each tenth, rather than for each part that yt-dlp reports.
                     return say("pill: adding \(name)" + (progress.map { String(format: " %.0f%%", ($0 * 10).rounded(.down) * 10) } ?? ""))
                 }

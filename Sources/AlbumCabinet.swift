@@ -130,6 +130,8 @@ struct LibraryArtist: Identifiable, Equatable {
     fileprivate var remembers = true
     /// The album in front of the last riffle that showed.
     private var keptFront: String?
+    /// Show in Library: the path of a song or an album folder whose album comes to the front once it is read.
+    private var revealing: String?
 
     var play: (MacAlbum) -> Void = { _ in }
     var queue: (MacAlbum, Bool) -> Void = { _, _ in }
@@ -174,7 +176,27 @@ struct LibraryArtist: Identifiable, Equatable {
         }
     }
 
+    /// Show in Library: Albums shows the album of a song or of an album folder, in front, once the tags of its songs
+    /// are read.
+    func reveal(_ url: URL) {
+        revealing = url.standardizedFileURL.path
+        if view != .albums { view = .albums }
+        revealIfRead()
+    }
+
+    private func revealIfRead() {
+        guard let path = revealing, view == .albums else { return }
+        let folder = path.hasSuffix("/") ? path : path + "/"
+        guard let index = shown.firstIndex(where: { album in
+            album.songs.contains { let song = $0.url.standardizedFileURL.path; return song == path || song.hasPrefix(folder) }
+        }) else { return }
+        revealing = nil
+        log("albums: \(shown[index].title) shown from the library")
+        if index != flow.front { flow.jump(to: index) }
+    }
+
     func closed() {
+        revealing = nil
         generation += 1
         reading?.cancel()
         reading = nil
@@ -198,6 +220,7 @@ struct LibraryArtist: Identifiable, Equatable {
     /// after a switch of the view, the order or the artist, and only while the flow stands still after a read, so a
     /// riffle that goes on isn't moved under the pointer.
     private func arrange(switching: Bool) {
+        defer { revealIfRead() }
         // Recents has no riffle, and the album that was in front before it comes back after it.
         if let id = frontAlbum?.id { keptFront = id }
         let frontID = frontAlbum?.id ?? (switching ? keptFront : nil)
@@ -1164,16 +1187,20 @@ private struct CabinetSleeve: View, Equatable {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        Group {
-            if let cover {
-                Image(nsImage: cover).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
-            } else {
-                plain
+        ZStack {
+            CabinetShadow(side: side, corner: radius, blur: side * 0.035, drop: side * 0.025)
+            Group {
+                if let cover {
+                    Image(nsImage: cover).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
+                } else {
+                    plain
+                }
             }
+            .frame(width: side, height: side)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.1), lineWidth: 0.5))
         }
         .frame(width: side, height: side)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(.white.opacity(0.1), lineWidth: 0.5))
     }
 
     /// A sleeve of plain card in a muted tone of its own, with the title and the artist in its corner.
@@ -1195,6 +1222,56 @@ private struct CabinetSleeve: View, Equatable {
             }
             .padding(side * 0.07)
         }
+    }
+}
+
+/// The faint shadow under a sleeve, as on the iPhone, blurred once into a picture that then moves with its sleeve like
+/// the cover does. A live shadow would be drawn offscreen again on every frame of a riffle.
+private struct CabinetShadow: View {
+    let side: CGFloat
+    let corner: CGFloat
+    /// The blur's standard deviation and the shadow's drop, in points.
+    let blur: CGFloat
+    let drop: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+
+    @MainActor private static var cache: [String: NSImage] = [:]
+
+    var body: some View {
+        let pad = blur * 3 + drop
+        if let image = Self.image(side: side, corner: corner, blur: blur, drop: drop, pad: pad) {
+            Image(nsImage: image)
+                .resizable()
+                .frame(width: side + pad * 2, height: side + pad * 2)
+                // The iPhone's two strengths, on a shadow drawn at full strength.
+                .opacity(colorScheme == .dark ? 0.4 : 0.14)
+                .allowsHitTesting(false)
+        }
+    }
+
+    @MainActor private static func image(side: CGFloat, corner: CGFloat, blur: CGFloat, drop: CGFloat, pad: CGFloat) -> NSImage? {
+        let key = "\(Int(side * 4))|\(Int(corner * 4))|\(Int(blur * 4))|\(Int(drop * 4))"
+        if let image = cache[key] { return image }
+        let scale: CGFloat = 2
+        let size = side + pad * 2
+        let pixels = Int((size * scale).rounded(.up))
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        context.scaleBy(x: scale, y: scale)
+        // CoreGraphics counts up from the bottom, so the drop lowers the shape.
+        let shape = CGRect(x: pad, y: pad - drop, width: side, height: side)
+        context.addPath(CGPath(roundedRect: shape, cornerWidth: corner, cornerHeight: corner, transform: nil))
+        context.setFillColor(.black)
+        context.fillPath()
+        guard let solid = context.makeImage() else { return nil }
+        let source = CIImage(cgImage: solid)
+        let blurred = source.clampedToExtent().applyingGaussianBlur(sigma: Double(blur * scale)).cropped(to: source.extent)
+        guard let cg = CIContext().createCGImage(blurred, from: source.extent) else { return nil }
+        let image = NSImage(cgImage: cg, size: NSSize(width: size, height: size))
+        cache[key] = image
+        return image
     }
 }
 

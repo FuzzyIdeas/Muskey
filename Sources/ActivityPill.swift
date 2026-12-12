@@ -118,13 +118,13 @@ struct ActivityPillView: View {
         case let .addingAlbum(name, detail, progress):
             working("Adding \(name)", progress: progress, detail: detail)
         case let .albumAdded(name, inDownloads):
-            done(inDownloads ? "\(name) added to Downloads" : "\(name) added") { button("Show in Finder", action: model.reveal) }
+            done(inDownloads ? "\(name) added to Downloads" : "\(name) added") { button(inDownloads ? "Show in Finder" : "Show in Library", action: model.reveal) }
         case let .albumFailed(name):
             failure("Adding \(name) failed") { button("Retry", action: model.retry) }
-        case let .addingSong(name, progress):
-            working("Adding \(name)", progress: progress)
+        case let .addingSong(name, progress, queued):
+            working("Adding \(name)", progress: progress, queued: queued)
         case let .songAdded(name):
-            done("\(name) added") { button("Show in Finder", action: model.reveal) }
+            done("\(name) added") { button("Show in Library", action: model.reveal) }
         case let .songFailed(name, retry):
             failure("Adding \(name) failed") { if retry { button("Retry", action: model.retry) } }
         case .noLink:
@@ -134,7 +134,7 @@ struct ActivityPillView: View {
         }
     }
 
-    private func working(_ name: String, progress: Double?, detail: String? = nil) -> some View {
+    private func working(_ name: String, progress: Double?, detail: String? = nil, queued: Int = 0) -> some View {
         HStack(spacing: 8) {
             ProgressRing(progress: progress)
                 .frame(width: 14, height: 14)
@@ -146,6 +146,16 @@ struct ActivityPillView: View {
                 Text(detail)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
+            }
+            // More links copied while this one downloads, which download after it.
+            if queued > 0 {
+                Text("\(queued) queued")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .frame(height: 18)
+                    .background(Capsule().fill(.primary.opacity(0.08)))
+                    .fixedSize()
             }
         }
         .font(.system(size: 12, weight: .semibold, design: .rounded))
