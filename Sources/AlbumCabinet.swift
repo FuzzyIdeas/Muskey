@@ -1335,8 +1335,8 @@ struct AlbumCabinetView<Recents: View>: View {
                 hint(["esc"], "close")
             } else {
                 hint(["⌘", "M"], "mini player")
-                hint(["J"], "jump to")
             }
+            hint(["J"], "jump to")
         }
     }
 

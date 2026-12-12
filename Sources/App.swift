@@ -2170,9 +2170,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         panel.onAddAlbum = { link in MainActor.assumeIsolated { _ = AlbumAdder.shared.add(link) } }
         if Self.logKeys { panel.onLog = { [weak self] in self?.log($0, .debug) } }
-        // The HUD takes the keyboard back while a key is picked, and the app that was in front otherwise.
+        // The HUD takes the keyboard back while a key is picked, and the app that was in front otherwise. Jump to, opened
+        // over Open URL, keeps both.
         panel.onClose = { [weak self] in
-            guard let self else { return }
+            guard let self, !MainActor.assumeIsolated({ self.jumpPanel.isShown }) else { return }
             dialogOpen = false
             if model.picking, self.panel.isVisible { return self.panel.makeKey() }
             if NSApp.isActive, !NSApp.windows.contains(where: { $0.isVisible && $0.styleMask.contains(.titled) }),
@@ -2204,7 +2205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Self.logKeys || TestFlags.has("--log-albums") { jump.onLog = { [weak self] in self?.log($0, .debug) } }
         // The app that was in front gets the keyboard back, unless a window of Muskey shows.
         jump.onClose = { [weak self] in
-            guard let self else { return }
+            guard let self, !locationPanel.isShown else { return }
             dialogOpen = false
             if model.picking, self.panel.isVisible { return self.panel.makeKey() }
             if NSApp.isActive, !NSApp.windows.contains(where: { $0.isVisible && $0.styleMask.contains(.titled) }),
@@ -6195,7 +6196,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The keys that work over the mini player: Space, N and P, the arrows that seek, and Escape and Delete, which hide it.
     private func updateMiniKeys() {
         miniKeys = []
-        guard miniPanel.hovering else { return }
+        // Text typed in Open URL or Jump to with the pointer on the mini player goes to the field.
+        guard miniPanel.hovering, !dialogOpen else { return }
         var keys: [(Int, () -> Void)] = [
             (kVK_Space, { [weak self] in self?.playPause() }),
             (kVK_ANSI_N, { [weak self] in self?.skip(1) }),
@@ -6388,6 +6390,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The ⋯ button in the corner of the HUD: every action that has a key and no button in the HUD, so each one can be
     /// found, with its key beside it.
+    @objc private func jumpFromMenu() { toggleJump() }
+
     private func showMoreMenu() {
         if !model.picking, model.shown { pickKey() }
         let menu = NSMenu()
@@ -6435,6 +6439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item("Open File…", #selector(openFile), key: "o", modifiers: .command)
         item("Open URL…", #selector(openLocation), key: "u", modifiers: .command)
         item("Library", #selector(showAlbums), key: "l", modifiers: .command)
+        item("Jump to…", #selector(jumpFromMenu), key: "j")
         item("Play Copied Songs", #selector(pasteFromMenu), key: "v", modifiers: .command, enabled: !Self.pastedURLs().isEmpty)
         if keyed {
             let changed = model.shift != 0 || currentSpeed != 1 || !model.stemsMuted.isEmpty || !model.stemVolumes.isEmpty
@@ -10696,7 +10701,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Open File… or Open URL… is open. Its text would otherwise reach the keys over the HUD, which are global
     /// hotkeys, whenever the pointer rests on the HUD.
     private var dialogOpen = false {
-        didSet { if dialogOpen != oldValue { updateHoverKeys() } }
+        didSet {
+            guard dialogOpen != oldValue else { return }
+            updateHoverKeys()
+            // The mini player's panel is made the first time it shows, and only then has keys to take back.
+            if dialogOpen { miniKeys = [] } else if prefs.miniPlayer { updateMiniKeys() }
+        }
     }
 
     private func updateHoverKeys() {
