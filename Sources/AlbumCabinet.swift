@@ -1505,7 +1505,9 @@ private struct AlbumGrid: View {
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.ink.opacity(on ? 0.12 : over ? 0.06 : 0)))
         .contentShape(Rectangle())
         .onTapGesture { model.gridClick(index) }
-        .onHover { hovered = $0 ? album.id : over ? nil : hovered }
+        // The pointer can enter and leave a tile before the grid draws again, so the leave reads what is hovered now
+        // instead of `over`, which the last drawing captured.
+        .onHover { hovered = $0 ? album.id : hovered == album.id ? nil : hovered }
         .overlay { if !renderingPreview { RightClick { event, view in
             model.select(index)
             model.menu(for: index, event: event, in: view)
@@ -1601,7 +1603,7 @@ private struct ArtistGrid: View {
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.ink.opacity(on ? 0.12 : over ? 0.06 : 0)))
         .contentShape(Rectangle())
         .onTapGesture { model.openArtist(artist.id) }
-        .onHover { hovered = $0 ? artist.id : over ? nil : hovered }
+        .onHover { hovered = $0 ? artist.id : hovered == artist.id ? nil : hovered }
         .onAppear { covers.requestTile(artist.albums[0]) }
         .onDisappear { covers.tileGone(artist.albums[0].id) }
         .help(artist.name)
