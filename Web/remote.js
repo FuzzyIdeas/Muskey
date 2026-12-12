@@ -477,7 +477,7 @@
             drawSongKey(pills, item);
             const chevron = icon("chevron.right");
             chevron.classList.add("chevron");
-            row.append(cover(item.cover ? `/api/cover/${item.id}` : null), texts, pills, chevron);
+            row.append(cover(item.cover ? `/api/cover/${item.id}?v=${tagVersion}` : null), texts, pills, chevron);
             tagRow("songs", item, row, () => playSong(item, row));
             return row;
         }));
@@ -507,6 +507,8 @@
     const tagFailures = new Map();
     let tagCanUndo = false;
     let tagBusy = false;
+    /** Goes up after each save and undo, so the covers of the rows are asked for again instead of read from the cache. */
+    let tagVersion = 0;
 
     const tagSongFields = [["title", "Title"], ["artist", "Artist"], ["album", "Album"], ["track", "Track"]];
     const tagAlbumFields = [["album", "Album"], ["albumArtist", "Album artist"], ["artist", "Artist"], ["year", "Year"]];
@@ -705,7 +707,14 @@
             canvas.width = Math.round(bitmap.width * scale);
             canvas.height = Math.round(bitmap.height * scale);
             canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-            const url = canvas.toDataURL("image/jpeg", 0.88);
+            // The Mac takes requests of up to 1 MiB, and the cover goes as base64 inside one.
+            let quality = 0.88;
+            let url = canvas.toDataURL("image/jpeg", quality);
+            for (let tries = 0; url.length > 900000 && tries < 6; tries += 1) {
+                quality -= 0.12;
+                url = canvas.toDataURL("image/jpeg", quality);
+            }
+            if (url.length > 900000) throw new Error("too big");
             if (tagForm !== form) return;
             form.cover = url.slice(url.indexOf(",") + 1);
             const tile = form.element.querySelector(".tag-cover");
@@ -780,6 +789,7 @@
 
     /** What a save or an undo did: the lists are drawn again, with the songs that failed marked. */
     function afterTags(answer) {
+        tagVersion += 1;
         tagCanUndo = answer.canUndo;
         drawTagUndo();
         tagFailures.clear();

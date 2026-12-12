@@ -78,9 +78,11 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "TagEdit")
             log.info("tags: \(change.undo ? "undid" : "edited", privacy: .public) a song\(change.moved ? " and moved it" : "", privacy: .public)")
         }
         let library = done.map { WebLibrary.Retag(from: $0.from.path, to: $0.to) }
+        // At once, so the list that the web remote asks for right after a save has the new paths and covers.
+        WebRemote.shared.forgetFolderIndex()
+        WebRemote.shared.forgetCovers()
         Task { @MainActor in
             await WebLibrary.shared.retagged(library, stems: stemsNames)
-            WebRemote.shared.forgetFolderIndex()
             NotificationCenter.default.post(name: changed, object: done)
         }
     }
@@ -128,7 +130,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "TagEdit")
         MusicAutoAdd.shared.moved(from: from.path, to: to.path)
         RecentSongs.moved(from: from, to: to)
         SongPlays.moved(from: from, to: to)
-        stores?.player?.retagged(from: from, to: to, song: [to.deletingPathExtension().lastPathComponent, nil, nil])
+        stores?.player?.moved(from: from, to: to)
     }
 
     /// The caches of a file that are named by its path, size and date.

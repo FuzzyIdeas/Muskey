@@ -1399,6 +1399,11 @@ struct WebNotes: Encodable {
         indexGeneration += 1
     }
 
+    /// The covers of songs changed, after an edit of their tags.
+    func forgetCovers() {
+        covers.removeAll()
+    }
+
     /// Takes a folder out of Settings > Library for the iPhone app, by its name in the listing, and gives the names of
     /// the folders left. Nil when no folder has that name. The folder and its files stay where they are.
     func unshare(_ name: String) async -> [String]? {

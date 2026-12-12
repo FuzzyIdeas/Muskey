@@ -341,6 +341,20 @@ final class FilePlayer {
         try? input?.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
     }
 
+    /// A song file moved, and its tags arrive later or not at all: the queue and the song that plays follow it by its
+    /// path only, and Now Playing keeps the song's name.
+    func moved(from: URL, to: URL) {
+        let old = realPath(from.path)
+        var items = queue
+        for i in items.indices where items[i].url.isFileURL && (realPath(items[i].url.path) == old || items[i].url.path == from.path) {
+            items[i].url = to
+        }
+        if items != queue { queue = items }
+        guard var playing = current, realPath(playing.path) == old || playing.path == from.path else { return }
+        playing.path = to.path
+        current = playing
+    }
+
     /// The tags of a song file were edited, and the file may have moved: the queue and the song that plays follow it,
     /// and Muskey Player names the song that plays by its new title, artist and album in Now Playing.
     func retagged(from: URL, to: URL, song: [String?]) {
