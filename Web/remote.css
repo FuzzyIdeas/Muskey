@@ -198,6 +198,18 @@ html.offline #output-button.phone { color: var(--failed); background: color-mix(
     overscroll-behavior: contain;
 }
 .settings-sheet > .settings-label { padding-top: 14px; }
+/* Jump to: a search sheet from the top, which the phone's keyboard leaves in sight. */
+.jump { align-items: flex-start; }
+.jump-sheet { border-radius: 0 0 26px 26px; padding: calc(10px + var(--safe-top)) var(--gutter) 14px; box-shadow: 0 8px 30px rgb(0 0 0 / 0.18); max-height: calc(100dvh - 24px); }
+.jump-head { display: flex; align-items: center; gap: 8px; padding-bottom: 10px; }
+.jump-row.selected { background: var(--fill-2); }
+.jump-row .pill { flex: none; height: 22px; font-size: 12px; }
+.cover.round { border-radius: 50%; }
+.jump-hints { display: none; gap: 16px; padding: 12px 6px 0; font-size: 12px; color: color-mix(in srgb, var(--muted) 80%, transparent); }
+.jump-hints kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-right: 3px; padding: 0 4px; box-sizing: border-box; border-radius: 4px; border: 0.5px solid color-mix(in srgb, var(--muted) 35%, transparent); background: var(--fill); font: inherit; font-size: 11px; font-weight: 650; }
+.jump-hints kbd + kbd { margin-left: -1px; }
+/* The keys show only where there is a keyboard and a pointer. */
+@media (hover: hover) and (pointer: fine) { .jump-hints { display: flex; } }
 .settings-head + .settings-label { padding-top: 4px; }
 .settings-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 2px 10px 4px; }
 .settings-head h2 { margin: 0; font-size: 20px; font-weight: 750; }

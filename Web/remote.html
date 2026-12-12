@@ -23,6 +23,7 @@
         <h1>Muskey</h1>
         <div class="title-side">
             <div class="mac" id="mac" hidden><span class="dot"></span><span id="mac-name"></span></div>
+            <button class="gear" id="jump-open" aria-label="Jump to"><span class="icon" style="--symbol: url(/api/symbol/magnifyingglass)"></span></button>
             <button class="gear" id="settings-open" aria-label="Settings"><span class="icon" style="--symbol: url(/api/symbol/gearshape)"></span></button>
         </div>
     </header>
@@ -220,6 +221,20 @@
 </div>
 
 <script src="/web/sheet.js"></script>
+<!-- Jump to: the songs, albums and artists of the Mac's music folders, ranked on the Mac, from the search button on Home
+     and the J key of a keyboard. -->
+<div class="settings jump" id="jump" hidden>
+    <div class="settings-sheet jump-sheet" role="dialog" aria-label="Jump to">
+        <div class="jump-head">
+            <input class="field" id="jump-field" type="search" placeholder="Song, album or artist" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" aria-label="Jump to">
+            <button class="install-pill-close" id="jump-close" aria-label="Close Jump to"><span class="icon" style="--symbol: url(/api/symbol/xmark)"></span></button>
+        </div>
+        <div id="jump-list"></div>
+        <div class="jump-hints" aria-hidden="true">
+            <span><kbd>↑</kbd><kbd>↓</kbd>select</span><span><kbd>↩</kbd>play</span><span><kbd>esc</kbd>close</span>
+        </div>
+    </div>
+</div>
 <!-- Settings of this phone, from the gear on Home. -->
 <div class="settings" id="settings" hidden>
     <div class="settings-sheet" role="dialog" aria-label="Settings">

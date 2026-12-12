@@ -4884,6 +4884,152 @@
         if (shown) drawSettings();
     }
 
+    // MARK: Jump to
+
+    const JUMP_KINDS = { song: "Song", album: "Album", artist: "Artist" };
+    let jumpAsked = 0;
+    let jumpTimer;
+    let jumpResults = [];
+    let jumpSelected = -1;
+
+    function showJump(shown) {
+        $("jump").hidden = !shown;
+        if (!shown) return;
+        $("jump-field").value = "";
+        jumpResults = [];
+        $("jump-list").replaceChildren();
+        loadJump();
+        $("jump-field").focus();
+    }
+
+    /** The results of the words in the field, ranked on the Mac, or the songs played last while it is empty. */
+    async function loadJump() {
+        const query = $("jump-field").value.trim();
+        const asked = ++jumpAsked;
+        let answer;
+        try {
+            answer = await api(`/api/jump?q=${encodeURIComponent(query)}`);
+        } catch (error) {
+            answer = { results: [], folders: -1, error: error.message };
+        }
+        if (asked !== jumpAsked) return;
+        jumpResults = answer.results;
+        jumpSelected = query && jumpResults.length ? 0 : -1;
+        if (!jumpResults.length) {
+            const empty = document.createElement("div");
+            empty.className = "empty";
+            empty.textContent = answer.error ?? (answer.folders === 0 ? "Add a music folder in Muskey's Settings > Library" : query ? "No songs, albums or artists match" : "");
+            $("jump-list").replaceChildren(...(empty.textContent ? [empty] : []));
+            return;
+        }
+        const section = document.createElement("section");
+        section.className = "section";
+        if (answer.recent) {
+            const head = document.createElement("div");
+            head.className = "label";
+            head.textContent = "Recent";
+            section.append(head);
+        }
+        const card = document.createElement("div");
+        card.className = "card";
+        card.append(...jumpResults.map(jumpRow));
+        section.append(card);
+        $("jump-list").replaceChildren(section);
+    }
+
+    function jumpRow(result, index) {
+        const row = document.createElement("button");
+        row.className = "row song-row jump-row";
+        row.classList.toggle("selected", index === jumpSelected);
+        const art = cover(result.cover);
+        if (result.kind === "artist") art.classList.add("round");
+        const texts = document.createElement("div");
+        texts.className = "grow";
+        const title = document.createElement("div");
+        title.className = "song-title";
+        title.textContent = result.title;
+        const subtitle = document.createElement("div");
+        subtitle.className = "song-artist";
+        subtitle.textContent = result.subtitle;
+        texts.append(title, subtitle);
+        row.append(art, texts, pill(JUMP_KINDS[result.kind] ?? "", "muted"));
+        row.onclick = () => playJump(result, row);
+        // Only a pointer that moves highlights a row, so rows that change under a still pointer keep the highlight.
+        row.onpointermove = (event) => {
+            if (event.pointerType === "mouse") selectJump(index);
+        };
+        return row;
+    }
+
+    function selectJump(index) {
+        if (index === jumpSelected) return;
+        jumpSelected = index;
+        const rows = $("jump-list").querySelectorAll(".jump-row");
+        rows.forEach((row, at) => row.classList.toggle("selected", at === index));
+        rows[index]?.scrollIntoView({ block: "nearest" });
+    }
+
+    /** A song, an album or an artist's albums play on the Mac, and the song view opens once the first song plays. */
+    async function playJump(result, row) {
+        if (row.classList.contains("working")) return;
+        preferPhone();
+        clearFailures();
+        const subtitle = row.querySelector(".song-artist");
+        const asked = ++songAsked;
+        try {
+            await follow(await api("/api/jump", { kind: result.kind, id: result.id }), row);
+            showJump(false);
+            await refreshState();
+            if (asked === songAsked) openSong();
+        } catch (error) {
+            if (error.message === "Stopped") return;
+            progress(row, null);
+            row.classList.add("failed");
+            subtitle.dataset.subtitle = subtitle.textContent;
+            subtitle.textContent = error.message;
+            setTimeout(() => {
+                row.classList.remove("failed");
+                subtitle.textContent = subtitle.dataset.subtitle;
+            }, 6000);
+        }
+    }
+
+    $("jump-open").onclick = () => showJump(true);
+    $("jump-close").onclick = () => showJump(false);
+    $("jump").addEventListener("click", (event) => {
+        if (event.target === $("jump")) showJump(false);
+    });
+    $("jump-field").oninput = () => {
+        clearTimeout(jumpTimer);
+        jumpTimer = setTimeout(loadJump, 120);
+    };
+    $("jump-field").addEventListener("keydown", (event) => {
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            if (!jumpResults.length) return;
+            const step = event.key === "ArrowDown" ? 1 : -1;
+            selectJump(Math.min(Math.max(jumpSelected + step, 0), jumpResults.length - 1));
+        } else if (event.key === "Enter") {
+            event.preventDefault();
+            const row = $("jump-list").querySelectorAll(".jump-row")[jumpSelected];
+            if (row) playJump(jumpResults[jumpSelected], row);
+        } else if (event.key === "Escape") {
+            event.preventDefault();
+            showJump(false);
+        }
+    });
+    // J on a keyboard opens Jump to, unless a field has the keyboard, and Escape closes it.
+    document.addEventListener("keydown", (event) => {
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        if (event.key === "Escape" && !$("jump").hidden) return showJump(false);
+        if (event.key !== "j" && event.key !== "J") return;
+        const target = event.target;
+        if (target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
+        if (!$("jump").hidden) return;
+        event.preventDefault();
+        showJump(true);
+    });
+
     $("settings-open").onclick = () => showSettings(true);
     $("settings-close").onclick = () => showSettings(false);
     $("settings").addEventListener("click", (event) => {

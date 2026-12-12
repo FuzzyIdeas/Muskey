@@ -238,6 +238,7 @@ struct WebNotes: Encodable {
         "repeat", "checkmark", "exclamationmark.triangle.fill", "square.and.arrow.down", "arrow.down.app", "square.and.arrow.up", "folder", "gearshape", "arrow.counterclockwise",
         "mic.fill", "stop.fill", "trash", "speaker.slash.fill", "aqi.medium", "text.bubble.fill", "record.circle",
         "backward.fill", "forward.fill", "backward.end", "forward.end", "repeat.1", "hand.tap", "lock.fill", "lock.open",
+        "magnifyingglass", "person.fill", "square.stack",
     ]
 
     /// The icon of a running app, 96 pixels square. Only running apps, so the page can't ask what else is installed.
@@ -557,6 +558,14 @@ struct WebNotes: Encodable {
             let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
             log.info("\(String(format: "remote: received %@ from a phone (%.1f MB)", file.lastPathComponent, Double(size) / 1_000_000), privacy: .public)")
             let play = CLIRequest(command: .play, inputs: [file.path], headless: WebRemote.headless)
+            return json(WebJob(await MainActor.run { CLIService.shared.handle(play) }))
+        case "api/jump" where reads && parts.count == 2:
+            // Jump to: the songs, albums and artists of the music folders that the query names, best first.
+            return json(await WebJump.answer(request.query["q"] ?? ""))
+        case "api/jump" where request.method == "POST" && parts.count == 2:
+            guard let pick = try? JSONDecoder().decode(WebJump.Pick.self, from: request.body) else { return .text("Unreadable request", status: 400) }
+            guard let paths = await WebJump.paths(pick) else { return json(WebJob(CLIResponse(error: "That is no longer on the Mac", done: true))) }
+            let play = CLIRequest(command: .play, inputs: paths, headless: WebRemote.headless)
             return json(WebJob(await MainActor.run { CLIService.shared.handle(play) }))
         case "api/files" where reads && parts.count == 2:
             return json(await shared.macFiles(matching: request.query["q"] ?? ""))
