@@ -94,6 +94,8 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         /// The part done, from 0 to 1.
         case downloading(Double)
         case failed
+        /// A song that the library has already, which the album doesn't download again.
+        case skipped
     }
 
     struct Row: Identifiable, Equatable {

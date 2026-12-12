@@ -87,12 +87,12 @@ import SwiftUI
                 .background(backdrop(scheme)), "tags-sheet-songs", scheme)
         }
 
-        // An album that downloads into the library: six songs done, two downloading and two queued, with a title typed
-        // before its song arrived. Once every song is written, Save takes the typed tags.
+        // An album that downloads into the library: six songs done, two downloading, one queued and one that the library
+        // has already, with a title typed before its song arrived. Once every song is written, Save takes the typed tags.
         for (name, done) in [("tags-review", false), ("tags-review-done", true)] {
             let rows = albumRows().enumerated().map { index, row in
                 var row = row
-                row.download = done || index < 6 ? nil : index == 6 ? .downloading(0.62) : index == 7 ? .downloading(0.14) : .queued
+                row.download = index == 9 ? .skipped : done || index < 6 ? nil : index == 6 ? .downloading(0.62) : index == 7 ? .downloading(0.14) : .queued
                 if !done, index >= 6 { row.url = nil }
                 row.source = "Spotify"
                 return row

@@ -102,7 +102,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     static func albumChanged(_ job: AlbumJob, over window: NSWindow?) -> Bool {
         let waits = waits(job)
         guard waits || job.review else { return false }
-        if reviews[job.id] == nil, let plan = job.plan, !job.cancelled, job.status.error == nil {
+        // A sheet is made once, while the album downloads, and never again for an album that ended.
+        if reviews[job.id] == nil, let plan = job.plan, !job.cancelled, !job.status.done, job.status.error == nil {
             let site = LinkParse.siteName(job.link)
             let rows = plan.songs.enumerated().map { index, song in
                 var tags = TagEdit.Tags()
@@ -137,7 +138,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
             case .failed: sheet.table.setDownload(id, .failed)
             // Downloaded, and written into the album at the end, or already in the library.
             case .done: sheet.table.setDownload(id, .downloading(1))
-            case .skipped: sheet.table.setFailure(id, "In the library")
+            case .skipped: sheet.table.setDownload(id, .skipped)
             }
         }
         sheet.downloaded = status.completed

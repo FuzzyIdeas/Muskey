@@ -7043,7 +7043,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func editBackTags() {
         MainActor.assumeIsolated {
             if model.recentsFlipped {
-                guard let song = model.recents.first(where: { $0.id == model.recentsSelection }) else { return }
+                // Like Return, the first song when none is highlighted.
+                guard let song = model.recents.first(where: { $0.id == model.recentsSelection }) ?? model.recents.first else { return }
                 model.onRecentEditTags(song)
             } else if model.albumShown, let album = model.album {
                 model.onAlbumEditTags(album.songs.firstIndex { $0.id == model.albumSelection })

@@ -13,7 +13,7 @@ enum TagGrid {
     static let source: CGFloat = 104
     static let actions: CGFloat = 98
     /// The progress of a song of an album that downloads.
-    static let progress: CGFloat = 70
+    static let progress: CGFloat = 84
     /// Changed cells: a faint amber, the colour of a pencil mark.
     static let changed = Color(red: 0.89, green: 0.69, blue: 0.35)
 
@@ -285,7 +285,7 @@ private struct TagRowView: View {
             trailing.offset(x: layout.end)
         }
         .frame(width: layout.width, height: TagGrid.rowHeight, alignment: .topLeading)
-        .opacity(dragged ? 0.45 : row.download == .queued ? 0.6 : 1)
+        .opacity(dragged ? 0.45 : row.download == .queued || row.download == .skipped ? 0.6 : 1)
     }
 
     @ViewBuilder private var trailing: some View {
@@ -343,6 +343,7 @@ private struct TagRowView: View {
         case .queued: Text("Queued").foregroundStyle(palette.muted)
         case let .downloading(part): Text("\(Int((part * 100).rounded(.down)))%").foregroundStyle(palette.muted)
         case .failed: Text("Failed").foregroundStyle(Color.red.opacity(0.85))
+        case .skipped: Text("In library").foregroundStyle(palette.muted)
         case nil: Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(palette.muted)
         }
     }
