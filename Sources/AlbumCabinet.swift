@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import CoreImage
 import ImageIO
 import SwiftUI
 

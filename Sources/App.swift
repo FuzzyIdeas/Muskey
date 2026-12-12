@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Carbon.HIToolbox
 import Combine
+import CoreImage
 import Network
 import os
 import ServiceManagement
@@ -1403,12 +1404,18 @@ struct HUDBackground: ViewModifier {
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 26)
-        let painted = content.background { layers(shape).opacity(0.5).brightness(dark ? -0.4 : 0.4) }
+        let painted = content.background {
+            ZStack {
+                // A neutral grey under the warm layers, so the colours of the desktop behind the glass show less.
+                shape.fill(dark ? Color(white: 0.1).opacity(0.3) : Color(white: 0.96).opacity(0.34))
+                layers(shape).opacity(0.5).brightness(dark ? -0.4 : 0.4)
+            }
+        }
         if renderingPreview {
             // ImageRenderer draws neither glass nor what sits inside it, so previews put the layers on a flat stand-in.
-            painted.background(shape.fill(Color(white: dark ? 0.2 : 0.97)))
+            painted.background(shape.fill(Color(white: dark ? 0.2 : 0.97))).background { GlassShadow(corner: 26, dark: dark) }
         } else {
-            painted.glassEffect(.regular, in: shape)
+            painted.glassEffect(.regular, in: shape).background { GlassShadow(corner: 26, dark: dark) }
         }
     }
 
@@ -1417,6 +1424,67 @@ struct HUDBackground: ViewModifier {
             shape.fill(base)
             shape.fill(radial(dark ? color(Self.ember, 0.55) : color(Self.peach, 0.55), .bottomLeading, 300))
         }
+    }
+}
+
+/// A soft shadow around the glass, blurred once into a picture whose middle stretches with the glass, so the glass can
+/// change size without a blur drawn again on each frame. The inside of the glass is cut out of it, so the shadow
+/// doesn't darken the glass. The panel leaves `margin` around the widest glass for it.
+struct GlassShadow: View {
+    let corner: CGFloat
+    let dark: Bool
+
+    nonisolated static let blur: CGFloat = 12
+    nonisolated static let drop: CGFloat = 6
+    nonisolated static var margin: CGFloat { blur * 3 + drop }
+
+    @MainActor private static var cache: [CGFloat: NSImage] = [:]
+
+    var body: some View {
+        let cap = Self.margin + corner + 1
+        if let image = Self.image(corner: corner) {
+            Image(nsImage: image)
+                .resizable(capInsets: EdgeInsets(top: cap, leading: cap, bottom: cap, trailing: cap), resizingMode: .stretch)
+                .padding(-Self.margin)
+                .opacity(dark ? 0.5 : 0.2)
+                .allowsHitTesting(false)
+        }
+    }
+
+    /// The shadow of a glass just larger than its corners, with the room for the shadow around it.
+    @MainActor private static func image(corner: CGFloat) -> NSImage? {
+        if let image = cache[corner] { return image }
+        let scale: CGFloat = 2
+        let inner = corner * 2 + 4
+        let size = inner + margin * 2
+        let pixels = Int((size * scale).rounded(.up))
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        context.scaleBy(x: scale, y: scale)
+        let glass = CGRect(x: margin, y: margin, width: inner, height: inner)
+        // CoreGraphics counts up from the bottom, so the drop lowers the shadow.
+        context.addPath(CGPath(roundedRect: glass.offsetBy(dx: 0, dy: -drop), cornerWidth: corner, cornerHeight: corner, transform: nil))
+        context.setFillColor(.black)
+        context.fillPath()
+        guard let solid = context.makeImage() else { return nil }
+        let source = CIImage(cgImage: solid)
+        let blurred = source.clampedToExtent().applyingGaussianBlur(sigma: Double(blur * scale)).cropped(to: source.extent)
+        guard let shadow = CIContext().createCGImage(blurred, from: source.extent),
+              let cut = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        cut.draw(shadow, in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
+        cut.scaleBy(x: scale, y: scale)
+        // A point inside the edge of the glass, which its rim covers, so no gap shows between the glass and its shadow.
+        cut.setBlendMode(.clear)
+        cut.addPath(CGPath(roundedRect: glass.insetBy(dx: 1, dy: 1), cornerWidth: corner - 1, cornerHeight: corner - 1, transform: nil))
+        cut.fillPath()
+        guard let cg = cut.makeImage() else { return nil }
+        let image = NSImage(cgImage: cg, size: NSSize(width: size, height: size))
+        cache[corner] = image
+        return image
     }
 }
 
@@ -1443,7 +1511,8 @@ final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
 final class HUDPanel: NSPanel {
     /// Tall enough for the large lyrics at their tallest, and for the single card with the stems, which grows up
     /// from where the bottom of the wide glass sits.
-    static let size = CGSize(width: 900, height: HUDView.focusMaxHeight + 100)
+    /// Room for the widest glass, 880 points, with its shadow on each side.
+    static let size = CGSize(width: 880 + GlassShadow.margin * 2 + 8, height: HUDView.focusMaxHeight + 100)
     /// The glass stays at least this far inside the visible part of its screen.
     static let screenMargin: CGFloat = 12
 
