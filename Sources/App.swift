@@ -6106,7 +6106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshStatus()
     }
 
-    /// M over the HUD or the mini player, and Mini Player in the ⋯ menu.
+    /// Mini Player in the ⋯ menu and in the menu bar menu.
     @objc private func toggleMiniPlayer() {
         // A mini player that ⌘M folded hides, whatever Settings says.
         if miniFolded != nil, !prefs.miniPlayer { return hideMiniPlayer() }
@@ -6129,8 +6129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         log("mini player off")
     }
 
-    /// The keys that work over the mini player: Space, N and P, the arrows that seek, and M, Escape and Delete, which hide
-    /// it.
+    /// The keys that work over the mini player: Space, N and P, the arrows that seek, and Escape and Delete, which hide it.
     private func updateMiniKeys() {
         miniKeys = []
         guard miniPanel.hovering else { return }
@@ -6138,7 +6137,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             (kVK_Space, { [weak self] in self?.playPause() }),
             (kVK_ANSI_N, { [weak self] in self?.skip(1) }),
             (kVK_ANSI_P, { [weak self] in self?.skip(-1) }),
-            (kVK_ANSI_M, { [weak self] in self?.toggleMiniPlayer() }),
             (kVK_Escape, { [weak self] in self?.hideMiniPlayer() }),
             (kVK_Delete, { [weak self] in self?.hideMiniPlayer() }),
         ]
@@ -6367,7 +6365,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Whole Song", #selector(wholeSongFromMenu), key: "0", modifiers: .command, enabled: model.wave.zoom > 1)
         }
         menu.addItem(.separator())
-        item("Mini Player", #selector(toggleMiniPlayer), key: "m", on: prefs.miniPlayer)
+        item("Mini Player", #selector(toggleMiniPlayer), on: prefs.miniPlayer)
         item("Card Style", #selector(toggleLayoutFromMenu), key: "s", on: model.card)
         item("Center Window", #selector(homeFromMenu), key: "c", modifiers: [.command, .option])
         menu.addItem(.separator())
@@ -8088,11 +8086,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // T shows the stems to transcribe into notes.
         if code == kVK_ANSI_T, !shift, !option, !model.lyricsFocus {
             toggleNotesPicker()
-            return true
-        }
-        // M shows the mini player, or hides it.
-        if code == kVK_ANSI_M, !shift, !option {
-            toggleMiniPlayer()
             return true
         }
         if !shift, handleSongKey(code, option: option) { return true }

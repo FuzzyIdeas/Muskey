@@ -75,7 +75,6 @@ struct ShortcutsSheet: View {
         ]
         let hud = KeyGroup(name: "HUD", symbol: "macwindow", hue: 95, rows: hotkeyRows + [
             Row(caps: [.key("S")], name: card ? "wide style" : "card style"),
-            Row(caps: [.key("M")], name: "mini player"),
             Row(caps: [.key("esc"), .key("⌫")], name: "hide mini player", condition: "over the mini player"),
             Row(caps: [.key("⌘"), .key("⌥"), .key("C")], name: "center window"),
             Row(caps: [.key("⌘"), .key(",")], name: "settings"),

@@ -1151,7 +1151,7 @@ struct AlbumCabinetView<Recents: View>: View {
                 }
                 .padding(.leading, 4)
             } else {
-                RoundButton(symbol: "xmark", help: "Close the vinyl cabinet (esc)", label: "Close vinyl cabinet", key: "esc", palette: palette, action: model.close)
+                RoundButton(symbol: "xmark", help: "Close the library (esc)", label: "Close library", key: "esc", palette: palette, action: model.close)
             }
         }
         // Level with the HUD's ✕ in the top left corner, which closes the HUD, or after the traffic lights of the window.

@@ -401,8 +401,8 @@ private struct LibraryPane: View {
                 DownloadFolderPicker(prefs: prefs)
                 AddToMusicRow(prefs: prefs)
             }
-            Section("Vinyl cabinet") {
-                // What the vinyl cabinet opens on. Each is also picked in the vinyl cabinet, which keeps the last pick.
+            Section("Library") {
+                // What the library opens on. Each is also picked in the vinyl cabinet, which keeps the last pick.
                 LabeledContent("View") {
                     Picker("View", selection: $cabinet.view) {
                         ForEach(LibraryView.allCases) { Text($0.title).tag($0) }
@@ -702,7 +702,7 @@ private struct RemoteFolders: View {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = true
         panel.prompt = "Add"
-        panel.message = "Folders with songs for the vinyl cabinet and the web remote"
+        panel.message = "Folders with songs for the library and the web remote"
         guard panel.runModal() == .OK else { return }
         let paths = panel.urls.map(\.path).filter { !prefs.remoteFolders.contains($0) }
         prefs.remoteFolders.append(contentsOf: paths)
