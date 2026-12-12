@@ -253,9 +253,8 @@ struct IdleActions: View {
     /// The widest that the row of buttons can be, nil for the width that the layout proposes.
     var rowWidth: CGFloat?
 
-    /// The width that the wide glass leaves for the row beside the record and the recents, within the panel. Measured
-    /// in a render: the record, the recents and the paddings take 320 points, and the row with the default hotkeys
-    /// is 567.5 points wide.
+    /// The width that the wide glass leaves for the row beside the record and the recents, within the panel. The
+    /// record, the recents and the paddings take 320 points, and the row with the default hotkeys needs 567.5.
     static var wideRowWidth: CGFloat { HUDPanel.size.width - 2 * GlassShadow.margin - 320 }
 
     var body: some View {
