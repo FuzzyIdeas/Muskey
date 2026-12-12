@@ -196,7 +196,10 @@ final class Preferences: ObservableObject {
     /// Each hotkey is nil once it was removed in Settings, which is saved apart from one that was never set, so the
     /// default doesn't come back at the next launch.
     @Published var hotkey: Shortcut? {
-        didSet { Self.save(hotkey, "hotkey") }
+        didSet {
+            Self.save(hotkey, "hotkey")
+            release(hotkey, keeping: \.hotkey)
+        }
     }
     /// What a press of the hotkey opens: a listen to the system sound, or the HUD with the sources and no listen, for
     /// people who mostly open files and links. A double press opens the other one (Settings > General > Hotkey action).
@@ -205,19 +208,28 @@ final class Preferences: ObservableObject {
     }
     /// Records from the microphone, and stops the recording (Settings > General > Microphone hotkey).
     @Published var micHotkey: Shortcut? {
-        didSet { Self.save(micHotkey, "micHotkey") }
+        didSet {
+            Self.save(micHotkey, "micHotkey")
+            release(micHotkey, keeping: \.micHotkey)
+        }
     }
     @Published var micHotkeyFailed = false
     /// Downloads the link on the clipboard into the library, a song or a whole album (Settings > General > Download
     /// music from copied URL).
     @Published var linkHotkey: Shortcut? {
-        didSet { Self.save(linkHotkey, "linkHotkey") }
+        didSet {
+            Self.save(linkHotkey, "linkHotkey")
+            release(linkHotkey, keeping: \.linkHotkey)
+        }
     }
     @Published var linkHotkeyFailed = false
     @Published var recordingLinkHotkey = false
     /// Opens the vinyl cabinet in the HUD from any app, and closes it (Settings > General > Vinyl cabinet hotkey).
     @Published var cabinetHotkey: Shortcut? {
-        didSet { Self.save(cabinetHotkey, "cabinetHotkey") }
+        didSet {
+            Self.save(cabinetHotkey, "cabinetHotkey")
+            release(cabinetHotkey, keeping: \.cabinetHotkey)
+        }
     }
     @Published var cabinetHotkeyFailed = false
     @Published var recordingCabinetHotkey = false
@@ -422,6 +434,17 @@ final class Preferences: ObservableObject {
     /// Settings > General > Send error reports. The key is the one that the other Low Tech Guys apps use.
     @Published var errorReports: Bool {
         didSet { defaults.set(errorReports, forKey: "enableSentry") }
+    }
+
+    /// Two hotkeys can't share a shortcut, because macOS gives it to only one of them. The hotkey that held the
+    /// shortcut before is removed, which is how two of them are swapped in Settings.
+    private func release(_ shortcut: Shortcut?, keeping kept: ReferenceWritableKeyPath<Preferences, Shortcut?>) {
+        guard let shortcut else { return }
+        for key in [\Preferences.hotkey, \.micHotkey, \.linkHotkey, \.cabinetHotkey] where key != kept {
+            if let held = self[keyPath: key], held.keyCode == shortcut.keyCode, held.modifiers == shortcut.modifiers {
+                self[keyPath: key] = nil
+            }
+        }
     }
 
     /// A removed hotkey is saved as JSON null.

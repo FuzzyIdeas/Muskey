@@ -2117,11 +2117,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The HUD was hidden when the vinyl cabinet hotkey opened it, so the next press hides it again.
+    /// The HUD was hidden when the vinyl cabinet opened, so the hotkey hides it again when it closes the vinyl cabinet.
     private var cabinetOpenedHUD = false
 
-    /// The vinyl cabinet hotkey, from any app: opens the vinyl cabinet, or closes it when it shows. A HUD that the
-    /// hotkey brought up for it hides with it, while it still shows only the sources.
+    /// The vinyl cabinet hotkey, from any app: opens the vinyl cabinet, or closes it when it shows. A HUD that came up
+    /// for the vinyl cabinet hides with it, while it still shows only the sources.
     private func toggleCabinet() {
         MainActor.assumeIsolated {
             if model.libraryShown {
@@ -2130,9 +2130,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 cabinetOpenedHUD = false
                 return
             }
+            // A recording and a save keep the HUD as it is, hidden for the phone too.
+            guard model.mic == nil, model.saving == nil else { return log("albums: the HUD records or saves, the hotkey does nothing") }
             // Someone is at the Mac, so a HUD that ran hidden for the phone shows from now on.
             if panel.headless { revealHeadless() }
-            cabinetOpenedHUD = !model.shown
             openAlbums()
         }
     }
@@ -2147,6 +2148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if model.lyricsFocus { toggleKaraoke() }
             model.shortcuts = false
             closeNotesPicker()
+            cabinetOpenedHUD = !model.shown
             if !model.shown { showSources() }
             // A glass held at its size stays held under Albums, which has a size of its own, so the layout comes back
             // at the same size.
@@ -3174,7 +3176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         cacheSweeper = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in self?.sweepCaches() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.sweepCaches() }
         // Every hotkey is off while a recorder in Settings waits for a shortcut, so it can record one that another
-        // hotkey of Muskey holds, to swap two of them.
+        // hotkey of Muskey holds. That hotkey is then removed (Preferences.release), and two of them can be swapped.
         let recordingAny = prefs.$recordingHotkey.combineLatest(prefs.$recordingMicHotkey, prefs.$recordingLinkHotkey, prefs.$recordingCabinetHotkey)
             .map { $0 || $1 || $2 || $3 }.removeDuplicates()
         prefs.$hotkey.combineLatest(recordingAny).sink { [weak self] shortcut, recording in
