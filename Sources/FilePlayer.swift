@@ -341,6 +341,34 @@ final class FilePlayer {
         try? input?.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
     }
 
+    /// The tags of a song file were edited, and the file may have moved: the queue and the song that plays follow it,
+    /// and Muskey Player names the song that plays by its new title, artist and album in Now Playing.
+    func retagged(from: URL, to: URL, song: [String?]) {
+        let old = realPath(from.path)
+        var items = queue
+        for i in items.indices where items[i].file.map({ realPath($0.path) == old || $0.path == from.path }) == true {
+            if items[i].url.isFileURL {
+                items[i].url = to
+                if let title = song[0] { items[i].title = title }
+                items[i].artist = song[1]
+                items[i].album = song[2]
+            }
+            // The details are read again from the file, with its new cover.
+            items[i].read = false
+        }
+        if items != queue { queue = items }
+        guard var playing = current, realPath(playing.path) == old || playing.path == from.path else { return }
+        playing.path = to.path
+        playing.title = song[0]
+        playing.artist = song[1]
+        playing.album = song[2]
+        playing.name = nil
+        current = playing
+        let request = Song(path: to.path, title: song[0], artist: song[1], album: song[2], artwork: nil, name: nil)
+        guard let data = try? JSONEncoder().encode(request), let json = String(data: data, encoding: .utf8) else { return }
+        send("tags " + json)
+    }
+
     /// A link or a path that was pasted or typed, with or without `https://`.
     /// A folder that was opened holds no song that Muskey Player plays.
     func noSongs(in folder: URL) {

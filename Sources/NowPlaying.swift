@@ -401,6 +401,16 @@ final class NowPlaying {
         publish()
     }
 
+    /// A rename of the song that plays, after an edit of its tags, which isn't another song.
+    private var renamed: (from: [String?], to: [String?], until: Date)?
+
+    /// The song that plays is about to be reported by a new title, artist or album, after an edit of its tags. The
+    /// next report of that name within a few seconds is the same song: no new listen, and the key stays.
+    func expectRename(from old: [String?], to new: [String?]) {
+        guard old != new else { return }
+        renamed = (old, new, Date().addingTimeInterval(10))
+    }
+
     private func publish() {
         guard let player else { return }
         let track = heard?(player) ?? player
@@ -411,6 +421,11 @@ final class NowPlaying {
         guard let reported else { return self.reported = track.song }
         // The album that the first report left out isn't another song.
         if track.song != reported, Track.sameSong(track.song, reported) { return self.reported = track.song }
+        // The song that plays got new tags in Muskey, and Muskey Player reports it by its new name.
+        if let renamed, Date() < renamed.until, track.song == renamed.to {
+            self.renamed = nil
+            return self.reported = track.song
+        }
         // A paused song that changed counts once it plays, so a listen never starts on silence.
         guard track.title != nil, track.song != reported, track.playing else { return }
         // Some players send the title before the artist and album, so the song has to hold for a moment.

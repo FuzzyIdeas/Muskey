@@ -36,6 +36,15 @@ enum RecentSongs {
         save((stored ?? seed()).filter { !same($0.url, url) })
     }
 
+    /// A song file moved after an edit of its tags, and stays in the list at its new place.
+    static func moved(from: URL, to: URL) {
+        guard var entries = stored, entries.contains(where: { same($0.url, from) || $0.url.path == from.path }) else { return }
+        for i in entries.indices where same(entries[i].url, from) || entries[i].url.path == from.path {
+            entries[i].url = to
+        }
+        save(entries)
+    }
+
     /// An empty list is kept as one, so the seed of downloaded links doesn't fill it again.
     static func clear() {
         save([])
@@ -78,6 +87,14 @@ enum SongPlays {
         if counts.count > limit {
             for (path, _) in counts.sorted(by: { $0.value < $1.value }).prefix(counts.count - limit) { counts[path] = nil }
         }
+        UserDefaults.standard.set(counts, forKey: key)
+    }
+
+    /// A song file moved after an edit of its tags, and keeps its plays.
+    static func moved(from: URL, to: URL) {
+        let old = from.standardizedFileURL.path
+        guard let plays = counts.removeValue(forKey: old) else { return }
+        counts[to.standardizedFileURL.path, default: 0] += plays
         UserDefaults.standard.set(counts, forKey: key)
     }
 

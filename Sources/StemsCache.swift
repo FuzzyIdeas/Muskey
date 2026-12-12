@@ -91,6 +91,12 @@ final class StemsCache: @unchecked Sendable {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
               let size = attributes[.size] as? Int, let date = attributes[.modificationDate] as? Date
         else { return nil }
+        return url(for: path, size: size, date: date)
+    }
+
+    /// The name of the file of a song as it was at `path` with this size and date, for a song that changed or moved
+    /// since: an edit of its tags keeps its stems.
+    static func url(for path: String, size: Int, date: Date) -> URL? {
         let models = StemModel.Kind.allCases.filter { StemModel.isInstalled($0) }.map { kind -> String in
             let file = StemModel.url(kind).appending(path: "coremldata.bin").path
             let changed = (try? FileManager.default.attributesOfItem(atPath: file))?[.modificationDate] as? Date

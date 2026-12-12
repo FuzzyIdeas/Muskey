@@ -13,7 +13,7 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "TagEdit
 ///
 ///     let tags = try await TagEdit.read(url)              // what the file holds now
 ///     var change = TagEdit.Change()
-///     change.title = "Visele"                             // nil keeps a field, "" or 0 removes it
+///     change.title = "Open Water"                         // nil keeps a field, "" or 0 removes it
 ///     let result = await TagEdit.apply([TagEdit.Edit(url: url, change: change)])
 ///     result.done      // one Done for each file written: where it was, where it is now, the tags before and after
 ///     result.failed    // one Failed for each file left alone, with a Failure whose `message` can be shown
@@ -221,15 +221,15 @@ enum TagEdit {
     /// What the app does around an edit. Set once at launch, on the main actor.
     struct Host {
         /// The music folders that songs move inside of.
-        var roots: () -> [URL] = { [] }
+        var roots: @MainActor () -> [URL] = { [] }
         /// A folder of another app inside a music folder (the Music app's own, Recordings), whose songs never move.
-        var skips: (URL) -> Bool = { _ in false }
+        var skips: @MainActor (URL) -> Bool = { _ in false }
         /// The song is open in the app's player, which reads it while it plays.
-        var isPlaying: (URL) -> Bool = { _ in false }
+        var isPlaying: @MainActor (URL) -> Bool = { _ in false }
         /// A song is about to move from the first URL to the second.
-        var willMove: (URL, URL) -> Void = { _, _ in }
+        var willMove: @MainActor (URL, URL) -> Void = { _, _ in }
         /// Files were written, or moved back by undo.
-        var didChange: ([Done]) -> Void = { _ in }
+        var didChange: @MainActor ([Done]) -> Void = { _ in }
     }
 
     @MainActor static var host = Host()
@@ -402,6 +402,13 @@ enum TagEdit {
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         guard fcntl(fd, F_GETPATH, &buffer) != -1 else { return url }
         return URL(fileURLWithPath: String(cString: buffer))
+    }
+
+    /// Both paths name the same file, as two spellings of a name do on a disk that ignores case.
+    static func sameFile(_ a: URL, _ b: URL) -> Bool {
+        var first = stat(), second = stat()
+        guard lstat(a.path, &first) == 0, lstat(b.path, &second) == 0 else { return false }
+        return first.st_dev == second.st_dev && first.st_ino == second.st_ino
     }
 
     /// Two paths that name the same file on a disk that ignores case and the form of accents.
@@ -796,18 +803,19 @@ enum TagMover {
         if url.path == target.path { return url }
         let added = TagWriter.addedDate(url)
         let destination: URL
-        if TagEdit.samePath(url.path, target.path) {
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if TagEdit.samePath(url.path, target.path), TagEdit.sameFile(url, target) {
+            // Another case of the same name, on a disk that ignores case: the name changes in place.
             destination = target
             await MainActor.run { host.willMove(url, destination) }
             guard rename(url.path, target.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         } else {
-            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             destination = AlbumNames.unique(target)
             await MainActor.run { host.willMove(url, destination) }
             try renameExclusive(url, to: destination)
             if let added { TagWriter.setAddedDate(destination, added) }
-            removeEmptyFolders(from: url.deletingLastPathComponent(), upTo: root)
         }
+        removeEmptyFolders(from: url.deletingLastPathComponent(), upTo: root)
         let spelled = TagEdit.spelled(destination)
         log.info("moved a song to the place its tags give it")
         return spelled

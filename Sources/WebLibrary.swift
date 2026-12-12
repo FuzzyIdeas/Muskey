@@ -445,6 +445,37 @@ actor WebLibrary {
         return tags
     }
 
+    /// A song file whose tags Muskey edited: where it was and where it is now.
+    struct Retag: Sendable {
+        let from: String
+        let to: URL
+    }
+
+    /// Reads the tags of songs that Muskey edited again, at once, and keeps what was learned about each one (its key,
+    /// tempo and melody range), since its audio is the same. `stems` gives the new name of each stems file that was
+    /// renamed with its song. The covers of every album are read again.
+    func retagged(_ changes: [Retag], stems: [String: String]) async {
+        load()
+        for change in changes {
+            let old = tags.removeValue(forKey: change.from) ?? tags.removeValue(forKey: change.to.path)
+            guard var new = await Self.read(change.to) else { continue }
+            if let old {
+                new.key = old.key
+                new.bpm = old.bpm
+                new.analysed = old.analysed
+                new.melodyLow = old.melodyLow
+                new.melodyHigh = old.melodyHigh
+                new.melodyFrom = old.melodyFrom.map { stems[$0] ?? $0 }
+            }
+            tags[change.to.path] = new
+            unknownKeys.remove(change.from)
+        }
+        guard !changes.isEmpty else { return }
+        covers.removeAll()
+        dirty = true
+        save()
+    }
+
     /// The cover of an album, from the first of its songs that carries one, as a JPEG of at most 1000 pixels.
     func cover(artist: String, album: String, index: FolderIndex) async -> Data? {
         load()

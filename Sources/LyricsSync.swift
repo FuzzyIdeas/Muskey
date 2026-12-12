@@ -118,6 +118,55 @@ final class LyricsStore {
         }
     }
 
+    /// The song got another name from an edit of its tags: its timings, the lyrics heard or written for it and the
+    /// parts they cover go with it, unless the new name has lyrics of its own. The lyrics found by the old name stay
+    /// behind, so the new name is looked up.
+    func rename(from old: String, to new: String) {
+        guard old != new else { return }
+        var entries = load()
+        guard var entry = entries[old], entries[new] == nil else { return }
+        entries[old] = nil
+        entry.text = nil
+        entries[new] = entry.isEmpty ? nil : entry
+        self.entries = entries
+        file.save(entries)
+    }
+
+    /// The stems files that timings were fitted on got new names, after an edit of the tags of their songs.
+    func renameFiles(_ names: [String: String]) {
+        guard !names.isEmpty else { return }
+        var entries = load()
+        var changed = false
+        for (id, var entry) in entries {
+            var touched = false
+            entry.fits = entry.fits?.map { fit in
+                guard let name = names[fit.file] else { return fit }
+                var renamed = fit
+                renamed.file = name
+                touched = true
+                return renamed
+            }
+            entry.shifts = entry.shifts?.map { shift in
+                guard let name = names[shift.file] else { return shift }
+                var renamed = shift
+                renamed.file = name
+                touched = true
+                return renamed
+            }
+            if let fit = entry.fit, let name = names[fit.file] {
+                entry.fit?.file = name
+                touched = true
+            }
+            if touched {
+                entries[id] = entry
+                changed = true
+            }
+        }
+        guard changed else { return }
+        self.entries = entries
+        file.save(entries)
+    }
+
     /// The songs that have a fit or a shift kept (Settings > Lyrics > Saved timings).
     var timedSongs: Int { load().values.count { $0.fits?.isEmpty == false || $0.shifts?.isEmpty == false } }
 

@@ -61,6 +61,19 @@ final class KeyCache: ObservableObject {
         return song.map { $0 ?? "" }.joined(separator: "\u{1F}")
     }
 
+    /// The song got another title, artist or album from an edit of its tags. Its key, tempo and melody range go with
+    /// it, unless the new name already has a key of its own.
+    func rename(from old: [String?], to new: [String?]) {
+        guard let from = Self.id(old), let to = Self.id(new), from != to else { return }
+        var entries = load()
+        guard let entry = entries[from], entries[to] == nil else { return }
+        entries[from] = nil
+        entries[to] = entry
+        objectWillChange.send()
+        self.entries = entries
+        file.save(entries)
+    }
+
     func key(for song: [String?]) -> DetectedKey? {
         Self.id(song).flatMap { load()[$0]?.key }
     }

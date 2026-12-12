@@ -2032,7 +2032,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if TestFlags.has("--source-links-selftest") { SourceLinksSelfTest.runAll() }
         // Tag edits on songs made in a temporary folder: merges, moves, undo, track order, covers and the caches.
-        if TestFlags.has("--tags-selftest") { exit(TagEditSelfTest.run()) }
+        if TestFlags.has("--tags-selftest") { exit(TagEditSelfTest.run(extra: TagEditMac.selfTest)) }
         // Only the trackpad swipe's checks, which need no window and no sound.
         if TestFlags.has("--swipe-selftest") {
             var failures: Int32 = 0
@@ -3503,6 +3503,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_: Notification) {
         readLaunchEvent("did finish")
+        TagEditMac.install(.init(keyCache: keyCache, lyrics: lyricsStore, player: filePlayer, nowPlaying: nowPlaying))
         if let dir = Self.stringOption("--render") { return renderPreviews(to: dir) }
         if TestFlags.has("--log-playhead") { WaveformView.trace = { [weak self] in self?.log(String(format: "playhead %.3f", $0), .debug) } }
         if TestFlags.has("--log-notes-frames") {

@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 /// A song in the queue: a file, or a link that is downloaded once it plays.
 struct QueueItem: Identifiable, Equatable {
     let id = UUID()
-    let url: URL
+    /// A file moves when its tags are edited, and keeps its place in the queue.
+    var url: URL
     var title: String
     var artist: String?
     var album: String?

@@ -491,6 +491,11 @@ enum WaveformStore {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
               let size = attributes[.size] as? Int, let date = attributes[.modificationDate] as? Date
         else { return nil }
+        return key(file: path, size: size, date: date)
+    }
+
+    /// The key of a file as it was at `path` with this size and date, for a song whose tags were edited since.
+    static func key(file path: String, size: Int, date: Date) -> String? {
         // "file2": the levels read before it drifted late by a quarter of a percent, so those are read again.
         return digest(["file2", path, "\(size)", "\(date.timeIntervalSince1970)"])
     }

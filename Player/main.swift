@@ -123,6 +123,16 @@ final class Player: NSObject, NSApplicationDelegate {
             if parts.count == 2, let rate = Float(parts[1]), (0.25 ... 4).contains(rate) { setSpeed(rate) }
         case "pitch":
             if parts.count == 2, let cents = Float(parts[1]), (-2400 ... 2400).contains(cents) { setPitch(cents) }
+        case "tags":
+            // `tags {json}` names the song that plays again after an edit of its tags, without opening it again.
+            guard parts.count == 2, !info.isEmpty, let tags = try? JSONDecoder().decode(Request.self, from: Data(parts[1].utf8)) else { return }
+            if let title = tags.title { info[MPMediaItemPropertyTitle] = title }
+            info[MPMediaItemPropertyArtist] = tags.artist
+            info[MPMediaItemPropertyAlbumTitle] = tags.album
+            if let path = tags.artwork, let cover = NSImage(contentsOfFile: path) {
+                info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cover.size) { _ in cover }
+            }
+            report()
         case "loop":
             // `loop A B` repeats the song from A to B seconds, and `loop off` lets it play on.
             setLoop(parts.count == 2 ? parts[1].split(separator: " ").compactMap { Double($0) } : [])
