@@ -9,8 +9,9 @@ import UIKit
 /// it lands: on the left half it plays the previous song, on the right half the next one, each with its glyph, and on
 /// the label in the middle it starts the song over calmly. A long press turns Repeat song on or off.
 ///
-/// A slide down brings the lyrics down onto the disc and a slide up turns the disc over to the songs of the album. The
-/// record and the title follow a finger that slides either of them sideways, smearing and fading as they near the edge
+/// A slide down brings the lyrics down onto the disc and a slide up turns the disc over to the songs of the album. On
+/// the way down, the record follows the finger with some resistance and the lyrics peek in from above, firmer past
+/// the point where they open when the finger lifts (`LyricsPull`). The record and the title follow a finger that slides either of them sideways, smearing and fading as they near the edge
 /// of the face, while the ring shrinks (`SkipDrag`). Released towards the left, they play the next song, and released
 /// towards the right, the previous one. They then fly off that way, and the next song's record and title come in from
 /// the other side and settle (`SkipFlight`). A skip with a double tap flies the same way.
@@ -94,6 +95,8 @@ struct RecordView: View {
             .modifier(FlightEffect(pose: slid(drag, at: context.date, reach: reach), reach: smear))
         }
         .frame(width: size, height: size)
+        // Outside the timeline, so that a finger that slides the record down only moves what is drawn already.
+        .modifier(RecordPull(ui: ui, size: size, still: reduceMotion))
         .overlay {
             if let skip {
                 SkipGlyph(ui: ui, forward: skip.forward, size: size)
@@ -101,52 +104,7 @@ struct RecordView: View {
                     .offset(x: (skip.forward ? 1 : -1) * size * 0.3)
             }
         }
-        .overlay {
-            RecordTouch(
-                middle: onCover ? 0.5 : label / size,
-                tap: {
-                    guard player.song != nil else { return }
-                    player.togglePlay()
-                    Haptics.tap()
-                },
-                doubleTap: { zone in
-                    guard player.song != nil else { return }
-                    // A tap on the groove waits for a second tap before it plays or pauses, so a double tap there never
-                    // plays or pauses. A tap on the cover plays or pauses at once, which its second tap takes back.
-                    switch zone {
-                    case .middle:
-                        // No haptic and no countdown: the song only fades out and starts again.
-                        player.togglePlay()
-                        player.fromTheStart()
-                    case .top, .bottom:
-                        player.fromTheStart()
-                    case .left:
-                        Haptics.tick()
-                        skip = SkipFlash(forward: false, id: (skip?.id ?? 0) + 1)
-                        ui.skip(forward: false, of: model)
-                    case .right:
-                        // Next on the last song does nothing.
-                        guard player.hasNext else { return }
-                        Haptics.tick()
-                        skip = SkipFlash(forward: true, id: (skip?.id ?? 0) + 1)
-                        ui.skip(forward: true, of: model)
-                    }
-                },
-                longPress: {
-                    guard player.song != nil else { return }
-                    withAnimation(.snappy(duration: 0.25)) { player.repeatSong.toggle() }
-                    Haptics.flip()
-                },
-                slide: { down in
-                    slide(down: down)
-                },
-                drag: { ui.dragChanged($0, of: model) },
-                release: { _, speed in ui.dragEnded(of: model, speed: speed) },
-                hot: { down in
-                    withAnimation(.easeOut(duration: 0.2)) { ui.hot = down }
-                }
-            )
-        }
+        .overlay { touches(middle: onCover ? 0.5 : label / size) }
         .animation(.easeOut(duration: 0.2), value: player.isPlaying)
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
@@ -162,12 +120,72 @@ struct RecordView: View {
         .accessibilityAction(named: "Previous song") { Task { await player.previous() } }
     }
 
+    /// The record's touches, with what each of them does.
+    private func touches(middle: CGFloat) -> RecordTouch {
+        let player = model.player
+        return RecordTouch(
+            middle: middle,
+            tap: {
+                guard player.song != nil else { return }
+                player.togglePlay()
+                Haptics.tap()
+            },
+            doubleTap: { zone in doubleTapped(zone) },
+            longPress: {
+                guard player.song != nil else { return }
+                withAnimation(.snappy(duration: 0.25)) { player.repeatSong.toggle() }
+                Haptics.flip()
+            },
+            slide: { down in slide(down: down) },
+            pull: { dy in
+                // Only where the slide down does something; on the disc, the lyrics peek in on the way.
+                guard let target = ui.slideDown(of: model, pad: pad) else { return }
+                ui.pullChanged(dy, peeks: target == .disc)
+            },
+            unslid: { ui.pullBack() },
+            drag: { ui.dragChanged($0, of: model) },
+            release: { _, speed in ui.dragEnded(of: model, speed: speed) },
+            hot: { down in
+                withAnimation(.easeOut(duration: 0.2)) { ui.hot = down }
+            }
+        )
+    }
+
+    /// A second tap in the same zone of the record.
+    private func doubleTapped(_ zone: RecordTouch.Zone) {
+        let player = model.player
+        guard player.song != nil else { return }
+        // A tap on the groove waits for a second tap before it plays or pauses, so a double tap there never plays or
+        // pauses. A tap on the cover plays or pauses at once, which its second tap takes back.
+        switch zone {
+        case .middle:
+            // No haptic and no countdown: the song only fades out and starts again.
+            player.togglePlay()
+            player.fromTheStart()
+        case .top, .bottom:
+            player.fromTheStart()
+        case .left:
+            Haptics.tick()
+            skip = SkipFlash(forward: false, id: (skip?.id ?? 0) + 1)
+            ui.skip(forward: false, of: model)
+        case .right:
+            // Next on the last song does nothing.
+            guard player.hasNext else { return }
+            Haptics.tick()
+            skip = SkipFlash(forward: true, id: (skip?.id ?? 0) + 1)
+            ui.skip(forward: true, of: model)
+        }
+    }
+
     /// A slide down brings the lyrics, and a slide up turns the record over to the tracks. Upright, where the rail shows
-    /// the lyrics already, a slide down does nothing more.
+    /// the lyrics already, a slide down does nothing more (`PlayerUI.slideDown`).
     private func slide(down: Bool) {
-        guard down else { return ui.showTracks(true, of: model) }
-        if pad?.lyricsBeside == true, pad?.upright == true { return }
-        ui.showLyrics(of: model, beside: pad?.lyricsBeside == true)
+        guard down else {
+            // A slide that went down first and then up past the start lets the record spring back as it turns over.
+            ui.pullBack()
+            return ui.showTracks(true, of: model)
+        }
+        ui.slidDown(of: model, pad: pad)
     }
 
     /// Where the shared slide puts the record, which the title shares (`SkipDrag`).
@@ -196,6 +214,32 @@ struct RecordView: View {
             .offset(x: playing ? 0 : size * 0.54 * 0.36 * 0.07)
             .opacity(shown ? 1 : 0)
             .allowsHitTesting(false)
+    }
+}
+
+/// Draws the record where a finger that slides it down has taken it (`LyricsPull`): lower and a little smaller where
+/// the lyrics peek in, as it sinks back when they come. Past the threshold it dims, so that the lyrics peeking in over
+/// it stand out, and dark lines stay readable over the dark vinyl. Only this modifier reads the slide, so the record
+/// itself isn't drawn again as the finger moves. With Reduce Motion the record stays still, and the lyrics only fade
+/// in.
+private struct RecordPull: ViewModifier {
+    let ui: PlayerUI
+    let size: CGFloat
+    let still: Bool
+
+    func body(content: Content) -> some View {
+        let pull = ui.pull
+        let depth = still ? 0 : pull.depth
+        content
+            // The dimming at the threshold has an animation of its own, which the finger's next moves don't cut short.
+            // It is a fade, so it stays with Reduce Motion too.
+            .opacity(pull.armed && pull.peeks ? 0.6 : 1)
+            .animation(still ? .easeOut(duration: 0.2) : .spring(duration: 0.25, bounce: 0.15), value: pull.armed)
+            .scaleEffect(1 - 0.12 * depth)
+            .offset(y: still ? 0 : pull.offset(limit: size * 0.4))
+            // The DiscFlip around the disc drops the animations of changes made outside it, so the spring back is
+            // started here, by the release that starts it.
+            .animation(LyricsPull.back, value: pull.releases)
     }
 }
 
@@ -424,8 +468,12 @@ private struct RecordTouch: UIViewRepresentable {
     /// A second tap in the same zone, at its press. Quick taps after it on the same side skip again.
     var doubleTap: (Zone) -> Void
     var longPress: () -> Void
-    /// A slide up or down, with true for down.
+    /// A slide up or down that counted when the finger lifted, with true for down.
     var slide: (Bool) -> Void
+    /// A slide up or down while it lasts, as far as the finger went, with down positive.
+    var pull: (CGFloat) -> Void
+    /// A slide up or down that ended too short and too slow to count, or that the system cancelled.
+    var unslid: () -> Void
     /// A slide sideways, as far as the finger went.
     var drag: (CGFloat) -> Void
     /// The end of a slide sideways: how far the finger went and how fast it moved when it lifted.
@@ -510,7 +558,8 @@ private struct RecordTouch: UIViewRepresentable {
             parent.longPress()
         }
 
-        /// Whether the slide that is under way went sideways when it started. Only a sideways one moves the record.
+        /// Whether the slide that is under way went sideways when it started. A sideways one moves the record only
+        /// sideways, and any other one only up and down, so a skip never wobbles towards the lyrics.
         private var sideways = false
 
         @objc func panned(_ recognizer: UIPanGestureRecognizer) {
@@ -523,20 +572,21 @@ private struct RecordTouch: UIViewRepresentable {
                 // way it goes.
                 let way = moved == .zero ? speed : moved
                 sideways = abs(way.x) > abs(way.y)
-                guard sideways else { return }
                 // The record that moves under the finger shows its cover, without the dimmed look of a press.
                 parent.hot(false)
-                parent.drag(moved.x)
+                if sideways { parent.drag(moved.x) } else { parent.pull(moved.y) }
             case .changed:
-                if sideways { parent.drag(moved.x) }
+                if sideways { parent.drag(moved.x) } else { parent.pull(moved.y) }
             case .ended:
                 if sideways {
                     parent.release(moved.x, speed.x)
-                } else if abs(moved.y) > 40 || abs(speed.y) > 400 {
-                    parent.slide(moved.y > 0)
+                } else if let down = LyricsPull.lifted(moved: moved.y, speed: speed.y) {
+                    parent.slide(down)
+                } else {
+                    parent.unslid()
                 }
             case .cancelled, .failed:
-                if sideways { parent.release(0, 0) }
+                if sideways { parent.release(0, 0) } else { parent.unslid() }
             default:
                 break
             }

@@ -106,6 +106,26 @@ final class PlayerRecordTests: PlayerFaceTestCase {
         XCTAssertTrue(element("title").label.contains("Paper Lanterns"))
     }
 
+    /// The lyrics peek in while a finger slides the record down. A slow slide that stops short of the threshold lets them
+    /// spring back up, and the record stays; one that stops past it opens them when the finger lifts. The lyrics that
+    /// peek in can still be found by the test while they spring back, so it checks that they go away and stay away.
+    func testShortSlideDownSpringsBackAndLongerOneShowsLyrics() {
+        launch()
+        let record = element("record")
+        XCTAssertTrue(poll(3) { record.takesTouch })
+        let start = record.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 26)), withVelocity: .slow,
+                    thenHoldForDuration: 0.4)
+        XCTAssertTrue(element("lyrics").disappears(within: 2), "a short, slow slide down opened the lyrics")
+        XCTAssertFalse(poll(1) { self.element("lyrics").exists }, "the lyrics opened after a short, slow slide down")
+        XCTAssertTrue(record.takesTouch)
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 90)), withVelocity: .slow,
+                    thenHoldForDuration: 0.4)
+        // The lyrics are found while they only peek in too, so the record that makes way for them says they opened.
+        XCTAssertTrue(record.disappears(within: 3), "a slow slide down past the threshold left the record")
+        XCTAssertTrue(element("lyrics").exists)
+    }
+
     /// The record follows a finger that slides it sideways: released towards the left, it plays the next song, and
     /// released towards the right, the previous one.
     func testSlideSidewaysOnRecordChangesSong() {

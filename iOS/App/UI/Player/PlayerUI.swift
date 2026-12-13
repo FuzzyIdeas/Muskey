@@ -40,8 +40,12 @@ final class PlayerUI {
     /// A slide past this part of `reach` skips when the finger lifts, unless the finger is on its way back.
     static let skipFade = 0.3
     @ObservationIgnored private var armed = false
-    /// A finger slides the record sideways, or it springs back after one, so it is drawn over the ring.
-    var recordRaised: Bool { drag.active }
+    /// A finger slides the record down, and the lyrics peek in from above (`LyricsPull`).
+    var pull = LyricsPull()
+    /// Counts the changes to the slide down, so that a pause that ends one only ends the one that it was started for.
+    @ObservationIgnored private var pullRun = 0
+    /// A finger slides the record sideways or down, or it springs back after one, so it is drawn over the ring.
+    var recordRaised: Bool { drag.active || pull.held }
     @ObservationIgnored private var flights = 0
     /// The lyrics fill the room of the disc in a rectangle, without the ring, after a pinch out on the lyrics face.
     var lyricsFull = false
@@ -81,21 +85,93 @@ final class PlayerUI {
     // MARK: Record and lyrics
 
     /// Shows the record or the lyrics. The lyrics come down onto the disc from above and go back up when the record
-    /// returns (`HigherPlane`).
-    func showDiscFace(_ face: DiscFace, of model: AppModel) {
+    /// returns (`HigherPlane`). `tick` is false when the slide that opens the lyrics already ticked at its threshold.
+    func showDiscFace(_ face: DiscFace, of model: AppModel, tick: Bool = true) {
         guard model.discFace != face else { return }
         // Without a loaded song there are no lyrics to show.
         if face == .lyrics, model.player.song == nil { return }
-        Haptics.tick()
+        if tick { Haptics.tick() }
+        // The record comes back at rest, also when it left a moment ago from where a finger had slid it down.
+        if face == .record, pull.held { endPull() }
         model.discFace = face
     }
 
-    /// A slide down on the record: the lyrics come down onto the disc. Where they show beside the record already, the
-    /// slide zooms into the full screen lyrics instead.
-    func showLyrics(of model: AppModel, beside: Bool) {
-        guard beside else { return showDiscFace(.lyrics, of: model) }
-        guard case .ready = model.lyrics, model.discFace == .lyrics, !lyricsFull else { return }
-        setLyricsFull(true)
+    /// What a slide down on the record does.
+    enum SlideDown {
+        /// The lyrics come down onto the disc.
+        case disc
+        /// The lyrics show beside the record already (sideways on an iPad), so the slide zooms into the full screen
+        /// lyrics instead.
+        case zoom
+    }
+
+    /// What a slide down on the record would do now, or nil when it would do nothing: upright beside the record, the
+    /// rail shows the lyrics already. The record only follows a finger that slides it down where the slide does
+    /// something, so this answers both.
+    func slideDown(of model: AppModel, pad: PadPlayer?) -> SlideDown? {
+        guard pad?.lyricsBeside == true else {
+            return model.player.song != nil && model.discFace != .lyrics ? .disc : nil
+        }
+        guard pad?.upright != true, case .ready = model.lyrics, model.discFace == .lyrics, !lyricsFull else { return nil }
+        return .zoom
+    }
+
+    /// A slide down on the record that counted: the lyrics come down onto the disc, from wherever the finger left them
+    /// peeking in, or the lyrics beside the record zoom into the full screen.
+    func slidDown(of model: AppModel, pad: PadPlayer?) {
+        switch slideDown(of: model, pad: pad) {
+        case .disc:
+            // The tick at the threshold already marked a slow slide; a flick that opens the lyrics before it gets its
+            // tick now.
+            showDiscFace(.lyrics, of: model, tick: !pull.armed)
+            guard pull.held else { return }
+            // The record keeps the place where the finger left it until it is gone (Disc), so the slide only ends
+            // once the lyrics settled.
+            pullRun += 1
+            let run = pullRun
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(600))
+                if pullRun == run { endPull() }
+            }
+        case .zoom:
+            pullBack()
+            setLyricsFull(true)
+        case nil:
+            pullBack()
+        }
+    }
+
+    // MARK: Slide down
+
+    /// The record follows a finger that slides it down, with more resistance the further it goes, and on the disc the
+    /// lyrics peek in from above, where they come from. A tick marks the point past which the lyrics open when the
+    /// finger lifts, both ways. `peeks` is false beside the lyrics, where only the record moves.
+    func pullChanged(_ dy: CGFloat, peeks: Bool) {
+        let y = max(0, dy)
+        // A slide that starts upwards, towards the tracks, moves nothing.
+        guard y > 0 || pull.held else { return }
+        pullRun += 1
+        let armed = y > LyricsPull.threshold
+        if armed != pull.armed { Haptics.tick() }
+        pull = LyricsPull(y: y, armed: armed, peeks: peeks, held: true, releases: pull.releases)
+    }
+
+    /// The record and the lyrics that peeked in spring back, after a slide down that was too short and too slow, or
+    /// that turned into a slide up. They are drawn as they were until they are back.
+    func pullBack() {
+        guard pull.held else { return }
+        pullRun += 1
+        let run = pullRun
+        pull = LyricsPull(peeks: pull.peeks, held: true, releases: pull.releases + 1)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            if pullRun == run { endPull() }
+        }
+    }
+
+    private func endPull() {
+        pullRun += 1
+        pull = LyricsPull(releases: pull.releases)
     }
 
     // MARK: Skips

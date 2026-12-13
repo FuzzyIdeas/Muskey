@@ -14,6 +14,9 @@ import UIKit
 ///     --long-lyrics (the mock lyrics three times over)   --zoom-hold=0.5 (the zoom between the disc and the full screen
 ///     lyrics held part of the way, with --scenario=lyrics)   --zoom-demo (zooms in and out twice, for a recording)
 ///     --slide-hold=-120 (the title and the record held where a finger slid them, in points)
+///     --slide-down-hold=60 (the record held where a finger slid it down, in points, with the lyrics peeking in; past
+///     40 the lyrics would open when the finger lifts)   --slide-down-demo (a short slide down that springs back and a
+///     longer one that opens the lyrics, twice, for a recording)
 @MainActor
 enum PlayerTestHooks {
     private static let arguments = ProcessInfo.processInfo.arguments
@@ -113,6 +116,24 @@ enum PlayerTestHooks {
             try? await Task.sleep(for: .milliseconds(300))
             ui.drag = SkipDrag(x: slide)
         }
+        if let pull = value("slide-down-hold").flatMap(Double.init), let target = ui.slideDown(of: model, pad: nil) {
+            // The same call that a finger makes, so the threshold and its look are the real ones.
+            ui.pullChanged(pull, peeks: target == .disc)
+        }
+        if flag("slide-down-demo") {
+            // Slides the record down short of the threshold and lets it spring back, then past it and lets the lyrics
+            // open, then brings the record back, twice, for recordings of the slide.
+            for _ in 0 ..< 2 {
+                try? await Task.sleep(for: .seconds(1.5))
+                await slideDown(to: 30, ui: ui)
+                ui.pullBack()
+                try? await Task.sleep(for: .seconds(1.5))
+                await slideDown(to: 90, ui: ui)
+                ui.slidDown(of: model, pad: nil)
+                try? await Task.sleep(for: .seconds(2))
+                ui.showDiscFace(.record, of: model)
+            }
+        }
         if let hold = value("zoom-hold").flatMap(Double.init) {
             model.discFace = .lyrics
             ui.zoomHold = hold
@@ -145,6 +166,18 @@ enum PlayerTestHooks {
             try? await Task.sleep(for: .milliseconds(1500))
             model.suggestedShift = shift
         }
+    }
+
+    /// A finger that slides the record down to `end` points over half a second, slowing down at the end, and rests
+    /// there a moment.
+    private static func slideDown(to end: CGFloat, ui: PlayerUI) async {
+        let steps = 30
+        for step in 1 ... steps {
+            let u = CGFloat(step) / CGFloat(steps)
+            ui.pullChanged(end * (1 - (1 - u) * (1 - u)), peeks: true)
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+        try? await Task.sleep(for: .milliseconds(250))
     }
 
     private static func stem(named name: String) -> Stem? {
