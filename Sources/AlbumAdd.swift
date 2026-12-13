@@ -660,7 +660,11 @@ final class AlbumJob: @unchecked Sendable {
     /// The ✕ of an add's row in the Downloads view: the row stays away after a restart. The parts that downloaded stay
     /// for a later add of the same album, until a week passes.
     static func forgetSaved(link: String, into: URL?) {
-        try? FileManager.default.removeItem(at: workFolder(link: link, into: into).appending(path: savedName))
+        forgetSaved(in: workFolder(link: link, into: into))
+    }
+
+    static func forgetSaved(in folder: URL) {
+        try? FileManager.default.removeItem(at: folder.appending(path: savedName))
     }
 
     /// The adds that didn't finish before Muskey quit, and the ones that ended with songs that failed, with the songs

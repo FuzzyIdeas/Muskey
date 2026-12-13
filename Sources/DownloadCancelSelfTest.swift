@@ -217,6 +217,19 @@ enum DownloadCancelSelfTest {
         report(row(failing) == nil, "album failure    its ✕ dismisses it")
         report(!AlbumAdder.savedAdds().contains { $0.saved.link == failing.link }, "album restart    the ✕ forgets the saved add")
 
+        // A record whose folder isn't named after its link, as a link that is written another way would leave: the
+        // restored row's ✕ forgets it by its folder.
+        let odd = AlbumAdder.works.appending(path: "restoredrowtest0")
+        try? FileManager.default.createDirectory(at: odd, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(AlbumAdder.Saved(link: "https://music.youtube.com/playlist?list=OLAK5uy_restored", title: "Restored"))
+            .write(to: odd.appending(path: AlbumAdder.savedName))
+        active.restore()
+        let oddRow = active.albums.first { $0.restored && $0.title == "Restored" }
+        report(oddRow?.failure == "Interrupted", "album restart    an add that Muskey quit during comes back as \(oddRow?.failure ?? "no row")")
+        if let oddRow { active.dismiss(oddRow.id) }
+        report(!FileManager.default.fileExists(atPath: odd.appending(path: AlbumAdder.savedName).path) && !active.albums.contains { $0.title == "Restored" },
+               "album restart    the ✕ of a restored row forgets the saved add in its folder")
+
         // Delete before any song finished deletes the parts that downloaded.
         let early = adder.add("https://music.youtube.com/playlist?list=OLAK5uy_slowonly", into: root.appending(path: "early"))
         let earlyStarted = await wait(20) {

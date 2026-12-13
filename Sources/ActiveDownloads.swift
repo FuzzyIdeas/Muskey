@@ -31,8 +31,10 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
         var ending: Bool
         /// It ended with songs that failed, or before any song, and Retry adds it again.
         var failure: String?
-        /// Read at launch from an add that ran before Muskey quit: no job runs it, and Retry starts one.
-        var restored = false
+        /// The work folder of an add from before the launch, whose saved record the row was read from: no job runs it,
+        /// and Retry starts one.
+        var savedFolder: URL?
+        var restored: Bool { savedFolder != nil }
     }
 
     struct Song: Equatable {
@@ -105,7 +107,10 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
 
     /// The ✕ of an album that ended with failed songs, which also keeps it away after a restart.
     func dismiss(_ id: String) {
-        if let album = albums.first(where: { $0.id == id }) { AlbumAdder.forgetSaved(link: album.link, into: album.into) }
+        if let album = albums.first(where: { $0.id == id }) {
+            if let folder = album.savedFolder { AlbumAdder.forgetSaved(in: folder) }
+            AlbumAdder.forgetSaved(link: album.link, into: album.into)
+        }
         forget(id)
         onDismissAlbum(id)
     }
@@ -129,7 +134,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
             Album(id: "saved-" + folder.lastPathComponent, link: add.link, into: add.intoURL, library: add.library, review: add.review,
                   title: add.title ?? LinkParse.siteName(add.link), completed: downloaded, total: add.total, progress: nil,
                   failed: add.failed ?? 0, finished: downloaded, queued: false, running: false, ending: false,
-                  failure: add.error == nil ? "Interrupted" : failure(failed: add.failed ?? 0), restored: true)
+                  failure: add.error == nil ? "Interrupted" : failure(failed: add.failed ?? 0), savedFolder: folder)
         }
     }
 
