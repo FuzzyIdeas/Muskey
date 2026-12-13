@@ -114,8 +114,9 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     static func albumChanged(_ job: AlbumJob, over window: NSWindow?) -> Bool {
         let waits = waits(job)
         guard waits || job.review else { return false }
-        // A sheet is made once, while the album downloads, and never again for an album that ended.
-        if reviews[job.id] == nil, let plan = job.plan, !job.cancelled, !job.status.done, job.status.error == nil {
+        // A sheet is made once, while the album downloads, and never again for an album that ended, also when a retry
+        // downloads its failed songs.
+        if reviews[job.id] == nil, job.retries == 0, let plan = job.plan, !job.cancelled, !job.status.done, job.status.error == nil {
             let site = LinkParse.siteName(job.link)
             let rows = plan.songs.enumerated().map { index, song in
                 var tags = TagEdit.Tags()

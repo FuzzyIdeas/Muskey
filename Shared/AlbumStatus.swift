@@ -202,9 +202,10 @@ extension AlbumStatus {
     }
 
     /// Delete ended the add: no song of it is on the device any more, so every song that isn't in the library waits.
-    mutating func delete() {
+    /// Delete during a retry leaves the songs in `kept` that the add wrote before it.
+    mutating func delete(keeping kept: Set<Int> = []) {
         if var list = tracks {
-            for (index, track) in list.enumerated() where track.state != .skipped {
+            for (index, track) in list.enumerated() where track.state != .skipped && !(track.state == .done && kept.contains(index)) {
                 list[index] = AlbumTrack(title: track.title, link: track.link)
             }
             tracks = list

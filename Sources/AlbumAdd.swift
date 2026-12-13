@@ -383,6 +383,10 @@ final class AlbumJob: @unchecked Sendable {
     fileprivate var running: AlbumRun?
     /// Songs that Retry asked for while the add wrote the others, which download once those are written.
     fileprivate var retryLater: [Int] = []
+    /// Retries of the add after it ended. The tag sheet of the album isn't made again for one.
+    fileprivate(set) var retries = 0
+    /// The songs that the add wrote before a retry of it, which Delete during the retry leaves in the album.
+    fileprivate var earlier: Set<Int> = []
 
     init(link: String, quiet: Bool, into: URL? = nil, library: Bool = false, review: Bool = false) {
         self.link = link
@@ -555,14 +559,15 @@ private struct AlbumContext {
     }
 
     /// Delete: the songs written into the album, the downloads in the work folder and the folders that this left
-    /// empty go. Songs that the library had before are never touched.
+    /// empty go. Songs that the library had before are never touched, and neither are the songs that the add wrote
+    /// before a retry of it.
     private func discard(_ job: AlbumJob) {
         let fm = FileManager.default
-        let files = Array(job.files.values)
+        let files = job.files.filter { !job.earlier.contains($0.key) }.map(\.value)
         var deleted = 0
         for file in files where (try? fm.removeItem(at: file)) != nil { deleted += 1 }
         written = written.filter { !files.contains($0.value) }
-        job.files = [:]
+        job.files = job.files.filter { job.earlier.contains($0.key) }
         let work = Self.workFolder(for: job)
         let parts = (try? fm.contentsOfDirectory(atPath: work.path))?.filter { $0 != Self.savedName }.count ?? 0
         try? fm.removeItem(at: work)
@@ -571,9 +576,9 @@ private struct AlbumContext {
             let roots = [downloads, job.into, destination()].compactMap { $0?.standardizedFileURL.path }
             if !roots.contains(parent.path) { _ = Self.removeIfEmpty(parent) }
         }
-        log.notice("adding an album was stopped with Delete: nothing kept, deleted \(deleted) songs written into the album and \(parts) files of its downloads")
+        log.notice("adding an album was stopped with Delete: kept the \(job.files.count) songs written before a retry, deleted \(deleted) songs written into the album and \(parts) files of its downloads")
         finished[job.id] = Date()
-        update(job) { $0.delete() }
+        update(job) { $0.delete(keeping: job.earlier) }
     }
 
     /// Keep: the songs that were written stay as ordinary songs of the album. The parts of the songs that didn't
@@ -912,6 +917,8 @@ private struct AlbumContext {
             return true
         }
         finished[job.id] = nil
+        job.retries += 1
+        job.earlier = Set(job.files.keys)
         Self.save(job) {
             $0.failed = nil
             $0.error = nil

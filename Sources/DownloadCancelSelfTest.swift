@@ -3,8 +3,9 @@ import Foundation
 
 /// `--download-cancel-selftest`: the ✕ of downloads, with a stand-in for yt-dlp that writes a short song for links
 /// named `fast`, writes part of one and waits for links named `slow`, does the same and ignores the signal that ends it
-/// for links named `stuck`, fails for links named `fail`, fails only the first time for links named `flaky`, and writes
-/// the song after 2 seconds for links named `later`. Everything goes into a temporary folder: the cache of
+/// for links named `stuck`, fails for links named `fail`, fails only the first time for links named `flaky`, writes
+/// the song after 2 seconds for links named `later`, and fails the first time for links named `lag`, then waits like
+/// `slow`. Everything goes into a temporary folder: the cache of
 /// links, the work folders of albums and the folders that songs are added to.
 enum DownloadCancelSelfTest {
     static func run() -> Never {
@@ -86,6 +87,7 @@ enum DownloadCancelSelfTest {
         *failing*) entries="[$(entry fast1 'Fast One'),$(entry fail2 'Failed Two')]";;
         *flaky*) entries="[$(entry fast1 'Fast One'),$(entry flaky2 'Flaky Two'),$(entry fail3 'Failed Three')]";;
         *requeue*) entries="[$(entry flaky9 'Flaky Nine'),$(entry later2 'Later Two')]";;
+        *retrydelete*) entries="[$(entry fast1 'Fast One'),$(entry lag2 'Lag Two')]";;
         *playlist*) entries="[$(entry fast1 'Fast One'),$(entry slow2 'Slow Two'),$(entry slow3 'Slow Three')]";;
       esac
       case "$link" in
@@ -117,6 +119,16 @@ enum DownloadCancelSelfTest {
       later*)
         sleep 2
         ok;;
+      lag*)
+        marker="$(dirname "$song")/tried-$name"
+        if [ ! -f "$marker" ]; then
+          touch "$marker"
+          echo "ERROR: [example] $name: this song can't be downloaded yet" >&2
+          exit 1
+        fi
+        head -c 4000 /dev/zero > "$file.part"; echo 'muskey-info {"duration":2}'
+        echo "muskey-progress 400 4000 NA"
+        exec sleep 60;;
       stuck*)
         trap '' TERM
         head -c 4000 /dev/zero > "$file.part"; echo 'muskey-info {"duration":2}'
@@ -353,9 +365,11 @@ enum DownloadCancelSelfTest {
             "album retry      the sheet keeps what was typed, gives the row its file, and the other failed row keeps its Retry")
         report(row(flaky)?.failure == "1 song failed", "album retry      the Downloads view shows \(row(flaky)?.failure ?? "no row")")
 
-        // Every song that failed, from the Downloads view: here a song that fails for good.
+        // Every song that failed, from the Downloads view: here a song that fails for good. The sheet was closed, and
+        // a retry doesn't open it again.
+        TagEditorApp.forgetReview(flaky.id)
         active.retry(flaky.id)
-        let running = row(flaky)?.running == true
+        let running = row(flaky)?.running == true && TagEditorApp.review(flaky.id) == nil
         _ = await wait(20) { flaky.status.done }
         report(running && retried == nil && states(flaky) == [.done, .done, .failed] && row(flaky)?.failure == "1 song failed",
                "album retry      Retry in the Downloads view tries the failed song again in the same add")
@@ -368,6 +382,18 @@ enum DownloadCancelSelfTest {
         _ = await wait(20) { requeue.status.done }
         report(requeued && states(requeue) == [.done, .done] && requeue.status.error == nil && requeue.files.count == 2,
                "album retry      a song that failed while the album downloads goes back in its queue: \(states(requeue).map(\.rawValue))")
+
+        // Delete during a retry deletes what the retry downloaded, and the song that the add wrote before stays.
+        let deleting = adder.add("https://music.youtube.com/playlist?list=OLAK5uy_retrydelete", into: root.appending(path: "retrydelete"))
+        _ = await wait(20) { deleting.status.done }
+        let kept = deleting.files[0]
+        let restarted = adder.retry(deleting.id)
+        let lagging = await wait(20) { states(deleting) == [.done, .downloading] }
+        active.delete(deleting.id)
+        let deleteEnded = await wait(20) { deleting.status.done }
+        report(restarted && lagging && deleteEnded && deleting.status.ended == .deleted && kept.map { FileManager.default.fileExists(atPath: $0.path) } == true
+            && states(deleting) == [.done, .waiting] && deleting.files.count == 1,
+            "album retry      Delete during a retry keeps the song added before it: \(states(deleting).map(\.rawValue))")
     }
 
     /// The tag sheet of each album that downloads, kept from the first change of its add, since the sheet of an add that
