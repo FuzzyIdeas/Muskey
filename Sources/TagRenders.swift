@@ -79,6 +79,9 @@ import SwiftUI
             songs[1].original.album = "Night Garden"
             songs[2].editable = false
             songs[2].failure = "FLAC tags can't be edited"
+            // A year that holds a whole release date, which the Year column shows in full.
+            songs[3].values[.year] = "2023-03-14"
+            songs[3].original.year = "2023-03-14"
             let few = TagTableModel(mode: .songs, rows: songs)
             few.set("Mira Vale", cells: [TagCell(row: 0, field: .artist)])
             let fewSheet = TagSheetModel(table: few, title: "4 songs")

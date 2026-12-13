@@ -57,7 +57,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     static func draft(for song: WaitingSong) async -> TagsDraft? {
         let url = WaitingDownloads.shared.url(of: song)
         guard let tags = try? await TagEdit.read(url) else { return nil }
-        let fields: [TagField] = [.track, .title, .artist, .album]
+        let fields: [TagField] = [.title, .track, .artist, .album]
         let original = Dictionary(uniqueKeysWithValues: fields.map { ($0, $0.value(of: tags)) })
         var values = original
         for (field, value) in song.typedFields where fields.contains(field) { values[field] = value }

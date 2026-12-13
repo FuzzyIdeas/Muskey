@@ -3,7 +3,7 @@ import Foundation
 
 /// A field of the tag table: a column of its rows, or one of the album's fields above them.
 enum TagField: String, CaseIterable, Codable, Sendable {
-    case track, title, artist, album, albumArtist, year, genre
+    case title, track, artist, album, albumArtist, year, genre
 
     var title: String {
         switch self {
@@ -176,10 +176,10 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         self.rows = rows
         switch mode {
         case .album:
-            self.columns = columns ?? [.track, .title, .artist]
+            self.columns = columns ?? [.title, .track, .artist]
             self.albumFields = albumFields ?? [.album, .albumArtist, .year, .genre]
         case .songs:
-            self.columns = columns ?? [.track, .title, .artist, .album, .year]
+            self.columns = columns ?? [.title, .track, .artist, .album, .year]
             self.albumFields = albumFields ?? []
         case .downloads:
             self.columns = columns ?? [.title, .artist, .album]
@@ -486,12 +486,6 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
     }
 
     var canUndo: Bool { !history.isEmpty }
-
-    /// The cells that the edited cell's value goes into on Return: the selected cells of its column, or itself.
-    var editTargets: Int {
-        guard let editing, editing.row != nil, selection.contains(editing) else { return 1 }
-        return selection.filter { $0.field == editing.field && $0.row != nil }.count
-    }
 
     /// Rows went away (kept or removed), so the changes before can't be taken back onto them.
     func forgetHistory() { history = [] }

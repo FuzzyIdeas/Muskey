@@ -2,7 +2,7 @@ import Foundation
 
 /// A field of the tag editor, in the order that the iPad's table shows its columns.
 enum TagField: String, CaseIterable, Codable, Hashable, Sendable {
-    case track, title, artist, album, albumArtist, year, genre
+    case title, track, artist, album, albumArtist, year, genre
 
     var name: String {
         switch self {

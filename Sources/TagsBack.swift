@@ -33,7 +33,7 @@ struct TagsBack: View {
     @FocusState private var focus: TagField?
     @Environment(\.renderingPreview) private var renderingPreview
 
-    private static let order: [TagField] = [.track, .title, .artist, .album]
+    private static let order: [TagField] = [.title, .track, .artist, .album]
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 8 : 10) {
@@ -55,8 +55,8 @@ struct TagsBack: View {
             }
             .padding(.leading, headerInset)
             HStack(alignment: .bottom, spacing: 8) {
-                field(.track, width: 34)
                 field(.title, width: nil)
+                field(.track, width: 34)
             }
             field(.artist, width: nil)
             field(.album, width: nil)

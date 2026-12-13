@@ -19,7 +19,7 @@ struct TagSheet: View {
             List {
                 if !editor.suggestions.isEmpty {
                     Section {
-                        TagChips(suggestions: editor.suggestions, fields: editor.isAlbum ? TagField.albumWide : [.track, .title, .artist, .album, .year]) {
+                        TagChips(suggestions: editor.suggestions, fields: editor.isAlbum ? TagField.albumWide : [.title, .track, .artist, .album, .year]) {
                             editor.accept($0)
                         }
                     }
@@ -161,8 +161,8 @@ struct TagSheet: View {
                     .disabled(disabled)
                 VStack(spacing: 8) {
                     HStack(spacing: 8) {
-                        box(.track, row: row, name: "#").frame(width: 64)
                         box(.title, row: row)
+                        box(.track, row: row, name: "#").frame(width: 64)
                     }
                     box(.artist, row: row)
                 }
@@ -211,11 +211,11 @@ struct TagSheet: View {
             if let i = fields.firstIndex(of: cell.field), i + 1 < fields.count {
                 focus = TagCell(row: Self.albumRow, field: fields[i + 1])
             } else if let first = editor.draft.rows.first {
-                focus = TagCell(row: first.id, field: .track)
+                focus = TagCell(row: first.id, field: .title)
             }
             return
         }
-        let order: [TagField] = editor.isAlbum ? [.track, .title] : [.track, .title, .artist, .album, .albumArtist, .year, .genre]
+        let order: [TagField] = editor.isAlbum ? [.title, .track] : [.title, .track, .artist, .album, .albumArtist, .year, .genre]
         if let i = order.firstIndex(of: cell.field), i + 1 < order.count {
             focus = TagCell(row: cell.row, field: order[i + 1])
         } else if editor.isAlbum, let r = editor.draft.index(of: cell.row), editor.draft.rows.indices.contains(r + 1) {
@@ -281,8 +281,8 @@ struct TagSheet: View {
         Section("Songs") {
             ForEach(editor.draft.rows) { row in
                 HStack(spacing: 8) {
-                    box(.track, row: row, name: "#").frame(width: 64)
                     box(.title, row: row)
+                    box(.track, row: row, name: "#").frame(width: 64)
                 }
                 .overlay(alignment: .bottomTrailing) {
                     if let error = row.error { errorPill(error).scaleEffect(0.85).offset(y: 10) }

@@ -17,12 +17,20 @@ enum TagGrid {
     /// Changed cells: a faint amber, the colour of a pencil mark.
     static let changed = Color(red: 0.89, green: 0.69, blue: 0.35)
 
-    static func fixed(_ field: TagField) -> CGFloat? {
+    /// The track number is sized for two digits. The year is as wide as its longest value, since a file can hold a
+    /// whole date there.
+    @MainActor static func fixed(_ field: TagField, _ model: TagTableModel) -> CGFloat? {
         switch field {
         case .track: 44
-        case .year: 60
+        case .year: yearWidth(model.rows.map { field.value(of: $0.original) }, least: 60)
         default: nil
         }
+    }
+
+    /// The width of a year cell that shows each of these values whole, and at least `least`.
+    @MainActor static func yearWidth(_ values: [String], least: CGFloat) -> CGFloat {
+        let widest = values.map { textWidth($0, size: 13, weight: .medium) }.max() ?? 0
+        return max(least, min(widest + 18, 200))
     }
 
     struct Column: Equatable {
@@ -96,9 +104,9 @@ enum TagGrid {
     @MainActor static func layout(_ model: TagTableModel, width: CGFloat, review: Bool) -> Layout {
         let lead = model.orders ? grip : inset
         let trail = model.mode == .downloads ? source + actions : review ? progress : inset
-        let fixed = model.columns.compactMap(fixed).reduce(0, +)
+        let fixed = model.columns.compactMap { self.fixed($0, model) }.reduce(0, +)
         let flexible = max(width - lead - trail - fixed, 80)
-        let fields = model.columns.filter { self.fixed($0) == nil }
+        let fields = model.columns.filter { self.fixed($0, model) == nil }
         let wants = Dictionary(uniqueKeysWithValues: fields.map { ($0, want($0, model)) })
         let total = wants.values.reduce(0, +)
         var widths = wants
@@ -122,7 +130,7 @@ enum TagGrid {
         var x = lead
         var columns: [Column] = []
         for field in model.columns {
-            let w = (self.fixed(field) ?? widths[field] ?? 0).rounded(.down)
+            let w = (self.fixed(field, model) ?? widths[field] ?? 0).rounded(.down)
             columns.append(Column(field: field, x: x, width: w))
             x += w
         }

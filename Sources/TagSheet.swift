@@ -70,8 +70,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     static let margin: CGFloat = 20
     static let headerHeight: CGFloat = 112
     static let titleHeight: CGFloat = 46
-    /// The key hints on a row of their own, over the notice and the buttons.
-    static let footerHeight: CGFloat = 74
+    /// The notice and the buttons. The sheet shows no key hints, since its keys are the usual ones of a table.
+    static let footerHeight: CGFloat = 46
 
     private(set) var sheet: TagSheetModel?
     private var panel: TagSheetPanel?
@@ -319,7 +319,7 @@ struct TagSheetView: View {
                     field(.albumArtist, width: nil)
                 }
                 HStack(spacing: 10) {
-                    field(.year, width: 90)
+                    field(.year, width: TagGrid.yearWidth(table.rows.map { TagField.year.value(of: $0.original) }, least: 90))
                     field(.genre, width: 200)
                     Spacer(minLength: 0)
                     if sheet.downloads { reviewCount }
@@ -423,32 +423,9 @@ struct TagSheetView: View {
     }
 
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 11) {
-                // While a cell is typed into, the keys of the field: Return writes the value into every selected cell of
-                // its column.
-                if table.editing != nil {
-                    let targets = table.editTargets
-                    hint(["↩"], targets > 1 ? "set \(targets) cells" : "set")
-                    hint(["⇥"], "next")
-                    hint(["esc"], "cancel")
-                } else {
-                    hint(["↑", "↓", "←", "→"], "cell")
-                    hint(["⇧", "↑↓←→"], "select")
-                    hint(["↩"], "edit")
-                    hint(["⇥"], "next")
-                    hint(["⌘", "C"], "copy")
-                    hint(["⌘", "V"], "paste")
-                    if table.orders { hint(["⋮⋮"], "drag to reorder", gesture: true) }
-                    hint(["⌘", "Z"], "undo")
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            buttons
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .frame(height: TagSheet.footerHeight)
+        buttons
+            .padding(.horizontal, 16)
+            .frame(height: TagSheet.footerHeight)
     }
 
     private var buttons: some View {
@@ -474,24 +451,6 @@ struct TagSheetView: View {
                 button("Cancel", key: escape, primary: false, enabled: true) { TagSheet.shared.close(force: true) }
             }
             button(sheet.saveTitle, key: "⌘↩", primary: true, enabled: sheet.canSave) { actions.save() }
-        }
-    }
-
-    private func hint(_ keys: [String], _ name: String, gesture: Bool = false) -> some View {
-        HStack(spacing: 4) {
-            if gesture {
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(palette.ink.opacity(0.8))
-                    .frame(width: 18, height: 16)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(palette.ink.opacity(0.08)))
-            } else {
-                HStack(spacing: 2) { ForEach(keys, id: \.self) { Keycap(text: $0, palette: palette) } }
-            }
-            Text(name)
-                .font(.system(size: 11, weight: .medium, design: .rounded))
-                .foregroundStyle(palette.muted)
-                .fixedSize()
         }
     }
 
