@@ -3,13 +3,51 @@ import Carbon.HIToolbox
 
 /// The turn of the riffle's front cover over to its album's songs, checked without a window: the motion that the
 /// iPhone shares, what a press or a swipe does from where it starts, and the keys and the moves that turn the cover
-/// back. `--cabinet-selftest` runs these alone, and `--selftest` runs them with the rest.
+/// back, and the column of songs beside the grid of Albums. `--cabinet-selftest` runs these alone, and `--selftest` runs
+/// them with the rest.
 enum CabinetTurnSelfTest {
     @MainActor static func run(report: (Bool, String) -> Void) {
         motion(report: report)
         gestures(report: report)
         model(report: report)
         upright(report: report)
+        songsColumn(report: report)
+    }
+
+    /// The column beside the grid of Albums lists the songs of the album picked: ⌥↓ and ⌥↑ move the highlight, Return
+    /// plays the album from it, Escape takes it away, and another album starts without one.
+    @MainActor private static func songsColumn(report: (Bool, String) -> Void) {
+        let albums = made(by: "Kite", 6)
+        let model = AlbumCabinetModel()
+        model.previewView(.albums)
+        model.layout = .grid
+        model.preview(albums: albums, status: .ready)
+        model.setOrder(.artist)
+        model.gridClick(3)
+        var played: (String, Int)?
+        model.playSong = { album, index in played = (album.title, index) }
+        report(model.listsSongs && model.songsAlbum?.id == albums[3].id && !model.turns,
+               "songs column: a click on album 4 in the grid lists its songs beside the grid (\(model.songsAlbum?.title ?? "none"))")
+        report(!model.handleBackKey(kVK_Return) && !model.handleBackKey(kVK_Escape),
+               "songs column: without a highlight, Return and Escape are left to the grid")
+        model.stepSong(1)
+        model.stepSong(1)
+        model.stepSong(-1)
+        model.stepSong(1)
+        let highlighted = model.backSelection
+        let returned = model.handleBackKey(kVK_Return)
+        let from = played.map { "\($0.0), song \($0.1 + 1)" } ?? "nothing"
+        report(highlighted == 1 && returned && played?.0 == "Album 3" && played?.1 == 1,
+               "songs column: ⌥↓ ⌥↓ ⌥↑ ⌥↓ highlight song 2, and Return plays the album from it (\(from))")
+        report(model.handleBackKey(kVK_Escape) && model.backSelection == nil, "songs column: Escape takes the highlight away")
+        model.stepSong(-1)
+        let last = model.backSelection
+        model.gridStep(1)
+        report(last == 3 && model.backSelection == nil && model.songsAlbum?.id == albums[4].id,
+               "songs column: ⌥↑ starts from the last song, and → lists the next album with no song highlighted")
+        model.layout = .riffle
+        model.stepSong(1)
+        report(!model.listsSongs && model.backSelection == nil, "songs column: the riffle has no column of songs")
     }
 
     /// Albums of `artist` with four songs each, by title.
@@ -35,7 +73,7 @@ enum CabinetTurnSelfTest {
         model.flow.jump(to: 2)
         var played: (String, Int)?
         model.playSong = { album, index in played = (album.title, index) }
-        let layout = CabinetLayout(column: CGSize(width: AlbumsGlass.artistRiffle, height: CabinetLayout.height))
+        let layout = CabinetLayout(column: CGSize(width: AlbumsGlass.gridColumn, height: CabinetLayout.height))
         report(model.turns && layout.vertical && layout.across(dx: 20, dy: 4) && !layout.across(dx: 4, dy: 20),
                "upright riffle: its covers turn, and left and right go across it")
         let centre = CGPoint(x: layout.front.midX, y: layout.front.midY)

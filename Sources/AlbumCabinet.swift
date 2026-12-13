@@ -28,8 +28,9 @@ enum AlbumsGlass {
     /// The list of the artists in Artists, beside the riffle of the picked artist's albums, wide enough for a shelf of
     /// spines beside each name.
     static let artists: CGFloat = 290
-    /// The upright riffle of the picked artist's albums, on the right of the grid of Artists, which keeps the rest.
-    static let artistRiffle: CGFloat = 260
+    /// The column on the right of the grid, which keeps the rest: the songs of the album picked in Albums, and the
+    /// upright riffle of the picked artist's albums in Artists.
+    static let gridColumn: CGFloat = 260
     /// The list of Recents, in the middle of the glass.
     static let recents: CGFloat = 600
 }
@@ -93,11 +94,10 @@ enum LibraryLayout: String, CaseIterable, Identifiable {
     var other: LibraryLayout { self == .riffle ? .grid : .riffle }
 }
 
-/// The size of the grid's tiles. Seven columns of covers fill the glass, and ↑ and ↓ step a whole row. The grid of
-/// Artists has five, beside the riffle of the picked artist's albums.
+/// The size of the grid's tiles. Five columns of covers or records fill the glass beside the column on its right, the
+/// same in Albums and Artists, and ↑ and ↓ step a whole row.
 enum CabinetGrid {
-    static let columns = 7
-    static let artistColumns = 5
+    static let columns = 5
     /// The side of a cover, and of the record of an artist.
     static let cover: CGFloat = 100
     /// Room around a tile for its highlight.
@@ -195,7 +195,8 @@ struct LibraryArtist: Identifiable, Equatable {
     @Published private(set) var turned = false
     /// The file that Muskey Player plays, which the back of a turned cover marks.
     @Published var playing: URL?
-    /// The song highlighted on the back of the turned cover, which ↑ and ↓ move and Return plays.
+    /// The song highlighted on the back of the turned cover, which ↑ and ↓ move and Return plays, or in the column of
+    /// songs beside the grid of Albums, where ⌥↑ and ⌥↓ move it.
     @Published private(set) var backSelection: Int?
     /// Counts the keys heard for songs, so the back of a turned cover shows a key found while it shows.
     @Published private(set) var keysHeard = 0
@@ -203,6 +204,7 @@ struct LibraryArtist: Identifiable, Equatable {
         didSet {
             guard view != oldValue else { return }
             flow.unflip()
+            backSelection = nil
             if remembers { UserDefaults.standard.set(view.rawValue, forKey: "libraryView") }
             // The album in front stays in front: Artists opens on its artist.
             if view == .artists, oldValue == .albums, let album = frontAlbum { artist = Self.artistID(album) }
@@ -215,6 +217,7 @@ struct LibraryArtist: Identifiable, Equatable {
             guard layout != oldValue else { return }
             // Another stage shows, with the cover in front on its front.
             flow.unflip()
+            backSelection = nil
             if remembers { UserDefaults.standard.set(layout.rawValue, forKey: "libraryLayout") }
             // A riffle that still coasts stops where it would have settled, which the grid shows as the album picked.
             if !shown.isEmpty { flow.jump(to: flow.front) }
@@ -610,6 +613,8 @@ struct LibraryArtist: Identifiable, Equatable {
     private func frontChanged(_ front: Int) {
         pickedFront.set(front)
         flow.unflip(unless: frontAlbum?.id)
+        // The column of songs beside the grid shows another album, with no song highlighted.
+        if listsSongs, backSelection != nil { backSelection = nil }
         if riffles { covers.request(shown, around: front) }
         if let album = frontAlbum { log("albums: \(album.title) in front, \(front + 1) of \(shown.count)") }
     }
@@ -671,7 +676,9 @@ struct LibraryArtist: Identifiable, Equatable {
 
     /// The keys of a turned cover: Escape and T turn it back, ↑ and ↓ move the highlight on its songs, and Return plays
     /// the album from the highlighted song. Returns false for the other keys, and for every key while no cover is turned.
+    /// Beside the grid of Albums, the keys of its column of songs.
     func handleBackKey(_ code: Int) -> Bool {
+        if listsSongs { return handleSongsKey(code) }
         guard let album = flippedAlbum, flow.headsToBack else { return false }
         switch code {
         case kVK_Escape, kVK_ANSI_T:
@@ -691,14 +698,40 @@ struct LibraryArtist: Identifiable, Equatable {
         return true
     }
 
+    /// The grid of Albums lists the songs of the album picked in a column on its right.
+    var listsSongs: Bool { view == .albums && layout == .grid }
+
+    /// The album whose songs show: on the back of the turned cover, or in the column beside the grid of Albums.
+    var songsAlbum: MacAlbum? { listsSongs ? frontAlbum : flippedAlbum }
+
+    /// ⌥↑ and ⌥↓ beside the grid of Albums, whose ↑ and ↓ step its rows: the highlight moves on the songs of the album
+    /// picked, from the first or the last song while none is highlighted.
+    func stepSong(_ by: Int) {
+        guard listsSongs, let album = frontAlbum, !album.songs.isEmpty else { return }
+        let at = backSelection ?? (by > 0 ? -1 : album.songs.count)
+        backSelection = min(max(at + by, 0), album.songs.count - 1)
+    }
+
+    /// The keys of the column of songs beside the grid of Albums while a song is highlighted: Return plays the album
+    /// from it, and Escape takes the highlight away. Without a highlight, Return plays the album, as in the grid.
+    private func handleSongsKey(_ code: Int) -> Bool {
+        guard let index = backSelection else { return false }
+        switch code {
+        case kVK_Return, kVK_ANSI_KeypadEnter: playBackSong(index)
+        case kVK_Escape: backSelection = nil
+        default: return false
+        }
+        return true
+    }
+
     /// A key was heard for a song, which the back of a turned cover lists.
     func keyHeard() { keysHeard &+= 1 }
 
-    /// A song on the back of the turned cover plays its album from it.
+    /// A song on the back of the turned cover, or in the column beside the grid of Albums, plays its album from it.
     func playBackSong(_ index: Int) {
-        guard let album = flippedAlbum, album.songs.indices.contains(index) else { return }
+        guard let album = songsAlbum, album.songs.indices.contains(index) else { return }
         backSelection = index
-        log("albums: song \(index + 1) of \(album.title) plays from the back of its cover")
+        log("albums: song \(index + 1) of \(album.title) plays from \(listsSongs ? "the column beside the grid" : "the back of its cover")")
         playSong(album, index)
     }
 
@@ -1708,6 +1741,7 @@ struct AlbumCabinetView<Recents: View>: View {
             switch model.view {
             case .albums where model.layout == .grid:
                 hint(["↩"], "play")
+                hint(["⌥", "↑", "↓"], "song")
             case .artists where model.layout == .grid:
                 hint(["⌥", "↑", "↓"], "album")
                 hint(["↩"], "play")
@@ -1869,23 +1903,61 @@ private struct ArtistList: View {
 
 // MARK: Grid
 
-/// The grid in place of the riffle: the albums of Albums, or the artists of Artists on the left of an upright riffle of
-/// the picked artist's albums, which keeps the glass as wide as it is in the other views.
+/// The grid in place of the riffle, with a column on its right that keeps the glass as wide as it is in the other
+/// views: the albums of Albums beside the songs of the album picked, or the artists of Artists beside an upright riffle
+/// of the picked artist's albums. Both grids and both columns have the same widths, so a switch between the views moves
+/// nothing.
 private struct CabinetGridView: View {
     @ObservedObject var model: AlbumCabinetModel
     let palette: Palette
 
     var body: some View {
-        if model.view == .artists {
-            HStack(spacing: 0) {
+        let column = CabinetLayout(column: CGSize(width: AlbumsGlass.gridColumn, height: CabinetLayout.height))
+        HStack(spacing: 0) {
+            if model.view == .artists {
                 ArtistGrid(model: model, covers: model.covers, palette: palette)
-                    .frame(width: AlbumsGlass.width - AlbumsGlass.artistRiffle)
-                CabinetStage(model: model, flow: model.flow, covers: model.covers, palette: palette,
-                             layout: CabinetLayout(column: CGSize(width: AlbumsGlass.artistRiffle, height: CabinetLayout.height)))
+                    .frame(width: AlbumsGlass.width - AlbumsGlass.gridColumn)
+                CabinetStage(model: model, flow: model.flow, covers: model.covers, palette: palette, layout: column)
+            } else {
+                AlbumGrid(model: model, covers: model.covers, picked: model.pickedFront, palette: palette)
+                    .frame(width: AlbumsGlass.width - AlbumsGlass.gridColumn)
+                AlbumSongs(model: model, covers: model.covers, picked: model.pickedFront, layout: column)
             }
-        } else {
-            AlbumGrid(model: model, covers: model.covers, picked: model.pickedFront, palette: palette)
         }
+    }
+}
+
+/// The songs of the album picked in the grid of Albums, in the column on its right, drawn like the back of a turned
+/// cover, as wide as the front cover of the upright riffle that the same column holds in Artists. A click on a song
+/// plays the album from it, ⌥↑ and ⌥↓ move the highlight, and Return plays from the highlighted song.
+private struct AlbumSongs: View {
+    @ObservedObject var model: AlbumCabinetModel
+    @ObservedObject var covers: CabinetCovers
+    @ObservedObject var picked: PickedFront
+    let layout: CabinetLayout
+
+    var body: some View {
+        let width = layout.side
+        // As far from the top and the bottom of the column as from its sides.
+        let margin = ((layout.size.width - width) / 2).rounded()
+        let album = model.shown.indices.contains(picked.index) ? model.shown[picked.index] : nil
+        ZStack {
+            if let album {
+                // The grid has the album's cover as a tile, and the riffle as a sleeve when it showed it last.
+                CabinetBackContent(album: album, cover: covers.tiles[album.id] ?? covers.clean[album.id], side: width,
+                                   height: layout.size.height - 2 * margin, radius: layout.radius,
+                                   playing: model.playing?.standardizedFileURL.path, selection: model.backSelection, keysHeard: model.keysHeard,
+                                   key: { [model] in model.songKey(album, $0)?.short },
+                                   play: { [model] in model.playBackSong($0) }, heading: { _ in })
+                    .equatable()
+                    // Each album gets a list of its own, which starts at its top or at the song that plays, and the
+                    // lists cross-fade, in a card that keeps its size.
+                    .id(album.id)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: album?.id)
+        .frame(width: layout.size.width, height: layout.size.height)
     }
 }
 
@@ -2141,9 +2213,9 @@ private struct ArtistGrid: View {
         let picked = artists.firstIndex { $0.id == model.artist } ?? 0
         Group {
             if renderingPreview {
-                let range = gridRows(count: artists.count, picked: picked, columns: CabinetGrid.artistColumns, height: CabinetLayout.height,
+                let range = gridRows(count: artists.count, picked: picked, columns: CabinetGrid.columns, height: CabinetLayout.height,
                                      rowHeight: Self.rowHeight)
-                LazyVGrid(columns: gridColumns(CabinetGrid.artistColumns), spacing: CabinetGrid.rowSpacing) {
+                LazyVGrid(columns: gridColumns(CabinetGrid.columns), spacing: CabinetGrid.rowSpacing) {
                     ForEach(Array(range), id: \.self) { tile(artists[$0]) }
                 }
                 .padding(.vertical, 10)
@@ -2153,7 +2225,7 @@ private struct ArtistGrid: View {
             } else {
                 ScrollViewReader { reader in
                     ScrollView(.vertical) {
-                        LazyVGrid(columns: gridColumns(CabinetGrid.artistColumns), spacing: CabinetGrid.rowSpacing) {
+                        LazyVGrid(columns: gridColumns(CabinetGrid.columns), spacing: CabinetGrid.rowSpacing) {
                             ForEach(artists) { tile($0).id($0.id) }
                         }
                         .padding(.vertical, 10)
@@ -2756,10 +2828,13 @@ private struct CabinetSleeve: View, Equatable {
 /// songs in a list that scrolls inside the cover, over the cover blurred under a veil. A click on a song plays the album
 /// from it, and the song that Muskey Player plays has a speaker in place of its number. Its contents change only with
 /// the album, the song that plays and the highlight, so a frame of the turn moves them without building the list again.
+/// The column of songs beside the grid of Albums draws the same back, taller than wide.
 private struct CabinetBackContent: View, Equatable {
     let album: MacAlbum
     let cover: NSImage?
     let side: CGFloat
+    /// Taller than `side` in the column beside the grid of Albums, as tall as wide on a cover.
+    var height: CGFloat? = nil
     let radius: CGFloat
     /// The path of the file that Muskey Player plays.
     let playing: String?
@@ -2776,8 +2851,8 @@ private struct CabinetBackContent: View, Equatable {
     @State private var hovered: Int?
 
     static func == (a: Self, b: Self) -> Bool {
-        a.album == b.album && a.cover === b.cover && a.side == b.side && a.radius == b.radius && a.playing == b.playing
-            && a.selection == b.selection && a.keysHeard == b.keysHeard
+        a.album == b.album && a.cover === b.cover && a.side == b.side && a.height == b.height && a.radius == b.radius
+            && a.playing == b.playing && a.selection == b.selection && a.keysHeard == b.keysHeard
     }
 
     var body: some View {
@@ -2785,8 +2860,9 @@ private struct CabinetBackContent: View, Equatable {
         let inset = max(14, (side * 0.055).rounded())
         let palette = Palette.of(colorScheme)
         let keys = album.songs.map(key)
+        let tall = height ?? side
         ZStack {
-            CabinetShadow(side: side, corner: radius, blur: side * 0.035, drop: side * 0.025)
+            CabinetShadow(side: side, height: tall, corner: radius, blur: side * 0.035, drop: side * 0.025)
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(album.title)
@@ -2816,13 +2892,13 @@ private struct CabinetBackContent: View, Equatable {
                                        startPoint: .top, endPoint: .bottom)
                     }
             }
-            .frame(width: side, height: side)
-            .background { backdrop }
+            .frame(width: side, height: tall)
+            .background { backdrop(tall) }
             .clipShape(shape)
             // The paper edge of the front.
             .overlay { shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.75) }
         }
-        .frame(width: side, height: side)
+        .frame(width: side, height: tall)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Tracks")
     }
@@ -2906,7 +2982,7 @@ private struct CabinetBackContent: View, Equatable {
 
     /// The cover blurred to its colours, under a veil of white or black that keeps the text readable over it, as the
     /// iPhone's back has. Without a cover, the plain colour of the glass.
-    private var backdrop: some View {
+    private func backdrop(_ tall: CGFloat) -> some View {
         let dark = colorScheme == .dark
         return ZStack {
             Color(white: dark ? 0.16 : 0.9)
@@ -2914,7 +2990,7 @@ private struct CabinetBackContent: View, Equatable {
                 Image(nsImage: cover)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: side, height: side)
+                    .frame(width: side, height: tall)
                     .blur(radius: side * 0.08, opaque: true)
                     // The blur darkens the edges; a little larger, they stay outside the sleeve.
                     .scaleEffect(1.15)
@@ -2922,7 +2998,7 @@ private struct CabinetBackContent: View, Equatable {
             // As strong as the iPhone's veil gets over a bright cover under light text, or a dark one under dark text.
             (dark ? Color.black : Color.white).opacity(0.62)
         }
-        .frame(width: side, height: side)
+        .frame(width: side, height: tall)
         .clipped()
         .drawingGroup()
         .allowsHitTesting(false)
@@ -2934,6 +3010,8 @@ private struct CabinetBackContent: View, Equatable {
 /// the cover does. A live shadow would be drawn offscreen again on every frame of a riffle.
 private struct CabinetShadow: View {
     let side: CGFloat
+    /// Taller than `side` under the column of songs beside the grid of Albums, as tall as wide under a sleeve.
+    var height: CGFloat? = nil
     let corner: CGFloat
     /// The blur's standard deviation and the shadow's drop, in points.
     let blur: CGFloat
@@ -2944,29 +3022,30 @@ private struct CabinetShadow: View {
 
     var body: some View {
         let pad = blur * 3 + drop
-        if let image = Self.image(side: side, corner: corner, blur: blur, drop: drop, pad: pad) {
+        let tall = height ?? side
+        if let image = Self.image(side: side, height: tall, corner: corner, blur: blur, drop: drop, pad: pad) {
             Image(nsImage: image)
                 .resizable()
-                .frame(width: side + pad * 2, height: side + pad * 2)
+                .frame(width: side + pad * 2, height: tall + pad * 2)
                 // The iPhone's two strengths, on a shadow drawn at full strength.
                 .opacity(colorScheme == .dark ? 0.4 : 0.14)
                 .allowsHitTesting(false)
         }
     }
 
-    @MainActor private static func image(side: CGFloat, corner: CGFloat, blur: CGFloat, drop: CGFloat, pad: CGFloat) -> NSImage? {
-        let key = "\(Int(side * 4))|\(Int(corner * 4))|\(Int(blur * 4))|\(Int(drop * 4))"
+    @MainActor private static func image(side: CGFloat, height: CGFloat, corner: CGFloat, blur: CGFloat, drop: CGFloat, pad: CGFloat) -> NSImage? {
+        let key = "\(Int(side * 4))|\(Int(height * 4))|\(Int(corner * 4))|\(Int(blur * 4))|\(Int(drop * 4))"
         if let image = cache[key] { return image }
         let scale: CGFloat = 2
-        let size = side + pad * 2
-        let pixels = Int((size * scale).rounded(.up))
+        let size = CGSize(width: side + pad * 2, height: height + pad * 2)
+        let pixels = (width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)))
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+              let context = CGContext(data: nil, width: pixels.width, height: pixels.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
         context.scaleBy(x: scale, y: scale)
         // CoreGraphics counts up from the bottom, so the drop lowers the shape.
-        let shape = CGRect(x: pad, y: pad - drop, width: side, height: side)
+        let shape = CGRect(x: pad, y: pad - drop, width: side, height: height)
         context.addPath(CGPath(roundedRect: shape, cornerWidth: corner, cornerHeight: corner, transform: nil))
         context.setFillColor(.black)
         context.fillPath()
@@ -2974,7 +3053,7 @@ private struct CabinetShadow: View {
         let source = CIImage(cgImage: solid)
         let blurred = source.clampedToExtent().applyingGaussianBlur(sigma: Double(blur * scale)).cropped(to: source.extent)
         guard let cg = CIContext().createCGImage(blurred, from: source.extent) else { return nil }
-        let image = NSImage(cgImage: cg, size: NSSize(width: size, height: size))
+        let image = NSImage(cgImage: cg, size: size)
         cache[key] = image
         return image
     }
@@ -3411,6 +3490,7 @@ final class CabinetInputView: NSView {
         ("artists-albums", 1, true, .ready, .artists, .artist), ("artists-plays", 1, true, .ready, .artists, .artist), ("recents", nil, true, .ready, .recents, .artist),
         ("recents-empty", nil, true, .ready, .recents, .artist),
         ("grid", 9, true, .ready, .albums, .artist), ("grid-nocovers", 2, false, .ready, .albums, .artist),
+        ("grid-songs", 9, true, .ready, .albums, .artist),
         ("artists-grid", 3, true, .ready, .artists, .artist), ("artists-grid-riffle", 4.45, true, .ready, .artists, .artist),
         ("artists-grid-few", 1, true, .ready, .artists, .artist), ("artists-grid-one", 0, true, .ready, .artists, .artist),
         ("few", 4, true, .ready, .albums, .artist), ("few-riffle", 4.45, true, .ready, .albums, .artist), ("few-start", 0, true, .ready, .albums, .artist),
@@ -3460,8 +3540,9 @@ final class CabinetInputView: NSView {
                     }
                 }
                 if let position { model.flow.stand(at: position) }
-                if let share = turned[name], let album = model.frontAlbum {
-                    model.flow.holdFlip(id: album.id, at: share)
+                // The column beside the grid of Albums lists the songs of the album picked, as the back of a turned cover.
+                if turned[name] != nil || name == "grid-songs", let album = model.frontAlbum {
+                    if let share = turned[name] { model.flow.holdFlip(id: album.id, at: share) }
                     // The third song plays, and a few songs have a key known.
                     model.playing = album.songs.dropFirst(2).first?.url
                     model.songKey = { _, song in
@@ -3469,6 +3550,8 @@ final class CabinetInputView: NSView {
                     }
                     // ↓ twice highlights the second song.
                     if name == "flipped-picked" { for _ in 0 ..< 2 { _ = model.handleBackKey(kVK_DownArrow) } }
+                    // ⌥↓ twice highlights the second song beside the grid.
+                    if name == "grid-songs" { for _ in 0 ..< 2 { model.stepSong(1) } }
                 }
                 let content = HUDView(model: hud)
                     .frame(width: HUDPanel.size.width, height: HUDPanel.size.height)

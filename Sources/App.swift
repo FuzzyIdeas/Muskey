@@ -3046,14 +3046,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 inWindow ? closeLibrary(keepingHUD: code == kVK_ANSI_L) : closeAlbums()
                 return true
             }
-            // ⌥↑ and ⌥↓ step the upright riffle beside the grid of Artists, whose arrows move between the artists.
+            // ⌥↑ and ⌥↓ step the column beside the grid, whose arrows move between its tiles: the upright riffle of
+            // Artists, and the highlight on the songs of Albums.
             if flags == .option {
-                guard albums.view == .artists, albums.layout == .grid, code == kVK_UpArrow || code == kVK_DownArrow else { return false }
-                albums.step(code == kVK_UpArrow ? -1 : 1)
+                guard albums.layout == .grid, code == kVK_UpArrow || code == kVK_DownArrow else { return false }
+                let by = code == kVK_UpArrow ? -1 : 1
+                switch albums.view {
+                case .artists: albums.step(by)
+                case .albums: albums.stepSong(by)
+                case .recents, .downloads: return false
+                }
                 return true
             }
             guard flags.isEmpty || flags == .shift else { return false }
-            // A cover of the riffle turned over to its songs takes Escape, T, ↑, ↓ and Return first.
+            // A cover of the riffle turned over to its songs takes Escape, T, ↑, ↓ and Return first, and the songs beside
+            // the grid of Albums take Return and Escape while one is highlighted.
             if flags.isEmpty, albums.handleBackKey(code) { return true }
             if code == kVK_Escape {
                 // A window stays open on Escape, as other windows do.
@@ -3113,8 +3120,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func handleAlbumsGridKey(_ code: Int, flags: NSEvent.ModifierFlags) -> Bool {
         MainActor.assumeIsolated {
             let albums = model.library
+            let row = CabinetGrid.columns
             if albums.view == .artists {
-                let row = CabinetGrid.artistColumns
                 switch code {
                 case kVK_LeftArrow: albums.stepArtist(-1)
                 case kVK_RightArrow: albums.stepArtist(1)
@@ -3127,7 +3134,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return true
             }
-            let row = CabinetGrid.columns
             switch code {
             case kVK_LeftArrow: albums.gridStep(-1)
             case kVK_RightArrow: albums.gridStep(1)
