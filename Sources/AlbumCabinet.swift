@@ -1976,6 +1976,8 @@ private struct AlbumSongs: View {
         }
         .animation(.easeOut(duration: 0.15), value: album?.id)
         .frame(width: layout.size.width, height: layout.size.height)
+        // A press here scrolls the list or plays a song, and doesn't move the HUD.
+        .keepsDrag()
     }
 }
 
