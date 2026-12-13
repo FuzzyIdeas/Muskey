@@ -95,6 +95,12 @@ enum TagTableSelfTest {
         report.check(m.editing == nil, "typing: a letter doesn't start an edit of the track number")
         m.undo()
         report.check(m.rows[0].value(.artist) == "June Harlow" && m.edits().isEmpty, "undo: ⌘Z takes the typed text back")
+        let unchanged = TagSheetModel(table: m, title: "Harbour")
+        report.check(unchanged.canSave && unchanged.saveTitle == "Save", "save: Save works without edits, and closes the sheet then")
+        let adding = TagSheetModel(table: m, title: "Harbour", kind: .adding("test"))
+        report.check(!adding.canSave, "save: an album that downloads saves once its add ended")
+        adding.ready = true
+        report.check(adding.canSave, "save: an album whose add ended saves without edits")
 
         // The album's fields
         m = sample()

@@ -155,12 +155,13 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
         }
         sheet.downloaded = status.completed
         sheet.total = status.total
+        // Save waits for every song to be tried, also when the library had them all, and Keep for a song to keep.
+        sheet.ready = status.done && (!waits || !job.files.isEmpty)
         if status.done {
-            sheet.ready = !job.files.isEmpty
             if TagSheet.shared.sheet === sheet { TagSheet.shared.resize() }
             // An album in the library whose sheet was closed needs it no more, and one that wrote nothing has nothing
-            // to save or keep.
-            if job.files.isEmpty || !waits && TagSheet.shared.sheet !== sheet { reviews[job.id] = nil }
+            // to keep. A sheet that shows stays, for its Save.
+            if TagSheet.shared.sheet !== sheet, job.files.isEmpty || !waits { reviews[job.id] = nil }
         }
         return waits
     }

@@ -259,6 +259,7 @@ enum DownloadCancelSelfTest {
         let knownSheet = sheets.byJob[known.id]
         report(knownEnded && known.status.skipped == 3 && knownSheet.map { $0.downloaded == 3 && $0.total == 3 && $0.written == 0 } == true,
                "album sheet      an album that the library has whole reads \(knownSheet.map { "\($0.downloaded) of \($0.total) songs" } ?? "no sheet")")
+        report(knownSheet.map { $0.ready && $0.canSave && !$0.table.hasChanges } == true, "album sheet      Save works once the add ended, without edits")
         adder.librarySongs = library
         adder.onChange = { active.update($0) }
         adder.onWritten = { _ in }

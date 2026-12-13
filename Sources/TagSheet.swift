@@ -27,7 +27,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     @Published var total = 0
     /// Songs that the add wrote, which Keep keeps.
     @Published var written = 0
-    /// The review's album ended, with its songs waiting in Downloads.
+    /// The album's add ended, so Save writes its songs, or Keep keeps the songs that wait in Downloads.
     @Published var ready = false
     /// Escape was pressed once over changes that aren't saved.
     var warned = false
@@ -48,11 +48,12 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
         return count == 0 ? "Save" : "Save \(count) \(count == 1 ? "Song" : "Songs")"
     }
 
+    /// Save works without edits too, and only closes the sheet then, since people press Save after looking over the
+    /// tags rather than Close.
     var canSave: Bool {
         switch kind {
-        case .edit: table.hasChanges && !table.busy
-        case .review: ready && !table.busy
-        case .adding: ready && table.hasChanges && !table.busy
+        case .edit: !table.busy
+        case .review, .adding: ready && !table.busy
         }
     }
 }
