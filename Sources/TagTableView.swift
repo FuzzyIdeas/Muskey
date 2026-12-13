@@ -10,7 +10,7 @@ enum TagGrid {
     static let grip: CGFloat = 24
     static let inset: CGFloat = 10
     /// The site pill and the Keep and ✕ buttons of a download.
-    static let source: CGFloat = 104
+    static let source: CGFloat = 118
     static let actions: CGFloat = 98
     /// The progress of a song of an album that downloads.
     static let progress: CGFloat = 84
@@ -313,7 +313,8 @@ private struct TagRowView: View {
                         .padding(.horizontal, 8)
                         .frame(height: 20)
                         .background(Capsule().fill(palette.ink.opacity(0.07)))
-                        .fixedSize()
+                        // The pill of a long site name is cut before the buttons are.
+                        .layoutPriority(-1)
                 }
                 Spacer(minLength: 0)
                 if let failure = row.failure {
@@ -326,6 +327,7 @@ private struct TagRowView: View {
                             .padding(.horizontal, 11)
                             .frame(height: 22)
                             .background(Capsule().fill(palette.ink.opacity(selectedRow ? 0.14 : 0.08)))
+                            .fixedSize()
                     }
                     .buttonStyle(.plain)
                     .help("Keep in the library (⌘↩)")

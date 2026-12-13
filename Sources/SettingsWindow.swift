@@ -406,6 +406,7 @@ private struct LibraryPane: View {
             Section("Downloads") {
                 DownloadFolderPicker(prefs: prefs)
                 AddToMusicRow(prefs: prefs)
+                Toggle("Play downloaded songs", isOn: $prefs.playDownloads)
             }
             Section("Library") {
                 // What the library opens on. Each is also picked in the vinyl cabinet, which keeps the last pick.

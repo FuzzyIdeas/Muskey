@@ -2528,9 +2528,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// A song of the link hotkey downloaded and waits for Keep: it plays at once, and its tags show on the back of the
-    /// record.
+    /// record. With Play downloaded songs off, it only waits in Downloads, with its pill and the count on the HUD.
     private func downloadWaits(_ url: URL) {
         MainActor.assumeIsolated {
+            guard Preferences.shared.playDownloads else { return log("downloads: the song waits in Downloads without playing") }
             open([url])
             guard let song = WaitingDownloads.shared.song(at: url) else { return }
             Task { @MainActor [weak self] in

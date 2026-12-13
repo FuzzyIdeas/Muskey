@@ -448,6 +448,11 @@ final class Preferences: ObservableObject {
     @Published var addToMusic: Bool {
         didSet { defaults.set(addToMusic, forKey: "addToMusic") }
     }
+    /// Settings > Library > Play downloaded songs: a song of the link hotkey plays as soon as it downloads, with its tags on
+    /// the back of the record. Off, it only waits in Downloads. On by default.
+    @Published var playDownloads: Bool {
+        didSet { defaults.set(playDownloads, forKey: "playDownloads") }
+    }
     /// Settings > Library > Download folder: where the link hotkey adds songs and albums, by path. Nil for Automatic, the
     /// Synced folder or else the first music folder, which is also used while the picked folder can't be reached.
     @Published var downloadFolder: String? {
@@ -574,6 +579,7 @@ final class Preferences: ObservableObject {
         }
         remoteFolders = folders
         addToMusic = defaults.bool(forKey: "addToMusic")
+        playDownloads = defaults.object(forKey: "playDownloads") as? Bool ?? true
         downloadFolder = defaults.string(forKey: "downloadFolder")
         wornSleeves = defaults.object(forKey: "wornSleeves") as? Bool ?? true
         remoteSyncFolder = defaults.string(forKey: WebSync.folderKey)
