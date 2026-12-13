@@ -317,9 +317,9 @@ private struct QueueLabelStyle: LabelStyle {
 }
 
 /// The heading over an open album's songs: the artist, which plays all of the artist's albums on a tap, Queue, which
-/// adds the album to the Queue, and the More menu, which hides or deletes the album or its artist. The sleeves keep
-/// their long press for opening the album, so these actions live here. A Delete that failed shows its red pill here in
-/// place of Queue and More.
+/// adds the album to the Queue, the ↗ button with the album and its artist on other sites, and the More menu, which
+/// hides or deletes the album or its artist. The sleeves keep their long press for opening the album, so these actions
+/// live here. A Delete that failed shows its red pill here in place of Queue and More.
 struct SongsOpenAlbumHeader: View {
     let album: Album
     let state: SongsState
@@ -344,20 +344,22 @@ struct SongsOpenAlbumHeader: View {
                 if !queueInMore {
                     queueButton(compact: crowded)
                 }
+                if !crowded {
+                    OpenInButton(subjects: OpenIn.album(album))
+                }
                 SongsMoreMenu {
                     if queueInMore {
                         Button { state.queueAlbum(album) } label: {
                             Label("Queue Album", systemImage: "text.line.last.and.arrowtriangle.forward")
                         }
-                        Divider()
                     }
-                    // A folder without tags is named after the folder, and Singles and Live collect several albums,
-                    // which no other site knows.
-                    if !album.untagged {
-                        if album.shelf == nil {
-                            OutLinkMenuSection(subject: .album(album.title, artist: album.artist, source: album.sourceLink), header: "Links")
-                        }
-                        OutLinkMenuSection(subject: .artist(album.artist), header: album.artist)
+                    // Beside Full Album, the ↗ button would leave the artist's name no width, so Open in moves here.
+                    let openInMore = crowded && !OpenIn.album(album).isEmpty
+                    if openInMore {
+                        OpenInMenu(subjects: OpenIn.album(album))
+                    }
+                    if queueInMore || openInMore {
+                        Divider()
                     }
                     Button { state.editTags(album) } label: { Label("Edit Album", systemImage: "pencil") }
                     Button { state.hide(.album(album)) } label: { Label("Hide Album", systemImage: "eye.slash") }

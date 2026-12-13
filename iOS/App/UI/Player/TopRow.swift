@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// The top row, always reserved: Songs on the left, which turns the page over (or closes the notes), the title when
-/// the Song title setting puts it here or the activity pill, and Share on the right.
+/// the Song title setting puts it here or the activity pill, and Open in and Share on the right.
 struct TopRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.turnPage) private var turnPage
@@ -40,6 +40,9 @@ struct TopRow: View {
                 ActivityPill()
             }
             .frame(maxWidth: .infinity)
+            // Its place stays taken without a song, as Share's does, so the title doesn't move when one loads.
+            OpenInButton(subjects: model.player.song.map { OpenIn.song($0) } ?? [], style: .glass)
+                .frame(width: 44, height: 44)
             ShareButton(ui: ui)
                 .opacity(model.player.song == nil ? 0 : 1)
                 .allowsHitTesting(model.player.song != nil)

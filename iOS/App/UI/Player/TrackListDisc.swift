@@ -196,6 +196,9 @@ struct TrackListDisc: View {
             }
             .lineLimit(1)
             Spacer(minLength: 0)
+            // Level with the text of Analyze and the length beside it.
+            OpenInButton(subjects: list.subjects)
+                .alignmentGuide(.lastTextBaseline) { $0[VerticalAlignment.center] + 4 }
             SongsAnalyzeButton(songs: list.songs)
             if total > 0 {
                 Text(timeText(total))
@@ -251,6 +254,7 @@ struct TrackListDisc: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu { OpenInMenu(subjects: OpenIn.song(song)) }
         .accessibilityAddTraits(current ? [.isSelected] : [])
         .accessibilityIdentifier("track-\(song.title)")
     }
@@ -294,6 +298,8 @@ private struct TrackList {
     var artist: String?
     /// The rows carry the artist too, where the songs come from different artists.
     var showsArtist: Bool
+    /// The album or the artist that the list names, for Open in. Nothing for the queue, Recents and folders.
+    var subjects: [LinkSubject] = []
 
     @MainActor
     init(player: Player, library: Library) {
@@ -305,8 +311,10 @@ private struct TrackList {
             let album = library.album(id: id)
             name = album?.title ?? player.song?.album ?? ""
             artist = album?.artist ?? player.song?.artist
+            subjects = album.map { OpenIn.album($0) } ?? []
         case let .artist(artist):
             name = artist
+            subjects = OpenIn.artist(artist)
         case .queue:
             name = "Queue"
             showsArtist = true
@@ -323,6 +331,7 @@ private struct TrackList {
                 artist = album.artist
                 songs = album.songs
                 context = .album(id: album.id)
+                subjects = OpenIn.album(album)
             } else {
                 name = player.song?.album ?? ""
             }

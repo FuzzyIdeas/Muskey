@@ -371,6 +371,10 @@ private struct PadRailMore: View {
                             SongsRecord(song: song, size: 64, spinning: model.player.song?.id == song.id && model.player.isPlaying)
                         }
                         .buttonStyle(SongsPressStyle())
+                        .contextMenu {
+                            Button { state.enqueue([song]) } label: { Label("Queue", systemImage: "text.line.last.and.arrowtriangle.forward") }
+                            OpenInMenu(subjects: OpenIn.song(song))
+                        }
                         .accessibilityLabel(song.title)
                         .accessibilityValue(song.artist)
                         .accessibilityIdentifier("railRecent.\(song.title)")

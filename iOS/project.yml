@@ -74,6 +74,9 @@ targets:
         group: Mac
       - path: ../Sources/OnlineLinks.swift
         group: Mac
+      # What the Open in menus offer for a song, an album or an artist.
+      - path: ../Sources/OpenIn.swift
+        group: Mac
       # The vinyl cabinet's motion and geometry, the same as the Mac's album cabinet.
       - path: ../Sources/SleeveFlow.swift
         group: Mac

@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The record of the song that is loaded, floating at the bottom right of the songs face and its folders. It turns
-/// while the song plays and rests while it is paused, and a tap turns the page back to the player.
+/// while the song plays and rests while it is paused, and a tap turns the page back to the player. A long press opens
+/// the song on other sites.
 struct SongsMiniPlayer: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
@@ -33,6 +34,7 @@ struct SongsMiniPlayer: View {
                         .contentShape(.circle)
                 }
                 .buttonStyle(SongsPressStyle())
+                .contextMenu { OpenInMenu(subjects: OpenIn.song(song)) }
                 .accessibilityLabel("Now Playing")
                 .accessibilityValue(song.title)
                 .accessibilityIdentifier("miniPlayer")

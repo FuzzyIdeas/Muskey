@@ -16,34 +16,69 @@ extension Album {
     var sourceLink: String? { shelf == nil ? SourceLinks.albumSource(songs.map(\.albumSourceLink)) : nil }
 }
 
-enum OutLinkOpener {
-    /// Opens the link, or the page that Noiseblend names for a Spotify search with Online key lookup on the Mac.
-    @MainActor static func open(_ link: OutLink, for subject: LinkSubject, with openURL: OpenURLAction) {
-        Task { @MainActor in
-            let address = await OnlineLinks.shared.open(link, for: subject)
-            if let url = URL(string: address) { openURL(url) }
-        }
+extension OpenIn {
+    /// A song, its album and its artist, by the song's tags. A file without tags is named after its folder, which no
+    /// other site knows, so it goes by its title alone, and an album named after the folder gets no section.
+    static func song(_ song: Song) -> [LinkSubject] {
+        let untagged = song.untagged == true
+        return self.song(song.title, artist: song.artist, album: song.albumFromFolder == true ? nil : song.album,
+                         duration: song.duration, source: song.sourceLink, albumSource: song.albumSourceLink, untagged: untagged)
     }
 
-    static func symbol(_ link: OutLink) -> String { SourceLinks.isSearch(link) ? "magnifyingglass" : "arrow.up.right" }
+    /// An album and its artist. Singles and Live get their artist only, and a folder without tags nothing.
+    static func album(_ album: Album) -> [LinkSubject] {
+        self.album(album.title, artist: album.artist, source: album.sourceLink, untagged: album.untagged, shelf: album.shelf != nil)
+    }
 }
 
-/// A section of a menu with the links of a song, an album or an artist: the page that it was downloaded from, YouTube,
-/// Spotify and Noiseblend.
-struct OutLinkMenuSection: View {
-    let subject: LinkSubject
-    let header: String
-    @Environment(\.openURL) private var openURL
+/// The ↗ button of a song, an album or an artist: a menu of its links on other sites, in sections named after the
+/// song, its album and its artist. Nothing for an item without links.
+struct OpenInButton: View {
+    enum Style {
+        /// A capsule like the More button of a heading.
+        case heading
+        /// A round glass button like the others of the player's top row.
+        case glass
+    }
+
+    let subjects: [LinkSubject]
+    var style = Style.heading
 
     var body: some View {
-        let links = OnlineLinks.shared.links(for: subject)
-        if !links.isEmpty {
-            Section(header) {
-                ForEach(links) { link in
-                    Button { OutLinkOpener.open(link, for: subject, with: openURL) } label: {
-                        Label(link.title, systemImage: OutLinkOpener.symbol(link))
-                    }
+        let sections = OpenIn.sections(subjects)
+        if !sections.isEmpty {
+            switch style {
+            case .heading:
+                Menu {
+                    OpenInMenuSections(sections: sections)
+                } label: {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Theme.muted)
+                        .frame(width: 34, height: 26)
+                        .background(Theme.fill, in: .capsule)
+                        .contentShape(.capsule)
                 }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .fixedSize()
+                .accessibilityLabel("Open in")
+                .accessibilityIdentifier("open-in")
+            case .glass:
+                Menu {
+                    OpenInMenuSections(sections: sections)
+                } label: {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Theme.muted)
+                        .frame(width: 44, height: 44)
+                        .contentShape(.circle)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("Open in")
+                .accessibilityIdentifier("open-in")
             }
         }
     }
@@ -63,9 +98,9 @@ struct LinksSection: View {
                     SectionLabel(text: "Links")
                     HStack(spacing: 6) {
                         ForEach(links) { link in
-                            Button { OutLinkOpener.open(link, for: subject, with: openURL) } label: {
+                            Button { OpenIn.open(link, for: subject, with: openURL) } label: {
                                 HStack(spacing: 5) {
-                                    Image(systemName: OutLinkOpener.symbol(link))
+                                    Image(systemName: OpenIn.symbol(link))
                                         .font(.system(size: 10, weight: .bold))
                                     Text(link.title)
                                         .font(Theme.font(14, .bold))

@@ -410,6 +410,7 @@ struct SongsRecentRecord: View {
                 Button { state.keep(song) } label: { Label("Keep on iPhone", systemImage: "arrow.down.circle") }
             }
             Button { state.editTags(song, in: model.library.recents) } label: { Label("Edit", systemImage: "pencil") }
+            OpenInMenu(subjects: OpenIn.song(song))
             Button { state.hide(.song(song)) } label: { Label("Hide", systemImage: "eye.slash") }
             Button(role: .destructive) { state.askDelete([song], name: song.title, from: .song(song.id)) } label: {
                 Label("Delete", systemImage: "trash")
@@ -461,6 +462,7 @@ private struct SongsSearchSections: View {
                                 Button { state.queueAlbum(album) } label: { Label("Queue", systemImage: "text.line.last.and.arrowtriangle.forward") }
                                 Button { state.reveal(album) } label: { Label("Show in Library", systemImage: "square.stack") }
                                 Button { state.editTags(album) } label: { Label("Edit Album", systemImage: "pencil") }
+                                OpenInMenu(subjects: OpenIn.album(album))
                             }
                             .accessibilityIdentifier("search-album.\(album.title)")
                             .listRowBackground(Theme.card)
@@ -471,6 +473,7 @@ private struct SongsSearchSections: View {
                                 if let first = albums.first {
                                     Button { state.reveal(first) } label: { Label("Show in Library", systemImage: "square.stack") }
                                 }
+                                OpenInMenu(subjects: OpenIn.artist(name))
                             }
                             .accessibilityIdentifier("search-artist.\(name)")
                             .listRowBackground(Theme.card)
