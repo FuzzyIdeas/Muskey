@@ -4059,6 +4059,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.$track.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.syncMini() } }.store(in: &prefChanges)
         model.$lyricsShown.dropFirst().removeDuplicates().sink { [weak self] _ in DispatchQueue.main.async { self?.syncChords() } }.store(in: &prefChanges)
         mini.onHide = { [weak self] in self?.hideMiniPlayer() }
+        mini.onLibrary = { [weak self] in self?.showLibrary() }
         mini.onShowHUD = { [weak self] in self?.pickKey() }
         mini.onSettings = { [weak self] in
             SettingsRoute.shared.pane = .mini

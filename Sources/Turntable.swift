@@ -223,6 +223,17 @@ struct RecordActions {
     /// Starts the song over, from a double click on the record.
     var restart: () -> Void = {}
     var restartable = false
+    /// Buttons on the top and the bottom of the groove, on the mini player's record.
+    var grooveTop: GrooveButton?
+    var grooveBottom: GrooveButton?
+}
+
+/// A button on the outer part of the record's groove, above or below the cover.
+struct GrooveButton {
+    let symbol: String
+    let help: String
+    let label: String
+    let action: () -> Void
 }
 
 /// A seek while the stems are separated as the song plays: the output is quiet until the stems of the new place are
@@ -329,6 +340,10 @@ struct RecordControls: ViewModifier {
             .overlay {
                 if shown {
                     ZStack {
+                        // Under the other buttons, which it never overlaps, so their hover stays theirs.
+                        if actions.grooveTop != nil || actions.grooveBottom != nil {
+                            GrooveButtons(top: actions.grooveTop, bottom: actions.grooveBottom, diameter: diameter, glyph: rim * 0.42)
+                        }
                         CoverButton(size: cover, glyph: glyph, playing: playing, action: click) { coverHovered = $0 }
                         RimGlyph(symbol: "backward.end.fill", size: rim, help: "Play the previous song", label: "Previous song") { actions.skip(-1) }
                             .offset(x: -spread, y: -lift)
@@ -422,6 +437,90 @@ private struct CoverButton: View {
         .onHover(perform: hover)
         .help(playing ? "Pause" : "Play")
         .accessibilityLabel(playing ? "Pause" : "Play")
+    }
+}
+
+/// The buttons on the outer part of the groove, above and below the cover: an arc of the record's edge with a bare glyph
+/// in it, and the accent red in the arc while the pointer is over it. They keep clear of the cover by an eighth of the
+/// record, so a click a little above or below the cover still plays or pauses. Hover and tooltips go by a view's frame,
+/// which is the whole record here, so the pointer is checked against the arcs, and each tooltip sits on its glyph.
+private struct GrooveButtons: View {
+    let top: GrooveButton?
+    let bottom: GrooveButton?
+    let diameter: CGFloat
+    let glyph: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+    /// The arc under the pointer: true for the top one, false for the bottom one.
+    @State private var hot: Bool?
+
+    /// The inner edge of the arcs, against the record's radius.
+    static let inner: CGFloat = 0.75
+    /// Degrees on each side of the top or the bottom, which leave previous and next on the sides clear.
+    static let half: Double = 40
+    /// Where the glyphs sit, against the record's radius.
+    static let glyphRadius: CGFloat = 0.83
+
+    private func shape(top: Bool) -> GrooveArcShape { GrooveArcShape(inner: Self.inner, top: top, half: Self.half) }
+
+    var body: some View {
+        ZStack {
+            if let top { arc(top, top: true) }
+            if let bottom { arc(bottom, top: false) }
+        }
+        .frame(width: diameter, height: diameter)
+        .onContinuousHover { phase in
+            switch phase {
+            case let .active(point): hot = arc(at: point)
+            case .ended: hot = nil
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: hot)
+    }
+
+    private func arc(at point: CGPoint) -> Bool? {
+        let rect = CGRect(x: 0, y: 0, width: diameter, height: diameter)
+        if top != nil, shape(top: true).path(in: rect).contains(point) { return true }
+        if bottom != nil, shape(top: false).path(in: rect).contains(point) { return false }
+        return nil
+    }
+
+    private func arc(_ button: GrooveButton, top: Bool) -> some View {
+        let lit = hot == top
+        return Button(action: button.action) {
+            ZStack {
+                shape(top: top).fill(StripColors.tint(.red, strong: true, colorScheme).opacity(lit ? 0.55 : 0))
+                Image(systemName: button.symbol)
+                    .font(.system(size: min(glyph, diameter * (1 - Self.inner) / 2 * 0.7), weight: .bold))
+                    .foregroundStyle(.white.opacity(lit ? 1 : 0.85))
+                    .shadow(color: .black.opacity(0.4), radius: 2)
+                    .help(button.help)
+                    // A little in from the middle of the arc, which keeps the taller glyphs off the record's edge.
+                    .offset(y: (top ? -1 : 1) * diameter / 2 * Self.glyphRadius)
+            }
+            .frame(width: diameter, height: diameter)
+            .contentShape(shape(top: top))
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .accessibilityLabel(button.label)
+    }
+}
+
+/// The part of a ring between `inner` and the edge, `half` degrees on each side of the top or the bottom.
+private struct GrooveArcShape: Shape {
+    let inner: CGFloat
+    let top: Bool
+    let half: Double
+
+    func path(in rect: CGRect) -> Path {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let radius = min(rect.width, rect.height) / 2
+        let middle: Double = top ? -90 : 90
+        var path = Path()
+        path.addArc(center: center, radius: radius, startAngle: .degrees(middle - half), endAngle: .degrees(middle + half), clockwise: false)
+        path.addArc(center: center, radius: radius * inner, startAngle: .degrees(middle + half), endAngle: .degrees(middle - half), clockwise: true)
+        path.closeSubpath()
+        return path
     }
 }
 

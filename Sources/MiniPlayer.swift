@@ -381,6 +381,7 @@ final class MiniState: ObservableObject {
     /// The frame of the background, which takes the pointer too while a background shows.
     var backdropFrame: CGRect?
     var onHide: () -> Void = {}
+    var onLibrary: () -> Void = {}
     var onShowHUD: () -> Void = {}
     var onSettings: () -> Void = {}
 }
@@ -503,10 +504,18 @@ struct MiniPlayerView: View {
         .backgroundPreferenceValue(MiniFrames.self) { frames in backdrop(frames, side: mini.side) }
         .environment(\.recordActions, RecordActions(playPause: { model.onPlayPause() }, skip: { model.onSkip($0) }, scroll: model.scroll, scrub: model.scrub,
                                                     seek: { model.onSeekFraction($0) }, seekable: model.seekable, seekOff: model.seekOff,
-                                                    seekWait: model.seekWait))
+                                                    seekWait: model.seekWait, grooveTop: editing ? nil : libraryButton, grooveBottom: editing ? nil : hideButton))
         .environment(\.recordPlaying, model.playing)
         .environment(\.recordRewinds, model.rewinds)
         .environment(\.colorScheme, .dark)
+    }
+
+    private var libraryButton: GrooveButton {
+        GrooveButton(symbol: "square.stack", help: "Open the library", label: "Library") { [mini] in mini.onLibrary() }
+    }
+
+    private var hideButton: GrooveButton {
+        GrooveButton(symbol: "xmark", help: "Hide the mini player", label: "Hide mini player") { [mini] in mini.onHide() }
     }
 
     // MARK: The background
