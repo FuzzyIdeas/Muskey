@@ -688,6 +688,24 @@
 
     const tagSongFields = [["title", "Title"], ["artist", "Artist"], ["album", "Album"], ["track", "Track"]];
     const tagAlbumFields = [["album", "Album"], ["artist", "Artist"], ["year", "Year"]];
+    /** The value of the Year picker's Mixed option, which is never written. */
+    const TAG_MIXED = "mixed";
+
+    /**
+     * The first four-digit year in a date tag, which holds a year, a whole date like 2019-03-01 or other text, as the
+     * Mac reads it: a run of exactly four digits that starts with 1 or 2. "" when the text has none.
+     */
+    function tagYear(text) {
+        return /(?:^|\D)([12]\d{3})(?!\d)/.exec(String(text ?? ""))?.[1] ?? "";
+    }
+
+    /** This year back to 1900, newest first, with `extra` years among them when they're outside. */
+    function tagPickableYears(...extra) {
+        const years = [];
+        for (let year = Math.max(new Date().getFullYear(), 1900); year >= 1900; year -= 1) years.push(String(year));
+        for (const year of extra) if (year && !years.includes(year)) years.push(year);
+        return years.sort((a, b) => Number(b) - Number(a));
+    }
 
     function tagValue(tags, key) {
         if (key === "track") return tags.track ? (tags.trackCount ? `${tags.track}/${tags.trackCount}` : String(tags.track)) : "";
@@ -815,20 +833,12 @@
         block.className = "tag-block";
         let albumRow = null;
         for (const [key, label] of fields) {
-            const values = new Set(songs.map((song) => tagValue(song.tags, key)));
+            // A year is compared by the year that its date tag starts with, so 2019 and 2019-03-01 aren't Mixed.
+            const values = new Set(songs.map((song) => (key === "year" ? tagYear(song.tags.year) : tagValue(song.tags, key))));
             const start = values.size === 1 ? [...values][0] : null;
             current.start[key] = start;
-            const input = document.createElement("input");
-            input.className = "tag-field";
-            input.name = key;
-            input.value = start ?? "";
-            input.placeholder = start === null ? "Mixed" : "";
-            input.setAttribute("aria-label", label);
-            input.autocomplete = "off";
-            input.spellcheck = false;
-            if (key === "track" || key === "year") input.inputMode = "numeric";
-            if (key === "artist") input.dataset.complete = "artists";
-            const line = tagFieldRow(current, input, label);
+            const field = key === "year" ? tagYearPicker(start, label) : tagInput(key, start, label);
+            const line = tagFieldRow(current, field, label);
             if (key === "album") albumRow = line;
             block.append(line);
         }
@@ -859,9 +869,21 @@
         form.replaceChildren(...parts, buttons, hints);
         if (current.coverOnRow) markTagCover(row);
         form.onkeydown = (event) => {
-            // Return on a handle does nothing: the handle moves its song with ↑ and ↓.
+            // Escape closes an open menu, the Release menu or the menu of suggested values, and leaves the fields open.
+            const menu = event.key === "Escape" ? form.querySelector(".menu:popover-open") : null;
+            if (menu) {
+                event.preventDefault();
+                event.stopPropagation();
+                menu.hidePopover();
+                menu.opener?.focus({ preventScroll: true });
+                return;
+            }
+            // Return on a handle does nothing: the handle moves its song with ↑ and ↓. Return on a button, like Use
+            // or an item of a menu, presses it.
             if (event.key === "Enter" && event.target.closest?.(".tag-handle")) {
                 event.preventDefault();
+            } else if (event.key === "Enter" && event.target.closest?.("button")) {
+                return;
             } else if (event.key === "Enter" && !event.isComposing) {
                 event.preventDefault();
                 saveTags();
@@ -991,24 +1013,115 @@
      * A row of the fields, like an inspector's: the name in a column on the left and the value beside it. The row is
      * tinted while its value differs from the song's.
      */
-    function tagFieldRow(form, input, label) {
+    function tagFieldRow(form, field, label) {
         const row = document.createElement("div");
         row.className = "tag-irow";
-        row.dataset.field = input.name;
+        row.dataset.field = field.name;
         const box = document.createElement("label");
         box.className = "tag-ibox";
         const name = document.createElement("span");
         name.className = "tag-iname";
         name.textContent = label;
-        box.append(name, input);
+        box.append(name, field.localName === "select" ? tagPickBox(field) : field);
         row.append(box);
-        const draw = () => {
-            const start = form.start[input.name];
-            row.classList.toggle("changed", start === null ? input.value.trim() !== "" : input.value.trim() !== start);
-        };
-        input.addEventListener("input", draw);
-        input.draw = draw;
+        const draw = () => row.classList.toggle("changed", tagFieldChanged(form, field));
+        field.addEventListener("input", draw);
+        field.addEventListener("change", draw);
         return row;
+    }
+
+    function tagInput(key, start, label) {
+        const input = document.createElement("input");
+        input.className = "tag-field";
+        input.name = key;
+        input.value = start ?? "";
+        input.placeholder = start === null ? "Mixed" : "";
+        input.setAttribute("aria-label", label);
+        input.autocomplete = "off";
+        input.spellcheck = false;
+        if (key === "track") input.inputMode = "numeric";
+        if (key === "artist") input.dataset.complete = "artists";
+        return input;
+    }
+
+    /** A field's value as Save writes it: the trimmed text, or the picked year, "" for None. */
+    const tagFieldValue = (field) => (field.localName === "select" ? field.value : field.value.trim());
+
+    /**
+     * Whether a field holds something other than what the songs hold. A text field that stands for different values
+     * changes once something is typed, and the Year picker once a year or None is picked instead of Mixed.
+     */
+    function tagFieldChanged(form, field) {
+        const start = form.start[field.name];
+        const value = tagFieldValue(field);
+        if (start !== null) return value !== start;
+        return field.localName === "select" ? value !== TAG_MIXED : value !== "";
+    }
+
+    /**
+     * The Year picker: None, then this year back to 1900, newest first, which iPhone Safari shows as the wheel. It
+     * starts at the year that the songs' date tags hold, or at Mixed while those differ, which can't be picked again.
+     */
+    function tagYearPicker(start, label) {
+        const select = document.createElement("select");
+        select.className = "tag-field tag-year";
+        select.name = "year";
+        select.setAttribute("aria-label", label);
+        const option = (value, text) => new Option(text, value, value === (start ?? TAG_MIXED), value === (start ?? TAG_MIXED));
+        if (start === null) {
+            const mixed = option(TAG_MIXED, "Mixed");
+            mixed.disabled = true;
+            select.append(mixed);
+        }
+        select.append(option("", "None"));
+        for (const year of tagPickableYears(start)) select.append(option(year, year));
+        select.value = start ?? TAG_MIXED;
+        return select;
+    }
+
+    /** Adds `year` to the Year picker in its place, for a suggested year outside the years that it lists. */
+    function tagYearOption(select, year) {
+        if (!/^\d{4}$/.test(year) || [...select.options].some((option) => option.value === year)) return;
+        const before = [...select.options].find((option) => /^\d{4}$/.test(option.value) && Number(option.value) < Number(year));
+        select.add(new Option(year, year), before ?? null);
+    }
+
+    /**
+     * The select of the Year picker lies invisible over the text that shows its value, with a small chevron after it,
+     * so the year reads like the other fields' values and None can show a suggested year dimmed in its place.
+     */
+    function tagPickBox(select) {
+        const box = document.createElement("span");
+        box.className = "tag-pick";
+        const text = document.createElement("span");
+        text.className = "tag-pick-text";
+        text.setAttribute("aria-hidden", "true");
+        box.append(text, tagGlyph("chevron.up.chevron.down"), select);
+        select.drawText = () => {
+            const suggested = select.value === "" ? select.suggested : "";
+            text.textContent = suggested || select.selectedOptions[0]?.textContent || "";
+            text.classList.toggle("dim", Boolean(suggested) || select.value === "" || select.value === TAG_MIXED);
+        };
+        select.addEventListener("input", select.drawText);
+        select.addEventListener("change", select.drawText);
+        select.drawText();
+        return box;
+    }
+
+    /** Small glyphs drawn in the text's colour: the tag of suggested values and the chevrons of pickers and menus. */
+    const tagGlyphs = {
+        tag: '<g transform="rotate(45 8 8)"><path d="M2.5 8 6 4.5h7.5v7H6z"/><circle cx="6.7" cy="8" r="1.1"/></g>',
+        "chevron.down": '<path d="M4.5 6.25 8 9.75l3.5-3.5"/>',
+        "chevron.up.chevron.down": '<path d="M5.25 6 8 3.25 10.75 6M5.25 10 8 12.75 10.75 10"/>',
+    };
+
+    function tagGlyph(name) {
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", "0 0 16 16");
+        svg.setAttribute("aria-hidden", "true");
+        svg.setAttribute("class", `tag-glyph tag-glyph-${name.replaceAll(".", "-")}`);
+        svg.innerHTML = tagGlyphs[name];
+        return svg;
     }
 
     /**
@@ -1088,6 +1201,7 @@
         menu.popover = "auto";
         menu.setAttribute("role", "menu");
         menu.setAttribute("aria-label", "Release");
+        menu.opener = button;
         const items = releaseMarks.map(([mark, , symbolName]) => {
             const item = document.createElement("button");
             item.type = "button";
@@ -1131,9 +1245,10 @@
             name.textContent = shown;
             button.setAttribute("aria-label", `Release: ${shown}`);
             for (const item of items) item.setAttribute("aria-checked", String(item.dataset.mark === mark));
-            // The name shows while the row has room for the widest one beside the text.
+            // The name shows while the row has room for the widest one beside the text and the suggested values.
             const label = row.querySelector(".tag-iname");
-            const room = row.clientWidth - 18 - (label?.offsetWidth ?? 0) - 12 - textWidth(input.value || input.placeholder, input);
+            const suggest = [...row.querySelectorAll(".tag-suggest > :not([hidden])")].reduce((sum, element) => sum + element.offsetWidth + 6, 0);
+            const room = row.clientWidth - 18 - (label?.offsetWidth ?? 0) - 12 - suggest - textWidth(input.value || input.placeholder, input);
             const widest = Math.max(...["Album", "Mixed", title("single")].map((text) => textWidth(text, name)));
             button.classList.toggle("bare", room < 20 + 13 + 5 + widest + 8);
         }
@@ -1158,6 +1273,8 @@
         new ResizeObserver(draw).observe(row);
         requestAnimationFrame(draw);
         draw();
+        // The suggested values arrive later, and take room from the name.
+        row.redraw = draw;
         return [button, menu];
     }
 
@@ -1165,16 +1282,15 @@
 
     function tagSuggested(set, key) {
         if (key === "track") return set.track ? `${set.track}${set.trackCount ? `/${set.trackCount}` : ""}` : "";
-        return set[key] ?? "";
+        return String(set[key] ?? "");
     }
 
     /** The sources of suggestions, surest first: a field shows the value of the first one that has a value for it. */
     const tagSourceOrder = ["noiseblend", "page", "fileName"];
 
     /**
-     * The suggestions of TagSuggest inside their fields: the value of the surest suggestion that has one, dimmed where
-     * the value goes while the field is empty, or on a line under the value that the field holds, with a Use pill that
-     * fills in that one field for Save or Return. Several songs take the album, year and genre of the first song's
+     * The suggestions of TagSuggest inside their fields: the surest value dimmed where the value goes while the field is
+     * empty, with Use, and a menu of every suggested value. Several songs take the album and year of the first song's
      * suggestions, since one song's match can name a guest artist.
      */
     async function tagSuggestions(form, songs, fields) {
@@ -1185,60 +1301,202 @@
             return;
         }
         if (tagForm !== form || !found?.length) return;
-        const ranked = [...found].sort((a, b) => tagSourceOrder.indexOf(a.source) - tagSourceOrder.indexOf(b.source));
-        const keys = songs.length === 1 ? fields.map(([key]) => key) : ["album", "year", "genre"];
+        const keys = songs.length === 1 ? fields.map(([key]) => key) : ["album", "year"];
         for (const key of keys) {
-            const suggestion = ranked.find((item) => tagSuggested(item.set ?? {}, key).trim());
-            if (!suggestion) continue;
-            const value = tagSuggested(suggestion.set ?? {}, key).trim();
-            const input = form.element.querySelector(`input.tag-field[name="${key}"]`);
-            if (!input) continue;
-            tagSuggestIn(input, value, `From ${tagSources[suggestion.source] ?? suggestion.source}`);
+            const field = form.element.querySelector(`.tag-field[name="${key}"]`);
+            const values = tagAlternatives(found, key);
+            if (field && values.length) tagSuggestIn(form, field, values);
         }
     }
 
-    /** The dimmed value and the Use pill of one field, drawn again as the field's text changes. */
-    function tagSuggestIn(input, value, source) {
-        const row = input.closest(".tag-irow");
-        const box = input.closest(".tag-ibox");
-        const label = input.getAttribute("aria-label") ?? input.name;
-        const placeholder = input.placeholder;
-        const pill = () => {
-            const use = document.createElement("button");
-            use.type = "button";
-            use.className = "tag-use";
-            use.textContent = "Use";
-            use.title = source;
-            use.setAttribute("aria-label", `Use the suggested ${label.toLowerCase()}`);
-            use.onclick = (event) => {
-                event.preventDefault();
-                input.value = value;
-                // The tint, the Release menu and the suggestion follow the new value.
-                input.dispatchEvent(new Event("input"));
-            };
-            return use;
+    /**
+     * Every value that the suggestions give one field, once each, in the order of their surest source, with the names
+     * of the sources that give it, as the Mac lists them. A year is the year that the suggested date starts with.
+     */
+    function tagAlternatives(found, key) {
+        const rank = (item) => {
+            const index = tagSourceOrder.indexOf(item.source);
+            return index < 0 ? tagSourceOrder.length : index;
         };
-        const inline = pill();
-        inline.dataset.suggest = input.name;
-        box.after(inline);
-        const line = document.createElement("div");
-        line.className = "tag-suggest-line";
-        line.dataset.suggest = input.name;
-        const text = document.createElement("span");
-        text.className = "tag-suggest-text";
-        text.textContent = value;
-        line.append(text, pill());
-        row.append(line);
+        const values = [];
+        for (const item of [...found].sort((a, b) => rank(a) - rank(b))) {
+            const text = tagSuggested(item.set ?? {}, key).trim();
+            const value = key === "year" ? tagYear(text) : text;
+            if (!value) continue;
+            const source = tagSources[item.source] ?? String(item.source);
+            const known = values.find((entry) => entry.value === value);
+            if (!known) values.push({ value, sources: [source] });
+            else if (!known.sources.includes(source)) known.sources.push(source);
+        }
+        return values;
+    }
+
+    /**
+     * The suggested values of one field, at the end of its row. While the field is empty, the surest value shows dimmed
+     * where the value goes, with a split pill: Use fills it in, and the chevron beside it opens the menu of every
+     * suggested value, or Use alone when the sources agree. A field that holds a value, or Mixed, shows a tag instead,
+     * which opens the same menu while a source gives another value. Both are drawn again as the field's value changes.
+     */
+    function tagSuggestIn(form, field, values) {
+        const row = field.closest(".tag-irow");
+        const box = field.closest(".tag-ibox");
+        const label = (field.getAttribute("aria-label") ?? field.name).toLowerCase();
+        const picker = field.localName === "select";
+        const placeholder = field.placeholder;
+        const button = (className, text) => {
+            const element = document.createElement("button");
+            element.type = "button";
+            element.className = className;
+            element.setAttribute("aria-label", text);
+            return element;
+        };
+        const holder = document.createElement("span");
+        holder.className = "tag-suggest";
+        holder.dataset.suggest = field.name;
+        const split = document.createElement("span");
+        split.className = "tag-split";
+        const use = button("tag-use", `Use the suggested ${label}`);
+        use.textContent = "Use";
+        use.title = `From ${values[0].sources.join(" · ")}`;
+        use.onclick = () => setTagField(field, values[0].value);
+        const more = button("tag-more", "More suggested values");
+        more.append(tagGlyph("chevron.down"));
+        split.append(use, more);
+        const tag = button("tag-values", "Suggested values");
+        tag.title = "Suggested values";
+        tag.append(tagGlyph("tag"));
+        for (const opener of [more, tag]) tagMenuOpener(form, opener, field, values);
+        holder.append(split, tag);
+        box.after(holder);
         const draw = () => {
-            const typed = input.value.trim();
-            const empty = typed === "" && placeholder === "";
-            inline.hidden = !empty;
-            line.hidden = empty || typed === value;
-            input.placeholder = empty ? value : placeholder;
-            row.classList.toggle("suggesting", !line.hidden);
+            const value = tagFieldValue(field);
+            const mixed = picker ? value === TAG_MIXED : value === "" && form.start[field.name] === null;
+            const empty = value === "" && !mixed;
+            split.hidden = !empty;
+            more.hidden = values.length < 2;
+            tag.hidden = empty || values.every((entry) => entry.value === value);
+            if (picker) {
+                field.suggested = empty ? values[0].value : "";
+                field.drawText();
+            } else {
+                field.placeholder = empty ? values[0].value : placeholder;
+            }
+            row.redraw?.();
         };
-        input.addEventListener("input", draw);
+        field.addEventListener("input", draw);
+        field.addEventListener("change", draw);
         draw();
+    }
+
+    /**
+     * Puts `value` in a field as typing or picking would, so the tint, the Release menu and the suggested values
+     * follow it.
+     */
+    function setTagField(field, value) {
+        if (field.localName === "select") tagYearOption(field, value);
+        field.value = value;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+        field.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+
+    /** A chevron or a tag that opens the menu of a field's suggested values, and closes it when it's open. */
+    function tagMenuOpener(form, opener, field, values) {
+        opener.setAttribute("aria-haspopup", "menu");
+        opener.setAttribute("aria-expanded", "false");
+        // A press outside an open menu closes it before the click, so the click would open it again.
+        let wasOpen = false;
+        opener.addEventListener("pointerdown", () => {
+            const menu = form.suggestMenu;
+            wasOpen = Boolean(menu?.matches(":popover-open") && menu.opener === opener);
+        });
+        opener.onclick = () => {
+            if (wasOpen) {
+                wasOpen = false;
+                return;
+            }
+            openTagSuggestMenu(form, opener, field, values);
+        };
+    }
+
+    /** The one menu of suggested values of the fields, filled for the field whose chevron or tag opens it. */
+    function tagSuggestMenu(form) {
+        if (form.suggestMenu) return form.suggestMenu;
+        const menu = document.createElement("div");
+        menu.className = "menu tag-suggest-menu";
+        menu.popover = "auto";
+        menu.setAttribute("role", "menu");
+        menu.setAttribute("aria-label", "Suggested values");
+        // A scroll moves the field away from the menu, so the menu closes. A scroll inside the menu leaves it open.
+        const close = (event) => !menu.contains(event.target) && menu.matches(":popover-open") && menu.hidePopover();
+        menu.addEventListener("beforetoggle", (event) => {
+            const open = event.newState === "open";
+            menu.opener?.setAttribute("aria-expanded", String(open));
+            if (open) addEventListener("scroll", close, { capture: true, passive: true });
+            else removeEventListener("scroll", close, { capture: true });
+        });
+        menu.addEventListener("keydown", (event) => {
+            const items = [...menu.querySelectorAll("button")];
+            const index = items.indexOf(document.activeElement);
+            const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: items.length - 1 }[event.key];
+            if (next === undefined) return;
+            event.preventDefault();
+            items[Math.max(0, Math.min(items.length - 1, next))]?.focus({ preventScroll: true });
+        });
+        form.element.append(menu);
+        form.suggestMenu = menu;
+        return menu;
+    }
+
+    /**
+     * Opens the menu under `opener` with one item for each suggested value, its sources under it and a checkmark on the
+     * value that the field holds. Values go in as text, never as markup.
+     */
+    function openTagSuggestMenu(form, opener, field, values) {
+        const menu = tagSuggestMenu(form);
+        if (menu.matches(":popover-open")) menu.hidePopover();
+        const current = tagFieldValue(field);
+        const items = values.map((entry) => {
+            const item = document.createElement("button");
+            item.type = "button";
+            item.setAttribute("role", "menuitemradio");
+            item.setAttribute("aria-checked", String(entry.value === current));
+            const text = document.createElement("span");
+            text.className = "grow tag-suggest-item";
+            const value = document.createElement("span");
+            value.className = "tag-suggest-value";
+            value.textContent = entry.value;
+            const sources = document.createElement("span");
+            sources.className = "tag-suggest-sources";
+            sources.textContent = entry.sources.join(" · ");
+            text.append(value, sources);
+            const check = icon("checkmark");
+            check.classList.add("check");
+            item.append(text, check);
+            item.onclick = () => {
+                setTagField(field, entry.value);
+                // The chevron goes away with the empty field, so the keys carry on from the field's tag. The focus
+                // leaves the menu before it closes, so the browser doesn't put it back in a field.
+                const row = field.closest(".tag-irow");
+                const next = [opener, row?.querySelector(".tag-values")].find((element) => element?.isConnected && element.getClientRects().length > 0);
+                next?.focus({ preventScroll: true });
+                menu.hidePopover();
+            };
+            return item;
+        });
+        menu.replaceChildren(...items);
+        menu.opener = opener;
+        const box = opener.getBoundingClientRect();
+        const page = document.documentElement.clientWidth;
+        // The menu takes the width of its longest value, then lines up with the opener's right edge, as far as the
+        // page's margins let it.
+        menu.style.top = `${box.bottom + 6}px`;
+        menu.style.right = "16px";
+        menu.showPopover();
+        const { width, height } = menu.getBoundingClientRect();
+        menu.style.right = `${Math.max(8, Math.min(page - box.right, page - 16 - width))}px`;
+        // Above the opener when the menu doesn't fit under it.
+        if (box.bottom + 6 + height > innerHeight - 8) menu.style.top = `${Math.max(8, box.top - 6 - height)}px`;
+        (items.find((item) => item.getAttribute("aria-checked") === "true") ?? items[0])?.focus({ preventScroll: true });
     }
 
     /**
@@ -1440,16 +1698,17 @@
         if (!tagForm || tagBusy) return;
         const form = tagForm;
         const set = {};
-        for (const input of form.element.querySelectorAll("input.tag-field")) {
-            const start = form.start[input.name];
-            const value = input.value.trim();
-            if (start === null ? value === "" : value === start) continue;
-            if (input.name === "track") {
+        // A year that nobody picked stays as the file holds it, a whole date included. A picked one is written as its
+        // four digits, and None as "", which removes the date.
+        for (const field of form.element.querySelectorAll(".tag-field")) {
+            if (!tagFieldChanged(form, field)) continue;
+            const value = tagFieldValue(field);
+            if (field.name === "track") {
                 const [number, count] = value.split("/").map((part) => parseInt(part, 10) || 0);
                 set.track = number ?? 0;
                 if (value.includes("/")) set.trackCount = count ?? 0;
             } else {
-                set[input.name] = value;
+                set[field.name] = value;
             }
         }
         if (form.cover !== undefined) set.cover = form.cover;
@@ -1503,7 +1762,8 @@
     document.addEventListener("keydown", (event) => {
         const active = document.activeElement;
         const typing = active && (active.matches("input, textarea, select") || active.isContentEditable);
-        if (event.key === "Escape" && tagForm && !typing) return cancelTags();
+        // Escape with a menu of the fields open closes only the menu, which the browser does.
+        if (event.key === "Escape" && tagForm && !typing) return tagForm.element.querySelector(":popover-open") ? undefined : cancelTags();
         if (event.key.toLowerCase() !== "z" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || typing || !tagCanUndo) return;
         event.preventDefault();
         undoTags();

@@ -1319,25 +1319,46 @@ html[data-song-title="cover"] .repeat-badge { top: 73%; }
 .tag-field::placeholder { color: color-mix(in srgb, var(--muted) 60%, transparent); }
 .tag-irow:focus-within { background: var(--fill); }
 .tag-irow.changed { background: var(--honey-tint); }
-.tag-irow.suggesting { flex-wrap: wrap; }
-.tag-use { display: grid; place-items: center; flex: none; height: 26px; padding: 0 10px; border: 0; border-radius: 13px; background: var(--fill); color: var(--ink); font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
-.tag-use[hidden], .tag-suggest-line[hidden] { display: none; }
-.tag-suggest-line { display: flex; flex: 0 0 100%; align-items: center; gap: 6px; padding: 0 0 6px 50px; }
-.tag-suggest-text { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+/* The Year picker: an invisible select over the year and a small chevron, so it reads like the other fields, with a
+   suggested year dimmed in place of None. */
+.tag-pick { position: relative; display: flex; flex: 1; align-items: center; gap: 5px; min-width: 0; align-self: stretch; }
+.tag-pick-text { overflow: hidden; font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
+.tag-pick-text.dim { color: color-mix(in srgb, var(--muted) 60%, transparent); }
+.tag-pick .tag-glyph { width: 11px; height: 11px; stroke-width: 1.9; color: color-mix(in srgb, var(--muted) 70%, transparent); }
+.tag-field.tag-year { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; font-size: 16px; cursor: pointer; -webkit-appearance: none; appearance: none; }
+/* Suggested values at the end of a field: a split pill of Use and a chevron while the field is empty, or a tag while
+   it holds a value. Both are grey like the other pills of the fields. */
+.tag-suggest { display: contents; }
+.tag-glyph { display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.tag-glyph circle { fill: currentColor; stroke: none; }
+.tag-split { display: inline-flex; flex: none; align-items: stretch; height: 26px; border-radius: 13px; background: var(--fill); color: var(--ink); overflow: hidden; }
+.tag-use { display: grid; place-items: center; padding: 0 10px; font-size: 13px; font-weight: 650; cursor: pointer; }
+.tag-more { position: relative; display: grid; place-items: center; width: 27px; padding-right: 2px; color: var(--muted); cursor: pointer; }
+.tag-more::before { content: ""; position: absolute; top: 6px; bottom: 6px; left: 0; width: 1px; background: color-mix(in srgb, var(--ink) 14%, transparent); }
+.tag-more .tag-glyph { width: 12px; height: 12px; stroke-width: 1.9; }
+.tag-use:active, .tag-more:active, .tag-more[aria-expanded="true"] { background: var(--fill); }
+.tag-values { display: grid; place-items: center; flex: none; width: 30px; height: 26px; border-radius: 13px; background: var(--fill); color: var(--muted); cursor: pointer; }
+.tag-values .tag-glyph { width: 15px; height: 15px; }
+.tag-values:active, .tag-values[aria-expanded="true"] { background: var(--fill-2); color: var(--ink); }
 .tag-hints { display: none; flex-wrap: wrap; gap: 2px 14px; padding: 0 4px; font-size: 12px; color: var(--muted); }
 .tag-hints kbd { font: inherit; font-weight: 650; color: var(--ink); }
 .tag-error { padding: 0 4px; font-size: 12.5px; font-weight: 600; color: var(--failed-text); }
-/* Suggested tags above the fields: the source in the names' column, the values beside it, and Use. */
 /* The Release menu at the end of the Album row: the pick's icon and its name, or the icon alone where the row is full. */
 .tag-release { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 13px; background: var(--fill); color: var(--muted); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
 .tag-release .icon { width: 13px; height: 13px; }
 .tag-release.bare { padding: 0; width: 30px; justify-content: center; }
 .tag-release.bare .tag-release-name { display: none; }
 .tag-release[aria-expanded="true"] { background: var(--fill-2); color: var(--ink); }
-/* The menu opens in the top layer, so the rounded block of the fields doesn't cut it off. */
-.menu.tag-release-menu { position: fixed; inset: auto; bottom: auto; left: auto; margin: 0; min-width: 190px; color: var(--ink); }
+/* The menus open in the top layer, so the rounded block of the fields doesn't cut them off. */
+.menu.tag-release-menu, .menu.tag-suggest-menu { position: fixed; inset: auto; bottom: auto; left: auto; margin: 0; min-width: 190px; color: var(--ink); }
 .menu.tag-release-menu button { min-height: 44px; font-size: 16px; }
 .menu.tag-release-menu .icon:not(.check) { width: 18px; height: 18px; color: var(--muted); }
+/* Each suggested value with the names of its sources under it, and a checkmark on the field's value. */
+.menu.tag-suggest-menu { max-width: min(340px, calc(100vw - 32px)); max-height: calc(100dvh - 16px); overflow-y: auto; }
+.menu.tag-suggest-menu button { min-height: 52px; padding: 7px 12px; font-size: 16px; }
+.tag-suggest-item { display: grid; gap: 2px; min-width: 0; }
+.tag-suggest-value { line-height: 1.25; overflow-wrap: anywhere; }
+.tag-suggest-sources { font-size: 12.5px; font-weight: 550; color: color-mix(in srgb, var(--muted) 85%, transparent); }
 /* Cancel and Save, each half of the width. Their keys show where there is a keyboard and a pointer. */
 .tag-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .tag-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 38px; border-radius: 19px; font-size: 14px; font-weight: 650; }
