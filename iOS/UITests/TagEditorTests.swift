@@ -271,14 +271,52 @@ final class PadTagTableTests: SongsFaceTestCase {
         cell("year", 1).tap()
         let wheel = app.pickerWheels.firstMatch
         XCTAssertTrue(wheel.appears(within: 3), "a tap on a picked year cell opens the wheel")
-        wheel.adjust(toPickerWheelValue: "2016")
+        // Two flicks, the way a person turns the wheel, each one checked once the wheel rests. XCUITest's adjust turns
+        // the wheel in quick steps that no person makes, and the step that ends the turn could be missing from the cells.
+        var picked = ""
+        for _ in 0 ..< 2 {
+            turn(wheel, near: cell("year", 1))
+            picked = rested(wheel)
+            XCTAssertEqual(picked.count, 4, "the wheel rests on a year: \(picked)")
+            for row in 0 ... 2 {
+                XCTAssertTrue(poll(3) { self.cell("year", row).label == picked }, "row \(row), wheel \(picked), cells \((0 ... 3).map { cell("year", $0).label })")
+            }
+        }
         shot("tag-table-year-wheel")
-        for row in 0 ... 2 { XCTAssertTrue(poll(3) { self.cell("year", row).label == "2016" }, "row \(row): \(cell("year", row).label)") }
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(wheel.value as? String, picked, "the wheel stays on the picked year")
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         if wheel.exists { app.otherElements["PopoverDismissRegion"].firstMatch.tap() }
         XCTAssertTrue(wheel.disappears(within: 3))
         app.buttons["tag-undo"].tap()
         for row in 0 ... 2 { XCTAssertTrue(poll(2) { self.cell("year", row).label.isEmpty }, "undo takes back every year") }
+    }
+
+    /// Drags the wheel up by about two rows and lets go. XCUITest can't swipe the wheel inside a popover, because it
+    /// reports the wheel's visible frame as empty, so the drag uses points on the screen: the wheel's frame, or the
+    /// popover's place below the cell when that frame is empty too.
+    private func turn(_ wheel: XCUIElement, near cell: XCUIElement) {
+        var frame = wheel.frame
+        if frame.isEmpty || frame.height < 60 {
+            let c = cell.frame
+            frame = CGRect(x: c.midX - 40, y: c.maxY + 20, width: 80, height: 180)
+        }
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: frame.midX, dy: frame.midY + 40))
+            .press(forDuration: 0.1, thenDragTo: origin.withOffset(CGVector(dx: frame.midX, dy: frame.midY - 40)))
+    }
+
+    /// The year that the wheel shows once it stops turning, or the last one read after 6 seconds.
+    private func rested(_ wheel: XCUIElement) -> String {
+        var last = wheel.value as? String ?? ""
+        let deadline = Date().addingTimeInterval(6)
+        while Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.6)
+            let now = wheel.value as? String ?? ""
+            if now == last { return now }
+            last = now
+        }
+        return last
     }
 
     func testCopiedTitlesPasteIntoTheAlbumColumn() {

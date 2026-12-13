@@ -443,7 +443,8 @@ struct PadTagTable: View {
                 }
             }
         }
-        .popover(isPresented: Binding(get: { yearCell == cell }, set: { if !$0 { closeYear() } }), arrowEdge: .bottom) {
+        // Below the cell, like a pop-up menu, so it leaves the column names and Save in sight.
+        .popover(isPresented: Binding(get: { yearCell == cell }, set: { if !$0 { closeYear() } }), arrowEdge: .top) {
             yearWheel(cell)
         }
         .contextMenu {
@@ -516,15 +517,7 @@ struct PadTagTable: View {
     private func yearWheel(_ cell: TagCell) -> some View {
         let cells = editor.draft.selection.contains(cell) ? Array(editor.draft.selection) : [cell]
         let values = Set(cells.map { editor.draft[$0] })
-        let current = values.count == 1 ? values.first ?? "" : ""
-        return Picker(TagField.year.name, selection: Binding(get: { current }, set: { editor.draft.type($0, at: cell, remember: false) })) {
-            Text("None").tag("")
-            ForEach(TagEdit.pickableYears(with: current), id: \.self) { Text($0).tag($0) }
-        }
-        .pickerStyle(.wheel)
-        .frame(width: 220, height: 180)
-        .presentationCompactAdaptation(.popover)
-        .accessibilityIdentifier("tag-year-wheel")
+        return PadYearWheel(initial: values.count == 1 ? values.first ?? "" : "") { editor.draft.type($0, at: cell, remember: false) }
     }
 
     private func closeYear() {
@@ -694,5 +687,31 @@ private struct CellTouches: UIViewRepresentable {
             }
             return nil
         }
+    }
+}
+
+/// The wheel in the year cell's popover, which keeps the year that it shows in its own state. A wheel that read the
+/// year from the cells could turn back to an older year, because SwiftUI doesn't build the popover again after each pick.
+private struct PadYearWheel: View {
+    let initial: String
+    let pick: (String) -> Void
+    @State private var year: String
+
+    init(initial: String, pick: @escaping (String) -> Void) {
+        self.initial = initial
+        self.pick = pick
+        _year = State(initialValue: initial)
+    }
+
+    var body: some View {
+        Picker(TagField.year.name, selection: $year) {
+            Text("None").tag("")
+            ForEach(TagEdit.pickableYears(with: initial), id: \.self) { Text($0).tag($0) }
+        }
+        .pickerStyle(.wheel)
+        .frame(width: 220, height: 180)
+        .presentationCompactAdaptation(.popover)
+        .accessibilityIdentifier("tag-year-wheel")
+        .onChange(of: year) { _, year in pick(year) }
     }
 }
