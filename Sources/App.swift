@@ -2397,6 +2397,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             albums.queueable = { [weak self] in self?.filePlayer.hasSong ?? false }
             albums.close = { [weak self] in self?.closeLibrary() }
             albums.menuShown = { [weak self] shown in self?.dialogOpen = shown }
+            OutLinkMenu.shown = { [weak self] shown in self?.dialogOpen = shown }
             setUpTagEditor()
             model.onLibraryClose = { [weak self] in self?.closeLibrary() }
             model.onLibraryRecentPlay = { [weak self] song in self?.model.onRecentPlay(song) }
@@ -4220,6 +4221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mini.onHide = { [weak self] in self?.hideMiniPlayer() }
         mini.onLibrary = { [weak self] in self?.showLibrary() }
         mini.onShowHUD = { [weak self] in self?.pickKey() }
+        mini.openIn = { [weak self] in self?.nowPlayingSubjects() ?? [] }
         mini.onSettings = { [weak self] in
             SettingsRoute.shared.pane = .mini
             self?.settingsWindow.show()
@@ -7039,11 +7041,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if hasSong {
             if !model.lyricsFocus { item("Transcribe Notes…", #selector(notesFromMenu), key: "t", on: model.notesPicking != nil) }
             if keyed { item("Karaoke", #selector(karaokeFromMenu), key: "k", modifiers: .command, on: model.lyricsFocus) }
-            if let links = linksMenu() {
-                let item = NSMenuItem(title: "Links", action: nil, keyEquivalent: "")
-                item.submenu = links
-                menu.addItem(item)
-            }
+            if let openIn = OutLinkMenu.item(nowPlayingSubjects()) { menu.addItem(openIn) }
             menu.addItem(.separator())
         }
         item("Waveform", #selector(toggleWaveformFromMenu), key: "w", on: model.waveformShown)
@@ -7080,20 +7078,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
-    /// The Links submenu of the ⋯ menu: the song, its album and its artist on other sites, with the page that a song
-    /// of Muskey Player was downloaded from. Nil without a title, and the album and the artist need their names.
-    private func linksMenu() -> NSMenu? {
-        guard let track = nowPlaying.track, let title = track.title, !title.isEmpty else { return nil }
-        let artist = track.artist.flatMap { $0.isEmpty ? nil : $0 }
-        let album = track.album.flatMap { $0.isEmpty ? nil : $0 }
-        let links = playsInFilePlayer ? filePlayer.current.flatMap { SourceLinkFiles.shared.cached($0.path) } : nil
-        let menu = NSMenu()
-        OutLinkMenu.add(.song(title, artist: artist, album: album, duration: track.duration, source: links?.song), header: "Song", to: menu)
-        if let album, artist != nil {
-            OutLinkMenu.add(.album(album, artist: artist, source: links?.album), header: "Album", to: menu)
-        }
-        if let artist { OutLinkMenu.add(.artist(artist), header: artist, to: menu) }
-        return menu.items.isEmpty ? nil : menu
+    /// The song that plays, its album and its artist, for the Open in menus of the ⋯ menu and the mini player, with the
+    /// page that a song of Muskey Player was downloaded from once its file was read.
+    func nowPlayingSubjects() -> [LinkSubject] {
+        guard let track = nowPlaying.track else { return [] }
+        let file = playsInFilePlayer ? filePlayer.current?.path : nil
+        let links = file.flatMap { SourceLinkFiles.shared.cached($0) }
+        // A menu that opens before the file was read misses its link, which the next one has.
+        if let file, links == nil { Task.detached(priority: .utility) { _ = await SourceLinkFiles.shared.read(file) } }
+        return OpenIn.song(track.title, artist: track.artist, album: track.album, duration: track.duration, source: links?.song, albumSource: links?.album)
     }
 
     /// The previous or next song, from the buttons beside the record or a swipe over the HUD. The player gets the

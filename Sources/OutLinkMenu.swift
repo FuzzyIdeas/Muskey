@@ -1,22 +1,61 @@
 import AppKit
+import SwiftUI
 
-/// The items of a menu that open a song, an album or an artist on other sites: the page that it was downloaded from,
-/// YouTube, Spotify and Noiseblend, under a header that names what they open. A search shows a magnifying glass and a
-/// page shows an arrow. A Spotify search becomes the page when Noiseblend names it on the click, with Online key lookup.
+/// The Open in menu of a song, an album or an artist on the Mac: a section for each of them, with the page that it was
+/// downloaded from, YouTube, Spotify and Noiseblend. A search shows a magnifying glass and a page shows an arrow. A
+/// Spotify search becomes the page when Noiseblend names it on the click, with Online key lookup.
 enum OutLinkMenu {
+    /// Told when a menu pops up and when it closes, so the keys over the HUD don't take the letters typed in it.
+    @MainActor static var shown: (Bool) -> Void = { _ in }
+
+    /// The sections of the subjects at the end of `menu`.
+    static func add(_ sections: [OpenInSection], to menu: NSMenu) {
+        for section in sections {
+            menu.addItem(.sectionHeader(title: section.header))
+            for link in section.links {
+                let target = OutLinkTarget(link: link, subject: section.subject)
+                let item = NSMenuItem(title: link.title, action: #selector(OutLinkTarget.open(_:)), keyEquivalent: "")
+                item.target = target
+                item.representedObject = target
+                item.image = NSImage(systemSymbolName: OpenIn.symbol(link), accessibilityDescription: nil)
+                item.toolTip = help(link, section.subject)
+                menu.addItem(item)
+            }
+        }
+    }
+
+    /// One subject's links under `header`.
     static func add(_ subject: LinkSubject, header: String, to menu: NSMenu) {
         let links = OnlineLinks.shared.links(for: subject)
         guard !links.isEmpty else { return }
-        menu.addItem(.sectionHeader(title: header))
-        for link in links {
-            let target = OutLinkTarget(link: link, subject: subject)
-            let item = NSMenuItem(title: link.title, action: #selector(OutLinkTarget.open(_:)), keyEquivalent: "")
-            item.target = target
-            item.representedObject = target
-            item.image = NSImage(systemSymbolName: SourceLinks.isSearch(link) ? "magnifyingglass" : "arrow.up.right", accessibilityDescription: nil)
-            item.toolTip = help(link, subject)
-            menu.addItem(item)
-        }
+        add([OpenInSection(subject: subject, header: header, links: links)], to: menu)
+    }
+
+    /// The menu of the subjects, nil when none has a link.
+    static func menu(_ subjects: [LinkSubject]) -> NSMenu? {
+        let sections = OpenIn.sections(subjects)
+        guard !sections.isEmpty else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        add(sections, to: menu)
+        return menu
+    }
+
+    /// The Open in item of a right-click menu, with the subjects' links in its submenu. Nil when none has a link.
+    static func item(_ subjects: [LinkSubject]) -> NSMenuItem? {
+        guard let submenu = menu(subjects) else { return nil }
+        let item = NSMenuItem(title: "Open in", action: nil, keyEquivalent: "")
+        item.image = NSImage(systemSymbolName: "arrow.up.right", accessibilityDescription: nil)
+        item.submenu = submenu
+        return item
+    }
+
+    /// Pops up the menu of the subjects at `point` in `view`, or at `screenPoint` on the screen. Returns once it closes.
+    @MainActor static func popUp(_ subjects: [LinkSubject], at point: NSPoint, in view: NSView?) {
+        guard let menu = menu(subjects) else { return }
+        shown(true)
+        menu.popUp(positioning: nil, at: point, in: view)
+        shown(false)
     }
 
     /// `Search Spotify for Mira Vale Harbour Lights`, or `Open the album on Spotify`.
@@ -44,5 +83,71 @@ final class OutLinkTarget: NSObject {
             guard let url = URL(string: address) else { return }
             await MainActor.run { _ = NSWorkspace.shared.open(url) }
         }
+    }
+}
+
+extension OpenIn {
+    /// A song of the library, by its own tags: a song of Singles or Live has no album of its own.
+    static func song(_ song: MacAlbum.Song, in album: MacAlbum) -> [LinkSubject] {
+        let tags = song.keyName ?? []
+        let artist = tags.count > 1 ? tags[1] : nil
+        let albumName = tags.count > 2 ? tags[2] : nil
+        return self.song(song.title, artist: album.untagged ? nil : artist ?? album.artist, album: album.shelf == nil ? albumName ?? album.title : albumName,
+                         duration: song.duration, source: song.source, albumSource: album.shelf == nil ? album.source : nil, untagged: album.untagged)
+    }
+
+    static func album(_ album: MacAlbum) -> [LinkSubject] {
+        self.album(album.title, artist: album.artist, source: album.source, untagged: album.untagged, shelf: album.shelf != nil)
+    }
+
+    /// A result of Jump to.
+    static func target(_ target: JumpLibrary.Target, in library: JumpLibrary) -> [LinkSubject] {
+        switch target {
+        case let .song(song, a): self.song(song, in: library.albums[a])
+        case let .album(a): album(library.albums[a])
+        case let .artist(_, name, _): artist(name)
+        }
+    }
+
+    /// A song of the queue or of Recents, with the links that its file keeps once they were read. A link that isn't
+    /// downloaded yet offers only itself, and a folder of Recents nothing.
+    static func item(_ item: QueueItem) -> [LinkSubject] {
+        if item.folder == item.url { return [] }
+        guard let file = item.file else { return item.url.isFileURL ? [] : link(item.url.absoluteString) }
+        let links = SourceLinkFiles.shared.cached(file.path)
+        return song(item.title, artist: item.artist, album: item.album, duration: item.duration, source: links?.song ?? (item.url.isFileURL ? nil : item.url.absoluteString),
+                    albumSource: links?.album)
+    }
+}
+
+/// The ↗ button of an item: its Open in menu, under the pointer. The links that a song's file keeps are read before the
+/// menu opens, the first time.
+struct OpenInButton: View {
+    /// The file of a song, whose links are read before `subjects` is asked.
+    var file: URL? = nil
+    let palette: Palette
+    var size: CGFloat = 20
+    let subjects: () -> [LinkSubject]
+    @State private var hovering = false
+
+    var body: some View {
+        Button {
+            let point = NSEvent.mouseLocation
+            Task { @MainActor in
+                if let file, file.isFileURL, SourceLinkFiles.shared.cached(file.path) == nil { _ = await SourceLinkFiles.shared.read(file.path) }
+                OutLinkMenu.popUp(subjects(), at: point, in: nil)
+            }
+        } label: {
+            Image(systemName: "arrow.up.right")
+                .font(.system(size: size * 0.45, weight: .bold))
+                .foregroundStyle(hovering ? palette.ink : palette.muted)
+                .frame(width: size, height: size)
+                .background(Circle().fill(palette.ink.opacity(hovering ? 0.12 : 0)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Open in")
+        .accessibilityLabel("Open in")
     }
 }
