@@ -699,6 +699,27 @@ struct HUDView: View {
     /// Albums takes the glass, over everything but a recording and a save.
     private var library: Bool { model.libraryShown && model.mic == nil && model.saving == nil }
 
+    /// The wide layout in the library, where the glass is as wide as the vinyl cabinet above it. The layout takes that
+    /// whole width: the record keeps its place at the right edge, and the key column and its rows take the rest.
+    private var dockedWide: Bool {
+        model.docked && !model.card && model.mic == nil && model.saving == nil && !library && model.opening == nil && !model.shortcuts && !focus
+    }
+
+    /// The key column of the wide layout in the library: the glass less its side paddings, the divider with its padding
+    /// and the record with its padding. Without a record the key row keeps this width, so it doesn't change size when a
+    /// record comes or goes.
+    private static var dockedColumnWidth: CGFloat { AlbumsGlass.width - 2 * 30 - (30 + 1) - (30 + TurntableDeck.width) }
+
+    /// The width of the key row, nil for the width of its keys.
+    private var keyPickerWidth: CGFloat? { dockedWide ? Self.dockedColumnWidth : nil }
+
+    /// The width that the stems under the key row match, and that the waveform and the recording's strip match with a
+    /// margin. In the library they are wider by as much as the key row.
+    private var rowWidth: CGFloat { dockedWide ? Self.dockedColumnWidth - (KeyPicker.naturalWidth - Self.keyRowWidth) : Self.keyRowWidth }
+
+    /// The lyrics of the wide layout are as wide as the key row.
+    private var lyricsWidth: CGFloat { dockedWide ? Self.dockedColumnWidth : 470 }
+
     /// The gentle reminder of an update, on the HUDs that have room at the top left: a song's key and the sources.
     private var updateShown: String? {
         guard let version = model.newVersion, !focus, !library, model.mic == nil, model.saving == nil, model.opening == nil, !model.shortcuts,
@@ -806,8 +827,10 @@ struct HUDView: View {
         // Sized to its content: the main column fills only the width that the hint bar adds.
         // A glass held at its size gives the layout its whole width, which keeps the record at the same place.
         // Albums has a size of its own, whatever the glass was held at.
-        .fixedSize(horizontal: model.heldGlass == nil || library, vertical: true)
-        .frame(width: library ? nil : model.heldGlass?.width)
+        // In the library, the wide layout takes the whole width of the glass, so that its ✕, its buttons and the record
+        // keep the same distance from the edges of the glass as on the screen.
+        .fixedSize(horizontal: (model.heldGlass == nil && !dockedWide) || library, vertical: true)
+        .frame(width: library ? nil : dockedWide ? AlbumsGlass.width : model.heldGlass?.width)
         .frame(minWidth: 180, minHeight: max(92, library ? 0 : model.heldGlass?.height ?? 0), alignment: .top)
         .overlay(alignment: .topLeading) {
             // In karaoke, the close button, the timing of the lyrics, the key, the lyrics' source and the karaoke button
@@ -986,13 +1009,13 @@ struct HUDView: View {
                     if let picking = model.notesPicking {
                         // T shows the stems to transcribe in place of the key column.
                         NotesStemPicker(picking: picking, palette: palette, select: model.onNotesSelect, start: model.onNotesStart, startFull: model.onNotesStartFull,
-                                pickPart: model.onNotesPart)
+                                pickPart: model.onNotesPart, width: dockedWide ? Self.dockedColumnWidth : NotesStemPicker.width)
                             .frame(maxHeight: .infinity)
                     } else if model.lyricsShown, showsStrip {
                         // The stems stay under the lyrics, which get shorter by as much, so the vocals can be muted
                         // while the lyrics show.
                         VStack(spacing: 10) {
-                            LyricsPanel(state: model.lyrics, line: model.lyricLine, palette: palette, width: 470, height: lyricsHeight,
+                            LyricsPanel(state: model.lyrics, line: model.lyricLine, palette: palette, width: lyricsWidth, height: lyricsHeight,
                                         downloading: model.lyricsDownloading, writing: model.lyricsWriting && !model.lyricsSkipped, waiting: model.lyricsWaiting, retry: model.onLyricsRetry,
                                         add: model.onLyricsEdit, edit: model.onLyricsEdit, showsFooter: false)
                             stems(palette)
@@ -1102,7 +1125,7 @@ struct HUDView: View {
             VStack(spacing: 12) {
             TitleLine(model: model, palette: palette, optionHint: true)
             if model.phase == .idle {
-                IdleActions(model: model, palette: palette, rowWidth: IdleActions.wideRowWidth)
+                IdleActions(model: model, palette: palette, rowWidth: dockedWide ? Self.dockedColumnWidth : IdleActions.wideRowWidth)
                     .transition(.opacity)
             }
             if model.pending ?? model.heard != nil {
@@ -1111,27 +1134,27 @@ struct HUDView: View {
             }
             if showsStrip, let key = model.key {
                 KeyPicker(original: key, shift: model.shift, relative: model.relative, showsRelatives: model.relativeKeys, flipped: model.flipped != model.relative,
-                          accidentals: model.accidentals, palette: palette, select: model.onShift)
+                          accidentals: model.accidentals, palette: palette, width: keyPickerWidth, select: model.onShift)
                     // The row still has the last song's keys while a new song waits for its key.
                     .opacity(model.pending == nil ? 1 : 0.4)
                     .allowsHitTesting(model.pending == nil)
                     .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .top)))
             }
             if showsWaveform(.ribbon) {
-                waveform(palette, width: Self.keyRowWidth - 14, height: 40)
+                waveform(palette, width: rowWidth - 14, height: 40)
                     .transition(.opacity)
             }
             // A recording from the microphone: its parts along the waveform, and how readily each kind is heard.
             if let recording = model.recording, showsStrip {
                 VStack(spacing: 8) {
                     RecordingStrip(analysis: recording, palette: palette, edit: model.onRecordingEdit)
-                        .frame(width: Self.keyRowWidth - 14, height: 16)
+                        .frame(width: rowWidth - 14, height: 16)
                     SensitivityRow(sensitivity: recording.sensitivity, palette: palette) { sensitivity in
                         var changed = recording
                         changed.sensitivity = sensitivity
                         model.onRecordingEdit(changed)
                     }
-                    .frame(width: Self.keyRowWidth - 14)
+                    .frame(width: rowWidth - 14)
                 }
                 .padding(.top, -4)
                 .transition(.opacity)
@@ -1357,7 +1380,7 @@ struct HUDView: View {
         if showsStrip, model.stemsAvailable {
             if model.stemsOpen {
                 StemsRow(model: model, palette: palette, compact: true)
-                    .frame(width: Self.keyRowWidth)
+                    .frame(width: rowWidth)
                     .transition(.opacity)
             } else {
                 SeparateButton(palette: palette, action: model.onSeparate, refused: model.captureReminder == .stems,
@@ -12566,13 +12589,22 @@ extension EnvironmentValues {
     let songs: [(String, NowPlaying.Track?, NSImage?)] = [("", nil, nil), ("-song", track, cover), ("-nocover", track, nil), ("-long", long, cover)]
     // The single card for the states that change it most, with a song, and the shortcuts once from each layout.
     let cardStates = ["listening-start", "listening-Csm", "done-Csm+2", "picking-Csm-3", "picking-A-to-Cm", "listening-waiting-Cm", "idle"]
+    let dockedVariants: Set = ["-clean", "-option", "-shift", "-key-hover", "-labels", "-lyrics", "-lyrics-idle", "-lyrics-stems", "-lyrics-stems-button", "-stems",
+                               "-stems-idle", "-stems-button", "-stems-waiting", "-stems-failed", "-notes-picker", "-notes-picker-region", "-notes-outside",
+                               "-waveform-off", "-waveform-strip", "-waveform-lanes", "-waveform-hover", "-loop", "-mic-recording", "-queue", "-album",
+                               "-tempo", "-lock", "-lock-hover", "-paused", "-arriving"]
     for (name, phase, result, progress, shift, picking, relative, keep) in states {
         for (suffix, song, artwork) in songs {
-        for layout in ["", "-card", "-card-shortcuts", "-shortcuts"] {
+        for layout in ["", "-card", "-card-shortcuts", "-shortcuts", "-docked"] {
             if layout.isEmpty {
                 // Only a few states with a song, and the cover-less record once.
                 if song != nil, !["listening-start", "done-Csm+2", "picking-Csm-3", "picking-A-to-Cm", "listening-waiting-Cm"].contains(name) { continue }
                 if song != nil, artwork == nil || suffix == "-long", name != "picking-Csm-3" { continue }
+            } else if layout == "-docked" {
+                // The wide layout in the library, as wide as the vinyl cabinet above it: a few states with a song, the long
+                // title once, and Nothing playing.
+                guard suffix == "-song" && ["listening-start", "done-Csm+2", "picking-Csm-3", "picking-A-to-Cm", "listening-waiting-Cm"].contains(name)
+                    || suffix == "-long" && name == "picking-Csm-3" || suffix.isEmpty && name == "idle" else { continue }
             } else {
                 guard cardStates.contains(name), suffix == "-song" || (suffix.isEmpty && ["listening-start", "idle"].contains(name)) else { continue }
                 if layout.hasSuffix("-shortcuts"), name != "picking-Csm-3" { continue }
@@ -12589,6 +12621,9 @@ extension EnvironmentValues {
             let lightCover = variant.hasPrefix("-skip") && suffix == "-nocover"
             if !variant.isEmpty, !["picking-Csm-3", "picking-A-to-Cm"].contains(name) || (suffix != "-song" && !noRecord && !karaokeSong && !lightCover) || layout.hasSuffix("-shortcuts") { continue }
             if variant.hasPrefix("-lyrics") || variant.hasPrefix("-stems"), name != "picking-Csm-3" { continue }
+            // In the library, the variants that change the rows of the key column, the hints that come and go, the back of
+            // the record and the buttons in the corners.
+            if layout == "-docked", !variant.isEmpty, name != "picking-Csm-3" || suffix != "-song" || !dockedVariants.contains(variant) { continue }
             // A trailing $ asks for that one state alone.
             if let only, only.hasSuffix("$") ? "\(name)\(suffix)\(layout)\(variant)" != only.dropLast() : !"\(name)\(suffix)\(layout)\(variant)".contains(only) { continue }
         for (scheme, backdrop) in [("light", Color(white: 0.93)), ("dark", Color(white: 0.12))] {
@@ -12676,6 +12711,7 @@ extension EnvironmentValues {
             }
             model.card = layout.hasPrefix("-card")
             model.shortcuts = layout.hasSuffix("-shortcuts")
+            model.docked = layout == "-docked"
             model.phase = phase
             model.key = result.flatMap(DetectedKey.init)
             model.progress = progress
@@ -12967,14 +13003,16 @@ extension EnvironmentValues {
     }
     // Nothing plays, and the record turned over to the recents, in both layouts, with the pointer over a row once.
     // `idle-sources` is the HUD that the hotkey opens without a listen, with Live system sound for a title.
+    // `-docked` is the wide layout in the library.
     for (name, hover) in [("idle-recents", false), ("idle-recents-hover", true), ("idle-recents-front", false), ("idle-sources", false), ("idle-sources-labels", false)] {
-        for layout in ["", "-card"] {
+        for layout in ["", "-card", "-docked"] {
             if let only, !"\(name)\(layout)".contains(only.hasSuffix("$") ? String(only.dropLast()) : only) { continue }
             for (scheme, backdrop) in [("light", Color(white: 0.93)), ("dark", Color(white: 0.12))] {
                 let model = HUDModel()
                 model.newVersion = TestFlags.value("--update-version")
                 model.phase = .idle
                 model.card = layout == "-card"
+                model.docked = layout == "-docked"
                 model.recents = HUDSample.queue
                 // An album opened as a folder, kept in Recents as the folder.
                 model.recents[2].folder = model.recents[2].url

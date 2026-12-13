@@ -139,6 +139,8 @@ struct TurntableDeck: View {
     @State private var swapping = false
 
     static let size: CGFloat = 184
+    /// The width of the deck, with the details under the record.
+    static let width: CGFloat = size + 16
     /// How long a song change takes on the deck.
     static let swap = 0.7
 
@@ -192,7 +194,7 @@ struct TurntableDeck: View {
         }
         // One width whatever the title, so the HUD measures the same width that it lays out, and long titles
         // get cut with an ellipsis.
-        .frame(width: Self.size + 16)
+        .frame(width: Self.width)
         .animation(.smooth(duration: Self.swap), value: song)
         .onChange(of: song) {
             swapping = true

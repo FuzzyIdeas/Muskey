@@ -2738,7 +2738,11 @@ struct NotesStemPicker: View {
     var startFull: () -> Void = {}
     /// Picks the whole song (true) or the region loop (false).
     var pickPart: (Bool) -> Void = { _ in }
+    /// The picker is as wide as the key row in the wide layout in the library.
+    var width: CGFloat = NotesStemPicker.width
     @Environment(\.colorScheme) private var colorScheme
+
+    static let width: CGFloat = 330
 
     private let columns = [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
 
@@ -2800,7 +2804,7 @@ struct NotesStemPicker: View {
                 : [(["esc"], "close")],
                 palette: palette)
         }
-        .frame(width: 330)
+        .frame(width: width)
     }
 
     /// A song from another app that Muskey heard only part of, so it can be heard to its end first. A region loop was

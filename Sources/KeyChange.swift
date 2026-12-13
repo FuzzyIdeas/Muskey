@@ -357,25 +357,45 @@ struct KeyPicker: View {
     var colors = StripColors.current
     /// The keys named in the arrows' tooltips: ← → over the HUD, ↓ ↑ in the notes window, where ← → turn pages.
     var stepKeys = ("←", "→")
+    /// The width of the row, nil for its keys at their usual size. A wider row widens its keys by whole or half points,
+    /// the same in both rows so that each key stays above its relative, and the arrows take the points left over.
+    var width: CGFloat?
     /// The shift, and whether the key is in the other mode than the song.
     let select: (Int, Bool) -> Void
+
+    private static let arrowWidth: CGFloat = 26
+    private static let spacing: CGFloat = 2
+    private static let padding: CGFloat = 4
+    /// The width of the row with its keys at their usual size: the two arrows, the twelve keys, the gaps between them and
+    /// the padding around them.
+    static let naturalWidth: CGFloat = 2 * arrowWidth + 12 * KeyChip.Size.regular.frame.width + 13 * spacing + 2 * padding
+
+    /// The width of each key and of each arrow in a row of `width`, nil at the usual size.
+    private var widths: (key: CGFloat, arrow: CGFloat)? {
+        guard let width, width > Self.naturalWidth else { return nil }
+        let extra = width - Self.naturalWidth
+        let perKey = (extra / 12 * 2).rounded(.down) / 2
+        return (KeyChip.Size.regular.frame.width + perKey, Self.arrowWidth + (extra - 12 * perKey) / 2)
+    }
 
     /// The shift folded into the row, so an octave up still highlights the original key.
     private var selectedOffset: Int { FifthsRing.fold(shift) }
 
     var body: some View {
         VStack(spacing: 3) {
-            HStack(spacing: 2) {
-                StepButton(symbol: "chevron.left", help: "Semitone down (\(stepKeys.0))", hue: StripColors.down, palette: palette) { select(shift - 1, relative) }
+            HStack(spacing: Self.spacing) {
+                StepButton(symbol: "chevron.left", help: "Semitone down (\(stepKeys.0))", hue: StripColors.down, palette: palette,
+                           width: widths?.arrow ?? Self.arrowWidth) { select(shift - 1, relative) }
                     .disabled(shift <= Shift.range.lowerBound)
                 ForEach(-6 ... 5, id: \.self) { offset in
                     chip(offset, second: false)
                 }
-                StepButton(symbol: "chevron.right", help: "Semitone up (\(stepKeys.1))", hue: StripColors.up, palette: palette) { select(shift + 1, relative) }
+                StepButton(symbol: "chevron.right", help: "Semitone up (\(stepKeys.1))", hue: StripColors.up, palette: palette,
+                           width: widths?.arrow ?? Self.arrowWidth) { select(shift + 1, relative) }
                     .disabled(shift >= Shift.range.upperBound)
             }
             if showsRelatives {
-                HStack(spacing: 2) {
+                HStack(spacing: Self.spacing) {
                     ForEach(-6 ... 5, id: \.self) { offset in
                         chip(offset, second: true)
                     }
@@ -385,7 +405,7 @@ struct KeyPicker: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(4)
+        .padding(Self.padding)
         .background(RoundedRectangle(cornerRadius: 13).fill(palette.ink.opacity(0.06)))
     }
 
@@ -399,6 +419,7 @@ struct KeyPicker: View {
             flipDelay: Double(offset + 6) * 0.022,
             harmony: offset == selectedOffset ? 0 : Harmony.distance(semitones: offset - shift),
             size: second ? .small : .regular,
+            width: widths?.key,
             accidentals: accidentals ? !second : nil,
             colors: colors,
             palette: palette
@@ -600,6 +621,8 @@ struct KeyChip: View {
     /// Steps on the circle of fifths from the key heard now.
     let harmony: Int
     var size = Size.regular
+    /// A wider chip than its size has, in a key row that spreads over a wider column.
+    var width: CGFloat?
     /// On the card's circle of fifths, the chip's background is its slice of the ring rather than a rounded square.
     var slice: RingSlice?
     /// While Shift is held: true for a chip in the row that letters pick from, whose sharp or flat key then stands out
@@ -664,7 +687,7 @@ struct KeyChip: View {
             .foregroundStyle(text)
             // The second row stays quieter than the main one until a key in it is picked.
             .opacity(small && !face.selected && !face.partner && !hovering ? 0.78 : 1)
-            .frame(width: size.frame.width, height: size.frame.height)
+            .frame(width: width ?? size.frame.width, height: size.frame.height)
             // Drawn over the chip's bottom edge, so the label stays centred like the others and the arrows.
             .overlay(alignment: .bottom) {
                 if face.isOriginal {
@@ -769,6 +792,7 @@ private struct StepButton: View {
     let help: String
     let hue: StripColors.Hue
     let palette: Palette
+    var width: CGFloat = 26
     let action: () -> Void
     @State private var hovering = false
     @Environment(\.isEnabled) private var isEnabled
@@ -780,7 +804,7 @@ private struct StepButton: View {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(StripColors.text(hue, colorScheme))
-                .frame(width: 26, height: 34)
+                .frame(width: width, height: 34)
                 .background(RoundedRectangle(cornerRadius: 9).fill(hovering && isEnabled ? tint.mix(with: palette.ink, by: 0.12) : tint))
                 .contentShape(RoundedRectangle(cornerRadius: 9))
                 .opacity(isEnabled ? 1 : 0.3)
