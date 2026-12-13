@@ -334,11 +334,17 @@ struct JumpRow: Identifiable, Equatable {
         }
     }
 
-    /// The Open in menu of a result beside its row, or under the search bar while the row isn't known.
+    /// The Open in menu of a result beside its row on the right, level with the row's top, so it covers none of the
+    /// other results. Under the search bar while the row isn't known.
     private func openIn(_ target: JumpLibrary.Target, _ library: JumpLibrary) {
         guard let view = panel.contentView else { return }
-        let row = model.selection.flatMap { model.rowFrames[$0] } ?? CGRect(x: JumpView.margin + 18, y: JumpView.margin, width: 0, height: JumpView.fieldHeight)
-        let point = NSPoint(x: row.minX + 54, y: view.isFlipped ? row.maxY : view.bounds.height - row.maxY)
+        let point: NSPoint
+        if let row = model.selection.flatMap({ model.rowFrames[$0] }) {
+            point = NSPoint(x: row.maxX + 10, y: view.isFlipped ? row.minY : view.bounds.height - row.minY)
+        } else {
+            let bottom = JumpView.margin + JumpView.fieldHeight
+            point = NSPoint(x: JumpView.margin + 18, y: view.isFlipped ? bottom : view.bounds.height - bottom)
+        }
         OutLinkMenu.popUp(OpenIn.target(target, in: library), at: point, in: view)
     }
 
