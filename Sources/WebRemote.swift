@@ -562,6 +562,20 @@ struct WebNotes: Encodable {
         case "api/album" where reads && parts.count == 3:
             guard let id, let status = await MainActor.run(body: { AlbumAdder.shared.job(id)?.status.marked() }) else { return .notFound }
             return json(status)
+        case "api/album" where request.method == "POST" && parts.count == 3:
+            // Keep or Delete, from the ✕ of the album on the iPhone or the web remote: the Mac stops the add, and keeps
+            // the songs that finished or deletes every song of it. The answer is the status, which says how it ended
+            // once the add stopped.
+            guard let id, let body = try? JSONDecoder().decode([String: String].self, from: request.body), let end = body["end"], ["keep", "delete"].contains(end)
+            else { return .text("Send {\"end\": \"keep\"} or {\"end\": \"delete\"}", status: 400) }
+            let status = await MainActor.run { () -> AlbumStatus? in
+                guard AlbumAdder.shared.job(id) != nil else { return nil }
+                if end == "keep" { ActiveDownloads.shared.keep(id) } else { ActiveDownloads.shared.delete(id) }
+                return AlbumAdder.shared.job(id)?.status.marked()
+            }
+            guard let status else { return .notFound }
+            log.info("remote: an album was stopped with \(end == "keep" ? "Keep" : "Delete", privacy: .public)")
+            return json(status)
         case "api/upload" where request.method == "POST" && parts.count == 2:
             guard let file = request.bodyFile else { return .text("Send the song as the body", status: 400) }
             let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0

@@ -507,6 +507,35 @@
         return job;
     }
 
+    /** The ✕ inside a control whose download runs on the Mac, which shows while the control works. A span rather than
+     * a button, since the control is a button itself. */
+    function addStop(control, label, onStop) {
+        control.querySelector(":scope > .stop-download")?.remove();
+        const stop = document.createElement("span");
+        stop.className = "stop-download";
+        stop.setAttribute("role", "button");
+        stop.setAttribute("aria-label", label);
+        stop.title = label;
+        stop.append(icon("xmark"));
+        stop.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            onStop();
+        });
+        control.append(stop);
+        return stop;
+    }
+
+    /** The ✕ of a song that downloads on the Mac: the Mac stops it and deletes what it downloaded, and the control
+     * shows what it showed before. */
+    function stopJob(control, job) {
+        return addStop(control, "Stop the download", () => {
+            control.token = {};
+            progress(control, null);
+            if (job?.job) api(`/api/cancel/${job.job}`, {}).catch(() => {});
+        });
+    }
+
     /** A job's progress as a fill inside the button that started it, or a moving shine while its share is unknown. */
     function progress(button, share) {
         button.classList.toggle("working", share !== null);
@@ -5157,8 +5186,11 @@
         const button = $("link-play");
         button.disabled = true;
         const asked = ++songAsked;
+        let stop = null;
         try {
-            await follow(await api("/api/open", body), control);
+            const job = await api("/api/open", body);
+            stop = stopJob(control, job);
+            await follow(job, control);
             $("link").value = "";
             showLink(null);
             await refreshState();
@@ -5166,6 +5198,7 @@
         } catch (error) {
             if (error.message !== "Stopped") fail(control, line, error);
         } finally {
+            stop?.remove();
             button.disabled = !$("link").value.trim();
         }
     }
@@ -5368,7 +5401,8 @@
         const draw = (status) => {
             const done = status?.done && !status.error;
             const running = status && !status.done;
-            label.textContent = done ? "Added" : running && status.total > 0 ? `${status.completed} of ${status.total}` : status?.stopped ? "Resume" : "Add Album";
+            const kept = status?.ended === "kept" ? (status.added === 1 ? "1 song added" : `${spaced(status.added)} songs added`) : null;
+            label.textContent = kept || (done ? "Added" : running && status.total > 0 ? `${status.completed} of ${status.total}` : status?.stopped ? "Resume" : "Add Album");
             button.classList.toggle("added", !!done);
             button.disabled = !!done;
             progress(button, running ? (status.total > 0 ? status.progress : undefined) : null);
@@ -5397,6 +5431,39 @@
             });
         };
         draw(albums.get(link));
+        // The ✕ of the add: before any song finished it deletes what the Mac downloaded, and after that it asks.
+        let choice = null;
+        let stop = null;
+        const closeChoice = () => {
+            choice?.remove();
+            choice = null;
+        };
+        const end = (status, how) => {
+            closeChoice();
+            stop?.remove();
+            stop = null;
+            api(`/api/album/${status.id}`, { end: how }).catch((error) => fail(button, $("open-error"), error));
+        };
+        const ask = (status) => {
+            if (!(status.added > 0)) return end(status, "delete");
+            closeChoice();
+            const songs = status.added === 1 ? "1 Song" : `${spaced(status.added)} Songs`;
+            const choiceButton = (text, className, action) => {
+                const b = document.createElement("button");
+                b.className = `button compact ${className}`.trim();
+                b.textContent = text;
+                b.onclick = action;
+                return b;
+            };
+            choice = document.createElement("div");
+            choice.className = "album-choice";
+            choice.append(
+                choiceButton(`Keep ${songs}`, "", () => end(albums.get(link) || status, "keep")),
+                choiceButton(`Delete ${songs}`, "danger", () => end(albums.get(link) || status, "delete")),
+                choiceButton("Continue", "", closeChoice)
+            );
+            line.after(choice);
+        };
         button.onclick = async () => {
             if (button.classList.contains("working")) return;
             clearFailures();
@@ -5404,11 +5471,21 @@
             try {
                 let status = await api("/api/album", { link });
                 const token = (button.token = {});
+                stop = addStop(button, "Stop adding the album", () => ask(albums.get(link) || status));
                 while (!status.done) {
                     albums.set(link, status);
                     if (button.token === token && button.isConnected) draw(status);
                     await new Promise((resolve) => setTimeout(resolve, 1000));
                     status = await api(`/api/album/${status.id}`);
+                }
+                closeChoice();
+                stop?.remove();
+                stop = null;
+                // Delete, here or on the Mac, leaves the link as it was before the add.
+                if (status.ended === "deleted") {
+                    albums.delete(link);
+                    if (button.isConnected) draw(null);
+                    return;
                 }
                 albums.set(link, status);
                 if (!button.isConnected) return;
@@ -5420,6 +5497,9 @@
                     if (status.stopped) label.textContent = "Resume";
                 }
             } catch (error) {
+                closeChoice();
+                stop?.remove();
+                stop = null;
                 albums.delete(link);
                 if (button.isConnected) fail(button, $("open-error"), error);
             }
@@ -5462,14 +5542,19 @@
         preferPhone();
         clearFailures();
         const asked = ++songAsked;
+        let stop = null;
         try {
-            await follow(await api("/api/open", { link }), row);
+            const job = await api("/api/open", { link });
+            stop = stopJob(row, job);
+            await follow(job, row);
+            stop.remove();
             $("link").value = "";
             showLink(null);
             $("link-play").disabled = true;
             await refreshState();
             if (asked === songAsked) openSong();
         } catch (error) {
+            stop?.remove();
             if (error.message === "Stopped") return;
             progress(row, null);
             row.classList.add("failed");

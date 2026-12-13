@@ -516,6 +516,13 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 .link-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex: 0 0 auto; }
 .link-actions .button { justify-content: center; }
 .link-album-line { display: flex; align-items: center; gap: 8px; }
+/* The ✕ of a download that runs, inside the control that started it. */
+.stop-download { display: none; flex: none; place-items: center; width: 22px; height: 22px; margin-right: -6px; border-radius: 50%; background: var(--fill); color: var(--muted); }
+.stop-download .icon { width: 9px; height: 9px; }
+.working > .stop-download { display: grid; }
+.song-row.working > .stop-download { width: 30px; height: 30px; margin: -4px 0 -4px auto; }
+/* Keep, Delete and Continue after the ✕ of an album, on their own line under Add Album. */
+.album-choice { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .link-album-line .pill { margin: 0; }
 #link-add-album { font-variant-numeric: tabular-nums; min-width: 112px; }
 #link-add-album.added { background: var(--sage-tint); color: var(--sage-text); opacity: 1; }
