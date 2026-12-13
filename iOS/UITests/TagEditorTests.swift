@@ -49,6 +49,51 @@ final class SongsTagEditorTests: SongsFaceTestCase {
         XCTAssertTrue(app.buttons["album.Northbound"].appears(within: 5))
     }
 
+    func testSuggestedValuesShowInTheirFieldsAndUseFillsOne() {
+        launch("songs")
+        openAlbum("Low Tide")
+        swipeAndTap(reveal(app.buttons["album.Northbound"]), right: false, action: "Edit tags")
+        let title = field("tag-title")
+        XCTAssertTrue(title.appears(within: 5))
+        let suggested = app.staticTexts["tag-title-suggested"]
+        XCTAssertTrue(suggested.appears(within: 5), "a filled field shows its suggestion under the value")
+        XCTAssertEqual(suggested.label, "Northbound (2019 Remaster)")
+        XCTAssertTrue(app.buttons["tag-genre-use"].exists, "an empty field has a Use pill")
+        XCTAssertFalse(app.buttons["tag-artist-use"].exists, "a field that holds the suggested value has no Use pill")
+        XCTAssertFalse(app.staticTexts["Suggested tags"].exists, "no rows of suggestions above the fields")
+        shot("tag-suggest-song")
+        app.buttons["tag-genre-use"].tap()
+        XCTAssertTrue(app.buttons["tag-genre-use"].disappears(within: 3))
+        XCTAssertEqual(field("tag-genre").value as? String, "Ambient")
+        XCTAssertEqual(title.value as? String, "Northbound", "Use fills only its own field")
+        app.buttons["tag-title-use"].tap()
+        XCTAssertEqual(title.value as? String, "Northbound (2019 Remaster)")
+        XCTAssertFalse(suggested.exists)
+        shot("tag-suggest-used")
+        // One Use is one step of Undo.
+        app.buttons["tag-undo"].tap()
+        XCTAssertEqual(title.value as? String, "Northbound")
+        XCTAssertEqual(field("tag-genre").value as? String, "Ambient")
+    }
+
+    func testAlbumSheetShowsSuggestionsInTheAlbumFields() {
+        launch("songs")
+        openAlbum("Low Tide")
+        let more = app.buttons["album-more"]
+        XCTAssertTrue(more.appears(within: 3))
+        more.tap()
+        let edit = app.buttons["Edit Album"]
+        XCTAssertTrue(edit.appears(within: 3))
+        edit.tap()
+        let album = field("tag-album-album")
+        XCTAssertTrue(album.appears(within: 5))
+        XCTAssertTrue(app.staticTexts["tag-album-album-suggested"].appears(within: 5))
+        XCTAssertFalse(app.buttons["tag-album-artist-use"].exists, "the album's Artist takes no suggestion")
+        shot("tag-suggest-album")
+        app.buttons["tag-album-album-use"].tap()
+        XCTAssertEqual(album.value as? String, "Low Tide (Deluxe Edition)")
+    }
+
     func testKeyboardBarMovesToTheNextSong() {
         launch("songs")
         openAlbum("Low Tide")
@@ -158,6 +203,19 @@ final class PadTagTableTests: SongsFaceTestCase {
         for row in 0 ... 2 { XCTAssertTrue(poll(2) { self.cell("genre", row).label == "Folk" }, "row \(row): \(cell("genre", row).label)") }
         app.buttons["tag-undo"].tap()
         for row in 0 ... 2 { XCTAssertTrue(poll(2) { self.cell("genre", row).label != "Folk" }, "undo takes back every cell") }
+    }
+
+    func testSuggestedValuesShowUnderTheColumnNames() {
+        openTable()
+        let album = app.staticTexts["tag-table-album-suggested"]
+        XCTAssertTrue(album.appears(within: 5), "the suggested album shows under the Album column")
+        XCTAssertEqual(album.label, "Low Tide (Deluxe Edition)")
+        XCTAssertFalse(app.staticTexts["tag-table-title-suggested"].exists, "titles are never suggested over the table")
+        shot("tag-table-suggested")
+        app.buttons["tag-table-genre-use"].tap()
+        XCTAssertTrue(poll(2) { self.cell("genre", 2).label == "Ambient" }, "Use fills the song that the table opened from: \(cell("genre", 2).label)")
+        XCTAssertTrue(cell("genre", 0).label.isEmpty, "the other songs keep their genre: \(cell("genre", 0).label)")
+        XCTAssertFalse(app.buttons["tag-table-genre-use"].exists, "a used value isn't suggested again")
     }
 
     func testCopiedTitlesPasteIntoTheAlbumColumn() {

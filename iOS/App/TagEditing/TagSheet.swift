@@ -19,18 +19,6 @@ struct TagSheet: View {
         NavigationStack {
             List {
                 head
-                if !editor.suggestions.isEmpty {
-                    Section {
-                        let fields = editor.isAlbum ? TagField.albumSuggested : [.title, .track, .artist, .album, .year]
-                        ForEach(Array(editor.suggestions.enumerated()), id: \.offset) { index, suggestion in
-                            TagSuggestionRow(suggestion: suggestion, fields: fields, index: index) { editor.accept(suggestion) }
-                                .listRowBackground(Theme.card)
-                                .listRowInsets(Self.rowInsets)
-                        }
-                    } header: {
-                        Self.header("Suggested tags")
-                    }
-                }
                 if editor.loading {
                     Section { ProgressView().frame(maxWidth: .infinity) }
                         .listRowBackground(Color.clear)
@@ -225,11 +213,40 @@ struct TagSheet: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if let url = editor.suggestedCover { coverPill(url) }
             }
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
         }
+    }
+
+    /// The suggested cover in small, with Use, which makes it the cover of the songs.
+    private func coverPill(_ url: URL) -> some View {
+        Button {
+            editor.useCover()
+            Haptics.tap()
+        } label: {
+            HStack(spacing: 6) {
+                AsyncImage(url: url) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Theme.fill
+                }
+                .frame(width: 22, height: 22)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                Text("Use")
+                    .font(Theme.font(14, .semibold))
+                    .foregroundStyle(Theme.ink)
+            }
+            .padding(.leading, 4)
+            .padding(.trailing, 12)
+            .frame(height: 30)
+            .background(Theme.fill, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("tag-cover-use")
+        .accessibilityLabel("Use the suggested cover")
     }
 
     /// The song whose cover the head shows, also while its tags load.
@@ -291,7 +308,8 @@ struct TagSheet: View {
         let changed = row.editable && row[field].trimmed != field.text(in: row.tags)
         return TagInspectorField(name: field.name, text: Binding(get: { editor.draft[cell] }, set: { editor.draft.set($0, row: row.id, field: field, remember: false) }),
                                  numeric: field.numeric, disabled: !row.editable, identifier: "tag-\(field.rawValue)", completes: field.completesArtists,
-                                 focus: { focus = cell }, trailing: trailing)
+                                 focus: { focus = cell }, trailing: trailing, suggestion: editor.suggested(field, row: row)?.text,
+                                 use: { editor.use(field, row: editor.draft.rows.first { $0.id == row.id }) })
             .focused($focus, equals: cell)
             .onSubmit { advance(from: cell) }
             .listRowBackground(Self.background(changed))
@@ -371,7 +389,8 @@ struct TagSheet: View {
         // A field that gets the focus remembers the rows once, so Undo takes back the whole text typed into it.
         return TagInspectorField(name: field.name, text: Binding(get: { shared ?? "" }, set: { editor.draft.setAll(field, $0, remember: false) }),
                                  placeholder: shared == nil ? "Mixed" : "", numeric: field.numeric, identifier: "tag-album-\(field.rawValue)",
-                                 completes: field.completesArtists, focus: { focus = cell }, trailing: trailing)
+                                 completes: field.completesArtists, focus: { focus = cell }, trailing: trailing,
+                                 suggestion: editor.suggested(field)?.text, use: { editor.use(field) })
             .focused($focus, equals: cell)
             .onSubmit { advance(from: cell) }
             .listRowBackground(Self.background(changed))
@@ -433,6 +452,6 @@ struct TagSheet: View {
     }
 }
 
-private extension String {
+extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 }

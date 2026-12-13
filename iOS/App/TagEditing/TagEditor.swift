@@ -416,7 +416,10 @@ final class MockTagBackend: TagBackend {
             found.append(TagSuggest.Suggestion(source: .fileName, change: TagEdit.Change(title: String(song.title[dash.upperBound...]),
                                                                                          artist: String(song.title[..<dash.lowerBound]))))
         }
-        found.append(TagSuggest.Suggestion(source: .noiseblend, change: TagEdit.Change(artist: song.artist, album: song.album, year: "2019"),
+        // A filled field with another value (Title, Album), an empty one (Year, Genre) and one that already agrees
+        // (Artist), so the shots show each look of a suggestion.
+        found.append(TagSuggest.Suggestion(source: .noiseblend, change: TagEdit.Change(title: "\(song.title) (2019 Remaster)", artist: song.artist,
+                                                                                       album: "\(song.album) (Deluxe Edition)", year: "2019", genre: "Ambient"),
                                            score: 0.9))
         return found
     }
@@ -447,6 +450,8 @@ final class TagEditor: Identifiable {
     /// A save went through, so Undo shows in the sheet.
     private(set) var canUndo = false
     private(set) var suggestions: [TagSuggest.Suggestion] = []
+    /// The suggested cover that Use took, which the sheet no longer offers.
+    private var usedCover: URL?
     @ObservationIgnored let backend: TagBackend
     @ObservationIgnored private var suggesting: Task<Void, Never>?
 
@@ -509,6 +514,7 @@ final class TagEditor: Identifiable {
     func suggest() {
         suggesting?.cancel()
         suggestions = []
+        usedCover = nil
         // A suggestion for a shelf would write the album of its first single into every song of Singles or Live.
         guard !(isAlbum && shelf != nil) else { return }
         guard let row = isAlbum ? draft.rows.first(where: \.editable) : row, row.editable, let song = songs.first(where: { $0.id == row.id }) else { return }
@@ -520,6 +526,48 @@ final class TagEditor: Identifiable {
                 let fields = isAlbum ? TagField.albumSuggested : TagField.allCases
                 return fields.contains { field in field.text(in: suggestion.change).map { $0 != row[field] } ?? false }
             }
+        }
+    }
+
+    /// The suggested value of a field, shown dimmed in the field: the value of the surest suggestion that has one
+    /// (Noiseblend, then the web page, then the file name), unless the field already holds it. An album's fields
+    /// compare with the value that every song shares.
+    func suggested(_ field: TagField, row: TagRow? = nil) -> (text: String, source: TagSuggest.Suggestion.Source)? {
+        guard (isAlbum ? TagField.albumSuggested : TagField.allCases).contains(field), isAlbum || row?.editable == true else { return nil }
+        guard let suggestion = TagSuggest.surest(suggestions, having: { field.text(in: $0)?.trimmed.isEmpty == false }),
+              let text = field.text(in: suggestion.change)?.trimmed
+        else { return nil }
+        let current = isAlbum ? draft.shared(field) : row?[field]
+        return text == current?.trimmed ? nil : (text, suggestion.source)
+    }
+
+    /// Writes the suggested value into its field, as one step of Undo. Nothing is written to the file until Save.
+    func use(_ field: TagField, row: TagRow? = nil) {
+        guard let (text, _) = suggested(field, row: row) else { return }
+        if isAlbum {
+            draft.setAll(field, text)
+        } else if let row {
+            draft.set(text, row: row.id, field: field)
+        }
+    }
+
+    /// The cover of the first suggestion that has one, until it is used.
+    var suggestedCover: URL? {
+        guard let url = TagSuggest.surest(suggestions, having: { _ in true }, cover: true)?.cover, url != usedCover else { return nil }
+        return url
+    }
+
+    /// Downloads the suggested cover into the songs that the sheet edits.
+    func useCover() {
+        guard let url = suggestedCover else { return }
+        usedCover = url
+        let rows = isAlbum ? nil : row.map { [$0.id] }
+        Task { @MainActor in
+            guard let (data, _) = try? await URLSession.shared.data(from: url), let jpeg = TagEdit.cover(from: data) else {
+                usedCover = nil
+                return
+            }
+            draft.setCover(jpeg, rows: rows)
         }
     }
 

@@ -102,19 +102,18 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     static let inspectorRow: CGFloat = 30
     static let inspectorPadding: CGFloat = 14
     static let coverSize: CGFloat = 86
-    /// Wide enough for "Noiseblend", the longest name in the column.
-    static let nameWidth: CGFloat = 70
+    /// Wide enough for "Album", the longest name in the column.
+    static let nameWidth: CGFloat = 46
 
     /// The fields' rows of the inspector.
     static func inspectorRows(_ table: TagTableModel) -> Int {
         table.suggestedCells.count
     }
 
-    /// The cover beside the blocks of suggestions and fields.
+    /// The cover beside the block of fields. A suggestion sits inside its field, so it never changes the height.
     static func inspectorHeight(for sheet: TagSheetModel) -> CGFloat {
         let fields = CGFloat(inspectorRows(sheet.table)) * inspectorRow
-        let suggestions = sheet.suggestions.isEmpty ? 0 : CGFloat(sheet.suggestions.count) * inspectorRow + 8
-        return max(coverSize, fields + suggestions) + inspectorPadding * 2
+        return max(coverSize, fields) + inspectorPadding * 2
     }
 
     static func height(for sheet: TagSheetModel) -> CGFloat {
@@ -365,6 +364,8 @@ struct TagSheetView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.renderingPreview) private var renderingPreview
     @State private var coverTargeted = false
+    /// The suggested cover that Use took, which the tile no longer offers.
+    @State private var usedCover: URL?
 
     private var palette: Palette { Palette.of(colorScheme) }
 
@@ -399,23 +400,14 @@ struct TagSheetView: View {
 
     // MARK: Inspector
 
-    /// The cover, then the suggestions and the fields in blocks beside it: each row names its field in a column, with
-    /// the value beside the name.
+    /// The cover, then the fields in a block beside it: each row names its field in a column, with the value beside the
+    /// name, and the suggested value dimmed inside the field with a Use pill.
     private var inspector: some View {
         HStack(alignment: .top, spacing: 16) {
             cover
-            VStack(spacing: 8) {
-                if !sheet.suggestions.isEmpty {
-                    block {
-                        ForEach(Array(sheet.suggestions.enumerated()), id: \.offset) { index, suggestion in
-                            suggestionRow(suggestion, first: index == 0)
-                        }
-                    }
-                }
-                block {
-                    ForEach(Array(table.suggestedCells.enumerated()), id: \.element) { index, cell in
-                        inspectorRow(cell, first: index == 0)
-                    }
+            block {
+                ForEach(Array(table.suggestedCells.enumerated()), id: \.element) { index, cell in
+                    inspectorRow(cell, first: index == 0)
                 }
             }
         }
@@ -454,13 +446,14 @@ struct TagSheetView: View {
 
     private func inspectorRow(_ cell: TagCell, first: Bool) -> some View {
         HStack(spacing: 8) {
+            let suggestion = table.editing == cell ? nil : suggested(cell)
             if cell.field == .album {
                 // The menu sits over the end of the field, outside the clicks that pick the field.
                 TagAlbumField(model: table, cell: cell, palette: palette, size: 12.5, lead: TagSheet.nameWidth + 8) { inset in
-                    inspectorField(cell, inset: inset)
+                    suggestedField(cell, suggestion: suggestion, inset: inset)
                 }
             } else {
-                inspectorField(cell, inset: 0)
+                suggestedField(cell, suggestion: suggestion, inset: 0)
             }
             if cell.field == .title, let row = cell.row, table.rows.indices.contains(row), let failure = table.rows[row].failure {
                 Text(failure)
@@ -514,53 +507,92 @@ struct TagSheetView: View {
         }
     }
 
+    /// The suggested value of a field: the surest suggestion's, unless the field already holds it.
+    private func suggested(_ cell: TagCell) -> TagSuggest.Suggestion? {
+        guard table.editable(cell),
+              let suggestion = TagSuggest.surest(sheet.suggestions, having: { Self.text(of: cell.field, in: $0) != nil }),
+              let text = Self.text(of: cell.field, in: suggestion.change)
+        else { return nil }
+        return !table.mixed(cell) && TagEdit.clean(text) == TagEdit.clean(table.value(cell)) ? nil : suggestion
+    }
+
+    private static func text(of field: TagField, in change: TagEdit.Change) -> String? {
+        guard let text = field.value(of: change)?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return nil }
+        return text
+    }
+
+    /// Where a suggestion comes from, for the help of its Use pill.
     static func source(_ source: TagSuggest.Suggestion.Source) -> String {
         switch source {
-        case .fileName: "File name"
-        case .page: "Web page"
-        case .noiseblend: "Noiseblend"
+        case .fileName: "From the file name"
+        case .page: "From the web page"
+        case .noiseblend: "From Noiseblend"
         }
     }
 
-    /// Where a suggestion comes from, the values that it fills, and Use, which fills them in as one step of ⌘Z.
-    private func suggestionRow(_ suggestion: TagSuggest.Suggestion, first: Bool) -> some View {
-        let values = table.suggestedCells.compactMap { cell -> String? in
-            guard let value = cell.field.value(of: suggestion.change)?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
-            return cell.field == .track ? "#\(value)" : value
-        }
-        return Button {
-            let step = table.accept(suggestion.change)
-            if let url = suggestion.cover {
-                Task { @MainActor in
-                    if let (data, _) = try? await URLSession.shared.data(from: url) { TagSheet.shared.setCover(data, joining: step) }
+    /// The widest that a suggested value gets beside a value that the field already holds.
+    private static let suggestionWidth: CGFloat = 170
+    /// The Use pill and the space before it.
+    private static let useWidth: CGFloat = 48
+
+    /// A field with its suggested value: dimmed where the value goes while the field is empty, or dimmed before the Use
+    /// pill at the end of a field that holds another value.
+    private func suggestedField(_ cell: TagCell, suggestion: TagSuggest.Suggestion?, inset: CGFloat) -> some View {
+        let text = suggestion.flatMap { Self.text(of: cell.field, in: $0.change) }
+        let empty = table.value(cell).isEmpty && !table.mixed(cell)
+        let font = Font.system(size: 12.5, weight: cell.field == .title ? .semibold : .medium, design: .rounded)
+        let room = text.map { text in
+            Self.useWidth + (empty ? 0 : min(TagGrid.textWidth(text, size: 12.5, weight: cell.field == .title ? .semibold : .medium).rounded(.up), Self.suggestionWidth) + 8)
+        } ?? 0
+        return inspectorField(cell, inset: inset + room)
+            .overlay(alignment: .leading) {
+                if let text, empty {
+                    Text(text)
+                        .font(font)
+                        .foregroundStyle(palette.ink.opacity(0.36))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .padding(.leading, TagSheet.nameWidth + 8 + 7)
+                        .padding(.trailing, inset + room + 4)
+                        .allowsHitTesting(false)
                 }
             }
-            table.focusGrid()
-        } label: {
-            HStack(spacing: 8) {
-                name(Self.source(suggestion.source))
-                Text(values.joined(separator: " · "))
-                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(palette.ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.horizontal, 7)
-                Spacer(minLength: 8)
-                Text("Use")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(palette.ink)
-                    .padding(.horizontal, 10)
-                    .frame(height: 20)
-                    .background(Capsule().fill(palette.ink.opacity(0.1)))
+            .overlay(alignment: .trailing) {
+                if let text, let suggestion {
+                    HStack(spacing: 8) {
+                        if !empty {
+                            Text(text)
+                                .font(font)
+                                .foregroundStyle(palette.ink.opacity(0.4))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .frame(maxWidth: Self.suggestionWidth, alignment: .trailing)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        usePill(help: Self.source(suggestion.source), label: "Use the suggested \(cell.field == .track ? "track" : cell.field.title.lowercased())") {
+                            table.set(text, cells: [cell])
+                            table.focusGrid()
+                        }
+                    }
+                    .padding(.trailing, inset + 4)
+                }
             }
-            .padding(.horizontal, 8)
-            .frame(height: TagSheet.inspectorRow)
-            .contentShape(Rectangle())
+    }
+
+    private func usePill(help: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text("Use")
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(palette.ink)
+                .padding(.horizontal, 10)
+                .frame(height: 20)
+                .background(Capsule().fill(palette.ink.opacity(0.1)))
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .focusable(false)
-        .help("Fill in the tags from \(Self.source(suggestion.source))")
-        .overlay(alignment: .top) { if !first { separator } }
+        .help(help)
+        .accessibilityLabel(label)
     }
 
     // MARK: Header
@@ -639,11 +671,25 @@ struct TagSheetView: View {
         .frame(height: TagSheet.titleHeight)
     }
 
+    /// The cover of the surest suggestion that has one, while the songs have none.
+    private var suggestedCover: URL? {
+        guard table.coverImage == nil, let url = TagSuggest.surest(sheet.suggestions, having: { _ in true }, cover: true)?.cover, url != usedCover else { return nil }
+        return url
+    }
+
     @ViewBuilder private var cover: some View {
         let tile = ZStack {
             RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.ink.opacity(0.07))
             if let image = table.coverImage {
                 Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+            } else if let url = suggestedCover {
+                AsyncImage(url: url) { image in
+                    image.resizable().aspectRatio(contentMode: .fill).opacity(0.4)
+                } placeholder: {
+                    Image(systemName: "photo")
+                        .font(.system(size: 22, weight: .light))
+                        .foregroundStyle(palette.muted.opacity(0.6))
+                }
             } else {
                 Image(systemName: "photo")
                     .font(.system(size: 22, weight: .light))
@@ -659,6 +705,21 @@ struct TagSheetView: View {
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .help("Drop or paste an image to set the cover (⌘V)")
         .accessibilityLabel("Cover")
+        .overlay(alignment: .bottom) {
+            if let url = suggestedCover, let suggestion = TagSuggest.surest(sheet.suggestions, having: { _ in true }, cover: true) {
+                usePill(help: Self.source(suggestion.source), label: "Use the suggested cover") {
+                    usedCover = url
+                    Task { @MainActor in
+                        guard let (data, _) = try? await URLSession.shared.data(from: url) else {
+                            usedCover = nil
+                            return
+                        }
+                        TagSheet.shared.setCover(data)
+                    }
+                }
+                .padding(.bottom, 6)
+            }
+        }
         if renderingPreview {
             tile
         } else {

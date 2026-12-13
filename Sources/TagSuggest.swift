@@ -56,6 +56,15 @@ enum TagSuggest {
         return suggestions
     }
 
+    /// The surest suggestion whose change passes `having`: Noiseblend's match, then the web page, then the file name.
+    /// Each field of a tag form shows the value of this one, so a guess from the file name never hides a match.
+    static func surest(_ suggestions: [Suggestion], having: (TagEdit.Change) -> Bool, cover: Bool = false) -> Suggestion? {
+        let order: [Suggestion.Source] = [.noiseblend, .page, .fileName]
+        return suggestions
+            .filter { having($0.change) && (!cover || $0.cover != nil) }
+            .min { (order.firstIndex(of: $0.source) ?? 3) < (order.firstIndex(of: $1.source) ?? 3) }
+    }
+
     // MARK: File name
 
     /// `03 Title`, `1-03 Title` and `Artist - Title`, without the extension. A number counts as the track only when it

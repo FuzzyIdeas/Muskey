@@ -6,8 +6,8 @@ import UIKit
 /// A row of the Edit sheet's inspector: the field's name in a column on the left, its value beside it, and a menu that
 /// picks a value on the right where the field has one.
 struct TagInspectorField: View {
-    /// Wide enough for "Noiseblend", so every value starts at the same place.
-    static let nameWidth: CGFloat = 76
+    /// Wide enough for "Album", the longest name, so every value starts at the same place.
+    static let nameWidth: CGFloat = 52
 
     let name: String
     @Binding var text: String
@@ -21,147 +21,99 @@ struct TagInspectorField: View {
     var focus: () -> Void = {}
     /// The view at the end of the row, given the width that is left beside the typed text.
     var trailing: ((CGFloat) -> AnyView)?
+    /// A suggested value, dimmed where the value goes while the field is empty, or on a line under the typed text.
+    var suggestion: String?
+    /// Writes the suggestion into the field, for its Use pill.
+    var use: () -> Void = {}
     @State private var width: CGFloat = 0
 
+    /// The width of the Use pill and the space before it.
+    private static let useWidth: CGFloat = 58
+
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
             Text(name)
                 .font(Theme.font(14))
                 .foregroundStyle(Theme.muted)
                 .lineLimit(1)
-                .frame(width: Self.nameWidth, alignment: .leading)
+                .frame(width: Self.nameWidth, height: 38, alignment: .leading)
                 // The tap sits on a view behind the name, so the name stays plain text for VoiceOver.
                 .background { Color.clear.contentShape(Rectangle()).onTapGesture(perform: focus) }
-            TextField(name, text: $text, prompt: Text(placeholder).foregroundStyle(Theme.muted.opacity(0.45)))
-                .font(Theme.font(16))
-                .foregroundStyle(Theme.ink)
-                .keyboardType(numeric ? .numberPad : .default)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .completesArtists(completes)
-                .submitLabel(.next)
-                .disabled(disabled)
-                .accessibilityIdentifier(identifier)
-                .accessibilityLabel(name)
-                .frame(maxWidth: .infinity, minHeight: 38)
-            if let trailing { trailing(room) }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    TextField(name, text: $text, prompt: prompt)
+                        .font(Theme.font(16))
+                        .foregroundStyle(Theme.ink)
+                        .keyboardType(numeric ? .numberPad : .default)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .completesArtists(completes)
+                        .submitLabel(.next)
+                        .disabled(disabled)
+                        .accessibilityIdentifier(identifier)
+                        .accessibilityLabel(name)
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                    if inline { usePill }
+                    if let trailing { trailing(room) }
+                }
+                if let suggestion, !inline {
+                    HStack(spacing: 8) {
+                        Text(suggestion)
+                            .font(Theme.font(14))
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityIdentifier("\(identifier)-suggested")
+                        usePill
+                    }
+                    .padding(.bottom, 8)
+                }
+            }
         }
         .opacity(disabled ? 0.5 : 1)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
-    /// The width beside the name and the typed text, or the placeholder while nothing is typed.
+    /// The suggestion goes where the value goes while there is nothing typed and no placeholder like Mixed.
+    private var inline: Bool { suggestion != nil && text.isEmpty && placeholder.isEmpty }
+
+    private var prompt: Text {
+        if inline, let suggestion { return Text(suggestion).foregroundStyle(Theme.muted) }
+        return Text(placeholder).foregroundStyle(Theme.muted.opacity(0.45))
+    }
+
+    private var usePill: some View {
+        Button {
+            use()
+            Haptics.tap()
+        } label: {
+            Text("Use")
+                .font(Theme.font(14, .semibold))
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 12)
+                .frame(height: 28)
+                .background(Theme.fill, in: Capsule())
+                .padding(.vertical, 5)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .accessibilityIdentifier("\(identifier)-use")
+        .accessibilityLabel("Use the suggested \(name.lowercased())")
+    }
+
+    /// The width beside the name and the typed text, or the dimmed text while nothing is typed.
     private var room: CGFloat {
         guard width > 0 else { return 0 }
-        let shown = text.isEmpty ? placeholder : text
+        let shown = text.isEmpty ? (inline ? suggestion ?? "" : placeholder) : text
         let font = UIFont.systemFont(ofSize: 16).rounded
-        return width - Self.nameWidth - 16 - (shown as NSString).size(withAttributes: [.font: font]).width
+        return width - Self.nameWidth - 16 - (shown as NSString).size(withAttributes: [.font: font]).width - (inline ? Self.useWidth : 0)
     }
 }
 
 private extension UIFont {
     var rounded: UIFont {
         fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: pointSize) } ?? self
-    }
-}
-
-/// A suggestion of TagSuggest as a row of the Edit sheet's inspector: where it comes from in the name column, the
-/// values that it fills, and Use, which fills them in.
-struct TagSuggestionRow: View {
-    let suggestion: TagSuggest.Suggestion
-    let fields: [TagField]
-    let index: Int
-    let accept: () -> Void
-
-    var body: some View {
-        let source = TagSuggestionRows.source(suggestion.source)
-        Button(action: accept) {
-            HStack(spacing: 8) {
-                Text(source)
-                    .font(Theme.font(14))
-                    .foregroundStyle(Theme.muted)
-                    .lineLimit(1)
-                    .frame(width: TagInspectorField.nameWidth, alignment: .leading)
-                Text(TagSuggestionRows.line(fields.compactMap { field in field.text(in: suggestion.change)?.nonEmpty(field) }))
-                    .font(Theme.font(14, .semibold))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text("Use")
-                    .font(Theme.font(14, .semibold))
-                    .foregroundStyle(Theme.honeyText)
-                    .padding(.horizontal, 12)
-                    .frame(height: 28)
-                    .background(Theme.honeyTint, in: Capsule())
-            }
-            .padding(.vertical, 5)
-            .frame(minHeight: 38)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("tag-chip-\(index)")
-        .accessibilityLabel("Use tags from \(source)")
-    }
-}
-
-/// The suggestions of TagSuggest, one row each: the values that it fills, where they come from under them, and Use,
-/// which fills them in.
-struct TagSuggestionRows: View {
-    let suggestions: [TagSuggest.Suggestion]
-    let fields: [TagField]
-    let accept: (TagSuggest.Suggestion) -> Void
-
-    static func source(_ source: TagSuggest.Suggestion.Source) -> String {
-        switch source {
-        case .fileName: "File name"
-        case .page: "Web page"
-        case .noiseblend: "Noiseblend"
-        }
-    }
-
-    /// The values with dots between them, broken over two lines only between values: no-break spaces keep a short
-    /// value whole and each dot on the line of the value before it.
-    static func line(_ values: [String]) -> String {
-        values.map { $0.count <= 24 ? $0.replacingOccurrences(of: " ", with: "\u{00A0}") : $0 }.joined(separator: "\u{00A0}· ")
-    }
-
-    var body: some View {
-        VStack(spacing: 8) {
-            ForEach(Array(suggestions.enumerated()), id: \.offset) { index, suggestion in
-                Button { accept(suggestion) } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(Self.line(fields.compactMap { field in field.text(in: suggestion.change)?.nonEmpty(field) }))
-                                .font(Theme.font(16, .semibold))
-                                .foregroundStyle(Theme.ink)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text(Self.source(suggestion.source))
-                                .font(Theme.font(13, .medium))
-                                .foregroundStyle(Theme.muted)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 8)
-                        Text("Use")
-                            .font(Theme.font(15, .semibold))
-                            .foregroundStyle(Theme.honeyText)
-                            .padding(.horizontal, 16)
-                            .frame(height: 32)
-                            .background(Theme.honeyTint, in: Capsule())
-                    }
-                    .padding(.leading, 14)
-                    .padding(.trailing, 10)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("tag-chip-\(index)")
-                .accessibilityLabel("Use tags from \(Self.source(suggestion.source))")
-            }
-        }
     }
 }
 
@@ -242,14 +194,6 @@ struct TagReleaseMenu: View {
         let font = UIFont.systemFont(ofSize: 13, weight: .semibold).rounded
         let widest = ["Album", "Live", "Mixed", one ? "Single" : "Singles"].map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 40
         return 20 + 14 + 5 + widest.rounded(.up)
-    }
-}
-
-private extension String {
-    func nonEmpty(_ field: TagField) -> String? {
-        let text = trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty else { return nil }
-        return field == .track ? "#\(text)" : text
     }
 }
 

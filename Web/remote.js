@@ -811,7 +811,6 @@
             head.append(count);
         }
         if (head.children.length) parts.push(head);
-        if (!shelved) parts.push(tagChips(current, songs, fields));
         const block = document.createElement("div");
         block.className = "tag-block";
         let albumRow = null;
@@ -836,6 +835,7 @@
         const only = songs.length === 1 ? songs[0] : null;
         if (albumRow) albumRow.append(...tagReleaseMenu(current, albumRow, songs, only));
         parts.push(block);
+        if (!shelved) tagSuggestions(current, songs, fields);
         // Several songs of one album list the whole album, which Save numbers 1…n. Songs without an album, or on an
         // artist's Singles or Live, come from several albums and have no order.
         const ordered = songs.length > 1 && !shelved;
@@ -1168,62 +1168,77 @@
         return set[key] ?? "";
     }
 
+    /** The sources of suggestions, surest first: a field shows the value of the first one that has a value for it. */
+    const tagSourceOrder = ["noiseblend", "page", "fileName"];
+
     /**
-     * The suggestions of TagSuggest above the fields, an inspector row for each: the source in the names' column, the
-     * values beside it and Use, which fills the fields in for Save or Return.
-     * Several songs take the album-wide fields of the first song's suggestions.
+     * The suggestions of TagSuggest inside their fields: the value of the surest suggestion that has one, dimmed where
+     * the value goes while the field is empty, or on a line under the value that the field holds, with a Use pill that
+     * fills in that one field for Save or Return. Several songs take the album, year and genre of the first song's
+     * suggestions, since one song's match can name a guest artist.
      */
-    function tagChips(form, songs, fields) {
-        const row = document.createElement("div");
-        row.className = "tag-block tag-chips";
-        row.hidden = true;
-        (async () => {
-            let found;
-            try {
-                found = await api(`/api/tags/suggest?song=${encodeURIComponent(songs[0].id)}`);
-            } catch {
-                return;
-            }
-            if (tagForm !== form) return;
-            for (const suggestion of found ?? []) {
-                const values = fields
-                    .map(([key]) => [key, tagSuggested(suggestion.set ?? {}, key)])
-                    .filter(([key, value]) => value && value !== (form.start[key] ?? ""));
-                if (!values.length) continue;
-                const source = tagSources[suggestion.source] ?? suggestion.source;
-                const chip = document.createElement("button");
-                chip.type = "button";
-                chip.className = "tag-irow tag-chip";
-                chip.setAttribute("aria-label", `Use tags from ${source}`);
-                const name = document.createElement("span");
-                name.className = "tag-iname";
-                name.textContent = source;
-                const text = document.createElement("span");
-                text.className = "tag-chip-text";
-                // No-break spaces keep a short value whole and each dot on the line of the value before it.
-                text.textContent = values
-                    .map(([key, value]) => (key === "track" ? `#${value}` : value))
-                    .map((value) => (value.length <= 24 ? value.replaceAll(" ", "\u00a0") : value))
-                    .join("\u00a0· ");
-                const use = document.createElement("span");
-                use.className = "tag-chip-use";
-                use.textContent = "Use";
-                chip.append(name, text, use);
-                chip.onclick = () => {
-                    for (const [key, value] of values) {
-                        const input = form.element.querySelector(`input.tag-field[name="${key}"]`);
-                        if (!input) continue;
-                        input.value = value;
-                        // The Album pills and the tint follow the new value.
-                        input.dispatchEvent(new Event("input"));
-                    }
-                    form.element.querySelector("input.tag-field")?.focus({ preventScroll: true });
-                };
-                row.append(chip);
-            }
-            row.hidden = !row.children.length;
-        })();
-        return row;
+    async function tagSuggestions(form, songs, fields) {
+        let found;
+        try {
+            found = await api(`/api/tags/suggest?song=${encodeURIComponent(songs[0].id)}`);
+        } catch {
+            return;
+        }
+        if (tagForm !== form || !found?.length) return;
+        const ranked = [...found].sort((a, b) => tagSourceOrder.indexOf(a.source) - tagSourceOrder.indexOf(b.source));
+        const keys = songs.length === 1 ? fields.map(([key]) => key) : ["album", "year", "genre"];
+        for (const key of keys) {
+            const suggestion = ranked.find((item) => tagSuggested(item.set ?? {}, key).trim());
+            if (!suggestion) continue;
+            const value = tagSuggested(suggestion.set ?? {}, key).trim();
+            const input = form.element.querySelector(`input.tag-field[name="${key}"]`);
+            if (!input) continue;
+            tagSuggestIn(input, value, `From ${tagSources[suggestion.source] ?? suggestion.source}`);
+        }
+    }
+
+    /** The dimmed value and the Use pill of one field, drawn again as the field's text changes. */
+    function tagSuggestIn(input, value, source) {
+        const row = input.closest(".tag-irow");
+        const box = input.closest(".tag-ibox");
+        const label = input.getAttribute("aria-label") ?? input.name;
+        const placeholder = input.placeholder;
+        const pill = () => {
+            const use = document.createElement("button");
+            use.type = "button";
+            use.className = "tag-use";
+            use.textContent = "Use";
+            use.title = source;
+            use.setAttribute("aria-label", `Use the suggested ${label.toLowerCase()}`);
+            use.onclick = (event) => {
+                event.preventDefault();
+                input.value = value;
+                // The tint, the Release menu and the suggestion follow the new value.
+                input.dispatchEvent(new Event("input"));
+            };
+            return use;
+        };
+        const inline = pill();
+        inline.dataset.suggest = input.name;
+        box.after(inline);
+        const line = document.createElement("div");
+        line.className = "tag-suggest-line";
+        line.dataset.suggest = input.name;
+        const text = document.createElement("span");
+        text.className = "tag-suggest-text";
+        text.textContent = value;
+        line.append(text, pill());
+        row.append(line);
+        const draw = () => {
+            const typed = input.value.trim();
+            const empty = typed === "" && placeholder === "";
+            inline.hidden = !empty;
+            line.hidden = empty || typed === value;
+            input.placeholder = empty ? value : placeholder;
+            row.classList.toggle("suggesting", !line.hidden);
+        };
+        input.addEventListener("input", draw);
+        draw();
     }
 
     /**

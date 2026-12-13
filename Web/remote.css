@@ -1311,22 +1311,23 @@ html[data-song-title="cover"] .repeat-badge { top: 73%; }
 .tag-block { border-radius: 12px; background: var(--card); border: 0.5px solid var(--card-line); overflow: hidden; }
 .tag-irow { position: relative; display: flex; align-items: center; gap: 6px; width: 100%; min-height: 38px; padding: 0 8px 0 10px; color: var(--ink); text-align: left; }
 /* Separators start at the values, as in an inspector. */
-.tag-irow + .tag-irow::before { content: ""; position: absolute; top: 0; right: 0; left: 84px; border-top: 0.5px solid var(--sep); }
+.tag-irow + .tag-irow::before { content: ""; position: absolute; top: 0; right: 0; left: 60px; border-top: 0.5px solid var(--sep); }
 .tag-ibox { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; align-self: stretch; cursor: text; }
-.tag-iname { flex: none; width: 68px; font-size: 12px; font-weight: 650; line-height: 1.2; color: var(--muted); }
+.tag-iname { flex: none; width: 44px; font-size: 12px; font-weight: 650; line-height: 1.2; color: var(--muted); }
 .tag-field { flex: 1; min-width: 0; height: 36px; padding: 0; border: 0; background: none; font-size: 15px; }
 .tag-field:focus-visible { outline: none; }
 .tag-field::placeholder { color: color-mix(in srgb, var(--muted) 60%, transparent); }
 .tag-irow:focus-within { background: var(--fill); }
 .tag-irow.changed { background: var(--honey-tint); }
+.tag-irow.suggesting { flex-wrap: wrap; }
+.tag-use { display: grid; place-items: center; flex: none; height: 26px; padding: 0 10px; border: 0; border-radius: 13px; background: var(--fill); color: var(--ink); font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
+.tag-use[hidden], .tag-suggest-line[hidden] { display: none; }
+.tag-suggest-line { display: flex; flex: 0 0 100%; align-items: center; gap: 6px; padding: 0 0 6px 50px; }
+.tag-suggest-text { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .tag-hints { display: none; flex-wrap: wrap; gap: 2px 14px; padding: 0 4px; font-size: 12px; color: var(--muted); }
 .tag-hints kbd { font: inherit; font-weight: 650; color: var(--ink); }
 .tag-error { padding: 0 4px; font-size: 12.5px; font-weight: 600; color: var(--failed-text); }
 /* Suggested tags above the fields: the source in the names' column, the values beside it, and Use. */
-.tag-chip { min-height: 38px; padding-block: 5px; }
-.tag-chip-text { flex: 1; min-width: 0; display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 12.5px; font-weight: 600; line-height: 1.3; }
-.tag-chip-use { display: grid; place-items: center; flex: none; height: 26px; padding: 0 9px; border-radius: 13px; background: var(--honey-tint); color: var(--honey-text); font-size: 13px; font-weight: 650; }
-.tag-chip:active { background: var(--fill-2); }
 /* The Release menu at the end of the Album row: the pick's icon and its name, or the icon alone where the row is full. */
 .tag-release { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 13px; background: var(--fill); color: var(--muted); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
 .tag-release .icon { width: 13px; height: 13px; }

@@ -33,15 +33,11 @@ struct PadTagTable: View {
     var body: some View {
         VStack(spacing: 0) {
             bar
-            if !editor.suggestions.isEmpty {
-                TagSuggestionRows(suggestions: editor.suggestions, fields: TagField.albumSuggested) { editor.accept($0) }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 10)
-            }
             GeometryReader { geometry in
                 let widths = Self.widths(geometry.size.width - 40, years: editor.draft.rows.map { TagField.year.text(in: $0.tags) })
                 VStack(spacing: 0) {
                     header(widths)
+                    if TagField.albumSuggested.contains(where: { suggested($0) != nil }) { suggestions(widths) }
                     ScrollView {
                         LazyVStack(spacing: 0) {
                             ForEach(Array(editor.draft.rows.enumerated()), id: \.element.id) { index, row in
@@ -247,6 +243,79 @@ struct PadTagTable: View {
             }
         }
         .frame(height: 30)
+    }
+
+    /// The table that opened from one song's Edit tags suggests for that song, like the Edit sheet does. The table of an
+    /// album suggests for every song.
+    private var suggestedRow: TagRow? { editor.isAlbum ? nil : editor.row }
+
+    /// Only the album, year and genre: a title suggested over a column of several songs' titles reads as meant for all.
+    private func suggested(_ field: TagField) -> String? {
+        TagField.albumSuggested.contains(field) ? editor.suggested(field, row: suggestedRow)?.text : nil
+    }
+
+    /// The suggested album, year and genre under the names of their columns, dimmed, each with a Use pill that writes it
+    /// into every song of an album, or into the song that the table opened from.
+    private func suggestions(_ widths: Widths) -> some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: widths.handle)
+            ForEach(TagField.allCases, id: \.self) { field in
+                let width = widths.columns[field] ?? 80
+                Group {
+                    if let text = suggested(field) {
+                        if width >= Self.roomForUse {
+                            HStack(spacing: 6) {
+                                Text(text)
+                                    .font(Theme.font(15))
+                                    .foregroundStyle(Theme.muted)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .accessibilityIdentifier("tag-table-\(field.rawValue)-suggested")
+                                useButton(field) { pill("Use") }
+                            }
+                            .padding(.horizontal, 10)
+                        } else {
+                            // The Year and Genre columns are too narrow for a value and a Use pill side by side, so the
+                            // value itself is the pill.
+                            useButton(field) { pill(text) }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 6)
+                        }
+                    } else {
+                        Color.clear
+                    }
+                }
+                .frame(width: width, height: 40)
+            }
+        }
+        .frame(height: 40)
+    }
+
+    /// The narrowest column that fits a few letters of a suggested value beside its Use pill.
+    private static let roomForUse: CGFloat = 150
+
+    private func useButton(_ field: TagField, @ViewBuilder label: () -> some View) -> some View {
+        Button {
+            finishEditing(moving: 0)
+            editor.use(field, row: suggestedRow)
+        } label: {
+            label()
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("tag-table-\(field.rawValue)-use")
+        .accessibilityLabel("Use the suggested \(field.name.lowercased())")
+    }
+
+    private func pill(_ text: String) -> some View {
+        Text(text)
+            .font(Theme.font(14, .semibold))
+            .foregroundStyle(Theme.ink)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(Theme.fill, in: Capsule())
     }
 
     /// Album, Single or Live for the picked songs, as an icon in the Album column's header.
