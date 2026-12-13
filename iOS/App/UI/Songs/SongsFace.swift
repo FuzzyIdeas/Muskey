@@ -24,7 +24,8 @@ struct SongsFace: View {
             }
             state.prepared = true
             // With mocks, `--sheet=settings|pairing`, `--query=text`, `--queue-select=0,2` (Select on, with those rows
-            // picked), `--controls-open` and `--search-open` open a screen for a screenshot without a UI test.
+            // picked), `--controls-open`, `--search-open` and `--open-album=Title` (the album's sheet over the vinyl
+            // cabinet) open a screen for a screenshot without a UI test.
             if SongsTestProbe.enabled {
                 let args = ProcessInfo.processInfo.arguments
                 let sheet = args.first { $0.hasPrefix("--sheet=") }?.dropFirst(8)
@@ -49,6 +50,9 @@ struct SongsFace: View {
             }
             self.state = state
             state.restoreAlbum()
+            if SongsTestProbe.enabled, let title = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--open-album=") })?.dropFirst(13) {
+                state.expandedAlbumID = model.library.artists.lazy.flatMap(\.albums).first { $0.title == title }?.id
+            }
             SongsState.kept = state
         }
     }

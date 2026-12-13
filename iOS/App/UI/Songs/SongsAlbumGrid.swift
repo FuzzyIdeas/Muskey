@@ -316,6 +316,11 @@ private struct QueueLabelStyle: LabelStyle {
     }
 }
 
+/// The buttons of an open album's heading, in their order from the left.
+enum SongsAlbumAction: CaseIterable {
+    case fullAlbum, analyze, queue, openIn, more
+}
+
 /// The heading over an open album's songs: the artist, which plays all of the artist's albums on a tap, Queue, which
 /// adds the album to the Queue, the ↗ button with the album and its artist on other sites, and the More menu, which
 /// hides or deletes the album or its artist. The sleeves keep their long press for opening the album, so these actions
@@ -323,82 +328,119 @@ private struct QueueLabelStyle: LabelStyle {
 struct SongsOpenAlbumHeader: View {
     let album: Album
     let state: SongsState
+
+    var body: some View {
+        HStack(spacing: 8) {
+            SongsArtistPlay(album: album, state: state)
+            Spacer(minLength: 0)
+            SongsAlbumActions(album: album, state: state)
+        }
+        .textCase(nil)
+        .frame(minHeight: 28)
+    }
+}
+
+/// Some of the buttons of an open album's heading, in their order. A Delete or a Hide that failed, its spinner, and a
+/// Full Album search that failed take the place of every button, in the group that holds More.
+struct SongsAlbumActions: View {
+    let album: Album
+    let state: SongsState
+    var actions = SongsAlbumAction.allCases
     @Environment(AppModel.self) private var model
 
     private var controls: [SongsControl] { [.album(album.id), .artist(album.artist)] }
 
     var body: some View {
         HStack(spacing: 8) {
-            artistButton
-            Spacer(minLength: 0)
             if let control = controls.first(where: { state.controlFailures[$0] != nil }), let failure = state.controlFailures[control] {
-                SongsControlFailure(failure: failure) { state.clearFailure(control) }
+                if has(.more) {
+                    SongsControlFailure(failure: failure) { state.clearFailure(control) }
+                }
             } else if controls.contains(where: state.working.contains) {
-                ProgressView().controlSize(.small)
+                if has(.more) {
+                    ProgressView().controlSize(.small)
+                }
             } else if FullAlbums.shared.failures[album.id] != nil {
                 // Like the failures above, a failed Full Album search takes the place of the other buttons.
-                SongsFullAlbumButton(album: album, state: state)
-            } else {
-                SongsFullAlbumButton(album: album, state: state)
-                SongsAnalyzeButton(songs: album.songs)
-                if !queueInMore {
-                    queueButton(compact: crowded)
+                if has(.more) {
+                    SongsFullAlbumButton(album: album, state: state)
                 }
-                if !crowded {
+            } else {
+                if has(.fullAlbum) {
+                    SongsFullAlbumButton(album: album, state: state)
+                }
+                if has(.analyze) {
+                    SongsAnalyzeButton(songs: album.songs)
+                }
+                if has(.queue) && !queueInMore {
+                    queueButton
+                }
+                if has(.openIn) && !openInMore {
                     OpenInButton(subjects: OpenIn.album(album))
                 }
-                SongsMoreMenu {
-                    if queueInMore {
-                        Button { state.queueAlbum(album) } label: {
-                            Label("Queue Album", systemImage: "text.line.last.and.arrowtriangle.forward")
-                        }
-                    }
-                    // Beside Full Album, the ↗ button would leave the artist's name no width, so Open in moves here.
-                    let openInMore = crowded && !OpenIn.album(album).isEmpty
-                    if openInMore {
-                        OpenInMenu(subjects: OpenIn.album(album))
-                    }
-                    if queueInMore || openInMore {
-                        Divider()
-                    }
-                    Button { state.editTags(album) } label: { Label("Edit Album", systemImage: "pencil") }
-                    Button { state.hide(.album(album)) } label: { Label("Hide Album", systemImage: "eye.slash") }
-                    if !album.untagged {
-                        Button { state.hide(.artist(album.artist)) } label: { Label("Hide Artist", systemImage: "eye.slash") }
-                    }
-                    Divider()
-                    Button(role: .destructive) {
-                        state.askDelete(album.songs, name: album.title, from: .album(album.id))
-                    } label: { Label("Delete Album", systemImage: "trash") }
-                    if !album.untagged {
-                        Button(role: .destructive) {
-                            state.askDelete(model.library.songs(ofArtist: album.artist), name: album.artist, from: .artist(album.artist))
-                        } label: { Label("Delete Artist", systemImage: "trash") }
-                    }
+                if has(.more) {
+                    moreMenu
                 }
-                .accessibilityIdentifier("album-more")
             }
         }
-        .textCase(nil)
-        .frame(minHeight: 28)
     }
 
-    /// Full Album beside Queue leaves no width for Queue's name on an iPhone, so Queue shows its icon alone.
-    private var crowded: Bool { state.showsFullAlbum(album) }
+    private func has(_ action: SongsAlbumAction) -> Bool { actions.contains(action) }
+
+    /// Every button on one row, beside the artist's name.
+    private var oneRow: Bool { actions.count == SongsAlbumAction.allCases.count }
+
+    /// Full Album shows in this group of buttons.
+    private var fullAlbumHere: Bool { has(.fullAlbum) && state.showsFullAlbum(album) }
 
     /// With Analyze beside Full Album as well, even Queue's icon leaves the artist's name a few letters on an iPhone, so
-    /// Queue moves into the More menu until one of the two is done. A song downloaded one at a time usually has no key
-    /// yet, so the two show together more often than not.
+    /// on one row Queue moves into the More menu until one of the two is done. A song downloaded one at a time usually
+    /// has no key yet, so the two show together more often than not.
     private var queueInMore: Bool {
-        crowded && (model.keys.isRunning(album.songs) || model.keys.canAnalyze(album.songs))
+        oneRow && fullAlbumHere && (model.keys.isRunning(album.songs) || model.keys.canAnalyze(album.songs))
     }
 
-    private func queueButton(compact: Bool) -> some View {
+    /// Beside Full Album on one row, the ↗ button would leave the artist's name no width, so Open in moves into More.
+    private var openInMore: Bool { oneRow && fullAlbumHere && !OpenIn.album(album).isEmpty }
+
+    private var moreMenu: some View {
+        SongsMoreMenu {
+            if queueInMore {
+                Button { state.queueAlbum(album) } label: {
+                    Label("Queue Album", systemImage: "text.line.last.and.arrowtriangle.forward")
+                }
+            }
+            if openInMore {
+                OpenInMenu(subjects: OpenIn.album(album))
+            }
+            if queueInMore || openInMore {
+                Divider()
+            }
+            Button { state.editTags(album) } label: { Label("Edit Album", systemImage: "pencil") }
+            Button { state.hide(.album(album)) } label: { Label("Hide Album", systemImage: "eye.slash") }
+            if !album.untagged {
+                Button { state.hide(.artist(album.artist)) } label: { Label("Hide Artist", systemImage: "eye.slash") }
+            }
+            Divider()
+            Button(role: .destructive) {
+                state.askDelete(album.songs, name: album.title, from: .album(album.id))
+            } label: { Label("Delete Album", systemImage: "trash") }
+            if !album.untagged {
+                Button(role: .destructive) {
+                    state.askDelete(model.library.songs(ofArtist: album.artist), name: album.artist, from: .artist(album.artist))
+                } label: { Label("Delete Artist", systemImage: "trash") }
+            }
+        }
+        .accessibilityIdentifier("album-more")
+    }
+
+    /// Beside Full Album, Queue shows its icon alone.
+    private var queueButton: some View {
         Button {
             state.queueAlbum(album)
         } label: {
             Label("Queue", systemImage: "text.line.last.and.arrowtriangle.forward")
-                .labelStyle(QueueLabelStyle(compact: compact))
+                .labelStyle(QueueLabelStyle(compact: fullAlbumHere))
                 .font(Theme.font(12, .semibold))
                 .foregroundStyle(Theme.ink)
                 .padding(.horizontal, 10)
@@ -407,11 +449,18 @@ struct SongsOpenAlbumHeader: View {
                 .contentShape(.capsule)
         }
         .buttonStyle(.plain)
+        .fixedSize()
         .accessibilityLabel("Queue album")
         .accessibilityIdentifier("album-queue")
     }
+}
 
-    private var artistButton: some View {
+/// The artist of an open album, which plays all of the artist's albums on a tap.
+struct SongsArtistPlay: View {
+    let album: Album
+    let state: SongsState
+
+    var body: some View {
         Button {
             state.playArtist(album.artist)
         } label: {
@@ -561,8 +610,10 @@ struct SongsAlbumSheet: View {
     }
 }
 
-/// The album's title over the heading that the grid's open album has: the artist, Queue and More. The album's sheet
-/// and the back of the riffle's front cover show it over the songs.
+/// The album's title over the artist, with the album's buttons, for the album's sheet and the back of the riffle's
+/// front cover. The buttons sit beside the title, from the right, as long as the title still fits on one line beside
+/// them, and the rest go on the artist's row. ↗ and More always sit beside the title, which then takes two lines when
+/// it needs them. The artist's name gets the width that the buttons leave on its row.
 struct SongsAlbumTitle: View {
     let album: Album
     let state: SongsState
@@ -570,16 +621,42 @@ struct SongsAlbumTitle: View {
     let titleID: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(album.title)
-                .font(Theme.font(24, .bold))
-                .foregroundStyle(Theme.ink)
-                .lineLimit(2)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier(titleID)
-            SongsOpenAlbumHeader(album: album, state: state)
+        ViewThatFits(in: .horizontal) {
+            heading(raised: 5)
+            heading(raised: 4)
+            heading(raised: 3)
+            heading(raised: 2)
         }
         .textCase(nil)
+    }
+
+    /// The title with the last `raised` buttons beside it, and the artist with the others.
+    private func heading(raised: Int) -> some View {
+        let all = SongsAlbumAction.allCases
+        let wraps = raised == 2
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                Text(album.title)
+                    .font(Theme.font(24, .bold))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(wraps ? 2 : 1)
+                    .fixedSize(horizontal: !wraps, vertical: false)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier(titleID)
+                Spacer(minLength: 0)
+                SongsAlbumActions(album: album, state: state, actions: Array(all.suffix(raised)))
+                    // Centred on the first line of the title.
+                    .padding(.top, 2)
+            }
+            HStack(spacing: 8) {
+                SongsArtistPlay(album: album, state: state)
+                Spacer(minLength: 0)
+                SongsAlbumActions(album: album, state: state, actions: Array(all.dropLast(raised)))
+            }
+            .frame(minHeight: 28)
+            // The artist's name scrolls when it is too long, so its row never decides which of the headings fits.
+            .frame(idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 
