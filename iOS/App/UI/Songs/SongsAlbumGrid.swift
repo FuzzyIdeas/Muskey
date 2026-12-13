@@ -434,13 +434,18 @@ struct SongsAlbumActions: View {
         .accessibilityIdentifier("album-more")
     }
 
-    /// Beside Full Album, Queue shows its icon alone.
+    /// Beside Full Album, or beside Analyze with every button on one row, Queue shows its icon alone rather than a
+    /// name cut short.
+    private var compactQueue: Bool {
+        fullAlbumHere || oneRow && (model.keys.isRunning(album.songs) || model.keys.canAnalyze(album.songs))
+    }
+
     private var queueButton: some View {
         Button {
             state.queueAlbum(album)
         } label: {
             Label("Queue", systemImage: "text.line.last.and.arrowtriangle.forward")
-                .labelStyle(QueueLabelStyle(compact: fullAlbumHere))
+                .labelStyle(QueueLabelStyle(compact: compactQueue))
                 .font(Theme.font(12, .semibold))
                 .foregroundStyle(Theme.ink)
                 .padding(.horizontal, 10)
