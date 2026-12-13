@@ -93,20 +93,32 @@
         if (event.target.matches?.(ARTIST_FIELD)) loadArtists();
     });
 
-    // Before the field's own listeners, so they read the completed name.
+    // Before the field's own listeners, so they read the completed name. The letters typed stay as they were typed, so
+    // a name can be typed again with other capitals or accents. Only letters typed plainly, in lower case without
+    // accents, take the name's spelling while the completion shows, as LibraryCompletion does on the Mac and the iPhone.
     document.addEventListener("input", (event) => {
         const input = event.target;
         if (!input.matches?.(ARTIST_FIELD)) return;
-        // Delete, Backspace and Cut leave the field as it is, and the letters of an input method wait until one is picked.
-        if (event.isComposing || (event.inputType !== "insertText" && event.inputType !== "insertFromPaste")) return;
+        const { shown, typed, raw } = input.dataset;
+        delete input.dataset.shown;
+        // The letters of an input method wait until one is picked.
+        if (event.isComposing) return;
+        if (event.inputType?.startsWith("delete")) {
+            // Delete took the completion away, and with it the name's spelling of the letters typed before it.
+            if (shown !== undefined && input.value === typed && raw !== typed) input.value = raw;
+            return;
+        }
+        if (event.inputType !== "insertText" && event.inputType !== "insertFromPaste") return;
         const text = input.value;
         if (input.selectionStart !== text.length || input.selectionEnd !== text.length) return;
         const name = completeArtist(text);
-        if (!name || name === text) return;
-        const end = typedEnd(text, name);
-        if (end < 0) return;
-        input.value = name;
-        input.setSelectionRange(end, name.length);
+        const end = name ? typedEnd(text, name) : -1;
+        // A whole name has nothing to add, and stays as it was typed or pasted.
+        if (end < 0 || end >= name.length) return;
+        const start = text === nameKey(text) ? name.slice(0, end) : text;
+        input.value = start + name.slice(end);
+        input.setSelectionRange(start.length, input.value.length);
+        Object.assign(input.dataset, { shown: input.value, typed: start, raw: text });
     }, true);
 })();
 

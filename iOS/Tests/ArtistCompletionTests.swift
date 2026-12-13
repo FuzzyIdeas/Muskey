@@ -9,11 +9,15 @@ final class ArtistCompletionTests: XCTestCase {
     /// One edit of the field: the text after it, whether the caret is at the end, and what the field shows then.
     private func edit(_ typing: inout CompletionTyping, _ text: String, caretAtEnd: Bool = true) -> (text: String, selected: String)? {
         let inserted = typing.inserted(text)
+        if !inserted, let typed = typing.restored(after: text) {
+            typing.edited(typed)
+            return (typed, "")
+        }
         guard let completion = artists.complete(field: text, inserted: inserted, caretAtEnd: caretAtEnd) else {
             typing.edited(text)
             return nil
         }
-        typing.completed(typed: String(completion.text[..<completion.selection.lowerBound]), shown: completion.text)
+        typing.completed(typed: String(completion.text[..<completion.selection.lowerBound]), shown: completion.text, raw: text)
         return (completion.text, String(completion.text[completion.selection]))
     }
 
@@ -31,6 +35,16 @@ final class ArtistCompletionTests: XCTestCase {
         XCTAssertNil(edit(&typing, "Mira V"))
         // Typing again completes again.
         XCTAssertEqual(edit(&typing, "Mira Va")?.text, "Mira Vale")
+    }
+
+    /// Plain letters take the name's spelling while the completion shows, and get their own back when Delete takes it away.
+    func testDeleteGivesBackTheTypedLetters() {
+        var typing = CompletionTyping(text: "")
+        XCTAssertEqual(edit(&typing, "mi")?.text, "Mira Vale")
+        let deleted = edit(&typing, "Mi")
+        XCTAssertEqual(deleted?.text, "mi")
+        XCTAssertEqual(deleted?.selected, "")
+        XCTAssertEqual(edit(&typing, "mir")?.selected, "a Vale")
     }
 
     func testCaretBeforeTheEnd() {

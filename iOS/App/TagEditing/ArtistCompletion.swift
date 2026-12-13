@@ -57,14 +57,21 @@ import UIKit
         let text = field.text ?? ""
         let caretAtEnd = field.selectedTextRange.map { $0.isEmpty && field.compare($0.end, to: field.endOfDocument) == .orderedSame } ?? false
         let inserted = typing.inserted(text)
+        // Delete took the completion away, and with it the name's spelling of the letters typed before it.
+        if !inserted, let typed = typing.restored(after: text) {
+            typing.edited(typed)
+            show(typed, selectingFrom: typed.utf16.count, in: field)
+            return
+        }
         guard let completion = names().complete(field: text, inserted: inserted, caretAtEnd: caretAtEnd, composing: field.markedTextRange != nil) else {
             typing.edited(text)
             return
         }
-        typing.completed(typed: String(completion.text[..<completion.selection.lowerBound]), shown: completion.text)
+        typing.completed(typed: String(completion.text[..<completion.selection.lowerBound]), shown: completion.text, raw: text)
         show(completion.text, selectingFrom: completion.text.utf16.distance(from: completion.text.startIndex, to: completion.selection.lowerBound), in: field)
     }
 
+    /// Writes `text` into the field with the part from `start` selected, and tells the view about it.
     private static func show(_ text: String, selectingFrom start: Int, in field: UITextField) {
         applying = true
         defer { applying = false }
@@ -75,7 +82,7 @@ import UIKit
         // SwiftUI can write the same text back into the field as it updates the view, which leaves the caret at the
         // end, so the rest of the name is selected again after that.
         DispatchQueue.main.async {
-            guard field.isFirstResponder, field.text == text, typing.shown == text, self.field === field else { return }
+            guard field.isFirstResponder, field.text == text, typing.last == text, self.field === field else { return }
             select(from: start, in: field)
         }
     }
@@ -95,13 +102,23 @@ struct CompletionTyping: Equatable {
     private(set) var typed: String
     /// The text with the completion, while it shows.
     private(set) var shown: String?
+    /// The letters as they were typed before the completion, which can have taken the name's spelling.
+    private(set) var raw: String
     /// The field's text after the last edit.
     private(set) var last: String
 
     init(text: String) {
         typed = text
         shown = nil
+        raw = text
         last = text
+    }
+
+    /// The letters as they were typed, when Delete took away a completion that had given them the name's spelling:
+    /// `mi` showed `Mira Vale`, and Delete leaves `mi` rather than `Mi`.
+    func restored(after text: String) -> String? {
+        guard shown != nil, last == shown, text == typed, raw != typed else { return nil }
+        return raw
     }
 
     /// Whether the edit that left `text` typed or pasted something, rather than deleting.
@@ -123,13 +140,16 @@ struct CompletionTyping: Equatable {
     mutating func edited(_ text: String) {
         typed = text
         shown = nil
+        raw = text
         last = text
     }
 
-    /// After a completion: `shown` is the field's text, and `typed` the part of it before the selection.
-    mutating func completed(typed: String, shown: String) {
+    /// After a completion: `shown` is the field's text, `typed` the part of it before the selection, and `raw` the text
+    /// that was typed.
+    mutating func completed(typed: String, shown: String, raw: String) {
         self.typed = typed
         self.shown = shown
+        self.raw = raw
         last = shown
     }
 }
