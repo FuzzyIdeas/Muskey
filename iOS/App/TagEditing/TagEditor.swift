@@ -416,11 +416,13 @@ final class MockTagBackend: TagBackend {
             found.append(TagSuggest.Suggestion(source: .fileName, change: TagEdit.Change(title: String(song.title[dash.upperBound...]),
                                                                                          artist: String(song.title[..<dash.lowerBound]))))
         }
-        // A filled field with another value (Title, Album), an empty one (Year, Genre) and one that already agrees
-        // (Artist), so the shots show each look of a suggestion.
+        // A filled field with another value (Title, Album), an empty one (Year) and one that already agrees
+        // (Artist), so the shots show each look of a suggestion. The web page gives a second year, for the split pill,
+        // and the album as it is, for the checkmark in the menu.
         found.append(TagSuggest.Suggestion(source: .noiseblend, change: TagEdit.Change(title: "\(song.title) (2019 Remaster)", artist: song.artist,
-                                                                                       album: "\(song.album) (Deluxe Edition)", year: "2019", genre: "Ambient"),
+                                                                                       album: "\(song.album) (Deluxe Edition)", year: "2019"),
                                            score: 0.9))
+        found.append(TagSuggest.Suggestion(source: .page, change: TagEdit.Change(album: song.album, year: "2018-03-01")))
         return found
     }
 }
@@ -541,6 +543,23 @@ final class TagEditor: Identifiable {
         return text == current?.trimmed ? nil : (text, suggestion.source)
     }
 
+    /// Every value that the suggestions give a field, surest source first, for the menu of suggested values. An album
+    /// gets the album-wide fields only.
+    func alternatives(_ field: TagField, row: TagRow? = nil) -> [TagSuggest.Alternative] {
+        guard (isAlbum ? TagField.albumSuggested : TagField.allCases).contains(field), isAlbum || row?.editable == true else { return [] }
+        return TagSuggest.alternatives(suggestions) { field.text(in: $0) }
+    }
+
+    /// Writes a value picked from the menu of suggested values, as one step of Undo: into the song, or into every song
+    /// of an album.
+    func pick(_ text: String, field: TagField, row: TagRow? = nil) {
+        if isAlbum {
+            draft.setAll(field, text)
+        } else if let row {
+            draft.set(text, row: row.id, field: field)
+        }
+    }
+
     /// Writes the suggested value into its field, as one step of Undo. Nothing is written to the file until Save.
     func use(_ field: TagField, row: TagRow? = nil) {
         guard let (text, _) = suggested(field, row: row) else { return }
@@ -568,17 +587,6 @@ final class TagEditor: Identifiable {
                 return
             }
             draft.setCover(jpeg, rows: rows)
-        }
-    }
-
-    /// Fills in the fields of a suggestion. Nothing is written until Save.
-    func accept(_ suggestion: TagSuggest.Suggestion) {
-        draft.accept(suggestion.change, row: isAlbum ? nil : row?.id, albumOnly: isAlbum)
-        if let cover = suggestion.cover {
-            Task { @MainActor in
-                guard let (data, _) = try? await URLSession.shared.data(from: cover), let jpeg = TagEdit.cover(from: data) else { return }
-                draft.setCover(jpeg, rows: isAlbum ? nil : row.map { [$0.id] })
-            }
         }
     }
 

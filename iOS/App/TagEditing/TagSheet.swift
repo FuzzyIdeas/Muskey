@@ -14,6 +14,8 @@ struct TagSheet: View {
     @State private var asking = false
     @State private var saved = false
     @State private var shaken = false
+    /// The year wheel, open under the Year row. A field that gets the focus closes it.
+    @State private var yearOpen = false
 
     var body: some View {
         NavigationStack {
@@ -58,7 +60,11 @@ struct TagSheet: View {
             .navigationTitle(editor.isAlbum ? "Edit Album" : "Edit Song")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
-            .onChange(of: focus) { _, cell in if cell != nil { editor.draft.checkpoint() } }
+            .onChange(of: focus) { _, cell in
+                guard cell != nil else { return }
+                editor.draft.checkpoint()
+                yearOpen = false
+            }
         }
         .tint(Theme.honeyText)
         .interactiveDismissDisabled(editor.changed)
@@ -117,7 +123,10 @@ struct TagSheet: View {
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             if editor.canUndo || editor.draft.canUndo {
-                Button("Undo") { Task { await editor.undo() } }
+                Button("Undo") {
+                    yearOpen = false
+                    Task { await editor.undo() }
+                }
                     .accessibilityIdentifier("tag-undo")
                     .keyboardShortcut("z", modifiers: .command)
             }
@@ -291,8 +300,7 @@ struct TagSheet: View {
                     pickRelease(mark, rows: [row.id], alone: alone, cell: TagCell(row: row.id, field: .album))
                 })
             })
-            field(.year, row: row)
-            field(.genre, row: row)
+            yearField(row: row)
         } footer: {
             if editor.draft.rows.count > 1 {
                 Text("\(editor.current + 1) of \(editor.draft.rows.count)")
@@ -309,9 +317,32 @@ struct TagSheet: View {
         return TagInspectorField(name: field.name, text: Binding(get: { editor.draft[cell] }, set: { editor.draft.set($0, row: row.id, field: field, remember: false) }),
                                  numeric: field.numeric, disabled: !row.editable, identifier: "tag-\(field.rawValue)", completes: field.completesArtists,
                                  focus: { focus = cell }, trailing: trailing, suggestion: editor.suggested(field, row: row)?.text,
-                                 use: { editor.use(field, row: editor.draft.rows.first { $0.id == row.id }) })
+                                 use: { editor.use(field, row: editor.draft.rows.first { $0.id == row.id }) },
+                                 alternatives: editor.alternatives(field, row: row),
+                                 pick: { editor.pick($0, field: field, row: editor.draft.rows.first { $0.id == row.id }) })
             .focused($focus, equals: cell)
             .onSubmit { advance(from: cell) }
+            .listRowBackground(Self.background(changed))
+            .listRowInsets(Self.rowInsets)
+    }
+
+    /// The wheel takes the keyboard's place, and every year that it turns past while it stays open is one step of Undo,
+    /// like the typing in a field.
+    private func openingYear() {
+        focus = nil
+        editor.draft.checkpoint()
+    }
+
+    private func yearField(row: TagRow) -> some View {
+        let changed = row.editable && row[.year] != TagField.year.text(in: row.tags)
+        return TagYearField(name: TagField.year.name,
+                            year: Binding(get: { editor.draft[TagCell(row: row.id, field: .year)] },
+                                          set: { editor.draft.set($0, row: row.id, field: .year, remember: false) }),
+                            disabled: !row.editable, identifier: "tag-year", suggestion: editor.suggested(.year, row: row)?.text,
+                            use: { editor.use(.year, row: editor.draft.rows.first { $0.id == row.id }) },
+                            alternatives: editor.alternatives(.year, row: row),
+                            pick: { editor.pick($0, field: .year, row: editor.draft.rows.first { $0.id == row.id }) },
+                            open: $yearOpen, opening: openingYear)
             .listRowBackground(Self.background(changed))
             .listRowInsets(Self.rowInsets)
     }
@@ -333,7 +364,7 @@ struct TagSheet: View {
     /// Return moves to the next field, and saves after the last one.
     private func advance(from cell: TagCell) {
         if cell.row == Self.albumRow {
-            let fields = TagField.albumWide
+            let fields = TagField.albumWide.filter { !$0.picked }
             if let i = fields.firstIndex(of: cell.field), i + 1 < fields.count {
                 focus = TagCell(row: Self.albumRow, field: fields[i + 1])
             } else if let first = editor.draft.rows.first {
@@ -341,7 +372,7 @@ struct TagSheet: View {
             }
             return
         }
-        let order: [TagField] = editor.isAlbum ? [.track, .title] : [.title, .track, .artist, .album, .year, .genre]
+        let order: [TagField] = editor.isAlbum ? [.track, .title] : [.title, .track, .artist, .album]
         if let i = order.firstIndex(of: cell.field), i + 1 < order.count {
             focus = TagCell(row: cell.row, field: order[i + 1])
         } else if editor.isAlbum, let r = editor.draft.index(of: cell.row), editor.draft.rows.indices.contains(r + 1) {
@@ -364,7 +395,7 @@ struct TagSheet: View {
 
     // MARK: An album
 
-    /// Album, Artist, Year and Genre once for every song, "Mixed" where the songs differ.
+    /// Album, Artist and Year once for every song, "Mixed" where the songs differ.
     private var albumFields: some View {
         let alone = editor.draft.rows.count == 1 ? editor.releaseRows(Set(editor.draft.rows.map(\.id))) : []
         return Section {
@@ -374,8 +405,7 @@ struct TagSheet: View {
                 })
             })
             albumField(.artist)
-            albumField(.year)
-            albumField(.genre)
+            albumYearField
         }
     }
 
@@ -390,9 +420,21 @@ struct TagSheet: View {
         return TagInspectorField(name: field.name, text: Binding(get: { shared ?? "" }, set: { editor.draft.setAll(field, $0, remember: false) }),
                                  placeholder: shared == nil ? "Mixed" : "", numeric: field.numeric, identifier: "tag-album-\(field.rawValue)",
                                  completes: field.completesArtists, focus: { focus = cell }, trailing: trailing,
-                                 suggestion: editor.suggested(field)?.text, use: { editor.use(field) })
+                                 suggestion: editor.suggested(field)?.text, use: { editor.use(field) },
+                                 alternatives: editor.alternatives(field), pick: { editor.pick($0, field: field) })
             .focused($focus, equals: cell)
             .onSubmit { advance(from: cell) }
+            .listRowBackground(Self.background(changed))
+            .listRowInsets(Self.rowInsets)
+    }
+
+    private var albumYearField: some View {
+        let shared = editor.draft.shared(.year)
+        let changed = editor.draft.rows.contains { $0.editable && $0[.year] != TagField.year.text(in: $0.tags) }
+        return TagYearField(name: TagField.year.name, year: Binding(get: { shared ?? "" }, set: { editor.draft.setAll(.year, $0, remember: false) }),
+                            mixed: shared == nil, identifier: "tag-album-year", suggestion: editor.suggested(.year)?.text,
+                            use: { editor.use(.year) }, alternatives: editor.alternatives(.year), pick: { editor.pick($0, field: .year) },
+                            open: $yearOpen, opening: openingYear)
             .listRowBackground(Self.background(changed))
             .listRowInsets(Self.rowInsets)
     }

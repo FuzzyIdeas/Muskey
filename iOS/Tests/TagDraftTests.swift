@@ -64,6 +64,45 @@ final class TagDraftTests: XCTestCase {
         XCTAssertEqual(draft.rows.map { $0[.title] }, ["Paper Lanterns", "Northbound", "Harbour Lights"])
     }
 
+    // MARK: Year and genre
+
+    func testADateTagShowsItsYearAndStaysUnchanged() {
+        var tags = tags("Paper Lanterns", track: 1, year: "2019-03-01T00:00:00Z")
+        tags.genre = "Ambient"
+        var draft = TagDraft(rows: [TagRow(id: "a", tags: tags)])
+        XCTAssertEqual(draft.rows[0][.year], "2019", "the year of a whole date")
+        XCTAssertTrue(draft.edits.isEmpty, "a date that nobody touched isn't written again")
+        draft.set("Paper Lanterns (Live)", row: "a", field: .title)
+        XCTAssertEqual(draft.edits.count, 1)
+        XCTAssertNil(draft.edits.first?.change.genre, "the file's genre is kept as it is")
+        XCTAssertNil(draft.edits.first?.change.year, "the year stays out of the change")
+    }
+
+    func testAYearTakesOnlyTheFourDigits() {
+        var draft = draft()
+        draft.set("2018-06-02", row: "a", field: .year)
+        XCTAssertEqual(draft.rows[0][.year], "2018")
+        draft.set("released in spring", row: "b", field: .year)
+        XCTAssertEqual(draft.rows[1][.year], "", "text without a year leaves no year")
+        XCTAssertNil(TagEdit.year(in: "12019"), "five digits aren't a year")
+        XCTAssertEqual(TagEdit.year(in: "(P) 1997 Label"), "1997")
+        XCTAssertEqual(TagEdit.pickableYears().last, "1900")
+        XCTAssertEqual(TagEdit.pickableYears(with: "1888").last, "1888", "a year before 1900 stays pickable")
+    }
+
+    func testSuggestedValuesAreListedOnceWithTheirSources() {
+        let suggestions = [
+            TagSuggest.Suggestion(source: .fileName, change: TagEdit.Change(album: "Low Tide")),
+            TagSuggest.Suggestion(source: .page, change: TagEdit.Change(album: "Low Tide", year: "2018-03-01")),
+            TagSuggest.Suggestion(source: .noiseblend, change: TagEdit.Change(album: "Low Tide (Deluxe Edition)", year: "2019"), score: 0.9),
+        ]
+        let albums = TagSuggest.alternatives(suggestions) { TagField.album.text(in: $0) }
+        XCTAssertEqual(albums.map(\.text), ["Low Tide (Deluxe Edition)", "Low Tide"], "the surest source first")
+        XCTAssertEqual(albums.last?.sourceNames, "Web page · File name")
+        let years = TagSuggest.alternatives(suggestions) { TagField.year.text(in: $0) }
+        XCTAssertEqual(years.map(\.text), ["2019", "2018"])
+    }
+
     func testClearingAFieldRemovesIt() {
         var draft = draft()
         draft.set("", row: "a", field: .year)
@@ -108,24 +147,24 @@ final class TagDraftTests: XCTestCase {
 
     func testTypingWritesEveryPickedCell() {
         var draft = draft()
-        draft.pick(cell("a", .genre))
-        draft.pick(cell("b", .genre), toggle: true)
+        draft.pick(cell("a", .album))
+        draft.pick(cell("b", .album), toggle: true)
         draft.pick(cell("c", .artist), toggle: true)
-        draft.type("Dream Pop", at: cell("b", .genre))
-        XCTAssertEqual(draft.rows[0][.genre], "Dream Pop")
-        XCTAssertEqual(draft.rows[1][.genre], "Dream Pop")
+        draft.type("Dream Pop", at: cell("b", .album))
+        XCTAssertEqual(draft.rows[0][.album], "Dream Pop")
+        XCTAssertEqual(draft.rows[1][.album], "Dream Pop")
         XCTAssertEqual(draft.rows[2][.artist], "Dream Pop")
         draft.undo()
-        XCTAssertEqual(draft.rows.map { $0[.genre] }, ["", "", ""], "one undo takes back the text in every cell")
+        XCTAssertEqual(draft.rows.map { $0[.album] }, ["Low Tide", "Low Tide (Deluxe)", "Low Tide"], "one undo takes back the text in every cell")
         XCTAssertEqual(draft.rows[2][.artist], "Mira Vale")
     }
 
     func testTypingInACellThatIsNotPickedWritesOnlyThatCell() {
         var draft = draft()
-        draft.pick(cell("a", .genre))
-        draft.pick(cell("b", .genre), toggle: true)
-        draft.type("Folk", at: cell("c", .genre))
-        XCTAssertEqual(draft.rows.map { $0[.genre] }, ["", "", "Folk"])
+        draft.pick(cell("a", .album))
+        draft.pick(cell("b", .album), toggle: true)
+        draft.type("Folk", at: cell("c", .album))
+        XCTAssertEqual(draft.rows.map { $0[.album] }, ["Low Tide", "Low Tide (Deluxe)", "Folk"])
     }
 
     func testShiftPicksTheRectangleFromTheAnchor() {
@@ -140,9 +179,9 @@ final class TagDraftTests: XCTestCase {
 
     func testTabGoesOnToTheNextRow() {
         let draft = draft()
-        XCTAssertEqual(draft.neighbour(of: cell("a", .genre), rows: 0, columns: 1), cell("b", .track))
-        XCTAssertEqual(draft.neighbour(of: cell("b", .track), rows: 0, columns: -1), cell("a", .genre))
-        XCTAssertNil(draft.neighbour(of: cell("c", .genre), rows: 0, columns: 1))
+        XCTAssertEqual(draft.neighbour(of: cell("a", .year), rows: 0, columns: 1), cell("b", .track))
+        XCTAssertEqual(draft.neighbour(of: cell("b", .track), rows: 0, columns: -1), cell("a", .year))
+        XCTAssertNil(draft.neighbour(of: cell("c", .year), rows: 0, columns: 1))
         XCTAssertNil(draft.neighbour(of: cell("a", .title), rows: -1, columns: 0))
     }
 
@@ -172,9 +211,9 @@ final class TagDraftTests: XCTestCase {
 
     func testSeveralValuesFromOneCellFillDownTheColumn() {
         var draft = draft()
-        draft.pick(cell("a", .genre))
+        draft.pick(cell("a", .album))
         draft.paste(TagDraft.values(from: "Folk\nDream Pop\nAmbient\nExtra"))
-        XCTAssertEqual(draft.rows.map { $0[.genre] }, ["Folk", "Dream Pop", "Ambient"])
+        XCTAssertEqual(draft.rows.map { $0[.album] }, ["Folk", "Dream Pop", "Ambient"])
     }
 
     func testCopyTextKeepsRowsAndColumnsForTheClipboard() {
@@ -188,10 +227,10 @@ final class TagDraftTests: XCTestCase {
 
     func testPastedValuesSkipARowThatCanNotBeEdited() {
         var draft = draft(lockedLast: true)
-        draft.pick(cell("a", .genre))
-        draft.pick(cell("c", .genre), extend: true)
+        draft.pick(cell("a", .album))
+        draft.pick(cell("c", .album), extend: true)
         draft.paste(["Folk"])
-        XCTAssertEqual(draft.rows.map { $0[.genre] }, ["Folk", "Folk", ""])
+        XCTAssertEqual(draft.rows.map { $0[.album] }, ["Folk", "Folk", "Low Tide"])
     }
 
     // MARK: Undo and saving

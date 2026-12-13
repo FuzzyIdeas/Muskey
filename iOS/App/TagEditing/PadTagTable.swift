@@ -22,6 +22,8 @@ struct PadTagTable: View {
     @State private var fieldText = ""
     @State private var lastCommand = Date.distantPast
     @State private var fieldMixed = false
+    /// The year cell whose wheel is open in a popover.
+    @State private var yearCell: TagCell?
     /// The far corner of a selection that ⇧ and the arrows grow from the anchor.
     @State private var corner: TagCell?
     @FocusState private var tableFocused: Bool
@@ -37,7 +39,6 @@ struct PadTagTable: View {
                 let widths = Self.widths(geometry.size.width - 40, years: editor.draft.rows.map { TagField.year.text(in: $0.tags) })
                 VStack(spacing: 0) {
                     header(widths)
-                    if TagField.albumSuggested.contains(where: { suggested($0) != nil }) { suggestions(widths) }
                     ScrollView {
                         LazyVStack(spacing: 0) {
                             ForEach(Array(editor.draft.rows.enumerated()), id: \.element.id) { index, row in
@@ -211,7 +212,7 @@ struct PadTagTable: View {
 
     /// The Year column is as wide as the longest year that the files hold, since a file can hold a whole date there.
     static func widths(_ total: CGFloat, years: [String] = []) -> Widths {
-        let fixed: [TagField: CGFloat] = [.track: 56, .year: yearWidth(years), .genre: 120]
+        let fixed: [TagField: CGFloat] = [.track: 56, .year: yearWidth(years)]
         let shares: [TagField: CGFloat] = [.title: 2, .artist: 1.5, .album: 1.5]
         let left = max(0, total - 40 - fixed.values.reduce(0, +))
         var columns = fixed
@@ -232,14 +233,19 @@ struct PadTagTable: View {
         HStack(spacing: 0) {
             Color.clear.frame(width: widths.handle)
             ForEach(TagField.allCases, id: \.self) { field in
-                Text(field == .track ? "#" : field.name)
-                    .font(Theme.font(12, .semibold))
-                    .foregroundStyle(Theme.muted)
-                    .padding(.horizontal, 10)
-                    .frame(width: widths.columns[field] ?? 80, alignment: .leading)
-                    .overlay(alignment: .trailing) {
-                        if field == .album { releaseMenu.padding(.trailing, 6) }
-                    }
+                // The tag icon sits right after the column's name, so it reads as that column's, apart from the Release
+                // menu at the end of the Album column.
+                HStack(spacing: 2) {
+                    Text(field == .track ? "#" : field.name)
+                        .font(Theme.font(12, .semibold))
+                        .foregroundStyle(Theme.muted)
+                    if !alternatives(field).isEmpty { suggestedMenu(field) }
+                }
+                .padding(.leading, 10)
+                .frame(width: widths.columns[field] ?? 80, alignment: .leading)
+                .overlay(alignment: .trailing) {
+                    if field == .album { releaseMenu.padding(.trailing, 6) }
+                }
             }
         }
         .frame(height: 30)
@@ -249,73 +255,35 @@ struct PadTagTable: View {
     /// album suggests for every song.
     private var suggestedRow: TagRow? { editor.isAlbum ? nil : editor.row }
 
-    /// Only the album, year and genre: a title suggested over a column of several songs' titles reads as meant for all.
-    private func suggested(_ field: TagField) -> String? {
-        TagField.albumSuggested.contains(field) ? editor.suggested(field, row: suggestedRow)?.text : nil
+    /// Only the album and the year: a title suggested over a column of several songs' titles reads as meant for all.
+    private func alternatives(_ field: TagField) -> [TagSuggest.Alternative] {
+        TagField.albumSuggested.contains(field) ? editor.alternatives(field, row: suggestedRow) : []
     }
 
-    /// The suggested album, year and genre under the names of their columns, dimmed, each with a Use pill that writes it
-    /// into every song of an album, or into the song that the table opened from.
-    private func suggestions(_ widths: Widths) -> some View {
-        HStack(spacing: 0) {
-            Color.clear.frame(width: widths.handle)
-            ForEach(TagField.allCases, id: \.self) { field in
-                let width = widths.columns[field] ?? 80
-                Group {
-                    if let text = suggested(field) {
-                        if width >= Self.roomForUse {
-                            HStack(spacing: 6) {
-                                Text(text)
-                                    .font(Theme.font(15))
-                                    .foregroundStyle(Theme.muted)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .accessibilityIdentifier("tag-table-\(field.rawValue)-suggested")
-                                useButton(field) { pill("Use") }
-                            }
-                            .padding(.horizontal, 10)
-                        } else {
-                            // The Year and Genre columns are too narrow for a value and a Use pill side by side, so the
-                            // value itself is the pill.
-                            useButton(field) { pill(text) }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 6)
-                        }
-                    } else {
-                        Color.clear
-                    }
+    /// The suggested values of a column, as a tag icon in its header: a pick writes the value into every song of an
+    /// album, or into the song that the table opened from. The value that those songs hold has the checkmark.
+    private func suggestedMenu(_ field: TagField) -> some View {
+        let current = suggestedRow.map { $0[field] } ?? editor.draft.shared(field) ?? ""
+        return Menu {
+            ForEach(alternatives(field)) { alternative in
+                Toggle(isOn: Binding(get: { alternative.text == current }, set: { _ in
+                    finishEditing(moving: 0)
+                    editor.pick(alternative.text, field: field, row: suggestedRow)
+                    Haptics.tap()
+                })) {
+                    Text(alternative.text)
+                    Text(alternative.sourceNames)
                 }
-                .frame(width: width, height: 40)
             }
-        }
-        .frame(height: 40)
-    }
-
-    /// The narrowest column that fits a few letters of a suggested value beside its Use pill.
-    private static let roomForUse: CGFloat = 150
-
-    private func useButton(_ field: TagField, @ViewBuilder label: () -> some View) -> some View {
-        Button {
-            finishEditing(moving: 0)
-            editor.use(field, row: suggestedRow)
         } label: {
-            label()
+            Image(systemName: "tag")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Theme.muted)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("tag-table-\(field.rawValue)-use")
-        .accessibilityLabel("Use the suggested \(field.name.lowercased())")
-    }
-
-    private func pill(_ text: String) -> some View {
-        Text(text)
-            .font(Theme.font(14, .semibold))
-            .foregroundStyle(Theme.ink)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(Theme.fill, in: Capsule())
+        .accessibilityIdentifier("tag-table-\(field.rawValue)-suggestions")
+        .accessibilityLabel("Suggested values")
     }
 
     /// Album, Single or Live for the picked songs, as an icon in the Album column's header.
@@ -475,6 +443,9 @@ struct PadTagTable: View {
                 }
             }
         }
+        .popover(isPresented: Binding(get: { yearCell == cell }, set: { if !$0 { closeYear() } }), arrowEdge: .bottom) {
+            yearWheel(cell)
+        }
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") {
                 if !picked { editor.draft.pick(cell) }
@@ -519,8 +490,15 @@ struct PadTagTable: View {
 
     private func startEditing(_ cell: TagCell, typing text: String? = nil) {
         guard let i = editor.draft.index(of: cell.row), editor.draft.rows[i].editable else { return }
-        editor.draft.checkpoint()
         if !editor.draft.selection.contains(cell) { editor.draft.pick(cell) }
+        // A year is picked from the wheel, never typed, so a typed key only opens the wheel. Every year that it turns
+        // past while it stays open is one step of Undo.
+        if cell.field.picked {
+            editor.draft.checkpoint()
+            yearCell = cell
+            return
+        }
+        editor.draft.checkpoint()
         let picked = editor.draft.selection.contains(cell) ? Set(editor.draft.selection.map { editor.draft[$0] }) : [editor.draft[cell]]
         fieldMixed = picked.count > 1
         fieldText = fieldMixed ? "" : editor.draft[cell]
@@ -532,6 +510,26 @@ struct PadTagTable: View {
         }
         editing = cell
         fieldFocused = cell
+    }
+
+    /// The wheel of years for the picked year cells, which writes the year into all of them. None removes it.
+    private func yearWheel(_ cell: TagCell) -> some View {
+        let cells = editor.draft.selection.contains(cell) ? Array(editor.draft.selection) : [cell]
+        let values = Set(cells.map { editor.draft[$0] })
+        let current = values.count == 1 ? values.first ?? "" : ""
+        return Picker(TagField.year.name, selection: Binding(get: { current }, set: { editor.draft.type($0, at: cell, remember: false) })) {
+            Text("None").tag("")
+            ForEach(TagEdit.pickableYears(with: current), id: \.self) { Text($0).tag($0) }
+        }
+        .pickerStyle(.wheel)
+        .frame(width: 220, height: 180)
+        .presentationCompactAdaptation(.popover)
+        .accessibilityIdentifier("tag-year-wheel")
+    }
+
+    private func closeYear() {
+        yearCell = nil
+        tableFocused = true
     }
 
     /// Leaves the cell, and moves the anchor down by `rows` or along by `columns`.

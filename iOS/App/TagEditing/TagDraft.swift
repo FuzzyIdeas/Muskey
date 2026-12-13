@@ -2,7 +2,7 @@ import Foundation
 
 /// A field of the tag editor, in the order that the iPad's table shows its columns.
 enum TagField: String, CaseIterable, Codable, Hashable, Sendable {
-    case track, title, artist, album, year, genre
+    case track, title, artist, album, year
 
     var name: String {
         switch self {
@@ -11,27 +11,32 @@ enum TagField: String, CaseIterable, Codable, Hashable, Sendable {
         case .artist: "Artist"
         case .album: "Album"
         case .year: "Year"
-        case .genre: "Genre"
         }
     }
 
     /// The fields that an album's songs share, which the Edit sheet of an album shows once for all of them.
-    static let albumWide: [TagField] = [.album, .artist, .year, .genre]
+    static let albumWide: [TagField] = [.album, .artist, .year]
     /// The album-wide fields that a suggestion fills in. The artist stays out, since the suggestion is the match of
     /// one song, and a song with a guest names more than the album's artist.
-    static let albumSuggested: [TagField] = [.album, .year, .genre]
+    static let albumSuggested: [TagField] = [.album, .year]
 
-    var numeric: Bool { self == .track || self == .year }
+    var numeric: Bool { self == .track }
+    /// Picked from a list of years instead of typed: the wheel on the iPhone and in the iPad's popover.
+    var picked: Bool { self == .year }
 
-    /// The text of this field in `tags`, as the editor shows it.
+    /// The text that this field keeps of a typed or pasted text: a year field keeps only a four-digit year.
+    func accepted(_ text: String) -> String {
+        picked ? TagEdit.year(in: text) ?? "" : text
+    }
+
+    /// The text of this field in `tags`, as the editor shows it. A date tag shows only its year.
     func text(in tags: TagEdit.Tags) -> String {
         switch self {
         case .track: tags.track.map(String.init) ?? ""
         case .title: tags.title ?? ""
         case .artist: tags.artist ?? ""
         case .album: tags.album ?? ""
-        case .year: tags.year ?? ""
-        case .genre: tags.genre ?? ""
+        case .year: TagEdit.year(in: tags.year) ?? ""
         }
     }
 
@@ -43,8 +48,7 @@ enum TagField: String, CaseIterable, Codable, Hashable, Sendable {
         case .title: change.title = value
         case .artist: change.artist = value
         case .album: change.album = value
-        case .year: change.year = value
-        case .genre: change.genre = value
+        case .year: change.year = TagEdit.year(in: value) ?? ""
         }
     }
 
@@ -55,8 +59,7 @@ enum TagField: String, CaseIterable, Codable, Hashable, Sendable {
         case .title: change.title
         case .artist: change.artist
         case .album: change.album
-        case .year: change.year
-        case .genre: change.genre
+        case .year: change.year.map { TagEdit.year(in: $0) ?? "" }
         }
     }
 }
@@ -193,6 +196,7 @@ struct TagDraft: Equatable, Sendable {
 
     /// Sets one cell. A row that can't be edited keeps its text.
     mutating func set(_ text: String, row id: String, field: TagField, remember: Bool = true) {
+        let text = field.accepted(text)
         guard let i = index(of: id), rows[i].editable, rows[i][field] != text else { return }
         if remember { checkpoint() }
         rows[i][field] = text
@@ -201,7 +205,7 @@ struct TagDraft: Equatable, Sendable {
     /// Type once for all: the text goes into every picked cell, or into `cell` when it isn't picked.
     mutating func type(_ text: String, at cell: TagCell, remember: Bool = true) {
         let cells = selection.contains(cell) && selection.count > 1 ? Array(selection) : [cell]
-        guard cells.contains(where: { c in index(of: c.row).map { rows[$0].editable && rows[$0][c.field] != text } ?? false }) else { return }
+        guard cells.contains(where: { c in index(of: c.row).map { rows[$0].editable && rows[$0][c.field] != c.field.accepted(text) } ?? false }) else { return }
         if remember { checkpoint() }
         for c in cells { set(text, row: c.row, field: c.field, remember: false) }
     }
@@ -216,6 +220,7 @@ struct TagDraft: Equatable, Sendable {
 
     /// Writes `text` into `field` of every row, for the album-wide fields of an album's Edit sheet.
     mutating func setAll(_ field: TagField, _ text: String, remember: Bool = true) {
+        let text = field.accepted(text)
         guard rows.contains(where: { $0.editable && $0[field] != text }) else { return }
         if remember { checkpoint() }
         for i in rows.indices where rows[i].editable { rows[i][field] = text }

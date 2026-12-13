@@ -8,6 +8,8 @@ import UIKit
 struct TagInspectorField: View {
     /// Wide enough for "Album", the longest name, so every value starts at the same place.
     static let nameWidth: CGFloat = 52
+    /// The suggested value in an empty field, lighter than the names of the fields so it doesn't read as a value.
+    static let dimmed = 0.7
 
     let name: String
     @Binding var text: String
@@ -21,14 +23,15 @@ struct TagInspectorField: View {
     var focus: () -> Void = {}
     /// The view at the end of the row, given the width that is left beside the typed text.
     var trailing: ((CGFloat) -> AnyView)?
-    /// A suggested value, dimmed where the value goes while the field is empty, or on a line under the typed text.
+    /// The surest suggested value, dimmed where the value goes while the field is empty.
     var suggestion: String?
     /// Writes the suggestion into the field, for its Use pill.
     var use: () -> Void = {}
+    /// Every suggested value, for the menu of the split pill and of the tag icon.
+    var alternatives: [TagSuggest.Alternative] = []
+    /// Writes a value picked from that menu.
+    var pick: (String) -> Void = { _ in }
     @State private var width: CGFloat = 0
-
-    /// The width of the Use pill and the space before it.
-    private static let useWidth: CGFloat = 58
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -39,75 +42,211 @@ struct TagInspectorField: View {
                 .frame(width: Self.nameWidth, height: 38, alignment: .leading)
                 // The tap sits on a view behind the name, so the name stays plain text for VoiceOver.
                 .background { Color.clear.contentShape(Rectangle()).onTapGesture(perform: focus) }
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 8) {
-                    TextField(name, text: $text, prompt: prompt)
-                        .font(Theme.font(16))
-                        .foregroundStyle(Theme.ink)
-                        .keyboardType(numeric ? .numberPad : .default)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .completesArtists(completes)
-                        .submitLabel(.next)
-                        .disabled(disabled)
-                        .accessibilityIdentifier(identifier)
-                        .accessibilityLabel(name)
-                        .frame(maxWidth: .infinity, minHeight: 38)
-                    if inline { usePill }
-                    if let trailing { trailing(room) }
-                }
-                if let suggestion, !inline {
-                    HStack(spacing: 8) {
-                        Text(suggestion)
-                            .font(Theme.font(14))
-                            .foregroundStyle(Theme.muted)
-                            .lineLimit(2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityIdentifier("\(identifier)-suggested")
-                        usePill
-                    }
-                    .padding(.bottom, 8)
-                }
+            HStack(spacing: 8) {
+                TextField(name, text: $text, prompt: prompt)
+                    .font(Theme.font(16))
+                    .foregroundStyle(Theme.ink)
+                    .keyboardType(numeric ? .numberPad : .default)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .completesArtists(completes)
+                    .submitLabel(.next)
+                    .disabled(disabled)
+                    .accessibilityIdentifier(identifier)
+                    .accessibilityLabel(name)
+                    .frame(maxWidth: .infinity, minHeight: 38)
+                controls
+                if let trailing { trailing(room) }
             }
         }
         .opacity(disabled ? 0.5 : 1)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
+    private var controls: TagSuggestControls {
+        TagSuggestControls(name: name, identifier: identifier, current: text.trimmed, inline: inline, alternatives: alternatives,
+                           disabled: disabled, use: use, pick: pick)
+    }
+
     /// The suggestion goes where the value goes while there is nothing typed and no placeholder like Mixed.
     private var inline: Bool { suggestion != nil && text.isEmpty && placeholder.isEmpty }
 
     private var prompt: Text {
-        if inline, let suggestion { return Text(suggestion).foregroundStyle(Theme.muted) }
+        if inline, let suggestion { return Text(suggestion).foregroundStyle(Theme.muted.opacity(Self.dimmed)) }
         return Text(placeholder).foregroundStyle(Theme.muted.opacity(0.45))
     }
 
-    private var usePill: some View {
-        Button {
-            use()
-            Haptics.tap()
-        } label: {
-            Text("Use")
-                .font(Theme.font(14, .semibold))
-                .foregroundStyle(Theme.ink)
-                .padding(.horizontal, 12)
-                .frame(height: 28)
-                .background(Theme.fill, in: Capsule())
-                .padding(.vertical, 5)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .accessibilityIdentifier("\(identifier)-use")
-        .accessibilityLabel("Use the suggested \(name.lowercased())")
-    }
-
-    /// The width beside the name and the typed text, or the dimmed text while nothing is typed.
+    /// The width beside the name, the typed text and the suggestion's controls, or the dimmed text while nothing is typed.
     private var room: CGFloat {
         guard width > 0 else { return 0 }
         let shown = text.isEmpty ? (inline ? suggestion ?? "" : placeholder) : text
         let font = UIFont.systemFont(ofSize: 16).rounded
-        return width - Self.nameWidth - 16 - (shown as NSString).size(withAttributes: [.font: font]).width - (inline ? Self.useWidth : 0)
+        return width - Self.nameWidth - 16 - (shown as NSString).size(withAttributes: [.font: font]).width - controls.width
+    }
+}
+
+/// What a field offers of its suggested values, at its end. An empty field shows the surest value dimmed with a Use pill,
+/// split by a chevron that opens the menu of every suggested value when the sources give more than one. A field that
+/// holds a value shows only a tag icon for that menu, when a source gives another value.
+struct TagSuggestControls: View {
+    let name: String
+    let identifier: String
+    /// The field's value, which the menu ticks.
+    let current: String
+    /// The surest value is dimmed in the empty field.
+    let inline: Bool
+    let alternatives: [TagSuggest.Alternative]
+    var disabled = false
+    let use: () -> Void
+    let pick: (String) -> Void
+
+    private var split: Bool { inline && alternatives.count > 1 }
+    private var tag: Bool { !inline && alternatives.contains { $0.text != current } }
+
+    /// The width that the controls take at the end of the field, with the space before them.
+    var width: CGFloat { inline ? (split ? 96 : 58) : tag ? 40 : 0 }
+
+    var body: some View {
+        if inline {
+            HStack(spacing: 0) {
+                Button {
+                    use()
+                    Haptics.tap()
+                } label: {
+                    Text("Use")
+                        .font(Theme.font(14, .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .padding(.leading, 12)
+                        .padding(.trailing, split ? 9 : 12)
+                        .frame(height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("\(identifier)-use")
+                .accessibilityLabel("Use the suggested \(name.lowercased())")
+                if split {
+                    Rectangle()
+                        .fill(Theme.muted.opacity(0.3))
+                        .frame(width: 1, height: 14)
+                    Menu { items } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Theme.ink)
+                            .padding(.leading, 8)
+                            .padding(.trailing, 11)
+                            .frame(height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("\(identifier)-more")
+                    .accessibilityLabel("More suggested values")
+                }
+            }
+            .background(Theme.fill, in: Capsule())
+            .padding(.vertical, 5)
+            .disabled(disabled)
+        } else if tag {
+            Menu { items } label: {
+                Image(systemName: "tag")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .frame(width: 32, height: 38)
+                    .contentShape(Rectangle())
+            }
+            .disabled(disabled)
+            .accessibilityIdentifier("\(identifier)-suggestions")
+            .accessibilityLabel("Suggested values")
+        }
+    }
+
+    /// One item for each value, with the names of its sources under it, and a checkmark on the field's value.
+    @ViewBuilder private var items: some View {
+        ForEach(alternatives) { alternative in
+            Toggle(isOn: Binding(get: { alternative.text == current }, set: { _ in
+                pick(alternative.text)
+                Haptics.tap()
+            })) {
+                Text(alternative.text)
+                Text(alternative.sourceNames)
+            }
+        }
+    }
+}
+
+/// The Year row of the Edit sheet: the year, picked from the wheel that a tap opens under the row. None, the wheel's
+/// first row, removes the year.
+struct TagYearField: View {
+    let name: String
+    /// The year, or empty for none.
+    @Binding var year: String
+    /// Songs whose years differ, shown as Mixed until a year is picked.
+    var mixed = false
+    var disabled = false
+    var identifier: String
+    /// The surest suggested year, dimmed where the year goes while there is none.
+    var suggestion: String?
+    var use: () -> Void = {}
+    var alternatives: [TagSuggest.Alternative] = []
+    var pick: (String) -> Void = { _ in }
+    @Binding var open: Bool
+    /// Ends the typing in a text field, which would keep the keyboard over the wheel.
+    var opening: () -> Void = {}
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 8) {
+                Text(name)
+                    .font(Theme.font(14))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                    .frame(width: TagInspectorField.nameWidth, height: 38, alignment: .leading)
+                    .accessibilityHidden(true)
+                HStack(spacing: 8) {
+                    Button {
+                        if !open { opening() }
+                        withAnimation(.snappy(duration: 0.25)) { open.toggle() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(shown)
+                                .font(Theme.font(16))
+                                .foregroundStyle(year.isEmpty ? Theme.muted.opacity(inline ? TagInspectorField.dimmed : 0.45) : Theme.ink)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Theme.muted.opacity(0.6))
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(disabled)
+                    .accessibilityIdentifier(identifier)
+                    .accessibilityLabel(name)
+                    .accessibilityValue(year.isEmpty ? (mixed ? "Mixed" : "None") : year)
+                    TagSuggestControls(name: name, identifier: identifier, current: year, inline: inline, alternatives: alternatives,
+                                       disabled: disabled, use: use, pick: pick)
+                }
+            }
+            if open, !disabled {
+                Picker(name, selection: $year) {
+                    Text("None").tag("")
+                    ForEach(TagEdit.pickableYears(with: year), id: \.self) { Text($0).tag($0) }
+                }
+                .pickerStyle(.wheel)
+                .frame(height: 150)
+                .accessibilityIdentifier("\(identifier)-wheel")
+                .transition(.opacity)
+            }
+        }
+        .opacity(disabled ? 0.5 : 1)
+    }
+
+    /// The suggestion goes where the year goes while there is no year and the songs don't differ.
+    private var inline: Bool { suggestion != nil && year.isEmpty && !mixed }
+
+    private var shown: String {
+        if !year.isEmpty { return year }
+        if inline, let suggestion { return suggestion }
+        return mixed ? "Mixed" : "None"
     }
 }
 

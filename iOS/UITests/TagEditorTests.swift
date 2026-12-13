@@ -49,31 +49,67 @@ final class SongsTagEditorTests: SongsFaceTestCase {
         XCTAssertTrue(app.buttons["album.Northbound"].appears(within: 5))
     }
 
+    /// A menu item of suggested values: the value, with the names of its sources after it.
+    private func suggestedItem(_ value: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND NOT (identifier BEGINSWITH 'tag-')", value)).firstMatch
+    }
+
     func testSuggestedValuesShowInTheirFieldsAndUseFillsOne() {
         launch("songs")
         openAlbum("Low Tide")
         swipeAndTap(reveal(app.buttons["album.Northbound"]), right: false, action: "Edit tags")
         let title = field("tag-title")
         XCTAssertTrue(title.appears(within: 5))
-        let suggested = app.staticTexts["tag-title-suggested"]
-        XCTAssertTrue(suggested.appears(within: 5), "a filled field shows its suggestion under the value")
-        XCTAssertEqual(suggested.label, "Northbound (2019 Remaster)")
-        XCTAssertTrue(app.buttons["tag-genre-use"].exists, "an empty field has a Use pill")
-        XCTAssertFalse(app.buttons["tag-artist-use"].exists, "a field that holds the suggested value has no Use pill")
-        XCTAssertFalse(app.staticTexts["Suggested tags"].exists, "no rows of suggestions above the fields")
+        let year = app.buttons["tag-year"]
+        XCTAssertTrue(app.buttons["tag-year-use"].appears(within: 5), "an empty field has a Use pill")
+        XCTAssertTrue(app.buttons["tag-year-more"].exists, "two sources with two years split the pill")
+        XCTAssertEqual(year.value as? String, "None")
+        XCTAssertTrue(app.buttons["tag-title-suggestions"].exists, "a filled field with another suggested value has a tag icon")
+        XCTAssertFalse(app.buttons["tag-artist-suggestions"].exists, "a field that holds the only suggested value has no icon")
+        XCTAssertFalse(app.buttons["tag-artist-use"].exists)
+        XCTAssertFalse(app.staticTexts["tag-title-suggested"].exists, "no second line under a field")
+        XCTAssertFalse(app.staticTexts["Genre"].exists, "the editor has no Genre field")
         shot("tag-suggest-song")
-        app.buttons["tag-genre-use"].tap()
-        XCTAssertTrue(app.buttons["tag-genre-use"].disappears(within: 3))
-        XCTAssertEqual(field("tag-genre").value as? String, "Ambient")
+        app.buttons["tag-year-use"].tap()
+        XCTAssertTrue(poll(2) { year.value as? String == "2019" }, "Use fills the surest year: \(year.value ?? "")")
+        XCTAssertTrue(app.buttons["tag-year-suggestions"].appears(within: 3), "the other year stays in the tag icon's menu")
         XCTAssertEqual(title.value as? String, "Northbound", "Use fills only its own field")
-        app.buttons["tag-title-use"].tap()
-        XCTAssertEqual(title.value as? String, "Northbound (2019 Remaster)")
-        XCTAssertFalse(suggested.exists)
+        app.buttons["tag-title-suggestions"].tap()
+        let remaster = suggestedItem("Northbound (2019 Remaster)")
+        XCTAssertTrue(remaster.appears(within: 3), "the menu lists each suggested title")
+        shot("tag-suggest-menu")
+        remaster.tap()
+        XCTAssertTrue(poll(2) { title.value as? String == "Northbound (2019 Remaster)" })
         shot("tag-suggest-used")
-        // One Use is one step of Undo.
+        // A pick from the menu is one step of Undo.
         app.buttons["tag-undo"].tap()
-        XCTAssertEqual(title.value as? String, "Northbound")
-        XCTAssertEqual(field("tag-genre").value as? String, "Ambient")
+        XCTAssertTrue(poll(2) { title.value as? String == "Northbound" })
+        XCTAssertEqual(year.value as? String, "2019")
+    }
+
+    func testYearIsPickedFromTheWheel() {
+        launch("songs")
+        openAlbum("Low Tide")
+        swipeAndTap(reveal(app.buttons["album.Northbound"]), right: false, action: "Edit tags")
+        let year = app.buttons["tag-year"]
+        XCTAssertTrue(year.appears(within: 5))
+        year.tap()
+        let wheel = app.pickerWheels.firstMatch
+        XCTAssertTrue(wheel.appears(within: 3), "a tap on the year opens the wheel")
+        wheel.adjust(toPickerWheelValue: "2015")
+        XCTAssertTrue(poll(3) { year.value as? String == "2015" }, "the wheel sets the year: \(year.value ?? "")")
+        shot("tag-year-wheel")
+        wheel.adjust(toPickerWheelValue: "None")
+        XCTAssertTrue(poll(3) { year.value as? String == "None" }, "None removes the year")
+        wheel.adjust(toPickerWheelValue: "2012")
+        XCTAssertTrue(poll(3) { year.value as? String == "2012" })
+        app.buttons["tag-undo"].tap()
+        XCTAssertTrue(poll(3) { year.value as? String == "None" }, "one Undo takes back the years of the open wheel: \(year.value ?? "")")
+        XCTAssertTrue(wheel.disappears(within: 3), "Undo closes the wheel")
+        year.tap()
+        XCTAssertTrue(wheel.appears(within: 3))
+        field("tag-title").tap()
+        XCTAssertTrue(wheel.disappears(within: 3), "typing in another field closes the wheel")
     }
 
     func testAlbumSheetShowsSuggestionsInTheAlbumFields() {
@@ -87,11 +123,16 @@ final class SongsTagEditorTests: SongsFaceTestCase {
         edit.tap()
         let album = field("tag-album-album")
         XCTAssertTrue(album.appears(within: 5))
-        XCTAssertTrue(app.staticTexts["tag-album-album-suggested"].appears(within: 5))
+        XCTAssertTrue(app.buttons["tag-album-album-suggestions"].appears(within: 5))
+        XCTAssertTrue(app.buttons["tag-album-year-use"].exists, "the songs have no year, so the surest one is dimmed with Use")
         XCTAssertFalse(app.buttons["tag-album-artist-use"].exists, "the album's Artist takes no suggestion")
+        XCTAssertFalse(app.buttons["tag-album-artist-suggestions"].exists)
         shot("tag-suggest-album")
-        app.buttons["tag-album-album-use"].tap()
-        XCTAssertEqual(album.value as? String, "Low Tide (Deluxe Edition)")
+        app.buttons["tag-album-album-suggestions"].tap()
+        let deluxe = suggestedItem("Low Tide (Deluxe Edition)")
+        XCTAssertTrue(deluxe.appears(within: 3))
+        deluxe.tap()
+        XCTAssertTrue(poll(2) { album.value as? String == "Low Tide (Deluxe Edition)" })
     }
 
     func testKeyboardBarMovesToTheNextSong() {
@@ -189,33 +230,55 @@ final class PadTagTableTests: SongsFaceTestCase {
     func testTypingFillsEveryPickedCellAndUndoTakesItBack() {
         openTable()
         XCTAssertTrue(app.staticTexts["Low Tide"].exists, "the songs of one album are named by their album")
-        cell("genre", 0).tap()
-        XCUIElement.perform(withKeyModifiers: .shift) { self.cell("genre", 2).tap() }
-        XCTAssertTrue(cell("genre", 1).isSelected, "⇧ with a tap picks the cells between")
+        // Titles that differ, so the field opens empty, as Mixed.
+        cell("title", 1).tap()
+        XCUIElement.perform(withKeyModifiers: .shift) { self.cell("title", 3).tap() }
+        XCTAssertTrue(cell("title", 2).isSelected, "⇧ with a tap picks the cells between")
         shot("tag-table-picked")
         // A tap on one of the picked cells edits it, and the text goes into every picked cell.
-        cell("genre", 1).tap()
+        cell("title", 2).tap()
         let field = app.textFields["tag-field"]
         XCTAssertTrue(field.appears(within: 3))
         field.typeText("Folk")
         shot("tag-table-typing")
         field.typeText("\n")
-        for row in 0 ... 2 { XCTAssertTrue(poll(2) { self.cell("genre", row).label == "Folk" }, "row \(row): \(cell("genre", row).label)") }
+        for row in 1 ... 3 { XCTAssertTrue(poll(2) { self.cell("title", row).label == "Folk" }, "row \(row): \(cell("title", row).label)") }
+        XCTAssertEqual(cell("title", 0).label, "Paper Lanterns", "a cell that isn't picked keeps its text")
         app.buttons["tag-undo"].tap()
-        for row in 0 ... 2 { XCTAssertTrue(poll(2) { self.cell("genre", row).label != "Folk" }, "undo takes back every cell") }
+        for row in 1 ... 3 { XCTAssertTrue(poll(2) { self.cell("title", row).label != "Folk" }, "undo takes back every cell") }
     }
 
-    func testSuggestedValuesShowUnderTheColumnNames() {
+    func testSuggestedValuesAreInTheColumnHeaders() {
         openTable()
-        let album = app.staticTexts["tag-table-album-suggested"]
-        XCTAssertTrue(album.appears(within: 5), "the suggested album shows under the Album column")
-        XCTAssertEqual(album.label, "Low Tide (Deluxe Edition)")
-        XCTAssertFalse(app.staticTexts["tag-table-title-suggested"].exists, "titles are never suggested over the table")
+        let years = app.buttons["tag-table-year-suggestions"]
+        XCTAssertTrue(years.appears(within: 5), "the Year column's header has a tag icon")
+        XCTAssertTrue(app.buttons["tag-table-album-suggestions"].exists)
+        XCTAssertFalse(app.buttons["tag-table-title-suggestions"].exists, "titles are never suggested over the table")
+        XCTAssertFalse(app.staticTexts["Genre"].exists, "the table has no Genre column")
         shot("tag-table-suggested")
-        app.buttons["tag-table-genre-use"].tap()
-        XCTAssertTrue(poll(2) { self.cell("genre", 2).label == "Ambient" }, "Use fills the song that the table opened from: \(cell("genre", 2).label)")
-        XCTAssertTrue(cell("genre", 0).label.isEmpty, "the other songs keep their genre: \(cell("genre", 0).label)")
-        XCTAssertFalse(app.buttons["tag-table-genre-use"].exists, "a used value isn't suggested again")
+        years.tap()
+        let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '2019' AND NOT (identifier BEGINSWITH 'tag-')")).firstMatch
+        XCTAssertTrue(item.appears(within: 3))
+        item.tap()
+        XCTAssertTrue(poll(2) { self.cell("year", 2).label == "2019" }, "a pick fills the song that the table opened from: \(cell("year", 2).label)")
+        XCTAssertTrue(cell("year", 0).label.isEmpty, "the other songs keep their year: \(cell("year", 0).label)")
+    }
+
+    func testYearCellsArePickedFromAWheel() {
+        openTable()
+        cell("year", 0).tap()
+        XCUIElement.perform(withKeyModifiers: .shift) { self.cell("year", 2).tap() }
+        cell("year", 1).tap()
+        let wheel = app.pickerWheels.firstMatch
+        XCTAssertTrue(wheel.appears(within: 3), "a tap on a picked year cell opens the wheel")
+        wheel.adjust(toPickerWheelValue: "2016")
+        shot("tag-table-year-wheel")
+        for row in 0 ... 2 { XCTAssertTrue(poll(3) { self.cell("year", row).label == "2016" }, "row \(row): \(cell("year", row).label)") }
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        if wheel.exists { app.otherElements["PopoverDismissRegion"].firstMatch.tap() }
+        XCTAssertTrue(wheel.disappears(within: 3))
+        app.buttons["tag-undo"].tap()
+        for row in 0 ... 2 { XCTAssertTrue(poll(2) { self.cell("year", row).label.isEmpty }, "undo takes back every year") }
     }
 
     func testCopiedTitlesPasteIntoTheAlbumColumn() {
@@ -254,14 +317,14 @@ final class PadTagTableTests: SongsFaceTestCase {
     /// The arrows, ⎋ and the ⌘ keys aren't tested here: the simulator never delivered them from `typeKey` to the table.
     func testTypedLetterOpensThePickedCell() {
         openTable()
-        cell("genre", 0).tap()
+        cell("album", 1).tap()
         app.typeKey("f", modifierFlags: [])
         let field = app.textFields["tag-field"]
         XCTAssertTrue(field.appears(within: 3), "a typed letter opens the picked cell")
         XCTAssertEqual(field.value as? String, "f")
         field.typeText("\n")
         XCTAssertTrue(field.disappears(within: 3), "↩ stops editing the cell")
-        XCTAssertEqual(cell("genre", 0).label, "f")
+        XCTAssertEqual(cell("album", 1).label, "f")
     }
 
     func testDragByTheHandleRenumbersTheTracks() {
