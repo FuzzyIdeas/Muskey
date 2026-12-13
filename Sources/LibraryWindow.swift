@@ -35,7 +35,12 @@ final class LibraryWindow: NSWindow {
         isReleasedWhenClosed = false
         tabbingMode = .disallowed
         if let radius = systemCornerRadius() { Self.corner = radius }
-        contentView = FirstClickHostingView(rootView: content)
+        let hosting = FirstClickHostingView(rootView: content)
+        // The window's height comes from `fitHUD` alone. The hosting view's minimum counts the title bar on top of the
+        // vinyl cabinet, so AppKit made the window 32 points taller right after an animation to the cabinet's height,
+        // which showed as a bounce at the end of the shrink when the HUD left the library.
+        hosting.sizingOptions = []
+        contentView = hosting
         center()
         setFrameAutosaveName(Self.frameName)
         // The saved frame can be from a window with or without the HUD: the top edge stays, and the height starts
