@@ -5658,9 +5658,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .opening, .installing:
             log("the song that opens was stopped from the pill")
             cancelOpening()
-        case .addingAlbum:
-            guard let id = albumShown?.id else { return }
-            MainActor.assumeIsolated { ActiveDownloads.shared.stop(id) }
         default:
             break
         }

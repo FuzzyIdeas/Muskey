@@ -45,13 +45,11 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
     }
 
     @Published private(set) var albums: [Album] = []
-    /// Albums whose ✕ was pressed once songs had finished, which show Keep, Delete and Continue.
-    @Published private(set) var choosing: Set<String> = []
     @Published private(set) var song: Song?
     @Published private(set) var queued: [String] = []
     @Published private(set) var failedSongs: [Failed] = []
 
-    /// Keep, Delete or Continue was chosen, or the choice showed, for the pill of that album.
+    /// Keep or Delete was picked in the Stop menu of that album.
     var onChoice: (String) -> Void = { _ in }
     /// Retry of an album that ended with failed songs.
     var onRetryAlbum: (Album) -> Void = { _ in }
@@ -70,7 +68,6 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
         // `muskey --add` stopped with Ctrl-C, and Keep and Delete, end without a row.
         if s.done, job.cancelled || s.error == nil {
             albums.removeAll { $0.id == job.id }
-            choosing.remove(job.id)
             return
         }
         let failure: String? = if s.done, s.error != nil {
@@ -79,8 +76,6 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
         let album = Album(id: job.id, link: job.link, into: job.into, library: job.library, review: job.review,
                           title: s.title ?? LinkParse.siteName(job.link), completed: s.completed, total: s.total, progress: s.progress,
                           failed: s.failed, finished: s.added, queued: !job.started, running: !s.done, ending: job.ending != nil, failure: failure)
-        // The choice goes away once nothing is left to keep or the add ends.
-        if album.finished == 0 || !album.running || album.ending { choosing.remove(job.id) }
         if let at = albums.firstIndex(where: { $0.id == job.id }) {
             if albums[at] != album { albums[at] = album }
         } else {
@@ -88,27 +83,14 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
         }
     }
 
-    /// The ✕ of an album that downloads: before any song finished it stops and deletes everything, and after that it
-    /// asks whether to keep the songs that finished.
-    func stop(_ id: String) {
-        guard let job = AlbumAdder.shared.job(id), !job.status.done else { return }
-        if job.status.added == 0 {
-            log.info("downloads: an album was stopped before any song finished")
-            AlbumAdder.shared.finish(id, keep: false)
-        } else {
-            choosing.insert(id)
-            onChoice(id)
-        }
-    }
-
+    /// Keep of the Stop menu: the add ends, and the songs that finished stay in the album.
     func keep(_ id: String) {
-        choosing.remove(id)
         AlbumAdder.shared.finish(id, keep: true)
         onChoice(id)
     }
 
+    /// Delete of the Stop menu, and the ✕ of an album that waits: the add ends, and every song that it wrote is deleted.
     func delete(_ id: String) {
-        choosing.remove(id)
         AlbumAdder.shared.finish(id, keep: false)
         onChoice(id)
     }
@@ -128,13 +110,11 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
     /// Drops the row of an album whose failure was dismissed in the pill.
     func forget(_ id: String) {
         albums.removeAll { $0.id == id }
-        choosing.remove(id)
     }
 
     /// Rows for renders, without any download.
-    func preview(albums: [Album] = [], choosing: Set<String> = [], song: Song? = nil, queued: [String] = [], failed: [Failed] = []) {
+    func preview(albums: [Album] = [], song: Song? = nil, queued: [String] = [], failed: [Failed] = []) {
         self.albums = albums
-        self.choosing = choosing
         self.song = song
         self.queued = queued
         failedSongs = failed
@@ -249,7 +229,7 @@ private struct AlbumDownloadRow: View {
                 RowClose(help: "Dismiss", palette: palette) { active.dismiss(album.id) }
             } else if album.queued {
                 DownloadPill(text: "Queued", palette: palette)
-                RowClose(help: "Stop adding the album", palette: palette) { active.stop(album.id) }
+                RowClose(help: "Stop adding the album", palette: palette) { active.delete(album.id) }
             } else {
                 if album.total > 0 { DownloadPill(text: "\(album.completed) of \(album.total)", palette: palette) }
                 ProgressBar(progress: album.total > 0 ? album.progress : nil, palette: palette)

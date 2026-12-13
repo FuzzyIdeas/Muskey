@@ -152,8 +152,7 @@ enum DownloadCancelSelfTest {
                "album keep       the Downloads view lists the add: \(row(kept).map { "\($0.completed) of \($0.total), \($0.finished) finished" } ?? "no row")")
         let work = AlbumAdder.workFolder(for: kept)
         let parts = files(in: work).filter { $0.hasSuffix(".part") }
-        active.stop(kept.id)
-        report(active.choosing.contains(kept.id) && !kept.cancelled, "album keep       the ✕ asks Keep or Delete once a song finished, and the add goes on")
+        report(!kept.cancelled && !kept.status.done, "album keep       the add goes on until Keep or Delete is picked in the Stop menu")
         active.keep(kept.id)
         let keptEnded = await wait(15) { kept.status.done }
         let keptSongs = await AlbumDownload.songs(in: keepInto)
@@ -164,14 +163,13 @@ enum DownloadCancelSelfTest {
                "album keep       the work folder keeps only the parts of the songs that didn't finish: \(leftParts)")
         report(kept.status.tracks?.map(\.state) == [.done, .waiting, .waiting] && kept.status.error == nil && kept.status.stopped == nil,
                "album keep       the songs that didn't finish wait, with no error: \(kept.status.tracks?.map { "\($0.state)" } ?? [])")
-        report(row(kept) == nil && !active.choosing.contains(kept.id), "album keep       the Downloads view drops the add once Keep ended it")
+        report(row(kept) == nil, "album keep       the Downloads view drops the add once Keep ended it")
 
         // Delete, once a song finished: nothing of the album is left, neither its songs nor its work folder.
         let deleteInto = root.appending(path: "delete")
         let deleted = adder.add(link, into: deleteInto)
         let deleteStarted = await wait(20) { deleted.status.added >= 1 }
         let deleteWork = AlbumAdder.workFolder(for: deleted)
-        active.stop(deleted.id)
         active.delete(deleted.id)
         let deleteEnded = await wait(15) { deleted.status.done }
         report(deleteStarted && deleteEnded && deleted.status.ended == .deleted && files(in: deleteInto).isEmpty
@@ -184,7 +182,6 @@ enum DownloadCancelSelfTest {
         let stuck = adder.add("https://music.youtube.com/playlist?list=OLAK5uy_stuck", into: root.appending(path: "stuck"))
         _ = await wait(20) { stuck.status.added >= 1 && (stuck.status.tracks ?? []).contains { $0.state == .downloading } }
         let pressed = Date()
-        active.stop(stuck.id)
         active.keep(stuck.id)
         let stuckEnded = await wait(25) { stuck.status.done }
         let stuckSongs = await AlbumDownload.songs(in: root.appending(path: "stuck"))
@@ -201,19 +198,19 @@ enum DownloadCancelSelfTest {
         active.dismiss(failing.id)
         report(row(failing) == nil, "album failure    its ✕ dismisses it")
 
-        // The ✕ before any song finished deletes at once, without asking.
+        // Delete before any song finished deletes the parts that downloaded.
         let early = adder.add("https://music.youtube.com/playlist?list=OLAK5uy_slowonly", into: root.appending(path: "early"))
         let earlyStarted = await wait(20) { (early.status.tracks ?? []).contains { $0.state == .downloading } && !files(in: AlbumAdder.workFolder(for: early)).isEmpty }
-        active.stop(early.id)
+        active.delete(early.id)
         let earlyEnded = await wait(15) { early.status.done }
-        report(earlyStarted && earlyEnded && !active.choosing.contains(early.id) && early.status.ended == .deleted
+        report(earlyStarted && earlyEnded && early.status.ended == .deleted
             && !FileManager.default.fileExists(atPath: AlbumAdder.workFolder(for: early).path) && files(in: root.appending(path: "early")).isEmpty,
-            "album early      the ✕ before any song finished deletes the parts without asking")
+            "album early      Delete before any song finished deletes the parts")
 
         // An album that waits for the one before it ends at once.
         let first = adder.add("https://music.youtube.com/playlist?list=OLAK5uy_slowonly", into: root.appending(path: "first"))
         let queued = adder.add(link, into: root.appending(path: "queued"))
-        active.stop(queued.id)
+        active.delete(queued.id)
         report(!queued.started || queued.status.done, "album queued     the ✕ of an album that waits ends it at once (done: \(queued.status.done))")
         adder.finish(first.id, keep: false)
         _ = await wait(15) { first.status.done }
