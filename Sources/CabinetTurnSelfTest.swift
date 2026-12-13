@@ -238,6 +238,8 @@ enum CabinetTurnSelfTest {
                "save: Recents switches to Albums, which finds an album that the library had by its name (\(model.frontAlbum?.title ?? "none"))")
         model.showSaved(nil, album: "Album 1 (Deluxe)", artist: "Ada Vale", titles: ["Fen Ashby song 3.2", "Another song"])
         report(model.frontAlbum?.title == "Album 3", "save: an album that the library has under another name is found by its songs (\(model.frontAlbum?.title ?? "none"))")
+        model.showSaved(nil, album: "Album 9", artist: "Ada Vale", titles: ["Ada Vale song 0.1", "Northern Line", "Saltwater"])
+        report(model.frontAlbum?.title == "Album 3", "save: one song in common isn't enough to show another album (\(model.frontAlbum?.title ?? "none"))")
         model.closed()
     }
 

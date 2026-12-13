@@ -176,6 +176,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
             let files = job.files.keys.sorted().compactMap { job.files[$0] }
             WaitingDownloads.shared.addAlbum(files, job: job.id, link: job.link, title: job.plan?.title)
         }
+        // The library lists the album's new songs at its next read, rather than a minute later.
+        if !job.files.isEmpty { WebRemote.shared.forgetFolderIndex() }
         guard let sheet = reviews[job.id] else { return }
         Task { @MainActor in
             // A retry writes more songs into the album, and the rows that have their files already stay as they are.
