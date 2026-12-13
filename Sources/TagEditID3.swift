@@ -107,6 +107,14 @@ enum ID3Tag {
             let value = TagEdit.clean(link)
             if !value.isEmpty { added.append(Frame(id: "WOAS", flags: [0, 0], body: Array(value.data(using: .isoLatin1, allowLossyConversion: true) ?? Data()))) }
         }
+        // Single, Live or Album, in a frame of user text named like the freeform atom of an M4A.
+        var dropsMark = false
+        if let shelf = change.shelf {
+            dropsMark = true
+            if let mark = AlbumShelfMark(text: shelf) {
+                added.append(Frame(id: "TXXX", flags: [0, 0], body: [0] + Array(TagEdit.shelfKey.utf8) + [0] + Array(mark.rawValue.utf8)))
+            }
+        }
         if let cover = change.cover {
             removed.insert("APIC")
             if !cover.isEmpty {
@@ -116,7 +124,7 @@ enum ID3Tag {
                 added.append(Frame(id: "APIC", flags: [0, 0], body: body))
             }
         }
-        frames = frames.filter { !removed.contains($0.id) } + added
+        frames = frames.filter { !removed.contains($0.id) && !(dropsMark && $0.id == "TXXX" && userTextName($0) == TagEdit.shelfKey) } + added
         let tag = build(major: major, frames: frames, room: parsed?.room)
         var out = Data(tag)
         out.append(data[(parsed?.end ?? 0)...])
@@ -151,6 +159,25 @@ enum ID3Tag {
     }
 
     /// The text of a frame: Latin-1 when it can be, else UTF-16 in v2.3 and UTF-8 in v2.4.
+    /// The description of a TXXX frame, which names its value.
+    static func userTextName(_ frame: Frame) -> String? {
+        guard let encoding = frame.body.first else { return nil }
+        let rest = frame.body.dropFirst()
+        if encoding == 1 || encoding == 2 {
+            var units: [UInt16] = []
+            var i = rest.startIndex
+            while i + 1 < rest.endIndex {
+                let unit = encoding == 2 ? UInt16(rest[i]) << 8 | UInt16(rest[i + 1]) : UInt16(rest[i + 1]) << 8 | UInt16(rest[i])
+                if unit == 0 { break }
+                if unit != 0xFEFF { units.append(unit) }
+                i += 2
+            }
+            return String(decoding: units, as: UTF16.self)
+        }
+        let name = rest.prefix { $0 != 0 }
+        return encoding == 0 ? String(bytes: name, encoding: .isoLatin1) : String(decoding: name, as: UTF8.self)
+    }
+
     static func textBody(_ text: String, major: UInt8) -> [UInt8] {
         if let latin = text.data(using: .isoLatin1) { return [0] + [UInt8](latin) }
         if major == 4 { return [3] + Array(text.utf8) }

@@ -168,20 +168,20 @@ final class AlbumShelvesTests: XCTestCase {
     }
 
     func testTheSheetOfAShelfShowsItsSongsOnIt() {
-        func row(_ id: String, album: String) -> TagRow {
+        func row(_ id: String, album: String, format: String = "m4a") -> TagRow {
             var tags = TagEdit.Tags()
             tags.album = album
-            tags.format = "m4a"
+            tags.format = format
             tags.editable = true
             return TagRow(id: id, tags: tags)
         }
-        var draft = TagDraft(rows: [row("a", album: "Paper Kite"), row("b", album: "Salt Road")])
+        var draft = TagDraft(rows: [row("a", album: "Paper Kite"), row("b", album: "Salt Road", format: "mp3")])
         XCTAssertFalse(draft.onShelf(.singles), "no album tag names Singles")
         XCTAssertTrue(draft.onShelf(.singles, from: .singles), "songs alone in their albums, opened from Singles")
         XCTAssertFalse(draft.onShelf(.live, from: .singles))
 
         draft.toggleShelf(.singles, from: .singles)
-        XCTAssertEqual(draft.rows.map(\.shelf), [.album, .album], "taken off with the Album mark")
+        XCTAssertEqual(draft.rows.map(\.shelf), [.album, .album], "taken off with the Album mark, in an MP3 too")
         XCTAssertEqual(draft.rows.map { $0[.album] }, ["Paper Kite", "Salt Road"], "the album tags stay")
         XCTAssertFalse(draft.onShelf(.singles, from: .singles))
 

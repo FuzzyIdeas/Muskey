@@ -256,9 +256,16 @@ enum TagEditSelfTest {
         report.check(unmarked == nil && !unmarkedIDs.contains("itlk/com.lowtechguys.Muskey.shelf"), "mark: an empty one removes it")
         _ = await TagEdit.undo()
         report.check(try await TagEdit.read(single).shelf == .live, "mark: undo puts it back")
-        result = await TagEdit.apply([TagEdit.Edit(url: mp3, change: TagEdit.Change(year: "2020", shelf: "single"))])
-        let mp3Year = try await TagEdit.read(mp3).year
-        report.check(result.failed.isEmpty && mp3Year == "2020", "mark: an MP3 is written without it")
+        result = await TagEdit.apply([TagEdit.Edit(url: mp3, change: TagEdit.Change(year: "2020", shelf: "album"))])
+        let mp3Read = try await TagEdit.read(mp3)
+        report.check(result.failed.isEmpty && mp3Read.year == "2020" && mp3Read.shelf == .album, "mark: an MP3 keeps it in a TXXX frame")
+        let mp3Items = (try? await AVURLAsset(url: mp3).load(.metadata)) ?? []
+        report.check(await TagEdit.shelfMark(mp3Items) == .album, "mark: the library's reader finds it in an MP3")
+        result = await TagEdit.apply([TagEdit.Edit(url: mp3, change: TagEdit.Change(shelf: "Live"))])
+        let mp3Frames = try ID3Tag.parse([UInt8](Data(contentsOf: mp3).prefix(1 << 20)))?.frames.filter { $0.id == "TXXX" && ID3Tag.userTextName($0) == TagEdit.shelfKey } ?? []
+        report.check(try await TagEdit.read(mp3).shelf == .live && mp3Frames.count == 1, "mark: Live replaces Album in an MP3, in one frame")
+        result = await TagEdit.apply([TagEdit.Edit(url: mp3, change: TagEdit.Change(shelf: ""))])
+        report.check(try await TagEdit.read(mp3).shelf == nil, "mark: an empty one removes it from an MP3")
     }
 
     // MARK: Making songs

@@ -274,6 +274,8 @@ enum TagEdit {
             case "itsk/covr", "id3/APIC": tags.hasCover = true
             case "itlk/\(linkKey)", "id3/WOAS": tags.link = await text(item) ?? tags.link
             case "itlk/\(shelfKey)": tags.shelf = AlbumShelfMark(text: await text(item)) ?? tags.shelf
+            case "id3/TXXX":
+                if await userTextName(item) == shelfKey { tags.shelf = AlbumShelfMark(text: await text(item)) ?? tags.shelf }
             case "itsk/%A9too", "id3/TSSE": tags.encoder = await text(item) ?? tags.encoder
             default: break
             }
@@ -362,16 +364,25 @@ enum TagEdit {
     /// The freeform key of Single, Live or Album for the only song of an album (`AlbumShelfMark`), next to the links.
     static let shelfKey = "com.lowtechguys.Muskey.shelf"
 
-    /// The formats that keep the mark of `shelfKey`: an MP3's tag has no freeform atom, so its songs go where the rules
-    /// of `AlbumShelves` put them.
-    static let markable: Set<String> = ["m4a", "mp4"]
+    /// The formats that keep the mark of `shelfKey`: a freeform atom in an M4A, and a TXXX frame named the same in an
+    /// MP3.
+    static let markable: Set<String> = ["m4a", "mp4", "mp3"]
 
     /// The mark among a file's metadata items, as the library reads it.
     static func shelfMark(_ items: [AVMetadataItem]) async -> AlbumShelfMark? {
-        for item in items where item.identifier?.rawValue == "itlk/\(shelfKey)" {
+        for item in items {
+            let identifier = item.identifier?.rawValue
+            var named = identifier == "itlk/\(shelfKey)"
+            if !named, identifier == "id3/TXXX" { named = await userTextName(item) == shelfKey }
+            guard named else { continue }
             if let mark = AlbumShelfMark(text: try? await item.load(.stringValue)) { return mark }
         }
         return nil
+    }
+
+    /// The name of an ID3 frame of user text (TXXX), which AVFoundation keeps among the item's extra attributes.
+    static func userTextName(_ item: AVMetadataItem) async -> String? {
+        (try? await item.load(.extraAttributes))?[.info] as? String
     }
 
     /// Text without spaces or line breaks at its ends.

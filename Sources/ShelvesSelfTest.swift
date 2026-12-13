@@ -241,7 +241,7 @@ enum ShelvesSelfTest {
         mp3.format = "mp3"
         m = TagTableModel(mode: .songs, rows: [TagTableModel.Row(id: "b", url: URL(fileURLWithPath: "/music/b.mp3"), tags: mp3)])
         m.alone = ["b"]
-        report.check(m.releaseRows.isEmpty, "release: not for an MP3, which has no place for the mark")
+        report.check(m.releaseRows == [0], "release: an MP3 too, which keeps the mark in a TXXX frame")
         m = TagTableModel(mode: .album, rows: (1 ... 2).map { row("Open Water \($0)", album: "Open Water", track: $0) })
         report.check(m.releaseRows.isEmpty, "release: not for an album of two songs")
     }

@@ -816,7 +816,7 @@
             parts.push(tagFieldBox(input, label));
         }
         const only = songs.length === 1 ? songs[0] : null;
-        if (only?.alone && ["m4a", "mp4"].includes(only.tags.format)) parts.push(tagRelease(current, only));
+        if (only?.alone && ["m4a", "mp4", "mp3"].includes(only.tags.format)) parts.push(tagRelease(current, only));
         else if (albumInput) parts.push(tagShelves(current, albumInput));
         // Several songs of one album list the whole album, which Save numbers 1…n. Songs without an album, or on an
         // artist's Singles or Live, come from several albums and have no order.
