@@ -1,9 +1,10 @@
 import AppKit
 import Foundation
 
-/// A field of the tag table: a column of its rows, or one of the album's fields above them.
+/// A field of the tag table: a column of its rows, or one of the album's fields above them. The file's genre isn't one:
+/// the editors leave it as it is.
 enum TagField: String, CaseIterable, Codable, Sendable {
-    case track, title, artist, album, year, genre
+    case track, title, artist, album, year
 
     var title: String {
         switch self {
@@ -12,20 +13,20 @@ enum TagField: String, CaseIterable, Codable, Sendable {
         case .artist: "Artist"
         case .album: "Album"
         case .year: "Year"
-        case .genre: "Genre"
         }
     }
 
     var numeric: Bool { self == .track }
 
+    /// The value that the field shows. A date tag shows only its first year, so a whole date like 2019-03-01 shows as
+    /// 2019 and stays as it is in the file until another year is picked.
     func value(of tags: TagEdit.Tags) -> String {
         switch self {
         case .track: tags.track.map(String.init) ?? ""
         case .title: tags.title ?? ""
         case .artist: tags.artist ?? ""
         case .album: tags.album ?? ""
-        case .year: tags.year ?? ""
-        case .genre: tags.genre ?? ""
+        case .year: TagEdit.year(in: tags.year) ?? ""
         }
     }
 
@@ -35,16 +36,29 @@ enum TagField: String, CaseIterable, Codable, Sendable {
         case .title: change.title
         case .artist: change.artist
         case .album: change.album
-        case .year: change.year
-        case .genre: change.genre
+        case .year: change.year.flatMap { TagEdit.clean($0).isEmpty ? "" : TagEdit.year(in: $0) }
         }
     }
 
-    /// The text is a value of this field: any text, and for the track a whole number or nothing.
+    /// The text is a value of this field: any text, for the track a whole number or nothing, and for the year text
+    /// that holds a year, or nothing.
     func accepts(_ text: String) -> Bool {
-        guard numeric else { return true }
         let cleaned = TagEdit.clean(text)
-        return cleaned.isEmpty || (Int(cleaned).map { $0 >= 0 && $0 < 10000 } ?? false)
+        switch self {
+        case .track: return cleaned.isEmpty || (Int(cleaned).map { $0 >= 0 && $0 < 10000 } ?? false)
+        case .year: return cleaned.isEmpty || TagEdit.year(in: cleaned) != nil
+        default: return true
+        }
+    }
+
+    /// The text as the field keeps it: a track number without spaces, only the four digits of a year, and other text
+    /// without line breaks at its ends.
+    func stored(_ text: String) -> String {
+        switch self {
+        case .track: TagEdit.clean(text)
+        case .year: TagEdit.year(in: text) ?? ""
+        default: text.trimmingCharacters(in: .newlines)
+        }
     }
 
     /// Writes the text into the change. Nothing removes the field.
@@ -55,8 +69,7 @@ enum TagField: String, CaseIterable, Codable, Sendable {
         case .title: change.title = cleaned
         case .artist: change.artist = cleaned
         case .album: change.album = cleaned
-        case .year: change.year = cleaned
-        case .genre: change.genre = cleaned
+        case .year: change.year = TagEdit.year(in: cleaned) ?? ""
         }
     }
 }
@@ -175,6 +188,10 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
     @Published private(set) var draft = ""
     /// The edit started from a key, which replaced the text of the cell, rather than from Return or a double click.
     @Published private(set) var draftTyped = false
+    /// A year cell whose menu of years is asked for, by Return, a double click, a typed key or a click on its chevron.
+    /// A year is picked from that menu and never typed, so a year cell is never edited as text. The view that draws the
+    /// cell shows the menu and clears this.
+    @Published private(set) var yearMenu: TagCell?
     /// A new cover for every song, as JPEG, until it is saved.
     @Published private(set) var cover: Data?
     /// The cover that the tile shows: the new one, or the one the songs have.
@@ -216,7 +233,7 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         switch mode {
         case .album:
             self.columns = columns ?? [.track, .title, .artist]
-            self.albumFields = albumFields ?? [.album, .year, .genre]
+            self.albumFields = albumFields ?? [.album, .year]
         case .songs:
             self.columns = columns ?? [.track, .title, .artist, .album, .year]
             self.albumFields = albumFields ?? []
@@ -319,6 +336,8 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
     /// A click: the cell alone, the block from the anchor to it with Shift, or the cell added or taken away with ⌘.
     func click(_ cell: TagCell, shift: Bool = false, command: Bool = false) {
         if editing != nil { endEditing() }
+        // The click of a double click that asked for this cell's menu of years keeps the request.
+        if yearMenu != cell { yearMenu = nil }
         if shift, let anchor {
             selection = command ? selection.union(block(anchor, cell)) : block(anchor, cell)
         } else if command {
@@ -409,6 +428,7 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
 
     private func select(_ cell: TagCell?) {
         guard let cell else { return }
+        if yearMenu != cell { yearMenu = nil }
         selection = [cell]
         active = cell
         anchor = cell
@@ -432,17 +452,19 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
 
     // MARK: Editing
 
-    /// Return or a double click: the cell's text, to change.
+    /// Return or a double click: the cell's text, to change, or the menu of years of a year cell.
     func beginEdit() {
         guard let cell = active, editable(cell), rows.isEmpty == false || cell.row == nil else { return }
+        if cell.field == .year { return openYearMenu(cell) }
         editing = cell
         draft = value(cell)
         draftTyped = false
     }
 
-    /// A key typed on a cell that isn't edited: the text replaces the cell's.
+    /// A key typed on a cell that isn't edited: the text replaces the cell's. A key on a year cell opens its menu.
     func type(_ text: String) {
         guard let cell = active, editable(cell) else { return }
+        if cell.field == .year { return openYearMenu(cell) }
         if cell.field.numeric, !text.allSatisfy(\.isNumber) { return }
         // Keys typed fast reach the table before its field takes the keyboard, and go after the first one.
         if editing == cell, draftTyped {
@@ -491,8 +513,47 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         set("", cells: cells)
     }
 
+    // MARK: Years
+
+    /// Asks the view that draws a year cell to show the cell's menu of years.
+    func openYearMenu(_ cell: TagCell) {
+        guard cell.field == .year, editable(cell), !rows.isEmpty else { return }
+        if editing != nil { endEditing() }
+        yearMenu = cell
+    }
+
+    /// The menu of years closed, with a pick or without one.
+    func closedYearMenu() {
+        yearMenu = nil
+    }
+
+    /// The cells that a year picked at `cell` goes into: every selected year cell of its column, or the cell alone, as
+    /// with a typed value.
+    func yearTargets(_ cell: TagCell) -> [TagCell] {
+        guard selection.contains(cell), cell.row != nil else { return [cell] }
+        return selection.filter { $0.field == cell.field && $0.row != nil }.sorted(by: Self.reading)
+    }
+
+    /// The year that every cell of `yearTargets` holds, empty for none, and nil while they differ, so the menu of
+    /// years shows no checkmark then.
+    func year(at cell: TagCell) -> String? {
+        let values = Set(yearTargets(cell).filter(editable).map { mixed($0) ? nil : TagEdit.clean(value($0)) })
+        guard values.count == 1, let only = values.first else { return nil }
+        return only
+    }
+
+    /// A year picked from the menu of a year cell, or None for no year, written into every cell of `yearTargets` as one
+    /// step that ⌘Z takes back. Unlike `commit`, a pick of the year that the cell holds still writes it into the other
+    /// selected cells.
+    func pickYear(_ year: String, at cell: TagCell) {
+        yearMenu = nil
+        let targets = yearTargets(cell)
+        set(year, cells: targets)
+        log("tag table: picked \(year.isEmpty ? "no year" : year) for \(targets.count) cell\(targets.count == 1 ? "" : "s")")
+    }
+
     /// Writes a value into cells, as one step that ⌘Z takes back. A value of the album's fields goes into every row,
-    /// and a track that isn't a number is left out.
+    /// a track that isn't a number and a year without one are left out, and a year keeps only its four digits.
     func set(_ text: String, cells: [TagCell]) {
         set(cells.map { ($0, text) })
     }
@@ -502,7 +563,7 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         var wrote = false
         for (cell, text) in pairs {
             guard cell.field.accepts(text) else { continue }
-            let cleaned = cell.field.numeric ? TagEdit.clean(text) : text.trimmingCharacters(in: .newlines)
+            let cleaned = cell.field.stored(text)
             let targets = cell.row.map { [$0] } ?? Array(next.indices)
             for row in targets where next.indices.contains(row) && next[row].editable {
                 guard next[row].values[cell.field] != cleaned else { continue }

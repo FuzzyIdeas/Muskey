@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Foundation
 
@@ -15,6 +16,8 @@ enum TagTableSelfTest {
             shelfSheet(report)
             releaseMenu(report)
             inspector(report)
+            years(report)
+            suggestedValues(report)
             do {
                 try await files(root, report)
                 try await waiting(root, report)
@@ -54,7 +57,7 @@ enum TagTableSelfTest {
     /// ⌘I's inspector: the arrows step through fields that stand in a column, and Use of a suggestion fills them in as
     /// one step of ⌘Z.
     @MainActor private static func inspector(_ report: TagEditSelfTest.Report) {
-        let fields: [TagField] = [.title, .track, .artist, .album, .year, .genre]
+        let fields = TagEditorApp.inspectorFields
         let row = TagTableModel.Row(id: "one", url: URL(fileURLWithPath: "/music/one.m4a"), tags: tags("Ada Vale - Glass Harbour", "AdaValeVEVO", track: nil))
         let one = TagTableModel(mode: .songs, rows: [row], columns: fields)
         one.stacked = true
@@ -85,10 +88,9 @@ enum TagTableSelfTest {
         album.move(0, 1)
         report.check(album.active == TagCell(row: nil, field: .year), "inspector: ↓ steps down the album's fields")
         album.move(0, 1)
-        album.move(0, 1)
         report.check(album.active == TagCell(row: 0, field: .title), "inspector: ↓ from the last album field goes to the first song's title")
         album.move(0, -1)
-        report.check(album.active == TagCell(row: nil, field: .genre), "inspector: ↑ from the first song goes to the last album field")
+        report.check(album.active == TagCell(row: nil, field: .year), "inspector: ↑ from the first song goes to the last album field")
         album.click(TagCell(row: 1, field: .artist))
         album.move(0, 1)
         report.check(album.active == TagCell(row: 2, field: .artist), "inspector: the songs' table keeps its arrows")
@@ -112,6 +114,117 @@ enum TagTableSelfTest {
         album.undo()
         report.check(album.cover == nil && album.rows[0].value(.title) == "Slow Signal (Live)", "inspector: a cover that arrives after another change is a step of its own")
         report.check(album.accept(TagEdit.Change(album: "Harbour (Deluxe)")) == nil, "inspector: Use that changes nothing makes no step")
+    }
+
+    // MARK: Years
+
+    /// A date tag shows its year and saves nothing until another year is picked. A year is picked from a menu and never
+    /// typed, goes into every selected year cell as one step of ⌘Z, and keeps only its four digits when pasted.
+    @MainActor private static func years(_ report: TagEditSelfTest.Report) {
+        let year = { (row: Int) in TagCell(row: row, field: .year) }
+        var dated = tags("Slow Signal", "June Harlow", track: 1)
+        dated.year = "2019-03-01"
+        dated.genre = "Folk"
+        let one = TagTableModel(mode: .songs, rows: [TagTableModel.Row(id: "a", url: URL(fileURLWithPath: "/music/a.m4a"), tags: dated)])
+        report.check(one.value(year(0)) == "2019" && !one.changed(year(0)) && one.edits().isEmpty, "years: a whole date shows its year and leaves no change")
+        one.click(year(0))
+        one.pickYear("2019", at: year(0))
+        report.check(one.edits().isEmpty && !one.canUndo, "years: picking the year that the date holds writes nothing")
+        one.beginEdit()
+        report.check(one.editing == nil && one.yearMenu == year(0), "years: Return opens the menu of years, never a text field")
+        one.click(year(0))
+        one.type("2")
+        report.check(one.editing == nil && one.yearMenu == year(0), "years: a typed key opens the menu of years")
+        one.closedYearMenu()
+        let (menu, positioned) = TagYearMenu.menu(one, cell: year(0))
+        let years = TagEdit.pickableYears(with: "2019")
+        report.check(menu.items.first?.title == "None" && menu.items.count == years.count + 2 && menu.items[2].title == years[0]
+            && menu.items.filter { $0.state == .on }.map(\.title) == ["2019"] && positioned.title == "2019",
+            "years: the menu lists None and the years, with a checkmark on the cell's year, which opens over the cell")
+        (menu.items.first { $0.title == "2021" } as? TagMenuItem)?.run()
+        report.check(one.value(year(0)) == "2021" && one.edits().first?.change.year == "2021" && one.edits().first?.change.genre == nil,
+                     "years: a picked year is written as four digits, and the file's genre stays as it is")
+
+        let m = sample(.songs)
+        m.set("2016", cells: [year(1)])
+        m.drag(from: year(0), to: year(2))
+        report.check(m.year(at: year(0)) == nil && TagYearMenu.menu(m, cell: year(0)).0.items.allSatisfy { $0.state == .off },
+                     "years: no checkmark while the selected years differ")
+        m.pickYear("2021", at: year(1))
+        report.check((0 ... 2).allSatisfy { m.rows[$0].value(.year) == "2021" } && m.rows[3].value(.year) == "2014" && m.year(at: year(0)) == "2021",
+                     "years: a picked year goes into every selected year cell")
+        m.undo()
+        report.check(m.rows.map { $0.value(.year) } == ["2014", "2016", "2014", "2014"], "years: one ⌘Z takes back the picked year in every cell")
+        m.pickYear("2014", at: year(0))
+        report.check((0 ... 2).allSatisfy { m.rows[$0].value(.year) == "2014" },
+                     "years: the year that the clicked cell holds still goes into the other selected cells")
+        m.pickYear("", at: year(0))
+        report.check((0 ... 2).allSatisfy { m.rows[$0].value(.year).isEmpty } && m.edits().first?.change.year == "", "years: None removes the year")
+
+        let pasted = sample(.songs)
+        pasted.click(year(0))
+        pasted.paste("abc")
+        report.check(pasted.rows[0].value(.year) == "2014" && !pasted.canUndo, "years: a paste without a year in it is refused")
+        pasted.paste("2019-03-01")
+        report.check(pasted.rows[0].value(.year) == "2019" && pasted.edits().first?.change.year == "2019", "years: a pasted date keeps only its year")
+        pasted.type("1")
+        report.check(pasted.editing == nil, "years: typing never opens a text field in a year cell")
+
+        let album = sample()
+        album.set("2016", cells: [year(1)])
+        let albumYear = TagCell(row: nil, field: .year)
+        report.check(album.mixed(albumYear) && album.year(at: albumYear) == nil, "years: the album's Year shows Mixed for songs that differ")
+        album.pickYear("2020", at: albumYear)
+        report.check(album.rows.allSatisfy { $0.value(.year) == "2020" }, "years: a year picked in the album's Year goes into every song")
+    }
+
+    // MARK: Suggested values
+
+    /// The suggested values of a field: listed once each in the order of Noiseblend, the web page and the file name,
+    /// with Use in an empty field, and the tag icon on a field that holds another value.
+    @MainActor private static func suggestedValues(_ report: TagEditSelfTest.Report) {
+        var song = tags("Ada Vale - Glass Harbour", "AdaValeVEVO", track: nil)
+        song.year = nil
+        song.album = nil
+        let table = TagTableModel(mode: .songs, rows: [TagTableModel.Row(id: "one", url: URL(fileURLWithPath: "/music/one.m4a"), tags: song)],
+                                  columns: TagEditorApp.inspectorFields)
+        table.stacked = true
+        let sheet = TagSheetModel(table: table, title: "Glass Harbour")
+        // In the order that TagEditorApp gives them, the file name first.
+        sheet.suggestions = [
+            TagSuggest.Suggestion(source: .fileName, change: TagEdit.Change(title: "Glass Harbour", artist: "Ada Vale")),
+            TagSuggest.Suggestion(source: .page, change: TagEdit.Change(title: "Glass Harbour (Live)", artist: "Ada Vale", year: "2023-05-04")),
+            TagSuggest.Suggestion(source: .noiseblend, change: TagEdit.Change(title: "Glass Harbour (Live at the Roundhouse)", artist: "Ada Vale",
+                                                                             album: "Lantern Days", year: "2019")),
+        ]
+        let cell = { (field: TagField) in TagCell(row: 0, field: field) }
+        let titles = sheet.alternatives(cell(.title))
+        report.check(titles.map(\.text) == ["Glass Harbour (Live at the Roundhouse)", "Glass Harbour (Live)", "Glass Harbour"]
+            && titles.map(\.sourceNames) == ["Noiseblend", "Web page", "File name"],
+            "suggested values: three sources are listed in the order Noiseblend, web page, file name")
+        let artists = sheet.alternatives(cell(.artist))
+        report.check(artists.map(\.text) == ["Ada Vale"] && artists.first?.sourceNames == "Noiseblend · Web page · File name",
+                     "suggested values: sources that agree share one item")
+        report.check(sheet.alternatives(cell(.year)).map(\.text) == ["2019", "2023"], "suggested values: a suggested date offers its year")
+        report.check(sheet.offer(cell(.title)) == .others && sheet.offer(cell(.artist)) == .others, "suggested values: a field that holds another value shows the tag icon")
+        report.check(sheet.offer(cell(.year)) == .use(TagSuggest.Alternative(text: "2019", sources: [.noiseblend]), more: true),
+                     "suggested values: an empty field with two values shows the surest with the split pill")
+        report.check(sheet.offer(cell(.album)) == .use(TagSuggest.Alternative(text: "Lantern Days", sources: [.noiseblend]), more: false),
+                     "suggested values: an empty field with one value shows Use alone")
+
+        let menu = TagSheetView.suggestionsMenu(sheet: sheet, table: table, cell: cell(.title))
+        report.check(menu.items.map(\.title) == titles.map(\.text) && menu.items.map(\.subtitle) == ["Noiseblend", "Web page", "File name"]
+            && menu.items.allSatisfy { $0.state == .off }, "suggested values: the menu lists each value with its sources")
+        (menu.items[1] as? TagMenuItem)?.run()
+        report.check(table.value(cell(.title)) == "Glass Harbour (Live)" && table.changed(cell(.title)), "suggested values: a pick from the menu fills the field")
+        report.check(TagSheetView.suggestionsMenu(sheet: sheet, table: table, cell: cell(.title)).items.map { $0.state == .on } == [false, true, false],
+                     "suggested values: the menu has a checkmark on the value that the field holds")
+        table.set("Ada Vale", cells: [cell(.artist)])
+        report.check(sheet.offer(cell(.artist)) == .none, "suggested values: a field that holds the only suggested value offers nothing")
+        table.click(cell(.title))
+        table.beginEdit()
+        report.check(sheet.offer(cell(.title)) == .none, "suggested values: a field being typed into offers nothing")
+        table.cancelEdit()
     }
 
     // MARK: The sheet of a shelf

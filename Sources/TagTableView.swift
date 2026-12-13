@@ -17,20 +17,25 @@ enum TagGrid {
     /// Changed cells: a faint amber, the colour of a pencil mark.
     static let changed = Color(red: 0.89, green: 0.69, blue: 0.35)
 
-    /// The track number is sized for two digits. The year is as wide as its longest value, since a file can hold a
-    /// whole date there.
+    /// The track number is sized for two digits, and the year for its four digits and the chevron of its menu.
     @MainActor static func fixed(_ field: TagField, _ model: TagTableModel) -> CGFloat? {
         switch field {
         case .track: 44
-        case .year: yearWidth(model.rows.map { field.value(of: $0.original) }, least: 60)
+        case .year: 72
         default: nil
         }
     }
 
-    /// The width of a year cell that shows each of these values whole, and at least `least`.
-    @MainActor static func yearWidth(_ values: [String], least: CGFloat) -> CGFloat {
-        let widest = values.map { textWidth($0, size: 13, weight: .medium) }.max() ?? 0
-        return max(least, min(widest + 18, 200))
+    /// The width of the Year field among the album's fields above the table, which shows Mixed for songs that differ.
+    static let yearField: CGFloat = 96
+    /// The room that the chevron at the end of an editable year cell takes from the cell's text.
+    static let yearChevronWidth: CGFloat = 14
+    /// How far from the end of a year cell a click opens its menu of years, rather than selecting the cell.
+    static let yearChevronHit: CGFloat = 18
+
+    /// The room of the year chevron in this cell: none for other fields and for a year that can't be edited.
+    @MainActor static func yearChevron(_ model: TagTableModel, _ cell: TagCell) -> CGFloat {
+        cell.field == .year && model.editable(cell) ? yearChevronWidth : 0
     }
 
     struct Column: Equatable {
@@ -402,7 +407,8 @@ private struct TagRowView: View {
     }
 }
 
-/// A cell: its value, the suggestion in its place when it is empty, its tint once changed, and the field that edits it.
+/// A cell: its value, the suggestion in its place when it is empty, its tint once changed, and the field that edits it,
+/// or for a year the chevron of its menu of years.
 struct TagCellView: View {
     @ObservedObject var model: TagTableModel
     let cell: TagCell
@@ -413,6 +419,8 @@ struct TagCellView: View {
     var plain = false
     /// Room at the end of the field for the Release menu, which the text stops before.
     var trailingInset: CGFloat = 0
+    /// A muted name that an empty field shows, like None in a Year field without a year.
+    var placeholder: String?
     @Environment(\.renderingPreview) private var renderingPreview
     @Environment(\.colorScheme) private var colorScheme
 
@@ -440,7 +448,24 @@ struct TagCellView: View {
             }
             content
                 .padding(.horizontal, 7)
-                .padding(.trailing, trailingInset)
+                .padding(.trailing, trailingInset + TagGrid.yearChevron(model, cell))
+        }
+        .overlay(alignment: .trailing) {
+            // A year is picked from a menu, which a click on this chevron opens, as Return, a double click and a key do.
+            if TagGrid.yearChevron(model, cell) > 0 {
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(palette.muted.opacity(0.75))
+                    .padding(.trailing, 6)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .background {
+            // ImageRenderer draws no AppKit view.
+            if TagGrid.yearChevron(model, cell) > 0, !renderingPreview {
+                TagYearMenuAnchor(model: model, cell: cell, asked: model.yearMenu == cell)
+            }
         }
         .contentShape(Rectangle())
     }
@@ -464,6 +489,8 @@ struct TagCellView: View {
                     Text("Mixed").foregroundStyle(palette.muted.opacity(0.55)).italic()
                 } else if value.isEmpty, let suggestion = model.suggestion(cell) {
                     Text(suggestion).foregroundStyle(palette.ink.opacity(0.36))
+                } else if value.isEmpty, let placeholder {
+                    Text(placeholder).foregroundStyle(palette.muted.opacity(0.55))
                 } else {
                     Text(value).foregroundStyle(model.editable(cell) ? palette.ink : palette.muted)
                     if model.active?.row == cell.row, cell.row != nil, let suggestion = model.suggestion(cell) {
@@ -709,6 +736,15 @@ final class TagGridInputView: NSView {
             return
         }
         guard let cell = cell(at: point) else { return }
+        // The chevron at the end of a year cell opens its menu of years, which writes into every selected year cell.
+        if flags.isDisjoint(with: [.shift, .command]), TagGrid.yearChevron(model, cell) > 0, let frame = layout.frame(cell),
+           point.x >= frame.maxX - 2 - TagGrid.yearChevronHit
+        {
+            if !model.selection.contains(cell) { model.click(cell) }
+            model.openYearMenu(cell)
+            dragging = nil
+            return
+        }
         if event.clickCount == 2 {
             model.click(cell)
             model.beginEdit()
@@ -886,6 +922,8 @@ struct TagAlbumField<Field: View>: View {
     let size: CGFloat
     /// The width before the field's box, like the column of names in the inspector.
     var lead: CGFloat = 0
+    /// Room at the end of the field that something else takes, like the Use pill of a suggested value.
+    var reserved: CGFloat = 0
     /// The field, given the room to keep free at its end.
     @ViewBuilder let field: (CGFloat) -> Field
     @State private var width: CGFloat = 0
@@ -893,7 +931,7 @@ struct TagAlbumField<Field: View>: View {
     var body: some View {
         let one = model.releaseOfOne
         let text = model.editing == cell ? model.draft : model.mixed(cell) ? "Mixed" : model.value(cell)
-        let labelled = width > 0 && TagReleaseMenu.fits(width: width - lead, text: text, size: size, one: one)
+        let labelled = width > 0 && TagReleaseMenu.fits(width: width - lead - reserved, text: text, size: size, one: one)
         field((labelled ? TagReleaseMenu.labelledWidth(one: one) : TagReleaseMenu.iconWidth) + 2)
             .overlay(alignment: .trailing) {
                 TagReleaseMenu(model: model, palette: palette, labelled: labelled)
@@ -972,5 +1010,168 @@ struct TagReleaseMenu: View {
         let font = NSFont.systemFont(ofSize: size, weight: .medium)
         let textWidth = (text as NSString).size(withAttributes: [.font: font]).width
         return width - textWidth - 16 - labelledWidth(one: one) >= 8
+    }
+}
+
+// MARK: Menus of the cells
+
+/// A menu item that runs a block, which keeps itself as its target.
+final class TagMenuItem: NSMenuItem {
+    private let block: @MainActor () -> Void
+
+    init(_ title: String, _ block: @escaping @MainActor () -> Void) {
+        self.block = block
+        super.init(title: title, action: #selector(run), keyEquivalent: "")
+        target = self
+    }
+
+    @available(*, unavailable)
+    required init(coder _: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Menu actions arrive on the main thread.
+    @objc func run() {
+        MainActor.assumeIsolated { block() }
+    }
+}
+
+/// The menu of years of a year cell: None, then the years from this one back to 1900, with a checkmark on the year that
+/// the cells hold. It opens with that year over the cell, as a pop-up button does.
+@MainActor enum TagYearMenu {
+    /// How far a menu item's title starts from the item's leading edge, after the column of checkmarks, so the year's
+    /// title sits about where the cell's text starts.
+    static let titleInset: CGFloat = 24
+    /// The height of a menu item, which is centred on the cell.
+    static let itemHeight: CGFloat = 22
+
+    static func popUp(_ model: TagTableModel, cell: TagCell, in view: NSView) {
+        let (menu, positioned) = self.menu(model, cell: cell)
+        // At least as wide as the cell, which the menu starts left of.
+        menu.minimumWidth = view.bounds.width + titleInset - 7
+        let middle = max((view.bounds.height - itemHeight) / 2, 0)
+        let point = NSPoint(x: 7 - titleInset, y: view.isFlipped ? middle : view.bounds.height - middle)
+        menu.popUp(positioning: positioned, at: point, in: view)
+        model.closedYearMenu()
+        // The keys go back to the cells, also when the menu closed without a pick.
+        model.focusGrid()
+    }
+
+    /// The menu, and the item that opens over the cell: the cell's year, or None.
+    static func menu(_ model: TagTableModel, cell: TagCell) -> (NSMenu, positioned: NSMenuItem) {
+        let current = model.year(at: cell)
+        let held = current ?? TagEdit.clean(model.value(cell))
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let pick = { (year: String) in
+            model.pickYear(year, at: cell)
+            model.focusGrid()
+        }
+        let none = TagMenuItem("None") { pick("") }
+        none.state = current == "" ? .on : .off
+        menu.addItem(none)
+        menu.addItem(.separator())
+        var positioned: NSMenuItem = none
+        for year in TagEdit.pickableYears(with: held.isEmpty ? nil : held) {
+            let item = TagMenuItem(year) { pick(year) }
+            item.state = year == current ? .on : .off
+            if year == held { positioned = item }
+            menu.addItem(item)
+        }
+        return (menu, positioned)
+    }
+}
+
+/// A view behind a year cell that shows the cell's menu of years where the cell is, when the model asks for it: on
+/// Return, a double click, a key or a click on the chevron at the cell's end. It takes no clicks.
+struct TagYearMenuAnchor: NSViewRepresentable {
+    let model: TagTableModel
+    let cell: TagCell
+    /// The model asks for the menu of this cell.
+    let asked: Bool
+
+    func makeNSView(context _: Context) -> TagYearMenuAnchorView {
+        let view = TagYearMenuAnchorView()
+        view.model = model
+        view.cell = cell
+        return view
+    }
+
+    func updateNSView(_ view: TagYearMenuAnchorView, context _: Context) {
+        view.model = model
+        view.cell = cell
+        guard asked, !view.opening else { return }
+        // The menu holds the run loop until it closes, which a view update can't do. A block of the main queue can't
+        // either, since every other block and main actor task would wait for the menu, so it opens from the run loop.
+        view.opening = true
+        view.perform(#selector(TagYearMenuAnchorView.openAsked), with: nil, afterDelay: 0)
+    }
+}
+
+final class TagYearMenuAnchorView: NSView {
+    var model: TagTableModel?
+    var cell: TagCell?
+    var opening = false
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_: NSPoint) -> NSView? { nil }
+    override func isAccessibilityElement() -> Bool { false }
+
+    /// Shows the menu that the model asked for, unless the request went away before the run loop came to it.
+    @objc func openAsked() {
+        defer { opening = false }
+        guard let model, let cell, model.yearMenu == cell, window != nil else { return }
+        TagYearMenu.popUp(model, cell: cell, in: self)
+    }
+}
+
+/// A view over a glyph that shows a menu under it on a click, lined up with the glyph's trailing edge. It stands in for
+/// a SwiftUI menu where the items need a subtitle, which only an AppKit menu shows.
+struct TagMenuButton: NSViewRepresentable {
+    /// The help and the accessibility label.
+    let label: String
+    let menu: @MainActor () -> NSMenu
+
+    func makeNSView(context _: Context) -> TagMenuButtonView {
+        let view = TagMenuButtonView()
+        configure(view)
+        return view
+    }
+
+    func updateNSView(_ view: TagMenuButtonView, context _: Context) {
+        configure(view)
+    }
+
+    private func configure(_ view: TagMenuButtonView) {
+        view.label = label
+        view.toolTip = label
+        view.makeMenu = menu
+    }
+}
+
+final class TagMenuButtonView: NSView {
+    var label = ""
+    var makeMenu: @MainActor () -> NSMenu = { NSMenu() }
+
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with _: NSEvent) {
+        show()
+    }
+
+    private func show() {
+        let menu = makeMenu()
+        guard !menu.items.isEmpty else { return }
+        menu.popUp(positioning: nil, at: NSPoint(x: bounds.width - menu.size.width, y: bounds.height + 3), in: self)
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .menuButton }
+    override func accessibilityLabel() -> String? { label }
+
+    override func accessibilityPerformPress() -> Bool {
+        show()
+        return true
     }
 }

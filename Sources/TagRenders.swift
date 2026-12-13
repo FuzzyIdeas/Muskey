@@ -83,8 +83,8 @@ import SwiftUI
             songs[1].original.album = "Night Garden"
             songs[2].editable = false
             songs[2].failure = "FLAC tags can't be edited"
-            // A year that holds a whole release date, which the Year column shows in full.
-            songs[3].values[.year] = "2023-03-14"
+            // A year tag that holds a whole release date, which the Year column shows as its year.
+            songs[3].values[.year] = "2023"
             songs[3].original.year = "2023-03-14"
             let few = TagTableModel(mode: .songs, rows: songs)
             few.set("Mira Vale", cells: [TagCell(row: 0, field: .artist)])
@@ -120,14 +120,16 @@ import SwiftUI
             inspect(one(recording, alone: false), [TagSuggest.Suggestion(source: .fileName, change: TagEdit.Change(title: "Recording 2026-12-12 16.38.05"))],
                   "tags-inspector-recording")
 
+            // Title and Artist hold other values, so they show the tag icon. The year of the page and Noiseblend's differ, so
+            // the empty Year shows the split pill.
             var video = TagEdit.Tags()
             video.title = "Ada Vale - Glass Harbour (Live at the Roundhouse) [Official Video]"
             video.artist = "AdaValeVEVO"
-            video.year = "2023"
             let single = one(video, alone: true)
             single.coverImage = cover
             single.click(TagCell(row: 0, field: .artist))
             inspect(single, [TagSuggest.Suggestion(source: .fileName, change: TagEdit.Change(title: "Glass Harbour (Live at the Roundhouse)", artist: "Ada Vale")),
+                           TagSuggest.Suggestion(source: .page, change: TagEdit.Change(title: "Glass Harbour (Live at the Roundhouse)", artist: "Ada Vale", year: "2023")),
                            TagSuggest.Suggestion(source: .noiseblend, change: TagEdit.Change(title: "Glass Harbour (Live at the Roundhouse)", artist: "Ada Vale",
                                                                                              album: "Lantern Days", track: 4, trackCount: 11, year: "2019"))],
                   "tags-inspector-single")
@@ -137,6 +139,8 @@ import SwiftUI
             long.title = "Northbound"
             long.artist = "Mira Vale"
             long.album = "The Long Winding Collection of Every Song Recorded in the Spring Sessions at the Harbour (Deluxe Edition)"
+            // A whole release date, which the Year row shows as its year.
+            long.year = "2019-03-01"
             inspect(one(long, alone: false), [], "tags-inspector-long-album")
             var mixedRows = albumRows(3)
             mixedRows[0].values[.album] = "Singles"
