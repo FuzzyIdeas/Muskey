@@ -1,7 +1,7 @@
 import Foundation
 
 /// For `--selftest` and `--open-in-selftest`: what the Open in menus offer for songs, albums, artists and links, and with
-/// `--open-in-selftest` the answers of the web remote's `/api/links`. Online key lookup stays off and nothing goes to
+/// `--open-in-selftest` the answers of the web remote's `/api/links`. Noiseblend integration stays off and nothing goes to
 /// the network.
 enum OpenInSelfTest {
     /// `--open-in-selftest`: these checks and the web remote's answers, then quits.
@@ -23,7 +23,7 @@ enum OpenInSelfTest {
         exit(2)
     }
 
-    /// The links without Online key lookup and without the answers that Noiseblend gave before on this Mac.
+    /// The links without Noiseblend integration and without the answers that Noiseblend gave before on this Mac.
     static let offline: @Sendable (LinkSubject) -> [OutLink] = { SourceLinks.links(for: $0, lookups: false) }
 
     static func run(report: (Bool, String) -> Void) {
@@ -94,7 +94,7 @@ enum OpenInSelfTest {
         let unknown = await [WebOpenIn.subjects(["kind": "playlist", "id": "1"]), WebOpenIn.subjects(["kind": "song"]), WebOpenIn.subjects(["kind": "album", "id": ""])]
         report(unknown.allSatisfy { $0 == nil }, "open in asks     \(unknown.map { $0.map { "\($0.count)" } ?? "none" })")
 
-        // The switches in the phone's Settings change Online key lookup with `{onlineKeys}` as a Boolean, and a body
+        // The switches in the phone's Settings change Noiseblend integration with `{onlineKeys}` as a Boolean, and a body
         // without it, or with another type, is refused. The setting itself isn't changed here, because a build made
         // with `make` shares its defaults with the Muskey that is installed.
         let on = WebSettings.change(Data(#"{"onlineKeys":true}"#.utf8))

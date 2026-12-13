@@ -71,7 +71,7 @@ enum MockServices {
         }
         // Setup shows on a mock launch only with `--setup`, so other tests start on the songs face as before.
         model.settings.setupShown = !ProcessInfo.processInfo.arguments.contains("--setup")
-        // The iPhone's copy of Online key lookup lives in the standard defaults, which the mock suite doesn't reset, so
+        // The iPhone's copy of Noiseblend integration lives in the standard defaults, which the mock suite doesn't reset, so
         // each launch starts from the Studio Mac's value, or off without a Mac.
         let mac = model.mac as? MockMac
         UserDefaults.standard.set(mac?.current != nil && mac?.onlineLookup == true, forKey: OnlineLinks.allowedKey)
@@ -619,7 +619,7 @@ final class MockMac: MacService {
         onChange?()
     }
 
-    /// Online key lookup of the Studio Mac, off unless `--online-lookup` starts it on.
+    /// Noiseblend integration of the Studio Mac, off unless `--online-lookup` starts it on.
     var onlineLookup = ProcessInfo.processInfo.arguments.contains("--online-lookup")
 
     func refreshOnlineLookup() async {

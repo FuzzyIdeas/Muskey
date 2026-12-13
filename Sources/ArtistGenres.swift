@@ -4,7 +4,7 @@ import os
 /// The genres of the library's artists, which Noiseblend reads from Spotify, 50 artists to a request, for the Smart
 /// order's albums never played that are like the music played lately. The Mac and the iPhone share it.
 ///
-/// Noiseblend is asked only with Online key lookup on: in Settings on the Mac, and on the iPhone when the paired Mac has
+/// Noiseblend is asked only with Noiseblend integration on: in Settings on the Mac, and on the iPhone when the paired Mac has
 /// it on. The answers are kept in `Application Support/Muskey/artist-genres.json`: an artist found for 30 days, and an
 /// artist that Noiseblend doesn't know for 7.
 actor ArtistGenres {

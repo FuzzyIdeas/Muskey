@@ -10,7 +10,7 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "TagSugg
 ///     let suggestions = await TagSuggest.suggest(for: url, tags: tags, page: page, online: Preferences.shared.onlineKeys)
 ///
 /// Each suggestion holds only the fields that differ from the song's tags, so an empty list means nothing to suggest.
-/// Noiseblend is asked only with `online`, which is the Online key lookup setting, and a song it doesn't know, or an
+/// Noiseblend is asked only with `online`, which is the Noiseblend integration setting, and a song it doesn't know, or an
 /// answer that names a channel or a show as the artist, gives no suggestion.
 enum TagSuggest {
     struct Suggestion: Sendable, Equatable {
@@ -119,7 +119,7 @@ enum LinkYear {
         return (AlbumNames.plausibleYear(album) ?? page?.year).map(String.init)
     }
 
-    /// `pick`, asking Noiseblend only when the file has no year and `online` (the Online key lookup setting) is on. A
+    /// `pick`, asking Noiseblend only when the file has no year and `online` (the Noiseblend integration setting) is on. A
     /// song without an artist is never asked about, since a match by its title alone would write a year that stays.
     static func resolve(own: String?, title: String, artist: String?, album: String?, duration: Double?, page: PageDates?, online: Bool) async -> String? {
         if let own = own?.trimmingCharacters(in: .whitespaces), !own.isEmpty { return own }

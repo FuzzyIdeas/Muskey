@@ -86,7 +86,7 @@ The hotkey is registered with Carbon's `RegisterEventHotKey`, which works withou
 
 ### Keys from Noiseblend
 
-With **Online key lookup** turned on in Settings, Muskey asks [Noiseblend](https://www.noiseblend.com) for the key of a song that it hasn't heard before. Muskey sends the title, artist, album and length of the song, and Noiseblend answers with the key and the tempo that Spotify lists for it.
+With **Noiseblend integration** turned on in Settings, Muskey asks [Noiseblend](https://www.noiseblend.com) for the key of a song that it hasn't heard before. Muskey sends the title, artist, album and length of the song, and Noiseblend answers with the key and the tempo that Spotify lists for it.
 
 Muskey asks once for each song. The listen still runs, and when the listen finds another key, Muskey uses that key.
 

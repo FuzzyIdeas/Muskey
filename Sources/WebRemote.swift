@@ -722,7 +722,7 @@ struct WebNotes: Encodable {
                 if let on = change.onlineKeys, prefs.onlineKeys != on { prefs.onlineKeys = on }
                 return WebSettings.current()
             }
-            log.info("remote: Online key lookup is \(now.onlineKeys == true ? "on" : "off", privacy: .public) from \(app ? "the iPhone app" : "the web remote", privacy: .public)")
+            log.info("remote: Noiseblend integration is \(now.onlineKeys == true ? "on" : "off", privacy: .public) from \(app ? "the iPhone app" : "the web remote", privacy: .public)")
             return json(now)
         case "api/tags" where reads && parts.count == 2:
             // The tags of songs of Recent songs or Files, by their ids, for the fields of the tag editor.
@@ -1489,7 +1489,7 @@ struct WebNotes: Encodable {
 
     func suggestTags(_ id: String) async -> [WebSuggestion] {
         guard let url = await tagFiles([id])[id], let tags = try? await TagEdit.read(url) else { return [] }
-        // Noiseblend is asked only with Online key lookup on, as for keys.
+        // Noiseblend is asked only with Noiseblend integration on, as for keys.
         let found = await TagSuggest.suggest(for: url, tags: tags, online: Preferences.shared.onlineKeys)
         return found.map { WebSuggestion(source: $0.source.rawValue, set: $0.change, cover: $0.cover?.absoluteString, score: $0.score) }
     }
@@ -1719,7 +1719,7 @@ struct WebNotes: Encodable {
     }
 }
 
-/// The Mac's settings that a paired phone shows and changes through `/api/settings`: only Online key lookup for now. A
+/// The Mac's settings that a paired phone shows and changes through `/api/settings`: only Noiseblend integration for now. A
 /// change names only the settings that it changes, and the answer names every setting with its value after the change.
 struct WebSettings: Codable, Equatable {
     var onlineKeys: Bool?

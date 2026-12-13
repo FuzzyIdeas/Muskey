@@ -113,7 +113,7 @@ enum SmartOrderSelfTest {
     }
 
     /// `--smart-order`: reads the albums of the music folders the way the library does, asks Noiseblend for the
-    /// genres of their artists when Online key lookup is on, and prints the first albums of one Smart draw with what
+    /// genres of their artists when Noiseblend integration is on, and prints the first albums of one Smart draw with what
     /// the order knew about each, then quits without starting the app.
     static func printLibrary(count: Int = 30) -> Never {
         Task { @MainActor in

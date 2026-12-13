@@ -53,7 +53,7 @@ final class MacLink: MacService {
         didSet {
             guard oldValue?.id != current?.id else { return }
             defaults.set(current?.id, forKey: "macCurrent")
-            // The switch in Settings shows the Online key lookup of the Mac that was picked, from its kept listing, also
+            // The switch in Settings shows the Noiseblend integration of the Mac that was picked, from its kept listing, also
             // while that Mac doesn't answer.
             if let online = current.flatMap({ listings[$0.id]?.online }) { UserDefaults.standard.set(online, forKey: OnlineLinks.allowedKey) }
             onChange?()
@@ -133,7 +133,7 @@ final class MacLink: MacService {
     private var probed: [String: Date] = [:]
     private var speeds: TransferSpeeds
     private var listings: [String: MacWire.Library] = [:]
-    /// Online key lookup as each Mac answered it to the switch in Settings or to its refresh, with a count of those
+    /// Noiseblend integration as each Mac answered it to the switch in Settings or to its refresh, with a count of those
     /// answers. A listing that was asked for before an answer and arrives after it carries the value from before.
     private var onlineAnswers: [String: Bool] = [:]
     private var onlineAnswerCount = 0
@@ -653,7 +653,7 @@ final class MacLink: MacService {
 
     private func keep(_ library: MacWire.Library, of id: String) {
         listings[id] = library
-        // The Mac's Online key lookup also lets the iPhone ask Noiseblend for the Spotify pages of the links.
+        // The Mac's Noiseblend integration also lets the iPhone ask Noiseblend for the Spotify pages of the links.
         if id == current?.id { UserDefaults.standard.set(library.online == true, forKey: OnlineLinks.allowedKey) }
         try? FileManager.default.createDirectory(at: Self.listingURL(id).deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(library).write(to: Self.listingURL(id), options: .atomic)
@@ -774,7 +774,7 @@ final class MacLink: MacService {
         onChange?()
     }
 
-    // MARK: Online key lookup
+    // MARK: Noiseblend integration
 
     /// Only a Mac that answered is asked, so Settings never waits for a Mac that is away. An answer that arrives after
     /// a flip of the switch is older than the flip, and is left out.

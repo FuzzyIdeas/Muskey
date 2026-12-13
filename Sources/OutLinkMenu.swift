@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The Open in menu of a song, an album or an artist on the Mac: a section for each of them, with the page that it was
 /// downloaded from, YouTube, Spotify and Noiseblend. A search shows a magnifying glass and a page shows an arrow. A
-/// Spotify search becomes the page when Noiseblend names it on the click, with Online key lookup.
+/// Spotify search becomes the page when Noiseblend names it on the click, with Noiseblend integration.
 enum OutLinkMenu {
     /// Told when a menu pops up and when it closes, so the keys over the HUD don't take the letters typed in it.
     @MainActor static var shown: (Bool) -> Void = { _ in }

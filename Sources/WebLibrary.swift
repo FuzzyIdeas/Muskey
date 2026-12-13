@@ -72,7 +72,7 @@ actor WebLibrary {
         /// The name of the music folder with Two-way sync in Settings > Library, whose songs the iPhone has as its own, or
         /// empty when none of the folders has it.
         let synced: String
-        /// Online key lookup is on, so the iPhone may ask Noiseblend for the Spotify pages of its links too.
+        /// Noiseblend integration is on, so the iPhone may ask Noiseblend for the Spotify pages of its links too.
         var online = false
     }
 

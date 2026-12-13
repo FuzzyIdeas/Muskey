@@ -4,7 +4,7 @@ import os
 /// The Spotify ids of songs, albums and artists, which Noiseblend finds by their names, for the Spotify and Noiseblend
 /// links of the library's pages. The Mac and the iPhone share it.
 ///
-/// Noiseblend is asked only when a link is opened and Online key lookup is on: in Settings on the Mac, and on the iPhone
+/// Noiseblend is asked only when a link is opened and Noiseblend integration is on: in Settings on the Mac, and on the iPhone
 /// when the paired Mac has it on. The answers are kept in `Application Support/Muskey/online-links.json`. A name that
 /// Noiseblend doesn't know is asked for again after a week, and a failed request is kept nowhere. A song or an album is
 /// never asked for without its artist, since a title alone matches a stranger's song.
@@ -52,7 +52,7 @@ actor OnlineLinks {
         self.url = url
     }
 
-    /// The defaults key of the switch that allows the lookups: Online key lookup on the Mac, and on the iPhone the
+    /// The defaults key of the switch that allows the lookups: Noiseblend integration on the Mac, and on the iPhone the
     /// copy of it that the paired Mac's listing carries.
     #if os(macOS)
     static let allowedKey = "onlineKeys"
@@ -68,7 +68,7 @@ actor OnlineLinks {
     }
 
     /// The links of a page for `subject`, with the Spotify id that Noiseblend gave before. Noiseblend may name a page
-    /// on the click only with Online key lookup on, for a subject that it can be asked about and that it didn't say it
+    /// on the click only with Noiseblend integration on, for a subject that it can be asked about and that it didn't say it
     /// doesn't know lately.
     nonisolated func links(for subject: LinkSubject) -> [OutLink] {
         let key = Self.key(subject)

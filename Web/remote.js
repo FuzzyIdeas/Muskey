@@ -5920,9 +5920,9 @@
         readOnline();
     }
 
-    // MARK: Online key lookup
+    // MARK: Noiseblend integration
 
-    /** The Mac's Online key lookup, read again each time Settings opens, and null until the Mac answered once, while
+    /** The Mac's Noiseblend integration, read again each time Settings opens, and null until the Mac answered once, while
      * the switch stays dimmed. A change that the Mac didn't make goes back, with the error under the switch. */
     let onlineKeys = null;
     let onlineAsking = false;
@@ -5930,6 +5930,7 @@
         const button = $("online-switch");
         button.setAttribute("aria-checked", String(onlineKeys === true));
         button.disabled = onlineKeys === null;
+        $("online-details").classList.toggle("off", onlineKeys !== true);
     }
     async function readOnline() {
         try {
@@ -5949,7 +5950,7 @@
         try {
             const answer = await api("/api/settings", { onlineKeys: on });
             onlineKeys = typeof answer?.onlineKeys === "boolean" ? answer.onlineKeys : on;
-            report(`online key lookup: ${onlineKeys ? "on" : "off"}`, "info");
+            report(`noiseblend integration: ${onlineKeys ? "on" : "off"}`, "info");
         } catch (failure) {
             onlineKeys = before;
             error.textContent = failure.message;

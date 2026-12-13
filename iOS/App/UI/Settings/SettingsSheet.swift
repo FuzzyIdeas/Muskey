@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The gear's sheet: Macs, Synced folder, Mac songs, Hidden, Song title, Album view, Models, Song keys, My voice,
-/// Lyrics in the car, and Help with Setup and Gestures.
+/// The gear's sheet: Macs, Synced folder, Mac songs, Hidden, Song title, Album view, Models, Noiseblend integration,
+/// My voice, Lyrics in the car, and Help with Setup and Gestures.
 struct SettingsSheet: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
@@ -87,10 +87,8 @@ struct SettingsSheet: View {
                     SettingsOnlineRow(state: state)
                         .listRowBackground(Theme.card)
                         .id("online")
-                } header: {
-                    SongsHeader("Song keys")
                 } footer: {
-                    // With a Mac, the switch is that Mac's Online key lookup, which a flip changes there too.
+                    // With a Mac, the switch is that Mac's Noiseblend integration, which a flip changes there too.
                     if let name = onlineMacName {
                         Text("Same setting as on “\(name)”")
                             .font(Theme.font(13))
@@ -406,7 +404,7 @@ struct SettingsSheet: View {
     }
 }
 
-/// Online key lookup: the current Mac's setting, which the iPhone's copy follows, or only the iPhone's copy without a
+/// Noiseblend integration: the current Mac's setting, which the iPhone's copy follows, or only the iPhone's copy without a
 /// Mac. While the Mac doesn't answer, the row is dimmed with the Mac's status pill, and a flip still asks the Mac, since
 /// it may have come back. A change that fails goes back to the Mac's value, with the failure's pill, Retry and ✕.
 private struct SettingsOnlineRow: View {
@@ -427,29 +425,19 @@ private struct SettingsOnlineRow: View {
         let away = asked == nil && (status == .unreachable || status == .refused)
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Online key lookup")
-                        .font(Theme.font(16, .semibold))
-                        .foregroundStyle(Theme.ink)
-                        .opacity(away ? 0.5 : 1)
-                    // Without a Mac, the iPhone asks Noiseblend only for its own lookups: keys come from a Mac or from
-                    // a listen on the iPhone.
-                    Text(mac == nil ? "Fetch Spotify pages, tag suggestions and album years from noiseblend.com"
-                        : "Fetch keys and tempos from noiseblend.com by song title and artist")
-                        .font(Theme.font(13))
-                        .foregroundStyle(Theme.muted.opacity(0.8))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .opacity(away ? 0.5 : 1)
-                }
+                Text("Noiseblend integration")
+                    .font(Theme.font(16, .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .opacity(away ? 0.5 : 1)
                 Spacer(minLength: 6)
-                Toggle("Online key lookup", isOn: Binding(get: { asked ?? online }, set: { change(to: $0) }))
+                Toggle("Noiseblend integration", isOn: Binding(get: { asked ?? online }, set: { change(to: $0) }))
                     .labelsHidden()
                     .disabled(asked != nil)
                     .opacity(away ? 0.5 : 1)
                     .accessibilityIdentifier("toggle.online")
             }
             .frame(minHeight: 44)
-            // The pill sits under the subtitle with Retry and ✕, which leaves the title on one line beside the switch.
+            // The pill sits under the title with Retry and ✕, which leaves the title on one line beside the switch.
             if failure != nil || away {
                 HStack(spacing: 8) {
                     if let failure {
@@ -465,8 +453,12 @@ private struct SettingsOnlineRow: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(.bottom, 4)
             }
+            // Without a Mac, the iPhone asks Noiseblend only for its own lookups: keys and tempos come from a Mac.
+            // A Mac that is away dims the details as much as the switch being off does, not twice as much.
+            SettingsNoiseblendDetails(features: mac == nil ? NoiseblendFeature.onIPhone : NoiseblendFeature.allCases,
+                                      on: (asked ?? online) && !away)
+                .padding(.bottom, 8)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("online-row")
@@ -490,6 +482,56 @@ private struct SettingsOnlineRow: View {
             asked = nil
             state.version += 1
         }
+    }
+}
+
+/// What Noiseblend integration sends and what it turns on, under its switch. The chips stay while it is off, dimmed.
+private struct SettingsNoiseblendDetails: View {
+    let features: [NoiseblendFeature]
+    let on: Bool
+
+    var body: some View {
+        Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 8) {
+            GridRow {
+                label("Data sent")
+                Text(NoiseblendFeature.sent)
+                    .font(Theme.font(13))
+                    .foregroundStyle(Theme.ink.opacity(0.85))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            GridRow {
+                // The chips' text sits 4 points under their top edge.
+                label("Features")
+                    .padding(.top, 4)
+                FlowRow(spacing: 6) {
+                    ForEach(features) { feature in
+                        HStack(spacing: 5) {
+                            Image(systemName: feature.symbol)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Theme.muted.opacity(0.8))
+                            Text(feature.name)
+                                .font(Theme.font(12.5, .medium))
+                                .foregroundStyle(Theme.ink)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Theme.fill, in: .capsule)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityHint(feature.help)
+                    }
+                }
+            }
+        }
+        .opacity(on ? 1 : 0.5)
+        .animation(.easeOut(duration: 0.15), value: on)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("noiseblend-details")
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text)
+            .font(Theme.font(13))
+            .foregroundStyle(Theme.muted.opacity(0.8))
     }
 }
 

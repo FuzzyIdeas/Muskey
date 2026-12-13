@@ -231,8 +231,24 @@ html.offline #output-button.phone { color: var(--failed); background: color-mix(
 .switch[aria-checked="true"] { background: var(--honey); }
 .switch[aria-checked="true"]::after { transform: translateX(20px); }
 .switch:disabled { opacity: 0.45; }
+/* Noiseblend integration: what it sends and what it turns on, under its switch, dimmed while it is off. */
+.noiseblend-card { margin-top: 20px; }
+.noiseblend { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 8px 12px; margin: 0; padding: 0 14px 14px; font-size: 13px; }
+.noiseblend.off { opacity: 0.5; }
+.noiseblend dt { color: color-mix(in srgb, var(--muted) 80%, transparent); }
+.noiseblend dd { margin: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 12px; background: var(--fill); font-size: 12.5px; font-weight: 550; white-space: nowrap; }
+.chip .icon { width: 13px; height: 13px; color: color-mix(in srgb, var(--muted) 85%, transparent); }
+.chip[data-symbol="pianokeys"] .icon { --symbol: url(/api/symbol/pianokeys); }
+.chip[data-symbol="metronome"] .icon { --symbol: url(/api/symbol/metronome); }
+.chip[data-symbol="tag"] .icon { --symbol: url(/api/symbol/tag); }
+.chip[data-symbol="calendar"] .icon { --symbol: url(/api/symbol/calendar); }
+.chip[data-symbol="guitars"] .icon { --symbol: url(/api/symbol/guitars); }
+.chip[data-symbol="arrow.up.right.square"] .icon { --symbol: url(/api/symbol/arrow.up.right.square); }
 @media (prefers-reduced-motion: no-preference) {
     .switch { transition: background-color 0.2s; }
+    .noiseblend { transition: opacity 0.15s; }
     .switch::after { transition: transform 0.2s ease; }
 }
 .settings-sheet > .error-line { margin-left: 4px; margin-right: 4px; }

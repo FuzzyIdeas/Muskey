@@ -289,7 +289,7 @@ final class Preferences: ObservableObject {
         didSet { defaults.set(rememberKeys, forKey: "rememberKeys") }
     }
     /// Asks noiseblend.com for the key of a song that a listen starts on, by its title, artist, album and length. Off
-    /// by default, so that a new install finds keys only on the Mac until Online key lookup is turned on.
+    /// by default, so that a new install finds keys only on the Mac until Noiseblend integration is turned on.
     @Published var onlineKeys: Bool {
         didSet { defaults.set(onlineKeys, forKey: "onlineKeys") }
     }

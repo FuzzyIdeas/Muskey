@@ -1816,7 +1816,7 @@ final class SongsSettingsTests: SongsFaceTestCase {
         launch("library")
         openSettings()
         shot("settings-top")
-        for label in ["Macs", "Synced folder", "Mac songs", "Song title", "Models", "Song keys", "My voice", "Lyrics in the car"] {
+        for label in ["Macs", "Synced folder", "Mac songs", "Song title", "Models", "Noiseblend integration", "My voice", "Lyrics in the car"] {
             let header = app.staticTexts[label]
             var n = 0
             while !header.exists, n < 6 { app.swipeUp(velocity: .slow); n += 1 }
@@ -1902,14 +1902,16 @@ final class SongsSettingsTests: SongsFaceTestCase {
         waitForProbe("lyrics=false|live=false")
     }
 
-    /// The switch is the Studio Mac's Online key lookup: it starts at the Mac's value, a flip changes it on the Mac and
+    /// The switch is the Studio Mac's Noiseblend integration: it starts at the Mac's value, a flip changes it on the Mac and
     /// stays, and the footer names the Mac.
     func testOnlineKeyLookupChangesTheMacSetting() {
         launch("songs")
         openSettings()
         let toggle = reveal(app.switches["toggle.online"])
         XCTAssertEqual(toggle.value as? String, "0")
-        XCTAssertTrue(app.staticTexts["Fetch keys and tempos from noiseblend.com by song title and artist"].exists)
+        let details = app.descendants(matching: .any)["noiseblend-details"]
+        XCTAssertTrue(details.staticTexts["Song title · Artist · Album · Length"].exists)
+        XCTAssertTrue(details.staticTexts["Song keys"].exists)
         XCTAssertEqual(app.staticTexts["online-footer"].label, "Same setting as on “Studio Mac”")
         flip(toggle)
         // The Mac answers after a moment, and the switch keeps the value that it answered with.
@@ -1965,7 +1967,10 @@ final class SongsSettingsTests: SongsFaceTestCase {
         launch("songs", ["--no-mac"])
         openSettings()
         let toggle = reveal(app.switches["toggle.online"])
-        XCTAssertTrue(app.staticTexts["Fetch Spotify pages, tag suggestions and album years from noiseblend.com"].exists)
+        // Keys and tempos come only from a Mac.
+        let details = app.descendants(matching: .any)["noiseblend-details"]
+        XCTAssertTrue(details.staticTexts["Tag suggestions"].exists)
+        XCTAssertFalse(details.staticTexts["Song keys"].exists)
         XCTAssertFalse(app.staticTexts["online-footer"].exists)
         flip(toggle)
         XCTAssertEqual(toggle.value as? String, "1")

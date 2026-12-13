@@ -47,7 +47,7 @@ import Foundation
         }
     }
 
-    /// The sections of the subjects, for the page. With Online key lookup, Noiseblend gets `wait` seconds to name the
+    /// The sections of the subjects, for the page. With Noiseblend integration, Noiseblend gets `wait` seconds to name the
     /// pages that it may know, and a slower answer is kept for the next ask.
     nonisolated static func answer(for subjects: [LinkSubject], wait: Double = 1.5,
                                    links: @escaping @Sendable (LinkSubject) -> [OutLink] = { OnlineLinks.shared.links(for: $0) }) async -> Answer

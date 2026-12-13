@@ -280,16 +280,26 @@
                 <button data-skip="songs">Songs</button>
             </div>
         </div>
-        <!-- The Mac's Online key lookup, the same setting as in its Settings. -->
-        <div class="settings-label">Song keys</div>
-        <div class="card">
+        <!-- The Mac's Noiseblend integration, the same setting as in its Settings, with what it sends and what it turns
+             on. NoiseblendFeature.swift has the same list for the Mac and the iPhone. -->
+        <div class="card noiseblend-card">
             <div class="row switch-row" id="online-row">
-                <span class="grow">
-                    <span class="row-label" id="online-label">Online key lookup</span>
-                    <span class="row-sub">Fetch keys and tempos from noiseblend.com by song title and artist</span>
-                </span>
+                <span class="grow"><span class="row-label" id="online-label">Noiseblend integration</span></span>
                 <button class="switch" id="online-switch" role="switch" aria-checked="false" aria-labelledby="online-label" disabled></button>
             </div>
+            <dl class="noiseblend off" id="online-details">
+                <dt>Data sent</dt>
+                <dd>Song title · Artist · Album · Length</dd>
+                <dt>Features</dt>
+                <dd class="chips">
+                    <span class="chip" data-symbol="pianokeys" title="Show the key of a playing song before a listen detects it"><span class="icon"></span>Song keys</span>
+                    <span class="chip" data-symbol="metronome" title="Show the BPM of a playing song before a listen measures it"><span class="icon"></span>BPM</span>
+                    <span class="chip" data-symbol="tag" title="Suggest Noiseblend&#x27;s match of a song in the tag editor"><span class="icon"></span>Tag suggestions</span>
+                    <span class="chip" data-symbol="calendar" title="Write the release year into the tags of downloaded albums"><span class="icon"></span>Album years</span>
+                    <span class="chip" data-symbol="guitars" title="Mix similar albums that were never played into Smart order"><span class="icon"></span>Artist genres</span>
+                    <span class="chip" data-symbol="arrow.up.right.square" title="Open the Spotify page of a song in Open in, instead of a search"><span class="icon"></span>Spotify pages</span>
+                </dd>
+            </dl>
         </div>
         <div class="error-line" id="online-error" hidden></div>
         <div class="settings-label">Help</div>

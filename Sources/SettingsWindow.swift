@@ -1270,11 +1270,11 @@ private struct ListeningPane: View {
             Section("Microphone") {
                 MicrophonePicker(prefs: prefs)
             }
+            Section {
+                Toggle("Noiseblend integration", isOn: $prefs.onlineKeys)
+                NoiseblendDetails(on: prefs.onlineKeys)
+            }
             Section("Song keys") {
-                Toggle(isOn: $prefs.onlineKeys) {
-                    Text("Online key lookup")
-                    Text("Fetch keys and tempos from noiseblend.com by song title and artist")
-                }
                 Toggle(isOn: $prefs.rememberKeys) {
                     Text("Remember song keys")
                     Text("Save detected keys and reuse them for the same song")
@@ -1287,6 +1287,54 @@ private struct ListeningPane: View {
             Button(songs.count == 1 ? "Forget 1 Key" : "Forget \(songs.count) Keys", role: .destructive) { keyCache.clear() }
             Button("Cancel", role: .cancel) {}
         }
+    }
+}
+
+/// What Noiseblend integration sends and what it turns on, under its switch. The chips stay while it is off, dimmed,
+/// and their tooltips say what each one does.
+private struct NoiseblendDetails: View {
+    let on: Bool
+
+    var body: some View {
+        Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 7) {
+            GridRow {
+                Text("Data sent")
+                    .foregroundStyle(.secondary)
+                Text(NoiseblendFeature.sent)
+            }
+            GridRow {
+                // The chips' text sits 3 points under their top edge.
+                Text("Features")
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 3)
+                FlowRow(spacing: 5) {
+                    ForEach(NoiseblendFeature.allCases) { NoiseblendChip(feature: $0) }
+                }
+            }
+        }
+        .font(.callout)
+        .opacity(on ? 1 : 0.5)
+        .animation(.easeOut(duration: 0.15), value: on)
+        .padding(.vertical, 2)
+    }
+}
+
+/// A feature of Noiseblend integration: its symbol in the secondary colour and its name, on a faint capsule.
+private struct NoiseblendChip: View {
+    let feature: NoiseblendFeature
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: feature.symbol)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text(feature.name)
+                .font(.system(size: 11.5))
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(.primary.opacity(0.06)))
+        .help(feature.help)
     }
 }
 

@@ -17,7 +17,7 @@ struct OpenInSection: Identifiable, Hashable, Sendable {
 /// item.
 ///
 /// The YouTube and Spotify searches are always there, so a control never waits for a lookup: Noiseblend's pages take
-/// their place once it named them, with Online key lookup on.
+/// their place once it named them, with Noiseblend integration on.
 enum OpenIn {
     /// A song by its tags. A song without an artist is searched for by its title alone, and its album and artist get no
     /// section. A song without tags (`untagged`) is named after its file or folder, which goes for its title only.
@@ -59,7 +59,7 @@ enum OpenIn {
     /// The sections of the subjects, without the ones that have no links, each headed `Open “name” in…`. A name that an
     /// earlier section already shows, like the album of a single named after its song, gives way to its kind (`Open album
     /// in…`), and a link without a title is `Open link in…`. `links` gives the links of each subject: the ones Noiseblend
-    /// named before, with Online key lookup.
+    /// named before, with Noiseblend integration.
     static func sections(_ subjects: [LinkSubject], links: (LinkSubject) -> [OutLink] = { OnlineLinks.shared.links(for: $0) }) -> [OpenInSection] {
         var sections: [OpenInSection] = []
         var used: Set<String> = []
@@ -86,7 +86,7 @@ enum OpenIn {
     /// A magnifying glass for a search, an arrow for a page.
     static func symbol(_ link: OutLink) -> String { SourceLinks.isSearch(link) ? "magnifyingglass" : "arrow.up.right" }
 
-    /// Opens the link, or the page that Noiseblend names for a Spotify search with Online key lookup.
+    /// Opens the link, or the page that Noiseblend names for a Spotify search with Noiseblend integration.
     @MainActor static func open(_ link: OutLink, for subject: LinkSubject, with openURL: OpenURLAction) {
         Task { @MainActor in
             let address = await OnlineLinks.shared.open(link, for: subject)

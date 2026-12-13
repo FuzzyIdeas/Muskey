@@ -65,7 +65,7 @@ final class PhoneLinks: PhoneLinkService {
     /// it as a tagged M4A and adds it to the library. iOS gives an app some time to finish when it leaves the screen,
     /// and the download asks for it, so a song keeps downloading while another app is in front.
     /// With `keeping`, the audio downloads into that folder, which a download that stops leaves as it is, and the next
-    /// download of the same song goes on from the part that it holds. With `lookups` (the Online key lookup setting of
+    /// download of the same song goes on from the part that it holds. With `lookups` (the Noiseblend integration setting of
     /// the paired Mac), Noiseblend is asked for the year of the song's album.
     func timedDownload(link: URL, names: MacWire.LinkNames?, into destination: URL? = nil, addToLibrary: Bool = true, keeping: URL? = nil,
                        lookups: Bool = OnlineLinks.allowed, progress: @Sendable @escaping (Double) -> Void) async throws -> PhoneDownload {

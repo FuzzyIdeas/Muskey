@@ -65,7 +65,7 @@ enum MacWire {
         var full: Bool
         /// The folder that is also the Mac's Synced folder, empty when none is. Missing from Macs too old to say.
         var synced: String?
-        /// The Mac has Online key lookup on, so the iPhone may ask Noiseblend for the Spotify pages of its links.
+        /// The Mac has Noiseblend integration on, so the iPhone may ask Noiseblend for the Spotify pages of its links.
         var online: Bool?
     }
 

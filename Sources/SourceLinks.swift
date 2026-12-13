@@ -177,7 +177,7 @@ enum SourceLinks {
 
     /// The links that a page offers for `subject`, in this order: the page that it was downloaded from, then YouTube,
     /// Spotify and Noiseblend. YouTube and Spotify are searches until the page itself is known: from the subject's
-    /// source, or from `found`, the Spotify id that Noiseblend gave before. With `lookups` (Online key lookup), a
+    /// source, or from `found`, the Spotify id that Noiseblend gave before. With `lookups` (Noiseblend integration), a
     /// Spotify search becomes the page once Noiseblend names it, which happens when the link is opened, and Noiseblend
     /// is offered before its page is known. A link of the site that the subject came from isn't offered twice.
     static func links(for subject: LinkSubject, found: String? = nil, lookups: Bool) -> [OutLink] {
