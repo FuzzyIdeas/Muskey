@@ -63,6 +63,15 @@ struct TagSheet: View {
             model.tagEditorOpen = false
             closed(saved)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .muskeyArtistCompleted)) { note in
+            // The whole name that an Artist field completed, which the field's binding may not have heard about.
+            guard let cell = focus, cell.field.completesArtists, let text = note.userInfo?["text"] as? String else { return }
+            if cell.row == Self.albumRow {
+                editor.draft.setAll(cell.field, text, remember: false)
+            } else {
+                editor.draft.set(text, row: cell.row, field: cell.field, remember: false)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .muskeyShake)) { _ in
             if editor.canUndo || editor.draft.canUndo { shaken = true }
         }
@@ -202,7 +211,7 @@ struct TagSheet: View {
     private func box(_ field: TagField, row: TagRow, name: String? = nil) -> some View {
         let cell = TagCell(row: row.id, field: field)
         return TagFieldBox(name: name ?? field.name, text: Binding(get: { editor.draft[cell] }, set: { editor.draft.set($0, row: row.id, field: field, remember: false) }),
-                           numeric: field.numeric, disabled: !row.editable, identifier: "tag-\(field.rawValue)")
+                           numeric: field.numeric, disabled: !row.editable, identifier: "tag-\(field.rawValue)", completes: field.completesArtists)
             .focused($focus, equals: cell)
             .onSubmit { advance(from: cell) }
     }
@@ -282,7 +291,8 @@ struct TagSheet: View {
         let cell = TagCell(row: Self.albumRow, field: field)
         // A field that gets the focus remembers the rows once, so Undo takes back the whole text typed into it.
         return TagFieldBox(name: field.name, text: Binding(get: { shared ?? "" }, set: { editor.draft.setAll(field, $0, remember: false) }),
-                           placeholder: shared == nil ? "Mixed" : "", numeric: field.numeric, identifier: "tag-album-\(field.rawValue)")
+                           placeholder: shared == nil ? "Mixed" : "", numeric: field.numeric, identifier: "tag-album-\(field.rawValue)",
+                           completes: field.completesArtists)
             .focused($focus, equals: cell)
             .onSubmit { advance(from: cell) }
     }

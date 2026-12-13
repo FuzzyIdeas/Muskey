@@ -12,6 +12,8 @@ struct TagFieldBox: View {
     var numeric = false
     var disabled = false
     var identifier: String
+    /// Completes from the library's artists while typing.
+    var completes = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
@@ -24,7 +26,8 @@ struct TagFieldBox: View {
                 .foregroundStyle(Theme.ink)
                 .keyboardType(numeric ? .numberPad : .default)
                 .autocorrectionDisabled()
-                .textInputAutocapitalization(numeric ? .never : .words)
+                .textInputAutocapitalization(.never)
+                .completesArtists(completes)
                 .submitLabel(.next)
                 .disabled(disabled)
                 .accessibilityIdentifier(identifier)

@@ -194,6 +194,18 @@ final class Library {
     private(set) var generation = 0
     /// Jump to's words of the songs, albums and artists, made again after the songs or the plays change.
     @ObservationIgnored var jumpIndex: JumpIndex?
+    @ObservationIgnored private var completion: (generation: Int, artists: LibraryCompletion)?
+
+    /// The artists of the songs, most songs first, which the Artist fields of the tag editor complete from. Songs
+    /// without an artist tag are left out, since their artist is their folder's name. Built the first time it's needed
+    /// after the songs change.
+    var artistCompletion: LibraryCompletion {
+        if let completion, completion.generation == generation { return completion.artists }
+        let songs = localSongs + Self.withoutCopies(macSongs, of: localSongs)
+        let artists = LibraryCompletion(counting: songs.lazy.filter { $0.untagged != true && !$0.isStream }.map(\.artist))
+        completion = (generation, artists)
+        return artists
+    }
 
     init() {
         recentIDs = UserDefaults.standard.stringArray(forKey: "recents") ?? []

@@ -92,6 +92,12 @@ struct PadTagTable: View {
             model.tagEditorOpen = false
             closed(saved)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .muskeyArtistCompleted)) { note in
+            // The whole name that an Artist cell completed, which goes into every picked cell, as typing does.
+            guard let cell = editing, cell.field.completesArtists, let text = note.userInfo?["text"] as? String, text != fieldText else { return }
+            fieldText = text
+            editor.draft.type(text, at: cell, remember: false)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .muskeyShake)) { _ in
             if editor.canUndo || editor.draft.canUndo { shaken = true }
         }
@@ -352,6 +358,8 @@ struct PadTagTable: View {
                     .foregroundStyle(Theme.ink)
                     .keyboardType(cell.field.numeric ? .numberPad : .default)
                     .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .completesArtists(cell.field.completesArtists)
                     .focused($fieldFocused, equals: cell)
                     .padding(.horizontal, 10)
                     .onSubmit { finishEditing(moving: 1) }
@@ -438,6 +446,8 @@ struct PadTagTable: View {
         if let text {
             fieldText = text
             editor.draft.type(text, at: cell, remember: false)
+            // The letter typed on the cell completes the artist as soon as the field opens.
+            ArtistCompletion.completeNextBegin = cell.field.completesArtists
         }
         editing = cell
         fieldFocused = cell
