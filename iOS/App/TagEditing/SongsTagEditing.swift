@@ -5,8 +5,9 @@ extension SongsState {
     /// The Edit sheet of a song, with the songs of `list` (its album when none is given) for ↑ and ↓.
     func editTags(_ song: Song, in list: [Song]? = nil) {
         guard !song.isStream else { return }
-        let songs = list ?? model.library.album(id: model.library.albumID(of: song))?.songs ?? [song]
-        present(TagEditor.song(song, in: songs.filter { !$0.isStream }, backend: model.tags))
+        let album = list == nil ? model.library.album(id: model.library.albumID(of: song)) : nil
+        let songs = list ?? album?.songs ?? [song]
+        present(TagEditor.song(song, in: songs.filter { !$0.isStream }, shelf: album?.shelf, backend: model.tags))
     }
 
     func editTags(_ album: Album) {

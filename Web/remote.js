@@ -619,6 +619,7 @@
         }
         parts.push(tagChips(current, songs, fields));
         parts.push(tagCover(current, songs));
+        let albumInput = null;
         for (const [key, label] of fields) {
             const values = new Set(songs.map((song) => tagValue(song.tags, key)));
             const start = values.size === 1 ? [...values][0] : null;
@@ -632,10 +633,14 @@
             input.autocomplete = "off";
             input.spellcheck = false;
             if (key === "track" || key === "year") input.inputMode = "numeric";
+            if (key === "album") albumInput = input;
             parts.push(tagFieldBox(input, label));
         }
-        // Several songs of one album list the whole album, which Save numbers 1…n.
-        if (songs.length > 1) parts.push(tagOrderList(current, answer.album?.length > songs.length ? answer.album.filter((song) => song.tags) : songs));
+        if (albumInput) parts.push(tagShelves(current, albumInput));
+        // Several songs of one album list the whole album, which Save numbers 1…n. Songs without an album, or on an
+        // artist's Singles or Live, come from several albums and have no order.
+        const shelved = songs.every((song) => tagShelfName(song.tags.album ?? "") !== null);
+        if (songs.length > 1 && !shelved) parts.push(tagOrderList(current, answer.album?.length > songs.length ? answer.album.filter((song) => song.tags) : songs));
         const actions = document.createElement("div");
         actions.className = "tag-actions";
         const save = document.createElement("button");
@@ -746,6 +751,53 @@
         name.textContent = label;
         box.append(name, input);
         return box;
+    }
+
+    /**
+     * The shelf that an album puts a song on in the library, as the Mac and the iPhone group them: "singles" or "live"
+     * for an album of exactly that name, "" for none or a placeholder like "Unknown Album" (the library then picks
+     * Singles or Live), and null for a real album.
+     */
+    function tagShelfName(album) {
+        const name = album.trim().toLowerCase();
+        if (name === "singles" || name === "live") return name;
+        return name === "" || name === "unknown album" ? "" : null;
+    }
+
+    /** Singles and Live as values of the Album field, which put the songs on that shelf of their artist. A picked pill takes them off again. */
+    function tagShelves(form, input) {
+        const row = document.createElement("div");
+        row.className = "tag-shelves";
+        const name = document.createElement("span");
+        name.className = "tag-shelves-name";
+        name.textContent = "Album";
+        row.append(name);
+        const pills = ["Singles", "Live"].map((title) => {
+            const pill = document.createElement("button");
+            pill.type = "button";
+            pill.className = "tag-shelf";
+            pill.textContent = title;
+            pill.setAttribute("aria-label", `Album: ${title}`);
+            pill.onclick = () => {
+                const shelf = title.toLowerCase();
+                const start = form.start.album ?? "";
+                if (tagShelfName(input.value) === shelf) input.value = tagShelfName(start) === shelf ? "" : start;
+                else input.value = title;
+                draw();
+            };
+            return pill;
+        });
+        function draw() {
+            for (const pill of pills) {
+                const on = tagShelfName(input.value) === pill.textContent.toLowerCase();
+                pill.classList.toggle("on", on);
+                pill.setAttribute("aria-pressed", String(on));
+            }
+        }
+        input.addEventListener("input", draw);
+        row.append(...pills);
+        draw();
+        return row;
     }
 
     const tagSources = { fileName: "File name", page: "Page", noiseblend: "Noiseblend" };

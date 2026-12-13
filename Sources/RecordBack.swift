@@ -47,6 +47,8 @@ struct SongAlbum: Equatable {
     var songs: [QueueItem]
     /// The file of the song that the album was found for.
     var file: URL
+    /// The artist's Singles or Live, whose songs come from several albums.
+    var shelf: AlbumShelf? = nil
 
     /// The album of `file`. A song of the music folders in Settings > Library gets its album as Albums groups it, by its
     /// tags and in the order of its tracks. Any other song gets the audio files beside it with the same album name, in
@@ -67,7 +69,8 @@ struct SongAlbum: Equatable {
                 item.apply(await QueueItem.details(url))
                 items.append(item)
             }
-            return SongAlbum(name: album.title, artist: album.artist, folder: file.deletingLastPathComponent(), songs: items, file: file)
+            return SongAlbum(name: album.title, artist: album.artist, folder: file.deletingLastPathComponent(), songs: items, file: file,
+                             shelf: album.shelf)
         }
         let folder = file.deletingLastPathComponent()
         let keys: [URLResourceKey] = [.isRegularFileKey, .contentTypeKey]

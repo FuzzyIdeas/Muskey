@@ -1261,6 +1261,11 @@ html[data-song-title="cover"] .repeat-badge { top: 73%; }
 .tag-chip { display: inline-flex; align-items: center; gap: 6px; flex: none; max-width: 90%; height: 32px; padding: 0 12px; border-radius: 16px; background: var(--honey-tint); color: var(--ink); font-size: 14px; font-weight: 550; }
 .tag-chip-source { flex: none; font-size: 11px; font-weight: 700; color: var(--honey-text); }
 .tag-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Singles and Live under the fields, as values of the Album field. */
+.tag-shelves { display: flex; align-items: center; gap: 6px; width: 100%; }
+.tag-shelves-name { margin-right: 2px; font-size: 12px; font-weight: 650; color: var(--muted); }
+.tag-shelf { height: 30px; padding: 0 12px; border-radius: 15px; background: var(--fill); color: var(--muted); font-size: 14px; font-weight: 600; }
+.tag-shelf.on { background: var(--honey-tint); color: var(--ink); }
 /* The picked songs in their track order, with a handle to drag each one. */
 .tag-order { width: 100%; }
 .tag-order-list { position: relative; margin: 6px 0 0; padding: 0; list-style: none; }

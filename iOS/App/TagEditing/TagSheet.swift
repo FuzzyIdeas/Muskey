@@ -48,7 +48,8 @@ struct TagSheet: View {
             .listSectionSpacing(.compact)
             .scrollContentBackground(.hidden)
             .background(Theme.background)
-            .environment(\.editMode, .constant(editor.isAlbum ? .active : .inactive))
+            // The songs of Singles and Live come from several albums, so they have no order to drag.
+            .environment(\.editMode, .constant(editor.isAlbum && editor.reorders ? .active : .inactive))
             .navigationTitle(editor.isAlbum ? "Edit Album" : "Edit Song")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
@@ -183,6 +184,8 @@ struct TagSheet: View {
         Section {
             VStack(spacing: 8) {
                 box(.album, row: row)
+                ShelfChips(picked: { editor.draft.onShelf($0, rows: [row.id]) }, toggle: { editor.draft.toggleShelf($0, rows: [row.id]) })
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 box(.albumArtist, row: row)
                 HStack(spacing: 8) {
                     box(.year, row: row).frame(width: 110)
@@ -253,6 +256,11 @@ struct TagSheet: View {
             .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+            ShelfChips(label: true, picked: { editor.draft.onShelf($0) }, toggle: { editor.draft.toggleShelf($0) })
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             HStack(spacing: 8) {
                 albumBox(.year).frame(width: 110)
                 albumBox(.genre)
@@ -292,10 +300,10 @@ struct TagSheet: View {
                 .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 8))
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("tag-song-\(row[.title])")
-                .accessibilityAction(named: "Move \(row[.title]) up") { editor.draft.move(row.id, by: -1) }
-                .accessibilityAction(named: "Move \(row[.title]) down") { editor.draft.move(row.id, by: 1) }
+                .accessibilityAction(named: "Move \(row[.title]) up") { if editor.reorders { editor.draft.move(row.id, by: -1) } }
+                .accessibilityAction(named: "Move \(row[.title]) down") { if editor.reorders { editor.draft.move(row.id, by: 1) } }
             }
-            .onMove { editor.draft.move(fromOffsets: $0, toOffset: $1) }
+            .onMove(perform: editor.reorders ? { editor.draft.move(fromOffsets: $0, toOffset: $1) } : nil)
         }
     }
 }

@@ -63,7 +63,8 @@ import Foundation
             case let .album(a): id = library.albums[a].id
             case let .artist(artist, _, _): id = artist
             }
-            return Result(kind: result.kind, id: id, title: row.title, subtitle: row.subtitle, cover: library.coverAlbum(target).map(coverAddress))
+            return Result(kind: result.kind, id: id, title: row.title, subtitle: row.subtitle,
+                          cover: library.coverAlbum(target).map { coverAddress($0, ids: ids) })
         }
         return Answer(results: results, recent: trimmed.isEmpty, pending: library.pending, folders: folders)
     }
@@ -92,7 +93,12 @@ import Foundation
         return allowed
     }()
 
-    private static func coverAddress(_ album: MacAlbum) -> String {
+    /// The cover of an album by its artist and title, or the first song's cover for Singles and Live, which no song
+    /// names as its album.
+    private static func coverAddress(_ album: MacAlbum, ids: [String: String]) -> String {
+        if album.shelf != nil, let first = album.songs.first, let id = ids[first.url.path] {
+            return "/api/cover/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)"
+        }
         let artist = album.artist.addingPercentEncoding(withAllowedCharacters: queryValue) ?? ""
         let title = album.title.addingPercentEncoding(withAllowedCharacters: queryValue) ?? ""
         return "/api/albumcover?artist=\(artist)&album=\(title)"

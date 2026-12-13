@@ -428,6 +428,8 @@ final class TagEditor: Identifiable {
 
     let id = UUID()
     let mode: Mode
+    /// The songs of Singles or Live, which come from several albums: a new order never numbers them.
+    let shelf: AlbumShelf?
     private(set) var songs: [Song]
     var draft = TagDraft()
     /// The row that the sheet of one song shows.
@@ -440,30 +442,33 @@ final class TagEditor: Identifiable {
     @ObservationIgnored let backend: TagBackend
     @ObservationIgnored private var suggesting: Task<Void, Never>?
 
-    init(songs: [Song], mode: Mode, start: Song? = nil, backend: TagBackend) {
+    init(songs: [Song], mode: Mode, start: Song? = nil, shelf: AlbumShelf? = nil, backend: TagBackend) {
         self.songs = songs
         self.mode = mode
+        self.shelf = shelf
         self.backend = backend
         current = start.flatMap { song in songs.firstIndex { $0.id == song.id } } ?? 0
         canUndo = backend.canUndo
     }
 
     /// The Edit sheet of one song, with the songs around it in its list for ↑ and ↓.
-    static func song(_ song: Song, in list: [Song], backend: TagBackend) -> TagEditor {
+    static func song(_ song: Song, in list: [Song], shelf: AlbumShelf? = nil, backend: TagBackend) -> TagEditor {
         let index = list.firstIndex { $0.id == song.id }
         var around = [song]
         if let index {
             let low = max(0, index - 25), high = min(list.count, index + 26)
             around = Array(list[low ..< high])
         }
-        return TagEditor(songs: around, mode: .song, start: song, backend: backend)
+        return TagEditor(songs: around, mode: .song, start: song, shelf: shelf, backend: backend)
     }
 
     static func album(_ album: Album, backend: TagBackend) -> TagEditor {
-        TagEditor(songs: album.songs, mode: .album(title: album.title), backend: backend)
+        TagEditor(songs: album.songs, mode: .album(title: album.title), shelf: album.shelf, backend: backend)
     }
 
     var isAlbum: Bool { mode != .song }
+    /// Rows can be dragged into a new order, which numbers them 1…n.
+    var reorders: Bool { shelf == nil }
     var row: TagRow? { draft.rows.indices.contains(current) ? draft.rows[current] : nil }
     var currentSong: Song? { row.flatMap { row in songs.first { $0.id == row.id } } }
     var changed: Bool { draft.changed || draft.reordered }

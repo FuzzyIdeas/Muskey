@@ -430,6 +430,7 @@ struct TagSheetView: View {
 
     private var buttons: some View {
         HStack(spacing: 12) {
+            if case .edit = sheet.kind { shelves }
             Spacer(minLength: 0)
             if let notice = sheet.notice {
                 Text(notice)
@@ -451,6 +452,40 @@ struct TagSheetView: View {
                 button("Cancel", key: escape, primary: false, enabled: true) { TagSheet.shared.close(force: true) }
             }
             button(sheet.saveTitle, key: "⌘↩", primary: true, enabled: sheet.canSave) { actions.save() }
+        }
+    }
+
+    /// Singles and Live as the album of the selected songs, or of every song under the album's fields, which puts them
+    /// on that shelf of their artist in the library. A picked pill takes them off again.
+    @ViewBuilder private var shelves: some View {
+        if table.albumFields.contains(.album) || table.columns.contains(.album) {
+            HStack(spacing: 6) {
+                Text("Album")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(palette.muted)
+                ForEach(AlbumShelf.allCases, id: \.self) { shelf in
+                    let on = table.onShelf(shelf)
+                    Button {
+                        table.toggleShelf(shelf)
+                        table.focusGrid()
+                    } label: {
+                        Text(shelf.title)
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(on ? palette.ink : palette.muted)
+                            .padding(.horizontal, 9)
+                            .frame(height: 20)
+                            .background(Capsule().fill(palette.ink.opacity(on ? 0.16 : 0.06)))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(table.shelfRows.isEmpty || table.busy)
+                    .help(on ? "Take the songs out of \(shelf.title)"
+                        : table.mode == .album ? "Move every song to \(shelf.title)" : "Move the selected songs to \(shelf.title)")
+                    .accessibilityLabel("Album: \(shelf.title)")
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .fixedSize()
         }
     }
 

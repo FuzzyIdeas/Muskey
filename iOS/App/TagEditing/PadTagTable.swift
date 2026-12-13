@@ -38,6 +38,14 @@ struct PadTagTable: View {
                     .padding(.horizontal, 20)
                     .padding(.bottom, 10)
             }
+            ShelfChips(label: true, picked: { !shelfRows.isEmpty && editor.draft.onShelf($0, rows: shelfRows) }) { shelf in
+                finishEditing(moving: 0)
+                guard !shelfRows.isEmpty else { return }
+                editor.draft.toggleShelf(shelf, rows: shelfRows)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 10)
             GeometryReader { geometry in
                 let widths = Self.widths(geometry.size.width - 40, years: editor.draft.rows.map { TagField.year.text(in: $0.tags) })
                 VStack(spacing: 0) {
@@ -153,6 +161,11 @@ struct PadTagTable: View {
         .padding(.vertical, 14)
     }
 
+    /// The songs that Singles and Live go into: the rows of the picked cells.
+    private var shelfRows: Set<String> {
+        Set(editor.draft.selection.map(\.row)).union(editor.draft.anchor.map { [$0.row] } ?? [])
+    }
+
     private var title: String {
         if case let .album(name) = editor.mode { return name }
         // The songs of one album, opened from one of them, are named by the album that they had when the table opened,
@@ -237,7 +250,8 @@ struct PadTagTable: View {
     private func rowView(_ row: TagRow, index: Int, widths: Widths) -> some View {
         let lifted = dragging?.id == row.id
         return HStack(spacing: 0) {
-            handle(row, index: index)
+            // The songs of Singles and Live come from several albums, so they have no order to drag.
+            Group { if editor.reorders { handle(row, index: index) } else { Color.clear } }
                 .frame(width: widths.handle, height: Self.rowHeight)
             ForEach(TagField.allCases, id: \.self) { field in
                 cell(TagCell(row: row.id, field: field), row: row)

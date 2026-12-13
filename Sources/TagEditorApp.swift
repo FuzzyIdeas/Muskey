@@ -10,7 +10,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
 @MainActor enum TagEditorApp {
     // MARK: The tag sheet
 
-    /// The sheet for the songs of an album, by their order, or for songs of any album.
+    /// The sheet for the songs of an album, by their order, or for songs of any album, like those of Singles or Live,
+    /// which a save never numbers.
     static func sheet(for urls: [URL], title: String, album: Bool) async -> TagSheetModel {
         var songs: [(url: URL, tags: TagEdit.Tags)] = []
         for url in urls {
@@ -21,7 +22,9 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
         let mode: TagTableModel.Mode = album && urls.count > 1 ? .album : .songs
         let table = TagTableModel(mode: mode, rows: TagTableModel.rows(songs, mode: mode))
         if mode == .album, let first = urls.first, let cover = await TagEdit.cover(of: first) { table.coverImage = NSImage(data: cover) }
-        let name = mode == .album ? title : urls.count == 1 ? (songs.first?.tags.title ?? title) : "\(urls.count) songs"
+        // One song is named by its title. Several songs that aren't an album are the songs of Singles or Live, named by
+        // their shelf.
+        let name = mode == .album || urls.count > 1 ? title : songs.first?.tags.title ?? title
         return TagSheetModel(table: table, title: name)
     }
 

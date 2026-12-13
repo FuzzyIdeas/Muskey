@@ -89,19 +89,6 @@ struct Song: Identifiable, Hashable, Codable, Sendable {
     var coverID: String { albumless && isLocal ? "song\u{1F}\(memoryKey)" : albumID }
 }
 
-/// The albums that collect an artist's songs that were downloaded one at a time: a song that is the only one of its
-/// album, or one of up to three, goes in Singles, and in Live when it was played live.
-enum AlbumShelf: String, Codable, Sendable, CaseIterable {
-    case singles, live
-
-    var title: String {
-        switch self {
-        case .singles: "Singles"
-        case .live: "Live"
-        }
-    }
-}
-
 /// An album as the songs face and CarPlay show it.
 struct Album: Identifiable, Hashable, Sendable {
     var id: String

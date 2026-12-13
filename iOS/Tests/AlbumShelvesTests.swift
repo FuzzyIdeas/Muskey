@@ -83,6 +83,32 @@ final class AlbumShelvesTests: XCTestCase {
                           "songs without an album keep their own covers")
     }
 
+    func testAnAlbumTagOfSinglesOrLivePicksTheShelf() {
+        let songs = [song("a.m4a", album: "Live", track: 3), song("b.m4a", title: "B (Live)", album: "Singles", track: 1),
+                     song("c.m4a", album: "Unknown Album", track: 2), song("Ada Vale/Low Tide/d.m4a", album: "Low Tide", track: 4, albumFromFolder: true)]
+        let shelves = AlbumShelves.shelves(of: songs)
+        XCTAssertEqual(shelves["local:a.m4a"], .live, "a numbered song tagged Live")
+        XCTAssertEqual(shelves["local:b.m4a"], .singles, "a live title tagged Singles")
+        XCTAssertEqual(shelves["local:c.m4a"], .singles, "Unknown Album names no album")
+        XCTAssertEqual(shelves["local:Ada Vale/Low Tide/d.m4a"], .singles, "a numbered song without an album tag")
+    }
+
+    func testTheEditorPutsSongsOnAShelfAndTakesThemOff() {
+        var tags = TagEdit.Tags()
+        tags.album = "Harbour EP"
+        tags.editable = true
+        var draft = TagDraft(rows: [TagRow(id: "a", tags: tags), TagRow(id: "b", tags: tags)])
+        draft.toggleShelf(.live, rows: ["a"])
+        XCTAssertEqual(draft.rows[0][.album], "Live")
+        XCTAssertEqual(draft.rows[1][.album], "Harbour EP")
+        XCTAssertTrue(draft.onShelf(.live, rows: ["a"]))
+        XCTAssertNil(draft.rows[0].change.track, "no track number for a shelf")
+        draft.toggleShelf(.live, rows: ["a"])
+        XCTAssertEqual(draft.rows[0][.album], "Harbour EP", "back to the album of the file")
+        draft.toggleShelf(.singles)
+        XCTAssertTrue(draft.onShelf(.singles))
+    }
+
     func testAnAlbumNamedLiveGoesInLive() {
         let songs = [song("a.m4a", title: "Intro", album: "Live at Leeds")]
         XCTAssertEqual(AlbumShelves.shelves(of: songs)["local:a.m4a"], .live)

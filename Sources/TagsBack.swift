@@ -100,26 +100,32 @@ struct TagsBack: View {
                     // An empty field, outlined like the empty cells of the tag table.
                     RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(palette.ink.opacity(0.12), lineWidth: 1)
                 }
-                if renderingPreview || !active {
-                    Text(values[field] ?? "")
-                        .font(.system(size: 12.5, weight: field == .title ? .semibold : .medium, design: .rounded))
-                        .foregroundStyle(palette.ink)
-                        .lineLimit(1)
-                        .padding(.horizontal, 7)
-                } else {
-                    TextField("", text: Binding(get: { values[field] ?? "" }, set: { set($0, in: field) }))
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12.5, weight: field == .title ? .semibold : .medium, design: .rounded))
-                        .foregroundStyle(palette.ink)
-                        .multilineTextAlignment(field == .track ? .trailing : .leading)
-                        .focused($focus, equals: field)
-                        .padding(.horizontal, 7)
-                        .onSubmit { finish { keep(values) } }
-                        .onExitCommand { finish(close) }
-                        .onKeyPress(.tab, phases: .down) { press in
-                            step(from: field, by: press.modifiers.contains(.shift) ? -1 : 1)
-                            return .handled
-                        }
+                HStack(spacing: 0) {
+                    if renderingPreview || !active {
+                        Text(values[field] ?? "")
+                            .font(.system(size: 12.5, weight: field == .title ? .semibold : .medium, design: .rounded))
+                            .foregroundStyle(palette.ink)
+                            .lineLimit(1)
+                            .padding(.horizontal, 7)
+                    } else {
+                        TextField("", text: Binding(get: { values[field] ?? "" }, set: { set($0, in: field) }))
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12.5, weight: field == .title ? .semibold : .medium, design: .rounded))
+                            .foregroundStyle(palette.ink)
+                            .multilineTextAlignment(field == .track ? .trailing : .leading)
+                            .focused($focus, equals: field)
+                            .padding(.horizontal, 7)
+                            .onSubmit { finish { keep(values) } }
+                            .onExitCommand { finish(close) }
+                            .onKeyPress(.tab, phases: .down) { press in
+                                step(from: field, by: press.modifiers.contains(.shift) ? -1 : 1)
+                                return .handled
+                            }
+                    }
+                    if field == .album {
+                        Spacer(minLength: 0)
+                        shelves.padding(.trailing, 3)
+                    }
                 }
             }
             .frame(width: width, height: 24)
@@ -147,6 +153,34 @@ struct TagsBack: View {
             guard editor.string == done.text else { return }
             editor.setSelectedRange(added)
         }
+    }
+
+    /// Singles and Live as the album, which puts the song on that shelf of its artist in the library. A picked pill
+    /// takes it off again: back to the album of the file, or to none when the file names the shelf.
+    private var shelves: some View {
+        HStack(spacing: 3) {
+            ForEach(AlbumShelf.allCases, id: \.self) { shelf in
+                let on = AlbumShelf(albumTag: values[.album]) == shelf
+                Button {
+                    let original = draft.original[.album] ?? ""
+                    values[.album] = on ? (AlbumShelf(albumTag: original) == shelf ? "" : original) : shelf.title
+                } label: {
+                    Text(shelf.title)
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(on ? palette.ink : palette.muted)
+                        .padding(.horizontal, 7)
+                        .frame(height: 18)
+                        .background(Capsule().fill(palette.ink.opacity(on ? 0.16 : 0.07)))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .help(on ? "Take the song out of \(shelf.title)" : "Move the song to \(shelf.title)")
+                .accessibilityLabel("Album: \(shelf.title)")
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .fixedSize()
     }
 
     private func start(_ field: TagField) {

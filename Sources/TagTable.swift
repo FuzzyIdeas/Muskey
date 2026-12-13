@@ -566,6 +566,37 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         log("tag table: moved \(moved.count) row\(moved.count == 1 ? "" : "s"), numbered 1 to \(rows.count)")
     }
 
+    // MARK: Singles and Live
+
+    /// The songs whose Album Singles and Live go into: every song under the album's fields, or the selected rows of a
+    /// table with an Album column. Empty in a table without either.
+    var shelfRows: [Int] {
+        if albumFields.contains(.album) { return Array(rows.indices) }
+        return columns.contains(.album) ? selectedRows : []
+    }
+
+    /// Every song of `shelfRows` that can be edited has the shelf's name as its album.
+    func onShelf(_ shelf: AlbumShelf) -> Bool {
+        let picked = shelfRows.filter { rows[$0].editable }
+        return !picked.isEmpty && picked.allSatisfy { AlbumShelf(albumTag: rows[$0].value(.album)) == shelf }
+    }
+
+    /// Singles or Live as the album of the songs, which puts them on that shelf of their artist, as one step that ⌘Z
+    /// takes back. Songs that have it already go back to the album of their file, or to none when the file names the
+    /// shelf, which lets the library decide.
+    func toggleShelf(_ shelf: AlbumShelf) {
+        if editing != nil { endEditing() }
+        let picked = shelfRows
+        guard !picked.isEmpty else { return }
+        let off = onShelf(shelf)
+        set(picked.map { row in
+            let original = TagField.album.value(of: rows[row].original)
+            let back = AlbumShelf(albumTag: original) == shelf ? "" : original
+            return (TagCell(row: row, field: .album), off ? back : shelf.title)
+        })
+        log("tag table: \(off ? "took \(picked.count) songs off" : "put \(picked.count) songs in") \(shelf.title)")
+    }
+
     // MARK: Cover
 
     /// A new cover for every song, from an image in any format that ImageIO reads. False when the image can't be read.

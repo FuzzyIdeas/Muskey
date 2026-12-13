@@ -693,7 +693,26 @@ final class TagGridInputView: NSView {
         let clear = menu.addItem(withTitle: "Clear", action: #selector(clearCells), keyEquivalent: "\u{8}")
         clear.keyEquivalentModifierMask = []
         clear.target = self
+        addShelves(to: menu)
         NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
+    /// Singles and Live as values of the Album column, ticked when every selected song has it.
+    private func addShelves(to menu: NSMenu) {
+        guard model.columns.contains(.album), !model.shelfRows.isEmpty else { return }
+        menu.addItem(.separator())
+        menu.addItem(.sectionHeader(title: "Album"))
+        for shelf in AlbumShelf.allCases {
+            let item = menu.addItem(withTitle: shelf.title, action: #selector(toggleShelf(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = shelf.rawValue
+            item.state = model.onShelf(shelf) ? .on : .off
+        }
+    }
+
+    @objc private func toggleShelf(_ item: NSMenuItem) {
+        guard let raw = item.representedObject as? String, let shelf = AlbumShelf(rawValue: raw) else { return }
+        model.toggleShelf(shelf)
     }
 
     @objc private func copyCells() { TagGridKeys.copy(model) }

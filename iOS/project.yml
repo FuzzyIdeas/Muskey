@@ -88,6 +88,9 @@ targets:
       # The Smart order of the albums, the same in the Mac's vinyl cabinet.
       - path: ../Sources/SmartOrder.swift
         group: Mac
+      # Which songs go in an artist's Singles and Live, the same in the Mac's library.
+      - path: ../Sources/AlbumShelves.swift
+        group: Mac
       # Jump to's ranking of songs, albums and artists, the same on the Mac and in the web remote.
       - path: ../Sources/JumpSearch.swift
         group: Mac

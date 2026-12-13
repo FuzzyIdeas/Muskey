@@ -194,6 +194,25 @@ struct TagDraft: Equatable, Sendable {
         for i in rows.indices where rows[i].editable { rows[i][field] = text }
     }
 
+    // MARK: Singles and Live
+
+    /// Every editable row of `ids` (every row for nil) has the shelf's name as its album.
+    func onShelf(_ shelf: AlbumShelf, rows ids: Set<String>? = nil) -> Bool {
+        let picked = rows.filter { $0.editable && (ids?.contains($0.id) ?? true) }
+        return !picked.isEmpty && picked.allSatisfy { AlbumShelf(albumTag: $0[.album]) == shelf }
+    }
+
+    /// Singles or Live as the album of these rows (every row for nil), which puts them on that shelf of their artist.
+    /// Rows that have it already go back to the album of their file, or to none when the file names the shelf.
+    mutating func toggleShelf(_ shelf: AlbumShelf, rows ids: Set<String>? = nil) {
+        let off = onShelf(shelf, rows: ids)
+        checkpoint()
+        for i in rows.indices where rows[i].editable && (ids?.contains(rows[i].id) ?? true) {
+            let original = TagField.album.text(in: rows[i].tags)
+            rows[i][.album] = off ? (AlbumShelf(albumTag: original) == shelf ? "" : original) : shelf.title
+        }
+    }
+
     /// A new cover for every row, or empty data to remove it.
     mutating func setCover(_ jpeg: Data, rows ids: [String]? = nil) {
         checkpoint()

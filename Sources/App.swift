@@ -2079,6 +2079,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if TestFlags.has("--tags-selftest") { exit(TagEditSelfTest.run(extra: TagEditMac.selfTest)) }
         // The tag table's selection, typing, copy and paste, order and saves, and the downloads that wait for Keep.
         if TestFlags.has("--tags-ui-selftest") { exit(MainActor.assumeIsolated { TagTableSelfTest.run() }) }
+        // Singles and Live in the library, and Singles and Live picked in the tag editors.
+        if TestFlags.has("--shelves-selftest") { exit(MainActor.assumeIsolated { ShelvesSelfTest.run() }) }
         // Only the trackpad swipe's checks, which need no window and no sound.
         if TestFlags.has("--swipe-selftest") {
             var failures: Int32 = 0
@@ -2357,7 +2359,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setUpTagEditor() {
         MainActor.assumeIsolated {
             let albums = model.library
-            albums.editTags = { [weak self] album in self?.editTags(album.urls, title: album.title, album: true) }
+            // Singles and Live open as songs of several albums, which a save never numbers as one album.
+            albums.editTags = { [weak self] album in self?.editTags(album.urls, title: album.title, album: album.shelf == nil) }
             albums.setCover = { [weak self] album, data in self?.setCover(data, of: album) }
             TagSheet.shared.onShown = { [weak self] shown in self?.dialogOpen = shown }
             TagSheet.shared.onKeepAlbum = { [weak self] id in self?.keepAlbumDownload(id) }
@@ -2382,7 +2385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let index, album.songs.indices.contains(index), let file = album.songs[index].file {
                     editTags([file], title: album.songs[index].title, album: false)
                 } else {
-                    editTags(album.songs.compactMap(\.file), title: album.name, album: true)
+                    editTags(album.songs.compactMap(\.file), title: album.name, album: album.shelf == nil)
                 }
             }
             model.onTagsTyping = { [weak self] in self?.loopTyping($0) }
@@ -2401,7 +2404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch albums.view {
             case .albums, .artists:
                 guard let album = albums.frontAlbum else { return }
-                editTags(album.urls, title: album.title, album: true)
+                editTags(album.urls, title: album.title, album: album.shelf == nil)
             case .recents:
                 guard let id = model.recentsSelection, let song = model.recents.first(where: { $0.id == id }), let url = song.file else { return }
                 editTags([url], title: song.title, album: false)
@@ -2425,6 +2428,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// An image dropped or pasted on a sleeve: the cover of every song of the album.
     private func setCover(_ data: Data, of album: MacAlbum) {
+        // The songs of Singles and Live each keep the cover of their own single.
+        guard album.shelf == nil else { return log("tags: no cover for the songs of \(album.title)") }
         Task { @MainActor [weak self] in
             let result = await TagEditorApp.setCover(data, of: album.urls)
             self?.log("tags: a new cover for \(result?.done.count ?? 0) songs of an album")

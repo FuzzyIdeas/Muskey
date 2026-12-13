@@ -81,6 +81,42 @@ struct TagChips: View {
     }
 }
 
+/// Singles and Live as values of the Album field, which put songs on that shelf of their artist. A picked pill takes
+/// them off again. `label` names the field beside the pills where no Album field is next to them.
+struct ShelfChips: View {
+    var label = false
+    let picked: (AlbumShelf) -> Bool
+    let toggle: (AlbumShelf) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if label {
+                Text("Album")
+                    .font(Theme.font(12, .semibold))
+                    .foregroundStyle(Theme.muted)
+            }
+            ForEach(AlbumShelf.allCases, id: \.self) { shelf in
+                let on = picked(shelf)
+                Button {
+                    Haptics.tap()
+                    toggle(shelf)
+                } label: {
+                    Text(shelf.title)
+                        .font(Theme.font(14, .semibold))
+                        .foregroundStyle(on ? Theme.ink : Theme.muted)
+                        .padding(.horizontal, 14)
+                        .frame(height: 32)
+                        .background(on ? Theme.honeyTint : Theme.fill, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Album: \(shelf.title)")
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityIdentifier("tag-shelf-\(shelf.rawValue)")
+            }
+        }
+    }
+}
+
 private extension String {
     func nonEmpty(_ field: TagField) -> String? {
         let text = trimmingCharacters(in: .whitespaces)

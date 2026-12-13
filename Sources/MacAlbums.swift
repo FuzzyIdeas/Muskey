@@ -1,7 +1,8 @@
 import Foundation
 
 /// An album of the music folders in Settings > Library, grouped the way the iPhone app groups the Mac's songs: by the
-/// artist and album tags, and a song without an artist tag under its folder's name, as its artist and its album.
+/// artist and album tags, a song without an artist tag under its folder's name, as its artist and its album, and a song
+/// without an album of its own in its artist's Singles or Live (`AlbumShelves`).
 struct MacAlbum: Identifiable, Hashable, Sendable {
     struct Song: Hashable, Sendable {
         let url: URL
@@ -25,6 +26,9 @@ struct MacAlbum: Identifiable, Hashable, Sendable {
     let added: Date
     /// The link that the album was added from, which most of its songs keep.
     var source: String? = nil
+    /// The artist's Singles or Live, which hold songs of several albums, or of none. Nil for an album of the tags or a
+    /// folder.
+    var shelf: AlbumShelf? = nil
 
     var urls: [URL] { songs.map(\.url) }
 
@@ -33,16 +37,20 @@ struct MacAlbum: Identifiable, Hashable, Sendable {
 
 enum MacAlbums {
     /// The albums of the songs of `index`, from the tags that `WebLibrary.albumTags` read, one for each song. A song
-    /// whose tags aren't read yet counts as one without tags until they are. By artist, then by title.
+    /// whose tags aren't read yet counts as one without tags until they are. By artist, then by title, with the artist's
+    /// Singles and Live after their albums.
     static func group(_ index: FolderIndex, tags: [WebLibrary.AlbumTags?]) -> [MacAlbum] {
+        let shelfOf = Self.shelves(index, tags: tags)
         var order: [String] = []
-        var byID: [String: (title: String, artist: String, untagged: Bool, added: Date, songs: [MacAlbum.Song], links: [String?])] = [:]
+        var byID: [String: (title: String, artist: String, untagged: Bool, added: Date, songs: [MacAlbum.Song], links: [String?],
+                            shelf: AlbumShelf?)] = [:]
         for (i, song) in index.songs.enumerated() {
             let tag = i < tags.count ? tags[i] : nil
             let folder = index.folders[song.folder].name
             let artist = tag?.artist ?? folder
-            let album = tag?.album ?? folder
-            let id = MacAlbum.id(artist: artist, album: album)
+            let shelf = shelfOf[i]
+            let album = shelf?.title ?? tag?.album ?? folder
+            let id = shelf.map { AlbumShelves.id(artist: artist, shelf: $0) } ?? MacAlbum.id(artist: artist, album: album)
             let entry = MacAlbum.Song(url: song.url, title: tag?.title ?? song.name, track: tag?.track ?? 0, disc: max(tag?.disc ?? 1, 1),
                                       duration: tag?.duration ?? 0, source: tag?.links?.song)
             if var group = byID[id] {
@@ -53,26 +61,46 @@ enum MacAlbums {
                 byID[id] = group
             } else {
                 order.append(id)
-                byID[id] = (album, artist, tag?.artist == nil, song.added, [entry], [tag?.links?.album])
+                byID[id] = (album, artist, tag?.artist == nil, song.added, [entry], [tag?.links?.album], shelf)
             }
         }
         AlbumNames.rememberArtists(byID.values.filter { !$0.untagged }.map(\.artist))
         LibraryNames.remember(tags)
         let albums = order.compactMap { id -> MacAlbum? in
             guard let group = byID[id] else { return nil }
+            let shelf = group.shelf
+            // A shelf lists its songs by title, as the iPhone does, since they come from several albums.
             let songs = group.songs.sorted { a, b in
+                if shelf != nil { return a.title.localizedStandardCompare(b.title) == .orderedAscending }
                 if a.disc != b.disc { return a.disc < b.disc }
                 if a.track != b.track { return a.track < b.track }
                 return a.url.lastPathComponent.localizedStandardCompare(b.url.lastPathComponent) == .orderedAscending
             }
             return MacAlbum(id: id, title: group.title, artist: group.artist, songs: songs, untagged: group.untagged, added: group.added,
-                            source: SourceLinks.albumSource(group.links))
+                            source: shelf == nil ? SourceLinks.albumSource(group.links) : nil, shelf: shelf)
         }
         return albums.sorted { a, b in
             let artists = a.artist.localizedStandardCompare(b.artist)
             if artists != .orderedSame { return artists == .orderedAscending }
+            let (one, two) = (place(a.shelf), place(b.shelf))
+            if one != two { return one < two }
             return a.title.localizedStandardCompare(b.title) == .orderedAscending
         }
+    }
+
+    /// The albums of the tags first, then Singles, then Live.
+    private static func place(_ shelf: AlbumShelf?) -> Int {
+        shelf.flatMap { AlbumShelf.allCases.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+    }
+
+    /// The shelf of each song of `index`, by the rules that the iPhone uses too. A song whose tags aren't read yet has
+    /// none.
+    static func shelves(_ index: FolderIndex, tags: [WebLibrary.AlbumTags?]) -> [AlbumShelf?] {
+        AlbumShelves.shelves(of: index.songs.indices.map { i in
+            let tag = i < tags.count ? tags[i] : nil
+            return AlbumShelves.Entry(title: tag?.title ?? index.songs[i].name, artist: tag?.artist ?? "", album: tag?.album,
+                                      track: tag?.track ?? 0, tagged: tag?.artist != nil)
+        })
     }
 
     /// Reads the artists of the music folders for the names of downloaded videos, when the vinyl cabinet hasn't read
@@ -91,19 +119,11 @@ enum MacAlbums {
         return album(of: url, index: index, tags: read.tags)
     }
 
-    /// The album that holds a file of `index`, grouped from the songs that share its artist and album.
+    /// The album that holds a file of `index`: its album, or its artist's Singles or Live, with every song of it. The
+    /// whole library is grouped, since a shelf holds songs of several albums and an album's size decides its shelf.
     static func album(of url: URL, index: FolderIndex, tags: [WebLibrary.AlbumTags?]) -> MacAlbum? {
         let path = realPath(url.path)
-        guard let song = index.songs.firstIndex(where: { $0.url.path == path }) else { return nil }
-        func key(_ i: Int) -> String {
-            let folder = index.folders[index.songs[i].folder].name
-            let tag = i < tags.count ? tags[i] : nil
-            return MacAlbum.id(artist: tag?.artist ?? folder, album: tag?.album ?? folder)
-        }
-        let id = key(song)
-        let members = index.songs.indices.filter { key($0) == id }
-        let picked = FolderIndex(roots: index.roots, folders: index.folders, songs: members.map { index.songs[$0] }, newest: [], songIDs: [:],
-                                 folderIDs: [:], full: false)
-        return group(picked, tags: members.map { $0 < tags.count ? tags[$0] : nil }).first
+        guard index.songs.contains(where: { $0.url.path == path }) else { return nil }
+        return group(index, tags: tags).first { album in album.songs.contains { $0.url.path == path } }
     }
 }

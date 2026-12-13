@@ -592,7 +592,8 @@ struct LibraryArtist: Identifiable, Equatable {
         // A folder without tags is named after the folder, which no other site knows.
         if !album.untagged {
             menu.addItem(.separator())
-            OutLinkMenu.add(.album(album.title, artist: album.artist, source: album.source), header: "Album", to: menu)
+            // Singles and Live are Muskey's own shelves, which no other site has as an album.
+            if album.shelf == nil { OutLinkMenu.add(.album(album.title, artist: album.artist, source: album.source), header: "Album", to: menu) }
             OutLinkMenu.add(.artist(album.artist), header: album.artist, to: menu)
         }
         menuShown(true)
