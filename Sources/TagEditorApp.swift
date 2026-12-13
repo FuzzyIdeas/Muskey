@@ -153,15 +153,17 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
             case .skipped: sheet.table.setDownload(id, .skipped)
             }
         }
-        sheet.downloaded = status.completed
+        // Songs that failed count apart, beside Retry.
+        sheet.downloaded = status.added + status.skipped
         sheet.total = status.total
+        sheet.failed = status.failed
         // Save waits for every song to be tried, also when the library had them all, and Keep for a song to keep.
         sheet.ready = status.done && (!waits || !job.files.isEmpty)
         if status.done {
             if TagSheet.shared.sheet === sheet { TagSheet.shared.resize() }
             // An album in the library whose sheet was closed needs it no more, and one that wrote nothing has nothing
-            // to keep. A sheet that shows stays, for its Save.
-            if TagSheet.shared.sheet !== sheet, job.files.isEmpty || !waits { reviews[job.id] = nil }
+            // to keep. A sheet that shows stays, for its Save, and so does one with songs that failed, for a Retry.
+            if TagSheet.shared.sheet !== sheet, status.failed == 0, job.files.isEmpty || !waits { reviews[job.id] = nil }
         }
         return waits
     }
@@ -175,7 +177,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
         }
         guard let sheet = reviews[job.id] else { return }
         Task { @MainActor in
-            for (index, url) in job.files {
+            // A retry writes more songs into the album, and the rows that have their files already stay as they are.
+            for (index, url) in job.files where sheet.table.rows.contains(where: { $0.id == "\(job.id)-\(index)" && $0.url == nil }) {
                 guard let tags = try? await TagEdit.read(url) else { continue }
                 sheet.table.arrived("\(job.id)-\(index)", url: url, tags: tags)
             }

@@ -151,6 +151,8 @@ struct TagGridView: View {
     var review = false
     var keep: (String) -> Void = { _ in }
     var remove: (String) -> Void = { _ in }
+    /// Retry of a song of an album that failed to download.
+    var retry: (String) -> Void = { _ in }
     var actions = TagGridActions()
     @Environment(\.renderingPreview) private var renderingPreview
 
@@ -207,7 +209,8 @@ struct TagGridView: View {
         return ZStack(alignment: .topLeading) {
             VStack(spacing: 0) {
                 ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
-                    TagRowView(model: model, index: index, row: row, layout: layout, palette: palette, review: review, keep: keep, remove: remove)
+                    TagRowView(model: model, index: index, row: row, layout: layout, palette: palette, review: review, keep: keep, remove: remove,
+                               retry: retry)
                         .id(row.id)
                 }
             }
@@ -250,6 +253,7 @@ private struct TagRowView: View {
     let review: Bool
     let keep: (String) -> Void
     let remove: (String) -> Void
+    let retry: (String) -> Void
     @Environment(\.renderingPreview) private var renderingPreview
 
     @Environment(\.colorScheme) private var colorScheme
@@ -358,7 +362,22 @@ private struct TagRowView: View {
         switch row.download {
         case .queued: Text("Queued").foregroundStyle(palette.muted)
         case let .downloading(part): Text("\(Int((part * 100).rounded(.down)))%").foregroundStyle(palette.muted)
-        case .failed: Text("Failed").foregroundStyle(Color.red.opacity(0.85))
+        // A song that failed shows as a red Retry, which downloads it again.
+        case .failed:
+            Button { retry(row.id) } label: {
+                Text("Retry")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(StripColors.text(.red, colorScheme))
+                    .padding(.horizontal, 9)
+                    .frame(height: 20)
+                    .background(Capsule().fill(StripColors.tint(.red, strong: false, colorScheme)))
+                    .contentShape(Capsule())
+                    .fixedSize()
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .help("Download the song again")
+            .accessibilityLabel("Failed, retry")
         case .skipped: Text("In library").foregroundStyle(palette.muted)
         case nil: Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(palette.muted)
         }

@@ -4431,6 +4431,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if openActivity == nil, saveActivity == nil, case .albumFailed = albumActivity, let job = albumShown {
                 albumActivity = nil
+                // The songs that failed download again into the same add, which keeps its tag sheet's rows.
+                if MainActor.assumeIsolated({ AlbumAdder.shared.retry(job.id) }) { return }
                 // The songs that were added are in the library now, so only the missing ones download again.
                 return albumChanged(MainActor.assumeIsolated { AlbumAdder.shared.add(job.link, into: job.into, library: job.library, review: job.review) })
             }

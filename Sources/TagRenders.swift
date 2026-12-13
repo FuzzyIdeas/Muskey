@@ -112,6 +112,31 @@ import SwiftUI
                 .background(backdrop(scheme)), name, scheme)
         }
 
+        // An album whose add ended with two songs that failed: each one shows Retry, and the header has Retry for both.
+        do {
+            let rows = albumRows().enumerated().map { index, row in
+                var row = row
+                if index == 4 || index == 8 {
+                    row.url = nil
+                    row.download = .failed
+                } else if index == 9 {
+                    row.url = nil
+                    row.download = .skipped
+                }
+                row.source = "YouTube"
+                return row
+            }
+            let table = TagTableModel(mode: .album, rows: rows)
+            table.coverImage = cover
+            let sheet = TagSheetModel(table: table, title: "Harbour", kind: .adding("render"))
+            sheet.downloaded = 8
+            sheet.total = 10
+            sheet.failed = 2
+            sheet.ready = true
+            write(TagSheetView(sheet: sheet, table: table).frame(width: TagSheet.width + TagSheet.margin * 2, height: TagSheet.height(for: sheet) + TagSheet.margin * 2)
+                .background(backdrop(scheme)), "tags-retry", scheme)
+        }
+
         // An album of one song that downloads into the library, which shows as a single unless Album is picked, and a
         // song alone in its album among songs of Recents.
         do {

@@ -156,6 +156,13 @@ extension AlbumStatus {
         recount()
     }
 
+    /// Retry: a song that failed waits again, to download once more into the same album.
+    mutating func again(_ index: Int) {
+        guard let track = trackAt(index), track.state == .failed else { return }
+        tracks?[index] = AlbumTrack(title: track.title, link: track.link)
+        recount()
+    }
+
     /// A song that downloaded when the add stopped waits again, with the part that is kept on disk.
     mutating func paused(_ index: Int, kept: Double?) {
         guard var track = trackAt(index), track.state == .downloading else { return }

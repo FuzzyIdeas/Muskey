@@ -27,6 +27,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     @Published var total = 0
     /// Songs that the add wrote, which Keep keeps.
     @Published var written = 0
+    /// Songs of the album that failed to download, which Retry downloads again.
+    @Published var failed = 0
     /// The album's add ended, so Save writes its songs, or Keep keeps the songs that wait in Downloads.
     @Published var ready = false
     /// Escape was pressed once over changes that aren't saved.
@@ -39,6 +41,13 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     }
 
     var review: Bool { if case .review = kind { true } else { false } }
+    /// The add of an album that downloads.
+    var jobID: String? {
+        switch kind {
+        case .edit: nil
+        case let .review(id), let .adding(id): id
+        }
+    }
     /// An album that downloads: each row shows how its song downloads.
     var downloads: Bool { if case .edit = kind { false } else { true } }
 
@@ -232,6 +241,18 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
         }
     }
 
+    /// Retry of the song of a row that failed, or of every song that failed: they download again into the album, and
+    /// the other rows stay as they are, with what was typed into them.
+    func retry(_ rowID: String? = nil) {
+        guard let sheet, let job = sheet.jobID else { return }
+        let song = rowID.flatMap { Int($0.dropFirst(job.count + 1)) }
+        if AlbumAdder.shared.retry(job, songs: song.map { [$0] }) {
+            log.info("tag sheet: retry of \(song.map { "song \($0 + 1)" } ?? "every song that failed", privacy: .public)")
+        } else {
+            log.error("tag sheet: the album's add can't retry its songs any more")
+        }
+    }
+
     private func remove() {
         guard let sheet, case let .review(id) = sheet.kind else { return }
         onRemoveAlbum(id)
@@ -303,7 +324,8 @@ struct TagSheetView: View {
         VStack(spacing: 0) {
             if table.mode == .album { header } else { titleRow }
             Rectangle().fill(palette.ink.opacity(0.08)).frame(height: 1)
-            TagGridView(model: table, palette: palette, width: TagSheet.width - 16, review: sheet.downloads, actions: actions)
+            TagGridView(model: table, palette: palette, width: TagSheet.width - 16, review: sheet.downloads, retry: { TagSheet.shared.retry($0) },
+                        actions: actions)
                 .padding(.horizontal, 8)
                 .padding(.bottom, 8)
             Rectangle().fill(palette.ink.opacity(0.08)).frame(height: 1)
@@ -327,7 +349,13 @@ struct TagSheetView: View {
                     field(.year, width: TagGrid.yearWidth(table.rows.map { TagField.year.value(of: $0.original) }, least: 90))
                     field(.genre, width: 200)
                     Spacer(minLength: 0)
-                    if sheet.downloads { reviewCount }
+                    if sheet.downloads {
+                        HStack(spacing: 6) {
+                            reviewCount
+                            if sheet.failed > 0 { failedSongs }
+                        }
+                        .frame(height: 42, alignment: .bottom)
+                    }
                 }
             }
         }
@@ -345,7 +373,33 @@ struct TagSheetView: View {
             .frame(height: 20)
             .background(Capsule().fill(palette.ink.opacity(0.07)))
             .fixedSize()
-            .frame(height: 42, alignment: .bottom)
+    }
+
+    /// The songs that failed, in red, with Retry beside them, which downloads them again.
+    private var failedSongs: some View {
+        HStack(spacing: 6) {
+            Text("\(sheet.failed) failed")
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(StripColors.text(.red, colorScheme))
+                .padding(.horizontal, 9)
+                .frame(height: 20)
+                .background(Capsule().fill(StripColors.tint(.red, strong: false, colorScheme)))
+                .fixedSize()
+            Button { TagSheet.shared.retry() } label: {
+                Text("Retry")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(palette.ink)
+                    .padding(.horizontal, 10)
+                    .frame(height: 20)
+                    .background(Capsule().fill(palette.ink.opacity(0.08)))
+                    .contentShape(Capsule())
+                    .fixedSize()
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .help("Download the failed songs again")
+        }
     }
 
     private var titleRow: some View {

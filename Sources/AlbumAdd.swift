@@ -376,6 +376,13 @@ final class AlbumJob: @unchecked Sendable {
     fileprivate(set) var keeping: Set<Int> = []
     /// When the add was stopped, after which the songs that still download are waited for only a few seconds.
     fileprivate(set) var stoppedAt: Date?
+    /// Where the songs go and how they are named, with the album's cover and year once they are known, for a retry of
+    /// the songs that failed.
+    fileprivate var context: AlbumContext?
+    /// The songs while they download, which a retry puts the songs that failed back into.
+    fileprivate var running: AlbumRun?
+    /// Songs that Retry asked for while the add wrote the others, which download once those are written.
+    fileprivate var retryLater: [Int] = []
 
     init(link: String, quiet: Bool, into: URL? = nil, library: Bool = false, review: Bool = false) {
         self.link = link
@@ -385,6 +392,21 @@ final class AlbumJob: @unchecked Sendable {
         self.review = review
         status = AlbumStatus(id: id, link: link)
     }
+}
+
+/// Where the songs of an add go and how they are named, and the album's cover and year once they are known. A retry
+/// of the songs that failed writes them with the same.
+private struct AlbumContext {
+    let folder: URL
+    let names: [String]
+    let albumFolder: String
+    let synced: Bool
+    let work: URL
+    let downloader: URL
+    let discs: Int
+    let kind: AlbumNames.LinkKind?
+    var year: Int?
+    var art: Data?
 }
 
 /// Add Album: downloads every song of an album or a playlist from a link into the synced folder, in the layout of
@@ -760,18 +782,10 @@ final class AlbumJob: @unchecked Sendable {
         }
         let albumFolder = AlbumNames.folder(albumArtist: plan.artist, album: plan.title)
         let synced = root != nil && job.into == nil
-        let state = AlbumRun(pending: pending, job: job)
-        // A song whose run of yt-dlp ended after the add ended changes nothing.
-        state.onStart = { [weak self] index in if !job.status.done { self?.update(job) { $0.downloading(index) } } }
-        state.onPart = { [weak self] index, part in if !job.status.done { self?.update(job) { $0.downloading(index, part: part) } } }
-        state.onDone = { [weak self] index in if !job.status.done { self?.update(job) { $0.finished(index, file: synced ? albumFolder + "/" + names[index] : nil) } } }
-        state.onFail = { [weak self] index in if !job.status.done { self?.update(job) { $0.failed(index) } } }
-        let workers = (0 ..< min(Self.parallel, max(1, pending.count))).map { _ in
-            Task { @MainActor in
-                while let index = state.next() { await state.download(index, of: plan, into: work, downloader: downloader) }
-            }
-        }
-        await Self.wait(for: workers, of: job)
+        var context = AlbumContext(folder: folder, names: names, albumFolder: albumFolder, synced: synced, work: work, downloader: downloader,
+                                   discs: discs, kind: AlbumNames.kind(of: job.link))
+        job.context = context
+        let fetched = await download(pending, of: job, plan: plan, context: context)
         // Keep goes on to write the songs that had finished, and only those.
         if job.cancelled, job.ending != .kept { return halt(job) }
 
@@ -779,17 +793,56 @@ final class AlbumJob: @unchecked Sendable {
         // it knows, else the year that most pages say their songs came out in, else the year that most of them were
         // uploaded in. The songs of a playlist that isn't an album keep the year of their own page.
         // Keep writes only the songs that had finished when it was pressed.
-        let downloaded = job.ending == .kept ? state.downloaded.filter { job.keeping.contains($0.key) } : state.downloaded
-        let kind = AlbumNames.kind(of: job.link)
+        let downloaded = job.ending == .kept ? fetched.filter { job.keeping.contains($0.key) } : fetched
+        let kind = context.kind
         var year: Int?
         if kind != .youtubePlaylist, OnlineLinks.allowed {
             year = await NoiseblendMatch.shared.releaseYear(album: plan.title, artist: LyricsFinder.firstArtistName(plan.artist))
         }
         if year == nil, kind != .youtubePlaylist { year = AlbumNames.albumYear(downloaded.values.map { $0.info?.dates }) }
         let art = await cover
+        context.year = year
+        context.art = art
+        job.context = context
+        guard let (added, duplicates) = await write(downloaded, of: job, plan: plan, context: context) else { return }
+        let summary = String(format: "added an album in %.1f s: %d songs added, %d in the library already, %d failed, cover %@", Date().timeIntervalSince(started),
+                             added, skipped + duplicates, job.status.failed, art.map { "\($0.count) bytes" } ?? "missing")
+        await finish(job, context: context, summary: summary)
+    }
+
+    /// Downloads songs of the album, a few at once, into its work folder: the songs that downloaded, by their place in
+    /// the album.
+    private func download(_ indices: [Int], of job: AlbumJob, plan: AlbumPlan, context: AlbumContext) async -> [Int: (file: URL, info: AlbumDownload.Info?)] {
+        let state = AlbumRun(pending: indices, job: job)
+        let names = context.names, albumFolder = context.albumFolder, synced = context.synced
+        // A song whose run of yt-dlp ended after the add ended changes nothing.
+        state.onStart = { [weak self] index in if !job.status.done { self?.update(job) { $0.downloading(index) } } }
+        state.onPart = { [weak self] index, part in if !job.status.done { self?.update(job) { $0.downloading(index, part: part) } } }
+        state.onDone = { [weak self] index in if !job.status.done { self?.update(job) { $0.finished(index, file: synced ? albumFolder + "/" + names[index] : nil) } } }
+        state.onFail = { [weak self] index in if !job.status.done { self?.update(job) { $0.failed(index) } } }
+        let workers = (0 ..< min(Self.parallel, max(1, indices.count))).map { _ in
+            Task { @MainActor in
+                while let index = state.next() { await state.download(index, of: plan, into: context.work, downloader: context.downloader) }
+                state.workers -= 1
+            }
+        }
+        state.workers = workers.count
+        job.running = state
+        await Self.wait(for: workers, of: job)
+        job.running = nil
+        return state.downloaded
+    }
+
+    /// Writes the songs that downloaded into the album, with the album's tags and cover: the songs added, and the songs
+    /// that the library had under another name. Nil when the add was stopped while it wrote.
+    private func write(_ downloaded: [Int: (file: URL, info: AlbumDownload.Info?)], of job: AlbumJob, plan: AlbumPlan,
+                       context: AlbumContext) async -> (added: Int, duplicates: Int)? {
         var added = 0, duplicates = 0
         for index in downloaded.keys.sorted() {
-            if job.cancelled, job.ending != .kept { return halt(job) }
+            if job.cancelled, job.ending != .kept {
+                halt(job)
+                return nil
+            }
             guard let (file, info) = downloaded[index] else { continue }
             // A song that the library has under another name, as the same file or the same recording, keeps the library's
             // copy, as does a song that an earlier song of this list wrote.
@@ -797,33 +850,97 @@ final class AlbumJob: @unchecked Sendable {
                 log.info("song \(index + 1) of the album is in the library already as \(copy.lastPathComponent, privacy: .public)")
                 duplicates += 1
                 if let page = plan.songs[index].link { written[Self.pageKey(page)] = copy }
-                AlbumRun.forget(index, in: work)
+                AlbumRun.forget(index, in: context.work)
                 update(job) { $0.inLibrary(index) }
                 continue
             }
             var tags = plan.songs[index].tags
-            tags.year = kind == .youtubePlaylist ? info?.dates.year : year
-            tags.discs = max(tags.discs, discs)
+            tags.year = context.kind == .youtubePlaylist ? info?.dates.year : context.year
+            tags.discs = max(tags.discs, context.discs)
             tags.links = SourceLinks.Pair(song: plan.songs[index].page ?? plan.songs[index].link, album: job.link)
-            if let target = await AlbumNames.write(file, tags: tags, cover: art, to: folder.appending(path: names[index])) {
+            if let target = await AlbumNames.write(file, tags: tags, cover: context.art, to: context.folder.appending(path: context.names[index])) {
                 added += 1
                 job.files[index] = target
                 if let page = plan.songs[index].link { written[Self.pageKey(page)] = target }
-                AlbumRun.forget(index, in: work)
+                AlbumRun.forget(index, in: context.work)
             } else {
                 update(job) { $0.failed(index) }
             }
         }
+        return (added, duplicates)
+    }
+
+    /// The songs are written: Keep ends the add there, the songs that Retry asked for while they were written download
+    /// now, or the add ends, with an error when songs failed.
+    private func finish(_ job: AlbumJob, context: AlbumContext, summary: String) async {
         onWritten(job)
         if job.ending == .kept { return kept(job) }
+        log.info("\(summary, privacy: .public)")
+        if !job.retryLater.isEmpty, !job.cancelled {
+            let more = job.retryLater
+            job.retryLater = []
+            return await again(more, of: job)
+        }
         let failed = job.status.failed
-        log.info("\(String(format: "added an album in %.1f s: %d songs added, %d in the library already, %d failed, cover %@", Date().timeIntervalSince(started), added, skipped + duplicates, failed, art.map { "\($0.count) bytes" } ?? "missing"), privacy: .public)")
         if failed > 0 {
             return end(job, error: failed == 1 ? "1 song couldn't be downloaded" : "\(failed) songs couldn't be downloaded")
         }
         // Every song is in the album, so nothing is left to continue.
-        try? FileManager.default.removeItem(at: work)
+        try? FileManager.default.removeItem(at: context.work)
         end(job)
+    }
+
+    /// Retry of songs that failed, every one or only `songs`: they download again into the same album, with the place,
+    /// the cover and the year of the add, and the songs that are done stay as they are. While the album downloads, they
+    /// go back in its queue; once the add ended, they download after the albums that are being added. False for an add
+    /// that can't take them back, as one from before a restart, which a new add of its link goes on from instead.
+    @discardableResult
+    func retry(_ id: String, songs: Set<Int>? = nil) -> Bool {
+        guard let job = jobs[id], job.plan != nil, job.context != nil, !job.cancelled, job.ending == nil else { return false }
+        let tracks = job.status.tracks ?? []
+        let failed = tracks.indices.filter { tracks[$0].state == .failed && songs?.contains($0) != false }
+        guard !failed.isEmpty else { return false }
+        log.notice("retrying \(failed.count, privacy: .public) songs of an album that failed")
+        if let running = job.running, running.requeue(failed) {
+            update(job) { status in for index in failed { status.again(index) } }
+            return true
+        }
+        guard job.status.done else {
+            // The other songs are being written, and these download right after.
+            job.retryLater += failed
+            update(job) { status in for index in failed { status.again(index) } }
+            return true
+        }
+        finished[job.id] = nil
+        Self.save(job) {
+            $0.failed = nil
+            $0.error = nil
+        }
+        update(job) { status in
+            for index in failed { status.again(index) }
+            status.done = false
+            status.error = nil
+        }
+        let previous = last
+        last = Task { @MainActor in
+            await previous?.value
+            await self.again(failed, of: job)
+        }
+        return true
+    }
+
+    /// The songs of a retry download and are written, and the add ends again.
+    private func again(_ indices: [Int], of job: AlbumJob) async {
+        guard let plan = job.plan, let context = job.context else { return }
+        guard !job.cancelled else { return halt(job) }
+        let started = Date()
+        let fetched = await download(indices, of: job, plan: plan, context: context)
+        if job.cancelled, job.ending != .kept { return halt(job) }
+        let downloaded = job.ending == .kept ? fetched.filter { job.keeping.contains($0.key) } : fetched
+        guard let (added, duplicates) = await write(downloaded, of: job, plan: plan, context: context) else { return }
+        let summary = String(format: "retried %d songs of an album in %.1f s: %d added, %d in the library already, %d failed", indices.count,
+                             Date().timeIntervalSince(started), added, duplicates, job.status.failed)
+        await finish(job, context: context, summary: summary)
     }
 
     /// The songs of the music folders in Settings > Library, as the iPhone app lists them.
@@ -846,6 +963,8 @@ final class AlbumJob: @unchecked Sendable {
     var onFail: (Int) -> Void = { _ in }
 
     private let job: AlbumJob
+    /// The workers that still take songs from the queue.
+    var workers = 0
 
     init(pending: [Int], job: AlbumJob) {
         queue = pending[...]
@@ -853,6 +972,14 @@ final class AlbumJob: @unchecked Sendable {
     }
 
     func next() -> Int? { job.cancelled ? nil : queue.popFirst() }
+
+    /// Retry while the album downloads: the songs go back in the queue, for a worker that is still going. False once the
+    /// workers ended.
+    func requeue(_ indices: [Int]) -> Bool {
+        guard workers > 0, !job.cancelled else { return false }
+        queue.append(contentsOf: indices)
+        return true
+    }
 
     /// What is kept beside a song that downloaded whole: its file's name and what its page said.
     private struct Kept: Codable {

@@ -99,10 +99,19 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
         onChoice(id)
     }
 
+    /// Retry of an album with songs that failed: they download again into the same add, which keeps the songs that are
+    /// done and the rows of its tag sheet. An add from before a restart is added again from its link, and goes on with
+    /// the songs that it downloaded.
     func retry(_ id: String) {
         guard let album = albums.first(where: { $0.id == id }) else { return }
+        if !album.restored, AlbumAdder.shared.retry(id) { return }
         albums.removeAll { $0.id == id }
         onRetryAlbum(album)
+    }
+
+    /// Retry of the songs that failed while the album still downloads.
+    func retrySongs(_ id: String) {
+        AlbumAdder.shared.retry(id)
     }
 
     /// The ✕ of an album that ended with failed songs, which also keeps it away after a restart.
@@ -271,7 +280,11 @@ private struct AlbumDownloadRow: View {
             } else {
                 if album.total > 0 { DownloadPill(text: "\(album.completed) of \(album.total)", palette: palette) }
                 ProgressBar(progress: album.total > 0 ? album.progress : nil, palette: palette)
-                if album.failed > 0 { DownloadPill(text: "\(album.failed) failed", palette: palette, red: true) }
+                if album.failed > 0 {
+                    DownloadPill(text: "\(album.failed) failed", palette: palette, red: true)
+                    DownloadButton(title: "Retry", palette: palette) { active.retrySongs(album.id) }
+                        .help("Download the failed songs again")
+                }
                 // Keep and Delete end it, which takes a moment, and its Stop menu has nothing more to stop.
                 AlbumStopMenu(finished: album.finished, keep: { active.keep(album.id) }, delete: { active.delete(album.id) },
                               label: StopMenuLabel(palette: palette))

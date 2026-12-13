@@ -3,7 +3,8 @@ import Foundation
 
 /// `--download-cancel-selftest`: the ✕ of downloads, with a stand-in for yt-dlp that writes a short song for links
 /// named `fast`, writes part of one and waits for links named `slow`, does the same and ignores the signal that ends it
-/// for links named `stuck`, and fails for links named `fail`. Everything goes into a temporary folder: the cache of
+/// for links named `stuck`, fails for links named `fail`, fails only the first time for links named `flaky`, and writes
+/// the song after 2 seconds for links named `later`. Everything goes into a temporary folder: the cache of
 /// links, the work folders of albums and the folders that songs are added to.
 enum DownloadCancelSelfTest {
     static func run() -> Never {
@@ -83,6 +84,8 @@ enum DownloadCancelSelfTest {
         *slowonly*) entries="[$(entry slowX1 'Slow One'),$(entry slowX2 'Slow Two')]";;
         *stuck*) entries="[$(entry fast1 'Fast One'),$(entry stuck2 'Stuck Two')]";;
         *failing*) entries="[$(entry fast1 'Fast One'),$(entry fail2 'Failed Two')]";;
+        *flaky*) entries="[$(entry fast1 'Fast One'),$(entry flaky2 'Flaky Two'),$(entry fail3 'Failed Three')]";;
+        *requeue*) entries="[$(entry flaky9 'Flaky Nine'),$(entry later2 'Later Two')]";;
         *playlist*) entries="[$(entry fast1 'Fast One'),$(entry slow2 'Slow Two'),$(entry slow3 'Slow Three')]";;
       esac
       case "$link" in
@@ -92,10 +95,28 @@ enum DownloadCancelSelfTest {
       exit 0
     fi
     file=$(printf '%s' "$out" | sed 's/%(ext)s/m4a/')
+    ok() {
+      cp "$song" "$file"
+      if [ $info = 1 ]; then printf '{"title":"Song %s","uploader":"Mira Vale"}' "$name" > "${file%.m4a}.info.json"; echo "muskey-title {\"title\":\"Song $name\"}"; else echo 'muskey-info {"duration":2}'; fi
+      echo "muskey-progress 4000 4000 NA"
+      echo "muskey-file $file"
+      exit 0
+    }
     case "$name" in
       fail*)
         echo "ERROR: [example] $name: this song can't be downloaded" >&2
         exit 1;;
+      flaky*)
+        marker="$(dirname "$song")/tried-$name"
+        if [ ! -f "$marker" ]; then
+          touch "$marker"
+          echo "ERROR: [example] $name: this song can't be downloaded yet" >&2
+          exit 1
+        fi
+        ok;;
+      later*)
+        sleep 2
+        ok;;
       stuck*)
         trap '' TERM
         head -c 4000 /dev/zero > "$file.part"; echo 'muskey-info {"duration":2}'
@@ -107,11 +128,7 @@ enum DownloadCancelSelfTest {
         echo "muskey-progress 400 4000 NA"
         exec sleep 60;;
       *)
-        cp "$song" "$file"
-        if [ $info = 1 ]; then printf '{"title":"Song %s","uploader":"Mira Vale"}' "$name" > "${file%.m4a}.info.json"; echo "muskey-title {\"title\":\"Song $name\"}"; else echo 'muskey-info {"duration":2}'; fi
-        echo "muskey-progress 4000 4000 NA"
-        echo "muskey-file $file"
-        exit 0;;
+        ok;;
     esac
     """#
 
@@ -210,10 +227,24 @@ enum DownloadCancelSelfTest {
         active.update(failing)
         report(!active.albums.contains { $0.restored && $0.link == failing.link } && row(failing) != nil,
                "album restart    an add of the same album takes the place of the restored row")
-        active.retry(failing.id)
-        report(row(failing) == nil && retried?.link == failing.link && retried?.into == failing.into, "album failure    Retry adds the same link into the same folder again")
+        // Retry of a row from before the launch, which no add runs for: the link is added again into the same folder.
+        active.forget(failing.id)
+        active.restore()
+        if let again = active.albums.first(where: { $0.restored && $0.link == failing.link }) { active.retry(again.id) }
+        report(retried?.link == failing.link && retried?.into?.path == failing.into?.path && !active.albums.contains { $0.link == failing.link },
+               "album restart    Retry of a row from before the launch adds the same link into the same folder again")
+        retried = nil
         active.update(failing)
+        // Retry of an add that ended: its failed song downloads again in the same add, and here it fails again.
+        active.retry(failing.id)
+        let retrying = row(failing)?.running == true && !failing.status.done
+        _ = await wait(20) { failing.status.done }
+        report(retrying && retried == nil && row(failing)?.failure == "1 song failed" && failing.status.tracks?.map(\.state) == [.done, .failed]
+            && failing.files.count == 1,
+            "album failure    Retry downloads the failed song again in the same add, which fails again with \(row(failing)?.failure ?? "no row")")
         active.dismiss(failing.id)
+
+        await retries(root, report: report, row: row)
         report(row(failing) == nil, "album failure    its ✕ dismisses it")
         report(!AlbumAdder.savedAdds().contains { $0.saved.link == failing.link }, "album restart    the ✕ forgets the saved add")
 
@@ -272,6 +303,71 @@ enum DownloadCancelSelfTest {
         adder.finish(first.id, keep: false)
         _ = await wait(15) { first.status.done }
         report(files(in: root.appending(path: "queued")).isEmpty && files(in: root.appending(path: "first")).isEmpty, "album queued     neither album left a file")
+    }
+
+    /// Retry of songs that failed: one song from its row in the tag sheet, every song from the Downloads view, and a song
+    /// that failed while the album still downloads.
+    @MainActor private static func retries(_ root: URL, report: (Bool, String) -> Void, row: (AlbumJob) -> ActiveDownloads.Album?) async {
+        let adder = AlbumAdder.shared
+        let active = ActiveDownloads.shared
+        var retried: ActiveDownloads.Album?
+        active.onRetryAlbum = { retried = $0 }
+        let sheets = Sheets()
+        adder.onChange = { job in
+            active.update(job)
+            TagEditorApp.albumChanged(job, over: nil)
+            if sheets.byJob[job.id] == nil { sheets.byJob[job.id] = TagEditorApp.review(job.id) }
+        }
+        adder.onWritten = { TagEditorApp.albumWritten($0) }
+        defer {
+            adder.onChange = { active.update($0) }
+            adder.onWritten = { _ in }
+        }
+        func states(_ job: AlbumJob) -> [AlbumTrack.State] { job.status.tracks?.map(\.state) ?? [] }
+        func modified(_ url: URL?) -> Date? { url.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate } }
+
+        // One song from its row in the tag sheet: only that song downloads again, into the same album, and the other
+        // rows stay as they were, with what was typed into them.
+        let into = root.appending(path: "flaky")
+        let flaky = adder.add("https://music.youtube.com/playlist?list=OLAK5uy_flaky", quiet: true, into: into, review: true)
+        _ = await wait(20) { flaky.status.done }
+        // The rows get their files in a task after the songs are written.
+        try? await Task.sleep(for: .milliseconds(300))
+        let sheet = sheets.byJob[flaky.id]
+        report(states(flaky) == [.done, .failed, .failed] && row(flaky)?.failure == "2 songs failed" && sheet.map { $0.failed == 2 && $0.downloaded == 1 } == true,
+               "album retry      the add ends with two failed songs: \(states(flaky).map(\.rawValue))")
+        sheet?.table.set("Fast One (Edit)", cells: [TagCell(row: 0, field: .title)])
+        let first = flaky.files[0]
+        let firstDate = modified(first)
+        let one = adder.retry(flaky.id, songs: [1])
+        report(one && states(flaky) == [.done, .waiting, .failed] && !flaky.status.done && row(flaky)?.running == true && sheet?.ready == false,
+               "album retry      Retry of one song: it waits again, and the others stay as they are")
+        _ = await wait(20) { flaky.status.done }
+        try? await Task.sleep(for: .milliseconds(300))
+        let titles = await AlbumDownload.songs(in: into).map(\.title).sorted()
+        report(states(flaky) == [.done, .done, .failed] && flaky.files.count == 2 && titles == ["Fast One", "Flaky Two"] && flaky.files[0] == first
+            && firstDate != nil && modified(first) == firstDate,
+            "album retry      the song is added to the same album, and the first song's file stays untouched: \(titles)")
+        report(sheet.map { $0.table.rows[0].value(.title) == "Fast One (Edit)" && $0.table.rows[1].url != nil && $0.table.rows[2].download == .failed
+                && $0.failed == 1 && $0.downloaded == 2 && $0.ready } == true,
+            "album retry      the sheet keeps what was typed, gives the row its file, and the other failed row keeps its Retry")
+        report(row(flaky)?.failure == "1 song failed", "album retry      the Downloads view shows \(row(flaky)?.failure ?? "no row")")
+
+        // Every song that failed, from the Downloads view: here a song that fails for good.
+        active.retry(flaky.id)
+        let running = row(flaky)?.running == true
+        _ = await wait(20) { flaky.status.done }
+        report(running && retried == nil && states(flaky) == [.done, .done, .failed] && row(flaky)?.failure == "1 song failed",
+               "album retry      Retry in the Downloads view tries the failed song again in the same add")
+        active.dismiss(flaky.id)
+
+        // A song that failed while the album still downloads goes back in the album's queue.
+        let requeue = adder.add("https://music.youtube.com/playlist?list=OLAK5uy_requeue", into: root.appending(path: "requeue"))
+        let failedEarly = await wait(20) { requeue.status.tracks?.first?.state == .failed }
+        let requeued = failedEarly && !requeue.status.done && adder.retry(requeue.id, songs: [0])
+        _ = await wait(20) { requeue.status.done }
+        report(requeued && states(requeue) == [.done, .done] && requeue.status.error == nil && requeue.files.count == 2,
+               "album retry      a song that failed while the album downloads goes back in its queue: \(states(requeue).map(\.rawValue))")
     }
 
     /// The tag sheet of each album that downloads, kept from the first change of its add, since the sheet of an add that
