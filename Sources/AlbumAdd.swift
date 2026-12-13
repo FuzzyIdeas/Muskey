@@ -369,6 +369,13 @@ final class AlbumJob: @unchecked Sendable {
     fileprivate(set) var cancelled = false
     /// Set with `cancelled`, for the threads that watch yt-dlp.
     let stop = StopFlag()
+    /// Keep or Delete, from the ✕ of the album's pill, the Downloads view, the iPhone or the web remote. Nil for a
+    /// stop that the next add of the album goes on from.
+    fileprivate(set) var ending: AlbumEnd?
+    /// The songs that had finished downloading when Keep was pressed, which Keep writes into the album.
+    fileprivate(set) var keeping: Set<Int> = []
+    /// When the add was stopped, after which the songs that still download are waited for only a few seconds.
+    fileprivate(set) var stoppedAt: Date?
 
     init(link: String, quiet: Bool, into: URL? = nil, library: Bool = false, review: Bool = false) {
         self.link = link
@@ -451,8 +458,30 @@ final class AlbumJob: @unchecked Sendable {
     func cancel(_ id: String) {
         guard let job = jobs[id], !job.status.done else { return }
         job.cancelled = true
+        job.stoppedAt = Date()
         job.stop.set()
         log.info("adding an album was stopped")
+    }
+
+    /// Keep or Delete: the songs that download stop and no other song starts. Keep writes the songs that had finished
+    /// into the album, where a finished add writes them, with the tags that they would have had. Delete deletes every
+    /// song that the add downloaded or wrote, with its work folder. Before any song finished, there is nothing to keep
+    /// and the add is deleted.
+    func finish(_ id: String, keep: Bool) {
+        guard let job = jobs[id], !job.status.done, job.ending == nil else { return }
+        let finished = Set((job.status.tracks ?? []).indices.filter { job.status.tracks?[$0].state == .done })
+        job.ending = keep && !finished.isEmpty ? .kept : .deleted
+        job.keeping = finished
+        job.cancelled = true
+        job.stoppedAt = Date()
+        job.stop.set()
+        log.notice("adding an album is stopping with \(job.ending == .kept ? "Keep, \(finished.count) songs to keep" : "Delete", privacy: .public)")
+        onChange(job)
+        // An album that waits for the one before it ends at once, rather than when its turn comes.
+        if !job.started {
+            job.started = true
+            halt(job)
+        }
     }
 
     private func update(_ job: AlbumJob, _ change: (inout AlbumStatus) -> Void) {
@@ -481,6 +510,83 @@ final class AlbumJob: @unchecked Sendable {
         }
     }
 
+    /// An add that stopped before the songs were written: Ctrl-C leaves it to go on from later, Delete takes back what
+    /// it made, and Keep, which had nothing written, ends it.
+    private func halt(_ job: AlbumJob) {
+        switch job.ending {
+        case nil: stop(job)
+        case .deleted: discard(job)
+        case .kept: kept(job)
+        }
+    }
+
+    /// Delete: the songs written into the album, the downloads in the work folder and the folders that this left
+    /// empty go. Songs that the library had before are never touched.
+    private func discard(_ job: AlbumJob) {
+        let fm = FileManager.default
+        let files = Array(job.files.values)
+        var deleted = 0
+        for file in files where (try? fm.removeItem(at: file)) != nil { deleted += 1 }
+        written = written.filter { !files.contains($0.value) }
+        job.files = [:]
+        let work = Self.workFolder(for: job)
+        let parts = (try? fm.contentsOfDirectory(atPath: work.path))?.count ?? 0
+        try? fm.removeItem(at: work)
+        if let folder = job.folder, Self.removeIfEmpty(folder) {
+            let parent = folder.deletingLastPathComponent().standardizedFileURL
+            let roots = [downloads, job.into, destination()].compactMap { $0?.standardizedFileURL.path }
+            if !roots.contains(parent.path) { _ = Self.removeIfEmpty(parent) }
+        }
+        log.notice("adding an album was stopped with Delete: nothing kept, deleted \(deleted) songs written into the album and \(parts) files of its downloads")
+        finished[job.id] = Date()
+        update(job) { $0.delete() }
+    }
+
+    /// Keep: the songs that were written stay as ordinary songs of the album. The parts of the songs that didn't
+    /// finish stay in the work folder for a later add of the same album, as after a stop, until a week passes.
+    private func kept(_ job: AlbumJob) {
+        log.notice("adding an album was stopped with Keep: kept \(job.files.count) songs, deleted nothing, the parts of the others stay for a later add")
+        finished[job.id] = Date()
+        update(job) { $0.keep(written: Set(job.files.keys)) }
+    }
+
+    /// Waits for the workers to download every song. Once the add is stopped, a run of yt-dlp that doesn't end is
+    /// waited for only a few seconds, so Keep, Delete and Ctrl-C always end the add.
+    private static func wait(for workers: [Task<Void, Never>], of job: AlbumJob) async {
+        let once = Once()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            Task { @MainActor in
+                for worker in workers { await worker.value }
+                if once.claim() { continuation.resume() }
+            }
+            Task { @MainActor in
+                while !once.claimed {
+                    try? await Task.sleep(for: .seconds(1))
+                    guard let stopped = job.stoppedAt, Date().timeIntervalSince(stopped) > 10, once.claim() else { continue }
+                    log.error("adding an album was stopped and a song still downloads after 10 s, ending it without that song")
+                    continuation.resume()
+                }
+            }
+        }
+    }
+
+    /// Lets only the first of a few tasks go on.
+    @MainActor private final class Once {
+        private(set) var claimed = false
+        func claim() -> Bool {
+            guard !claimed else { return false }
+            claimed = true
+            return true
+        }
+    }
+
+    /// Removes a folder that holds nothing but Finder's `.DS_Store`.
+    private static func removeIfEmpty(_ folder: URL) -> Bool {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: folder.path), names.allSatisfy({ $0 == ".DS_Store" }) else { return false }
+        return (try? fm.removeItem(at: folder)) != nil
+    }
+
     /// The folder that an album's songs download into before they are written into the album: one for each link and
     /// destination, kept when the add stops or fails, so the next add of the same album takes the songs that are
     /// whole from there and continues the ones that aren't.
@@ -491,8 +597,11 @@ final class AlbumJob: @unchecked Sendable {
     }
 
     static var works: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "Muskey/Albums")
+        testWorks ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "Muskey/Albums")
     }
+
+    /// The work folders of the self-tests, which leave the real ones alone.
+    static var testWorks: URL?
 
     /// Removes the work folders of albums that nobody added again for a week.
     private static func clearOldWork(except kept: URL) {
@@ -505,10 +614,12 @@ final class AlbumJob: @unchecked Sendable {
     }
 
     private func run(_ job: AlbumJob) async {
+        // An album that was deleted while it waited for its turn.
+        guard !job.status.done else { return }
         let started = Date()
         job.started = true
         update(job) { _ in }
-        guard !job.cancelled else { return stop(job) }
+        guard !job.cancelled else { return halt(job) }
         guard let downloader = Downloader.find() else { return end(job, error: "Adding an album needs yt-dlp. Install it from the HUD with Open URL") }
         let plan: AlbumPlan
         do {
@@ -516,7 +627,7 @@ final class AlbumJob: @unchecked Sendable {
         } catch {
             return end(job, error: error.localizedDescription)
         }
-        guard !job.cancelled else { return stop(job) }
+        guard !job.cancelled else { return halt(job) }
         job.plan = plan
         let root = job.into ?? destination()
         let folder: URL
@@ -546,7 +657,7 @@ final class AlbumJob: @unchecked Sendable {
             let known = AlbumNames.Known(library)
             return titles.indices.filter { !known.contains(titles[$0]) }
         }.value
-        guard !job.cancelled else { return stop(job) }
+        guard !job.cancelled else { return halt(job) }
         let skipped = plan.songs.count - pending.count
         let left = Set(pending)
         update(job) { $0.list(plan.songs.map { ($0.tags.title, $0.link) }, skipped: Set(plan.songs.indices).subtracting(left)) }
@@ -564,22 +675,25 @@ final class AlbumJob: @unchecked Sendable {
         let albumFolder = AlbumNames.folder(albumArtist: plan.artist, album: plan.title)
         let synced = root != nil && job.into == nil
         let state = AlbumRun(pending: pending, job: job)
-        state.onStart = { [weak self] index in self?.update(job) { $0.downloading(index) } }
-        state.onPart = { [weak self] index, part in self?.update(job) { $0.downloading(index, part: part) } }
-        state.onDone = { [weak self] index in self?.update(job) { $0.finished(index, file: synced ? albumFolder + "/" + names[index] : nil) } }
-        state.onFail = { [weak self] index in self?.update(job) { $0.failed(index) } }
+        // A song whose run of yt-dlp ended after the add ended changes nothing.
+        state.onStart = { [weak self] index in if !job.status.done { self?.update(job) { $0.downloading(index) } } }
+        state.onPart = { [weak self] index, part in if !job.status.done { self?.update(job) { $0.downloading(index, part: part) } } }
+        state.onDone = { [weak self] index in if !job.status.done { self?.update(job) { $0.finished(index, file: synced ? albumFolder + "/" + names[index] : nil) } } }
+        state.onFail = { [weak self] index in if !job.status.done { self?.update(job) { $0.failed(index) } } }
         let workers = (0 ..< min(Self.parallel, max(1, pending.count))).map { _ in
             Task { @MainActor in
                 while let index = state.next() { await state.download(index, of: plan, into: work, downloader: downloader) }
             }
         }
-        for worker in workers { await worker.value }
-        guard !job.cancelled else { return stop(job) }
+        await Self.wait(for: workers, of: job)
+        // Keep goes on to write the songs that had finished, and only those.
+        if job.cancelled, job.ending != .kept { return halt(job) }
 
         // The year of the album, the same for every song, once the pages are all known: Noiseblend's for an album that
         // it knows, else the year that most pages say their songs came out in, else the year that most of them were
         // uploaded in. The songs of a playlist that isn't an album keep the year of their own page.
-        let downloaded = state.downloaded
+        // Keep writes only the songs that had finished when it was pressed.
+        let downloaded = job.ending == .kept ? state.downloaded.filter { job.keeping.contains($0.key) } : state.downloaded
         let kind = AlbumNames.kind(of: job.link)
         var year: Int?
         if kind != .youtubePlaylist, OnlineLinks.allowed {
@@ -589,7 +703,7 @@ final class AlbumJob: @unchecked Sendable {
         let art = await cover
         var added = 0
         for index in downloaded.keys.sorted() {
-            guard !job.cancelled else { return stop(job) }
+            if job.cancelled, job.ending != .kept { return halt(job) }
             guard let (file, info) = downloaded[index] else { continue }
             var tags = plan.songs[index].tags
             tags.year = kind == .youtubePlaylist ? info?.dates.year : year
@@ -605,6 +719,7 @@ final class AlbumJob: @unchecked Sendable {
             }
         }
         onWritten(job)
+        if job.ending == .kept { return kept(job) }
         let failed = job.status.failed
         log.info("\(String(format: "added an album in %.1f s: %d songs added, %d in the library already, %d failed, cover %@", Date().timeIntervalSince(started), added, skipped, failed, art.map { "\($0.count) bytes" } ?? "missing"), privacy: .public)")
         if failed > 0 {

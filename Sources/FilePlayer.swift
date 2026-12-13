@@ -66,8 +66,9 @@ enum OpenActivity: Equatable {
     case recovered(name: String)
     /// A recording from the microphone couldn't be written as a song file, and Retry tries again.
     case recordingFailed(name: String)
-    /// Add Album downloads the songs of an album, with the songs done out of all of them (`3 of 12`).
-    case addingAlbum(name: String, detail: String?, progress: Double?)
+    /// Add Album downloads the songs of an album, with the songs done out of all of them (`3 of 12`). Not `stoppable`
+    /// while a Keep or a Delete ends it.
+    case addingAlbum(name: String, detail: String?, progress: Double?, stoppable: Bool = true)
     /// The album was added, and Show in Library opens the vinyl cabinet on it. Without a synced folder it went into
     /// Downloads, and Show in Finder shows its folder there.
     case albumAdded(name: String, inDownloads: Bool)
@@ -88,6 +89,10 @@ enum OpenActivity: Equatable {
     case noLink
     /// The Mac has neither a synced folder nor a music folder in Settings > Library, and Open Settings shows them.
     case noLibrary
+    /// The ✕ of an album that downloads, once `songs` of its songs finished: Keep, Delete, or Continue.
+    case albumChoice(name: String, songs: Int)
+    /// Keep wrote the songs of an album that had finished, and Show in Library opens the vinyl cabinet on them.
+    case albumKept(name: String, songs: Int, inDownloads: Bool)
 }
 
 /// Plays the songs that Muskey opens: files, links to audio and video files, and pages that yt-dlp downloads from.
@@ -690,8 +695,11 @@ final class FilePlayer {
 /// has no shell PATH, so the places are listed.
 enum Downloader {
     static let installed = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/Muskey/yt-dlp")
+    /// A stand-in for yt-dlp in the self-tests, which run without the network.
+    nonisolated(unsafe) static var override: URL?
 
     static func find() -> URL? {
+        if let override { return override }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         // `--no-yt-dlp` leaves only the copy in Muskey's folder, to test Install yt-dlp on a Mac that has Homebrew's.
         let places = TestFlags.has("--no-yt-dlp") ? [] : ["/opt/homebrew/bin/yt-dlp", "/usr/local/bin/yt-dlp", "\(home)/.local/bin/yt-dlp"]
@@ -719,6 +727,8 @@ final class DownloaderInstall: NSObject, URLSessionDownloadDelegate {
     var onProgress: (Double?) -> Void = { _ in }
     private var done: ((Bool) -> Void)?
     private var session: URLSession?
+    /// Cancel, read by the checks that run off the main thread, which then install nothing.
+    private let stopped = StopFlag()
     private static let release = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/"
 
     func start(_ done: @escaping (Bool) -> Void) {
@@ -735,13 +745,18 @@ final class DownloaderInstall: NSObject, URLSessionDownloadDelegate {
         onProgress(total > 0 ? Double(written) / Double(total) : nil)
     }
 
-    /// Cancel on the install: nothing more is reported, and the link doesn't open.
+    /// Cancel on the install: nothing more is reported, the link doesn't open, and nothing of yt-dlp is left on the
+    /// Mac. The part that downloaded goes with its session.
     func cancel() {
+        guard done != nil else { return }
+        stopped.set()
         done = nil
         session?.invalidateAndCancel()
+        log.notice("installing yt-dlp was stopped")
     }
 
     func urlSession(_: URLSession, downloadTask _: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        guard !stopped.isSet else { return }
         // The checks that follow have no part to show.
         onProgress(nil)
         // The file at `location` goes away when this returns, so it is moved first.
@@ -770,11 +785,17 @@ final class DownloaderInstall: NSObject, URLSessionDownloadDelegate {
         let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         guard line.hasPrefix(digest) else { return false }
         let target = Downloader.installed
+        guard !stopped.isSet else { return false }
         try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: target)
         guard (try? FileManager.default.copyItem(at: staged, to: target)) != nil else { return false }
         try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: target.path)
         let version = await LinkDownload.run(target, ["--version"], seconds: 60)
+        // Cancel during the checks takes back the copy that was just put in place.
+        if stopped.isSet {
+            try? FileManager.default.removeItem(at: target)
+            return false
+        }
         return version?.isEmpty == false
     }
 
@@ -804,6 +825,8 @@ final class LinkDownload: NSObject, URLSessionDownloadDelegate {
     /// The title and the artist of the page, once yt-dlp names them.
     private var title: FilePlayer.Song?
     private var cancelled = false
+    /// The song is whole and was handed over, so its files are no part of a download any more.
+    private var finished = false
 
     init(url: URL, folder: URL, direct: Bool) {
         self.url = url
@@ -817,17 +840,40 @@ final class LinkDownload: NSObject, URLSessionDownloadDelegate {
         direct ? downloadFile() : downloadPage(updated: false)
     }
 
+    /// Stops the download and deletes what it wrote: the part of the song, the page's details and its cover. yt-dlp
+    /// leads its own group of processes, so ffmpeg, which converts for it, stops with it.
     func cancel() {
+        guard !cancelled else { return }
         cancelled = true
-        process?.terminate()
+        if let process, process.isRunning {
+            kill(-process.processIdentifier, SIGTERM)
+            process.terminate()
+        }
         session?.invalidateAndCancel()
         done = nil
+        let deleted = discard()
+        log.info("a link's download was stopped, \(deleted, privacy: .public) of its files deleted")
     }
 
     private func finish(_ song: FilePlayer.Song?) {
         guard let done else { return }
         self.done = nil
+        finished = song != nil
         done(song)
+    }
+
+    /// The files of this link in the folder, which only a download that isn't whole leaves there: a song that was
+    /// downloaded before plays from the cache and never downloads again. A song that was handed over keeps its files.
+    @discardableResult
+    private func discard() -> Int {
+        guard !finished else { return 0 }
+        let key = Self.key(url)
+        let prefixes = ["page-\(key)", "link-\(key)"]
+        var deleted = 0
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where prefixes.contains(where: name.hasPrefix) {
+            if (try? FileManager.default.removeItem(at: folder.appending(path: name))) != nil { deleted += 1 }
+        }
+        return deleted
     }
 
     // MARK: A file
@@ -955,11 +1001,16 @@ final class LinkDownload: NSObject, URLSessionDownloadDelegate {
             }
             DispatchQueue.main.async { if errorText.count < 4000 { errorText += String(decoding: data, as: UTF8.self) } }
         }
-        process.terminationHandler = { [weak self] ended in
-            DispatchQueue.main.async { [weak self] in
+        // The download is kept until yt-dlp ends, also after a stop, so that what yt-dlp wrote after the stop goes too.
+        process.terminationHandler = { ended in
+            DispatchQueue.main.async { [self] in
                 output.fileHandleForReading.readabilityHandler = nil
                 errors.fileHandleForReading.readabilityHandler = nil
-                guard let self, !cancelled else { return }
+                if cancelled {
+                    self.process = nil
+                    discard()
+                    return
+                }
                 self.process = nil
                 if ended.terminationStatus == 0, let file {
                     Task { await self.finishPage(file: file, base: base) }
@@ -988,6 +1039,7 @@ final class LinkDownload: NSObject, URLSessionDownloadDelegate {
             try process.run()
         } catch {
             log.error("starting yt-dlp failed: \(String(describing: error), privacy: .public)")
+            self.process = nil
             return finish(nil)
         }
         // A download that writes nothing for two minutes is stuck, and none takes longer than 20 minutes.
@@ -1034,7 +1086,10 @@ final class LinkDownload: NSObject, URLSessionDownloadDelegate {
             }
         }
         let found = song
-        await MainActor.run { finish(found) }
+        await MainActor.run {
+            // A stop while the M4A was written deletes it too.
+            if cancelled { discard() } else { finish(found) }
+        }
     }
 
     /// The release and upload dates of a page, read with yt-dlp without downloading anything, for a song that was
@@ -1142,7 +1197,9 @@ final class LinkDownload: NSObject, URLSessionDownloadDelegate {
 /// access date: the stems, the waveform and the notes of a song are cached under its file's modification date, which
 /// has to stay the date of the download.
 final class LinkCache {
-    let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "Muskey/Links")
+    /// The folder of the self-tests, which leave the cache of links alone.
+    nonisolated(unsafe) static var testFolder: URL?
+    let folder = LinkCache.testFolder ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "Muskey/Links")
     private var index: URL { folder.appending(path: "links.json") }
     private static let limit = 2_000_000_000
     /// Every read and write of the index, from every instance and from the cleanup, one at a time. A song kept

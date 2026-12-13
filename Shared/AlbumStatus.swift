@@ -31,6 +31,14 @@ struct AlbumTrack: Codable, Equatable, Sendable {
     }
 }
 
+/// How an add that was stopped from its ✕ ended.
+enum AlbumEnd: String, Codable, Sendable {
+    /// Keep: the songs that had finished were written into the album, and the add ended there.
+    case kept
+    /// Delete: every song that the add downloaded or wrote was deleted.
+    case deleted
+}
+
 /// What `/api/album` answers about an album that is being added, and about one that was. `muskey --add --json`
 /// prints the same fields.
 struct AlbumStatus: Codable, Equatable, Sendable {
@@ -60,6 +68,8 @@ struct AlbumStatus: Codable, Equatable, Sendable {
     /// The add stopped before every song was tried: it was stopped, the network went away, or the disk was full. The
     /// songs that are done stay, and adding the album again goes on from the first song that isn't.
     var stopped: Bool?
+    /// The add was ended with Keep or Delete, and isn't to be resumed. Missing from older Macs.
+    var ended: AlbumEnd?
 }
 
 // MARK: Songs of the album
@@ -157,6 +167,36 @@ extension AlbumStatus {
         }
         stopped = true
         done = true
+        recount()
+    }
+
+    /// Keep ended the add: the songs in `written` stay added, and the others wait, as they would for a later add.
+    mutating func keep(written: Set<Int>) {
+        if var list = tracks {
+            for (index, track) in list.enumerated() where track.state == .downloading || track.state == .done && !written.contains(index) {
+                list[index] = AlbumTrack(title: track.title, link: track.link)
+            }
+            tracks = list
+        }
+        end(.kept)
+    }
+
+    /// Delete ended the add: no song of it is on the device any more, so every song that isn't in the library waits.
+    mutating func delete() {
+        if var list = tracks {
+            for (index, track) in list.enumerated() where track.state != .skipped {
+                list[index] = AlbumTrack(title: track.title, link: track.link)
+            }
+            tracks = list
+        }
+        end(.deleted)
+    }
+
+    private mutating func end(_ how: AlbumEnd) {
+        ended = how
+        done = true
+        error = nil
+        stopped = nil
         recount()
     }
 

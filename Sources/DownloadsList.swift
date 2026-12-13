@@ -208,33 +208,43 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
 
 // MARK: The tab
 
-/// The list in the library's Downloads tab.
+/// The list in the library's Downloads tab: the downloads that run, then the songs that wait for Keep.
 struct DownloadsView: View {
     @ObservedObject var list: DownloadsList
     @ObservedObject var table: TagTableModel
+    @ObservedObject var active = ActiveDownloads.shared
     let palette: Palette
     let width: CGFloat
     let height: CGFloat
 
     var body: some View {
-        if table.rows.isEmpty {
-            VStack(spacing: 10) {
-                Image(systemName: "arrow.down.circle")
-                    .font(.system(size: 26, weight: .light))
-                    .foregroundStyle(palette.muted.opacity(0.6))
-                Text("No downloads waiting")
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
-                    .foregroundStyle(palette.muted)
+        // The downloads that run take up to half of the height while songs wait under them.
+        let running = ActiveDownloadsView.height(rows: active.count, max: table.rows.isEmpty ? height : height / 2)
+        VStack(spacing: 0) {
+            if !active.isEmpty {
+                ActiveDownloadsView(active: active, palette: palette, width: width, maxHeight: running)
             }
-            .frame(width: width, height: height)
-        } else {
-            TagGridView(model: table, palette: palette, width: width - 16,
-                        visibleRows: Int((height - TagGrid.headerHeight - 12) / TagGrid.rowHeight),
-                        keep: { list.keep([$0]) }, remove: { list.remove([$0]) }, actions: list.actions)
-                .padding(.horizontal, 8)
-                .padding(.top, 4)
-                .frame(width: width, height: height, alignment: .top)
+            if table.rows.isEmpty {
+                if active.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 26, weight: .light))
+                            .foregroundStyle(palette.muted.opacity(0.6))
+                        Text("No downloads waiting")
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                            .foregroundStyle(palette.muted)
+                    }
+                    .frame(width: width, height: height)
+                }
+            } else {
+                TagGridView(model: table, palette: palette, width: width - 16,
+                            visibleRows: Int((height - running - TagGrid.headerHeight - 12) / TagGrid.rowHeight),
+                            keep: { list.keep([$0]) }, remove: { list.remove([$0]) }, actions: list.actions)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 4)
+            }
         }
+        .frame(width: width, height: height, alignment: .top)
     }
 }
 

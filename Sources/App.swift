@@ -2108,6 +2108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if TestFlags.has("--selftest") { exit(PitchSelfTest.run()) }
         if TestFlags.has("--links-selftest") { exit(LinkDetailsSelfTest.run()) }
         if TestFlags.has("--jump-selftest") { exit(JumpSelfTest.run()) }
+        // The ✕ of downloads: songs of links, the queue, and Keep and Delete of albums, with a stand-in for yt-dlp.
+        if TestFlags.has("--download-cancel-selftest") { DownloadCancelSelfTest.run() }
         // The tag sheet, the Downloads tab, the back of the record with the tags of a download and an album's review.
         if let dir = TestFlags.value("--tags-render") {
             MainActor.assumeIsolated { renderTagPreviews(to: dir) }
@@ -4221,7 +4223,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             AlbumAdder.shared.onChange = { [weak self] in self?.albumChanged($0) }
             LinkAdder.shared.onActivity = { [weak self] in self?.linkActivity = $0 }
+            LinkAdder.shared.onChange = { ActiveDownloads.shared.refreshLinks() }
             LinkAdder.shared.showInLibrary = { [weak self] in self?.showInLibrary($0) }
+            ActiveDownloads.shared.onChoice = { [weak self] id in
+                guard let self, let job = AlbumAdder.shared.job(id) else { return }
+                albumChanged(job)
+            }
+            ActiveDownloads.shared.onRetryAlbum = { [weak self] album in
+                guard let self else { return }
+                if albumShown?.id == album.id, case .albumFailed = albumActivity { albumActivity = nil }
+                // The songs that were added are in the library now, so only the missing ones download again.
+                albumChanged(AlbumAdder.shared.add(album.link, into: album.into, library: album.library, review: album.review))
+            }
+            ActiveDownloads.shared.onDismissAlbum = { [weak self] id in
+                guard let self, albumShown?.id == id, case .albumFailed = albumActivity else { return }
+                albumActivity = nil
+            }
             MusicAutoAdd.shared.start()
         }
         filePlayer.onPlaying = { [weak self] in self?.filePlays() }
@@ -4257,7 +4274,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         activityPill.onDismiss = { [weak self] in
             guard let self else { return }
             if pillShowsLink { return MainActor.assumeIsolated { LinkAdder.shared.dismiss() } }
-            if openActivity != nil { filePlayer.dismiss() } else if saveActivity != nil { saveActivity = nil } else { albumActivity = nil }
+            if openActivity != nil { return filePlayer.dismiss() }
+            if saveActivity != nil { return saveActivity = nil }
+            // The failure of an album leaves the Downloads view with the pill.
+            if case .albumFailed = albumActivity, let id = albumShown?.id { MainActor.assumeIsolated { ActiveDownloads.shared.forget(id) } }
+            albumActivity = nil
+        }
+        activityPill.onStop = { [weak self] activity in self?.stopDownload(activity) }
+        activityPill.onDropQueue = { MainActor.assumeIsolated { LinkAdder.shared.dropQueue() } }
+        activityPill.onKeep = { [weak self] in
+            guard let id = self?.albumShown?.id else { return }
+            MainActor.assumeIsolated { ActiveDownloads.shared.keep(id) }
+        }
+        activityPill.onDelete = { [weak self] in
+            guard let id = self?.albumShown?.id else { return }
+            MainActor.assumeIsolated { ActiveDownloads.shared.delete(id) }
+        }
+        activityPill.onContinue = { [weak self] in
+            guard let id = self?.albumShown?.id else { return }
+            MainActor.assumeIsolated { ActiveDownloads.shared.resume(id) }
         }
         model.onOpenRetry = { [weak self] in self?.filePlayer.retry() }
         model.onOpenInstall = { [weak self] in self?.filePlayer.installDownloader() }
@@ -4271,6 +4306,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
             if self?.saveActivity == nil, case let .albumAdded(_, inDownloads) = self?.albumActivity, let folder = self?.albumShown?.folder {
+                if inDownloads { NSWorkspace.shared.activateFileViewerSelecting([folder]) } else { self?.showInLibrary(folder) }
+                self?.albumActivity = nil
+                return
+            }
+            if self?.saveActivity == nil, case let .albumKept(_, _, inDownloads) = self?.albumActivity, let folder = self?.albumShown?.folder {
                 if inDownloads { NSWorkspace.shared.activateFileViewerSelecting([folder]) } else { self?.showInLibrary(folder) }
                 self?.albumActivity = nil
                 return
@@ -4887,6 +4927,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return job.fail("links of this site need yt-dlp. Click Install yt-dlp in Muskey's HUD on the Mac")
         }
         job.step = urls[0].isFileURL ? "Opening" : "Downloading"
+        // The ✕ of the phone stops the download of the link, which takes back what it wrote.
+        if urls.contains(where: { !$0.isFileURL }) {
+            job.onCancel = { [weak self, weak job] in
+                // A job that ended leaves the song that opens next alone.
+                guard let self, job?.done == false, OpeningState(openActivity)?.failed == false else { return }
+                log("the phone stopped the song that opens")
+                cancelOpening()
+            }
+        }
         // Muskey Player names the new song once it plays it. The same file opened again plays as the song that was there.
         cliWait(job, seconds: urls[0].isFileURL ? 60 : 900, until: { [weak self] in
             guard let self else { return false }
@@ -5595,6 +5644,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The pill shows what the link hotkey does, so its buttons act on that.
     private var pillShowsLink: Bool {
         linkActivity != nil && saveActivity == nil && (pillOnHUD || openActivity == nil)
+    }
+
+    /// The ✕ of a download in the pill: the song of the link hotkey or its install of yt-dlp, a song that opens in
+    /// Muskey Player, or an album, which asks whether to keep the songs that finished.
+    private func stopDownload(_ activity: OpenActivity) {
+        switch activity {
+        case .addingSong:
+            MainActor.assumeIsolated { LinkAdder.shared.cancelSong() }
+        case .installing where pillShowsLink:
+            MainActor.assumeIsolated { LinkAdder.shared.dismiss() }
+        case .opening, .installing:
+            log("the song that opens was stopped from the pill")
+            cancelOpening()
+        case .addingAlbum:
+            guard let id = albumShown?.id else { return }
+            MainActor.assumeIsolated { ActiveDownloads.shared.stop(id) }
+        default:
+            break
+        }
     }
 
     /// Cancel, and the ✕ of a failure: the HUD shows what it showed before, or closes if the song opened it.
@@ -8845,20 +8913,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func albumChanged(_ job: AlbumJob) {
         // An album that waits for Keep shows its songs in the tag sheet while they download.
         let waits = MainActor.assumeIsolated { TagEditorApp.albumChanged(job, over: libraryWindow?.isVisible == true ? libraryWindow : nil) }
+        // The Downloads view lists every album that is being added, also the ones that the iPhone adds.
+        let choosing = MainActor.assumeIsolated {
+            ActiveDownloads.shared.update(job)
+            return ActiveDownloads.shared.choosing.contains(job.id)
+        }
+        if job.cancelled, job.status.done { endedAlbum(job) }
         // An album that the iPhone adds with Hide HUD for phone actions on shows nothing on the Mac.
         guard !job.quiet else { return }
         // An album that waits for the one before it leaves the pill to that one, as `muskey --add` queues several.
         if !job.started, let shown = albumShown, shown !== job, !shown.status.done { return }
-        // Ctrl-C in `muskey --add` stopped it, so nothing failed.
+        let s = job.status
+        let name = s.title ?? "album"
+        // Keep shows the songs that it kept. Ctrl-C in `muskey --add` and Delete leave nothing to show.
         if job.cancelled, job.status.done {
-            if albumShown === job { albumActivity = nil }
+            if s.ended == .kept, !job.files.isEmpty {
+                albumShown = job
+                albumActivity = .albumKept(name: name, songs: job.files.count, inDownloads: !s.synced && job.into == nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                    guard self?.albumShown === job, case .albumKept = self?.albumActivity else { return }
+                    self?.albumActivity = nil
+                }
+            } else if albumShown === job {
+                albumActivity = nil
+            }
             return
         }
         albumShown = job
-        let s = job.status
-        let name = s.title ?? "album"
         if !s.done {
-            albumActivity = .addingAlbum(name: name, detail: s.total > 0 ? "\(s.completed) of \(s.total)" : nil, progress: s.progress)
+            albumActivity = if job.ending != nil {
+                // Keep or Delete ends it: its ✕ has nothing more to stop.
+                .addingAlbum(name: name, detail: s.total > 0 ? "\(s.completed) of \(s.total)" : nil, progress: s.progress, stoppable: false)
+            } else if choosing, s.added > 0 {
+                .albumChoice(name: name, songs: s.added)
+            } else {
+                .addingAlbum(name: name, detail: s.total > 0 ? "\(s.completed) of \(s.total)" : nil, progress: s.progress)
+            }
         } else if s.error != nil {
             albumActivity = .albumFailed(name: name)
         } else {
@@ -8872,6 +8962,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 default: break
                 }
             }
+        }
+    }
+
+    /// An add that Keep or Delete ended: Delete closes the album's tag sheet, and Keep takes the songs that it didn't
+    /// keep out of it.
+    private func endedAlbum(_ job: AlbumJob) {
+        guard let ended = job.status.ended else { return }
+        MainActor.assumeIsolated {
+            guard let sheet = TagSheet.shared.sheet, sheet.kind == .adding(job.id) || sheet.kind == .review(job.id) else {
+                if ended == .deleted { TagEditorApp.forgetReview(job.id) }
+                return
+            }
+            if ended == .deleted || job.files.isEmpty {
+                TagSheet.shared.close(force: true)
+                TagEditorApp.forgetReview(job.id)
+                return
+            }
+            let gone = Set((job.status.tracks ?? []).indices.filter { job.status.tracks?[$0].state == .waiting }.map { "\(job.id)-\($0)" })
+            sheet.table.replace(rows: sheet.table.rows.filter { !gone.contains($0.id) })
         }
     }
 
@@ -12918,6 +13027,12 @@ extension EnvironmentValues {
         ("pill-album-added", .albumAdded(name: "Harbour Lights", inDownloads: false)),
         ("pill-album-downloads", .albumAdded(name: "Harbour Lights", inDownloads: true)),
         ("pill-album-failed", .albumFailed(name: "Harbour Lights")),
+        // The ✕ of an album once songs finished, with a long name and two digits, Keep's pill after it, and an album
+        // that Keep or Delete ends.
+        ("pill-album-choice", .albumChoice(name: "Harbour Lights", songs: 3)),
+        ("pill-album-choice-long", .albumChoice(name: "Songs from the Lighthouse at the End of the Harbour (Deluxe Edition)", songs: 12)),
+        ("pill-album-kept", .albumKept(name: "Harbour Lights", songs: 3, inDownloads: false)),
+        ("pill-album-ending", .addingAlbum(name: "Harbour Lights", detail: "3 of 12", progress: 0.27, stoppable: false)),
         // The link hotkey: a song before and after its page names it, added, failed, a list that isn't an album, and
         // the two failures that come before any download.
         ("pill-song-starting", .addingSong(name: "song", progress: nil)), ("pill-song-adding", .addingSong(name: "Paper Lanterns", progress: 0.45)),

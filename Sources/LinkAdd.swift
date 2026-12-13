@@ -39,23 +39,42 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
 
     /// The pill for the songs of the hotkey and for its failures, nil when it shows nothing of the hotkey.
     var onActivity: (OpenActivity?) -> Void = { _ in }
+    /// The song that downloads, the queue or the failures changed, for the library's Downloads view.
+    var onChange: () -> Void = {}
     var place: () -> Place? = { LinkAdder.library() }
 
     private(set) var activity: OpenActivity?
     /// The links of the songs that wait for the one that downloads.
-    private var queue: [String] = []
-    private var running: String?
+    private(set) var queue: [String] = []
+    /// The song that downloads: its link, and what it made so far, which its ✕ takes back.
+    private final class SongRun {
+        let link: String
+        var cancelled = false
+        /// The download of the song, while it runs.
+        var download: LinkDownload?
+        /// Hands the song to the add that waits for its download, with nil when the add was stopped.
+        var resume: ((FilePlayer.Song?) -> Void)?
+        /// The song that this add downloaded into the cache of links.
+        var cached: String?
+        /// The folder in the list of waiting downloads that this add made for the song.
+        var folder: URL?
+
+        init(link: String) { self.link = link }
+    }
+
+    private var current: SongRun?
+    private var running: String? { current?.link }
     /// The name of the song that downloads, once its page names it.
-    private var name = "song"
-    /// The songs that couldn't be downloaded since the queue last ran out, which Retry adds again.
-    private var failedSongs: [(link: String, name: String)] = []
+    private(set) var name = "song"
+    /// The songs that couldn't be downloaded, which Retry adds again. They stay until Retry or the ✕.
+    private(set) var failedSongs: [(link: String, name: String)] = []
     /// The link that waits for yt-dlp to be installed, or nil when Retry reads the clipboard again.
     private var pending: String?
     private var install: DownloaderInstall?
     /// The file of the last song added, for Show in Library.
     private var addedFile: URL?
     /// The progress of the song that downloads, kept for the pill that shows it again when another link waits.
-    private var progress: Double?
+    private(set) var progress: Double?
     /// Show in Library: the vinyl cabinet opens on the song's album.
     var showInLibrary: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     /// The list of downloads that wait for Keep. With one, a song and an album wait there instead of going straight
@@ -66,6 +85,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
 
     /// Songs download or wait to.
     var busy: Bool { running != nil || !queue.isEmpty }
+    /// A song downloads.
+    var downloading: Bool { current != nil }
 
     /// The folder picked in Settings > Library > Download folder, or else the synced folder, or else the first music
     /// folder, when the Mac can reach it. Never the Downloads folder, since a song there isn't in the library.
@@ -138,36 +159,49 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
             return .album(job)
         }
         let song = Self.songLink(link)
-        // Retry offers the songs that failed since the songs last ran out.
-        if !busy { failedSongs = [] }
+        // A link that is added again leaves the failures, which stay until Retry or the ✕.
+        failedSongs.removeAll { $0.link == song }
         if running != song, !queue.contains(song) { queue.append(song) }
         next()
         // The pill of the song that downloads counts the links that wait for it.
         if running != nil, case .addingSong = activity { showAdding(progress) }
+        onChange()
         return .song
     }
 
+    /// The failures of songs, as the pill shows them.
+    private var failure: OpenActivity? {
+        guard let last = failedSongs.last else { return nil }
+        return .songFailed(name: failedSongs.count == 1 ? last.name : "\(failedSongs.count) songs", retry: true)
+    }
+
     private func next() {
-        guard running == nil else { return }
+        guard current == nil else { return }
         guard !queue.isEmpty else {
-            // A song that failed while others waited shows once they are done.
-            if let last = failedSongs.last {
-                show(.songFailed(name: failedSongs.count == 1 ? last.name : "\(failedSongs.count) songs", retry: true))
+            // A song that failed while others waited shows once they are done, after the pill of the last song added.
+            switch activity {
+            case .songAdded, .songWaiting: break
+            default: if let failure { show(failure) }
             }
             return
         }
         let link = queue.removeFirst()
-        running = link
+        let run = SongRun(link: link)
+        current = run
         Task { @MainActor in
-            await self.download(link)
-            self.running = nil
+            await self.download(run)
+            // A song that was stopped gave its place to the next one already.
+            guard self.current === run else { return }
+            self.current = nil
             self.next()
+            self.onChange()
         }
     }
 
     // MARK: A song
 
-    private func download(_ link: String) async {
+    private func download(_ run: SongRun) async {
+        let link = run.link
         let started = Date()
         name = "song"
         showAdding(nil)
@@ -186,6 +220,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
             // The details tell a song from a list, name the song before it downloads, and give the YouTube search that
             // a Spotify song downloads from.
             let answer = await LinkReader.shared.details(for: link)
+            guard !run.cancelled else { return }
             guard let details = answer.details else { return failed(link) }
             name = details.title
             guard details.kind == .song, let target = details.link.flatMap(URL.init(string:)) else {
@@ -199,23 +234,26 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
         guard let page else { return failed(link) }
         // A Spotify song keeps Spotify's title, rather than the title of the video that it downloads from.
         let named = names != nil
-        let song = await fetch(page, direct: direct) { [weak self] step, found, progress in
+        let song = await fetch(page, direct: direct, run: run) { [weak self] step, found, progress in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, self.current === run else { return }
                 if !named, let title = found?.title, !title.isEmpty { self.name = title }
                 self.showAdding(step == .downloading ? progress : nil)
             }
         }
+        guard !run.cancelled else { return }
         guard let song else { return failed(link) }
 
         let source = URL(fileURLWithPath: song.path)
         let own = await Self.tags(of: source)
+        guard !run.cancelled else { return }
         let title = names?.title ?? song.title ?? own.title ?? song.name ?? "Song"
         let artist = names?.artist ?? song.artist ?? own.artist
         let album = names?.album ?? song.album ?? own.album
         name = title
         let inLibrary = place.root.appending(path: Self.fileName(title: title, artist: artist))
         let target = waiting.map { $0.newSongFolder().appending(path: Self.fileName(title: title, artist: artist)) } ?? inLibrary
+        if waiting != nil { run.folder = target.deletingLastPathComponent() }
         // The same link added again finds the song that it wrote, rather than writing a second copy.
         if FileManager.default.fileExists(atPath: inLibrary.path) {
             // The empty folder that the song would have waited in.
@@ -228,6 +266,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
             return added(target)
         }
         var cover = await AlbumReader.cover(names?.cover.map { [AlbumNames.largeSpotifyCover($0), $0] } ?? [])
+        guard !run.cancelled else { return }
         if cover == nil, let artwork = song.artwork, let data = try? Data(contentsOf: URL(fileURLWithPath: artwork)) { cover = AlbumNames.coverJPEG(data) }
         if cover == nil { cover = own.cover.flatMap { AlbumNames.coverJPEG($0) } }
         let duration = try? await AVURLAsset(url: source).load(.duration).seconds
@@ -236,7 +275,15 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
         // The link that was copied is kept as the song's link: a Spotify song keeps its page on Spotify rather than the search
         // that it downloaded from.
         let items = Self.metadata(title: title, artist: artist, album: album, year: year, cover: cover) + SourceLinks.items(SourceLinks.Pair(song: link))
-        guard let written = await AlbumNames.write(source, metadata: items, to: target) else { return failed(link) }
+        let written = await AlbumNames.write(source, metadata: items, to: target)
+        // A stop while the song was written takes back the file that it wrote.
+        if run.cancelled {
+            if let written { try? FileManager.default.removeItem(at: written) }
+            if let folder = run.folder { try? FileManager.default.removeItem(at: folder) }
+            if written != nil { log.notice("the song of a link was stopped while it was written, its file deleted") }
+            return
+        }
+        guard let written else { return failed(link) }
         if let waiting {
             // The page's title, channel and dates, which the suggestions of the Downloads list read.
             waiting.add(written, link: link, site: LinkParse.siteName(link), pageTitle: song.title ?? names?.title, channel: song.artist,
@@ -248,8 +295,9 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
         added(written)
     }
 
-    /// The song of a link from Muskey's cache of links, or downloaded into it as when it plays.
-    private func fetch(_ url: URL, direct: Bool, progress: @escaping (OpenStep, FilePlayer.Song?, Double?) -> Void) async -> FilePlayer.Song? {
+    /// The song of a link from Muskey's cache of links, or downloaded into it as when it plays. A stop of the add
+    /// hands back nil at once, and keeps nothing in the cache.
+    private func fetch(_ url: URL, direct: Bool, run: SongRun, progress: @escaping (OpenStep, FilePlayer.Song?, Double?) -> Void) async -> FilePlayer.Song? {
         let cache = LinkCache()
         if var song = cache.song(for: url) {
             song.name = SongName.link(url)
@@ -257,19 +305,33 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
         }
         let download = LinkDownload(url: url, folder: cache.folder, direct: direct)
         download.onProgress = progress
+        run.download = download
         let found: FilePlayer.Song? = await withCheckedContinuation { continuation in
-            download.start { continuation.resume(returning: $0) }
+            // The download hands nothing over once it is cancelled, so the stop hands nil over in its place.
+            var resumed = false
+            let resume = { (song: FilePlayer.Song?) in
+                guard !resumed else { return }
+                resumed = true
+                continuation.resume(returning: song)
+            }
+            run.resume = resume
+            download.start { resume($0) }
         }
-        guard var song = found else { return nil }
+        run.download = nil
+        run.resume = nil
+        guard !run.cancelled, var song = found else { return nil }
         song.name = SongName.link(url)
         cache.keep(song, for: url)
+        run.cached = song.path
         return song
     }
 
     private func failed(_ link: String) {
         log.error("the song of a link couldn't be added")
+        failedSongs.removeAll { $0.link == link }
         failedSongs.append((link, name))
-        if queue.isEmpty { show(.songFailed(name: failedSongs.count == 1 ? name : "\(failedSongs.count) songs", retry: true)) }
+        if queue.isEmpty, let failure { show(failure) }
+        onChange()
     }
 
     private func added(_ file: URL, waits: Bool = false) {
@@ -283,12 +345,13 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
             WebRemote.shared.forgetFolderIndex()
             show(.songAdded(name: name))
         }
-        // The pill of a song that was added goes away after a while, as the pill of an album does.
+        // The pill of a song that was added goes away after a while, as the pill of an album does, and the songs that
+        // failed show again.
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.addedFile == file else { return }
                 switch self.activity {
-                case .songAdded, .songWaiting: self.show(nil)
+                case .songAdded, .songWaiting: self.show(self.failure)
                 default: break
                 }
             }
@@ -303,6 +366,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
         let songs = failedSongs
         failedSongs = []
         show(nil)
+        onChange()
         if !songs.isEmpty {
             for song in songs { _ = start(song.link) }
         } else if let pending {
@@ -344,12 +408,73 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
         show(nil)
     }
 
-    /// The ✕ of the pill.
+    /// The ✕ of the pill: a failure goes, and so does yt-dlp's install, with the link that waited for it.
     func dismiss() {
+        if install != nil { pending = nil }
         install?.cancel()
         install = nil
         failedSongs = []
         show(nil)
+        onChange()
+    }
+
+    /// The ✕ of the pill of a song that downloads: the download stops at once, everything that the add made goes, and
+    /// the next link of the queue starts. A song that was in the cache or in the library before stays where it is.
+    func cancelSong() {
+        guard let run = current else { return }
+        run.cancelled = true
+        let downloading = run.download != nil
+        run.download?.cancel()
+        run.download = nil
+        let resume = run.resume
+        run.resume = nil
+        resume?(nil)
+        var deleted: [String] = []
+        if downloading { deleted.append("the part downloaded") }
+        if let cached = run.cached {
+            LinkCache().forget(file: cached)
+            deleted.append("the download in the cache")
+        }
+        if let folder = run.folder, (try? FileManager.default.removeItem(at: folder)) != nil { deleted.append("its folder in Downloads") }
+        log.notice("the song of a link was stopped: nothing kept, \(deleted.isEmpty ? "nothing to delete" : "deleted " + deleted.joined(separator: ", "), privacy: .public), \(self.queue.count) queued links go on")
+        current = nil
+        progress = nil
+        show(nil)
+        next()
+        if current == nil, let failure { show(failure) }
+        onChange()
+    }
+
+    /// The ✕ of the `2 queued` chip: the links that wait go, and the song that downloads goes on.
+    func dropQueue() {
+        guard !queue.isEmpty else { return }
+        log.notice("dropped \(self.queue.count) queued links, the song that downloads goes on")
+        queue = []
+        if case .addingSong = activity { showAdding(progress) }
+        onChange()
+    }
+
+    /// The ✕ of a link that waits in the queue, in the library's Downloads view.
+    func drop(_ link: String) {
+        guard let at = queue.firstIndex(of: link) else { return }
+        queue.remove(at: at)
+        log.notice("dropped a queued link, \(self.queue.count) left")
+        if case .addingSong = activity { showAdding(progress) }
+        onChange()
+    }
+
+    /// Retry on one failed song in the library's Downloads view.
+    func retry(link: String) {
+        failedSongs.removeAll { $0.link == link }
+        if case .songFailed = activity { show(failure) }
+        _ = start(link)
+    }
+
+    /// The ✕ of one failed song in the library's Downloads view.
+    func dismissFailure(link: String) {
+        failedSongs.removeAll { $0.link == link }
+        if case .songFailed = activity { show(failure) }
+        onChange()
     }
 
     private func showAdding(_ progress: Double?) {
@@ -361,6 +486,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
         guard next != activity else { return }
         activity = next
         onActivity(next)
+        onChange()
     }
 
     // MARK: Links

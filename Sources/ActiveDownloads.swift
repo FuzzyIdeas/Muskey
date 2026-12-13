@@ -1,0 +1,379 @@
+import SwiftUI
+import os
+
+private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
+
+/// The downloads that run, for the top of the library's Downloads view: the albums that are being added and the ones
+/// that ended with failed songs, the song of the link hotkey with the links that wait for it, and its songs that
+/// failed. Each one stops, keeps or deletes the way its pill does, and the pill's Keep and Delete choice is kept here
+/// for both.
+@MainActor final class ActiveDownloads: ObservableObject {
+    static let shared = ActiveDownloads()
+
+    struct Album: Identifiable, Equatable {
+        let id: String
+        /// What Retry adds again, also after the add's job was forgotten.
+        var link = ""
+        var into: URL?
+        var library = false
+        var review = false
+        var title: String
+        var completed: Int
+        var total: Int
+        var progress: Double?
+        var failed: Int
+        /// Songs that finished downloading, which Keep keeps.
+        var finished: Int
+        /// It waits for the album before it.
+        var queued: Bool
+        var running: Bool
+        /// Keep or Delete ends it.
+        var ending: Bool
+        /// It ended with songs that failed, or before any song, and Retry adds it again.
+        var failure: String?
+    }
+
+    struct Song: Equatable {
+        var name: String
+        var progress: Double?
+    }
+
+    struct Failed: Identifiable, Equatable {
+        var id: String { link }
+        let link: String
+        let name: String
+    }
+
+    @Published private(set) var albums: [Album] = []
+    /// Albums whose ✕ was pressed once songs had finished, which show Keep, Delete and Continue.
+    @Published private(set) var choosing: Set<String> = []
+    @Published private(set) var song: Song?
+    @Published private(set) var queued: [String] = []
+    @Published private(set) var failedSongs: [Failed] = []
+
+    /// Keep, Delete or Continue was chosen, or the choice showed, for the pill of that album.
+    var onChoice: (String) -> Void = { _ in }
+    /// Retry of an album that ended with failed songs.
+    var onRetryAlbum: (Album) -> Void = { _ in }
+    /// The ✕ of an album that ended with failed songs, which the pill drops too.
+    var onDismissAlbum: (String) -> Void = { _ in }
+
+    var isEmpty: Bool { albums.isEmpty && song == nil && queued.isEmpty && failedSongs.isEmpty }
+    /// The rows that the view shows.
+    var count: Int { albums.count + (song == nil ? 0 : 1) + queued.count + failedSongs.count }
+
+    // MARK: Albums
+
+    /// The album's job changed.
+    func update(_ job: AlbumJob) {
+        let s = job.status
+        // `muskey --add` stopped with Ctrl-C, and Keep and Delete, end without a row.
+        if s.done, job.cancelled || s.error == nil {
+            albums.removeAll { $0.id == job.id }
+            choosing.remove(job.id)
+            return
+        }
+        let failure: String? = if s.done, s.error != nil {
+            s.failed > 0 ? "\(s.failed) \(s.failed == 1 ? "song" : "songs") failed" : "Adding failed"
+        } else { nil }
+        let album = Album(id: job.id, link: job.link, into: job.into, library: job.library, review: job.review,
+                          title: s.title ?? LinkParse.siteName(job.link), completed: s.completed, total: s.total, progress: s.progress,
+                          failed: s.failed, finished: s.added, queued: !job.started, running: !s.done, ending: job.ending != nil, failure: failure)
+        // The choice goes away once nothing is left to keep or the add ends.
+        if album.finished == 0 || !album.running || album.ending { choosing.remove(job.id) }
+        if let at = albums.firstIndex(where: { $0.id == job.id }) {
+            if albums[at] != album { albums[at] = album }
+        } else {
+            albums.insert(album, at: 0)
+        }
+    }
+
+    /// The ✕ of an album that downloads: before any song finished it stops and deletes everything, and after that it
+    /// asks whether to keep the songs that finished.
+    func stop(_ id: String) {
+        guard let job = AlbumAdder.shared.job(id), !job.status.done else { return }
+        if job.status.added == 0 {
+            log.info("downloads: an album was stopped before any song finished")
+            AlbumAdder.shared.finish(id, keep: false)
+        } else {
+            choosing.insert(id)
+            onChoice(id)
+        }
+    }
+
+    func keep(_ id: String) {
+        choosing.remove(id)
+        AlbumAdder.shared.finish(id, keep: true)
+        onChoice(id)
+    }
+
+    func delete(_ id: String) {
+        choosing.remove(id)
+        AlbumAdder.shared.finish(id, keep: false)
+        onChoice(id)
+    }
+
+    /// Continue: the album goes on, as before the ✕.
+    func resume(_ id: String) {
+        choosing.remove(id)
+        onChoice(id)
+    }
+
+    func retry(_ id: String) {
+        guard let album = albums.first(where: { $0.id == id }) else { return }
+        albums.removeAll { $0.id == id }
+        onRetryAlbum(album)
+    }
+
+    /// The ✕ of an album that ended with failed songs.
+    func dismiss(_ id: String) {
+        forget(id)
+        onDismissAlbum(id)
+    }
+
+    /// Drops the row of an album whose failure was dismissed in the pill.
+    func forget(_ id: String) {
+        albums.removeAll { $0.id == id }
+        choosing.remove(id)
+    }
+
+    /// Rows for renders, without any download.
+    func preview(albums: [Album] = [], choosing: Set<String> = [], song: Song? = nil, queued: [String] = [], failed: [Failed] = []) {
+        self.albums = albums
+        self.choosing = choosing
+        self.song = song
+        self.queued = queued
+        failedSongs = failed
+    }
+
+    // MARK: Songs of the link hotkey
+
+    /// The song of the link hotkey, its queue or its failures changed.
+    func refreshLinks() {
+        let adder = LinkAdder.shared
+        let song = adder.downloading ? Song(name: adder.name, progress: adder.progress) : nil
+        if self.song != song { self.song = song }
+        if queued != adder.queue { queued = adder.queue }
+        let failed = adder.failedSongs.map { Failed(link: $0.link, name: $0.name) }
+        if failedSongs != failed { failedSongs = failed }
+    }
+}
+
+// MARK: The rows
+
+/// The downloads that run, above the songs that wait in the Downloads view.
+struct ActiveDownloadsView: View {
+    @ObservedObject var active: ActiveDownloads
+    @Environment(\.renderingPreview) private var renderingPreview
+    let palette: Palette
+    let width: CGFloat
+    /// The most height that the rows take before they scroll.
+    let maxHeight: CGFloat
+
+    static let rowHeight: CGFloat = 32
+    static let headerHeight: CGFloat = 26
+
+    /// The height that the rows take, which the songs that wait leave to them.
+    static func height(rows: Int, max: CGFloat) -> CGFloat {
+        rows == 0 ? 0 : min(max, headerHeight + CGFloat(rows) * rowHeight + 6)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Downloading")
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(palette.muted)
+                .padding(.horizontal, 14)
+                .frame(height: Self.headerHeight, alignment: .bottomLeading)
+            // Rows that fit show as they are, and only more rows than fit scroll. ImageRenderer draws nothing inside a
+            // scroll view.
+            if renderingPreview || Self.height(rows: active.count, max: .infinity) <= maxHeight {
+                rows
+            } else {
+                ScrollView(.vertical) { rows }
+                    .scrollIndicators(.automatic)
+            }
+        }
+        .frame(width: width, height: Self.height(rows: active.count, max: maxHeight), alignment: .top)
+    }
+
+    private var rows: some View {
+        VStack(spacing: 0) {
+            ForEach(active.albums) { album in
+                AlbumDownloadRow(album: album, choosing: active.choosing.contains(album.id), active: active, palette: palette)
+            }
+            if let song = active.song {
+                row(song.name) {
+                    if let progress = song.progress {
+                        // Rounded down, as on the pill, so it never reads 100% before the end.
+                        DownloadPill(text: "\(Int((progress * 100).rounded(.down)))%", palette: palette)
+                    }
+                    ProgressBar(progress: song.progress, palette: palette)
+                    CloseButton(size: 13, help: "Stop and delete the download") { LinkAdder.shared.cancelSong() }
+                }
+            }
+            ForEach(active.queued, id: \.self) { link in
+                row(Self.shortLink(link), muted: true) {
+                    DownloadPill(text: "Queued", palette: palette)
+                    CloseButton(size: 13, help: "Drop the link") { LinkAdder.shared.drop(link) }
+                }
+            }
+            ForEach(active.failedSongs) { failed in
+                row(failed.name, failed: true) {
+                    DownloadPill(text: "Failed", palette: palette, red: true)
+                    DownloadButton(title: "Retry", palette: palette) { LinkAdder.shared.retry(link: failed.link) }
+                    CloseButton(size: 13, help: "Dismiss") { LinkAdder.shared.dismissFailure(link: failed.link) }
+                }
+            }
+        }
+    }
+
+    /// A link without its scheme and `www.`, as people say it.
+    static func shortLink(_ link: String) -> String {
+        var text = link
+        for prefix in ["https://", "http://", "www."] where text.hasPrefix(prefix) { text = String(text.dropFirst(prefix.count)) }
+        return text
+    }
+
+    private func row(_ title: String, muted: Bool = false, failed: Bool = false, @ViewBuilder trailing: @escaping () -> some View) -> some View {
+        DownloadRow(title: title, muted: muted, failed: failed, palette: palette, trailing: trailing)
+    }
+}
+
+/// An album that is being added, with its ✕, the Keep and Delete choice after it, or its failure with Retry.
+private struct AlbumDownloadRow: View {
+    let album: ActiveDownloads.Album
+    let choosing: Bool
+    let active: ActiveDownloads
+    let palette: Palette
+
+    var body: some View {
+        DownloadRow(title: album.title, muted: false, failed: album.failure != nil, palette: palette) {
+            if let failure = album.failure {
+                DownloadPill(text: failure, palette: palette, red: true)
+                DownloadButton(title: "Retry", palette: palette) { active.retry(album.id) }
+                CloseButton(size: 13, help: "Dismiss") { active.dismiss(album.id) }
+            } else if choosing {
+                let count = album.finished == 1 ? "1 Song" : "\(album.finished) Songs"
+                DownloadButton(title: "Keep \(count)", palette: palette) { active.keep(album.id) }
+                    .help("Stop and keep the songs that finished")
+                DownloadButton(title: "Delete \(count)", palette: palette, red: true) { active.delete(album.id) }
+                    .help("Stop and delete every song of the album")
+                DownloadButton(title: "Continue", palette: palette) { active.resume(album.id) }
+                    .help("Go on adding the album")
+            } else if album.queued {
+                DownloadPill(text: "Queued", palette: palette)
+                CloseButton(size: 13, help: "Stop adding the album") { active.stop(album.id) }
+            } else {
+                if album.total > 0 { DownloadPill(text: "\(album.completed) of \(album.total)", palette: palette) }
+                ProgressBar(progress: album.total > 0 ? album.progress : nil, palette: palette)
+                if album.failed > 0 { DownloadPill(text: "\(album.failed) failed", palette: palette, red: true) }
+                // Keep and Delete end it, which takes a moment, and its ✕ has nothing more to stop.
+                CloseButton(size: 13, help: "Stop adding the album") { active.stop(album.id) }
+                    .opacity(album.ending ? 0 : 1)
+                    .disabled(album.ending)
+            }
+        }
+    }
+}
+
+private struct DownloadRow<Trailing: View>: View {
+    let title: String
+    let muted: Bool
+    let failed: Bool
+    let palette: Palette
+    @ViewBuilder let trailing: () -> Trailing
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .foregroundStyle(failed ? StripColors.text(.red, colorScheme) : muted ? palette.muted : palette.ink)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 8)
+            trailing()
+        }
+        .padding(.horizontal, 14)
+        .frame(height: ActiveDownloadsView.rowHeight)
+        .background(alignment: .bottom) {
+            Rectangle().fill(palette.ink.opacity(0.06)).frame(height: 1).padding(.horizontal, 10)
+        }
+    }
+}
+
+private struct DownloadPill: View {
+    let text: String
+    let palette: Palette
+    var red = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(red ? StripColors.text(.red, colorScheme) : palette.muted)
+            .padding(.horizontal, 8)
+            .frame(height: 20)
+            .background(Capsule().fill(red ? StripColors.tint(.red, strong: false, colorScheme) : palette.ink.opacity(0.07)))
+            .fixedSize()
+    }
+}
+
+private struct DownloadButton: View {
+    let title: String
+    let palette: Palette
+    var red = false
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(red ? StripColors.text(.red, colorScheme) : palette.ink)
+                .padding(.horizontal, 10)
+                .frame(height: 22)
+                .background(Capsule().fill(palette.ink.opacity(hovering ? 0.14 : 0.08)))
+                .contentShape(Capsule())
+                .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .onHover { hovering = $0 }
+    }
+}
+
+/// The part done as a short bar, and a piece that travels while it isn't known.
+private struct ProgressBar: View {
+    let progress: Double?
+    let palette: Palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.renderingPreview) private var renderingPreview
+
+    private static let width: CGFloat = 90
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Capsule().fill(palette.ink.opacity(0.1))
+            if let progress {
+                Capsule()
+                    .fill(palette.accent)
+                    .frame(width: max(3, Self.width * min(1, max(0, progress))))
+                    .animation(.linear(duration: 0.2), value: progress)
+            } else {
+                TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion || renderingPreview)) { context in
+                    let turn = renderingPreview || reduceMotion ? 0.35 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
+                    Capsule()
+                        .fill(palette.accent)
+                        .frame(width: 24)
+                        .offset(x: (Self.width + 24) * turn - 24)
+                }
+            }
+        }
+        .frame(width: Self.width, height: 3)
+        .clipShape(Capsule())
+    }
+}

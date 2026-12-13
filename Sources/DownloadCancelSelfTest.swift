@@ -1,0 +1,272 @@
+import AVFoundation
+import Foundation
+
+/// `--download-cancel-selftest`: the ✕ of downloads, with a stand-in for yt-dlp that writes a short song for links
+/// named `fast`, writes part of one and waits for links named `slow`, does the same and ignores the signal that ends it
+/// for links named `stuck`, and fails for links named `fail`. Everything goes into a temporary folder: the cache of
+/// links, the work folders of albums and the folders that songs are added to.
+enum DownloadCancelSelfTest {
+    static func run() -> Never {
+        Task { @MainActor in
+            var failures: Int32 = 0
+            func report(_ ok: Bool, _ line: String) {
+                if !ok { failures += 1 }
+                print((ok ? "PASS  " : "FAIL  ") + line)
+            }
+            let root = FileManager.default.temporaryDirectory.appending(path: "muskey-cancel-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: root) }
+            guard prepare(root) else {
+                print("FAIL  the stand-in for yt-dlp couldn't be written")
+                exit(1)
+            }
+            await albums(root, report: report)
+            await links(root, report: report)
+            try? FileManager.default.removeItem(at: root)
+            exit(failures)
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(240))
+        print("FAIL  the self-test took longer than 4 minutes")
+        exit(2)
+    }
+
+    /// The song, the stand-in for yt-dlp and the folders.
+    @MainActor private static func prepare(_ root: URL) -> Bool {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let song = root.appending(path: "song.m4a")
+        guard writeSong(song) else { return false }
+        let script = root.appending(path: "yt-dlp")
+        let text = fakeDownloader.replacingOccurrences(of: "__SONG__", with: song.path)
+        guard (try? text.write(to: script, atomically: true, encoding: .utf8)) != nil,
+              (try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)) != nil
+        else { return false }
+        Downloader.override = script
+        AlbumAdder.testWorks = root.appending(path: "works")
+        LinkCache.testFolder = root.appending(path: "links")
+        return true
+    }
+
+    /// Two seconds of a tone as AAC in an M4A, which AVFoundation tags and copies like a downloaded song.
+    private static func writeSong(_ url: URL) -> Bool {
+        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 128_000]
+        guard let file = try? AVAudioFile(forWriting: url, settings: settings),
+              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 88200)
+        else { return false }
+        buffer.frameLength = 88200
+        for channel in 0 ..< Int(file.processingFormat.channelCount) {
+            for frame in 0 ..< Int(buffer.frameLength) {
+                buffer.floatChannelData?[channel][frame] = 0.2 * sin(Float(frame) * 2 * .pi * 440 / 44100)
+            }
+        }
+        return (try? file.write(from: buffer)) != nil
+    }
+
+    private static let fakeDownloader = #"""
+    #!/bin/bash
+    song="__SONG__"
+    out=""; dump=0; info=0; prev=""; link=""
+    for a in "$@"; do
+      [ "$prev" = "-o" ] && out="$a"
+      [ "$a" = "--dump-single-json" ] && dump=1
+      [ "$a" = "--write-info-json" ] && info=1
+      prev="$a"; link="$a"
+    done
+    name="${link##*[=/]}"
+    entry() { printf '{"url":"https://example.com/song/%s","title":"%s","duration":2}' "$1" "$2"; }
+    if [ $dump = 1 ]; then
+      case "$link" in
+        *slowonly*) entries="[$(entry slowX1 'Slow One'),$(entry slowX2 'Slow Two')]";;
+        *stuck*) entries="[$(entry fast1 'Fast One'),$(entry stuck2 'Stuck Two')]";;
+        *failing*) entries="[$(entry fast1 'Fast One'),$(entry fail2 'Failed Two')]";;
+        *playlist*) entries="[$(entry fast1 'Fast One'),$(entry slow2 'Slow Two'),$(entry slow3 'Slow Three')]";;
+      esac
+      case "$link" in
+        *playlist*) printf '{"_type":"playlist","title":"Album - Harbour Lights","uploader":"Mira Vale","entries":%s}\n' "$entries";;
+        *) printf '{"title":"Song %s","uploader":"Mira Vale","duration":2,"webpage_url":"%s"}\n' "$name" "$link";;
+      esac
+      exit 0
+    fi
+    file=$(printf '%s' "$out" | sed 's/%(ext)s/m4a/')
+    case "$name" in
+      fail*)
+        echo "ERROR: [example] $name: this song can't be downloaded" >&2
+        exit 1;;
+      stuck*)
+        trap '' TERM
+        head -c 4000 /dev/zero > "$file.part"; echo 'muskey-info {"duration":2}'
+        echo "muskey-progress 400 4000 NA"
+        sleep 40
+        exit 1;;
+      slow*)
+        if [ $info = 1 ]; then head -c 4000 /dev/zero > "$file"; echo 'muskey-title {"title":"Slow"}'; else head -c 4000 /dev/zero > "$file.part"; echo 'muskey-info {"duration":2}'; fi
+        echo "muskey-progress 400 4000 NA"
+        exec sleep 60;;
+      *)
+        cp "$song" "$file"
+        if [ $info = 1 ]; then printf '{"title":"Song %s","uploader":"Mira Vale"}' "$name" > "${file%.m4a}.info.json"; echo "muskey-title {\"title\":\"Song $name\"}"; else echo 'muskey-info {"duration":2}'; fi
+        echo "muskey-progress 4000 4000 NA"
+        echo "muskey-file $file"
+        exit 0;;
+    esac
+    """#
+
+    /// Waits until `condition` holds, for at most `seconds`.
+    @MainActor private static func wait(_ seconds: Double, _ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !condition() {
+            guard Date() < deadline else { return false }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return true
+    }
+
+    private static func files(in folder: URL) -> [String] {
+        let base = folder.resolvingSymlinksInPath().path
+        let all = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
+        return all.filter { !$0.hasDirectoryPath }.map { String($0.resolvingSymlinksInPath().path.dropFirst(base.count + 1)) }.sorted()
+    }
+
+    // MARK: Albums
+
+    @MainActor private static func albums(_ root: URL, report: (Bool, String) -> Void) async {
+        let adder = AlbumAdder.shared
+        let active = ActiveDownloads.shared
+        // The library's Downloads view follows each add, as the app wires it.
+        adder.onChange = { active.update($0) }
+        var retried: ActiveDownloads.Album?
+        active.onRetryAlbum = { retried = $0 }
+        let link = "https://music.youtube.com/playlist?list=OLAK5uy_cancel"
+        func row(_ job: AlbumJob) -> ActiveDownloads.Album? { active.albums.first { $0.id == job.id } }
+
+        // Keep, once the first song finished and two still download: the ✕ asks, and Keep writes only that song.
+        let keepInto = root.appending(path: "keep")
+        let kept = adder.add(link, into: keepInto)
+        let finished = await wait(20) { kept.status.added >= 1 && (kept.status.tracks ?? []).contains { $0.state == .downloading } }
+        report(finished, "album keep       the first song finished while two download (\(kept.status.added) finished)")
+        report(row(kept).map { $0.running && $0.finished == 1 && $0.total == 3 } == true,
+               "album keep       the Downloads view lists the add: \(row(kept).map { "\($0.completed) of \($0.total), \($0.finished) finished" } ?? "no row")")
+        let work = AlbumAdder.workFolder(for: kept)
+        let parts = files(in: work).filter { $0.hasSuffix(".part") }
+        active.stop(kept.id)
+        report(active.choosing.contains(kept.id) && !kept.cancelled, "album keep       the ✕ asks Keep or Delete once a song finished, and the add goes on")
+        active.keep(kept.id)
+        let keptEnded = await wait(15) { kept.status.done }
+        let keptSongs = await AlbumDownload.songs(in: keepInto)
+        report(keptEnded && kept.status.ended == .kept && keptSongs.map(\.title) == ["Fast One"] && kept.files.count == 1,
+               "album keep       only the finished song is in the album: \(keptSongs.map(\.title)), ended \(kept.status.ended?.rawValue ?? "no")")
+        let leftParts = files(in: work)
+        report(!parts.isEmpty && leftParts.allSatisfy { $0.hasSuffix(".part") } && !leftParts.contains { $0.hasPrefix("1.") },
+               "album keep       the work folder keeps only the parts of the songs that didn't finish: \(leftParts)")
+        report(kept.status.tracks?.map(\.state) == [.done, .waiting, .waiting] && kept.status.error == nil && kept.status.stopped == nil,
+               "album keep       the songs that didn't finish wait, with no error: \(kept.status.tracks?.map { "\($0.state)" } ?? [])")
+        report(row(kept) == nil && !active.choosing.contains(kept.id), "album keep       the Downloads view drops the add once Keep ended it")
+
+        // Delete, once a song finished: nothing of the album is left, neither its songs nor its work folder.
+        let deleteInto = root.appending(path: "delete")
+        let deleted = adder.add(link, into: deleteInto)
+        let deleteStarted = await wait(20) { deleted.status.added >= 1 }
+        let deleteWork = AlbumAdder.workFolder(for: deleted)
+        active.stop(deleted.id)
+        active.delete(deleted.id)
+        let deleteEnded = await wait(15) { deleted.status.done }
+        report(deleteStarted && deleteEnded && deleted.status.ended == .deleted && files(in: deleteInto).isEmpty
+            && !FileManager.default.fileExists(atPath: deleteWork.path)
+            && ((try? FileManager.default.contentsOfDirectory(atPath: deleteInto.path)) ?? []).isEmpty,
+            "album delete     no song, no folder and no work folder left: \(files(in: deleteInto))")
+        report(row(deleted) == nil, "album delete     the Downloads view drops the add once Delete ended it")
+
+        // Keep while a run of yt-dlp ignores the signal that ends it: the add still ends, within seconds.
+        let stuck = adder.add("https://music.youtube.com/playlist?list=OLAK5uy_stuck", into: root.appending(path: "stuck"))
+        _ = await wait(20) { stuck.status.added >= 1 && (stuck.status.tracks ?? []).contains { $0.state == .downloading } }
+        let pressed = Date()
+        active.stop(stuck.id)
+        active.keep(stuck.id)
+        let stuckEnded = await wait(25) { stuck.status.done }
+        let stuckSongs = await AlbumDownload.songs(in: root.appending(path: "stuck"))
+        report(stuckEnded && stuck.status.ended == .kept && stuckSongs.map(\.title) == ["Fast One"],
+               String(format: "album stuck      Keep ended an add whose song didn't stop, in %.0f s, keeping %@", Date().timeIntervalSince(pressed), stuckSongs.map(\.title).description))
+
+        // An add that ended with a failed song stays in the Downloads view until its ✕ or Retry.
+        let failing = adder.add("https://music.youtube.com/playlist?list=OLAK5uy_failing", into: root.appending(path: "failing"))
+        _ = await wait(20) { failing.status.done }
+        report(row(failing)?.failure == "1 song failed", "album failure    the Downloads view keeps the add with \(row(failing)?.failure ?? "no row")")
+        active.retry(failing.id)
+        report(row(failing) == nil && retried?.link == failing.link && retried?.into == failing.into, "album failure    Retry adds the same link into the same folder again")
+        active.update(failing)
+        active.dismiss(failing.id)
+        report(row(failing) == nil, "album failure    its ✕ dismisses it")
+
+        // The ✕ before any song finished deletes at once, without asking.
+        let early = adder.add("https://music.youtube.com/playlist?list=OLAK5uy_slowonly", into: root.appending(path: "early"))
+        let earlyStarted = await wait(20) { (early.status.tracks ?? []).contains { $0.state == .downloading } && !files(in: AlbumAdder.workFolder(for: early)).isEmpty }
+        active.stop(early.id)
+        let earlyEnded = await wait(15) { early.status.done }
+        report(earlyStarted && earlyEnded && !active.choosing.contains(early.id) && early.status.ended == .deleted
+            && !FileManager.default.fileExists(atPath: AlbumAdder.workFolder(for: early).path) && files(in: root.appending(path: "early")).isEmpty,
+            "album early      the ✕ before any song finished deletes the parts without asking")
+
+        // An album that waits for the one before it ends at once.
+        let first = adder.add("https://music.youtube.com/playlist?list=OLAK5uy_slowonly", into: root.appending(path: "first"))
+        let queued = adder.add(link, into: root.appending(path: "queued"))
+        active.stop(queued.id)
+        report(!queued.started || queued.status.done, "album queued     the ✕ of an album that waits ends it at once (done: \(queued.status.done))")
+        adder.finish(first.id, keep: false)
+        _ = await wait(15) { first.status.done }
+        report(files(in: root.appending(path: "queued")).isEmpty && files(in: root.appending(path: "first")).isEmpty, "album queued     neither album left a file")
+    }
+
+    // MARK: Songs of the link hotkey
+
+    @MainActor private static func links(_ root: URL, report: (Bool, String) -> Void) async {
+        let adder = LinkAdder.shared
+        let library = root.appending(path: "library")
+        try? FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        adder.place = { LinkAdder.Place(root: library, kind: .folder) }
+        let cache = LinkCache()
+        func partsOf(_ link: String) -> [String] {
+            let key = LinkDownload.key(URL(string: link)!)
+            return ((try? FileManager.default.contentsOfDirectory(atPath: cache.folder.path)) ?? []).filter { $0.hasPrefix("page-\(key)") || $0.hasPrefix("link-\(key)") }
+        }
+
+        // A song that downloads, with two links that wait for it: dropping one leaves the song and the other link.
+        let slow = "https://example.com/song/slowA", next = "https://example.com/song/fastB", dropped = "https://example.com/song/fastC"
+        adder.add(text: slow)
+        adder.add(text: next)
+        adder.add(text: dropped)
+        let writing = await wait(15) { !partsOf(slow).isEmpty }
+        ActiveDownloads.shared.refreshLinks()
+        report(writing && ActiveDownloads.shared.song != nil && ActiveDownloads.shared.queued == [next, dropped],
+               "link queue       a song downloads with two links queued, as the Downloads view lists them")
+        adder.drop(dropped)
+        report(adder.queue == [next] && adder.downloading && !partsOf(slow).isEmpty, "link queue       dropping a queued link leaves the song that downloads")
+
+        // The ✕ of the song: its part and the page's details go, and the next link starts.
+        adder.cancelSong()
+        let gone = await wait(5) { partsOf(slow).isEmpty }
+        report(gone && !cache.has(URL(string: slow)!), "link cancel      a stopped song leaves no file in the cache of links: \(partsOf(slow))")
+        let nextDone = await wait(20) { !adder.busy }
+        let added = files(in: library)
+        report(nextDone && added.count == 1 && added[0].hasSuffix(".m4a"), "link cancel      the next queued link was added after the stop: \(added)")
+
+        // The ✕ of the queue chip: the links that wait go, and the song that downloads goes on.
+        let second = "https://example.com/song/slowD"
+        adder.add(text: second)
+        adder.add(text: "https://example.com/song/fastE")
+        _ = await wait(15) { !partsOf(second).isEmpty }
+        adder.dropQueue()
+        report(adder.queue.isEmpty && adder.downloading && !partsOf(second).isEmpty, "link queue       the queue's ✕ leaves the song that downloads")
+        adder.cancelSong()
+        _ = await wait(5) { partsOf(second).isEmpty && !adder.busy }
+        report(partsOf(second).isEmpty && !adder.busy && files(in: library) == added, "link cancel      nothing more was added: \(files(in: library))")
+
+        // A song that failed stays until its ✕, also after another song was added.
+        adder.add(text: "https://example.com/song/failF")
+        _ = await wait(15) { !adder.busy }
+        adder.add(text: "https://example.com/song/fastG")
+        _ = await wait(20) { !adder.busy }
+        ActiveDownloads.shared.refreshLinks()
+        report(adder.failedSongs.count == 1 && ActiveDownloads.shared.failedSongs.count == 1, "link failure     a failed song stays after the next song was added")
+        adder.dismissFailure(link: "https://example.com/song/failF")
+        report(adder.failedSongs.isEmpty, "link failure     its ✕ dismisses it")
+    }
+}

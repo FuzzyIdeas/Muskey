@@ -1,15 +1,23 @@
 import AppKit
 import SwiftUI
 
-/// A pill at the top right of the screen for a song that Muskey opens: a link that downloads, with its progress, or a
-/// failure, in red, with the action that recovers from it and a button that dismisses it. A song that plays opens the
-/// HUD, which takes the pill's place.
+/// A pill at the top right of the screen for a song that Muskey opens: a link that downloads, with its progress and a
+/// ✕ that stops it, or a failure, in red, with the action that recovers from it and a ✕ that dismisses it. A song that
+/// plays opens the HUD, which takes the pill's place.
 final class ActivityPill {
     var onRetry: () -> Void = {}
     var onInstall: () -> Void = {}
     var onDismiss: () -> Void = {}
     var onReveal: () -> Void = {}
     var onSettings: () -> Void = {}
+    /// The ✕ of a download that runs, with what the pill showed when it was pressed.
+    var onStop: (OpenActivity) -> Void = { _ in }
+    /// The ✕ of the `2 queued` chip.
+    var onDropQueue: () -> Void = {}
+    /// Keep, Delete and Continue on an album whose ✕ was pressed once songs had finished.
+    var onKeep: () -> Void = {}
+    var onDelete: () -> Void = {}
+    var onContinue: () -> Void = {}
 
     private let model = ActivityPillModel()
     private static let size = CGSize(width: 460, height: 64)
@@ -33,6 +41,14 @@ final class ActivityPill {
         model.install = { [weak self] in self?.onInstall() }
         model.reveal = { [weak self] in self?.onReveal() }
         model.settings = { [weak self] in self?.onSettings() }
+        model.stop = { [weak self] in
+            guard let self, let activity = model.activity else { return }
+            onStop(activity)
+        }
+        model.dropQueue = { [weak self] in self?.onDropQueue() }
+        model.keep = { [weak self] in self?.onKeep() }
+        model.delete = { [weak self] in self?.onDelete() }
+        model.resume = { [weak self] in self?.onContinue() }
         model.dismiss = { [weak self] in
             self?.show(nil)
             self?.onDismiss()
@@ -69,6 +85,11 @@ final class ActivityPillModel: ObservableObject {
     var dismiss: () -> Void = {}
     var reveal: () -> Void = {}
     var settings: () -> Void = {}
+    var stop: () -> Void = {}
+    var dropQueue: () -> Void = {}
+    var keep: () -> Void = {}
+    var delete: () -> Void = {}
+    var resume: () -> Void = {}
 }
 
 struct ActivityPillView: View {
@@ -91,10 +112,11 @@ struct ActivityPillView: View {
 
     @ViewBuilder private func pill(_ activity: OpenActivity) -> some View {
         switch activity {
-        case let .opening(_, name, _, progress):
-            working(name, progress: progress)
+        case let .opening(step, name, _, progress):
+            // A file on a network volume reads before it plays, and nothing of it is deleted.
+            working(name, progress: progress, stop: step == .reading ? "Stop opening the song" : "Stop and delete the download")
         case let .installing(progress):
-            working("yt-dlp", progress: progress)
+            working("yt-dlp", progress: progress, stop: "Stop installing yt-dlp")
         case let .failed(name):
             failure(name) { button("Retry", action: model.retry) }
         case let .needsDownloader(name):
@@ -115,14 +137,20 @@ struct ActivityPillView: View {
             done("\(name) recovered") { button("Play", action: model.reveal) }
         case let .recordingFailed(name):
             failure("Saving \(name) failed") { button("Retry", action: model.retry) }
-        case let .addingAlbum(name, detail, progress):
-            working("Adding \(name)", progress: progress, detail: detail)
+        case let .addingAlbum(name, detail, progress, stoppable):
+            working("Adding \(name)", progress: progress, detail: detail, stop: stoppable ? "Stop adding the album" : nil)
+        case let .albumChoice(name, songs):
+            choice(name, songs: songs)
+        case let .albumKept(name, songs, inDownloads):
+            done("\(songs) \(songs == 1 ? "song" : "songs") of \(name) added") {
+                button(inDownloads ? "Show in Finder" : "Show in Library", action: model.reveal)
+            }
         case let .albumAdded(name, inDownloads):
             done(inDownloads ? "\(name) added to Downloads" : "\(name) added") { button(inDownloads ? "Show in Finder" : "Show in Library", action: model.reveal) }
         case let .albumFailed(name):
             failure("Adding \(name) failed") { button("Retry", action: model.retry) }
         case let .addingSong(name, progress, queued):
-            working("Adding \(name)", progress: progress, queued: queued)
+            working("Adding \(name)", progress: progress, queued: queued, stop: "Stop and delete the download")
         case let .songAdded(name):
             done("\(name) added") { button("Show in Library", action: model.reveal) }
         case let .songWaiting(name):
@@ -138,7 +166,9 @@ struct ActivityPillView: View {
         }
     }
 
-    private func working(_ name: String, progress: Double?, detail: String? = nil, queued: Int = 0) -> some View {
+    /// A download that runs, or a save. `stop` is the tooltip of the ✕ that stops a download; a save has none, since
+    /// the HUD cancels it.
+    private func working(_ name: String, progress: Double?, detail: String? = nil, queued: Int = 0, stop: String? = nil) -> some View {
         HStack(spacing: 8) {
             ProgressRing(progress: progress)
                 .frame(width: 14, height: 14)
@@ -151,20 +181,68 @@ struct ActivityPillView: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
-            // More links copied while this one downloads, which download after it.
+            // More links copied while this one downloads, which download after it. Their ✕ drops them, and the song
+            // that downloads goes on.
             if queued > 0 {
-                Text("\(queued) queued")
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 7)
-                    .frame(height: 18)
-                    .background(Capsule().fill(.primary.opacity(0.08)))
-                    .fixedSize()
+                HStack(spacing: 4) {
+                    Text("\(queued) queued")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    Button(action: model.dropQueue) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 7, weight: .heavy))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 12, height: 12)
+                            .background(Circle().fill(.primary.opacity(0.08)))
+                            .contentShape(Circle().inset(by: -3))
+                    }
+                    .buttonStyle(.plain)
+                    .focusable(false)
+                    .help("Drop the queued links")
+                    .accessibilityLabel("Drop the queued links")
+                }
+                .padding(.leading, 7)
+                .padding(.trailing, 3)
+                .frame(height: 18)
+                .background(Capsule().fill(.primary.opacity(0.08)))
+                .fixedSize()
             }
         }
         .font(.system(size: 12, weight: .semibold, design: .rounded))
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .modifier(PillGlass(preview: renderingPreview, scheme: colorScheme))
+        .overlay(alignment: .topLeading) {
+            if let stop {
+                CloseButton(size: 13, help: stop, action: model.stop)
+                    .offset(x: -4, y: -4)
+            }
+        }
+    }
+
+    /// The ✕ of an album once songs had finished: Keep writes those songs into the album, Delete deletes every song of
+    /// the add, and Continue goes back to the add, which runs on meanwhile.
+    private func choice(_ name: String, songs: Int) -> some View {
+        let count = songs == 1 ? "1 Song" : "\(songs) Songs"
+        return HStack(spacing: 8) {
+            ProgressRing(progress: nil)
+                .frame(width: 14, height: 14)
+            Text(name)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+            button("Keep \(count)", action: model.keep)
+                .help("Stop and keep the songs that finished")
+            Button("Delete \(count)", role: .destructive, action: model.delete)
+                .controlSize(.small)
+                .buttonBorderShape(.capsule)
+                .help("Stop and delete every song of the album")
+            button("Continue", action: model.resume)
+                .help("Go on adding the album")
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .padding(.vertical, 5)
         .modifier(PillGlass(preview: renderingPreview, scheme: colorScheme))
     }
 

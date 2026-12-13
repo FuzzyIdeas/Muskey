@@ -151,7 +151,23 @@ import SwiftUI
             list.table.update(draft: "Harbo")
             write(HUDView(model: hud).frame(width: HUDPanel.size.width, height: HUDPanel.size.height).background(backdrop(scheme)), "tags-downloads-typed", scheme)
 
+            // The downloads that run, above the songs that wait: an album, one after its ✕, one that failed, the song of
+            // the link hotkey, a link that waits for it and a song that failed.
+            let active = ActiveDownloads.shared
+            typealias Album = ActiveDownloads.Album
+            active.preview(albums: [Album(id: "a", title: "Top songs", completed: 112, total: 114, progress: 0.98, failed: 2, finished: 110, queued: false,
+                                          running: true, ending: false, failure: nil),
+                                    Album(id: "b", title: "Harbour Lights", completed: 3, total: 12, progress: 0.27, failed: 0, finished: 3, queued: false,
+                                          running: true, ending: false, failure: nil),
+                                    Album(id: "c", title: "Northern Line Sessions", completed: 9, total: 9, progress: 1, failed: 2, finished: 7, queued: false,
+                                          running: false, ending: false, failure: "2 songs failed")],
+                           choosing: ["b"], song: ActiveDownloads.Song(name: "Paper Lanterns", progress: 0.45),
+                           queued: ["https://www.youtube.com/watch?v=Hx3kq9TzP1c"], failed: [ActiveDownloads.Failed(link: "x", name: "Saltwater")])
+            write(HUDView(model: hud).frame(width: HUDPanel.size.width, height: HUDPanel.size.height).background(backdrop(scheme)), "tags-downloads-active", scheme)
             list.preview(rows: [])
+            write(HUDView(model: hud).frame(width: HUDPanel.size.width, height: HUDPanel.size.height).background(backdrop(scheme)), "tags-downloads-active-only", scheme)
+            active.preview()
+
             write(HUDView(model: hud).frame(width: HUDPanel.size.width, height: HUDPanel.size.height).background(backdrop(scheme)), "tags-downloads-empty", scheme)
         }
 

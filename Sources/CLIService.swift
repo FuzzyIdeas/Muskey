@@ -600,11 +600,22 @@ extension DetectedKey {
             job.step = step == .converting ? "Converting" : "Downloading"
             job.progress = progress
         }
-        job.onCancel = { download.cancel() }
         let song: FilePlayer.Song? = await withCheckedContinuation { continuation in
-            download.start { continuation.resume(returning: $0) }
+            // A download that was cancelled hands nothing over, so the cancel hands nil over in its place.
+            var resumed = false
+            let resume = { (song: FilePlayer.Song?) in
+                guard !resumed else { return }
+                resumed = true
+                continuation.resume(returning: song)
+            }
+            job.onCancel = {
+                download.cancel()
+                resume(nil)
+            }
+            download.start { resume($0) }
         }
         job.onCancel = {}
+        if job.cancelled { throw CancellationError() }
         try Task.checkCancellation()
         guard var song else { throw Failure("the link couldn't be downloaded") }
         song.name = SongName.link(url)
