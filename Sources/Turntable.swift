@@ -457,8 +457,10 @@ private struct GrooveButtons: View {
     static let inner: CGFloat = 0.75
     /// Degrees on each side of the top or the bottom, which leave previous and next on the sides clear.
     static let half: Double = 40
-    /// Where the glyphs sit, against the record's radius.
-    static let glyphRadius: CGFloat = 0.83
+    /// Where the glyphs sit, against the record's radius: halfway across the arc.
+    static let glyphRadius: CGFloat = (1 + inner) / 2
+    /// The glyphs' size against the arc's width, which leaves a margin on both sides of them.
+    static let glyphShare: CGFloat = 0.45
 
     private func shape(top: Bool) -> GrooveArcShape { GrooveArcShape(inner: Self.inner, top: top, half: Self.half) }
 
@@ -490,11 +492,10 @@ private struct GrooveButtons: View {
             ZStack {
                 shape(top: top).fill(StripColors.tint(.red, strong: true, colorScheme).opacity(lit ? 0.55 : 0))
                 Image(systemName: button.symbol)
-                    .font(.system(size: min(glyph, diameter * (1 - Self.inner) / 2 * 0.7), weight: .bold))
+                    .font(.system(size: min(glyph, diameter * (1 - Self.inner) / 2 * Self.glyphShare), weight: .bold))
                     .foregroundStyle(.white.opacity(lit ? 1 : 0.85))
                     .shadow(color: .black.opacity(0.4), radius: 2)
                     .help(button.help)
-                    // A little in from the middle of the arc, which keeps the taller glyphs off the record's edge.
                     .offset(y: (top ? -1 : 1) * diameter / 2 * Self.glyphRadius)
             }
             .frame(width: diameter, height: diameter)
