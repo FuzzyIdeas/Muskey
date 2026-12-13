@@ -2310,6 +2310,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             log("jump to: playing \(library.urls(target).count) songs")
             open(library.urls(target))
+            // The library moves to the album of the song or of the album, in the view that shows.
+            if case .artist = target { return }
+            if let url = library.urls(target).first { model.library.follow(url) }
         }
         jump.model.queue = { [weak self] target, library in
             self?.log("jump to: adding \(library.urls(target).count) songs to the queue")

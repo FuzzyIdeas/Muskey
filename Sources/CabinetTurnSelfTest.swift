@@ -114,6 +114,19 @@ enum CabinetTurnSelfTest {
         model.toggleBack()
         report(!model.turned, "cover turn: T on the back turns it back")
 
+        // Jump to plays a song of another album: the turned cover turns back and that album comes to the front.
+        model.flow.jump(to: 2)
+        model.toggleBack()
+        model.follow(albums[4].songs[1].url)
+        report(!model.turned && model.flow.front == 4, "jump to: a song of album 5 brings it to the front (album \(model.flow.front + 1))")
+        model.toggleBack()
+        model.follow(albums[4].songs[2].url)
+        report(model.turned && model.flow.front == 4, "jump to: a song of the turned album leaves its songs showing")
+        model.toggleBack()
+        model.follow(URL(fileURLWithPath: "/music/B/elsewhere.m4a"))
+        report(model.flow.front == 4 && model.view == .albums, "jump to: a song that the view doesn't show leaves the library where it was")
+
+        model.flow.jump(to: 5)
         model.flow.holdFlip(id: albums[5].id, at: 0.4)
         report(model.turned && !model.flow.backReady && abs(model.flow.turn - 72) < 1e-9,
                String(format: "cover turn: --cover-flipped 0.4 holds it at %.0f°, with its list still closed", model.flow.turn))
@@ -122,6 +135,8 @@ enum CabinetTurnSelfTest {
         model.view = .albums
         model.layout = .grid
         report(!model.toggleBack() && !model.turns, "cover turn: the grid and its upright riffle don't turn covers")
+        model.follow(albums[1].songs[0].url)
+        report(model.flow.front == 1, "jump to: the grid picks the album of the song (album \(model.flow.front + 1))")
         model.layout = .riffle
         model.toggleBack()
         model.closed()

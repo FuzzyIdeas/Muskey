@@ -326,12 +326,37 @@ struct LibraryArtist: Identifiable, Equatable {
         if view != .artists { view = .artists } else { arrange(switching: true) }
     }
 
-    private func revealIfRead() {
-        guard let path = revealing, view == .albums else { return }
+    /// Jump to played a song or an album: the riffle moves to its album as a click on its sleeve moves it, turning a
+    /// turned cover back on the way, and the grid picks it. The view stays as it is, so an album that it doesn't show
+    /// (in Artists under another artist, or in Recents) leaves the library where it was. A turned cover of the same album
+    /// stays turned, with the song that plays marked on it.
+    func follow(_ url: URL) {
+        guard isOpen, view == .albums || view == .artists else { return }
+        guard let index = shownIndex(of: url.standardizedFileURL.path) else {
+            return log("albums: the album that Jump to played isn't in \(view == .albums ? "Albums" : "this artist's albums"), so the library stays")
+        }
+        let album = shown[index]
+        guard riffles else {
+            log("albums: \(album.title) picked in the grid after Jump to")
+            return select(index)
+        }
+        // In front and standing still: nothing moves. A flow on its way to another album comes back to it.
+        guard index != flow.front || flow.motion.mode != .idle else { return }
+        log("albums: \(album.title) brought to the front after Jump to")
+        if flow.flippedID != album.id { flow.unflip(animated: true) }
+        flow.goTo(index)
+    }
+
+    /// The album in `shown` of a song, or of an album folder, by its path, as Show in Library and Jump to find it.
+    private func shownIndex(of path: String) -> Int? {
         let folder = path.hasSuffix("/") ? path : path + "/"
-        guard let index = shown.firstIndex(where: { album in
+        return shown.firstIndex { album in
             album.songs.contains { let song = $0.url.standardizedFileURL.path; return song == path || song.hasPrefix(folder) }
-        }) else { return }
+        }
+    }
+
+    private func revealIfRead() {
+        guard let path = revealing, view == .albums, let index = shownIndex(of: path) else { return }
         revealing = nil
         log("albums: \(shown[index].title) shown from the library")
         if index != flow.front { flow.jump(to: index) }
@@ -3424,6 +3449,8 @@ final class CabinetInputView: NSView {
 extension AlbumCabinetModel {
     /// Albums for renders, without reading the folders.
     func preview(albums: [MacAlbum], status: Status) {
+        // A preview stands for an open library, which Jump to moves.
+        isOpen = true
         apply(albums, pending: 0, noFolders: status == .noFolders)
     }
 
