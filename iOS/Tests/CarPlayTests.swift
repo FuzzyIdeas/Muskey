@@ -565,6 +565,36 @@ final class CarPlayTests: XCTestCase {
         XCTAssertFalse(homeLabels(controller).contains("Singles, Nadia Lark"), "the album takes its first song back from Singles")
     }
 
+    /// Singles and Live come after the artist's albums, as on the iPhone, and their tiles name the artist. A tap plays the
+    /// shelf, and a second tap only shows Now Playing.
+    func testShelvesNameTheirArtistAndPlay() async throws {
+        func single(_ artist: String, _ title: String) -> Song {
+            Song(id: "local:Singles/\(artist)/\(title).m4a", source: .local(path: "Singles/\(artist)/\(title).m4a"), title: title,
+                 artist: artist, album: title, trackNumber: 1, discNumber: 1, duration: 200, size: 1)
+        }
+        let lantern = single("Ines Moor", "Lantern")
+        model.library.localSongs.append(contentsOf: [single("Nadia Lark", "Fresh"), single("Ines Moor", "Anchor"), lantern,
+                                                     single("Ines Moor", "Harbour (Live at the Pier)")])
+        try await waitFor("the shelves") { homeTitles(controller).joined().contains("Nadia Lark Singles") }
+        XCTAssertEqual(Array(homeTitles(controller).joined()),
+                       ["Recents", "Queue", "Artists", "Albums", "Low Tide", "Ines Moor Singles", "Ines Moor Live", "Quiet Engines",
+                        "Nadia Lark Singles", "Field Notes"])
+        XCTAssertTrue(homeLabels(controller).contains("Singles, Ines Moor"))
+
+        let singles = AlbumShelves.id(artist: "Ines Moor", shelf: .singles)
+        let row = try XCTUnwrap(controller.home.sections[0].items.first as? CPListImageRowItem)
+        row.listImageRowHandler?(row, 5) {}
+        XCTAssertTrue(navigation.topTemplate === controller.nowPlaying)
+        try await waitFor("Anchor to play") { model.player.song?.title == "Anchor" }
+        XCTAssertEqual(model.player.context, .album(id: singles))
+        await model.player.play(lantern, context: .album(id: singles))
+        navigation.pop(to: controller.home, animated: false, completion: nil)
+        row.listImageRowHandler?(row, 5) {}
+        XCTAssertTrue(navigation.topTemplate === controller.nowPlaying)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(model.player.song?.title, "Lantern", "the shelf that plays isn't started over")
+    }
+
     func testHiddenAlbumLeavesTheCar() async throws {
         try await waitFor("Quiet Engines") { homeTitles(controller).joined().contains("Quiet Engines") }
         let album = try XCTUnwrap(model.library.album(id: songs[7].albumID))

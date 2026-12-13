@@ -356,10 +356,14 @@ final class CarPlayController: NSObject {
     }
 
     /// An album, or a song, that only a Mac that doesn't answer can play shows dimmed, and a tap does nothing.
+    ///
+    /// Singles and Live put the artist's name before their own: a tile has one line of text and the grids have no artist
+    /// headings, so every artist's shelf would read the same.
     private func albumElement(_ album: Album) -> CPListImageRowItemImageGridElement {
         let size = CPListImageRowItemImageGridElement.maximumImageSize
+        let title = album.shelf == nil ? album.title : "\(album.artist) \(album.title)"
         let element = CPListImageRowItemImageGridElement(image: cover(for: album.coverSong, size: size), imageShape: .roundedRectangle,
-                                                         title: album.title, accessorySymbolName: nil)
+                                                         title: title, accessorySymbolName: nil)
         element.isEnabled = album.songs.contains(where: model.canPlay)
         return element
     }
