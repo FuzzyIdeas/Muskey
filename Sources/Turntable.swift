@@ -526,26 +526,56 @@ private struct ArcLabel: View {
         return base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? base
     }
 
+    /// Each letter is a glyph outline from Core Text, placed with its baseline on a circle and filled in one Canvas.
+    /// A rotated `Text` per letter was placed on whole pixels, which raised or lowered single letters off the arc.
     var body: some View {
-        let font = font
+        let font = font as CTFont
         let tracking = size * 0.07
-        let glyphs = text.map { character in
-            (character: String(character), width: (String(character) as NSString).size(withAttributes: [.font: font]).width + tracking)
-        }
-        let total = glyphs.reduce(0) { $0 + $1.width }
-        ZStack {
-            ForEach(glyphs.indices, id: \.self) { i in
-                let along = glyphs[..<i].reduce(0) { $0 + $1.width } + glyphs[i].width / 2 - total / 2
+        let glyphs = text.map { Self.outline(String($0), font: font) }
+        let widths = glyphs.map { $0.width + tracking }
+        let total = widths.reduce(0, +)
+        // The middle of the capitals sits on `radius`, so the baseline is half a cap height inside it at the top and
+        // outside it at the bottom, where the letters stand with their feet on the rim.
+        let half = CTFontGetCapHeight(font) / 2
+        let baseline = top ? radius - half : radius + half
+        let side = (radius + size * 2) * 2
+        Canvas { context, canvas in
+            let center = CGPoint(x: canvas.width / 2, y: canvas.height / 2)
+            var start: CGFloat = 0
+            for (glyph, width) in zip(glyphs, widths) {
+                let along = start + width / 2 - total / 2
+                start += width
                 let phi = top ? -.pi / 2 + along / radius : .pi / 2 - along / radius
-                Text(glyphs[i].character)
-                    .font(Font(font as CTFont))
-                    .foregroundStyle(color)
-                    .fixedSize()
-                    .rotationEffect(.radians(top ? phi + .pi / 2 : phi - .pi / 2))
-                    .offset(x: cos(phi) * radius, y: sin(phi) * radius)
+                let transform = CGAffineTransform(translationX: -glyph.width / 2, y: 0)
+                    .concatenating(CGAffineTransform(scaleX: 1, y: -1))
+                    .concatenating(CGAffineTransform(rotationAngle: top ? phi + .pi / 2 : phi - .pi / 2))
+                    .concatenating(CGAffineTransform(translationX: center.x + cos(phi) * baseline, y: center.y + sin(phi) * baseline))
+                context.fill(Path(glyph.path).applying(transform), with: .color(color))
             }
         }
+        .frame(width: side, height: side)
+        .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    /// The outline of one character with its baseline at y = 0, in the font's upward y, and its advance width.
+    private static func outline(_ character: String, font: CTFont) -> (path: CGPath, width: CGFloat) {
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: character, attributes: [.font: font]))
+        let path = CGMutablePath()
+        for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
+            let attributes = CTRunGetAttributes(run) as NSDictionary
+            let runFont = attributes[kCTFontAttributeName] as! CTFont
+            let count = CTRunGetGlyphCount(run)
+            var glyphs = [CGGlyph](repeating: 0, count: count)
+            var positions = [CGPoint](repeating: .zero, count: count)
+            CTRunGetGlyphs(run, CFRange(), &glyphs)
+            CTRunGetPositions(run, CFRange(), &positions)
+            for (glyph, position) in zip(glyphs, positions) {
+                guard let outline = CTFontCreatePathForGlyph(runFont, glyph, nil) else { continue }
+                path.addPath(outline, transform: CGAffineTransform(translationX: position.x, y: position.y))
+            }
+        }
+        return (path, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
     }
 }
 
