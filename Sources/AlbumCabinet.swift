@@ -2205,8 +2205,9 @@ final class RightClickView: NSView {
     override func rightMouseDown(with event: NSEvent) { action(event, self) }
 }
 
-/// An artist's record in the list: black vinyl with a band of grooves for each album, the cover on its label, or the
-/// artist's initials when there is no cover. The picked artist's record turns, with the album in front on its label.
+/// An artist's record in the list: black vinyl with a few grooves catching the light, like the record behind the front
+/// sleeve, the cover on its label, or the artist's initials when there is no cover. The picked artist's record turns,
+/// with the album in front on its label.
 private struct ArtistRecord: View {
     let artist: LibraryArtist
     let picked: Bool
@@ -2220,8 +2221,8 @@ private struct ArtistRecord: View {
 
     /// Seconds for one turn.
     static let turn: Double = 3.4
-    /// More bands than this would be thinner than a groove.
-    static let bands = 12
+    /// The label's share of the record, larger than a real label's, so the artist's cover reads in a small record.
+    static let label: CGFloat = 0.56
 
     var body: some View {
         let turns = picked && !renderingPreview && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -2249,21 +2250,22 @@ private struct ArtistRecord: View {
     }
 
     private var disc: some View {
-        let bands = max(1, min(artist.albums.count, Self.bands))
-        return ZStack {
+        ZStack {
             Canvas { context, size in
                 let r = size.width / 2
                 func circle(_ radius: CGFloat) -> Path { Path(ellipseIn: CGRect(x: r - radius, y: r - radius, width: 2 * radius, height: 2 * radius)) }
                 context.fill(circle(r), with: .color(Color(white: 0.09)))
-                let inner = r * 0.51, outer = r * 0.95
-                let width = (outer - inner) / CGFloat(bands)
+                // The same grooves on every record, evenly between the label and the rim, whatever the artist's albums.
+                let inner = r * (Self.label + 0.035), outer = r * 0.93
                 context.stroke(circle(inner), with: .color(.white.opacity(0.1)), lineWidth: 0.5)
-                for band in 1 ... bands {
-                    context.stroke(circle(inner + width * CGFloat(band) - 0.35), with: .color(.white.opacity(0.13)), lineWidth: 0.7)
+                let grooves = 4
+                for groove in 1 ... grooves {
+                    let radius = inner + (outer - inner) * CGFloat(groove) / CGFloat(grooves)
+                    context.stroke(circle(radius), with: .color(.white.opacity(groove % 2 == 0 ? 0.06 : 0.035)), lineWidth: 0.6)
                 }
             }
             label
-                .frame(width: size * 0.475, height: size * 0.475)
+                .frame(width: size * Self.label, height: size * Self.label)
                 .clipShape(Circle())
             Circle().fill(Color(white: 0.02)).frame(width: max(2.4, size * 0.04), height: max(2.4, size * 0.04))
         }
@@ -2276,10 +2278,11 @@ private struct ArtistRecord: View {
         } else {
             ZStack {
                 Color(white: 0.32)
+                // Under the spindle hole, in the lower half of the label.
                 Text(initials)
-                    .font(.system(size: size * 0.1625, weight: .heavy, design: .rounded))
+                    .font(.system(size: size * Self.label * 0.34, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white.opacity(0.85))
-                    .offset(y: size * 0.0875)
+                    .offset(y: size * Self.label * 0.18)
             }
         }
     }
