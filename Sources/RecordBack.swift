@@ -188,14 +188,11 @@ struct AlbumView: View {
     /// The keys of the list, with ⌘I for the tags of the highlighted song, or of the album with none highlighted.
     private var keys: some View {
         HStack(spacing: 4) {
-            Keycap(text: "↑", palette: palette, small: true)
-            Keycap(text: "↓", palette: palette, small: true)
-            Text("select").padding(.trailing, 4)
             Keycap(text: "↩", palette: palette, small: true)
             Text("play").padding(.trailing, 4)
             Keycap(text: "⌘", palette: palette, small: true)
             Keycap(text: "I", palette: palette, small: true)
-            Text("tags")
+            Text("edit tags")
         }
         .font(.system(size: 10.5, weight: .medium, design: .rounded))
         .foregroundStyle(palette.muted)

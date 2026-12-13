@@ -3723,6 +3723,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }()
 
     func applicationWillFinishLaunching(_: Notification) {
+        QuietTextInput.install()
         readLaunchEvent("will finish")
     }
 
@@ -7307,6 +7308,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch item.action {
         case #selector(stopPlaying): filePlayer.hasSong
         case #selector(saveFromMenu): model.savable
+        case #selector(showLibraryView(_:)):
+            MainActor.assumeIsolated {
+                // The view that shows has a checkmark while the library is open.
+                let shown = libraryWindow?.isVisible == true && LibraryView.allCases.indices.contains(item.tag)
+                    && model.library.view == LibraryView.allCases[item.tag]
+                item.state = shown ? .on : .off
+                return true
+            }
         default: true
         }
     }
@@ -7430,8 +7439,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func mainMenu() -> NSMenu {
         let menu = NSMenu()
         let app = NSMenu()
+        app.addItem(withTitle: "About Muskey", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
         app.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         app.addItem(MainActor.assumeIsolated { FeedbackMenu.contactItem(.muskey, sendDebugData: { MuskeyFeedback.show() }) })
+        app.addItem(.separator())
+        app.addItem(withTitle: "Hide Muskey", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+            .keyEquivalentModifierMask = [.command, .option]
+        app.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         app.addItem(.separator())
         app.addItem(withTitle: "Quit Muskey", action: #selector(NSApplication.terminate), keyEquivalent: "q")
         let file = NSMenu(title: "File")
@@ -7450,17 +7466,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll), keyEquivalent: "a")
+        // The views of the library, with the keys that the library takes (⌘1 to ⌘4 also from Downloads).
+        let view = NSMenu(title: "View")
+        for (index, library) in LibraryView.allCases.enumerated() {
+            let item = view.addItem(withTitle: library.title, action: #selector(showLibraryView(_:)), keyEquivalent: library.key)
+            item.target = self
+            item.tag = index
+        }
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose), keyEquivalent: "w")
         // The library folds into the mini player instead of the Dock (LibraryWindow.performMiniaturize).
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize), keyEquivalent: "m")
-        for submenu in [app, file, edit, window] {
+        window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom), keyEquivalent: "")
+        window.addItem(.separator())
+        window.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        for submenu in [app, file, edit, view, window] {
             menu.addItem(withTitle: submenu.title, action: nil, keyEquivalent: "").submenu = submenu
         }
+        // AppKit lists the open windows under these items.
+        NSApp.windowsMenu = window
         return menu
     }
 
     @objc private func showSettings() { settingsWindow.show() }
+
+    /// A view of the View menu: the library opens on it, or shows it while it is open.
+    @objc private func showLibraryView(_ item: NSMenuItem) {
+        MainActor.assumeIsolated {
+            guard LibraryView.allCases.indices.contains(item.tag) else { return }
+            model.library.view = LibraryView.allCases[item.tag]
+            if libraryWindow?.isVisible != true { showLibrary() }
+        }
+    }
 
     /// Quitting while the lyrics show keeps the words heard and the lines written so far, as closing the HUD does.
     func applicationWillTerminate(_: Notification) {
@@ -11215,7 +11252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if model.savable { add(kVK_ANSI_S, cmdKey, "save") { [weak self] in self?.saveSong() } }
         // ⌘I on the back of the record: the tags of the highlighted song of Recents or of the album, or of the whole album.
-        if model.recentsFlipped || model.albumShown { add(kVK_ANSI_I, cmdKey, "tags") { [weak self] in self?.editBackTags() } }
+        if model.recentsFlipped || model.albumShown { add(kVK_ANSI_I, cmdKey, "edit tags") { [weak self] in self?.editBackTags() } }
         if keyed { add(kVK_Delete, cmdKey, "reset") { [weak self] in self?.resetAll() } }
         // ⌘V over the HUD plays the files or the link on the clipboard. A clipboard with other text leaves ⌘V to the
         // app in front.

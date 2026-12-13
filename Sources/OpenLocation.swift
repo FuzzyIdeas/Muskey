@@ -369,8 +369,6 @@ struct OpenLocationView: View {
         HStack(spacing: 13) {
             hint(["↩"], "open")
             if model.albumLink { hint(["⌘", "↩"], "add album") }
-            if !model.recent.isEmpty { hint(["↑", "↓"], "recent") }
-            hint(["esc"], "close")
             Spacer(minLength: 0)
         }
         .opacity(0.62)

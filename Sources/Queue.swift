@@ -447,9 +447,6 @@ struct RecentsView: View {
 
     private func keys(remove: Bool) -> some View {
         HStack(spacing: 4) {
-            Keycap(text: "↑", palette: palette, small: true)
-            Keycap(text: "↓", palette: palette, small: true)
-            Text("select").padding(.trailing, 4)
             Keycap(text: "↩", palette: palette, small: true)
             Text("play")
             if remove {
@@ -468,7 +465,7 @@ struct RecentsView: View {
             HStack(spacing: 4) {
                 Keycap(text: "⌘", palette: palette, small: true)
                 Keycap(text: "I", palette: palette, small: true)
-                Text("tags")
+                Text("edit tags")
             }
             .font(.system(size: 10.5, weight: .medium, design: .rounded))
             .foregroundStyle(palette.muted)

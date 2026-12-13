@@ -1251,6 +1251,8 @@ struct AlbumCabinetView<Recents: View>: View {
                 Button { model.view = view } label: {
                     HStack(spacing: 5) {
                         Text(view.title)
+                        // Downloads takes the number keys into its cells, so there the views take ⌘ with their number.
+                        controlKey(model.view == .downloads ? "⌘\(view.key)" : view.key)
                         // The downloads that wait, as the mockup's tab shows them.
                         if view == .downloads, downloads.count > 0 {
                             Text("\(downloads.count)")
@@ -1299,9 +1301,18 @@ struct AlbumCabinetView<Recents: View>: View {
                 .accessibilityLabel(layout.title)
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
+            controlKey("S").padding(.horizontal, 5)
         }
         .padding(2)
         .background(Capsule().strokeBorder(palette.ink.opacity(0.22), lineWidth: 1))
+    }
+
+    /// The key of a control, dimmed after its name, like the keys on the buttons of the tag sheet.
+    private func controlKey(_ key: String) -> some View {
+        Text(key)
+            .font(.system(size: 10, weight: .semibold, design: .rounded))
+            .foregroundStyle(palette.ink.opacity(0.45))
+            .fixedSize()
     }
 
     /// The order of the riffle, which opens a menu of the orders under it.
@@ -1311,6 +1322,7 @@ struct AlbumCabinetView<Recents: View>: View {
                 Image(systemName: "arrow.up.arrow.down").font(.system(size: 9, weight: .bold))
                 Text(model.view == .artists ? model.artistOrder.title : model.order.title).font(.system(size: 11, weight: .semibold, design: .rounded))
                 Image(systemName: "chevron.down").font(.system(size: 7, weight: .heavy)).foregroundStyle(palette.muted)
+                controlKey("O").padding(.leading, 2)
             }
             .foregroundStyle(palette.ink)
             .padding(.horizontal, 9)
@@ -1382,68 +1394,37 @@ struct AlbumCabinetView<Recents: View>: View {
         HStack(spacing: 13) {
             switch model.view {
             case .albums where model.layout == .grid:
-                hint(["←", "→", "↑", "↓"], "album")
                 hint(["↩"], "play")
-                hint(["S"], "riffle")
-                hint(["O"], "order")
             case .artists where model.layout == .grid:
-                hint(["←", "→", "↑", "↓"], "artist")
                 hint(["⌥", "↑", "↓"], "album")
                 hint(["↩"], "play")
-                hint(["S"], "riffle")
-                hint(["O"], "order")
             case .albums:
-                hint(["←", "→"], "album")
                 hint(["↩"], "play")
                 riffle
-                hint(["S"], "grid")
-                hint(["O"], "order")
-                hint(["⌘", "I"], "tags")
+                hint(["⌘", "I"], "edit tags")
             case .artists:
-                hint(["↑", "↓"], "artist")
-                hint(["←", "→"], "album")
                 hint(["↩"], "play")
                 riffle
-                hint(["S"], "grid")
-                hint(["O"], "order")
-                hint(["⌘", "I"], "tags")
+                hint(["⌘", "I"], "edit tags")
             case .recents:
                 // An empty Recents has nothing to select, play or remove.
                 if recentsCount > 0 {
-                    hint(["↑", "↓"], "select")
                     hint(["↩"], "play")
                     hint(["⌫"], "remove")
-                    hint(["⌘", "I"], "tags")
+                    hint(["⌘", "I"], "edit tags")
                 }
             case .downloads:
                 // Keys type into the cells here, so the views take ⌘ with their number.
+                // The keys of a table (arrows, Return, Tab, Escape, copy, paste, undo) get no hints.
                 if downloads.count > 0, downloadsTable.editing != nil {
-                    // While a cell is typed into, Return and Tab write it and move on to the next field.
-                    hint(["↩", "⇥"], "next")
-                    hint(["esc"], "cancel")
                     hint(["⌘", "↩"], "keep")
                 } else if downloads.count > 0 {
-                    hint(["↑", "↓"], "song")
-                    hint(["⇧", "↑↓←→"], "select")
-                    hint(["↩"], "edit")
-                    hint(["⇥"], "next")
                     hint(["⌘", "↩"], "keep")
                     hint(["⌘", "⌫"], "remove")
-                    hint(["⌘", "Z"], "undo")
                 }
             }
-            // While a cell of Downloads is typed into, Escape cancels the edit and the library stays open.
-            let typing = model.view == .downloads && downloadsTable.editing != nil
-            if model.view == .downloads {
-                if !typing { hint(["⌘", "1–4"], "view") }
-            } else {
-                hint(["1", "2", "3", "4"], "view")
-            }
-            if window == nil {
-                if !typing { hint(["esc"], "close") }
-            } else {
-                hint(["⌘", "M"], "mini player")
-            }
+            // The view keys show in the view selector, and S and O on the controls they work.
+            if window != nil { hint(["⌘", "M"], "mini player") }
             if model.view != .downloads { hint(["J"], "jump to") }
         }
     }

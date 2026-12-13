@@ -568,11 +568,9 @@ struct JumpView: View {
 
     private var hints: some View {
         HStack(spacing: 13) {
-            hint(["↑", "↓"], "select")
             hint(["↩"], "play")
             hint(["⌘", "↩"], "add to queue")
             hint(["⌥", "↩"], "show in library")
-            hint(["esc"], "close")
             Spacer(minLength: 0)
         }
         .opacity(0.62)
