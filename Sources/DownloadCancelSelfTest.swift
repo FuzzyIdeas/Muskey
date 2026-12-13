@@ -7,6 +7,11 @@ import Foundation
 /// links, the work folders of albums and the folders that songs are added to.
 enum DownloadCancelSelfTest {
     static func run() -> Never {
+        // No Noiseblend lookups for the made-up songs, set only for this process, so the settings of the app stay as
+        // they are.
+        var arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        arguments[OnlineLinks.allowedKey] = false
+        UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
         Task { @MainActor in
             var failures: Int32 = 0
             func report(_ ok: Bool, _ line: String) {

@@ -195,6 +195,7 @@ struct ActiveDownloadsView: View {
             }
         }
         .frame(width: width, height: Self.height(rows: active.count, max: maxHeight), alignment: .top)
+        .clipped()
     }
 
     private var rows: some View {
@@ -209,20 +210,20 @@ struct ActiveDownloadsView: View {
                         DownloadPill(text: "\(Int((progress * 100).rounded(.down)))%", palette: palette)
                     }
                     ProgressBar(progress: song.progress, palette: palette)
-                    CloseButton(size: 13, help: "Stop and delete the download") { LinkAdder.shared.cancelSong() }
+                    RowClose(help: "Stop and delete the download", palette: palette) { LinkAdder.shared.cancelSong() }
                 }
             }
             ForEach(active.queued, id: \.self) { link in
                 row(Self.shortLink(link), muted: true) {
                     DownloadPill(text: "Queued", palette: palette)
-                    CloseButton(size: 13, help: "Drop the link") { LinkAdder.shared.drop(link) }
+                    RowClose(help: "Drop the link", palette: palette) { LinkAdder.shared.drop(link) }
                 }
             }
             ForEach(active.failedSongs) { failed in
-                row(failed.name, failed: true) {
+                row(failed.name) {
                     DownloadPill(text: "Failed", palette: palette, red: true)
                     DownloadButton(title: "Retry", palette: palette) { LinkAdder.shared.retry(link: failed.link) }
-                    CloseButton(size: 13, help: "Dismiss") { LinkAdder.shared.dismissFailure(link: failed.link) }
+                    RowClose(help: "Dismiss", palette: palette) { LinkAdder.shared.dismissFailure(link: failed.link) }
                 }
             }
         }
@@ -235,8 +236,8 @@ struct ActiveDownloadsView: View {
         return text
     }
 
-    private func row(_ title: String, muted: Bool = false, failed: Bool = false, @ViewBuilder trailing: @escaping () -> some View) -> some View {
-        DownloadRow(title: title, muted: muted, failed: failed, palette: palette, trailing: trailing)
+    private func row(_ title: String, muted: Bool = false, @ViewBuilder trailing: @escaping () -> some View) -> some View {
+        DownloadRow(title: title, muted: muted, palette: palette, trailing: trailing)
     }
 }
 
@@ -248,11 +249,11 @@ private struct AlbumDownloadRow: View {
     let palette: Palette
 
     var body: some View {
-        DownloadRow(title: album.title, muted: false, failed: album.failure != nil, palette: palette) {
+        DownloadRow(title: album.title, muted: false, palette: palette) {
             if let failure = album.failure {
                 DownloadPill(text: failure, palette: palette, red: true)
                 DownloadButton(title: "Retry", palette: palette) { active.retry(album.id) }
-                CloseButton(size: 13, help: "Dismiss") { active.dismiss(album.id) }
+                RowClose(help: "Dismiss", palette: palette) { active.dismiss(album.id) }
             } else if choosing {
                 let count = album.finished == 1 ? "1 Song" : "\(album.finished) Songs"
                 DownloadButton(title: "Keep \(count)", palette: palette) { active.keep(album.id) }
@@ -263,13 +264,13 @@ private struct AlbumDownloadRow: View {
                     .help("Go on adding the album")
             } else if album.queued {
                 DownloadPill(text: "Queued", palette: palette)
-                CloseButton(size: 13, help: "Stop adding the album") { active.stop(album.id) }
+                RowClose(help: "Stop adding the album", palette: palette) { active.stop(album.id) }
             } else {
                 if album.total > 0 { DownloadPill(text: "\(album.completed) of \(album.total)", palette: palette) }
                 ProgressBar(progress: album.total > 0 ? album.progress : nil, palette: palette)
                 if album.failed > 0 { DownloadPill(text: "\(album.failed) failed", palette: palette, red: true) }
                 // Keep and Delete end it, which takes a moment, and its ✕ has nothing more to stop.
-                CloseButton(size: 13, help: "Stop adding the album") { active.stop(album.id) }
+                RowClose(help: "Stop adding the album", palette: palette) { active.stop(album.id) }
                     .opacity(album.ending ? 0 : 1)
                     .disabled(album.ending)
             }
@@ -280,16 +281,14 @@ private struct AlbumDownloadRow: View {
 private struct DownloadRow<Trailing: View>: View {
     let title: String
     let muted: Bool
-    let failed: Bool
     let palette: Palette
     @ViewBuilder let trailing: () -> Trailing
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack(spacing: 8) {
             Text(title)
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .foregroundStyle(failed ? StripColors.text(.red, colorScheme) : muted ? palette.muted : palette.ink)
+                .foregroundStyle(muted ? palette.muted : palette.ink)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 8)
@@ -300,6 +299,28 @@ private struct DownloadRow<Trailing: View>: View {
         .background(alignment: .bottom) {
             Rectangle().fill(palette.ink.opacity(0.06)).frame(height: 1).padding(.horizontal, 10)
         }
+    }
+}
+
+/// The ✕ of a row, the same as the ✕ of the downloads that wait below.
+private struct RowClose: View {
+    let help: String
+    let palette: Palette
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(palette.muted)
+                .frame(width: 22, height: 22)
+                .background(Circle().fill(palette.ink.opacity(0.06)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .help(help)
+        .accessibilityLabel(help)
     }
 }
 
