@@ -282,6 +282,12 @@ protocol MacService: AnyObject {
     /// Remove on a folder: the current Mac stops listing the songs of one of its folders, by its name in the listing.
     /// No file is deleted.
     func unshare(root: String) async throws
+    /// Asks the current Mac for its Online key lookup again, for Settings, and the iPhone's copy in
+    /// `OnlineLinks.allowedKey` takes its answer. Nothing changes without a Mac, or while it doesn't answer.
+    func refreshOnlineLookup() async
+    /// The switch in Settings: turns the current Mac's Online key lookup on or off, and the iPhone's copy takes the
+    /// Mac's answer. Without a Mac, only the iPhone's copy changes.
+    func setOnlineLookup(_ on: Bool) async throws
     var onChange: (() -> Void)? { get set }
 }
 

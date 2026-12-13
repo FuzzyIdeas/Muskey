@@ -69,6 +69,12 @@ enum MacWire {
         var online: Bool?
     }
 
+    /// `GET` and `POST /api/settings`: the Mac's settings that the iPhone shows in its Settings. A change names only the
+    /// settings that it changes, and the Mac answers with every setting after the change.
+    struct Settings: Codable, Sendable {
+        var onlineKeys: Bool?
+    }
+
     /// `POST /api/library/trash`: what the Mac did with each path that the iPhone sent, songs of its folders and files
     /// of its Synced folder.
     struct Trashed: Codable, Equatable, Sendable {

@@ -71,6 +71,10 @@ enum MockServices {
         }
         // Setup shows on a mock launch only with `--setup`, so other tests start on the songs face as before.
         model.settings.setupShown = !ProcessInfo.processInfo.arguments.contains("--setup")
+        // The iPhone's copy of Online key lookup lives in the standard defaults, which the mock suite doesn't reset, so
+        // each launch starts from the Studio Mac's value, or off without a Mac.
+        let mac = model.mac as? MockMac
+        UserDefaults.standard.set(mac?.current != nil && mac?.onlineLookup == true, forKey: OnlineLinks.allowedKey)
         // No test starts with the album that another one added, unless it asks for one with `--album-kept`.
         let kept = MockLinks.keptAdd()
         AlbumAddStore.save(kept)
@@ -613,6 +617,27 @@ final class MockMac: MacService {
         unshared.append(root)
         songList = (songList ?? MockServices.songs.filter { !$0.isLocal }).filter { Library.macRoot(of: $0) != root }
         onChange?()
+    }
+
+    /// Online key lookup of the Studio Mac, off unless `--online-lookup` starts it on.
+    var onlineLookup = ProcessInfo.processInfo.arguments.contains("--online-lookup")
+
+    func refreshOnlineLookup() async {
+        guard current != nil, statuses["mock"] != .unreachable, reachable else { return }
+        UserDefaults.standard.set(onlineLookup, forKey: OnlineLinks.allowedKey)
+    }
+
+    /// `--fail=online` stands for a Mac that answers the change with an error, as a Mac with an older Muskey does.
+    func setOnlineLookup(_ on: Bool) async throws {
+        guard current != nil else {
+            UserDefaults.standard.set(on, forKey: OnlineLinks.allowedKey)
+            return
+        }
+        try await request()
+        try await Task.sleep(for: .milliseconds(300))
+        if MockServices.failing.contains("online") { throw MacLink.Failure.mac("Not found") }
+        onlineLookup = on
+        UserDefaults.standard.set(on, forKey: OnlineLinks.allowedKey)
     }
 
     /// A kept song has its copy on the iPhone too.

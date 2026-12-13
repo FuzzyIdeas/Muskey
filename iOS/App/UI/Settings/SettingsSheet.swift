@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The gear's sheet: Macs, Synced folder, Mac songs, Hidden, Song title, Album view, Models, My voice, Lyrics in the
-/// car, and Help with Setup and Gestures.
+/// The gear's sheet: Macs, Synced folder, Mac songs, Hidden, Song title, Album view, Models, Song keys, My voice,
+/// Lyrics in the car, and Help with Setup and Gestures.
 struct SettingsSheet: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
@@ -83,6 +83,21 @@ struct SettingsSheet: View {
                     .listRowBackground(Theme.card)
                 }
                 modelsSection
+                Section {
+                    SettingsOnlineRow(state: state)
+                        .listRowBackground(Theme.card)
+                        .id("online")
+                } header: {
+                    SongsHeader("Song keys")
+                } footer: {
+                    // With a Mac, the switch is that Mac's Online key lookup, which a flip changes there too.
+                    if let name = onlineMacName {
+                        Text("Same setting as on “\(name)”")
+                            .font(Theme.font(13))
+                            .foregroundStyle(Theme.muted.opacity(0.7))
+                            .accessibilityIdentifier("online-footer")
+                    }
+                }
                 Section {
                     LabeledContent("Range") {
                         Pill(text: model.voice.rangeText)
@@ -304,6 +319,11 @@ struct SettingsSheet: View {
         return model.mac?.syncMac?.id ?? ""
     }
 
+    private var onlineMacName: String? {
+        _ = state.version
+        return model.mac?.current?.name
+    }
+
     /// A sync that would delete many files stopped before doing anything: how many it would delete on each side, and
     /// the answers that run it again.
     private func syncStopRow(_ stop: SyncStop) -> some View {
@@ -382,6 +402,93 @@ struct SettingsSheet: View {
             }
         } header: {
             SongsHeader("Models")
+        }
+    }
+}
+
+/// Online key lookup: the current Mac's setting, which the iPhone's copy follows, or only the iPhone's copy without a
+/// Mac. While the Mac doesn't answer, the row is dimmed with the Mac's status pill, and a flip still asks the Mac, since
+/// it may have come back. A change that fails goes back to the Mac's value, with the failure's pill, Retry and ✕.
+private struct SettingsOnlineRow: View {
+    let state: SongsState
+    @Environment(AppModel.self) private var model
+    /// The iPhone's copy, which the Mac link writes from each listing and from each answer of the Mac.
+    @AppStorage(OnlineLinks.allowedKey) private var online = false
+    /// The value that the Mac was asked for and hasn't answered yet, which the switch shows meanwhile.
+    @State private var asked: Bool?
+    @State private var failure: SongsFailure?
+    /// The value of the change that failed, which Retry asks for again.
+    @State private var failedValue: Bool?
+
+    var body: some View {
+        let _ = state.version
+        let mac = model.mac?.current
+        let status = mac.flatMap { model.mac?.status(of: $0) }
+        let away = asked == nil && (status == .unreachable || status == .refused)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Online key lookup")
+                        .font(Theme.font(16, .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .opacity(away ? 0.5 : 1)
+                    // Without a Mac, the iPhone asks Noiseblend only for its own lookups: keys come from a Mac or from
+                    // a listen on the iPhone.
+                    Text(mac == nil ? "Fetch Spotify pages, tag suggestions and album years from noiseblend.com"
+                        : "Fetch keys and tempos from noiseblend.com by song title and artist")
+                        .font(Theme.font(13))
+                        .foregroundStyle(Theme.muted.opacity(0.8))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .opacity(away ? 0.5 : 1)
+                }
+                Spacer(minLength: 6)
+                Toggle("Online key lookup", isOn: Binding(get: { asked ?? online }, set: { change(to: $0) }))
+                    .labelsHidden()
+                    .disabled(asked != nil)
+                    .opacity(away ? 0.5 : 1)
+                    .accessibilityIdentifier("toggle.online")
+            }
+            .frame(minHeight: 44)
+            // The pill sits under the subtitle with Retry and ✕, which leaves the title on one line beside the switch.
+            if failure != nil || away {
+                HStack(spacing: 8) {
+                    if let failure {
+                        Pill(text: failure.text, tint: Theme.redTint, textColor: Theme.redText)
+                        // A refused pairing key needs a new scan, which the Mac's row in Macs offers.
+                        if failure != .pairAgain, let failedValue {
+                            SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { change(to: failedValue) }
+                                .accessibilityIdentifier("online-retry")
+                        }
+                        SongsDismissButton { self.failure = nil }
+                    } else if let status {
+                        SettingsMacStatusPill(status: status)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.bottom, 4)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("online-row")
+        // The copy can be a listing old, so the Mac that answers is asked again each time the row shows.
+        .task(id: mac?.id) { await model.mac?.refreshOnlineLookup() }
+    }
+
+    private func change(to on: Bool) {
+        guard asked == nil else { return }
+        Haptics.tick()
+        failure = nil
+        asked = on
+        Task {
+            do {
+                if let mac = model.mac { try await mac.setOnlineLookup(on) } else { online = on }
+                failedValue = nil
+            } catch {
+                failure = SongsFailure.of(error) ?? .changeFailed
+                failedValue = on
+            }
+            asked = nil
+            state.version += 1
         }
     }
 }

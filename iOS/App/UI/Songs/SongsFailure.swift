@@ -22,11 +22,14 @@ enum SongsFailure: Equatable {
     /// The Mac answered Delete or Remove, and didn't do it.
     case deleteFailed
     case removeFailed
+    /// The Mac answered a change of a setting, and didn't make it, as a Mac with an older Muskey does.
+    case changeFailed
 
     var text: String {
         switch self {
         case .deleteFailed: "Delete failed"
         case .removeFailed: "Remove failed"
+        case .changeFailed: "Change failed"
         case .notAPairingCode: "Not a pairing code"
         case .notReachable: "Not reachable"
         case .pairAgain: "Pair again"

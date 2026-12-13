@@ -1816,7 +1816,7 @@ final class SongsSettingsTests: SongsFaceTestCase {
         launch("library")
         openSettings()
         shot("settings-top")
-        for label in ["Macs", "Synced folder", "Mac songs", "Song title", "Models", "My voice", "Lyrics in the car"] {
+        for label in ["Macs", "Synced folder", "Mac songs", "Song title", "Models", "Song keys", "My voice", "Lyrics in the car"] {
             let header = app.staticTexts[label]
             var n = 0
             while !header.exists, n < 6 { app.swipeUp(velocity: .slow); n += 1 }
@@ -1900,6 +1900,76 @@ final class SongsSettingsTests: SongsFaceTestCase {
         flip(reveal(app.switches["toggle.live"]))
         app.buttons["Close"].tap()
         waitForProbe("lyrics=false|live=false")
+    }
+
+    /// The switch is the Studio Mac's Online key lookup: it starts at the Mac's value, a flip changes it on the Mac and
+    /// stays, and the footer names the Mac.
+    func testOnlineKeyLookupChangesTheMacSetting() {
+        launch("songs")
+        openSettings()
+        let toggle = reveal(app.switches["toggle.online"])
+        XCTAssertEqual(toggle.value as? String, "0")
+        XCTAssertTrue(app.staticTexts["Fetch keys and tempos from noiseblend.com by song title and artist"].exists)
+        XCTAssertEqual(app.staticTexts["online-footer"].label, "Same setting as on “Studio Mac”")
+        flip(toggle)
+        // The Mac answers after a moment, and the switch keeps the value that it answered with.
+        XCTAssertFalse(poll(1.5) { toggle.value as? String == "0" })
+        XCTAssertEqual(toggle.value as? String, "1")
+        shot("online-lookup")
+    }
+
+    func testOnlineKeyLookupStartsAtTheMacValue() {
+        launch("songs", ["--online-lookup"])
+        openSettings()
+        XCTAssertEqual(reveal(app.switches["toggle.online"]).value as? String, "1")
+    }
+
+    /// While the Mac doesn't answer, the row is dimmed with Not reachable, a flip goes back with Retry and ✕, and ✕
+    /// puts Retry away.
+    func testOnlineKeyLookupWithTheMacAwaySaysNotReachable() {
+        launch("songs", ["--mac-offline"])
+        openSettings()
+        let toggle = reveal(app.switches["toggle.online"])
+        let row = app.descendants(matching: .any)["online-row"]
+        XCTAssertTrue(row.staticTexts["Not reachable"].exists)
+        XCTAssertFalse(row.buttons["online-retry"].exists)
+        shot("online-lookup-away")
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        let retry = row.buttons["online-retry"]
+        XCTAssertTrue(retry.appears(within: 4))
+        XCTAssertEqual(toggle.value as? String, "0")
+        XCTAssertTrue(row.staticTexts["Not reachable"].exists)
+        shot("online-lookup-away-failed")
+        retry.tap()
+        XCTAssertTrue(retry.appears(within: 4))
+        XCTAssertEqual(toggle.value as? String, "0")
+        row.buttons["Dismiss"].tap()
+        XCTAssertTrue(retry.disappears(within: 2))
+    }
+
+    /// A Mac that answers the change with an error, as a Mac with an older Muskey does.
+    func testOnlineKeyLookupRefusedSaysChangeFailed() {
+        launch("songs", ["--fail=online"])
+        openSettings()
+        let toggle = reveal(app.switches["toggle.online"])
+        let row = app.descendants(matching: .any)["online-row"]
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertTrue(row.staticTexts["Change failed"].appears(within: 4))
+        XCTAssertTrue(row.buttons["online-retry"].exists)
+        XCTAssertEqual(toggle.value as? String, "0")
+        shot("online-lookup-change-failed")
+    }
+
+    /// Without a Mac, the switch is the iPhone's, with no footer.
+    func testOnlineKeyLookupWithoutAMacIsTheIPhoneSetting() {
+        launch("songs", ["--no-mac"])
+        openSettings()
+        let toggle = reveal(app.switches["toggle.online"])
+        XCTAssertTrue(app.staticTexts["Fetch Spotify pages, tag suggestions and album years from noiseblend.com"].exists)
+        XCTAssertFalse(app.staticTexts["online-footer"].exists)
+        flip(toggle)
+        XCTAssertEqual(toggle.value as? String, "1")
+        shot("online-lookup-no-mac")
     }
 
     func testSettingsMyVoiceLearns() {

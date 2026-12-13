@@ -53,6 +53,9 @@ final class MacLink: MacService {
         didSet {
             guard oldValue?.id != current?.id else { return }
             defaults.set(current?.id, forKey: "macCurrent")
+            // The switch in Settings shows the Online key lookup of the Mac that was picked, from its kept listing, also
+            // while that Mac doesn't answer.
+            if let online = current.flatMap({ listings[$0.id]?.online }) { UserDefaults.standard.set(online, forKey: OnlineLinks.allowedKey) }
             onChange?()
             Task { await refreshSongs() }
         }
@@ -130,6 +133,10 @@ final class MacLink: MacService {
     private var probed: [String: Date] = [:]
     private var speeds: TransferSpeeds
     private var listings: [String: MacWire.Library] = [:]
+    /// Online key lookup as each Mac answered it to the switch in Settings or to its refresh, with a count of those
+    /// answers. A listing that was asked for before an answer and arrives after it carries the value from before.
+    private var onlineAnswers: [String: Bool] = [:]
+    private var onlineAnswerCount = 0
     private var copies: [String: Task<URL, Error>] = [:]
     private var copyProgress: [String: [@Sendable (Double) -> Void]] = [:]
     private var stemCopies: [String: Task<URL?, Never>] = [:]
@@ -600,7 +607,9 @@ final class MacLink: MacService {
     func songs() async throws -> [Song] {
         guard let mac = current else { throw Failure.noMac }
         do {
-            let library: MacWire.Library = try await get("/api/library", mac: mac)
+            let answers = onlineAnswerCount
+            var library: MacWire.Library = try await get("/api/library", mac: mac)
+            if answers != onlineAnswerCount, let online = onlineAnswers[mac.id] { library.online = online }
             keep(library, of: mac.id)
             if library.pending > 0 { refreshSoon() }
             return SongAnalysisStore.shared.apply(to: library.songs.map { $0.song(macID: mac.id) })
@@ -763,6 +772,41 @@ final class MacLink: MacService {
             keep(listing, of: mac.id)
         }
         onChange?()
+    }
+
+    // MARK: Online key lookup
+
+    /// Only a Mac that answered is asked, so Settings never waits for a Mac that is away. An answer that arrives after
+    /// a flip of the switch is older than the flip, and is left out.
+    func refreshOnlineLookup() async {
+        guard let mac = current, statuses[mac.id] == .connected else { return }
+        let answers = onlineAnswerCount
+        guard let answer: MacWire.Settings = try? await get("/api/settings", mac: mac, timeout: 5), let online = answer.onlineKeys,
+              answers == onlineAnswerCount
+        else { return }
+        follow(online: online, of: mac.id)
+    }
+
+    /// A person flipped the switch, so a Mac that didn't answer the last probe is asked too.
+    func setOnlineLookup(_ on: Bool) async throws {
+        guard let mac = current else {
+            UserDefaults.standard.set(on, forKey: OnlineLinks.allowedKey)
+            return
+        }
+        let answer: MacWire.Settings = try await post("/api/settings", ["onlineKeys": on], mac: mac, asks: true)
+        follow(online: answer.onlineKeys ?? on, of: mac.id)
+    }
+
+    /// The Mac's answer goes into the iPhone's copy, and into the listing that is kept for the Mac, because every keep
+    /// of that listing writes the copy again.
+    private func follow(online: Bool, of id: String) {
+        onlineAnswers[id] = online
+        onlineAnswerCount += 1
+        if var listing = listings[id], listing.online != online {
+            listing.online = online
+            keep(listing, of: id)
+        }
+        if id == current?.id { UserDefaults.standard.set(online, forKey: OnlineLinks.allowedKey) }
     }
 
     func copy(_ song: Song, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
