@@ -214,7 +214,7 @@ struct TagSheet: View {
                 Group {
                     let alone = editor.releaseRows([row.id])
                     if alone.isEmpty {
-                        ShelfChips(picked: { editor.draft.onShelf($0, rows: [row.id]) }, toggle: { editor.draft.toggleShelf($0, rows: [row.id]) })
+                        ShelfChips(picked: { editor.draft.onShelf($0, rows: [row.id], from: editor.shelf) }, toggle: { editor.draft.toggleShelf($0, rows: [row.id], from: editor.shelf) })
                     } else {
                         ReleaseChips(picked: { editor.draft.isRelease($0, rows: alone) }, pick: { editor.draft.setRelease($0, rows: alone) })
                     }
@@ -296,7 +296,7 @@ struct TagSheet: View {
             Group {
                 let alone = editor.draft.rows.count == 1 ? editor.releaseRows(Set(editor.draft.rows.map(\.id))) : []
                 if alone.isEmpty {
-                    ShelfChips(label: true, picked: { editor.draft.onShelf($0) }, toggle: { editor.draft.toggleShelf($0) })
+                    ShelfChips(label: true, picked: { editor.draft.onShelf($0, from: editor.shelf) }, toggle: { editor.draft.toggleShelf($0, from: editor.shelf) })
                 } else {
                     ReleaseChips(picked: { editor.draft.isRelease($0, rows: alone) }, pick: { editor.draft.setRelease($0, rows: alone) })
                 }

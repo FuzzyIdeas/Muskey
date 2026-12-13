@@ -167,6 +167,33 @@ final class AlbumShelvesTests: XCTestCase {
         XCTAssertTrue(draft.onShelf(.singles))
     }
 
+    func testTheSheetOfAShelfShowsItsSongsOnIt() {
+        func row(_ id: String, album: String) -> TagRow {
+            var tags = TagEdit.Tags()
+            tags.album = album
+            tags.format = "m4a"
+            tags.editable = true
+            return TagRow(id: id, tags: tags)
+        }
+        var draft = TagDraft(rows: [row("a", album: "Paper Kite"), row("b", album: "Salt Road")])
+        XCTAssertFalse(draft.onShelf(.singles), "no album tag names Singles")
+        XCTAssertTrue(draft.onShelf(.singles, from: .singles), "songs alone in their albums, opened from Singles")
+        XCTAssertFalse(draft.onShelf(.live, from: .singles))
+
+        draft.toggleShelf(.singles, from: .singles)
+        XCTAssertEqual(draft.rows.map(\.shelf), [.album, .album], "taken off with the Album mark")
+        XCTAssertEqual(draft.rows.map { $0[.album] }, ["Paper Kite", "Salt Road"], "the album tags stay")
+        XCTAssertFalse(draft.onShelf(.singles, from: .singles))
+
+        draft.toggleShelf(.live, from: .singles)
+        XCTAssertTrue(draft.onShelf(.live, from: .singles))
+        XCTAssertFalse(draft.onShelf(.singles, from: .singles))
+
+        var typed = TagDraft(rows: [row("a", album: "Paper Kite")])
+        typed.set("Lantern Days", row: "a", field: .album)
+        XCTAssertFalse(typed.onShelf(.singles, from: .singles), "a new album is no longer the shelf's")
+    }
+
     func testAnAlbumNamedLiveGoesInLive() {
         let songs = [song("a.m4a", title: "Intro", album: "Live at Leeds")]
         XCTAssertEqual(AlbumShelves.shelves(of: songs)["local:a.m4a"], .live)

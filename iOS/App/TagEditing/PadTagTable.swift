@@ -41,10 +41,10 @@ struct PadTagTable: View {
             Group {
                 let alone = editor.releaseRows(shelfRows)
                 if alone.isEmpty {
-                    ShelfChips(label: true, picked: { !shelfRows.isEmpty && editor.draft.onShelf($0, rows: shelfRows) }) { shelf in
+                    ShelfChips(label: true, picked: { !shelfRows.isEmpty && editor.draft.onShelf($0, rows: shelfRows, from: editor.shelf) }) { shelf in
                         finishEditing(moving: 0)
                         guard !shelfRows.isEmpty else { return }
-                        editor.draft.toggleShelf(shelf, rows: shelfRows)
+                        editor.draft.toggleShelf(shelf, rows: shelfRows, from: editor.shelf)
                     }
                 } else {
                     ReleaseChips(picked: { editor.draft.isRelease($0, rows: alone) }) { mark in

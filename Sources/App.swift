@@ -2464,7 +2464,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             let albums = model.library
             // Singles and Live open as songs of several albums, which a save never numbers as one album.
-            albums.editTags = { [weak self] album in self?.editTags(album.urls, title: album.title, album: album.shelf == nil) }
+            albums.editTags = { [weak self] album in self?.editTags(album.urls, title: album.title, album: album.shelf == nil, shelf: album.shelf) }
             albums.setCover = { [weak self] album, data in self?.setCover(data, of: album) }
             TagSheet.shared.onShown = { [weak self] shown in self?.dialogOpen = shown }
             TagSheet.shared.onKeepAlbum = { [weak self] id in self?.keepAlbumDownload(id) }
@@ -2491,9 +2491,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.onAlbumEditTags = { [weak self] index in
                 guard let self, let album = model.album else { return }
                 if let index, album.songs.indices.contains(index), let file = album.songs[index].file {
-                    editTags([file], title: album.songs[index].title, album: false)
+                    editTags([file], title: album.songs[index].title, album: false, shelf: album.shelf)
                 } else {
-                    editTags(album.songs.compactMap(\.file), title: album.name, album: album.shelf == nil)
+                    editTags(album.songs.compactMap(\.file), title: album.name, album: album.shelf == nil, shelf: album.shelf)
                 }
             }
             model.onTagsTyping = { [weak self] in self?.loopTyping($0) }
@@ -2512,7 +2512,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch albums.view {
             case .albums, .artists:
                 guard let album = albums.frontAlbum else { return }
-                editTags(album.urls, title: album.title, album: album.shelf == nil)
+                editTags(album.urls, title: album.title, album: album.shelf == nil, shelf: album.shelf)
             case .recents:
                 guard let id = model.recentsSelection, let song = model.recents.first(where: { $0.id == id }), let url = song.file else { return }
                 editTags([url], title: song.title, album: false)
@@ -2523,12 +2523,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The tag sheet for songs, over the library window.
-    private func editTags(_ urls: [URL], title: String, album: Bool) {
+    private func editTags(_ urls: [URL], title: String, album: Bool, shelf: AlbumShelf? = nil) {
         let files = urls.filter(\.isFileURL)
         guard !files.isEmpty else { return }
         log("tags: the tag sheet for \(files.count) songs")
         Task { @MainActor [weak self] in
-            let sheet = await TagEditorApp.sheet(for: files, title: title, album: album)
+            let sheet = await TagEditorApp.sheet(for: files, title: title, album: album, shelf: shelf)
             guard let self else { return }
             TagSheet.shared.show(sheet, over: libraryWindow?.isVisible == true ? libraryWindow : nil)
         }

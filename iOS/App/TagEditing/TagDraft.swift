@@ -121,6 +121,14 @@ struct TagRow: Identifiable, Equatable, Sendable {
 
     /// Single, Live or Album, as the song shows in the library while it is the only song of its album.
     var release: AlbumShelfMark { shelf ?? AlbumShelves.lone(entry) }
+
+    /// The row is on the shelf: its album names it, its mark puts it there, or it came from that shelf (`from`) and
+    /// still has the album and the mark of its file.
+    func on(_ shelf: AlbumShelf, from: AlbumShelf?) -> Bool {
+        if let named = AlbumShelf(albumTag: self[.album]) { return named == shelf }
+        if let mark = self.shelf { return mark.shelf == shelf }
+        return from == shelf && tags.shelf == nil && self[.album] == TagField.album.text(in: tags)
+    }
 }
 
 /// A cell of the iPad's table.
@@ -213,20 +221,30 @@ struct TagDraft: Equatable, Sendable {
 
     // MARK: Singles and Live
 
-    /// Every editable row of `ids` (every row for nil) has the shelf's name as its album.
-    func onShelf(_ shelf: AlbumShelf, rows ids: Set<String>? = nil) -> Bool {
+    /// Every editable row of `ids` (every row for nil) is on the shelf: its album names the shelf, its mark puts it
+    /// there, or the sheet was opened on that shelf (`from`) and the row still has the album and the mark of its file.
+    /// Most songs of Singles and Live sit there because they are alone in their album, not because of their album tag.
+    func onShelf(_ shelf: AlbumShelf, rows ids: Set<String>? = nil, from: AlbumShelf? = nil) -> Bool {
         let picked = rows.filter { $0.editable && (ids?.contains($0.id) ?? true) }
-        return !picked.isEmpty && picked.allSatisfy { AlbumShelf(albumTag: $0[.album]) == shelf }
+        return !picked.isEmpty && picked.allSatisfy { $0.on(shelf, from: from) }
     }
 
     /// Singles or Live as the album of these rows (every row for nil), which puts them on that shelf of their artist.
-    /// Rows that have it already go back to the album of their file, or to none when the file names the shelf.
-    mutating func toggleShelf(_ shelf: AlbumShelf, rows ids: Set<String>? = nil) {
-        let off = onShelf(shelf, rows: ids)
+    /// Rows that have it already go back to the album of their file, or to none when the file names the shelf. A row
+    /// that is on the shelf only by the library's rules takes the Album mark instead, when its file can keep one.
+    mutating func toggleShelf(_ shelf: AlbumShelf, rows ids: Set<String>? = nil, from: AlbumShelf? = nil) {
+        let off = onShelf(shelf, rows: ids, from: from)
         checkpoint()
         for i in rows.indices where rows[i].editable && (ids?.contains(rows[i].id) ?? true) {
+            guard off else {
+                rows[i][.album] = shelf.title
+                continue
+            }
             let original = TagField.album.text(in: rows[i].tags)
-            rows[i][.album] = off ? (AlbumShelf(albumTag: original) == shelf ? "" : original) : shelf.title
+            if AlbumShelf(albumTag: rows[i][.album]) == shelf {
+                rows[i][.album] = AlbumShelf(albumTag: original) == shelf ? "" : original
+            }
+            if rows[i].markable, rows[i].on(shelf, from: from) { rows[i].shelf = .album }
         }
     }
 

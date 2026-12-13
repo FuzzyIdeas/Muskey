@@ -12,6 +12,7 @@ enum TagTableSelfTest {
             let root = FileManager.default.temporaryDirectory.appending(path: "muskey-tags-ui-selftest-\(UUID().uuidString.prefix(8))")
             defer { try? FileManager.default.removeItem(at: root) }
             model(report)
+            shelfSheet(report)
             do {
                 try await files(root, report)
                 try await waiting(root, report)
@@ -44,6 +45,32 @@ enum TagTableSelfTest {
         let rows = [("Slow Signal", "June Harlow", 1), ("Low Tide", "June Harlow", 2), ("Paper Moon", "Mira Vale", 3), ("Lighthouse", "Dorian Sage", 4)]
             .map { TagTableModel.Row(id: $0.0, url: URL(fileURLWithPath: "/music/\($0.0).m4a"), tags: tags($0.0, $0.1, track: $0.2)) }
         return TagTableModel(mode: mode, rows: rows)
+    }
+
+    // MARK: The sheet of a shelf
+
+    /// The songs of Singles, which sit there because each is alone in its album: the Singles pill shows them on it, and
+    /// taking them off gives them the Album mark and keeps their album tags.
+    @MainActor private static func shelfSheet(_ report: TagEditSelfTest.Report) {
+        let rows = [("Paper Kite", "Paper Kite"), ("Salt Road", "Salt Road")].map { title, album in
+            var tags = tags(title, "June Harlow", track: nil)
+            tags.album = album
+            return TagTableModel.Row(id: title, url: URL(fileURLWithPath: "/music/\(title).m4a"), tags: tags)
+        }
+        let m = TagTableModel(mode: .songs, rows: rows)
+        m.click(TagCell(row: 0, field: .album))
+        m.click(TagCell(row: 1, field: .album), shift: true)
+        report.check(!m.onShelf(.singles), "shelf sheet: without the shelf, no album tag names Singles")
+        m.from = .singles
+        report.check(m.onShelf(.singles) && !m.onShelf(.live), "shelf sheet: the songs of Singles show on Singles")
+        m.toggleShelf(.singles)
+        report.check(m.rows.map(\.shelf) == [.album, .album] && m.rows.map { $0.value(.album) } == ["Paper Kite", "Salt Road"],
+                     "shelf sheet: taking them off marks them Album and keeps their albums")
+        report.check(!m.onShelf(.singles), "shelf sheet: off Singles after the pill")
+        m.undo()
+        report.check(m.onShelf(.singles) && m.rows.allSatisfy { $0.shelf == nil }, "shelf sheet: ⌘Z puts them back")
+        m.toggleShelf(.live)
+        report.check(m.onShelf(.live) && m.rows.allSatisfy { $0.value(.album) == "Live" }, "shelf sheet: Live moves them to Live")
     }
 
     // MARK: The model

@@ -134,6 +134,14 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         /// The file can keep Single, Live or Album: an M4A, or a song that still downloads as one.
         var markable: Bool { url == nil || TagEdit.markable.contains(original.format) }
 
+        /// The song is on the shelf: its album names it, its mark puts it there, or it came from that shelf (`from`)
+        /// and still has the album and the mark of its file.
+        func on(_ shelf: AlbumShelf, from: AlbumShelf?) -> Bool {
+            if let named = AlbumShelf(albumTag: value(.album)) { return named == shelf }
+            if let mark = self.shelf { return mark.shelf == shelf }
+            return from == shelf && original.shelf == nil && !changed(.album)
+        }
+
         /// What the rules of `AlbumShelves` read of the row, with the values typed into it.
         var entry: AlbumShelves.Entry {
             AlbumShelves.Entry(title: TagEdit.clean(value(.title)), artist: TagEdit.clean(value(.artist)), album: TagEdit.clean(value(.album)),
@@ -179,6 +187,9 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
     /// The rows that are the only song of their album in the library, by id, which the sheet of ⌘I finds. The row of an
     /// album's sheet with one song counts without it.
     @Published var alone: Set<String> = []
+    /// Singles or Live, for the sheet of a shelf of the library. Most of its songs sit there because they are alone in
+    /// their album, not because of their album tag.
+    var from: AlbumShelf?
 
     /// The cell that a shift-click or a drag extends the selection from.
     private var anchor: TagCell?
@@ -595,25 +606,38 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         return columns.contains(.album) ? selectedRows : []
     }
 
-    /// Every song of `shelfRows` that can be edited has the shelf's name as its album.
+    /// Every song of `shelfRows` that can be edited is on the shelf: its album names it, its mark puts it there, or
+    /// the sheet is the shelf's and the song still has the album and the mark of its file.
     func onShelf(_ shelf: AlbumShelf) -> Bool {
         let picked = shelfRows.filter { rows[$0].editable }
-        return !picked.isEmpty && picked.allSatisfy { AlbumShelf(albumTag: rows[$0].value(.album)) == shelf }
+        return !picked.isEmpty && picked.allSatisfy { rows[$0].on(shelf, from: from) }
     }
 
     /// Singles or Live as the album of the songs, which puts them on that shelf of their artist, as one step that ⌘Z
     /// takes back. Songs that have it already go back to the album of their file, or to none when the file names the
-    /// shelf, which lets the library decide.
+    /// shelf, which lets the library decide. A song that is on the shelf only by the library's rules takes the Album
+    /// mark instead, when its file can keep one.
     func toggleShelf(_ shelf: AlbumShelf) {
         if editing != nil { endEditing() }
-        let picked = shelfRows
+        let picked = shelfRows.filter { rows[$0].editable }
         guard !picked.isEmpty else { return }
         let off = onShelf(shelf)
-        set(picked.map { row in
-            let original = TagField.album.value(of: rows[row].original)
-            let back = AlbumShelf(albumTag: original) == shelf ? "" : original
-            return (TagCell(row: row, field: .album), off ? back : shelf.title)
-        })
+        var next = rows
+        for row in picked {
+            guard off else {
+                next[row].values[.album] = shelf.title
+                continue
+            }
+            if AlbumShelf(albumTag: next[row].value(.album)) == shelf {
+                let original = TagField.album.value(of: next[row].original)
+                next[row].values[.album] = AlbumShelf(albumTag: original) == shelf ? "" : original
+            }
+            if next[row].markable, next[row].on(shelf, from: from) { next[row].shelf = .album }
+        }
+        guard next != rows else { return }
+        remember()
+        rows = next
+        onChange()
         log("tag table: \(off ? "took \(picked.count) songs off" : "put \(picked.count) songs in") \(shelf.title)")
     }
 

@@ -12,7 +12,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
 
     /// The sheet for the songs of an album, by their order, or for songs of any album, like those of Singles or Live,
     /// which a save never numbers.
-    static func sheet(for urls: [URL], title: String, album: Bool) async -> TagSheetModel {
+    static func sheet(for urls: [URL], title: String, album: Bool, shelf: AlbumShelf? = nil) async -> TagSheetModel {
         var songs: [(url: URL, tags: TagEdit.Tags)] = []
         for url in urls {
             var tags = (try? await TagEdit.read(url)) ?? TagEdit.Tags()
@@ -21,6 +21,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
         }
         let mode: TagTableModel.Mode = album && urls.count > 1 ? .album : .songs
         let table = TagTableModel(mode: mode, rows: TagTableModel.rows(songs, mode: mode))
+        table.from = shelf
         // The songs that are the only one of their album offer Single, Live and Album.
         if mode == .songs {
             let index = await WebRemote.shared.folderIndex()
