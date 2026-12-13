@@ -157,11 +157,8 @@ struct WebNotes: Encodable {
         var keepKey = false
         var keepTempo = false
         var keepInstruments = false
-        /// The album of the song, which its links search for.
+        /// The album of the song, which Open in searches for.
         var album: String? = nil
-        /// The song on other sites: the page that it was downloaded from, YouTube, Spotify and Noiseblend, without the
-        /// links that Noiseblend hasn't named yet.
-        var links: [OutLink]? = nil
 
         struct Loop: Encodable {
             let start: Double
@@ -493,7 +490,6 @@ struct WebNotes: Encodable {
             guard var state = await MainActor.run(body: { shared.state() }) else { return .notFound }
             if let file = state.file { state.song = await shared.songID(file: file) }
             state.listeners = WebStream.shared.listeners
-            state.links = await Self.links(of: state, shown: request.query["view"] == "song")
             return json(state)
         case "api/links" where reads && parts.count == 2:
             // Open in: a song, an album or an artist of the page on other sites.
@@ -1111,24 +1107,6 @@ struct WebNotes: Encodable {
         /// and the link of its album or playlist, which the file keeps.
         var source: String?
         var albumSource: String?
-    }
-
-    /// The links of the song that plays for the phone's dock. While the phone shows the song, Noiseblend is asked once
-    /// for its Spotify page, with Online key lookup, and the next state has the page in place of the search.
-    nonisolated static func links(of state: State, shown: Bool) async -> [OutLink]? {
-        guard let title = state.title, !title.isEmpty else { return nil }
-        var source: SourceLinks.Pair?
-        if let file = state.file {
-            source = SourceLinkFiles.shared.cached(file)
-            if source == nil { source = await SourceLinkFiles.shared.read(file) }
-        }
-        let subject = LinkSubject.song(title, artist: state.artist.flatMap { $0.isEmpty ? nil : $0 }, album: state.album,
-                                       duration: state.duration, source: source?.song)
-        let links = OnlineLinks.shared.links(for: subject)
-        if shown, links.contains(where: \.resolvable) {
-            Task.detached(priority: .utility) { _ = await OnlineLinks.shared.id(for: subject, timeout: 10) }
-        }
-        return WebOpenIn.phoneLinks(links)
     }
 
     /// The song that plays, its album and its artist, for Open in on the page.

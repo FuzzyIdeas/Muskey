@@ -977,10 +977,6 @@ html[data-song-title="cover"] .record .spindle { display: none; }
 .keep.transcribe-pill { color: var(--ink); }
 .keep.transcribe-pill[hidden], .transcribe[hidden], #notes-section[hidden] { display: none; }
 /* Links: the song on other sites, as muted capsules with a magnifying glass for a search and an arrow for a page. */
-.out-links { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 2px; }
-.keep.out-link { height: 30px; padding: 0 12px; border-radius: 15px; gap: 5px; font-size: 14px; text-decoration: none; }
-.keep.out-link::before { inset: -6px 0; }
-.keep.out-link .icon { width: 11px; height: 11px; }
 
 /* Open in: a muted ↗ on rows and beside Share, which opens a sheet of the item's links. A mouse shows the row's ↗ only
    while the pointer is over the row, or on the result that the keys highlight. */
