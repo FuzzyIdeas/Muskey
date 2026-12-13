@@ -102,8 +102,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     static let inspectorRow: CGFloat = 30
     static let inspectorPadding: CGFloat = 14
     static let coverSize: CGFloat = 86
-    /// Wide enough for "Album artist" and "Noiseblend".
-    static let nameWidth: CGFloat = 76
+    /// Wide enough for "Noiseblend", the longest name in the column.
+    static let nameWidth: CGFloat = 70
 
     /// The fields' rows of the inspector.
     static func inspectorRows(_ table: TagTableModel) -> Int {
@@ -263,7 +263,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     private func showAlbum(of sheet: TagSheetModel) {
         guard case .adding = sheet.kind else { return }
         let table = sheet.table
-        onShowAlbum(table.rows.lazy.compactMap(\.url).first, table.albumValue(.album) ?? sheet.title, table.albumValue(.albumArtist) ?? "",
+        onShowAlbum(table.rows.lazy.compactMap(\.url).first, table.albumValue(.album) ?? sheet.title, table.albumValue(.artist) ?? table.rows.first?.value(.artist) ?? "",
                     table.rows.filter { $0.download == .skipped }.map { $0.value(.title) })
     }
 
@@ -569,10 +569,7 @@ struct TagSheetView: View {
         HStack(alignment: .top, spacing: 16) {
             cover
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    field(.album, width: 300)
-                    field(.albumArtist, width: nil)
-                }
+                field(.album, width: nil)
                 HStack(spacing: 10) {
                     field(.year, width: TagGrid.yearWidth(table.rows.map { TagField.year.value(of: $0.original) }, least: 90))
                     field(.genre, width: 200)

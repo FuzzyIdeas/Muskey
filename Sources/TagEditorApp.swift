@@ -41,7 +41,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     }
 
     /// The fields of one song in the tag sheet's inspector, in the order of the iPhone's and the web remote's.
-    static let inspectorFields: [TagField] = [.title, .track, .artist, .album, .albumArtist, .year, .genre]
+    static let inspectorFields: [TagField] = [.title, .track, .artist, .album, .year, .genre]
 
     /// The suggestions of the file name, the page and Noiseblend for the sheet's inspector, read after the sheet shows,
     /// since Noiseblend can take a second to answer. An album gets those of its first song, for its shared fields.

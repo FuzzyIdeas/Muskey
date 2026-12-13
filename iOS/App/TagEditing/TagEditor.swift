@@ -416,7 +416,7 @@ final class MockTagBackend: TagBackend {
             found.append(TagSuggest.Suggestion(source: .fileName, change: TagEdit.Change(title: String(song.title[dash.upperBound...]),
                                                                                          artist: String(song.title[..<dash.lowerBound]))))
         }
-        found.append(TagSuggest.Suggestion(source: .noiseblend, change: TagEdit.Change(albumArtist: song.artist, album: song.album, year: "2019"),
+        found.append(TagSuggest.Suggestion(source: .noiseblend, change: TagEdit.Change(artist: song.artist, album: song.album, year: "2019"),
                                            score: 0.9))
         return found
     }
@@ -517,7 +517,7 @@ final class TagEditor: Identifiable {
             let found = await backend.suggestions(for: song, tags: tags)
             guard !Task.isCancelled else { return }
             suggestions = found.filter { suggestion in
-                let fields = isAlbum ? TagField.albumWide : TagField.allCases
+                let fields = isAlbum ? TagField.albumSuggested : TagField.allCases
                 return fields.contains { field in field.text(in: suggestion.change).map { $0 != row[field] } ?? false }
             }
         }

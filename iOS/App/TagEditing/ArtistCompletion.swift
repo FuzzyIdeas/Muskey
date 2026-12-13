@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Completes the Artist and Album artist fields of the tag editor from the artists of the library, the way iTunes did
+/// Completes the Artist field of the tag editor from the artists of the library, the way iTunes did
 /// and the Mac's tag editor does: typing at the end of the field fills in the rest of the first matching artist and
 /// selects it. Typing on narrows it, Delete takes it away, and Return, ⇥ or a tap elsewhere keeps it. `LibraryCompletion`
 /// picks the artist: case and diacritics don't count, and the artist with the most songs wins.
@@ -166,7 +166,7 @@ extension Notification.Name {
 
 extension TagField {
     /// The fields that complete from the library's artists.
-    var completesArtists: Bool { self == .artist || self == .albumArtist }
+    var completesArtists: Bool { self == .artist }
 }
 
 extension View {

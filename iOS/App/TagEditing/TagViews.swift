@@ -6,8 +6,8 @@ import UIKit
 /// A row of the Edit sheet's inspector: the field's name in a column on the left, its value beside it, and a menu that
 /// picks a value on the right where the field has one.
 struct TagInspectorField: View {
-    /// Wide enough for "Album artist", so every value starts at the same place.
-    static let nameWidth: CGFloat = 80
+    /// Wide enough for "Noiseblend", so every value starts at the same place.
+    static let nameWidth: CGFloat = 76
 
     let name: String
     @Binding var text: String

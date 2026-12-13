@@ -2,7 +2,7 @@ import Foundation
 
 /// A field of the tag editor, in the order that the iPad's table shows its columns.
 enum TagField: String, CaseIterable, Codable, Hashable, Sendable {
-    case track, title, artist, album, albumArtist, year, genre
+    case track, title, artist, album, year, genre
 
     var name: String {
         switch self {
@@ -10,14 +10,16 @@ enum TagField: String, CaseIterable, Codable, Hashable, Sendable {
         case .title: "Title"
         case .artist: "Artist"
         case .album: "Album"
-        case .albumArtist: "Album artist"
         case .year: "Year"
         case .genre: "Genre"
         }
     }
 
     /// The fields that an album's songs share, which the Edit sheet of an album shows once for all of them.
-    static let albumWide: [TagField] = [.album, .albumArtist, .year, .genre]
+    static let albumWide: [TagField] = [.album, .artist, .year, .genre]
+    /// The album-wide fields that a suggestion fills in. The artist stays out, since the suggestion is the match of
+    /// one song, and a song with a guest names more than the album's artist.
+    static let albumSuggested: [TagField] = [.album, .year, .genre]
 
     var numeric: Bool { self == .track || self == .year }
 
@@ -28,7 +30,6 @@ enum TagField: String, CaseIterable, Codable, Hashable, Sendable {
         case .title: tags.title ?? ""
         case .artist: tags.artist ?? ""
         case .album: tags.album ?? ""
-        case .albumArtist: tags.albumArtist ?? ""
         case .year: tags.year ?? ""
         case .genre: tags.genre ?? ""
         }
@@ -42,7 +43,6 @@ enum TagField: String, CaseIterable, Codable, Hashable, Sendable {
         case .title: change.title = value
         case .artist: change.artist = value
         case .album: change.album = value
-        case .albumArtist: change.albumArtist = value
         case .year: change.year = value
         case .genre: change.genre = value
         }
@@ -55,7 +55,6 @@ enum TagField: String, CaseIterable, Codable, Hashable, Sendable {
         case .title: change.title
         case .artist: change.artist
         case .album: change.album
-        case .albumArtist: change.albumArtist
         case .year: change.year
         case .genre: change.genre
         }
@@ -321,7 +320,7 @@ struct TagDraft: Equatable, Sendable {
     mutating func accept(_ change: TagEdit.Change, row id: String?, albumOnly: Bool = false) {
         checkpoint()
         for i in rows.indices where rows[i].editable && (id == nil || rows[i].id == id) {
-            for field in albumOnly ? TagField.albumWide : TagField.allCases {
+            for field in albumOnly ? TagField.albumSuggested : TagField.allCases {
                 if let text = field.text(in: change) { rows[i][field] = text }
             }
         }

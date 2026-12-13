@@ -21,7 +21,7 @@ struct TagSheet: View {
                 head
                 if !editor.suggestions.isEmpty {
                     Section {
-                        let fields = editor.isAlbum ? TagField.albumWide : [.title, .track, .artist, .album, .year]
+                        let fields = editor.isAlbum ? TagField.albumSuggested : [.title, .track, .artist, .album, .year]
                         ForEach(Array(editor.suggestions.enumerated()), id: \.offset) { index, suggestion in
                             TagSuggestionRow(suggestion: suggestion, fields: fields, index: index) { editor.accept(suggestion) }
                                 .listRowBackground(Theme.card)
@@ -252,7 +252,7 @@ struct TagSheet: View {
     /// The artist as it is typed, and an album's number of songs after it.
     private var headLine: String? {
         if editor.isAlbum {
-            let artist = [TagField.albumArtist, .artist].lazy.compactMap { editor.draft.shared($0)?.trimmed }.first { !$0.isEmpty } ?? ""
+            let artist = editor.draft.shared(.artist)?.trimmed ?? ""
             let count = editor.draft.rows.isEmpty ? editor.songs.count : editor.draft.rows.count
             let songs = count == 1 ? "1 song" : "\(count) songs"
             return artist.isEmpty ? songs : "\(artist) · \(songs)"
@@ -274,7 +274,6 @@ struct TagSheet: View {
                     pickRelease(mark, rows: [row.id], alone: alone, cell: TagCell(row: row.id, field: .album))
                 })
             })
-            field(.albumArtist, row: row)
             field(.year, row: row)
             field(.genre, row: row)
         } footer: {
@@ -324,7 +323,7 @@ struct TagSheet: View {
             }
             return
         }
-        let order: [TagField] = editor.isAlbum ? [.track, .title] : [.title, .track, .artist, .album, .albumArtist, .year, .genre]
+        let order: [TagField] = editor.isAlbum ? [.track, .title] : [.title, .track, .artist, .album, .year, .genre]
         if let i = order.firstIndex(of: cell.field), i + 1 < order.count {
             focus = TagCell(row: cell.row, field: order[i + 1])
         } else if editor.isAlbum, let r = editor.draft.index(of: cell.row), editor.draft.rows.indices.contains(r + 1) {
@@ -347,7 +346,7 @@ struct TagSheet: View {
 
     // MARK: An album
 
-    /// Album, Album artist, Year and Genre once for every song, "Mixed" where the songs differ.
+    /// Album, Artist, Year and Genre once for every song, "Mixed" where the songs differ.
     private var albumFields: some View {
         let alone = editor.draft.rows.count == 1 ? editor.releaseRows(Set(editor.draft.rows.map(\.id))) : []
         return Section {
@@ -356,7 +355,7 @@ struct TagSheet: View {
                     pickRelease(mark, rows: nil, alone: alone, cell: TagCell(row: Self.albumRow, field: .album))
                 })
             })
-            albumField(.albumArtist)
+            albumField(.artist)
             albumField(.year)
             albumField(.genre)
         }

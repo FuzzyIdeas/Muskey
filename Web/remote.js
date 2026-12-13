@@ -687,7 +687,7 @@
     let tagVersion = 0;
 
     const tagSongFields = [["title", "Title"], ["artist", "Artist"], ["album", "Album"], ["track", "Track"]];
-    const tagAlbumFields = [["album", "Album"], ["albumArtist", "Album artist"], ["artist", "Artist"], ["year", "Year"]];
+    const tagAlbumFields = [["album", "Album"], ["artist", "Artist"], ["year", "Year"]];
 
     function tagValue(tags, key) {
         if (key === "track") return tags.track ? (tags.trackCount ? `${tags.track}/${tags.trackCount}` : String(tags.track)) : "";
@@ -828,7 +828,7 @@
             input.autocomplete = "off";
             input.spellcheck = false;
             if (key === "track" || key === "year") input.inputMode = "numeric";
-            if (key === "artist" || key === "albumArtist") input.dataset.complete = "artists";
+            if (key === "artist") input.dataset.complete = "artists";
             const line = tagFieldRow(current, input, label);
             if (key === "album") albumRow = line;
             block.append(line);

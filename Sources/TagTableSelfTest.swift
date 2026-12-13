@@ -54,7 +54,7 @@ enum TagTableSelfTest {
     /// ⌘I's inspector: the arrows step through fields that stand in a column, and Use of a suggestion fills them in as
     /// one step of ⌘Z.
     @MainActor private static func inspector(_ report: TagEditSelfTest.Report) {
-        let fields: [TagField] = [.title, .track, .artist, .album, .albumArtist, .year, .genre]
+        let fields: [TagField] = [.title, .track, .artist, .album, .year, .genre]
         let row = TagTableModel.Row(id: "one", url: URL(fileURLWithPath: "/music/one.m4a"), tags: tags("Ada Vale - Glass Harbour", "AdaValeVEVO", track: nil))
         let one = TagTableModel(mode: .songs, rows: [row], columns: fields)
         one.stacked = true
@@ -83,8 +83,7 @@ enum TagTableSelfTest {
         album.stacked = true
         album.click(TagCell(row: nil, field: .album))
         album.move(0, 1)
-        report.check(album.active == TagCell(row: nil, field: .albumArtist), "inspector: ↓ steps down the album's fields")
-        album.move(0, 1)
+        report.check(album.active == TagCell(row: nil, field: .year), "inspector: ↓ steps down the album's fields")
         album.move(0, 1)
         album.move(0, 1)
         report.check(album.active == TagCell(row: 0, field: .title), "inspector: ↓ from the last album field goes to the first song's title")

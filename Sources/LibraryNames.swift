@@ -18,10 +18,10 @@ enum LibraryNames {
         completions.withLock { $0 = made }
     }
 
-    /// The names that complete `field`: the artists for Artist and Album artist, the albums for Album, none for the others.
+    /// The names that complete `field`: the artists for Artist, the albums for Album, none for the others.
     static func completion(for field: TagField) -> LibraryCompletion? {
         switch field {
-        case .artist, .albumArtist: completions.withLock { $0?.artists }
+        case .artist: completions.withLock { $0?.artists }
         case .album: completions.withLock { $0?.albums }
         default: nil
         }

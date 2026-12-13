@@ -34,7 +34,7 @@ struct PadTagTable: View {
         VStack(spacing: 0) {
             bar
             if !editor.suggestions.isEmpty {
-                TagSuggestionRows(suggestions: editor.suggestions, fields: TagField.albumWide) { editor.accept($0) }
+                TagSuggestionRows(suggestions: editor.suggestions, fields: TagField.albumSuggested) { editor.accept($0) }
                     .padding(.horizontal, 20)
                     .padding(.bottom, 10)
             }
@@ -216,7 +216,7 @@ struct PadTagTable: View {
     /// The Year column is as wide as the longest year that the files hold, since a file can hold a whole date there.
     static func widths(_ total: CGFloat, years: [String] = []) -> Widths {
         let fixed: [TagField: CGFloat] = [.track: 56, .year: yearWidth(years), .genre: 120]
-        let shares: [TagField: CGFloat] = [.title: 2, .artist: 1.5, .album: 1.5, .albumArtist: 1.3]
+        let shares: [TagField: CGFloat] = [.title: 2, .artist: 1.5, .album: 1.5]
         let left = max(0, total - 40 - fixed.values.reduce(0, +))
         var columns = fixed
         let sum = shares.values.reduce(0, +)

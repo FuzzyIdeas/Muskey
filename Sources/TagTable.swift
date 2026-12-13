@@ -3,7 +3,7 @@ import Foundation
 
 /// A field of the tag table: a column of its rows, or one of the album's fields above them.
 enum TagField: String, CaseIterable, Codable, Sendable {
-    case track, title, artist, album, albumArtist, year, genre
+    case track, title, artist, album, year, genre
 
     var title: String {
         switch self {
@@ -11,7 +11,6 @@ enum TagField: String, CaseIterable, Codable, Sendable {
         case .title: "Title"
         case .artist: "Artist"
         case .album: "Album"
-        case .albumArtist: "Album artist"
         case .year: "Year"
         case .genre: "Genre"
         }
@@ -25,7 +24,6 @@ enum TagField: String, CaseIterable, Codable, Sendable {
         case .title: tags.title ?? ""
         case .artist: tags.artist ?? ""
         case .album: tags.album ?? ""
-        case .albumArtist: tags.albumArtist ?? ""
         case .year: tags.year ?? ""
         case .genre: tags.genre ?? ""
         }
@@ -37,7 +35,6 @@ enum TagField: String, CaseIterable, Codable, Sendable {
         case .title: change.title
         case .artist: change.artist
         case .album: change.album
-        case .albumArtist: change.albumArtist
         case .year: change.year
         case .genre: change.genre
         }
@@ -58,7 +55,6 @@ enum TagField: String, CaseIterable, Codable, Sendable {
         case .title: change.title = cleaned
         case .artist: change.artist = cleaned
         case .album: change.album = cleaned
-        case .albumArtist: change.albumArtist = cleaned
         case .year: change.year = cleaned
         case .genre: change.genre = cleaned
         }
@@ -220,7 +216,7 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         switch mode {
         case .album:
             self.columns = columns ?? [.track, .title, .artist]
-            self.albumFields = albumFields ?? [.album, .albumArtist, .year, .genre]
+            self.albumFields = albumFields ?? [.album, .year, .genre]
         case .songs:
             self.columns = columns ?? [.track, .title, .artist, .album, .year]
             self.albumFields = albumFields ?? []
