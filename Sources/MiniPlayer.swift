@@ -997,8 +997,8 @@ final class MiniPlayerPanel: NSPanel {
     private var pressStart: (mouse: NSPoint, center: CGPoint)?
     private var draggingPanel = false
     private var monitors: [Any] = []
-    /// The fingers' travel in a sideways swipe over the record, and whether it skipped already.
-    private var swipeTravel: CGFloat = 0
+    /// The fingers on the trackpad in a swipe over the record, and whether the swipe skipped a song already.
+    private var fingers = TrackpadSwipe()
     private var swiped = false
     var onSkip: (Int) -> Void = { _ in }
     var naturalSwipes: () -> Bool = { false }
@@ -1292,16 +1292,23 @@ final class MiniPlayerPanel: NSPanel {
             updatePassThrough()
             return
         case .scrollWheel:
-            // A sideways swipe over the record plays the next or the previous song, as over the HUD.
-            if event.phase == .began { swipeTravel = 0; swiped = false }
-            guard event.hasPreciseScrollingDeltas, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) else { break }
-            swipeTravel += event.scrollingDeltaX
-            if !swiped, abs(swipeTravel) > 60 {
-                swiped = true
-                let towardsLeft = swipeTravel < 0
-                onSkip(towardsLeft != naturalSwipes() ? 1 : -1)
+            // A sideways swipe over the record plays the next or the previous song, the same way as over the HUD: the
+            // fingers moving right play the next song, and the other way round with Natural swiping. The raw scroll
+            // deltas go against the fingers without the system's natural scrolling, so the way is read from the fingers.
+            if TrackpadSwipe.phase(of: event) == .began { swiped = false }
+            switch fingers.feed(event) {
+            case .none: break
+            // The momentum after the fingers lift belongs to the swipe that skipped.
+            case .momentum, .ended: if swiped { return }
+            case .undecided, .decided, .moved:
+                let travel = fingers.travel.width
+                guard swiped || abs(travel) >= abs(fingers.travel.height) else { break }
+                if !swiped, abs(travel) > 60, abs(travel) > 2 * fingers.path.height {
+                    swiped = true
+                    onSkip((travel > 0) != naturalSwipes() ? 1 : -1)
+                }
+                return
             }
-            return
         default: break
         }
         super.sendEvent(event)
