@@ -153,32 +153,38 @@ struct ActiveDownloadsView: View {
     }
 
     var body: some View {
+        let height = Self.height(rows: active.count, max: maxHeight)
         VStack(alignment: .leading, spacing: 0) {
-            Text("Downloading")
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .foregroundStyle(palette.muted)
-                .padding(.horizontal, 14)
-                .frame(height: Self.headerHeight, alignment: .bottomLeading)
+            DownloadsSectionTitle(title: "Downloading", palette: palette)
             // Rows that fit show as they are, and only more rows than fit scroll. ImageRenderer draws nothing inside a
             // scroll view.
-            if renderingPreview || Self.height(rows: active.count, max: .infinity) <= maxHeight {
-                rows
-            } else {
-                ScrollView(.vertical) { rows }
-                    .scrollIndicators(.automatic)
+            Group {
+                if renderingPreview || Self.height(rows: active.count, max: .infinity) <= maxHeight {
+                    rows
+                } else {
+                    ScrollView(.vertical) { rows }
+                        .scrollIndicators(.automatic)
+                }
             }
+            .frame(height: max(0, height - Self.headerHeight - 6), alignment: .top)
+            .modifier(DownloadsCard(palette: palette))
+            .padding(.horizontal, 8)
         }
-        .frame(width: width, height: Self.height(rows: active.count, max: maxHeight), alignment: .top)
-        .clipped()
+        .frame(width: width, height: height, alignment: .top)
     }
 
+    /// Every row but the last has a line under it, which the card's border takes the place of.
+    private func last(_ index: Int) -> Bool { index == active.count - 1 }
+
     private var rows: some View {
-        VStack(spacing: 0) {
-            ForEach(active.albums) { album in
-                AlbumDownloadRow(album: album, active: active, palette: palette)
+        let albums = active.albums.count
+        let song = active.song == nil ? 0 : 1
+        return VStack(spacing: 0) {
+            ForEach(Array(active.albums.enumerated()), id: \.element.id) { index, album in
+                AlbumDownloadRow(album: album, active: active, palette: palette, line: !last(index))
             }
             if let song = active.song {
-                row(song.name) {
+                row(song.name, line: !last(albums)) {
                     if let progress = song.progress {
                         // Rounded down, as on the pill, so it never reads 100% before the end.
                         DownloadPill(text: "\(Int((progress * 100).rounded(.down)))%", palette: palette)
@@ -187,14 +193,14 @@ struct ActiveDownloadsView: View {
                     RowClose(help: "Stop and delete the download", palette: palette) { LinkAdder.shared.cancelSong() }
                 }
             }
-            ForEach(active.queued, id: \.self) { link in
-                row(Self.shortLink(link), muted: true) {
+            ForEach(Array(active.queued.enumerated()), id: \.element) { index, link in
+                row(Self.shortLink(link), muted: true, line: !last(albums + song + index)) {
                     DownloadPill(text: "Queued", palette: palette)
                     RowClose(help: "Drop the link", palette: palette) { LinkAdder.shared.drop(link) }
                 }
             }
-            ForEach(active.failedSongs) { failed in
-                row(failed.name) {
+            ForEach(Array(active.failedSongs.enumerated()), id: \.element.id) { index, failed in
+                row(failed.name, line: !last(albums + song + active.queued.count + index)) {
                     DownloadPill(text: "Failed", palette: palette, red: true)
                     DownloadButton(title: "Retry", palette: palette) { LinkAdder.shared.retry(link: failed.link) }
                     RowClose(help: "Dismiss", palette: palette) { LinkAdder.shared.dismissFailure(link: failed.link) }
@@ -210,8 +216,8 @@ struct ActiveDownloadsView: View {
         return text
     }
 
-    private func row(_ title: String, muted: Bool = false, @ViewBuilder trailing: @escaping () -> some View) -> some View {
-        DownloadRow(title: title, muted: muted, palette: palette, trailing: trailing)
+    private func row(_ title: String, muted: Bool = false, line: Bool, @ViewBuilder trailing: @escaping () -> some View) -> some View {
+        DownloadRow(title: title, muted: muted, line: line, palette: palette, trailing: trailing)
     }
 }
 
@@ -220,9 +226,10 @@ private struct AlbumDownloadRow: View {
     let album: ActiveDownloads.Album
     let active: ActiveDownloads
     let palette: Palette
+    let line: Bool
 
     var body: some View {
-        DownloadRow(title: album.title, muted: false, palette: palette) {
+        DownloadRow(title: album.title, muted: false, line: line, palette: palette) {
             if let failure = album.failure {
                 DownloadPill(text: failure, palette: palette, red: true)
                 DownloadButton(title: "Retry", palette: palette) { active.retry(album.id) }
@@ -251,6 +258,7 @@ private struct AlbumDownloadRow: View {
 private struct DownloadRow<Trailing: View>: View {
     let title: String
     let muted: Bool
+    let line: Bool
     let palette: Palette
     @ViewBuilder let trailing: () -> Trailing
 
@@ -264,11 +272,42 @@ private struct DownloadRow<Trailing: View>: View {
             Spacer(minLength: 8)
             trailing()
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, 12)
+        .padding(.trailing, 8)
         .frame(height: ActiveDownloadsView.rowHeight)
         .background(alignment: .bottom) {
-            Rectangle().fill(palette.ink.opacity(0.06)).frame(height: 1).padding(.horizontal, 10)
+            if line { Rectangle().fill(palette.ink.opacity(0.1)).frame(height: 1) }
         }
+    }
+}
+
+/// The title of a section of the Downloads view, above its card.
+struct DownloadsSectionTitle: View {
+    let title: String
+    let palette: Palette
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .foregroundStyle(palette.muted)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 5)
+            .frame(height: ActiveDownloadsView.headerHeight, alignment: .bottomLeading)
+    }
+}
+
+/// A section of the Downloads view: a faint fill and a border around its rows, which sets it apart from the glass and
+/// from the section above or below it.
+struct DownloadsCard: ViewModifier {
+    let palette: Palette
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        content
+            .clipShape(shape)
+            .background(shape.fill(palette.ink.opacity(colorScheme == .light ? 0.05 : 0.07)))
+            .overlay(shape.strokeBorder(palette.ink.opacity(colorScheme == .light ? 0.1 : 0.12), lineWidth: 1))
     }
 }
 

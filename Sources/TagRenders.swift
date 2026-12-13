@@ -113,19 +113,8 @@ import SwiftUI
 
         // The Downloads tab, in the library, with the suggestions of each song.
         do {
-            let downloads: [(String, String, String, String?, String?)] = [
-                ("June Harlow - Low Tide (Official Video) [4K]", "JuneHarlowVEVO", "YouTube", "Low Tide", "June Harlow"),
-                ("Paper Moon", "Mira Vale", "Spotify", nil, nil),
-                ("Dorian Sage - Saltwater (Live at the Harbour)", "Dorian Sage Music", "YouTube", "Saltwater (Live at the Harbour)", "Dorian Sage"),
-                ("Northern Line", "Ola Brennan", "SoundCloud", nil, nil),
-            ]
-            let rows = downloads.enumerated().map { index, item in
-                var tags = TagEdit.Tags()
-                tags.title = item.0
-                tags.artist = item.1
-                tags.editable = true
-                return TagTableModel.Row(id: "\(index)", url: URL(fileURLWithPath: "/downloads/\(index).m4a"), tags: tags, source: item.2)
-            }
+            let downloads = previewDownloads
+            let rows = previewDownloadRows()
             let list = DownloadsList.shared
             list.preview(rows: rows)
             for (index, item) in downloads.enumerated() {
@@ -154,15 +143,7 @@ import SwiftUI
             // The downloads that run, above the songs that wait: an album, one after its ✕, one that failed, the song of
             // the link hotkey, a link that waits for it and a song that failed.
             let active = ActiveDownloads.shared
-            typealias Album = ActiveDownloads.Album
-            active.preview(albums: [Album(id: "a", title: "Top songs", completed: 112, total: 114, progress: 0.98, failed: 2, finished: 110, queued: false,
-                                          running: true, ending: false, failure: nil),
-                                    Album(id: "b", title: "Harbour Lights", completed: 3, total: 12, progress: 0.27, failed: 0, finished: 3, queued: false,
-                                          running: true, ending: false, failure: nil),
-                                    Album(id: "c", title: "Northern Line Sessions", completed: 9, total: 9, progress: 1, failed: 2, finished: 7, queued: false,
-                                          running: false, ending: false, failure: "2 songs failed")],
-                           song: ActiveDownloads.Song(name: "Paper Lanterns", progress: 0.45),
-                           queued: ["https://www.youtube.com/watch?v=Hx3kq9TzP1c"], failed: [ActiveDownloads.Failed(link: "x", name: "Saltwater")])
+            previewActiveDownloads()
             write(HUDView(model: hud).frame(width: HUDPanel.size.width, height: HUDPanel.size.height).background(backdrop(scheme)), "tags-downloads-active", scheme)
             list.preview(rows: [])
             write(HUDView(model: hud).frame(width: HUDPanel.size.width, height: HUDPanel.size.height).background(backdrop(scheme)), "tags-downloads-active-only", scheme)
@@ -194,4 +175,37 @@ import SwiftUI
             write(HUDView(model: model).frame(width: HUDPanel.size.width, height: HUDPanel.size.height).background(backdrop(scheme)), "tags-reminder-long", scheme)
         }
     }
+}
+
+/// The songs that wait in Downloads, for the renders and for `--downloads-preview`: the title and the artist of the
+/// file, its source, and the title and the artist that the page suggests.
+let previewDownloads: [(String, String, String, String?, String?)] = [
+    ("June Harlow - Low Tide (Official Video) [4K]", "JuneHarlowVEVO", "YouTube", "Low Tide", "June Harlow"),
+    ("Paper Moon", "Mira Vale", "Spotify", nil, nil),
+    ("Dorian Sage - Saltwater (Live at the Harbour)", "Dorian Sage Music", "YouTube", "Saltwater (Live at the Harbour)", "Dorian Sage"),
+    ("Northern Line", "Ola Brennan", "SoundCloud", nil, nil),
+]
+
+@MainActor func previewDownloadRows() -> [TagTableModel.Row] {
+    previewDownloads.enumerated().map { index, item in
+        var tags = TagEdit.Tags()
+        tags.title = item.0
+        tags.artist = item.1
+        tags.editable = true
+        return TagTableModel.Row(id: "\(index)", url: URL(fileURLWithPath: "/downloads/\(index).m4a"), tags: tags, source: item.2)
+    }
+}
+
+/// The downloads that run, above the songs that wait: two albums, one that failed, the song of the link hotkey, a
+/// link that waits for it and a song that failed.
+@MainActor func previewActiveDownloads() {
+    typealias Album = ActiveDownloads.Album
+    ActiveDownloads.shared.preview(albums: [Album(id: "a", title: "Top songs", completed: 112, total: 114, progress: 0.98, failed: 2, finished: 110, queued: false,
+                                                  running: true, ending: false, failure: nil),
+                                            Album(id: "b", title: "Harbour Lights", completed: 3, total: 12, progress: 0.27, failed: 0, finished: 3, queued: false,
+                                                  running: true, ending: false, failure: nil),
+                                            Album(id: "c", title: "Northern Line Sessions", completed: 9, total: 9, progress: 1, failed: 2, finished: 7, queued: false,
+                                                  running: false, ending: false, failure: "2 songs failed")],
+                                   song: ActiveDownloads.Song(name: "Paper Lanterns", progress: 0.45),
+                                   queued: ["https://www.youtube.com/watch?v=Hx3kq9TzP1c"], failed: [ActiveDownloads.Failed(link: "x", name: "Saltwater")])
 }

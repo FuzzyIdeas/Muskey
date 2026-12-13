@@ -3968,6 +3968,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Opens Albums 3 s after the launch, for screenshots of the real glass, which renders can't draw.
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.openAlbums() }
         }
+        if TestFlags.has("--downloads-preview") {
+            // Opens the library on Downloads 3 s after the launch, with invented songs and downloads, for screenshots of
+            // the real glass, which renders can't draw.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                guard let self else { return }
+                showLibrary()
+                MainActor.assumeIsolated {
+                    self.model.library.previewView(.downloads)
+                    DownloadsList.shared.preview(rows: previewDownloadRows())
+                    previewActiveDownloads()
+                }
+            }
+        }
         if TestFlags.has("--show-shortcuts") {
             // Shows the HUD with the shortcuts 3 s after the launch, for checking their scroll in the wide layout.
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in

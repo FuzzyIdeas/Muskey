@@ -237,11 +237,14 @@ struct DownloadsView: View {
                     .frame(width: width, height: height)
                 }
             } else {
-                TagGridView(model: table, palette: palette, width: width - 16,
-                            visibleRows: Int((height - running - TagGrid.headerHeight - 12) / TagGrid.rowHeight),
-                            keep: { list.keep([$0]) }, remove: { list.remove([$0]) }, actions: list.actions)
-                    .padding(.horizontal, 8)
-                    .padding(.top, 4)
+                VStack(alignment: .leading, spacing: 0) {
+                    DownloadsSectionTitle(title: "Downloaded", palette: palette)
+                    TagGridView(model: table, palette: palette, width: width - 16,
+                                visibleRows: Int((height - running - ActiveDownloadsView.headerHeight - TagGrid.headerHeight - 4) / TagGrid.rowHeight),
+                                keep: { list.keep([$0]) }, remove: { list.remove([$0]) }, actions: list.actions)
+                        .modifier(DownloadsCard(palette: palette))
+                        .padding(.horizontal, 8)
+                }
             }
         }
         .frame(width: width, height: height, alignment: .top)

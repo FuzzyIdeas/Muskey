@@ -268,6 +268,12 @@ private struct TagRowView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
+            // Every other song of the Downloads list has a faint fill, so the eye keeps to a row across its columns.
+            if model.mode == .downloads, !index.isMultiple(of: 2) {
+                Rectangle()
+                    .fill(palette.ink.opacity(colorScheme == .light ? 0.035 : 0.045))
+                    .frame(width: layout.width, height: TagGrid.rowHeight)
+            }
             // The row of the cell that the keys act on.
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(palette.ink.opacity(selectedRow ? (colorScheme == .light ? 0.07 : 0.05) : 0))
