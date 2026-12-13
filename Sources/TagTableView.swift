@@ -1047,8 +1047,9 @@ final class TagMenuItem: NSMenuItem {
 
     static func popUp(_ model: TagTableModel, cell: TagCell, in view: NSView) {
         let (menu, positioned) = self.menu(model, cell: cell)
-        // At least as wide as the cell, which the menu starts left of.
-        menu.minimumWidth = view.bounds.width + titleInset - 7
+        // As wide as a narrow cell, which the menu starts left of. A wide field like the inspector's Year row would make
+        // a menu of four-digit years half a screen wide, so the width stops at what a pop-up button of years needs.
+        menu.minimumWidth = min(view.bounds.width + titleInset - 7, 120)
         let middle = max((view.bounds.height - itemHeight) / 2, 0)
         let point = NSPoint(x: 7 - titleInset, y: view.isFlipped ? middle : view.bounds.height - middle)
         menu.popUp(positioning: positioned, at: point, in: view)
