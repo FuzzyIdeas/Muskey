@@ -1037,6 +1037,24 @@ final class LinkDownload: NSObject, URLSessionDownloadDelegate {
         await MainActor.run { finish(found) }
     }
 
+    /// The release and upload dates of a page, read with yt-dlp without downloading anything, for a song that was
+    /// downloaded before Muskey kept them. Nil when they should be read again later: yt-dlp is missing, the network
+    /// failed or the read took too long. Empty dates when the page has none, or when yt-dlp can't read the page at all.
+    static func readDates(_ link: String) async -> PageDates? {
+        guard let downloader = Downloader.find() else { return nil }
+        let arguments = ["--ignore-config", "--no-warnings", "--skip-download", "--no-playlist", "--playlist-items", "1",
+                         "--print", "%(.{release_year,release_date,upload_date})j", "--", link]
+        let result = await LinkReader.run(downloader, arguments, seconds: 40)
+        guard result.status == 0 else {
+            log.info("the dates of a page couldn't be read: \(result.error, privacy: .public)")
+            let error = result.error.lowercased()
+            let network = ["unable to download", "urlopen error", "timed out", "nodename nor servname", "network", "connection"].contains { error.contains($0) }
+            return result.status == LinkReader.timedOut || result.status == -1 || network ? nil : PageDates()
+        }
+        let line = String(decoding: result.output, as: UTF8.self).split(separator: "\n").last { $0.hasPrefix("{") }
+        return line.flatMap { PageDates.read(Data($0.utf8)) } ?? PageDates()
+    }
+
     /// Copies the audio into a new M4A without converting it, or converts the audio of a video into M4A.
     static func remux(_ source: URL, to target: URL) async -> Bool {
         try? FileManager.default.removeItem(at: target)
@@ -1179,6 +1197,16 @@ final class LinkCache {
     }
 
     /// Adds the song to the index, after deleting the oldest songs past the limit, which lists the whole folder.
+    /// A song of the cache with the dates of its page, which a song downloaded before Muskey kept them gets from a
+    /// read of the page, kept in the cache.
+    static func dated(_ song: FilePlayer.Song, for url: URL, direct: Bool, in cache: LinkCache) async -> FilePlayer.Song {
+        guard song.dates == nil, !direct, let dates = await LinkDownload.readDates(url.absoluteString) else { return song }
+        var dated = song
+        dated.dates = dates
+        cache.keep(dated, for: url)
+        return dated
+    }
+
     func keep(_ song: FilePlayer.Song, for url: URL) {
         Self.queue.async { [self] in
             var songs = load()

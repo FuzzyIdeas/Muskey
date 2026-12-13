@@ -576,13 +576,13 @@ final class AlbumJob: @unchecked Sendable {
         for worker in workers { await worker.value }
         guard !job.cancelled else { return stop(job) }
 
-        // The year of the album, the same for every song, once the pages are all known: Spotify's for an album that
-        // Noiseblend knows, else the year that most pages say their songs came out in, else the year that most of them
-        // were uploaded in. The songs of a playlist that isn't an album keep the year of their own page.
+        // The year of the album, the same for every song, once the pages are all known: Noiseblend's for an album that
+        // it knows, else the year that most pages say their songs came out in, else the year that most of them were
+        // uploaded in. The songs of a playlist that isn't an album keep the year of their own page.
         let downloaded = state.downloaded
         let kind = AlbumNames.kind(of: job.link)
         var year: Int?
-        if kind == .spotifyAlbum, OnlineLinks.allowed {
+        if kind != .youtubePlaylist, OnlineLinks.allowed {
             year = await NoiseblendMatch.shared.releaseYear(album: plan.title, artist: LyricsFinder.firstArtistName(plan.artist))
         }
         if year == nil, kind != .youtubePlaylist { year = AlbumNames.albumYear(downloaded.values.map { $0.info?.dates }) }

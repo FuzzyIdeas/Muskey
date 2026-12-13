@@ -240,7 +240,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
         if let waiting {
             // The page's title, channel and dates, which the suggestions of the Downloads list read.
             waiting.add(written, link: link, site: LinkParse.siteName(link), pageTitle: song.title ?? names?.title, channel: song.artist,
-                        dates: song.dates ?? PageDates())
+                        dates: song.dates)
             log.info("\(String(format: "downloaded the song of a link in %.1f s, waiting for Keep, cover %@", Date().timeIntervalSince(started), cover == nil ? "missing" : "written"), privacy: .public)")
             return added(written, waits: true)
         }
@@ -253,7 +253,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
         let cache = LinkCache()
         if var song = cache.song(for: url) {
             song.name = SongName.link(url)
-            return song
+            return await LinkCache.dated(song, for: url, direct: direct, in: cache)
         }
         let download = LinkDownload(url: url, folder: cache.folder, direct: direct)
         download.onProgress = progress

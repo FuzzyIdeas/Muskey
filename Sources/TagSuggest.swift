@@ -111,10 +111,15 @@ enum LinkYear {
         return (AlbumNames.plausibleYear(album) ?? page?.year).map(String.init)
     }
 
-    /// `pick`, asking Noiseblend only when the file has no year and `online` (the Online key lookup setting) is on.
+    /// `pick`, asking Noiseblend only when the file has no year and `online` (the Online key lookup setting) is on. A
+    /// song without an artist is never asked about, since a match by its title alone would write a year that stays.
     static func resolve(own: String?, title: String, artist: String?, album: String?, duration: Double?, page: PageDates?, online: Bool) async -> String? {
         if let own = own?.trimmingCharacters(in: .whitespaces), !own.isEmpty { return own }
-        let matched = online ? await NoiseblendMatch.shared.albumYear(title: title, artist: artist, album: album, duration: duration) : nil
+        let named = artist.map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }
+        var matched: Int?
+        if online, let named, !title.trimmingCharacters(in: .whitespaces).isEmpty {
+            matched = await NoiseblendMatch.shared.albumYear(title: title, artist: named, album: album, duration: duration)
+        }
         return pick(own: nil, album: matched, page: page)
     }
 }
@@ -192,7 +197,8 @@ actor NoiseblendMatch {
         var query = [URLQueryItem(name: "title", value: title)]
         if let artist, !artist.isEmpty { query.append(URLQueryItem(name: "artist", value: artist)) }
         if let album, !album.isEmpty { query.append(URLQueryItem(name: "album", value: album)) }
-        if let duration, duration > 0 { query.append(URLQueryItem(name: "duration", value: String(Int(duration.rounded())))) }
+        let duration = duration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        if let duration { query.append(URLQueryItem(name: "duration", value: String(Int(duration.rounded())))) }
         guard let data = await get(Self.match, query), let found = try? JSONDecoder().decode(Match.self, from: data) else { return nil }
         return Self.albumYear(found, artist: artist, duration: duration)
     }

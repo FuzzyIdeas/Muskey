@@ -513,7 +513,9 @@ extension DetectedKey {
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                let song = try await download(url, job)
+                // A song of the cache from before Muskey kept the page's dates reads them, for its year.
+                let downloaded = try await download(url, job)
+                let song = await LinkCache.dated(downloaded, for: url, direct: LinkDownload.directExtensions.contains(url.pathExtension.lowercased()), in: self.links)
                 let source = URL(fileURLWithPath: song.path)
                 let folder = Self.folder.appending(path: job.id)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -182,41 +182,26 @@ struct WaitingSong: Codable, Identifiable, Equatable, Sendable {
     /// each at once.
     private var datesRead: Task<Void, Never>?
 
-    /// The page that the suggestions of a waiting song read, with its year. A song that waited before Muskey kept the
-    /// dates of its page, whose file has no year, has its page read once with yt-dlp. Spotify songs, songs of albums
-    /// and links to files are left as they are, and a page that couldn't be read is read again after a relaunch.
-    func page(of song: WaitingSong, tags: TagEdit.Tags) async -> TagSuggest.Page? {
-        guard let page = song.page else { return nil }
-        guard song.dates == nil, tags.year?.trimmingCharacters(in: .whitespaces).isEmpty != false, song.album == nil,
-              let link = song.link, Spotify.uri(from: link) == nil, !LinkAdder.direct(link), let downloader = Downloader.find()
-        else { return page }
+    /// The page's year of a song that waited before Muskey kept the dates of its page, and whose file has no year: its
+    /// page is read once with yt-dlp, and the dates are kept. Nil when nothing was read or the page has no year. Spotify
+    /// songs, songs of albums and links to files are never read, and a page that the network kept from being read is
+    /// read again after a relaunch.
+    func readYear(of song: WaitingSong, tags: TagEdit.Tags) async -> Int? {
+        guard song.page != nil, song.dates == nil, tags.year?.trimmingCharacters(in: .whitespaces).isEmpty != false, song.album == nil,
+              let link = song.link, Spotify.uri(from: link) == nil, !LinkAdder.direct(link)
+        else { return nil }
         let previous = datesRead
         let read = Task { @MainActor () -> PageDates? in
             await previous?.value
-            return await Self.readDates(link, downloader: downloader)
+            return await LinkDownload.readDates(link)
         }
         datesRead = Task { _ = await read.value }
-        guard let dates = await read.value else { return page }
+        guard let dates = await read.value else { return nil }
         if let index = songs.firstIndex(where: { $0.id == song.id }) {
             songs[index].dates = dates
             save()
         }
-        var dated = page
-        dated.year = dates.year
-        return dated
-    }
-
-    /// The release and upload dates of a page, read with yt-dlp without downloading anything.
-    nonisolated static func readDates(_ link: String, downloader: URL) async -> PageDates? {
-        let arguments = ["--ignore-config", "--no-warnings", "--skip-download", "--no-playlist", "--playlist-items", "1",
-                         "--print", "%(.{release_year,release_date,upload_date})j", "--", link]
-        let result = await LinkReader.run(downloader, arguments, seconds: 40)
-        guard result.status == 0 else {
-            log.info("downloads: the dates of a page couldn't be read: \(result.error, privacy: .public)")
-            return nil
-        }
-        let line = String(decoding: result.output, as: UTF8.self).split(separator: "\n").last { $0.hasPrefix("{") }
-        return line.flatMap { PageDates.read(Data($0.utf8)) }
+        return dates.year
     }
 
     // MARK: Remove and Keep

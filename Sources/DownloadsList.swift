@@ -83,10 +83,14 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
             let tags = tags[song.id] ?? TagEdit.Tags()
             let store = store
             Task { @MainActor [weak self] in
-                // The page's year, read again for a song that waited before Muskey kept it.
-                let page = await store.page(of: song, tags: tags)
-                let suggestions = await TagSuggest.suggest(for: url, tags: tags, page: page, online: Preferences.shared.onlineKeys)
+                let suggestions = await TagSuggest.suggest(for: url, tags: tags, page: song.page, online: Preferences.shared.onlineKeys)
                 self?.table.suggest(suggestions, for: song.id)
+                // A song that waited before Muskey kept the page's year has its page read, one song at a time, and its
+                // suggestions come again with the year.
+                guard var page = song.page, let year = await store.readYear(of: song, tags: tags) else { return }
+                page.year = year
+                let dated = await TagSuggest.suggest(for: url, tags: tags, page: page, online: Preferences.shared.onlineKeys)
+                self?.table.suggest(dated, for: song.id)
             }
         }
     }

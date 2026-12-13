@@ -380,7 +380,7 @@ enum LinkParse {
     }
 
     /// The status of a run of yt-dlp that took too long and was ended.
-    private static let timedOut: Int32 = -2
+    nonisolated static let timedOut: Int32 = -2
 
     /// A cover that an answer named, for the web remote. Pictures are kept for an hour.
     func cover(_ url: String) async -> (data: Data, type: String)? {

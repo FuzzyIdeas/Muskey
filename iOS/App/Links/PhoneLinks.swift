@@ -157,12 +157,12 @@ final class PhoneLinks: PhoneLinkService {
         defer { run.end() }
         run.send()
         let cover = await Self.albumCover(details)
-        // The album's year: Spotify's for an album that Noiseblend knows, else the first year that a song's page says
+        // The album's year: Noiseblend's for an album that it knows, else the first year that a song's page says
         // the song came out in, as each song is written once it downloads. The songs of a playlist that isn't an album
         // keep the year of their own page.
         let kind = AlbumNames.kind(of: link.absoluteString)
         var albumYear: Int?
-        if kind == .spotifyAlbum, OnlineLinks.allowed { albumYear = await NoiseblendMatch.shared.releaseYear(album: album, artist: albumArtist) }
+        if kind != .youtubePlaylist, OnlineLinks.allowed { albumYear = await NoiseblendMatch.shared.releaseYear(album: album, artist: albumArtist) }
         for index in run.status.remaining {
             if Task.isCancelled { return run.stop("it was stopped", kept: [:]) }
             guard let url = URL(string: entries[index].link) else {
