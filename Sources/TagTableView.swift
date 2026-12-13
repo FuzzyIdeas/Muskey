@@ -495,14 +495,35 @@ struct TagCellEditor: NSViewRepresentable {
         var model: TagTableModel
         var cell: TagCell
 
+        /// The text as it was typed, without the part that a completion added, which tells typing apart from Delete.
+        private var typed: String
+
         init(model: TagTableModel, cell: TagCell) {
             self.model = model
             self.cell = cell
+            typed = model.draft
         }
 
         func controlTextDidChange(_ note: Notification) {
             guard let field = note.object as? NSTextField else { return }
+            complete(field)
             model.update(draft: field.stringValue)
+        }
+
+        /// An artist or an album that is typed is completed from the library's names, with the part that was added
+        /// selected: typing on replaces it, Delete takes it away, and Return or Tab keep it.
+        private func complete(_ field: NSTextField) {
+            let text = field.stringValue
+            let before = typed
+            typed = text
+            guard let names = LibraryNames.completion(for: cell.field), let editor = field.currentEditor() as? NSTextView else { return }
+            let length = (text as NSString).length
+            let selection = editor.selectedRange()
+            guard let done = names.complete(field: text, inserted: length > (before as NSString).length,
+                                            caretAtEnd: selection.length == 0 && selection.location == length, composing: editor.hasMarkedText())
+            else { return }
+            editor.replaceCharacters(in: NSRange(location: 0, length: length), with: done.text)
+            editor.setSelectedRange(NSRange(done.selection, in: done.text))
         }
 
         func controlTextDidEndEditing(_ note: Notification) {

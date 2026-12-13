@@ -57,6 +57,7 @@ enum MacAlbums {
             }
         }
         AlbumNames.rememberArtists(byID.values.filter { !$0.untagged }.map(\.artist))
+        LibraryNames.remember(tags)
         let albums = order.compactMap { id -> MacAlbum? in
             guard let group = byID[id] else { return nil }
             let songs = group.songs.sorted { a, b in

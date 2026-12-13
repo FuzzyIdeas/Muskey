@@ -31,6 +31,8 @@ struct TagsBack: View {
     @State private var values: [TagField: String] = [:]
     @State private var active = false
     @FocusState private var focus: TagField?
+    /// The text of the field as it was typed, without the part that a completion added.
+    @State private var typed: (field: TagField, text: String)?
     @Environment(\.renderingPreview) private var renderingPreview
 
     private static let order: [TagField] = [.title, .track, .artist, .album]
@@ -105,7 +107,7 @@ struct TagsBack: View {
                         .lineLimit(1)
                         .padding(.horizontal, 7)
                 } else {
-                    TextField("", text: Binding(get: { values[field] ?? "" }, set: { values[field] = $0 }))
+                    TextField("", text: Binding(get: { values[field] ?? "" }, set: { set($0, in: field) }))
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5, weight: field == .title ? .semibold : .medium, design: .rounded))
                         .foregroundStyle(palette.ink)
@@ -124,6 +126,26 @@ struct TagsBack: View {
             .frame(maxWidth: width == nil ? .infinity : nil)
             .contentShape(Rectangle())
             .onTapGesture { start(field) }
+        }
+    }
+
+    /// An artist or an album that is typed is completed from the library's names, as in the tag table, with the part
+    /// that was added selected once the field shows it.
+    private func set(_ text: String, in field: TagField) {
+        let before = typed?.field == field ? typed?.text ?? "" : values[field] ?? ""
+        values[field] = text
+        typed = (field, text)
+        guard let names = LibraryNames.completion(for: field), let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
+        let length = (text as NSString).length
+        let selection = editor.selectedRange()
+        guard let done = names.complete(field: text, inserted: length > (before as NSString).length,
+                                        caretAtEnd: selection.length == 0 && selection.location == length, composing: editor.hasMarkedText())
+        else { return }
+        values[field] = done.text
+        let added = NSRange(done.selection, in: done.text)
+        DispatchQueue.main.async {
+            guard editor.string == done.text else { return }
+            editor.setSelectedRange(added)
         }
     }
 
