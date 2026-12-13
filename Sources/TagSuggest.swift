@@ -18,6 +18,15 @@ enum TagSuggest {
             case fileName
             case page
             case noiseblend
+
+            /// The source's name under a value in the menu of suggested values.
+            var name: String {
+                switch self {
+                case .fileName: "File name"
+                case .page: "Web page"
+                case .noiseblend: "Noiseblend"
+                }
+            }
         }
 
         let source: Source
@@ -54,6 +63,32 @@ enum TagSuggest {
         if let page, let paged = fromPage(page, tags: tags) { suggestions.append(paged) }
         if online, let matched = await NoiseblendMatch.shared.match(tags: tags, page: page, fileName: fileName(url, track: tags.track).title) { suggestions.append(matched) }
         return suggestions
+    }
+
+    /// A value that the suggestions give one field, with every source that gives it, surest first.
+    struct Alternative: Sendable, Equatable, Identifiable {
+        let text: String
+        let sources: [Suggestion.Source]
+        var id: String { text }
+
+        /// The names of the sources for the menu of a field's suggested values, like "Noiseblend · Web page".
+        var sourceNames: String { sources.map(\.name).joined(separator: " · ") }
+    }
+
+    /// Every value that the suggestions give one field, once each, in the order of their surest source. `text` reads
+    /// the field from a suggestion, and nil or empty text leaves that suggestion out.
+    static func alternatives(_ suggestions: [Suggestion], text: (TagEdit.Change) -> String?) -> [Alternative] {
+        let order: [Suggestion.Source] = [.noiseblend, .page, .fileName]
+        var found: [(text: String, sources: [Suggestion.Source])] = []
+        for suggestion in suggestions.sorted(by: { (order.firstIndex(of: $0.source) ?? 3) < (order.firstIndex(of: $1.source) ?? 3) }) {
+            guard let value = text(suggestion.change).map(TagEdit.clean), !value.isEmpty else { continue }
+            if let i = found.firstIndex(where: { $0.text == value }) {
+                if !found[i].sources.contains(suggestion.source) { found[i].sources.append(suggestion.source) }
+            } else {
+                found.append((value, [suggestion.source]))
+            }
+        }
+        return found.map { Alternative(text: $0.text, sources: $0.sources) }
     }
 
     /// The surest suggestion whose change passes `having`: Noiseblend's match, then the web page, then the file name.

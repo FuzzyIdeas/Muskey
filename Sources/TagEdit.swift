@@ -402,6 +402,33 @@ enum TagEdit {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// The first four-digit year in a date tag, which holds a year, a whole date like 2019-03-01 or other text. The
+    /// tag editors show and pick only this year.
+    static func year(in text: String?) -> String? {
+        guard let text else { return nil }
+        var digits = ""
+        for character in text + " " {
+            if character.isASCII, character.isNumber {
+                digits.append(character)
+                continue
+            }
+            if digits.count == 4, digits.first == "1" || digits.first == "2" { return digits }
+            digits = ""
+        }
+        return nil
+    }
+
+    /// The years that the tag editors' year pickers offer, newest first, with `current` among them when it's outside.
+    static func pickableYears(with current: String? = nil) -> [String] {
+        let now = Calendar(identifier: .gregorian).component(.year, from: Date())
+        var years = (1900 ... max(now, 1900)).reversed().map { String($0) }
+        if let current, !current.isEmpty, !years.contains(current) {
+            years.append(current)
+            years.sort { $0 > $1 }
+        }
+        return years
+    }
+
     private static func text(_ item: AVMetadataItem) async -> String? {
         guard let value = try? await item.load(.stringValue) else { return nil }
         let text = clean(value)
