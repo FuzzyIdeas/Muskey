@@ -2174,6 +2174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             exit(failures)
         }
+        if TestFlags.has("--smart-order") { SmartOrderSelfTest.printLibrary() }
         if let link = TestFlags.value("--link-details") { LinkDetailsSelfTest.read(link) }
         if let link = TestFlags.value("--add-album"), let folder = TestFlags.value("--add-album-to") { AlbumAddSelfTest.add(link, into: folder) }
         if let link = TestFlags.value("--add-link"), let folder = TestFlags.value("--add-link-to") { LinkAddSelfTest.run(link, into: folder) }
@@ -3738,7 +3739,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Its key shows in the menu bar and is remembered like the key of any listen. Each song gets two tries, for one
     /// that was paused or quiet through the first. A key from Noiseblend shows during the listen, which confirms it.
     private func autoListenIfNeeded() {
-        guard micRecorder == nil, prefs.alwaysListen, state == .idle, keptKey == nil, autoAnalyzer == nil, Self.lyricsTest == nil,
+        guard micRecorder == nil, prefs.alwaysListen, state == .idle, keptKey == nil, autoTap == nil, autoAnalyzer == nil, Self.lyricsTest == nil,
               AudioCapturePermission.status == .granted, let track = nowPlaying.track, track.playing,
               track.title?.isEmpty == false, songKey.map({ $0.song != track.song || $0.online }) ?? true,
               autoTries[track.song, default: 0] < 2
@@ -3748,24 +3749,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let current = autoSession
         autoSong = track.song
         let tap = SystemAudioTap()
-        do {
-            try tap.prepare()
-            let analyzer = KeyAnalyzer(sampleRate: tap.sampleRate, speed: playedSpeed)
-            autoTap = tap
-            autoAnalyzer = analyzer
+        autoTap = tap
+        let speed = playedSpeed
+        // This listen starts at a song change with nobody waiting for it, so its tap is created in the background:
+        // coreaudiod once took over 30 seconds to create one, and the main thread hung all that time (MUSKEY-7).
+        tap.startInBackground(
+            make: { KeyAnalyzer(sampleRate: $0, speed: speed) },
             // Only the final estimate counts here, so the ones on the way are dropped.
-            try tap.start { samples in analyzer.append(samples) { _, _ in } }
-        } catch {
-            cancelAutoListen()
-            return log("always listening: \(error)", .error)
-        }
-        log("always listening to \(track.title ?? "")")
-        if songKey?.song != track.song { lookUpKey(track) }
-        // The listen runs its whole length. One that heard nothing ends without a key, and the song gets its second
-        // try if it still plays.
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            onSamples: { analyzer, samples in analyzer.append(samples) { _, _ in } }
+        ) { [weak self] result in
+            // A cancel during the start already stopped the tap.
             guard let self, autoSession == current else { return }
-            finishAutoListen()
+            let analyzer: KeyAnalyzer
+            switch result {
+            case let .success(started): analyzer = started
+            case let .failure(error):
+                cancelAutoListen()
+                return log("always listening: \(error)", .error)
+            }
+            autoAnalyzer = analyzer
+            log("always listening to \(track.title ?? "")")
+            if songKey?.song != track.song { lookUpKey(track) }
+            // The listen runs its whole length. One that heard nothing ends without a key, and the song gets its second
+            // try if it still plays.
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+                guard let self, autoSession == current else { return }
+                finishAutoListen()
+            }
         }
     }
 
@@ -11861,7 +11871,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 startedAt = Date()
                 log("the listen starts over at the new speed")
             }
-            if autoAnalyzer != nil {
+            if autoTap != nil || autoAnalyzer != nil {
                 cancelAutoListen()
                 autoListenIfNeeded()
             }

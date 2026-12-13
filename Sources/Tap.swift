@@ -27,9 +27,15 @@ protocol AudioTapping: AnyObject {
 /// A global tap needs no output device in the aggregate, so no microphone channels leak in.
 /// Muskey's own output is left out, so a listen during a pitch change hears the song in its original key.
 final class SystemAudioTap: AudioTapping {
-    private var tapID = AudioObjectID(kAudioObjectUnknown)
-    private var aggregateID = AudioObjectID(kAudioObjectUnknown)
-    private var procID: AudioDeviceIOProcID?
+    /// The Core Audio objects of one start. `stop` hands them to a teardown on `control` and takes a new set, so a
+    /// teardown queued from `deinit` still reaches them, and a tap that starts on `control` fills them in there.
+    private final class Devices: @unchecked Sendable {
+        var tap = AudioObjectID(kAudioObjectUnknown)
+        var aggregate = AudioObjectID(kAudioObjectUnknown)
+        var proc: AudioDeviceIOProcID?
+    }
+
+    private var devices = Devices()
     private let queue = DispatchQueue(label: "muskey.io", qos: .userInitiated)
     private(set) var sampleRate: Double = 48000
 
@@ -42,18 +48,58 @@ final class SystemAudioTap: AudioTapping {
     }
 
     private var gate: Gate?
-    /// Stopping a device and destroying it and its tap takes tens of milliseconds, which the main thread doesn't wait
-    /// for: the HUD starts and stops a tap whenever it shows and hides.
-    private static let teardown = DispatchQueue(label: "muskey.io.teardown", qos: .utility)
+    /// Creating a tap and tearing it down are calls to coreaudiod, which usually answers in tens of milliseconds, but
+    /// has kept the main thread of Muskey 1.5.0 waiting for over 30 seconds while it created an IO proc. The main thread
+    /// doesn't wait for a teardown, since the HUD starts and stops a tap whenever it shows and hides, nor for a tap
+    /// started with `startInBackground`. One serial queue runs them all, so a teardown always runs after the start that
+    /// it undoes.
+    private static let control = DispatchQueue(label: "muskey.io.control", qos: .userInitiated)
 
-    private let description = CATapDescription(stereoGlobalTapButExcludeProcesses: AudioProcess.own.map { [$0] } ?? [])
+    /// Made on first use, which is on `control` for a tap started in the background, since finding Muskey's own
+    /// process object is a call to coreaudiod too.
+    private lazy var description = CATapDescription(stereoGlobalTapButExcludeProcesses: AudioProcess.own.map { [$0] } ?? [])
 
     /// Creates the tap and reads its format, so `sampleRate` is known before any audio arrives.
     func prepare() throws {
+        sampleRate = try create(in: devices)
+    }
+
+    func start(onSamples: @escaping ([Float]) -> Void) throws {
+        let gate = Gate()
+        self.gate = gate
+        try run(devices, gate: gate, onSamples: onSamples)
+    }
+
+    /// Creates and starts the tap on `control`, for a listen that nobody waits for, so the main thread never waits
+    /// for coreaudiod. `make` gets the tap's sample rate and returns what takes its samples, which `completion` gets on
+    /// the main thread. A `stop` before then tears down whatever was created.
+    func startInBackground<Consumer>(
+        make: @escaping (Double) -> Consumer,
+        onSamples: @escaping (Consumer, [Float]) -> Void,
+        completion: @escaping (Result<Consumer, Error>) -> Void
+    ) {
+        let gate = Gate()
+        self.gate = gate
+        let devices = devices
+        Self.control.async { [self] in
+            let result = Result<Consumer, Error> {
+                guard gate.open else { throw TapError(step: "Stopped before it started", status: -1) }
+                let rate = try create(in: devices)
+                guard gate.open else { throw TapError(step: "Stopped before it started", status: -1) }
+                let consumer = make(rate)
+                try run(devices, gate: gate) { onSamples(consumer, $0) }
+                return consumer
+            }
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    /// Returns the tap's sample rate.
+    private func create(in devices: Devices) throws -> Double {
         try AudioCapturePermission.require()
         description.uuid = UUID()
         description.isPrivate = true
-        try check(AudioHardwareCreateProcessTap(description, &tapID), "Creating the process tap")
+        try check(AudioHardwareCreateProcessTap(description, &devices.tap), "Creating the process tap")
 
         var format = AudioStreamBasicDescription()
         var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
@@ -62,15 +108,15 @@ final class SystemAudioTap: AudioTapping {
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
-        try check(AudioObjectGetPropertyData(tapID, &address, 0, nil, &size, &format), "Reading the tap format")
+        try check(AudioObjectGetPropertyData(devices.tap, &address, 0, nil, &size, &format), "Reading the tap format")
         guard format.mFormatID == kAudioFormatLinearPCM,
               format.mFormatFlags & kAudioFormatFlagIsFloat != 0,
               format.mBitsPerChannel == 32
         else { throw TapError(step: "Tap format is not Float32", status: -1) }
-        sampleRate = format.mSampleRate
+        return format.mSampleRate
     }
 
-    func start(onSamples: @escaping ([Float]) -> Void) throws {
+    private func run(_ devices: Devices, gate: Gate, onSamples: @escaping ([Float]) -> Void) throws {
         let aggregate: [String: Any] = [
             kAudioAggregateDeviceNameKey: "Muskey",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
@@ -81,11 +127,9 @@ final class SystemAudioTap: AudioTapping {
                 kAudioSubTapDriftCompensationKey: true,
             ]],
         ]
-        try check(AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &aggregateID), "Creating the aggregate device")
+        try check(AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &devices.aggregate), "Creating the aggregate device")
 
-        let gate = Gate()
-        self.gate = gate
-        try check(AudioDeviceCreateIOProcIDWithBlock(&procID, aggregateID, queue) { _, input, _, _, _ in
+        try check(AudioDeviceCreateIOProcIDWithBlock(&devices.proc, devices.aggregate, queue) { _, input, _, _, _ in
             guard gate.open else { return }
             let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
             let channels = buffers.reduce(0) { $0 + Int($1.mNumberChannels) }
@@ -111,26 +155,24 @@ final class SystemAudioTap: AudioTapping {
             onSamples(mono)
         }, "Creating the IO proc")
 
-        try check(AudioDeviceStart(aggregateID, procID), "Starting the aggregate device")
+        try check(AudioDeviceStart(devices.aggregate, devices.proc), "Starting the aggregate device")
     }
 
     func stop() {
         gate?.close()
         gate = nil
-        let aggregate = aggregateID, proc = procID, tap = tapID
-        aggregateID = AudioObjectID(kAudioObjectUnknown)
-        procID = nil
-        tapID = AudioObjectID(kAudioObjectUnknown)
-        guard aggregate != kAudioObjectUnknown || tap != kAudioObjectUnknown else { return }
-        Self.teardown.async {
-            if aggregate != kAudioObjectUnknown {
-                if let proc {
-                    AudioDeviceStop(aggregate, proc)
-                    AudioDeviceDestroyIOProcID(aggregate, proc)
+        // The objects are read on `control`, where a tap started with `startInBackground` may still be creating them.
+        let devices = devices
+        self.devices = Devices()
+        Self.control.async {
+            if devices.aggregate != kAudioObjectUnknown {
+                if let proc = devices.proc {
+                    AudioDeviceStop(devices.aggregate, proc)
+                    AudioDeviceDestroyIOProcID(devices.aggregate, proc)
                 }
-                AudioHardwareDestroyAggregateDevice(aggregate)
+                AudioHardwareDestroyAggregateDevice(devices.aggregate)
             }
-            if tap != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tap) }
+            if devices.tap != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(devices.tap) }
         }
     }
 

@@ -95,4 +95,31 @@ enum SmartOrderSelfTest {
         let half = SmartOrder.decayed(4, since: now - 7 * day, now: now)
         report(abs(half - 2) < 0.001, String(format: "smart order: 4 plays a week ago count as %.2f", half))
     }
+
+    /// `--smart-order`: reads the albums of the music folders the way the library does, asks Noiseblend for the
+    /// genres of their artists when Online key lookup is on, and prints the first albums of one Smart draw with what
+    /// the order knew about each, then quits without starting the app.
+    static func printLibrary(count: Int = 30) -> Never {
+        Task { @MainActor in
+            let index = await WebRemote.shared.folderIndex()
+            let read = await WebLibrary.shared.albumTags(index)
+            let albums = MacAlbums.group(index, tags: read.tags)
+            let found = await ArtistGenres.shared.fill(albums.filter { !$0.untagged }.map(\.artist))
+            print("\(albums.count) albums, \(read.pending) songs to read, genres found for \(found) more artists")
+            let recents = SongPlays.recentDates(), now = Date()
+            let signals = Dictionary(albums.map { ($0.id, SongPlays.signals(of: $0, recents: recents, now: now)) }, uniquingKeysWith: { a, _ in a })
+            let order = SmartOrder.arrange(albums, signals: { signals[$0.id] ?? SmartOrder.Signals() }, now: now)
+            func days(_ date: Date?) -> String {
+                date.map { String(format: "%.1f", now.timeIntervalSince($0) / 86400) } ?? "-"
+            }
+            for (i, album) in order.prefix(count).enumerated() {
+                let s = signals[album.id] ?? SmartOrder.Signals()
+                print(String(format: "%2d  %@ / %@  plays %d, lately %.2f, played %@ d ago, added %@ d ago, %@", i + 1, album.title, album.artist,
+                             s.plays, s.recentPlays, days(s.lastPlayed), days(s.arrived), s.genres.sorted().prefix(3).joined(separator: ", ")))
+            }
+            exit(0)
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(600))
+        exit(2)
+    }
 }
