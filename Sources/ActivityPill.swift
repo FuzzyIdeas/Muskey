@@ -17,7 +17,6 @@ final class ActivityPill {
     /// Keep, Delete and Continue on an album whose ✕ was pressed once songs had finished.
     var onKeep: () -> Void = {}
     var onDelete: () -> Void = {}
-    var onContinue: () -> Void = {}
 
     private let model = ActivityPillModel()
     private static let size = CGSize(width: 460, height: 64)
@@ -48,7 +47,6 @@ final class ActivityPill {
         model.dropQueue = { [weak self] in self?.onDropQueue() }
         model.keep = { [weak self] in self?.onKeep() }
         model.delete = { [weak self] in self?.onDelete() }
-        model.resume = { [weak self] in self?.onContinue() }
         model.dismiss = { [weak self] in
             self?.show(nil)
             self?.onDismiss()
@@ -89,7 +87,34 @@ final class ActivityPillModel: ObservableObject {
     var dropQueue: () -> Void = {}
     var keep: () -> Void = {}
     var delete: () -> Void = {}
-    var resume: () -> Void = {}
+}
+
+/// The Stop menu of an album that downloads. Keep ends the add with the songs that finished written into the album,
+/// Delete ends it and deletes every song that it downloaded, and closing the menu leaves the add running.
+struct AlbumStopMenu<Label: View>: View {
+    let finished: Int
+    let keep: () -> Void
+    let delete: () -> Void
+    let label: Label
+
+    var body: some View {
+        Menu {
+            Button("Keep currently downloaded songs (\(finished))", action: keep)
+                .disabled(finished == 0)
+            Button("Delete downloaded songs", role: .destructive, action: delete)
+        } label: {
+            label
+        }
+        .fixedSize()
+        .help("Stop adding the album")
+    }
+}
+
+extension AlbumStopMenu where Label == Text {
+    /// The system's pull-down look, with its own chevron.
+    init(finished: Int, keep: @escaping () -> Void, delete: @escaping () -> Void) {
+        self.init(finished: finished, keep: keep, delete: delete, label: Text("Stop"))
+    }
 }
 
 struct ActivityPillView: View {
@@ -137,10 +162,8 @@ struct ActivityPillView: View {
             done("\(name) recovered") { button("Play", action: model.reveal) }
         case let .recordingFailed(name):
             failure("Saving \(name) failed") { button("Retry", action: model.retry) }
-        case let .addingAlbum(name, detail, progress, stoppable):
-            working("Adding \(name)", progress: progress, detail: detail, stop: stoppable ? "Stop adding the album" : nil)
-        case let .albumChoice(name, songs):
-            choice(name, songs: songs)
+        case let .addingAlbum(name, detail, progress, stoppable, finished):
+            working("Adding \(name)", progress: progress, detail: detail, album: stoppable ? finished : nil)
         case let .albumKept(name, songs, inDownloads):
             done("\(songs) \(songs == 1 ? "song" : "songs") of \(name) added") {
                 button(inDownloads ? "Show in Finder" : "Show in Library", action: model.reveal)
@@ -172,7 +195,9 @@ struct ActivityPillView: View {
 
     /// A download that runs, or a save. `stop` is the tooltip of the ✕ that stops a download; a save has none, since
     /// the HUD cancels it.
-    private func working(_ name: String, progress: Double?, detail: String? = nil, queued: Int = 0, stop: String? = nil) -> some View {
+    /// `album` is the number of songs that finished, for the Stop menu of an album that can still be stopped.
+    private func working(_ name: String, progress: Double?, detail: String? = nil, queued: Int = 0, stop: String? = nil,
+                         album: Int? = nil) -> some View {
         HStack(spacing: 8) {
             ProgressRing(progress: progress)
                 .frame(width: 14, height: 14)
@@ -211,10 +236,16 @@ struct ActivityPillView: View {
                 .background(Capsule().fill(.primary.opacity(0.08)))
                 .fixedSize()
             }
+            if let album {
+                AlbumStopMenu(finished: album, keep: model.keep, delete: model.delete)
+                    .controlSize(.small)
+                    .buttonBorderShape(.capsule)
+            }
         }
         .font(.system(size: 12, weight: .semibold, design: .rounded))
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.leading, 12)
+        .padding(.trailing, album == nil ? 12 : 6)
+        .padding(.vertical, album == nil ? 8 : 5)
         .modifier(PillGlass(preview: renderingPreview, scheme: colorScheme))
         .overlay(alignment: .topLeading) {
             if let stop {
@@ -222,32 +253,6 @@ struct ActivityPillView: View {
                     .offset(x: -4, y: -4)
             }
         }
-    }
-
-    /// The ✕ of an album once songs had finished: Keep writes those songs into the album, Delete deletes every song of
-    /// the add, and Continue goes back to the add, which runs on meanwhile.
-    private func choice(_ name: String, songs: Int) -> some View {
-        let count = songs == 1 ? "1 Song" : "\(songs) Songs"
-        return HStack(spacing: 8) {
-            ProgressRing(progress: nil)
-                .frame(width: 14, height: 14)
-            Text(name)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
-            button("Keep \(count)", action: model.keep)
-                .help("Stop and keep the songs that finished")
-            Button("Delete \(count)", role: .destructive, action: model.delete)
-                .controlSize(.small)
-                .buttonBorderShape(.capsule)
-                .help("Stop and delete every song of the album")
-            button("Continue", action: model.resume)
-                .help("Go on adding the album")
-        }
-        .padding(.leading, 12)
-        .padding(.trailing, 6)
-        .padding(.vertical, 5)
-        .modifier(PillGlass(preview: renderingPreview, scheme: colorScheme))
     }
 
     private func failure(_ name: String, @ViewBuilder action: () -> some View) -> some View {

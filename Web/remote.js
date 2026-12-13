@@ -526,6 +526,24 @@
         return stop;
     }
 
+    /** The Stop pill of an album that downloads on the Mac, which opens the menu with Keep and Delete. */
+    function addStopMenu(control, onOpen) {
+        control.querySelector(":scope > .stop-download")?.remove();
+        const stop = document.createElement("span");
+        stop.className = "stop-download stop-menu";
+        stop.setAttribute("role", "button");
+        stop.setAttribute("aria-haspopup", "menu");
+        stop.setAttribute("aria-label", "Stop adding the album");
+        stop.append("Stop", icon("chevron.down"));
+        stop.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            onOpen();
+        });
+        control.append(stop);
+        return stop;
+    }
+
     /** The ✕ of a song that downloads on the Mac: the Mac stops it and deletes what it downloaded, and the control
      * shows what it showed before. */
     function stopJob(control, job) {
@@ -5431,12 +5449,17 @@
             });
         };
         draw(albums.get(link));
-        // The ✕ of the add: before any song finished it deletes what the Mac downloaded, and after that it asks.
+        // The Stop menu of the add: Keep ends it with the songs that finished, Delete deletes what the Mac downloaded, and
+        // a tap outside the menu leaves the add running.
         let choice = null;
         let stop = null;
+        const outside = (event) => {
+            if (!event.target.closest(".album-choice, .stop-menu")) closeChoice();
+        };
         const closeChoice = () => {
             choice?.remove();
             choice = null;
+            document.removeEventListener("click", outside, true);
         };
         const end = (status, how) => {
             closeChoice();
@@ -5445,24 +5468,30 @@
             api(`/api/album/${status.id}`, { end: how }).catch((error) => fail(button, $("open-error"), error));
         };
         const ask = (status) => {
-            if (!(status.added > 0)) return end(status, "delete");
-            closeChoice();
-            const songs = status.added === 1 ? "1 Song" : `${spaced(status.added)} Songs`;
-            const choiceButton = (text, className, action) => {
+            if (choice) return closeChoice();
+            const finished = status.added || 0;
+            const item = (text, className, action, disabled = false) => {
                 const b = document.createElement("button");
-                b.className = `button compact ${className}`.trim();
+                b.className = className;
+                b.setAttribute("role", "menuitem");
                 b.textContent = text;
+                b.disabled = disabled;
                 b.onclick = action;
                 return b;
             };
+            const menu = document.createElement("div");
+            menu.className = "menu album-stop-menu";
+            menu.setAttribute("role", "menu");
+            menu.setAttribute("aria-label", "Stop adding the album");
+            menu.append(
+                item(`Keep currently downloaded songs (${spaced(finished)})`, "", () => end(albums.get(link) || status, "keep"), finished === 0),
+                item("Delete downloaded songs", "danger", () => end(albums.get(link) || status, "delete"))
+            );
             choice = document.createElement("div");
             choice.className = "album-choice";
-            choice.append(
-                choiceButton(`Keep ${songs}`, "", () => end(albums.get(link) || status, "keep")),
-                choiceButton(`Delete ${songs}`, "danger", () => end(albums.get(link) || status, "delete")),
-                choiceButton("Continue", "", closeChoice)
-            );
+            choice.append(menu);
             line.after(choice);
+            document.addEventListener("click", outside, true);
         };
         button.onclick = async () => {
             if (button.classList.contains("working")) return;
@@ -5471,7 +5500,7 @@
             try {
                 let status = await api("/api/album", { link });
                 const token = (button.token = {});
-                stop = addStop(button, "Stop adding the album", () => ask(albums.get(link) || status));
+                stop = addStopMenu(button, () => ask(albums.get(link) || status));
                 while (!status.done) {
                     albums.set(link, status);
                     if (button.token === token && button.isConnected) draw(status);

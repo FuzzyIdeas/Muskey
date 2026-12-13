@@ -66,9 +66,9 @@ enum OpenActivity: Equatable {
     case recovered(name: String)
     /// A recording from the microphone couldn't be written as a song file, and Retry tries again.
     case recordingFailed(name: String)
-    /// Add Album downloads the songs of an album, with the songs done out of all of them (`3 of 12`). Not `stoppable`
-    /// while a Keep or a Delete ends it.
-    case addingAlbum(name: String, detail: String?, progress: Double?, stoppable: Bool = true)
+    /// Add Album downloads the songs of an album, with the songs done out of all of them (`3 of 12`) and the songs
+    /// that finished, which the Stop menu offers to keep. Not `stoppable` while a Keep or a Delete ends it.
+    case addingAlbum(name: String, detail: String?, progress: Double?, stoppable: Bool = true, finished: Int = 0)
     /// The album was added, and Show in Library opens the vinyl cabinet on it. Without a synced folder it went into
     /// Downloads, and Show in Finder shows its folder there. `inLibrary` counts the songs that were left out because
     /// the library has them.
@@ -93,8 +93,6 @@ enum OpenActivity: Equatable {
     case noLink
     /// The Mac has neither a synced folder nor a music folder in Settings > Library, and Open Settings shows them.
     case noLibrary
-    /// The ✕ of an album that downloads, once `songs` of its songs finished: Keep, Delete, or Continue.
-    case albumChoice(name: String, songs: Int)
     /// Keep wrote the songs of an album that had finished, and Show in Library opens the vinyl cabinet on them.
     case albumKept(name: String, songs: Int, inDownloads: Bool)
 }

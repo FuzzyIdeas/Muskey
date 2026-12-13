@@ -113,12 +113,6 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
         onChoice(id)
     }
 
-    /// Continue: the album goes on, as before the ✕.
-    func resume(_ id: String) {
-        choosing.remove(id)
-        onChoice(id)
-    }
-
     func retry(_ id: String) {
         guard let album = albums.first(where: { $0.id == id }) else { return }
         albums.removeAll { $0.id == id }
@@ -201,7 +195,7 @@ struct ActiveDownloadsView: View {
     private var rows: some View {
         VStack(spacing: 0) {
             ForEach(active.albums) { album in
-                AlbumDownloadRow(album: album, choosing: active.choosing.contains(album.id), active: active, palette: palette)
+                AlbumDownloadRow(album: album, active: active, palette: palette)
             }
             if let song = active.song {
                 row(song.name) {
@@ -241,10 +235,9 @@ struct ActiveDownloadsView: View {
     }
 }
 
-/// An album that is being added, with its ✕, the Keep and Delete choice after it, or its failure with Retry.
+/// An album that is being added, with its Stop menu, or its failure with Retry.
 private struct AlbumDownloadRow: View {
     let album: ActiveDownloads.Album
-    let choosing: Bool
     let active: ActiveDownloads
     let palette: Palette
 
@@ -254,14 +247,6 @@ private struct AlbumDownloadRow: View {
                 DownloadPill(text: failure, palette: palette, red: true)
                 DownloadButton(title: "Retry", palette: palette) { active.retry(album.id) }
                 RowClose(help: "Dismiss", palette: palette) { active.dismiss(album.id) }
-            } else if choosing {
-                let count = album.finished == 1 ? "1 Song" : "\(album.finished) Songs"
-                DownloadButton(title: "Keep \(count)", palette: palette) { active.keep(album.id) }
-                    .help("Stop and keep the songs that finished")
-                DownloadButton(title: "Delete \(count)", palette: palette, red: true) { active.delete(album.id) }
-                    .help("Stop and delete every song of the album")
-                DownloadButton(title: "Continue", palette: palette) { active.resume(album.id) }
-                    .help("Go on adding the album")
             } else if album.queued {
                 DownloadPill(text: "Queued", palette: palette)
                 RowClose(help: "Stop adding the album", palette: palette) { active.stop(album.id) }
@@ -269,8 +254,13 @@ private struct AlbumDownloadRow: View {
                 if album.total > 0 { DownloadPill(text: "\(album.completed) of \(album.total)", palette: palette) }
                 ProgressBar(progress: album.total > 0 ? album.progress : nil, palette: palette)
                 if album.failed > 0 { DownloadPill(text: "\(album.failed) failed", palette: palette, red: true) }
-                // Keep and Delete end it, which takes a moment, and its ✕ has nothing more to stop.
-                RowClose(help: "Stop adding the album", palette: palette) { active.stop(album.id) }
+                // Keep and Delete end it, which takes a moment, and its Stop menu has nothing more to stop.
+                AlbumStopMenu(finished: album.finished, keep: { active.keep(album.id) }, delete: { active.delete(album.id) },
+                              label: StopMenuLabel(palette: palette))
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .focusable(false)
                     .opacity(album.ending ? 0 : 1)
                     .disabled(album.ending)
             }
@@ -339,6 +329,26 @@ private struct DownloadPill: View {
             .frame(height: 20)
             .background(Capsule().fill(red ? StripColors.tint(.red, strong: false, colorScheme) : palette.ink.opacity(0.07)))
             .fixedSize()
+    }
+}
+
+/// The label of an album's Stop menu in the list, in the look of the list's buttons.
+private struct StopMenuLabel: View {
+    let palette: Palette
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text("Stop")
+            Image(systemName: "chevron.down")
+                .font(.system(size: 8, weight: .bold))
+        }
+        .font(.system(size: 11, weight: .semibold, design: .rounded))
+        .foregroundStyle(palette.ink)
+        .padding(.horizontal, 10)
+        .frame(height: 22)
+        .background(Capsule().fill(palette.ink.opacity(0.08)))
+        .contentShape(Capsule())
+        .fixedSize()
     }
 }
 

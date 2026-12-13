@@ -161,7 +161,7 @@ import SwiftUI
                                           running: true, ending: false, failure: nil),
                                     Album(id: "c", title: "Northern Line Sessions", completed: 9, total: 9, progress: 1, failed: 2, finished: 7, queued: false,
                                           running: false, ending: false, failure: "2 songs failed")],
-                           choosing: ["b"], song: ActiveDownloads.Song(name: "Paper Lanterns", progress: 0.45),
+                           song: ActiveDownloads.Song(name: "Paper Lanterns", progress: 0.45),
                            queued: ["https://www.youtube.com/watch?v=Hx3kq9TzP1c"], failed: [ActiveDownloads.Failed(link: "x", name: "Saltwater")])
             write(HUDView(model: hud).frame(width: HUDPanel.size.width, height: HUDPanel.size.height).background(backdrop(scheme)), "tags-downloads-active", scheme)
             list.preview(rows: [])

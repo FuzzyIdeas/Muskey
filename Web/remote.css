@@ -523,6 +523,12 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 .song-row.working > .stop-download { width: 30px; height: 30px; margin: -4px 0 -4px auto; }
 /* Keep, Delete and Continue after the ✕ of an album, on their own line under Add Album. */
 .album-choice { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+/* The Stop pill of an album and its menu, which opens under the album's line */
+.working > .stop-download.stop-menu { display: inline-flex; align-items: center; gap: 5px; width: auto; height: 28px; padding: 0 11px; margin-right: -4px; border-radius: 14px; font-size: 14px; font-weight: 600; color: var(--ink); }
+.stop-download.stop-menu .icon { width: 10px; height: 10px; }
+.menu.album-stop-menu { position: static; min-width: 0; }
+.album-stop-menu button:disabled { opacity: 0.4; }
+.album-stop-menu .danger { color: var(--red-text); }
 .link-album-line .pill { margin: 0; }
 #link-add-album { font-variant-numeric: tabular-nums; min-width: 112px; }
 #link-add-album.added { background: var(--sage-tint); color: var(--sage-text); opacity: 1; }

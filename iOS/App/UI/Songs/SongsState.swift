@@ -227,9 +227,7 @@ final class SongsState {
     private var listTask: Task<Void, Never>?
     /// The adds that run, by their link, which a Resume or the end of a background task stops.
     @ObservationIgnored private var albumTasks: [URL: Task<Void, Never>] = [:]
-    /// The add whose ✕ was pressed once songs had finished, which shows Keep, Delete and Continue.
-    var albumChoosing: URL?
-    /// Keep or Delete of an add, from the press until the add ends, while its ✕ hides.
+    /// Keep or Delete of an add, from the press until the add ends, while its Stop menu hides.
     private var albumEndings: [URL: AlbumEnd] = [:]
     /// The adds of a Mac that were told to end, since a Mac that hadn't answered yet is told once it does.
     @ObservationIgnored private var albumEndsSent: Set<URL> = []
@@ -1073,32 +1071,17 @@ final class SongsState {
         addingAlbum?.status = status
         albumBackgrounds[url]?.update(status)
         // The choice goes once nothing is left to keep.
-        if albumChoosing == url, status.added == 0 { albumChoosing = nil }
         // Keep or Delete, pressed before the Mac answered, is sent once it does.
         if let ending = albumEndings[url], addingAlbum?.place == .mac, !status.id.isEmpty { tellMac(url, id: status.id, ending: ending) }
-    }
-
-    /// The ✕ of an album that is being added: before any song finished it stops and deletes what the add wrote, and
-    /// after that it asks whether to keep the songs that finished.
-    func stopAlbum() {
-        guard let adding = addingAlbum, adding.running, albumEndings[adding.url] == nil else { return }
-        if (adding.status?.added ?? 0) == 0 { return endAlbum(keep: false) }
-        albumChoosing = adding.url
     }
 
     /// Keep or Delete was pressed, and the add hasn't ended yet.
     func albumEnding(_ url: URL) -> Bool { albumEndings[url] != nil }
 
-    /// Continue: the album goes on, as before the ✕.
-    func continueAlbum() {
-        albumChoosing = nil
-    }
-
     /// Keep or Delete: the songs that download stop. Keep leaves the songs that finished in the album, and Delete
     /// deletes them. The Mac ends an add that it runs, and the iPhone ends its own once its task stops.
     func endAlbum(keep: Bool) {
         guard let adding = addingAlbum, adding.running, albumEndings[adding.url] == nil else { return }
-        albumChoosing = nil
         let url = adding.url
         let ending: AlbumEnd = keep && (adding.status?.added ?? 0) > 0 ? .kept : .deleted
         albumEndings[url] = ending
@@ -1129,7 +1112,6 @@ final class SongsState {
     /// its own here: Keep leaves the songs that were written into the Muskey folder, Delete deletes them, and both
     /// delete the parts of the songs that didn't finish. Delete forgets the add, so the link shows Add Album again.
     private func ended(_ url: URL, status: AlbumStatus, ending: AlbumEnd) {
-        albumChoosing = nil
         albumEndsSent.remove(url)
         var status = status
         if addingAlbum?.place.onIPhone == true {

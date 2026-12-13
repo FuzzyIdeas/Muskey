@@ -370,21 +370,6 @@ private struct SongsLinkListHeader: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .accessibilityIdentifier("link-album-failure")
             }
-            // The ✕ of an album once songs finished: the choice goes on its own line under the album's pill, lined up
-            // with it on the right, since three buttons don't fit beside the title.
-            if let album, album.running, state.albumChoosing == url {
-                let songs = album.status?.added ?? 0
-                let count = songs == 1 ? "1 Song" : "\(spacedCount(songs)) Songs"
-                HStack(spacing: 8) {
-                    SongsCapsuleButton(title: "Keep \(count)", tint: Theme.honeyTint, textColor: Theme.honeyText) { state.endAlbum(keep: true) }
-                        .accessibilityIdentifier("link-album-keep")
-                    SongsCapsuleButton(title: "Delete \(count)", tint: Theme.redTint, textColor: Theme.redText) { state.endAlbum(keep: false) }
-                        .accessibilityIdentifier("link-album-delete")
-                    SongsCapsuleButton(title: "Continue") { state.continueAlbum() }
-                        .accessibilityIdentifier("link-album-continue")
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            }
             // Whether the add keeps going when Muskey leaves the screen, which depends on where it runs. It starts where
             // the title and the artist start, past the cover, and it is dimmer than the artist, since it only says
             // where the work happens.
@@ -486,10 +471,28 @@ private struct SongsLinkListHeader: View {
                             .accessibilityLabel("Adding album")
                             .accessibilityIdentifier("link-album-progress")
                     }
-                    // The choice that the ✕ shows takes its place while it shows, and Keep or Delete hides it.
-                    if state.albumChoosing != url, !state.albumEnding(url) {
-                        SongsDismissButton(label: "Stop adding the album") { state.stopAlbum() }
-                            .accessibilityIdentifier("link-album-stop")
+                    // Keep ends the add with the songs that finished, Delete deletes what it downloaded, and closing the menu
+                    // leaves it running. Keep or Delete hides it while the add ends.
+                    if !state.albumEnding(url) {
+                        let finished = album.status?.added ?? 0
+                        Menu {
+                            Button("Keep currently downloaded songs (\(spacedCount(finished)))") { state.endAlbum(keep: true) }
+                                .disabled(finished == 0)
+                            Button("Delete downloaded songs", role: .destructive) { state.endAlbum(keep: false) }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text("Stop").font(Theme.font(14, .bold))
+                                Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold))
+                            }
+                            .foregroundStyle(Theme.ink)
+                            .padding(.horizontal, 12)
+                            .frame(height: 30)
+                            .background(Theme.fill, in: .capsule)
+                            .contentShape(.capsule)
+                        }
+                        .fixedSize()
+                        .accessibilityLabel("Stop adding the album")
+                        .accessibilityIdentifier("link-album-stop")
                     }
                 }
             }

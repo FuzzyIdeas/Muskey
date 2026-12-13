@@ -4295,10 +4295,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let id = self?.albumShown?.id else { return }
             MainActor.assumeIsolated { ActiveDownloads.shared.delete(id) }
         }
-        activityPill.onContinue = { [weak self] in
-            guard let id = self?.albumShown?.id else { return }
-            MainActor.assumeIsolated { ActiveDownloads.shared.resume(id) }
-        }
         model.onOpenRetry = { [weak self] in self?.filePlayer.retry() }
         model.onOpenInstall = { [weak self] in self?.filePlayer.installDownloader() }
         model.onOpenCancel = { [weak self] in self?.cancelOpening() }
@@ -8919,10 +8915,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // An album that waits for Keep shows its songs in the tag sheet while they download.
         let waits = MainActor.assumeIsolated { TagEditorApp.albumChanged(job, over: libraryWindow?.isVisible == true ? libraryWindow : nil) }
         // The Downloads view lists every album that is being added, also the ones that the iPhone adds.
-        let choosing = MainActor.assumeIsolated {
-            ActiveDownloads.shared.update(job)
-            return ActiveDownloads.shared.choosing.contains(job.id)
-        }
+        MainActor.assumeIsolated { ActiveDownloads.shared.update(job) }
         if job.cancelled, job.status.done { endedAlbum(job) }
         // An album that the iPhone adds with Hide HUD for phone actions on shows nothing on the Mac.
         guard !job.quiet else { return }
@@ -8947,12 +8940,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         albumShown = job
         if !s.done {
             albumActivity = if job.ending != nil {
-                // Keep or Delete ends it: its ✕ has nothing more to stop.
+                // Keep or Delete ends it: its Stop menu has nothing more to stop.
                 .addingAlbum(name: name, detail: s.total > 0 ? "\(s.completed) of \(s.total)" : nil, progress: s.progress, stoppable: false)
-            } else if choosing, s.added > 0 {
-                .albumChoice(name: name, songs: s.added)
             } else {
-                .addingAlbum(name: name, detail: s.total > 0 ? "\(s.completed) of \(s.total)" : nil, progress: s.progress)
+                .addingAlbum(name: name, detail: s.total > 0 ? "\(s.completed) of \(s.total)" : nil, progress: s.progress, finished: s.added)
             }
         } else if s.error != nil {
             albumActivity = .albumFailed(name: name)
@@ -13028,7 +13019,8 @@ extension EnvironmentValues {
         ("pill-installing", .installing(progress: 0.3)), ("pill-failed", .failed(name: "Never Gonna Give You Up")),
         ("pill-needs-downloader", .needsDownloader(name: "youtube.com")), ("pill-install-failed", .installFailed), ("pill-unplayable", .unplayable(name: "Concert.mkv")),
         // Add Album, while it adds, once it was added into the synced folder or into Downloads, and after it failed.
-        ("pill-album-adding", .addingAlbum(name: "Harbour Lights", detail: "3 of 12", progress: 0.27)),
+        ("pill-album-adding", .addingAlbum(name: "Harbour Lights", detail: "3 of 12", progress: 0.27, finished: 3)),
+        ("pill-album-adding-first", .addingAlbum(name: "Harbour Lights", detail: "0 of 12", progress: 0.04)),
         ("pill-album-added", .albumAdded(name: "Harbour Lights", inDownloads: false)),
         ("pill-album-downloads", .albumAdded(name: "Harbour Lights", inDownloads: true)),
         ("pill-album-in-library", .albumAdded(name: "Harbour Lights", inDownloads: false, inLibrary: 3)),
@@ -13036,8 +13028,8 @@ extension EnvironmentValues {
         ("pill-album-failed", .albumFailed(name: "Harbour Lights")),
         // The ✕ of an album once songs finished, with a long name and two digits, Keep's pill after it, and an album
         // that Keep or Delete ends.
-        ("pill-album-choice", .albumChoice(name: "Harbour Lights", songs: 3)),
-        ("pill-album-choice-long", .albumChoice(name: "Songs from the Lighthouse at the End of the Harbour (Deluxe Edition)", songs: 12)),
+        ("pill-album-adding-long", .addingAlbum(name: "Songs from the Lighthouse at the End of the Harbour (Deluxe Edition)", detail: "12 of 20",
+                                                progress: 0.6, finished: 12)),
         ("pill-album-kept", .albumKept(name: "Harbour Lights", songs: 3, inDownloads: false)),
         ("pill-album-ending", .addingAlbum(name: "Harbour Lights", detail: "3 of 12", progress: 0.27, stoppable: false)),
         // The link hotkey: a song before and after its page names it, added, failed, a list that isn't an album, and
