@@ -198,6 +198,9 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
     /// The cell that a shift-click or a drag extends the selection from.
     private var anchor: TagCell?
     private var history: [Snapshot] = []
+    /// Goes up with each step that ⌘Z can take back and with each ⌘Z, so a cover that arrives after Use can tell
+    /// whether the step of Use is still the last one.
+    private var generation = 0
     /// Called after each change of the values, which the Downloads list keeps until Keep.
     var onChange: () -> Void = {}
     /// Gives the keyboard back to the grid after an edit, set by the view that takes its keys.
@@ -514,6 +517,7 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
     }
 
     private func remember() {
+        generation += 1
         history.append(Snapshot(rows: rows, cover: cover, coverImage: coverImage, reordered: reordered))
         if history.count > 100 { history.removeFirst() }
     }
@@ -526,6 +530,7 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
             return true
         }
         guard let last = history.popLast() else { return false }
+        generation += 1
         let ids = rows.map(\.id)
         rows = last.rows
         cover = last.cover
@@ -705,9 +710,11 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
 
     /// A new cover for every song, from an image in any format that ImageIO reads. False when the image can't be read.
     @discardableResult
-    func setCover(_ image: Data) -> Bool {
+    /// A new cover. With the step that Use returned, the cover joins that step while it is still the last one, so one ⌘Z
+    /// takes back the suggestion's fields and its cover.
+    func setCover(_ image: Data, joining step: Int? = nil) -> Bool {
         guard let jpeg = TagEdit.cover(from: image) else { return false }
-        remember()
+        if step == nil || step != generation { remember() }
         cover = jpeg
         coverImage = NSImage(data: jpeg)
         onChange()
@@ -731,13 +738,18 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
     }
 
     /// Use of a suggestion: its values go into the cells of `suggestedCells`, as one step that ⌘Z takes back.
-    func accept(_ change: TagEdit.Change) {
+    /// Fills in the suggestion as one step of ⌘Z. Returns that step, for the cover that arrives after it, or nil when
+    /// nothing changed.
+    @discardableResult
+    func accept(_ change: TagEdit.Change) -> Int? {
         if editing != nil { endEditing() }
+        let before = generation
         set(suggestedCells.compactMap { cell in
             guard let value = cell.field.value(of: change), !value.isEmpty else { return nil }
             return (cell, value)
         })
         log("tag table: took a suggestion")
+        return generation == before ? nil : generation
     }
 
     /// The suggestions of a row, best first: Noiseblend's match, the page, then the file name. Each field takes the

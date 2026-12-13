@@ -53,7 +53,7 @@ struct TagSheet: View {
                 }
                 if TagKeyHints.keyboard {
                     Section {
-                        TagKeyHints(hints: [("⌘↩", "save"), ("⌘Z", "undo"), ("⎋", "close")])
+                        TagKeyHints(hints: [("⌘↩", "save"), ("⌘Z", "undo"), ("esc", "close")])
                     }
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)

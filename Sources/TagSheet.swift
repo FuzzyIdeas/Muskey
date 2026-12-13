@@ -223,9 +223,9 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
         )
     }
 
-    func setCover(_ data: Data) {
+    func setCover(_ data: Data, joining step: Int? = nil) {
         guard let sheet, sheet.table.mode == .album || sheet.inspects else { return }
-        if !sheet.table.setCover(data) { sheet.notice = "That image can't be read" }
+        if !sheet.table.setCover(data, joining: step) { sheet.notice = "That image can't be read" }
     }
 
     /// ⌘↩: writes the changes, or keeps the album of a review.
@@ -530,10 +530,10 @@ struct TagSheetView: View {
             return cell.field == .track ? "#\(value)" : value
         }
         return Button {
-            table.accept(suggestion.change)
+            let step = table.accept(suggestion.change)
             if let url = suggestion.cover {
                 Task { @MainActor in
-                    if let (data, _) = try? await URLSession.shared.data(from: url) { TagSheet.shared.setCover(data) }
+                    if let (data, _) = try? await URLSession.shared.data(from: url) { TagSheet.shared.setCover(data, joining: step) }
                 }
             }
             table.focusGrid()

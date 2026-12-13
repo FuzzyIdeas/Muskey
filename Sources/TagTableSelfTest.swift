@@ -97,6 +97,21 @@ enum TagTableSelfTest {
                      "inspector: Use on an album fills in only the album's fields, in every song")
         album.undo()
         report.check(album.rows.allSatisfy { $0.value(.album) == "Harbour" && $0.value(.year) == "2014" }, "inspector: one ⌘Z takes back the album's suggestion")
+
+        // Noiseblend's cover arrives after Use and joins its step, unless something changed in between.
+        let picture = TagEditSelfTest.picture(width: 64, height: 64, png: true)
+        let step = album.accept(TagEdit.Change(album: "Harbour (Deluxe)"))
+        report.check(album.setCover(picture, joining: step) && album.cover != nil, "inspector: the suggestion's cover is set")
+        album.undo()
+        report.check(album.cover == nil && album.rows.allSatisfy { $0.value(.album) == "Harbour" } && !album.canUndo,
+                     "inspector: one ⌘Z takes back the suggestion's fields and its cover")
+        let late = album.accept(TagEdit.Change(album: "Harbour (Deluxe)"))
+        album.click(TagCell(row: 0, field: .title))
+        album.paste("Slow Signal (Live)")
+        _ = album.setCover(picture, joining: late)
+        album.undo()
+        report.check(album.cover == nil && album.rows[0].value(.title) == "Slow Signal (Live)", "inspector: a cover that arrives after another change is a step of its own")
+        report.check(album.accept(TagEdit.Change(album: "Harbour (Deluxe)")) == nil, "inspector: Use that changes nothing makes no step")
     }
 
     // MARK: The sheet of a shelf
