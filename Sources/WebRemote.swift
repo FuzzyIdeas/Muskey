@@ -1316,6 +1316,10 @@ struct WebNotes: Encodable {
             let id: String
             let tags: TagEdit.Tags?
             let error: String?
+            /// The only song of its album in the library, which the tag editor offers Single, Live and Album for, and
+            /// where it goes without a mark: Single, or Live for a live title or album.
+            var alone: Bool? = nil
+            var lone: AlbumShelfMark? = nil
         }
 
         let songs: [Song]
@@ -1371,6 +1375,15 @@ struct WebNotes: Encodable {
                 continue
             }
             songs.append(await tagSong(id, url))
+        }
+        // One song that is the only one of its album gets Single, Live and Album.
+        if songs.count == 1, let url = files[songs[0].id], let tags = songs[0].tags {
+            let index = await folderIndex()
+            if !MacAlbums.alone([url], index: index, tags: await WebLibrary.shared.albumTags(index).tags).isEmpty {
+                songs[0].alone = true
+                songs[0].lone = AlbumShelves.lone(AlbumShelves.Entry(title: tags.title ?? "", artist: tags.artist ?? "", album: tags.album,
+                                                                     track: tags.track ?? 0, tagged: true))
+            }
         }
         var answer = WebTags(songs: songs, canUndo: await TagEdit.canUndo)
         answer.album = await albumSongs(of: songs, files: files)
@@ -1456,6 +1469,7 @@ struct WebNotes: Encodable {
         out.year = change.year ?? base.year
         out.genre = change.genre ?? base.genre
         out.link = change.link ?? base.link
+        out.shelf = change.shelf ?? base.shelf
         out.cover = change.cover ?? base.cover
         return out
     }

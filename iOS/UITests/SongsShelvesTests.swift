@@ -8,6 +8,8 @@ final class SongsShelvesTests: SongsFaceTestCase {
         XCTAssertTrue(reveal(app.buttons["album-tile.Live"]).exists)
         XCTAssertFalse(app.buttons["album-tile.Harbour Song"].exists, "a single song's album is in Singles")
         XCTAssertFalse(app.buttons["album-tile.iPhone"].exists, "songs without an album are in Singles")
+        XCTAssertFalse(app.buttons["album-tile.Bright Coast"].exists, "the only song of an album is in Singles, also numbered")
+        XCTAssertTrue(reveal(app.buttons["album-tile.Lantern Days"]).exists, "an album of one song marked Album stays an album")
         shot("shelves-grid")
 
         openAlbum("Singles")
@@ -37,6 +39,35 @@ final class SongsShelvesTests: SongsFaceTestCase {
         XCTAssertTrue(app.staticTexts["Breakwater"].exists, "Open Water is the album that opened")
         XCTAssertFalse(app.buttons["album-full"].exists)
         shot("shelves-full-album-numbered")
+    }
+
+    /// The Edit sheet of an album of one song offers Single, Live and Album in place of the Album pills, and Single
+    /// moves the song to Singles.
+    func testAlbumOfOneSongMovesToSingles() {
+        launch("songs", ["--shelves", "--album-view=grid"])
+        openAlbum("Lantern Days")
+        let more = reveal(app.buttons["album-more"])
+        XCTAssertTrue(more.exists)
+        more.tap()
+        let edit = app.buttons["Edit Album"]
+        XCTAssertTrue(edit.appears(within: 3))
+        edit.tap()
+        let album = app.buttons["tag-release-album"]
+        XCTAssertTrue(album.appears(within: 5))
+        XCTAssertTrue(album.isSelected, "the song's mark")
+        XCTAssertFalse(app.buttons["tag-shelf-singles"].exists, "no Album pills beside the choice")
+        shot("shelves-release-album")
+        app.buttons["tag-release-single"].tap()
+        XCTAssertTrue(app.buttons["tag-release-single"].isSelected)
+        shot("shelves-release-single")
+        app.buttons["tag-save"].tap()
+        XCTAssertTrue(app.buttons["tag-undo"].appears(within: 5))
+        app.buttons["tag-close"].tap()
+        XCTAssertTrue(album.disappears(within: 4))
+        app.collectionViews.firstMatch.swipeDown(velocity: .fast)
+        XCTAssertTrue(poll(5) { !self.app.buttons["album-tile.Lantern Days"].exists }, "the song left its album for Singles")
+        openAlbum("Singles")
+        XCTAssertTrue(reveal(app.staticTexts["Kept Light"]).exists)
     }
 
     func testFullAlbumThatFindsNothing() {

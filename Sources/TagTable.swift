@@ -113,11 +113,14 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         /// Why the last save didn't write this song.
         var failure: String?
         var editable = true
+        /// Single, Live or Album for the only song of an album, as picked: the file's mark until a pick changes it.
+        var shelf: AlbumShelfMark?
 
         init(id: String, url: URL?, tags: TagEdit.Tags, download: Download? = nil, source: String? = nil) {
             self.id = id
             self.url = url
             original = tags
+            shelf = tags.shelf
             values = Dictionary(uniqueKeysWithValues: TagField.allCases.map { ($0, $0.value(of: tags)) })
             self.download = download
             self.source = source
@@ -126,7 +129,19 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
 
         func value(_ field: TagField) -> String { values[field] ?? "" }
         func changed(_ field: TagField) -> Bool { TagEdit.clean(value(field)) != field.value(of: original) }
-        var changed: Bool { TagField.allCases.contains { changed($0) } }
+        var changed: Bool { TagField.allCases.contains { changed($0) } || shelfChanged }
+        var shelfChanged: Bool { shelf != original.shelf }
+        /// The file can keep Single, Live or Album: an M4A, or a song that still downloads as one.
+        var markable: Bool { url == nil || TagEdit.markable.contains(original.format) }
+
+        /// What the rules of `AlbumShelves` read of the row, with the values typed into it.
+        var entry: AlbumShelves.Entry {
+            AlbumShelves.Entry(title: TagEdit.clean(value(.title)), artist: TagEdit.clean(value(.artist)), album: TagEdit.clean(value(.album)),
+                               track: Int(TagEdit.clean(value(.track))) ?? 0, tagged: true, mark: shelf)
+        }
+
+        /// Single, Live or Album, as the song shows in the library while it is the only song of its album.
+        var release: AlbumShelfMark { shelf ?? AlbumShelves.lone(entry) }
     }
 
     private struct Snapshot {
@@ -161,6 +176,9 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
     @Published var drag: (rows: [Int], to: Int)?
     /// A save or a Keep is running.
     @Published var busy = false
+    /// The rows that are the only song of their album in the library, by id, which the sheet of ⌘I finds. The row of an
+    /// album's sheet with one song counts without it.
+    @Published var alone: Set<String> = []
 
     /// The cell that a shift-click or a drag extends the selection from.
     private var anchor: TagCell?
@@ -599,6 +617,45 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         log("tag table: \(off ? "took \(picked.count) songs off" : "put \(picked.count) songs in") \(shelf.title)")
     }
 
+    // MARK: Single, Live or Album
+
+    /// The rows that Single, Live and Album go into: the song of an album's sheet with one song, or the selected rows of
+    /// a table of songs when each of them is the only song of its album. Empty otherwise, and Singles and Live as the
+    /// album are offered instead.
+    var releaseRows: [Int] {
+        let picked: [Int]
+        switch mode {
+        case .album: picked = rows.count == 1 ? [0] : []
+        case .songs:
+            let candidates = rows.count == 1 ? [0] : selectedRows
+            picked = candidates.allSatisfy { alone.contains(rows[$0].id) } ? candidates : []
+        case .downloads: picked = []
+        }
+        // A song that the library has already, or one that failed, is never written by the add, so it keeps no pick.
+        guard !picked.isEmpty, picked.allSatisfy({ rows[$0].markable && rows[$0].editable && rows[$0].download != .skipped && rows[$0].download != .failed })
+        else { return [] }
+        return picked
+    }
+
+    /// Every row of `releaseRows` shows as this in the library.
+    func isRelease(_ mark: AlbumShelfMark) -> Bool {
+        let picked = releaseRows
+        return !picked.isEmpty && picked.allSatisfy { rows[$0].release == mark }
+    }
+
+    /// Single, Live or Album for the rows of `releaseRows`, as one step that ⌘Z takes back. A pick that the song shows
+    /// as without a mark removes the mark, so the song joins its album once more of its songs are added.
+    func setRelease(_ mark: AlbumShelfMark) {
+        if editing != nil { endEditing() }
+        let picked = releaseRows
+        let marks = picked.map { AlbumShelves.mark(for: mark, rows[$0].entry) }
+        guard zip(picked, marks).contains(where: { rows[$0.0].shelf != $0.1 }) else { return }
+        remember()
+        for (row, new) in zip(picked, marks) { rows[row].shelf = new }
+        onChange()
+        log("tag table: \(mark.rawValue) for \(picked.count) song\(picked.count == 1 ? "" : "s")")
+    }
+
     // MARK: Cover
 
     /// A new cover for every song, from an image in any format that ImageIO reads. False when the image can't be read.
@@ -655,6 +712,7 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         let row = rows[index]
         var change = TagEdit.Change()
         for field in TagField.allCases where row.changed(field) { field.set(row.value(field), in: &change) }
+        if row.shelfChanged { change.shelf = row.shelf?.rawValue ?? "" }
         if reordered {
             change.track = index + 1
             change.trackCount = rows.count
@@ -690,6 +748,7 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         let old = rows[index]
         var row = Row(id: id, url: url, tags: tags, source: old.source)
         for field in TagField.allCases where old.changed(field) { row.values[field] = old.value(field) }
+        if old.shelfChanged { row.shelf = old.shelf }
         row.suggestion = old.suggestion
         rows[index] = row
     }

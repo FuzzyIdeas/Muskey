@@ -102,9 +102,21 @@ enum MacAlbums {
     static func shelves(_ index: FolderIndex, tags: [WebLibrary.AlbumTags?]) -> [AlbumShelf?] {
         AlbumShelves.shelves(of: index.songs.indices.map { i in
             let tag = i < tags.count ? tags[i] : nil
-            return AlbumShelves.Entry(title: tag?.title ?? index.songs[i].name, artist: tag?.artist ?? "", album: tag?.album,
-                                      track: tag?.track ?? 0, tagged: tag?.artist != nil)
+            return entry(tag, name: index.songs[i].name)
         })
+    }
+
+    private static func entry(_ tag: WebLibrary.AlbumTags?, name: String) -> AlbumShelves.Entry {
+        AlbumShelves.Entry(title: tag?.title ?? name, artist: tag?.artist ?? "", album: tag?.album, track: tag?.track ?? 0, tagged: tag?.artist != nil,
+                           mark: tag?.shelf)
+    }
+
+    /// The paths of the songs of `index` that are the only song of their album in the library, among `urls`, for the
+    /// tag sheet's Single, Live and Album.
+    static func alone(_ urls: [URL], index: FolderIndex, tags: [WebLibrary.AlbumTags?]) -> Set<String> {
+        let wanted = Set(urls.map { realPath($0.path) })
+        let alone = AlbumShelves.alone(index.songs.indices.map { i in entry(i < tags.count ? tags[i] : nil, name: index.songs[i].name) })
+        return Set(index.songs.indices.filter { alone[$0] && wanted.contains(index.songs[$0].url.path) }.map { index.songs[$0].url.path })
     }
 
     /// Reads the artists of the music folders for the names of downloaded videos, when the vinyl cabinet hasn't read

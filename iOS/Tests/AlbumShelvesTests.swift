@@ -6,12 +6,13 @@ import XCTest
 @MainActor
 final class AlbumShelvesTests: XCTestCase {
     private func song(_ path: String, title: String? = nil, artist: String = "Ada Vale", album: String = "Low Tide", track: Int = 0,
-                      disc: Int = 1, mac: String? = nil, albumFromFolder: Bool? = false, untagged: Bool? = false, alone: Bool? = nil) -> Song {
+                      disc: Int = 1, mac: String? = nil, albumFromFolder: Bool? = false, untagged: Bool? = false, alone: Bool? = nil,
+                      mark: AlbumShelfMark? = nil) -> Song {
         let name = title ?? ((path as NSString).lastPathComponent as NSString).deletingPathExtension
         let source: SongSource = mac.map { .mac(macID: $0, songID: path) } ?? .local(path: path)
         let id = mac.map { "mac:\($0):\(path)" } ?? "local:\(path)"
         return Song(id: id, source: source, title: name, artist: artist, album: album, trackNumber: track, discNumber: disc, duration: 200,
-                    size: 1000, untagged: untagged, albumFromFolder: albumFromFolder, downloadedAlone: alone)
+                    size: 1000, untagged: untagged, albumFromFolder: albumFromFolder, downloadedAlone: alone, shelfMark: mark)
     }
 
     // MARK: Live
@@ -56,10 +57,67 @@ final class AlbumShelvesTests: XCTestCase {
     }
 
     func testSongsWithTrackNumbersKeepTheirAlbum() {
-        // A two-song EP from a whole download, and a single that came with its number.
-        let songs = [song("ep/1.m4a", album: "EP", track: 1), song("ep/2.m4a", album: "EP", track: 2),
-                     song("s/1.m4a", title: "Song (Live)", album: "Single", track: 1)]
+        // A two-song EP from a whole download.
+        let songs = [song("ep/1.m4a", album: "EP", track: 1), song("ep/2.m4a", album: "EP", track: 2)]
         XCTAssertTrue(AlbumShelves.shelves(of: songs).isEmpty)
+    }
+
+    func testTheOnlySongOfAnAlbumIsASingleWithItsTrackNumber() {
+        // Spotify and YouTube Music list a single as an album of one song, numbered 1.
+        let songs = [song("Fen Ashby/New Day/01 New Day.m4a", artist: "Fen Ashby", album: "New Day", track: 1),
+                     song("s/1.m4a", title: "Song (Live)", album: "Single", track: 1)]
+        let shelves = AlbumShelves.shelves(of: songs)
+        XCTAssertEqual(shelves["local:Fen Ashby/New Day/01 New Day.m4a"], .singles)
+        XCTAssertEqual(shelves["local:s/1.m4a"], .live)
+    }
+
+    func testMarksPickTheShelfOrKeepTheAlbum() {
+        let songs = [song("a.m4a", album: "Kept", track: 1, mark: .album),
+                     song("b.m4a", album: "Night Train", track: 1, mark: .live),
+                     song("ep/1.m4a", album: "EP", track: 1, mark: .single), song("ep/2.m4a", album: "EP", track: 2),
+                     song("ep/3.m4a", album: "EP", track: 3)]
+        let shelves = AlbumShelves.shelves(of: songs)
+        XCTAssertNil(shelves["local:a.m4a"], "Album keeps the only song as an album")
+        XCTAssertEqual(shelves["local:b.m4a"], .live)
+        XCTAssertEqual(shelves["local:ep/1.m4a"], .singles, "Single takes a song out of its album")
+        XCTAssertNil(shelves["local:ep/2.m4a"], "the album keeps its other numbered songs")
+        let library = Library()
+        library.localSongs = songs
+        XCTAssertEqual(library.aloneIDs, ["local:a.m4a", "local:b.m4a"])
+        XCTAssertEqual(library.album(of: songs[0])?.title, "Kept")
+        XCTAssertEqual(library.album(of: songs[1])?.title, "Live")
+    }
+
+    func testTheEditorOffersSingleLiveOrAlbum() {
+        var tags = TagEdit.Tags()
+        tags.title = "New Day"
+        tags.artist = "Fen Ashby"
+        tags.album = "New Day"
+        tags.track = 1
+        tags.format = "m4a"
+        tags.editable = true
+        var draft = TagDraft(rows: [TagRow(id: "a", tags: tags)])
+        XCTAssertTrue(draft.isRelease(.single, rows: ["a"]), "Single by default")
+        XCTAssertFalse(draft.changed)
+        draft.setRelease(.album, rows: ["a"])
+        XCTAssertTrue(draft.isRelease(.album, rows: ["a"]))
+        XCTAssertEqual(draft.rows[0].change.shelf, "album")
+        draft.setRelease(.single, rows: ["a"])
+        XCTAssertNil(draft.rows[0].change.shelf, "the default writes no mark")
+        XCTAssertFalse(draft.changed)
+        draft.undo()
+        XCTAssertTrue(draft.isRelease(.album, rows: ["a"]))
+        tags.shelf = .live
+        draft = TagDraft(rows: [TagRow(id: "b", tags: tags)])
+        XCTAssertTrue(draft.isRelease(.live, rows: ["b"]), "the file's mark")
+        draft.setRelease(.single, rows: ["b"])
+        XCTAssertEqual(draft.rows[0].change.shelf, "", "Single removes a mark of Live")
+        tags.shelf = nil
+        tags.title = "New Day (Live at the Pier)"
+        draft = TagDraft(rows: [TagRow(id: "c", tags: tags)])
+        XCTAssertTrue(draft.isRelease(.live, rows: ["c"]), "a live title starts on Live")
+        draft.setRelease(.single, rows: ["c"])
+        XCTAssertEqual(draft.rows[0].change.shelf, "single")
     }
 
     func testFoldersWithoutTagsStayFolders() {
@@ -131,7 +189,7 @@ final class AlbumShelvesTests: XCTestCase {
         let library = Library()
         let single = song("x.m4a", album: "One")
         let other = song("full/1.m4a", album: "Full", track: 1)
-        library.localSongs = [single, other]
+        library.localSongs = [single, other, song("full/2.m4a", album: "Full", track: 2)]
         let shelfID = AlbumShelves.id(artist: "Ada Vale", shelf: .singles)
         XCTAssertEqual(library.albumID(of: single), shelfID)
         XCTAssertEqual(library.album(of: single)?.title, "Singles")

@@ -31,6 +31,7 @@ import SwiftUI
             tags.track = index + 1
             tags.year = "2019"
             tags.genre = "Folk"
+            tags.format = "m4a"
             tags.editable = true
             return TagTableModel.Row(id: "\(index)", url: URL(fileURLWithPath: "/music/June Harlow/Harbour/\(title).m4a"), tags: tags)
         }
@@ -109,6 +110,35 @@ import SwiftUI
             sheet.ready = done
             write(TagSheetView(sheet: sheet, table: table).frame(width: TagSheet.width + TagSheet.margin * 2, height: TagSheet.height(for: sheet) + TagSheet.margin * 2)
                 .background(backdrop(scheme)), name, scheme)
+        }
+
+        // An album of one song that downloads into the library, which shows as a single unless Album is picked, and a
+        // song alone in its album among songs of Recents.
+        do {
+            var row = albumRows(1)[0]
+            row.values[.title] = "Bright Coast"
+            row.original.title = "Bright Coast"
+            row.values[.album] = "Bright Coast"
+            row.original.album = "Bright Coast"
+            row.url = nil
+            row.download = .downloading(0.48)
+            row.source = "YouTube"
+            let table = TagTableModel(mode: .album, rows: [row])
+            table.coverImage = cover
+            let sheet = TagSheetModel(table: table, title: "Bright Coast", kind: .adding("render"))
+            sheet.downloaded = 0
+            sheet.total = 1
+            write(TagSheetView(sheet: sheet, table: table).frame(width: TagSheet.width + TagSheet.margin * 2, height: TagSheet.height(for: sheet) + TagSheet.margin * 2)
+                .background(backdrop(scheme)), "tags-release-adding", scheme)
+
+            let songs = TagTableModel(mode: .songs, rows: albumRows(3))
+            songs.alone = [songs.rows[1].id]
+            songs.selectRows([1])
+            songs.setRelease(.album)
+            let songsSheet = TagSheetModel(table: songs, title: "3 songs")
+            write(TagSheetView(sheet: songsSheet, table: songs)
+                .frame(width: TagSheet.width + TagSheet.margin * 2, height: TagSheet.height(for: songsSheet) + TagSheet.margin * 2)
+                .background(backdrop(scheme)), "tags-release-songs", scheme)
         }
 
         // The Downloads tab, in the library, with the suggestions of each song.

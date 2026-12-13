@@ -26,6 +26,8 @@ protocol TagBackend: AnyObject {
     func reachable(_ song: Song) -> Bool
     /// The song with this id after a save, from the library.
     func song(id: String) -> Song?
+    /// The song is the only one of its album in the library, so the editor offers Single, Live and Album for it.
+    func alone(_ song: Song) -> Bool
 }
 
 @MainActor
@@ -42,6 +44,7 @@ enum TagBackends {
         tags.album = song.album
         tags.track = song.trackNumber > 0 ? song.trackNumber : nil
         tags.duration = song.duration
+        tags.shelf = song.shelfMark
         return tags
     }
 
@@ -113,6 +116,8 @@ final class LiveTagBackend: TagBackend {
     private var link: MacLink? { model?.mac as? MacLink }
 
     func song(id: String) -> Song? { model?.library.song(id: id) }
+
+    func alone(_ song: Song) -> Bool { model?.library.aloneIDs.contains(song.id) ?? false }
 
     func reachable(_ song: Song) -> Bool {
         guard !song.isLocal else { return true }
@@ -350,6 +355,8 @@ final class MockTagBackend: TagBackend {
 
     func song(id: String) -> Song? { model?.library.song(id: id) }
 
+    func alone(_ song: Song) -> Bool { model?.library.aloneIDs.contains(song.id) ?? false }
+
     func reachable(_ song: Song) -> Bool {
         song.isLocal || model?.macAnswers(song.macID) == true
     }
@@ -382,6 +389,7 @@ final class MockTagBackend: TagBackend {
             if let artist = change.artist { new.artist = artist }
             if let album = change.album { new.album = album }
             if let track = change.track { new.trackNumber = track }
+            if let shelf = change.shelf { new.shelfMark = AlbumShelfMark(text: shelf) }
             write(new)
             saved.ids[song.id] = song.id
         }
@@ -472,6 +480,16 @@ final class TagEditor: Identifiable {
     var row: TagRow? { draft.rows.indices.contains(current) ? draft.rows[current] : nil }
     var currentSong: Song? { row.flatMap { row in songs.first { $0.id == row.id } } }
     var changed: Bool { draft.changed || draft.reordered }
+
+    /// The rows of `ids` that Single, Live and Album go into, when each of them is the only song of its album and its
+    /// file can keep the mark. Empty otherwise, and Singles and Live as the album are offered instead.
+    func releaseRows(_ ids: Set<String>) -> Set<String> {
+        let picked = draft.rows.filter { ids.contains($0.id) }
+        guard !picked.isEmpty, picked.allSatisfy({ row in
+            row.editable && row.markable && songs.first { $0.id == row.id }.map(backend.alone) == true
+        }) else { return [] }
+        return Set(picked.map(\.id))
+    }
 
     func load() async {
         loading = true

@@ -432,7 +432,11 @@ struct TagSheetView: View {
 
     private var buttons: some View {
         HStack(spacing: 12) {
-            if case .edit = sheet.kind { shelves }
+            if !table.releaseRows.isEmpty {
+                releases
+            } else if case .edit = sheet.kind {
+                shelves
+            }
             Spacer(minLength: 0)
             if let notice = sheet.notice {
                 Text(notice)
@@ -489,6 +493,38 @@ struct TagSheetView: View {
             }
             .fixedSize()
         }
+    }
+
+    /// Single, Live or Album for the only song of an album, in place of the shelves: an album that downloads with one
+    /// song, or songs that are each the only song of their album. Single and Live put the song on that shelf of its
+    /// artist and keep its album's name, and Album shows it as an album.
+    private var releases: some View {
+        HStack(spacing: 6) {
+            Text("Release")
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(palette.muted)
+            ForEach(AlbumShelfMark.allCases, id: \.self) { mark in
+                let on = table.isRelease(mark)
+                Button {
+                    table.setRelease(mark)
+                    table.focusGrid()
+                } label: {
+                    Text(mark.title)
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(on ? palette.ink : palette.muted)
+                        .padding(.horizontal, 9)
+                        .frame(height: 20)
+                        .background(Capsule().fill(palette.ink.opacity(on ? 0.16 : 0.06)))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(table.busy)
+                .help(mark.shelf.map { "Move the song to \($0.title)" } ?? "Show the song as an album")
+                .accessibilityLabel("Release: \(mark.title)")
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .fixedSize()
     }
 
     /// Escape cancels the edit of a cell while one is typed into, so the button that closes the sheet doesn't name it then.

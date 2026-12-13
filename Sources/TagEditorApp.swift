@@ -21,6 +21,12 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
         }
         let mode: TagTableModel.Mode = album && urls.count > 1 ? .album : .songs
         let table = TagTableModel(mode: mode, rows: TagTableModel.rows(songs, mode: mode))
+        // The songs that are the only one of their album offer Single, Live and Album.
+        if mode == .songs {
+            let index = await WebRemote.shared.folderIndex()
+            let alone = MacAlbums.alone(urls, index: index, tags: await WebLibrary.shared.albumTags(index).tags)
+            table.alone = Set(table.rows.filter { row in row.url.map { alone.contains(realPath($0.path)) } ?? false }.map(\.id))
+        }
         if mode == .album, let first = urls.first, let cover = await TagEdit.cover(of: first) { table.coverImage = NSImage(data: cover) }
         // One song is named by its title. Several songs that aren't an album are the songs of Singles or Live, named by
         // their shelf.

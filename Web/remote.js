@@ -815,7 +815,9 @@
             if (key === "artist" || key === "albumArtist") input.dataset.complete = "artists";
             parts.push(tagFieldBox(input, label));
         }
-        if (albumInput) parts.push(tagShelves(current, albumInput));
+        const only = songs.length === 1 ? songs[0] : null;
+        if (only?.alone && ["m4a", "mp4"].includes(only.tags.format)) parts.push(tagRelease(current, only));
+        else if (albumInput) parts.push(tagShelves(current, albumInput));
         // Several songs of one album list the whole album, which Save numbers 1…n. Songs without an album, or on an
         // artist's Singles or Live, come from several albums and have no order.
         if (songs.length > 1 && !shelved) parts.push(tagOrderList(current, answer.album?.length > songs.length ? answer.album.filter((song) => song.tags) : songs));
@@ -973,6 +975,47 @@
             }
         }
         input.addEventListener("input", draw);
+        row.append(...pills);
+        draw();
+        return row;
+    }
+
+    /**
+     * Single, Live or Album for the only song of an album, in place of the Album pills: Single and Live put the song on
+     * that shelf of its artist and keep its album's name, and Album shows it as an album. One pill is always picked. A
+     * pick that the song shows as without a mark removes the mark, so the song joins its album once more of its songs
+     * are added.
+     */
+    function tagRelease(form, song) {
+        form.lone = song.lone ?? "single";
+        form.startShelf = song.tags.shelf ?? null;
+        form.release = form.startShelf ?? form.lone;
+        const row = document.createElement("div");
+        row.className = "tag-shelves";
+        const name = document.createElement("span");
+        name.className = "tag-shelves-name";
+        name.textContent = "Release";
+        row.append(name);
+        const pills = [["single", "Single"], ["live", "Live"], ["album", "Album"]].map(([mark, title]) => {
+            const pill = document.createElement("button");
+            pill.type = "button";
+            pill.className = "tag-shelf";
+            pill.textContent = title;
+            pill.dataset.mark = mark;
+            pill.setAttribute("aria-label", `Release: ${title}`);
+            pill.onclick = () => {
+                form.release = mark;
+                draw();
+            };
+            return pill;
+        });
+        function draw() {
+            for (const pill of pills) {
+                const on = pill.dataset.mark === form.release;
+                pill.classList.toggle("on", on);
+                pill.setAttribute("aria-pressed", String(on));
+            }
+        }
         row.append(...pills);
         draw();
         return row;
@@ -1241,6 +1284,10 @@
             }
         }
         if (form.cover !== undefined) set.cover = form.cover;
+        if (form.release !== undefined) {
+            const mark = form.release === form.lone ? null : form.release;
+            if (mark !== form.startShelf) set.shelf = mark ?? "";
+        }
         const ordered = form.ordered === true;
         if (!Object.keys(set).length && !ordered) return cancelTags();
         tagBusy = true;

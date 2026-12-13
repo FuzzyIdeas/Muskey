@@ -54,6 +54,8 @@ struct Song: Identifiable, Hashable, Codable, Sendable {
     var albumSourceLink: String? = nil
     /// When the file came to the Muskey folder or to the Mac's music folder, for the Smart order. Nil when unknown.
     var added: Date? = nil
+    /// Single, Live or Album for the only song of an album, as its file says (`AlbumShelfMark`).
+    var shelfMark: AlbumShelfMark? = nil
 
     var isLocal: Bool {
         if case .local = source { return true }

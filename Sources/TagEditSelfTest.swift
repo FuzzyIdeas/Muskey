@@ -228,6 +228,32 @@ enum TagEditSelfTest {
         try TagWriter.lengthen(grow, format: "m4a")
         let grown = try await TagEdit.read(grow)
         report.check(ContentHash.of(grow) != before && grown.title == "Wave" && abs(grown.duration - 3) < 0.1, "grow: still plays, with another hash")
+
+        // MARK: Single, Live or Album
+
+        let single = root.appending(path: "Fen Ashby/Bright Coast/01 Bright Coast.m4a")
+        try await tag(plain, into: single, title: "Bright Coast", artist: "Fen Ashby", album: "Bright Coast", track: 1, count: 1)
+        report.check(try await TagEdit.read(single).shelf == nil, "mark: a download has none")
+        result = await TagEdit.apply([TagEdit.Edit(url: single, change: TagEdit.Change(shelf: AlbumShelfMark.album.rawValue))])
+        let marked = try await TagEdit.read(single)
+        let markItems = try await AVURLAsset(url: single).load(.metadata)
+        let markLinks = await SourceLinks.read(markItems)
+        report.check(result.failed.isEmpty && marked.shelf == .album && marked.album == "Bright Coast" && fm.fileExists(atPath: single.path),
+                     "mark: Album written, with the album's name and the place unchanged")
+        report.check(markItems.contains { $0.identifier?.rawValue == "itlk/com.lowtechguys.Muskey.shelf" } && markLinks.song != nil,
+                     "mark: kept as Muskey's freeform atom, next to the links")
+        report.check(await TagEdit.shelfMark(markItems) == .album, "mark: the library's reader finds it")
+        result = await TagEdit.apply([TagEdit.Edit(url: single, change: TagEdit.Change(shelf: "Live"))])
+        report.check(try await TagEdit.read(single).shelf == .live, "mark: Live replaces Album, in any case")
+        result = await TagEdit.apply([TagEdit.Edit(url: single, change: TagEdit.Change(shelf: ""))])
+        let unmarkedIDs = try await AVURLAsset(url: single).load(.metadata).compactMap { $0.identifier?.rawValue }
+        let unmarked = try await TagEdit.read(single).shelf
+        report.check(unmarked == nil && !unmarkedIDs.contains("itlk/com.lowtechguys.Muskey.shelf"), "mark: an empty one removes it")
+        _ = await TagEdit.undo()
+        report.check(try await TagEdit.read(single).shelf == .live, "mark: undo puts it back")
+        result = await TagEdit.apply([TagEdit.Edit(url: mp3, change: TagEdit.Change(year: "2020", shelf: "single"))])
+        let mp3Year = try await TagEdit.read(mp3).year
+        report.check(result.failed.isEmpty && mp3Year == "2020", "mark: an MP3 is written without it")
     }
 
     // MARK: Making songs

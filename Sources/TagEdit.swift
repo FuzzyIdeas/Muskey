@@ -54,6 +54,8 @@ enum TagEdit {
         var genre: String?
         /// The page that a download came from.
         var link: String?
+        /// Single, Live or Album for the only song of an album (`AlbumShelfMark`), nil without the mark.
+        var shelf: AlbumShelfMark?
         /// The app that wrote the file. Muskey's downloads say `Muskey`.
         var encoder: String?
         var hasCover = false
@@ -79,10 +81,13 @@ enum TagEdit {
         var year: String?
         var genre: String?
         var link: String?
+        /// The raw value of an `AlbumShelfMark`, or "" to remove the mark. Written only into M4A and MP4 files.
+        var shelf: String?
         var cover: Data?
 
         init(title: String? = nil, artist: String? = nil, albumArtist: String? = nil, album: String? = nil, track: Int? = nil, trackCount: Int? = nil,
-             disc: Int? = nil, discCount: Int? = nil, year: String? = nil, genre: String? = nil, link: String? = nil, cover: Data? = nil)
+             disc: Int? = nil, discCount: Int? = nil, year: String? = nil, genre: String? = nil, link: String? = nil, shelf: String? = nil,
+             cover: Data? = nil)
         {
             self.title = title
             self.artist = artist
@@ -95,6 +100,7 @@ enum TagEdit {
             self.year = year
             self.genre = genre
             self.link = link
+            self.shelf = shelf
             self.cover = cover
         }
 
@@ -114,6 +120,7 @@ enum TagEdit {
             return text(title, tags.title) || text(artist, tags.artist) || text(albumArtist, tags.albumArtist) || text(album, tags.album)
                 || number(track, tags.track) || number(trackCount, tags.trackCount) || number(disc, tags.disc) || number(discCount, tags.discCount)
                 || text(year, tags.year) || text(genre, tags.genre) || text(link, tags.link) || cover != nil
+                || shelf.map { AlbumShelfMark(text: $0) != tags.shelf } == true
         }
 
         /// The tags after this change, without the cover and the duration.
@@ -132,6 +139,7 @@ enum TagEdit {
             result.year = text(year, tags.year)
             result.genre = text(genre, tags.genre)
             result.link = text(link, tags.link)
+            if let shelf { result.shelf = AlbumShelfMark(text: shelf) }
             if let cover { result.hasCover = !cover.isEmpty }
             return result
         }
@@ -150,6 +158,7 @@ enum TagEdit {
             if year != nil { back.year = tags.year ?? "" }
             if genre != nil { back.genre = tags.genre ?? "" }
             if link != nil { back.link = tags.link ?? "" }
+            if shelf != nil { back.shelf = tags.shelf?.rawValue ?? "" }
             if cover != nil { back.cover = oldCover ?? Data() }
             return back
         }
@@ -264,6 +273,7 @@ enum TagEdit {
                 }
             case "itsk/covr", "id3/APIC": tags.hasCover = true
             case "itlk/\(linkKey)", "id3/WOAS": tags.link = await text(item) ?? tags.link
+            case "itlk/\(shelfKey)": tags.shelf = AlbumShelfMark(text: await text(item)) ?? tags.shelf
             case "itsk/%A9too", "id3/TSSE": tags.encoder = await text(item) ?? tags.encoder
             default: break
             }
@@ -348,6 +358,21 @@ enum TagEdit {
     /// The freeform key of the page that a download came from: the `source` atom of `SourceLinks.songIdentifier`. The
     /// album's link (`album-source`) is never edited here and stays as it is.
     static let linkKey = "com.lowtechguys.Muskey.source"
+
+    /// The freeform key of Single, Live or Album for the only song of an album (`AlbumShelfMark`), next to the links.
+    static let shelfKey = "com.lowtechguys.Muskey.shelf"
+
+    /// The formats that keep the mark of `shelfKey`: an MP3's tag has no freeform atom, so its songs go where the rules
+    /// of `AlbumShelves` put them.
+    static let markable: Set<String> = ["m4a", "mp4"]
+
+    /// The mark among a file's metadata items, as the library reads it.
+    static func shelfMark(_ items: [AVMetadataItem]) async -> AlbumShelfMark? {
+        for item in items where item.identifier?.rawValue == "itlk/\(shelfKey)" {
+            if let mark = AlbumShelfMark(text: try? await item.load(.stringValue)) { return mark }
+        }
+        return nil
+    }
 
     /// Text without spaces or line breaks at its ends.
     static func clean(_ text: String) -> String {
@@ -588,6 +613,8 @@ enum TagWriter {
         expected.editable = new.editable
         expected.encoder = new.encoder
         if change.genre == nil { expected.genre = new.genre }
+        // An MP3 has no place for the shelf's mark, which is left out of its tag.
+        if !TagEdit.markable.contains(old.format) { expected.shelf = new.shelf }
         guard expected == new else {
             log.error("written tags read back different: \(String(describing: new), privacy: .public) instead of \(String(describing: expected), privacy: .public)")
             throw TagEdit.Failure.notWritten
@@ -642,6 +669,17 @@ enum TagWriter {
                 item.keySpace = AVMetadataKeySpace(rawValue: "itlk")
                 item.key = TagEdit.linkKey as NSString
                 item.value = TagEdit.clean(link) as NSString
+                item.dataType = kCMMetadataBaseDataType_UTF8 as String
+                added.append(item)
+            }
+        }
+        if let shelf = change.shelf {
+            removed.insert("itlk/\(TagEdit.shelfKey)")
+            if let mark = AlbumShelfMark(text: shelf) {
+                let item = AVMutableMetadataItem()
+                item.keySpace = AVMetadataKeySpace(rawValue: "itlk")
+                item.key = TagEdit.shelfKey as NSString
+                item.value = mark.rawValue as NSString
                 item.dataType = kCMMetadataBaseDataType_UTF8 as String
                 added.append(item)
             }

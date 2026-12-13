@@ -38,10 +38,20 @@ struct PadTagTable: View {
                     .padding(.horizontal, 20)
                     .padding(.bottom, 10)
             }
-            ShelfChips(label: true, picked: { !shelfRows.isEmpty && editor.draft.onShelf($0, rows: shelfRows) }) { shelf in
-                finishEditing(moving: 0)
-                guard !shelfRows.isEmpty else { return }
-                editor.draft.toggleShelf(shelf, rows: shelfRows)
+            Group {
+                let alone = editor.releaseRows(shelfRows)
+                if alone.isEmpty {
+                    ShelfChips(label: true, picked: { !shelfRows.isEmpty && editor.draft.onShelf($0, rows: shelfRows) }) { shelf in
+                        finishEditing(moving: 0)
+                        guard !shelfRows.isEmpty else { return }
+                        editor.draft.toggleShelf(shelf, rows: shelfRows)
+                    }
+                } else {
+                    ReleaseChips(picked: { editor.draft.isRelease($0, rows: alone) }) { mark in
+                        finishEditing(moving: 0)
+                        editor.draft.setRelease(mark, rows: alone)
+                    }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20)

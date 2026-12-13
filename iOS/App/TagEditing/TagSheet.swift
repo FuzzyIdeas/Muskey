@@ -193,7 +193,14 @@ struct TagSheet: View {
         Section {
             VStack(spacing: 8) {
                 box(.album, row: row)
-                ShelfChips(picked: { editor.draft.onShelf($0, rows: [row.id]) }, toggle: { editor.draft.toggleShelf($0, rows: [row.id]) })
+                Group {
+                    let alone = editor.releaseRows([row.id])
+                    if alone.isEmpty {
+                        ShelfChips(picked: { editor.draft.onShelf($0, rows: [row.id]) }, toggle: { editor.draft.toggleShelf($0, rows: [row.id]) })
+                    } else {
+                        ReleaseChips(picked: { editor.draft.isRelease($0, rows: alone) }, pick: { editor.draft.setRelease($0, rows: alone) })
+                    }
+                }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 box(.albumArtist, row: row)
                 HStack(spacing: 8) {
@@ -268,7 +275,14 @@ struct TagSheet: View {
             .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-            ShelfChips(label: true, picked: { editor.draft.onShelf($0) }, toggle: { editor.draft.toggleShelf($0) })
+            Group {
+                let alone = editor.draft.rows.count == 1 ? editor.releaseRows(Set(editor.draft.rows.map(\.id))) : []
+                if alone.isEmpty {
+                    ShelfChips(label: true, picked: { editor.draft.onShelf($0) }, toggle: { editor.draft.toggleShelf($0) })
+                } else {
+                    ReleaseChips(picked: { editor.draft.isRelease($0, rows: alone) }, pick: { editor.draft.setRelease($0, rows: alone) })
+                }
+            }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)

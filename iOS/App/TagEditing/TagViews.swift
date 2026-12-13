@@ -120,6 +120,39 @@ struct ShelfChips: View {
     }
 }
 
+/// Single, Live or Album for the only song of an album, in place of `ShelfChips`: Single and Live put the song on that
+/// shelf of its artist and keep its album's name, and Album shows it as an album. One of them is always picked.
+struct ReleaseChips: View {
+    let picked: (AlbumShelfMark) -> Bool
+    let pick: (AlbumShelfMark) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("Release")
+                .font(Theme.font(12, .semibold))
+                .foregroundStyle(Theme.muted)
+            ForEach(AlbumShelfMark.allCases, id: \.self) { mark in
+                let on = picked(mark)
+                Button {
+                    Haptics.tap()
+                    pick(mark)
+                } label: {
+                    Text(mark.title)
+                        .font(Theme.font(14, .semibold))
+                        .foregroundStyle(on ? Theme.ink : Theme.muted)
+                        .padding(.horizontal, 14)
+                        .frame(height: 32)
+                        .background(on ? Theme.honeyTint : Theme.fill, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Release: \(mark.title)")
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityIdentifier("tag-release-\(mark.rawValue)")
+            }
+        }
+    }
+}
+
 private extension String {
     func nonEmpty(_ field: TagField) -> String? {
         let text = trimmingCharacters(in: .whitespaces)

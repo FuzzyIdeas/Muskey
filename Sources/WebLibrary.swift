@@ -56,6 +56,8 @@ actor WebLibrary {
         /// When the file came to the music folder, in seconds since 1970, for the Smart order. A move of the folders
         /// doesn't count.
         var added: Double? = nil
+        /// Single, Live or Album for the only song of an album (`AlbumShelfMark`), which the iPhone groups by.
+        var shelf: String? = nil
     }
 
     struct Listing: Encodable, Sendable {
@@ -95,6 +97,7 @@ actor WebLibrary {
         /// The stems file that the melody range was read from, so new stems are read again.
         var melodyFrom: String?
         var links: SourceLinks.Pair?
+        var shelf: AlbumShelfMark?
         /// What the tags were read for, which `current` raises when a new tag is read: a file read before is read
         /// again in the background, and its old tags serve until then.
         var version: Int?
@@ -202,7 +205,7 @@ actor WebLibrary {
                 cover: tag?.cover ?? false, stems: stems, key: known?.key ?? tag?.key, bpm: known?.bpm ?? tag?.bpm,
                 melodyLow: known?.melodyLow ?? tag?.melodyLow, melodyHigh: known?.melodyHigh ?? tag?.melodyHigh,
                 source: tag?.links?.song, albumSource: tag?.links?.album,
-                added: song.added == .distantPast ? nil : song.added.timeIntervalSince1970.rounded()
+                added: song.added == .distantPast ? nil : song.added.timeIntervalSince1970.rounded(), shelf: tag?.shelf?.rawValue
             ))
         }
         // The tags that the Mac's albums asked for may still be read, and the listens wait for them.
@@ -295,6 +298,7 @@ actor WebLibrary {
         let disc: Int
         let duration: Double
         var links: SourceLinks.Pair? = nil
+        var shelf: AlbumShelfMark? = nil
     }
 
     /// The tags of the songs of `index` for the Mac's albums: the ones read before, without the checks of `listing`. No
@@ -312,7 +316,7 @@ actor WebLibrary {
             }
             if tag.stale { stale.append(song.url) }
             return AlbumTags(title: tag.title, artist: tag.artist, album: tag.album, track: tag.track, disc: tag.disc, duration: tag.duration,
-                             links: tag.links)
+                             links: tag.links, shelf: tag.shelf)
         }
         if !unread.isEmpty || !stale.isEmpty {
             let current = Set(waiting.map(\.path))
@@ -455,6 +459,7 @@ actor WebLibrary {
         let metadata = (try? await asset.load(.metadata)) ?? []
         let links = await SourceLinks.read(metadata)
         tags.links = links.isEmpty ? nil : links
+        tags.shelf = await TagEdit.shelfMark(metadata)
         tags.version = Tags.current
         for item in metadata {
             guard let identifier = item.identifier else { continue }

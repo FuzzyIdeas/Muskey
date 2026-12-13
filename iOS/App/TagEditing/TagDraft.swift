@@ -74,10 +74,13 @@ struct TagRow: Identifiable, Equatable, Sendable {
     var cover: Data?
     /// Why the tags of this song can't be edited, or why the last save left it alone.
     var error: String?
+    /// Single, Live or Album for the only song of an album, as picked: the file's mark until a pick changes it.
+    var shelf: AlbumShelfMark?
 
     init(id: String, tags: TagEdit.Tags, error: String? = nil) {
         self.id = id
         self.tags = tags
+        shelf = tags.shelf
         values = Dictionary(uniqueKeysWithValues: TagField.allCases.map { ($0, $0.text(in: tags)) })
         self.error = error ?? (tags.editable ? nil : "Tags can't be read")
     }
@@ -99,11 +102,25 @@ struct TagRow: Identifiable, Equatable, Sendable {
             change.trackCount = trackCount
             change.track = Int(self[.track]) ?? 0
         }
+        if shelf != tags.shelf { change.shelf = shelf?.rawValue ?? "" }
         change.cover = cover
         return change
     }
 
     var changed: Bool { editable && !change.isEmpty }
+
+    /// The file can keep Single, Live or Album.
+    var markable: Bool { TagEdit.markable.contains(tags.format) }
+
+    /// What the rules of `AlbumShelves` read of the row, with the text typed into it.
+    var entry: AlbumShelves.Entry {
+        let text = { (field: TagField) in self[field].trimmingCharacters(in: .whitespacesAndNewlines) }
+        return AlbumShelves.Entry(title: text(.title), artist: text(.artist), album: text(.album), track: Int(text(.track)) ?? 0, tagged: true,
+                                  mark: shelf)
+    }
+
+    /// Single, Live or Album, as the song shows in the library while it is the only song of its album.
+    var release: AlbumShelfMark { shelf ?? AlbumShelves.lone(entry) }
 }
 
 /// A cell of the iPad's table.
@@ -211,6 +228,23 @@ struct TagDraft: Equatable, Sendable {
             let original = TagField.album.text(in: rows[i].tags)
             rows[i][.album] = off ? (AlbumShelf(albumTag: original) == shelf ? "" : original) : shelf.title
         }
+    }
+
+    // MARK: Single, Live or Album
+
+    /// Every editable row of `ids` shows as this in the library.
+    func isRelease(_ mark: AlbumShelfMark, rows ids: Set<String>) -> Bool {
+        let picked = rows.filter { $0.editable && ids.contains($0.id) }
+        return !picked.isEmpty && picked.allSatisfy { $0.release == mark }
+    }
+
+    /// Single, Live or Album for the rows of `ids`. A pick that a song shows as without a mark removes the mark, so the
+    /// song joins its album once more of its songs are added.
+    mutating func setRelease(_ mark: AlbumShelfMark, rows ids: Set<String>) {
+        let marks = rows.indices.filter { rows[$0].editable && ids.contains(rows[$0].id) }.map { ($0, AlbumShelves.mark(for: mark, rows[$0].entry)) }
+        guard marks.contains(where: { rows[$0.0].shelf != $0.1 }) else { return }
+        checkpoint()
+        for (i, new) in marks { rows[i].shelf = new }
     }
 
     /// A new cover for every row, or empty data to remove it.

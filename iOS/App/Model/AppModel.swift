@@ -173,6 +173,9 @@ final class Library {
     private var byID: [String: Song] = [:]
     /// The id of the Singles or Live that lists each song in one, by song id, rebuilt with `artists`.
     private var shelfIDs: [String: String] = [:]
+    /// The songs that are the only one of their album, which the tag editor offers Single, Live and Album for,
+    /// rebuilt with `artists`.
+    private(set) var aloneIDs: Set<String> = []
     /// The track numbers of the songs of albums whose whole album was read, by album id and the song's match key, for
     /// the songs that were downloaded one at a time before it and have no number of their own.
     var trackHints: [String: [String: Int]] = [:] {
@@ -251,6 +254,7 @@ final class Library {
         shelfIDs = shelves.reduce(into: [:]) { ids, entry in
             if let song = byID[entry.key] { ids[entry.key] = AlbumShelves.id(artist: song.artist, shelf: entry.value) }
         }
+        aloneIDs = AlbumShelves.aloneIDs(of: shown)
         artists = Self.artists(of: hidden.isEmpty ? shown : shown.filter { !hides($0) }, shelves: shelves, hints: trackHints)
         generation += 1
         // The genres of new artists, for the Smart order's albums like the music played lately.
@@ -493,6 +497,7 @@ final class Library {
         var fromMuskey = false
         let all = (try? await asset.load(.metadata)) ?? []
         let links = await SourceLinks.read(all)
+        let mark = await TagEdit.shelfMark(all)
         do {
             for item in all {
                 guard let identifier = item.identifier else { continue }
@@ -524,7 +529,7 @@ final class Library {
                     album: album.isEmpty ? (folderName == "Documents" ? "iPhone" : folderName) : album,
                     trackNumber: track, discNumber: disc, duration: duration.isFinite ? duration : 0, size: size,
                     contentHash: ContentHash.of(file), untagged: artist.isEmpty, albumFromFolder: !artist.isEmpty && album.isEmpty,
-                    downloadedAlone: fromMuskey && track == 0, sourceLink: links.song, albumSourceLink: links.album)
+                    downloadedAlone: fromMuskey && track == 0, sourceLink: links.song, albumSourceLink: links.album, shelfMark: mark)
     }
 }
 

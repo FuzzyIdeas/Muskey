@@ -103,6 +103,8 @@ enum MacWire {
         var albumSource: String?
         /// When the file came to the Mac's music folder, in seconds since 1970.
         var added: Double?
+        /// Single, Live or Album for the only song of an album (`AlbumShelfMark`).
+        var shelf: String?
 
         /// The song as the songs face lists it. Songs without tags are grouped under their folder's name.
         func song(macID: String) -> Song {
@@ -112,7 +114,7 @@ enum MacWire {
                         duration: duration, size: size, key: key, bpm: bpm, melodyLow: melodyLow, melodyHigh: melodyHigh, contentHash: hash,
                         untagged: artist == nil, albumFromFolder: artist != nil && album == nil,
                         sourceLink: SourceLinks.clean(source), albumSourceLink: SourceLinks.clean(albumSource),
-                        added: added.map(Date.init(timeIntervalSince1970:)))
+                        added: added.map(Date.init(timeIntervalSince1970:)), shelfMark: AlbumShelfMark(text: shelf))
         }
     }
 

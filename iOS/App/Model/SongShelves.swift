@@ -12,10 +12,15 @@ extension AlbumShelves {
         return shelves
     }
 
+    /// The ids of the songs that are the only one of their album.
+    static func aloneIDs(of songs: [Song]) -> Set<String> {
+        Set(zip(songs, alone(songs.map(entry))).filter(\.1).map(\.0.id))
+    }
+
     /// What the rules read of a song. A song without an album tag shows its folder's name as its album, which the
     /// rules don't count as an album.
     static func entry(_ song: Song) -> Entry {
         Entry(title: song.title, artist: song.artist, album: song.albumless ? nil : song.album, track: song.trackNumber,
-              tagged: song.untagged != true)
+              tagged: song.untagged != true, mark: song.shelfMark)
     }
 }
