@@ -2602,8 +2602,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Opens the library window in front, with the HUD along its bottom: the HUD that floats moves into it, and a
-    /// hidden one shows there with what plays, or with Nothing playing and its buttons. `reveal` brings the album of a
-    /// song or of an album folder to the front.
+    /// hidden one shows there with the key of Muskey Player's song, or with the sources and the buttons that open a
+    /// song. `reveal` brings the album of a song or of an album folder to the front.
     private func showLibrary(reveal url: URL? = nil, showHUD: Bool = true) {
         MainActor.assumeIsolated {
             let window = makeLibraryWindow()
@@ -2628,7 +2628,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     if !opening { log("library: the HUD that floated went into the library") }
                 }
             } else if showHUD {
-                AudioCapturePermission.granted ? toggle() : showSources()
+                // Opening the library never listens to another app's sound: it shows the sources, where Live system
+                // sound or the hotkey starts a listen. A song of Muskey Player shows its key, read from its file, and a
+                // pitch change or a kept key shows the key picker.
+                if state == .idle, listenFile != nil || fileStarting || (pitchActive && changesNeedPitch) || keptKey != nil {
+                    listenToSystem()
+                } else {
+                    showSources()
+                }
             }
             syncMini()
         }
