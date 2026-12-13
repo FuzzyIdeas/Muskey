@@ -1327,10 +1327,16 @@ html[data-song-title="cover"] .repeat-badge { top: 73%; }
 .tag-chip-text { flex: 1; min-width: 0; display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 12.5px; font-weight: 600; line-height: 1.3; }
 .tag-chip-use { display: grid; place-items: center; flex: none; height: 26px; padding: 0 9px; border-radius: 13px; background: var(--honey-tint); color: var(--honey-text); font-size: 13px; font-weight: 650; }
 .tag-chip:active { background: var(--fill-2); }
-/* Singles and Live at the end of the Album row, and Single, Live and Album beside Release. */
-.tag-shelves { display: flex; flex: none; align-items: center; gap: 4px; }
-.tag-shelf { height: 26px; padding: 0 10px; border-radius: 13px; background: var(--fill); color: var(--muted); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
-.tag-shelf.on { background: var(--honey-tint); color: var(--ink); }
+/* The Release menu at the end of the Album row: the pick's icon and its name, or the icon alone where the row is full. */
+.tag-release { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 13px; background: var(--fill); color: var(--muted); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.tag-release .icon { width: 13px; height: 13px; }
+.tag-release.bare { padding: 0; width: 30px; justify-content: center; }
+.tag-release.bare .tag-release-name { display: none; }
+.tag-release[aria-expanded="true"] { background: var(--fill-2); color: var(--ink); }
+/* The menu opens in the top layer, so the rounded block of the fields doesn't cut it off. */
+.menu.tag-release-menu { position: fixed; inset: auto; bottom: auto; left: auto; margin: 0; min-width: 190px; color: var(--ink); }
+.menu.tag-release-menu button { min-height: 44px; font-size: 16px; }
+.menu.tag-release-menu .icon:not(.check) { width: 18px; height: 18px; color: var(--muted); }
 /* Cancel and Save, each half of the width. Their keys show where there is a keyboard and a pointer. */
 .tag-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .tag-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 38px; border-radius: 19px; font-size: 14px; font-weight: 650; }

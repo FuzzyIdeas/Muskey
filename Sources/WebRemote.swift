@@ -240,7 +240,7 @@ struct WebNotes: Encodable {
         "repeat", "checkmark", "exclamationmark.triangle.fill", "square.and.arrow.down", "arrow.down.app", "square.and.arrow.up", "folder", "gearshape", "arrow.counterclockwise",
         "mic.fill", "stop.fill", "trash", "speaker.slash.fill", "aqi.medium", "text.bubble.fill", "record.circle",
         "backward.fill", "forward.fill", "backward.end", "forward.end", "repeat.1", "hand.tap", "lock.fill", "lock.open",
-        "magnifyingglass", "person.fill", "square.stack", "arrow.up.right", "line.3.horizontal", "photo",
+        "magnifyingglass", "person.fill", "square.stack", "arrow.up.right", "line.3.horizontal", "photo", "square.dashed",
         // The features of Noiseblend integration in Settings.
         "metronome", "tag", "calendar", "guitars", "arrow.up.right.square",
     ]

@@ -834,8 +834,7 @@
             block.append(line);
         }
         const only = songs.length === 1 ? songs[0] : null;
-        if (only?.alone && ["m4a", "mp4", "mp3"].includes(only.tags.format)) block.append(tagRelease(current, only));
-        else if (albumRow) albumRow.append(tagShelves(current, albumRow.querySelector("input")));
+        if (albumRow) albumRow.append(...tagReleaseMenu(current, albumRow, songs, only));
         parts.push(block);
         // Several songs of one album list the whole album, which Save numbers 1…n. Songs without an album, or on an
         // artist's Singles or Live, come from several albums and have no order.
@@ -1023,83 +1022,143 @@
         return name === "" || name === "unknown album" ? "" : null;
     }
 
-    /**
-     * Singles and Live as values of the Album field, at the end of its row, which move the songs to that shelf of their
-     * artist. A picked pill takes them off again.
-     */
-    function tagShelves(form, input) {
-        const row = document.createElement("span");
-        row.className = "tag-shelves";
-        const pills = ["Singles", "Live"].map((title) => {
-            const pill = document.createElement("button");
-            pill.type = "button";
-            pill.className = "tag-shelf";
-            pill.textContent = title;
-            pill.setAttribute("aria-label", `Album: ${title}`);
-            pill.onclick = () => {
-                const shelf = title.toLowerCase();
-                const start = form.start.album ?? "";
-                if (tagShelfName(input.value) === shelf) input.value = tagShelfName(start) === shelf ? "" : start;
-                else input.value = title;
-                input.draw?.();
-                draw();
-            };
-            return pill;
-        });
-        function draw() {
-            for (const pill of pills) {
-                const on = tagShelfName(input.value) === pill.textContent.toLowerCase();
-                pill.classList.toggle("on", on);
-                pill.setAttribute("aria-pressed", String(on));
-            }
-        }
-        input.addEventListener("input", draw);
-        row.append(...pills);
-        draw();
-        return row;
+    /** A title or an album name that says it was played live, as the library reads it on the Mac and the iPhone. */
+    const livePatterns = [
+        /[([][^)\]]*\b(live|concert|unplugged)\b[^)\]]*[)\]]/i,
+        /\s[-–—]\s*(live|unplugged)(\s*$|\s*[,([]|\s+(at|from|in|on|@|version|session|acoustic|recording)\b|\s+\d)/i,
+        /\blive\s+(at|from|@)\s/i,
+        /\b(live session|live concert|full concert|in concert|tiny desk|mtv unplugged)\b/i,
+        /^\s*(live|unplugged)\s*$/i,
+    ];
+    const tagIsLive = (text) => livePatterns.some((pattern) => pattern.test(text));
+
+    const releaseMarks = [
+        ["album", "Album", "square.stack"],
+        ["single", "Single", "music.note"],
+        ["live", "Live", "music.mic"],
+    ];
+    const textMeasure = document.createElement("canvas").getContext("2d");
+    function textWidth(text, element) {
+        const style = getComputedStyle(element);
+        textMeasure.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        return textMeasure.measureText(text).width;
     }
 
     /**
-     * Single, Live or Album for the only song of an album, in place of the Album pills: Single and Live put the song on
-     * that shelf of its artist and keep its album's name, and Album shows it as an album. One pill is always picked. A
-     * pick that the song shows as without a mark removes the mark, so the song joins its album once more of its songs
-     * are added.
+     * The Release menu at the end of the Album row: Album, Single or Live, with the icon of the pick, and its name while
+     * the row has room for it beside the text. The only song of an album takes a mark, which keeps its album's name, and
+     * a pick that the song shows as without a mark removes the mark. Other songs take Singles or Live as their album,
+     * and Album gives them their album back, or asks for one when they have none. Mixed while the songs differ.
      */
-    function tagRelease(form, song) {
-        form.lone = song.lone ?? "single";
-        form.startShelf = song.tags.shelf ?? null;
-        form.release = form.startShelf ?? form.lone;
-        const row = document.createElement("div");
-        row.className = "tag-irow tag-release";
-        const name = document.createElement("span");
-        name.className = "tag-iname";
-        name.textContent = "Release";
-        const group = document.createElement("span");
-        group.className = "tag-shelves";
-        row.append(name, group);
-        const pills = [["single", "Single"], ["live", "Live"], ["album", "Album"]].map(([mark, title]) => {
-            const pill = document.createElement("button");
-            pill.type = "button";
-            pill.className = "tag-shelf";
-            pill.textContent = title;
-            pill.dataset.mark = mark;
-            pill.setAttribute("aria-label", `Release: ${title}`);
-            pill.onclick = () => {
-                form.release = mark;
-                draw();
-            };
-            return pill;
-        });
-        function draw() {
-            for (const pill of pills) {
-                const on = pill.dataset.mark === form.release;
-                pill.classList.toggle("on", on);
-                pill.setAttribute("aria-pressed", String(on));
-            }
+    function tagReleaseMenu(form, row, songs, only) {
+        const input = row.querySelector("input");
+        const marking = Boolean(only?.alone && ["m4a", "mp4", "mp3"].includes(only.tags.format));
+        if (marking) {
+            form.lone = only.lone ?? "single";
+            form.startShelf = only.tags.shelf ?? null;
+            form.release = form.startShelf ?? form.lone;
         }
-        group.append(...pills);
+        const title = (mark) => (mark === "single" && songs.length > 1 ? "Singles" : releaseMarks.find(([m]) => m === mark)[1]);
+        // Where the library shows the songs: an album named Singles or Live puts them there, and no album puts them on
+        // Singles, or on Live when their titles say so.
+        const current = () => {
+            if (marking) return form.release;
+            const value = input.value.trim();
+            if (form.start.album === null && value === "") return null;
+            const shelf = tagShelfName(value);
+            if (shelf === "singles" || shelf === "live") return shelf === "live" ? "live" : "single";
+            if (shelf === "") {
+                const live = songs.map((song) => tagIsLive(song.tags.title ?? ""));
+                return live.every(Boolean) ? "live" : live.some(Boolean) ? null : "single";
+            }
+            return "album";
+        };
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "tag-release";
+        button.id = "album-shelf";
+        button.setAttribute("aria-haspopup", "menu");
+        button.setAttribute("aria-expanded", "false");
+        const glyph = icon("square.stack");
+        const name = document.createElement("span");
+        name.className = "tag-release-name";
+        button.append(glyph, name);
+        const menu = document.createElement("div");
+        menu.className = "menu tag-release-menu";
+        menu.popover = "auto";
+        menu.setAttribute("role", "menu");
+        menu.setAttribute("aria-label", "Release");
+        const items = releaseMarks.map(([mark, , symbolName]) => {
+            const item = document.createElement("button");
+            item.type = "button";
+            item.setAttribute("role", "menuitemradio");
+            item.dataset.mark = mark;
+            const text = document.createElement("span");
+            text.className = "grow";
+            text.textContent = title(mark);
+            const check = icon("checkmark");
+            check.classList.add("check");
+            item.append(icon(symbolName), text, check);
+            item.onclick = () => {
+                menu.hidePopover();
+                pick(mark);
+            };
+            return item;
+        });
+        menu.append(...items);
+
+        const pick = (mark) => {
+            if (marking) {
+                form.release = mark;
+                return draw();
+            }
+            const value = input.value.trim();
+            if (mark !== "album") {
+                input.value = mark === "live" ? "Live" : "Singles";
+            } else if (tagShelfName(value)) {
+                const start = form.start.album ?? "";
+                input.value = tagShelfName(start) === null ? start : "";
+            }
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            // Songs without an album stay on Singles, so Album opens the field for the album's name.
+            if (mark === "album" && form.start.album !== null && tagShelfName(input.value) === "") input.focus();
+        };
+
+        function draw() {
+            const mark = current();
+            const shown = mark ? title(mark) : "Mixed";
+            glyph.style.setProperty("--symbol", symbol(mark ? releaseMarks.find(([m]) => m === mark)[2] : "square.dashed"));
+            name.textContent = shown;
+            button.setAttribute("aria-label", `Release: ${shown}`);
+            for (const item of items) item.setAttribute("aria-checked", String(item.dataset.mark === mark));
+            // The name shows while the row has room for the widest one beside the text.
+            const label = row.querySelector(".tag-iname");
+            const room = row.clientWidth - 18 - (label?.offsetWidth ?? 0) - 12 - textWidth(input.value || input.placeholder, input);
+            const widest = Math.max(...["Album", "Mixed", title("single")].map((text) => textWidth(text, name)));
+            button.classList.toggle("bare", room < 20 + 13 + 5 + widest + 8);
+        }
+
+        button.onclick = () => {
+            const box = button.getBoundingClientRect();
+            menu.style.top = `${box.bottom + 6}px`;
+            menu.style.right = `${document.documentElement.clientWidth - box.right}px`;
+            menu.showPopover();
+            // Above the button when the menu doesn't fit under it.
+            const height = menu.getBoundingClientRect().height;
+            if (box.bottom + 6 + height > innerHeight - 8) menu.style.top = `${Math.max(8, box.top - 6 - height)}px`;
+        };
+        menu.addEventListener("toggle", (event) => {
+            const open = event.newState === "open";
+            button.setAttribute("aria-expanded", String(open));
+            if (open) items.find((item) => item.getAttribute("aria-checked") === "true")?.focus();
+        });
+        // A scroll moves the button away from the menu, so the menu closes.
+        addEventListener("scroll", () => menu.matches(":popover-open") && menu.hidePopover(), { capture: true, passive: true });
+        input.addEventListener("input", draw);
+        new ResizeObserver(draw).observe(row);
+        requestAnimationFrame(draw);
         draw();
-        return row;
+        return [button, menu];
     }
 
     const tagSources = { fileName: "File name", page: "Web page", noiseblend: "Noiseblend" };
