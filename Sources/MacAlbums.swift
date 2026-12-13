@@ -129,6 +129,17 @@ enum MacAlbums {
     }
 
     /// The album that holds a file of the music folders, with its songs in order. Nil for a file outside the folders.
+    /// The album of a downloaded album whose songs the library had, every one: the album of the same name and artist, or
+    /// else the album with most of its songs.
+    static func album(named name: String, artist: String, titles: [String], in albums: [MacAlbum]) -> MacAlbum? {
+        func key(_ text: String) -> String { text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).trimmingCharacters(in: .whitespaces) }
+        if let named = albums.first(where: { key($0.title) == key(name) && key($0.artist) == key(artist) }) { return named }
+        let wanted = Set(titles.map(key).filter { !$0.isEmpty })
+        guard !wanted.isEmpty else { return nil }
+        let best = albums.map { album in (album, album.songs.count { wanted.contains(key($0.title)) }) }.max { $0.1 < $1.1 }
+        return best.flatMap { $0.1 > 0 ? $0.0 : nil }
+    }
+
     static func album(of url: URL) async -> MacAlbum? {
         let index = await WebRemote.shared.folderIndex()
         let read = await WebLibrary.shared.albumTags(index)

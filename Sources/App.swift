@@ -2467,6 +2467,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             TagSheet.shared.onShown = { [weak self] shown in self?.dialogOpen = shown }
             TagSheet.shared.onKeepAlbum = { [weak self] id in self?.keepAlbumDownload(id) }
             TagSheet.shared.onRemoveAlbum = { [weak self] id in self?.removeAlbumDownload(id) }
+            TagSheet.shared.onShowAlbum = { [weak self] file, album, artist, titles in
+                guard let self, libraryWindow?.isVisible == true else { return }
+                model.library.showSaved(file, album: album, artist: artist, titles: titles)
+            }
             let waiting = WaitingDownloads.shared
             waiting.onMoved = { from, to in TagEditorApp.moved(from: from, to: to) }
             waiting.onKept = { _ in WebRemote.shared.forgetFolderIndex() }

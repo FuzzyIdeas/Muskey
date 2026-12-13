@@ -77,6 +77,9 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     var onKeepAlbum: (String) -> Void = { _ in }
     /// Remove of a review: the album's songs go and its download stops.
     var onRemoveAlbum: (String) -> Void = { _ in }
+    /// Save of an album that downloaded into the library: the library shows the album, by a file of it, or by the
+    /// album's name, its artist and the titles of its songs when the library had every song of it.
+    var onShowAlbum: (_ file: URL?, _ album: String, _ artist: String, _ titles: [String]) -> Void = { _, _, _, _ in }
 
     static let width: CGFloat = 760
     static let margin: CGFloat = 20
@@ -206,7 +209,10 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
         // The songs of an album in the library are saved once they are all written.
         if case .adding = sheet.kind, !sheet.ready { return }
         let edits = sheet.table.edits()
-        guard !edits.isEmpty else { return close(force: true) }
+        guard !edits.isEmpty else {
+            close(force: true)
+            return showAlbum(of: sheet)
+        }
         sheet.table.busy = true
         sheet.notice = "Saving \(edits.count) \(edits.count == 1 ? "song" : "songs")"
         Task { @MainActor in
@@ -215,8 +221,20 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
             sheet.table.busy = false
             sheet.notice = nil
             log.info("tag sheet: saved \(result.done.count) songs, \(result.failed.count) not written")
-            if result.failed.isEmpty, self.sheet === sheet { close(force: true) }
+            if result.failed.isEmpty, self.sheet === sheet {
+                close(force: true)
+                showAlbum(of: sheet)
+            }
         }
+    }
+
+    /// Save of an album that downloaded into the library shows the album in the library, with the files that the save
+    /// moved the songs to.
+    private func showAlbum(of sheet: TagSheetModel) {
+        guard case .adding = sheet.kind else { return }
+        let table = sheet.table
+        onShowAlbum(table.rows.lazy.compactMap(\.url).first, table.albumValue(.album) ?? sheet.title, table.albumValue(.albumArtist) ?? "",
+                    table.rows.map { $0.value(.title) })
     }
 
     /// The typed tags go into the album's waiting songs, then the songs move into the library.

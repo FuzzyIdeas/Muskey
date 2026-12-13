@@ -13,6 +13,7 @@ enum CabinetTurnSelfTest {
         upright(report: report)
         songsColumn(report: report)
         gridReveal(report: report)
+        saved(report: report)
     }
 
     /// Jump to, Show in Library and a song played elsewhere pick the album or the artist in the grids, and count a
@@ -203,6 +204,41 @@ enum CabinetTurnSelfTest {
             + (wrong.isEmpty ? "" : " (wrong: \(wrong.map { "\($0.0) \($0.1 ? "across" : "along")" }))"))
         report(SleeveFlowZone.front.catchesFlow && SleeveFlowZone.outside.catchesFlow && !SleeveFlowZone.backHeading.catchesFlow
             && !SleeveFlowZone.back.catchesFlow, "cover turn: fingers on a turned cover don't catch the flow")
+    }
+
+    /// Save in the tag sheet of an album that downloaded shows the album in the view that is open.
+    @MainActor private static func saved(report: (Bool, String) -> Void) {
+        func album(_ artist: String, _ i: Int) -> MacAlbum {
+            let songs = (1 ... 3).map {
+                MacAlbum.Song(url: URL(fileURLWithPath: "/music/\(artist)/\(i)/\($0).m4a"), title: "\(artist) song \(i).\($0)", track: $0, disc: 1, duration: 200)
+            }
+            return MacAlbum(id: MacAlbum.id(artist: artist, album: "Album \(i)"), title: "Album \(i)", artist: artist, songs: songs, untagged: false,
+                            added: Date(timeIntervalSince1970: 1_700_000_000 + Double(i)))
+        }
+        let albums = [album("Ada Vale", 0), album("Ada Vale", 1), album("Fen Ashby", 2), album("Fen Ashby", 3)]
+        let model = AlbumCabinetModel()
+        model.previewView(.albums)
+        model.layout = .riffle
+        model.preview(albums: albums, status: .ready)
+        model.setOrder(.artist)
+        model.flow.jump(to: 0)
+        model.showSaved(albums[2].songs[0].url, album: "Album 2", artist: "Fen Ashby", titles: [])
+        report(model.view == .albums && model.frontAlbum?.title == "Album 2", "save: Albums brings the saved album to the front (\(model.frontAlbum?.title ?? "none"))")
+        model.layout = .grid
+        model.showSaved(albums[1].songs[1].url, album: "Album 1", artist: "Ada Vale", titles: [])
+        report(model.frontAlbum?.title == "Album 1", "save: the grid picks the saved album (\(model.frontAlbum?.title ?? "none"))")
+        model.layout = .riffle
+        model.previewView(.artists)
+        model.showSaved(albums[3].songs[0].url, album: "Album 3", artist: "Fen Ashby", titles: [])
+        report(model.view == .artists && model.artist == "fen ashby" && model.frontAlbum?.title == "Album 3",
+               "save: Artists picks the album's artist and brings the album to the front (\(model.artist ?? "none"), \(model.frontAlbum?.title ?? "none"))")
+        model.previewView(.recents)
+        model.showSaved(nil, album: "album 1", artist: "ADA VALE", titles: [])
+        report(model.view == .albums && model.frontAlbum?.title == "Album 1",
+               "save: Recents switches to Albums, which finds an album that the library had by its name (\(model.frontAlbum?.title ?? "none"))")
+        model.showSaved(nil, album: "Album 1 (Deluxe)", artist: "Ada Vale", titles: ["Fen Ashby song 3.2", "Another song"])
+        report(model.frontAlbum?.title == "Album 3", "save: an album that the library has under another name is found by its songs (\(model.frontAlbum?.title ?? "none"))")
+        model.closed()
     }
 
     @MainActor private static func model(report: (Bool, String) -> Void) {

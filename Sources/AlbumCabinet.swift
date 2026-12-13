@@ -343,6 +343,19 @@ struct LibraryArtist: Identifiable, Equatable {
         if view != .artists { view = .artists } else { arrange(switching: true) }
     }
 
+    /// Save in the tag sheet of an album that downloaded: the open view shows the album, by a file of it, or by its name
+    /// when the library had every song of it. Albums and Artists keep their view, and Recents and Downloads, which never
+    /// list the album, switch to Albums.
+    func showSaved(_ file: URL?, album: String, artist: String, titles: [String]) {
+        guard isOpen else { return }
+        guard let path = file?.standardizedFileURL.path ?? MacAlbums.album(named: album, artist: artist, titles: titles, in: albums)?.songs.first?.url.standardizedFileURL.path
+        else { return log("albums: \(album) isn't in the library to show after Save") }
+        revealing = path
+        if view == .recents || view == .downloads { view = .albums } else { revealIfRead() }
+        // An album that the library hasn't read yet shows once it is read.
+        if revealing != nil, file != nil { open() }
+    }
+
     /// A person played a song or an album (from Jump to, Recents, the phone or the tool): the riffle moves to its album
     /// as a click on its sleeve moves it, turning a turned cover back on the way, and the grid picks it and scrolls to it,
     /// also when it was picked already. The view stays as it is, so an album that it doesn't show (in Artists under
@@ -378,14 +391,23 @@ struct LibraryArtist: Identifiable, Equatable {
 
     /// The album in `shown` of a song, or of an album folder, by its path, as Show in Library and Jump to find it.
     private func shownIndex(of path: String) -> Int? {
+        shown.firstIndex { Self.holds($0, path) }
+    }
+
+    /// The album has the song, or songs inside the album folder, at `path`.
+    private static func holds(_ album: MacAlbum, _ path: String) -> Bool {
         let folder = path.hasSuffix("/") ? path : path + "/"
-        return shown.firstIndex { album in
-            album.songs.contains { let song = $0.url.standardizedFileURL.path; return song == path || song.hasPrefix(folder) }
-        }
+        return album.songs.contains { let song = $0.url.standardizedFileURL.path; return song == path || song.hasPrefix(folder) }
     }
 
     private func revealIfRead() {
-        guard let path = revealing, view == .albums, let index = shownIndex(of: path) else { return }
+        guard let path = revealing, view == .albums || view == .artists else { return }
+        // Artists picks the album's artist first, which arranges the riffle and comes back here.
+        if view == .artists, shownIndex(of: path) == nil,
+           let album = albums.first(where: { Self.holds($0, path) }), Self.artistID(album) != artist {
+            return selectArtist(Self.artistID(album))
+        }
+        guard let index = shownIndex(of: path) else { return }
         revealing = nil
         revealed &+= 1
         log("albums: \(shown[index].title) shown from the library")
