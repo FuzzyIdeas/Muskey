@@ -223,9 +223,10 @@ $(BUNDLE): $(APP_BIN) $(DEV_FLAGS) Web/* Info.plist Muskey.entitlements \
 
 install: $(BUNDLE)
 	@# Only the Mac app: iPhone simulator apps have the same process name, but their bundles have no Contents/MacOS.
-	pkill -f '\.app/Contents/MacOS/$(APP)$$' || true
+	@# The copy that this target opens runs with --background after its path, so the pattern allows arguments.
+	pkill -f '\.app/Contents/MacOS/$(APP)( |$$)' || true
 	@# open would only bring forward a copy that is still quitting, and then nothing runs.
-	@for i in $$(seq 1 100); do pgrep -f '\.app/Contents/MacOS/$(APP)$$' >/dev/null || break; sleep 0.1; done
+	@for i in $$(seq 1 100); do pgrep -f '\.app/Contents/MacOS/$(APP)( |$$)' >/dev/null || break; sleep 0.1; done
 	rm -rf "$(INSTALL_DIR)/$(APP).app"
 	ditto $(BUNDLE) "$(INSTALL_DIR)/$(APP).app"
 	@# Launched in the background, as at login: a launch on purpose opens the library window.

@@ -3,7 +3,7 @@ import Foundation
 
 /// A field of the tag table: a column of its rows, or one of the album's fields above them.
 enum TagField: String, CaseIterable, Codable, Sendable {
-    case title, track, artist, album, albumArtist, year, genre
+    case track, title, artist, album, albumArtist, year, genre
 
     var title: String {
         switch self {
@@ -176,10 +176,10 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         self.rows = rows
         switch mode {
         case .album:
-            self.columns = columns ?? [.title, .track, .artist]
+            self.columns = columns ?? [.track, .title, .artist]
             self.albumFields = albumFields ?? [.album, .albumArtist, .year, .genre]
         case .songs:
-            self.columns = columns ?? [.title, .track, .artist, .album, .year]
+            self.columns = columns ?? [.track, .title, .artist, .album, .year]
             self.albumFields = albumFields ?? []
         case .downloads:
             self.columns = columns ?? [.title, .artist, .album]

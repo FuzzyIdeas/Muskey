@@ -132,16 +132,16 @@ final class TagDraftTests: XCTestCase {
         var draft = draft()
         draft.pick(cell("a", .title))
         draft.pick(cell("c", .album), extend: true)
-        XCTAssertEqual(draft.selection, [cell("a", .title), cell("a", .track), cell("a", .artist), cell("a", .album),
-                                         cell("b", .title), cell("b", .track), cell("b", .artist), cell("b", .album),
-                                         cell("c", .title), cell("c", .track), cell("c", .artist), cell("c", .album)])
+        XCTAssertEqual(draft.selection, [cell("a", .title), cell("a", .artist), cell("a", .album),
+                                         cell("b", .title), cell("b", .artist), cell("b", .album),
+                                         cell("c", .title), cell("c", .artist), cell("c", .album)])
         XCTAssertEqual(draft.anchor, cell("a", .title))
     }
 
     func testTabGoesOnToTheNextRow() {
         let draft = draft()
-        XCTAssertEqual(draft.neighbour(of: cell("a", .genre), rows: 0, columns: 1), cell("b", .title))
-        XCTAssertEqual(draft.neighbour(of: cell("b", .title), rows: 0, columns: -1), cell("a", .genre))
+        XCTAssertEqual(draft.neighbour(of: cell("a", .genre), rows: 0, columns: 1), cell("b", .track))
+        XCTAssertEqual(draft.neighbour(of: cell("b", .track), rows: 0, columns: -1), cell("a", .genre))
         XCTAssertNil(draft.neighbour(of: cell("c", .genre), rows: 0, columns: 1))
         XCTAssertNil(draft.neighbour(of: cell("a", .title), rows: -1, columns: 0))
     }
@@ -182,8 +182,8 @@ final class TagDraftTests: XCTestCase {
         draft.pick(cell("a", .title))
         draft.pick(cell("b", .artist), extend: true)
         let text = draft.copyText()
-        XCTAssertEqual(text, "Paper Lanterns\t1\tMira Vale\nNorthbound\t2\tMira Vale")
-        XCTAssertEqual(TagDraft.values(from: text), ["Paper Lanterns", "1", "Mira Vale", "Northbound", "2", "Mira Vale"])
+        XCTAssertEqual(text, "Paper Lanterns\tMira Vale\nNorthbound\tMira Vale")
+        XCTAssertEqual(TagDraft.values(from: text), ["Paper Lanterns", "Mira Vale", "Northbound", "Mira Vale"])
     }
 
     func testPastedValuesSkipARowThatCanNotBeEdited() {
@@ -241,5 +241,13 @@ final class TagDraftTests: XCTestCase {
         XCTAssertEqual(draft.edits.first?.change.cover, Data([0xFF, 0xD8, 0xFF]))
         draft.undo()
         XCTAssertTrue(draft.edits.isEmpty)
+    }
+
+    // MARK: The iPad's columns
+
+    func testYearColumnFitsAWholeDate() {
+        XCTAssertEqual(PadTagTable.yearWidth(["2019", ""]), 76)
+        XCTAssertGreaterThan(PadTagTable.yearWidth(["2019", "2023-03-14"]), 76)
+        XCTAssertEqual(PadTagTable.widths(900, years: ["2023-03-14"]).columns[.year], PadTagTable.yearWidth(["2023-03-14"]))
     }
 }

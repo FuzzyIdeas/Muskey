@@ -51,24 +51,20 @@ enum TagTableSelfTest {
     @MainActor private static func model(_ report: TagEditSelfTest.Report) {
         let title = { (row: Int) in TagCell(row: row, field: .title) }
         let artist = { (row: Int) in TagCell(row: row, field: .artist) }
-        let track = { (row: Int) in TagCell(row: row, field: .track) }
 
         // Selection
         var m = sample()
         report.check(m.active == title(0) && m.selection == [title(0)], "selection: starts on the first title")
         m.click(artist(1))
         m.click(title(3), shift: true)
-        report.check(m.selection == Set([title(1), title(2), title(3), track(1), track(2), track(3), artist(1), artist(2), artist(3)]), "selection: shift-click selects the block")
+        report.check(m.selection == Set([title(1), title(2), title(3), artist(1), artist(2), artist(3)]), "selection: shift-click selects the block")
         m.click(artist(0), command: true)
-        report.check(m.selection.count == 10 && m.active == artist(0), "selection: ⌘-click adds a cell")
+        report.check(m.selection.count == 7 && m.active == artist(0), "selection: ⌘-click adds a cell")
         m.click(artist(0), command: true)
-        report.check(m.selection.count == 9 && !m.selection.contains(artist(0)), "selection: ⌘-click takes it away again")
+        report.check(m.selection.count == 6 && !m.selection.contains(artist(0)), "selection: ⌘-click takes it away again")
         m.drag(from: title(0), to: artist(2))
-        report.check(m.selection == Set([title(0), title(1), title(2), track(0), track(1), track(2), artist(0), artist(1), artist(2)]),
-                     "selection: a drag across cells selects the block")
+        report.check(m.selection == Set([title(0), title(1), title(2), artist(0), artist(1), artist(2)]), "selection: a drag across cells selects the block")
         m.click(title(1))
-        m.move(1, 0)
-        report.check(m.active == track(1), "selection: → from a title goes to its track number")
         m.move(1, 0)
         m.move(0, 1, extend: true)
         report.check(m.active == artist(2) && m.selection == Set([artist(1), artist(2)]), "selection: arrows move, shift-arrows grow the block")
@@ -122,14 +118,14 @@ enum TagTableSelfTest {
         m.undo()
         m.drag(from: title(0), to: artist(1))
         let block = m.copy()
-        report.check(block == "Slow Signal\t1\tJune Harlow\nLow Tide\t2\tJune Harlow", "copy: a block as rows with tabs")
+        report.check(block == "Slow Signal\tJune Harlow\nLow Tide\tJune Harlow", "copy: a block as rows with tabs")
         m.click(title(2))
         m.paste(block)
         report.check(m.rows[2].value(.title) == "Slow Signal" && m.rows[3].value(.artist) == "June Harlow" && m.rows[3].value(.title) == "Low Tide",
                      "paste: a block from the cell selected alone")
         m.click(artist(0))
         m.click(title(3), command: true)
-        m.click(track(1), command: true)
+        m.click(TagCell(row: 1, field: .track), command: true)
         m.paste("Sea")
         report.check(m.rows[0].value(.artist) == "Sea" && m.rows[3].value(.title) == "Sea" && m.rows[1].value(.track) == "2",
                      "paste: one value into many cells, and a word never into a track number")

@@ -51,8 +51,8 @@ struct TagsBack: View {
                         .fixedSize()
                 }
                 Spacer(minLength: 0)
-                RoundButton(symbol: "xmark", help: "Close tags (esc)", label: "Close tags", key: "esc", palette: palette, action: close)
             }
+            .frame(height: 20)
             .padding(.leading, headerInset)
             HStack(alignment: .bottom, spacing: 8) {
                 field(.title, width: nil)
@@ -60,21 +60,13 @@ struct TagsBack: View {
             }
             field(.artist, width: nil)
             field(.album, width: nil)
-            // The record's side in the wide layout has no width for Keep beside the hints, so it goes under them. The
-            // card keeps them at its foot, under the fields.
-            if compact {
-                hints
-                HStack {
-                    Spacer(minLength: 0)
-                    keepButton
-                }
-            } else {
+            // The card keeps the buttons at its foot, under the fields.
+            if !compact { Spacer(minLength: 0) }
+            HStack(spacing: 8) {
                 Spacer(minLength: 0)
-                HStack(spacing: 10) {
-                    hints
-                    Spacer(minLength: 0)
-                    keepButton
-                }
+                button("Cancel", key: "esc", primary: false, help: "Turn the record back without changing the tags (esc)") { finish(close) }
+                button("Keep", key: "↩", primary: true, help: "Keep the song in the library (↩)") { finish { keep(values) } }
+                    .keyboardShortcut(.return, modifiers: .command)
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -158,40 +150,21 @@ struct TagsBack: View {
         action()
     }
 
-    private var hints: some View {
-        HStack(spacing: 10) {
-            hint("↩", "keep")
-            hint("⇥", "next")
-            hint("esc", "close tags")
-        }
-    }
-
-    private var keepButton: some View {
-        Button { finish { keep(values) } } label: {
+    private func button(_ title: String, key: String, primary: Bool, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack(spacing: 5) {
-                Text("Keep").font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                Text("↩").font(.system(size: 9.5, weight: .semibold, design: .rounded)).foregroundStyle(palette.ink.opacity(0.55))
+                Text(title).font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                Text(key).font(.system(size: 9.5, weight: .semibold, design: .rounded)).foregroundStyle(palette.ink.opacity(0.55))
             }
             .foregroundStyle(palette.ink)
             .padding(.horizontal, 10)
             .frame(height: 22)
-            .background(Capsule().fill(palette.ink.opacity(0.12)))
+            .background(Capsule().fill(palette.ink.opacity(primary ? 0.12 : 0.06)))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .focusable(false)
-        .keyboardShortcut(.return, modifiers: .command)
-        .help("Keep the song in the library (↩)")
+        .help(help)
         .fixedSize()
-    }
-
-    private func hint(_ key: String, _ name: String) -> some View {
-        HStack(spacing: 4) {
-            Keycap(text: key, palette: palette)
-            Text(name)
-                .font(.system(size: 11, weight: .medium, design: .rounded))
-                .foregroundStyle(palette.muted)
-                .fixedSize()
-        }
     }
 }

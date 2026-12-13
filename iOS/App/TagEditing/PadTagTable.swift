@@ -39,7 +39,7 @@ struct PadTagTable: View {
                     .padding(.bottom, 10)
             }
             GeometryReader { geometry in
-                let widths = Self.widths(geometry.size.width - 40)
+                let widths = Self.widths(geometry.size.width - 40, years: editor.draft.rows.map { TagField.year.text(in: $0.tags) })
                 VStack(spacing: 0) {
                     header(widths)
                     ScrollView {
@@ -199,14 +199,23 @@ struct PadTagTable: View {
         var columns: [TagField: CGFloat]
     }
 
-    static func widths(_ total: CGFloat) -> Widths {
-        let fixed: [TagField: CGFloat] = [.track: 56, .year: 76, .genre: 120]
+    /// The Year column is as wide as the longest year that the files hold, since a file can hold a whole date there.
+    static func widths(_ total: CGFloat, years: [String] = []) -> Widths {
+        let fixed: [TagField: CGFloat] = [.track: 56, .year: yearWidth(years), .genre: 120]
         let shares: [TagField: CGFloat] = [.title: 2, .artist: 1.5, .album: 1.5, .albumArtist: 1.3]
         let left = max(0, total - 40 - fixed.values.reduce(0, +))
         var columns = fixed
         let sum = shares.values.reduce(0, +)
         for (field, share) in shares { columns[field] = left * share / sum }
         return Widths(columns: columns)
+    }
+
+    /// The width of a year cell that shows each of these values whole, with its padding, and at least 76 points.
+    static func yearWidth(_ years: [String]) -> CGFloat {
+        let plain = UIFont.systemFont(ofSize: 15, weight: .regular)
+        let font = plain.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: 15) } ?? plain
+        let widest = years.map { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) }.max() ?? 0
+        return max(76, min(widest + 24, 200))
     }
 
     private func header(_ widths: Widths) -> some View {
