@@ -149,9 +149,16 @@ struct OpenInButton: View {
     var body: some View {
         Button {
             let point = NSEvent.mouseLocation
+            // The menu runs a loop of its own until it closes. Opened from a task on the main queue, that loop would
+            // hold back every other task of the main actor, such as the web remote's answers, so it opens from the
+            // click, or from the run loop once the file's links are read.
+            guard let file, file.isFileURL, SourceLinkFiles.shared.cached(file.path) == nil else {
+                return OutLinkMenu.popUp(subjects(), at: point, in: nil)
+            }
             Task { @MainActor in
-                if let file, file.isFileURL, SourceLinkFiles.shared.cached(file.path) == nil { _ = await SourceLinkFiles.shared.read(file.path) }
-                OutLinkMenu.popUp(subjects(), at: point, in: nil)
+                _ = await SourceLinkFiles.shared.read(file.path)
+                let subjects = subjects()
+                RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { OutLinkMenu.popUp(subjects, at: point, in: nil) } }
             }
         } label: {
             Image(systemName: "arrow.up.right")

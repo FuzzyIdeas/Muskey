@@ -497,7 +497,7 @@ struct WebNotes: Encodable {
             return json(state)
         case "api/links" where reads && parts.count == 2:
             // Open in: a song, an album or an artist of the page on other sites.
-            guard let answer = await WebOpenIn.answer(request.query) else { return .text("That song is no longer on the Mac", status: 404) }
+            guard let answer = await WebOpenIn.answer(request.query) else { return .text("That is no longer on the Mac", status: 404) }
             return json(answer)
         case "api/nowcover" where reads && parts.count == 2:
             guard let jpeg = await MainActor.run(body: { shared.nowCoverJPEG() }) else { return .notFound }

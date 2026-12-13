@@ -2336,7 +2336,7 @@ private struct ArtistGrid: View {
                 .frame(width: CabinetGrid.cover, height: CabinetGrid.cover)
                 .overlay(alignment: .topTrailing) {
                     if over, !renderingPreview, !OpenIn.artist(artist).isEmpty {
-                        OpenInButton(palette: palette, size: 24, overCover: true) { OpenIn.artist(artist) }
+                        OpenInButton(palette: palette, size: 24) { OpenIn.artist(artist) }
                     }
                 }
                 .padding(.bottom, 4)
