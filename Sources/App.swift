@@ -6733,7 +6733,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     panel.detach(home: false)
                     panel.orderOut(nil)
                     window.fitHUD(nil, animated: false)
-                    if model.mic == nil, model.saving == nil, state != .idle { dismiss() }
+                    // A HUD that showed the sources without a listen counted as shown in the hidden library, and the
+                    // mini player hid at the next song, as it does while the HUD shows.
+                    if model.mic == nil, model.saving == nil, state != .idle || model.shown { dismiss() }
                 }
                 window.orderOut(nil)
                 model.library.closed()
@@ -6751,7 +6753,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let covered = libraryWindow?.isVisible == true || model.shown && !panel.headless
         let wanted = (prefs.miniPlayer || miniFolded != nil) && model.track?.title?.isEmpty == false && !covered
         if mini.key != currentKey { mini.key = currentKey }
-        if wanted { miniPanel.show() } else if miniPanel.isVisible { miniPanel.hide() }
+        if wanted {
+            miniPanel.show()
+        } else if miniPanel.isVisible {
+            let reason = libraryWindow?.isVisible == true ? "the library shows" : covered ? "the HUD shows"
+                : model.track?.title?.isEmpty != false ? "no song is named" : "Settings has it off"
+            log("mini player: hidden, \(reason)")
+            miniPanel.hide()
+        }
         refreshStatus()
     }
 
