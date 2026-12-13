@@ -100,6 +100,12 @@ final class LibraryCompletionTests: XCTestCase {
         XCTAssertEqual(String(capital.text[capital.selection]), "he beatles")
         let shouted = try XCTUnwrap(names.complete(field: "MI", inserted: true, caretAtEnd: true))
         XCTAssertEqual(shouted.text, "MIra Vale")
+        // A capital typed at the start only, as names are usually typed, leaves the plain letters after it to the name.
+        let second = try XCTUnwrap(names.complete(field: "Mira v", inserted: true, caretAtEnd: true))
+        XCTAssertEqual(second.text, "Mira Vale")
+        XCTAssertEqual(String(second.text[second.selection]), "ale")
+        let mixed = try XCTUnwrap(names.complete(field: "bJö", inserted: true, caretAtEnd: true))
+        XCTAssertEqual(mixed.text, "BJörk")
         // A whole name, typed or pasted in other capitals or accents, has nothing to add and stays as it is.
         XCTAssertNil(names.complete(field: "The Beatles", inserted: true, caretAtEnd: true))
         XCTAssertNil(names.complete(field: "Björk", inserted: true, caretAtEnd: true))

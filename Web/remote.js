@@ -80,6 +80,15 @@
         return -1;
     }
 
+    /** The typed letters, each in the spelling of the name's letter, unless it has a capital or an accent that the
+     * name's letter lacks. Letters that don't pair up one to one take the name's spelling only when the whole text is
+     * typed plainly, as LibraryCompletion does on the Mac and the iPhone. */
+    function spelling(typed, named) {
+        const typedLetters = letters(typed), namedLetters = letters(named);
+        if (typedLetters.length !== namedLetters.length) return typed === nameKey(typed) ? named : typed;
+        return typedLetters.map((letter, i) => (letter === namedLetters[i] || nameKey(letter) === letter ? namedLetters[i] : letter)).join("");
+    }
+
     /** The whole name when the text already is one, or else the first artist that starts with the text. */
     function completeArtist(typed) {
         const target = nameKey(typed);
@@ -93,9 +102,9 @@
         if (event.target.matches?.(ARTIST_FIELD)) loadArtists();
     });
 
-    // Before the field's own listeners, so they read the completed name. The letters typed stay as they were typed, so
-    // a name can be typed again with other capitals or accents. Only letters typed plainly, in lower case without
-    // accents, take the name's spelling while the completion shows, as LibraryCompletion does on the Mac and the iPhone.
+    // Before the field's own listeners, so they read the completed name. The letters typed take the name's spelling
+    // while the completion shows, except a letter with a capital or an accent that the name's letter lacks, so a name
+    // can be typed again with other capitals or accents.
     document.addEventListener("input", (event) => {
         const input = event.target;
         if (!input.matches?.(ARTIST_FIELD)) return;
@@ -115,7 +124,7 @@
         const end = name ? typedEnd(text, name) : -1;
         // A whole name has nothing to add, and stays as it was typed or pasted.
         if (end < 0 || end >= name.length) return;
-        const start = text === nameKey(text) ? name.slice(0, end) : text;
+        const start = spelling(text, name.slice(0, end));
         input.value = start + name.slice(end);
         input.setSelectionRange(start.length, input.value.length);
         Object.assign(input.dataset, { shown: input.value, typed: start, raw: text });
