@@ -125,14 +125,15 @@ final class CarPlayTests: XCTestCase {
         print(CarPlayDump.describe(controller.home))
     }
 
+    /// The accessibility labels of the home grid's album tiles, which name the album and its artist.
+    private func homeLabels(_ controller: CarPlayController) -> [String] {
+        controller.home.sections.flatMap(\.items).flatMap { ($0 as! CPListImageRowItem).elements }.compactMap(\.accessibilityLabel)
+    }
+
     /// Every album is in the grid, in rows of as many tiles as CarPlay takes in one row, and a tile plays its album.
     func testHomeGridHoldsEveryAlbum() async throws {
-        let many = (1 ... 60).map { n in
-            Song(id: "local:Many/\(n).m4a", source: .local(path: "Many/\(n).m4a"), title: "Song \(n)", artist: String(format: "Artist %02d", n),
-                 album: String(format: "Album %02d", n), trackNumber: 1, discNumber: 1, duration: 200, size: 1)
-        }
-        model.library.localSongs.append(contentsOf: many)
-        try await waitFor("the new albums") { homeTitles(controller).joined().contains("Album 60") }
+        model.library.localSongs.append(contentsOf: manyAlbums(60))
+        try await waitFor("the new albums") { homeTitles(controller).joined().contains("Album 060") }
         let rows = homeTitles(controller)
         let perRow = Int(CPMaximumNumberOfGridImages)
         XCTAssertEqual(rows.joined().count, 4 + 3 + 60)
@@ -148,10 +149,15 @@ final class CarPlayTests: XCTestCase {
 
     // MARK: Album order
 
-    private func manyAlbums(_ count: Int) -> [Song] {
-        (1 ... count).map { n in
-            Song(id: "local:Many/\(n).m4a", source: .local(path: "Many/\(n).m4a"), title: "Song \(n)", artist: String(format: "Artist %03d", n),
-                 album: String(format: "Album %03d", n), trackNumber: 1, discNumber: 1, duration: 200, size: 1)
+    /// Albums of two numbered songs, each by its own artist unless `artist` names one. The only song of an album would go
+    /// on its artist's Singles instead (`AlbumShelves`), so each album gets a second song to show under its own name.
+    private func manyAlbums(_ count: Int, artist: String? = nil) -> [Song] {
+        (1 ... count).flatMap { n in
+            (1 ... 2).map { track in
+                Song(id: "local:Many/\(n)/\(track).m4a", source: .local(path: "Many/\(n)/\(track).m4a"), title: "Song \(n).\(track)",
+                     artist: artist ?? String(format: "Artist %03d", n), album: String(format: "Album %03d", n), trackNumber: track,
+                     discNumber: 1, duration: 200, size: 1)
+            }
         }
     }
 
@@ -246,11 +252,7 @@ final class CarPlayTests: XCTestCase {
     /// Covers arrive three at a time and stay in the grid, however many albums ask for one at once.
     func testCoversLoadForEveryAlbum() async throws {
         controller.invalidate()
-        let many = (1 ... 40).map { n in
-            Song(id: "local:Many/\(n).m4a", source: .local(path: "Many/\(n).m4a"), title: "Song \(n)", artist: "Artist",
-                 album: String(format: "Album %02d", n), trackNumber: 1, discNumber: 1, duration: 200, size: 1)
-        }
-        model.library.localSongs.append(contentsOf: many)
+        model.library.localSongs.append(contentsOf: manyAlbums(40, artist: "Artist"))
         let cover = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).image { context in
             UIColor.red.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
@@ -548,11 +550,19 @@ final class CarPlayTests: XCTestCase {
         XCTAssertTrue(navigation.topTemplate === controller.nowPlaying)
     }
 
+    /// A new song shows in the grid, on the same shelf as on the iPhone: the first song of an album goes on its artist's
+    /// Singles, and a second numbered song of the album makes it an album of its own.
     func testListsFollowTheLibrary() async throws {
-        let extra = Song(id: "local:New/Album/1 Fresh.m4a", source: .local(path: "New/Album/1 Fresh.m4a"), title: "Fresh", artist: "Nadia Lark",
-                         album: "Open Water", trackNumber: 1, discNumber: 1, duration: 200, size: 1, key: "A", bpm: 100)
-        model.library.localSongs.append(extra)
+        func song(_ track: Int, _ title: String) -> Song {
+            Song(id: "local:New/Album/\(track) \(title).m4a", source: .local(path: "New/Album/\(track) \(title).m4a"), title: title,
+                 artist: "Nadia Lark", album: "Open Water", trackNumber: track, discNumber: 1, duration: 200, size: 1, key: "A", bpm: 100)
+        }
+        model.library.localSongs.append(song(1, "Fresh"))
+        try await waitFor("Nadia Lark's Singles") { homeLabels(controller).contains("Singles, Nadia Lark") }
+        XCTAssertFalse(homeTitles(controller).joined().contains("Open Water"))
+        model.library.localSongs.append(song(2, "Tidal"))
         try await waitFor("the new album") { homeTitles(controller).joined().contains("Open Water") }
+        XCTAssertFalse(homeLabels(controller).contains("Singles, Nadia Lark"), "the album takes its first song back from Singles")
     }
 
     func testHiddenAlbumLeavesTheCar() async throws {
