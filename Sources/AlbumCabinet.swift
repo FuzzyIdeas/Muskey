@@ -1252,8 +1252,7 @@ struct AlbumCabinetView<Recents: View>: View {
                 Button { model.view = view } label: {
                     HStack(spacing: 5) {
                         Text(view.title)
-                        // Downloads takes the number keys into its cells, so there the views take ⌘ with their number.
-                        controlKey(model.view == .downloads ? "⌘\(view.key)" : view.key)
+                        controlKey(view.key)
                         // The downloads that wait, as the mockup's tab shows them.
                         if view == .downloads, downloads.count > 0 {
                             Text("\(downloads.count)")
@@ -1275,7 +1274,7 @@ struct AlbumCabinetView<Recents: View>: View {
                 }
                 .buttonStyle(.plain)
                 .focusable(false)
-                .help(view == .downloads ? "\(view.title) (\(view.key), ⌘\(view.key))" : "\(view.title) (\(view.key))")
+                .help("\(view.title) (\(view.key))")
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
@@ -1412,7 +1411,6 @@ struct AlbumCabinetView<Recents: View>: View {
                     hint(["⌘", "I"], "edit tags")
                 }
             case .downloads:
-                // Keys type into the cells here, so the views take ⌘ with their number.
                 // The keys of a table (arrows, Return, Tab, Escape, copy, paste, undo) get no hints.
                 if downloads.count > 0, downloadsTable.editing != nil {
                     hint(["⌘", "↩"], "keep")
@@ -1422,7 +1420,8 @@ struct AlbumCabinetView<Recents: View>: View {
                 }
             }
             // The view keys show in the view selector, and S and O on the controls they work.
-            if window != nil { hint(["⌘", "M"], "mini player") }
+            // The mini player's key shows beside the keys of the view, never alone in an empty Downloads.
+            if window != nil, model.view != .downloads || downloads.count > 0 { hint(["⌘", "M"], "mini player") }
             if model.view != .downloads { hint(["J"], "jump to") }
         }
     }

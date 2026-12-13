@@ -4,6 +4,15 @@ import SwiftUI
 /// A pill at the top right of the screen for a song that Muskey opens: a link that downloads, with its progress and a
 /// ✕ that stops it, or a failure, in red, with the action that recovers from it and a ✕ that dismisses it. A song that
 /// plays opens the HUD, which takes the pill's place.
+/// The name of a song, an album or a recording inside a pill's sentence, in quotes, so that `Adding “Top songs” failed`
+/// reads as a name. The words that stand in before a name is known (`album`, `song`, `3 songs`) stay bare.
+func quotedName(_ name: String) -> String {
+    let words = name.split(separator: " ")
+    let standIn = ["album", "song", "songs"].contains(name.lowercased())
+        || words.count == 2 && Int(words[0]) != nil && ["song", "songs"].contains(words[1].lowercased())
+    return standIn ? name : "“\(name)”"
+}
+
 final class ActivityPill {
     var onRetry: () -> Void = {}
     var onInstall: () -> Void = {}
@@ -151,41 +160,41 @@ struct ActivityPillView: View {
         case let .unplayable(name):
             failure(name) { EmptyView() }
         case let .saving(name, progress):
-            working("Saving \(name)", progress: progress)
+            working("Saving \(quotedName(name))", progress: progress)
         case let .recording(name, left, progress):
-            working("Recording \(name)", progress: progress, detail: left)
+            working("Recording \(quotedName(name))", progress: progress, detail: left)
         case let .saved(name):
-            done("\(name) saved") { button("Show in Finder", action: model.reveal) }
+            done("\(quotedName(name)) saved") { button("Show in Finder", action: model.reveal) }
         case let .saveFailed(name):
-            failure("Saving \(name) failed") { button("Retry", action: model.retry) }
+            failure("Saving \(quotedName(name)) failed") { button("Retry", action: model.retry) }
         case let .recovered(name):
-            done("\(name) recovered") { button("Play", action: model.reveal) }
+            done("\(quotedName(name)) recovered") { button("Play", action: model.reveal) }
         case let .recordingFailed(name):
-            failure("Saving \(name) failed") { button("Retry", action: model.retry) }
+            failure("Saving \(quotedName(name)) failed") { button("Retry", action: model.retry) }
         case let .addingAlbum(name, detail, progress, stoppable, finished):
-            working("Adding \(name)", progress: progress, detail: detail, album: stoppable ? finished : nil)
+            working("Adding \(quotedName(name))", progress: progress, detail: detail, album: stoppable ? finished : nil)
         case let .albumKept(name, songs, inDownloads):
-            done("\(songs) \(songs == 1 ? "song" : "songs") of \(name) added") {
+            done("\(songs) \(songs == 1 ? "song" : "songs") of \(quotedName(name)) added") {
                 button(inDownloads ? "Show in Finder" : "Show in Library", action: model.reveal)
             }
         case let .albumAdded(name, inDownloads, inLibrary):
-            done(inDownloads ? "\(name) added to Downloads" : "\(name) added", detail: inLibrary > 0 ? "\(inLibrary) already in library" : nil) {
+            done(inDownloads ? "\(quotedName(name)) added to Downloads" : "\(quotedName(name)) added", detail: inLibrary > 0 ? "\(inLibrary) already in library" : nil) {
                 button(inDownloads ? "Show in Finder" : "Show in Library", action: model.reveal)
             }
         case let .albumFailed(name):
-            failure("Adding \(name) failed") { button("Retry", action: model.retry) }
+            failure("Adding \(quotedName(name)) failed") { button("Retry", action: model.retry) }
         case let .addingSong(name, progress, queued):
-            working("Adding \(name)", progress: progress, queued: queued, stop: "Stop and delete the download")
+            working("Adding \(quotedName(name))", progress: progress, queued: queued, stop: "Stop and delete the download")
         case let .songAdded(name):
-            done("\(name) added") { button("Show in Library", action: model.reveal) }
+            done("\(quotedName(name)) added") { button("Show in Library", action: model.reveal) }
         case let .songInLibrary(name):
-            done("\(name) already in library") { button("Show in Library", action: model.reveal) }
+            done("\(quotedName(name)) already in library") { button("Show in Library", action: model.reveal) }
         case let .songWaiting(name):
-            done("\(name) downloaded") { button("Show in Downloads", action: model.reveal) }
+            done("\(quotedName(name)) downloaded") { button("Show in Downloads", action: model.reveal) }
         case let .albumWaiting(name):
-            done("\(name) downloaded") { button("Show in Downloads", action: model.reveal) }
+            done("\(quotedName(name)) downloaded") { button("Show in Downloads", action: model.reveal) }
         case let .songFailed(name, retry):
-            failure("Adding \(name) failed") { if retry { button("Retry", action: model.retry) } }
+            failure("Adding \(quotedName(name)) failed") { if retry { button("Retry", action: model.retry) } }
         case .noLink:
             failure("No link copied") { button("Retry", action: model.retry) }
         case .noLibrary:

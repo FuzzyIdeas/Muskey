@@ -709,9 +709,8 @@ struct HUDView: View {
     /// which keep their own size in the middle of the glass. The card and karaoke keep their buttons on their own glass.
     private var dockedGlass: Bool { model.docked && !model.card && !focus }
 
-    /// The radius of the glass's corners: the HUD's own over other apps, and in the library the radius of the window's
-    /// corners less the space between the window's edges and the glass, so both corners share their centre.
-    private var glassCorner: CGFloat { model.docked ? max(0, LibraryWindow.corner - LibraryWindow.inset) : 26 }
+    /// The radius of the glass's corners, the same in the library as over other apps.
+    private var glassCorner: CGFloat { 26 }
 
     /// The key column of the wide layout in the library: the glass less its side paddings, the divider with its padding
     /// and the record with its padding. Without a record the key row keeps this width, so it doesn't change size when a
@@ -2908,7 +2907,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     editSelectedTags()
                     return true
                 }
-                // ⌘1 to ⌘4 pick a view, also from Downloads, where the numbers type into the cells.
+                // ⌘1 to ⌘4 pick a view as well.
                 if let digit = Self.digitKeys.firstIndex(of: code), let view = LibraryView.allCases.first(where: { $0.key == "\(digit)" }) {
                     albums.view = view
                     return true
@@ -7633,7 +7632,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll), keyEquivalent: "a")
-        // The views of the library, with the keys that the library takes (⌘1 to ⌘4 also from Downloads).
+        // The views of the library, with the keys that the library takes.
         let view = NSMenu(title: "View")
         for (index, library) in LibraryView.allCases.enumerated() {
             let item = view.addItem(withTitle: library.title, action: #selector(showLibraryView(_:)), keyEquivalent: library.key)

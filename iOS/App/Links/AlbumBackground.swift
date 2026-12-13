@@ -58,8 +58,8 @@ final class AlbumBackground {
         return background
     }
 
-    /// `Adding Night Drive`, which iOS shows as the title of the task.
-    static func title(_ album: String) -> String { "Adding \(album)" }
+    /// `Adding “Night Drive”`, which iOS shows as the title of the task. The quotes set the name apart from the words.
+    static func title(_ album: String) -> String { "Adding “\(album)”" }
 
     /// `3 of 12 songs`, which iOS shows under the title.
     static func subtitle(completed: Int, total: Int) -> String {

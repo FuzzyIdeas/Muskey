@@ -195,6 +195,9 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
         case library
     }
 
+    /// The key codes of the number keys 1 to 4, read by their place on the keyboard as the library reads them.
+    private static let viewDigits: [Int: String] = [18: "1", 19: "2", 20: "3", 21: "4"]
+
     func handle(_ event: NSEvent, in window: NSWindow) -> KeyResult {
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         let code = Int(event.keyCode)
@@ -202,6 +205,9 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
         if flags == .command, [13, 37, 46].contains(code) { return .library }
         if window.firstResponder is NSTextView { return .field }
         if flags.isEmpty, code == 53, table.editing == nil { return .library }
+        // The number keys of the views pick a view here too, as their keycaps say. A number goes into a cell after
+        // Return or a double click starts editing it.
+        if flags.isEmpty, let digit = Self.viewDigits[code], LibraryView.allCases.contains(where: { $0.key == digit }) { return .library }
         return TagGridKeys.handle(event, model: table, actions: actions) ? .used : .library
     }
 }
