@@ -709,6 +709,10 @@ struct HUDView: View {
     /// which keep their own size in the middle of the glass. The card and karaoke keep their buttons on their own glass.
     private var dockedGlass: Bool { model.docked && !model.card && !focus }
 
+    /// The radius of the glass's corners: the HUD's own over other apps, and in the library the radius of the window's
+    /// corners less the space between the window's edges and the glass, so both corners share their centre.
+    private var glassCorner: CGFloat { model.docked ? max(0, LibraryWindow.corner - LibraryWindow.inset) : 26 }
+
     /// The key column of the wide layout in the library: the glass less its side paddings, the divider with its padding
     /// and the record with its padding. Without a record the key row keeps this width, so it doesn't change size when a
     /// record comes or goes.
@@ -952,7 +956,7 @@ struct HUDView: View {
         .animation(.easeOut(duration: 0.12), value: model.opening == nil)
         // In the library, the glass is as wide as the vinyl cabinet above it.
         .frame(width: model.docked ? AlbumsGlass.width : nil)
-        .modifier(HUDBackground(tint: tint, scheme: colorScheme))
+        .modifier(HUDBackground(tint: tint, scheme: colorScheme, corner: glassCorner))
         .modifier(SongDropTarget(model: model))
         .environment(\.recordRewinds, model.rewinds)
         .environment(\.songArriving, model.songArriving)
@@ -1085,7 +1089,7 @@ struct HUDView: View {
                 .padding(.vertical, 7)
                 .background(palette.ink.opacity(0.04))
                 .overlay(alignment: .top) { Rectangle().fill(palette.ink.opacity(0.1)).frame(height: 1) }
-                .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 26, bottomTrailingRadius: 26))
+                .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: glassCorner, bottomTrailingRadius: glassCorner))
                 .transition(.opacity)
             }
         }
