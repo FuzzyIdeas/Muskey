@@ -176,7 +176,8 @@ enum MacWire {
         static func download(_ entry: LinkDetails.Entry, in details: LinkDetails) -> LinkNames {
             var names = of(entry, in: details) ?? LinkNames()
             names.source = SourceLinks.songSource(link: entry.link, uri: entry.uri)
-            names.albumSource = details.kind == .list ? details.link ?? details.uri : nil
+            // The album's page, as the song's: a Spotify album read without its link keeps its page, not its URI.
+            names.albumSource = details.kind == .list ? SourceLinks.clean(details.link ?? details.uri) : nil
             return names
         }
 
