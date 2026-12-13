@@ -200,6 +200,9 @@ struct LibraryArtist: Identifiable, Equatable {
     @Published private(set) var backSelection: Int?
     /// Counts the keys heard for songs, so the back of a turned cover shows a key found while it shows.
     @Published private(set) var keysHeard = 0
+    /// Counts the times that Jump to, Show in Library or a song that a person played picked an album or an artist, so
+    /// the grids and the list of artists bring it to their middle, also when it was picked already and scrolled away.
+    @Published private(set) var revealed = 0
     @Published var view = LibraryView(rawValue: UserDefaults.standard.string(forKey: "libraryView") ?? "") ?? .albums {
         didSet {
             guard view != oldValue else { return }
@@ -333,22 +336,25 @@ struct LibraryArtist: Identifiable, Equatable {
         revealIfRead()
     }
 
-    /// Show in Library for an artist of Jump to: Artists opens on the artist, once the albums are read.
+    /// Show in Library for an artist of Jump to: Artists opens on the artist, once the albums are read, and the grid or
+    /// the list of the artists shows them.
     func revealArtist(_ id: String) {
         pendingArtist = id
         if view != .artists { view = .artists } else { arrange(switching: true) }
     }
 
     /// A person played a song or an album (from Jump to, Recents, the phone or the tool): the riffle moves to its album
-    /// as a click on its sleeve moves it, turning a turned cover back on the way, and the grid picks it. The view stays as it is, so an album that it doesn't show
-    /// (in Artists under another artist, or in Recents) leaves the library where it was. A turned cover of the same album
-    /// stays turned, with the song that plays marked on it.
+    /// as a click on its sleeve moves it, turning a turned cover back on the way, and the grid picks it and scrolls to it,
+    /// also when it was picked already. The view stays as it is, so an album that it doesn't show (in Artists under
+    /// another artist, or in Recents) leaves the library where it was. A turned cover of the same album stays turned,
+    /// with the song that plays marked on it.
     func follow(_ url: URL) {
         guard isOpen, view == .albums || view == .artists else { return }
         guard let index = shownIndex(of: url.standardizedFileURL.path) else {
             return log("albums: the album that plays isn't in \(view == .albums ? "Albums" : "this artist's albums"), so the library stays")
         }
         let album = shown[index]
+        revealed &+= 1
         guard riffles else {
             log("albums: \(album.title) picked in the grid for the song that plays")
             return select(index)
@@ -358,6 +364,16 @@ struct LibraryArtist: Identifiable, Equatable {
         log("albums: \(album.title) brought to the front for the song that plays")
         if flow.flippedID != album.id { flow.unflip(animated: true) }
         flow.goTo(index)
+    }
+
+    /// Jump to played an artist's songs: Artists picks the artist, as a click on their record does, and the grid or the
+    /// list of the artists scrolls to them, also when they were picked already. Albums stays where it was, since an
+    /// artist's songs span many albums.
+    func followArtist(_ id: String) {
+        guard isOpen, view == .artists, let artist = artists.first(where: { $0.id == id }) else { return }
+        selectArtist(id)
+        revealed &+= 1
+        log("albums: \(artist.name) picked for the songs that play")
     }
 
     /// The album in `shown` of a song, or of an album folder, by its path, as Show in Library and Jump to find it.
@@ -371,6 +387,7 @@ struct LibraryArtist: Identifiable, Equatable {
     private func revealIfRead() {
         guard let path = revealing, view == .albums, let index = shownIndex(of: path) else { return }
         revealing = nil
+        revealed &+= 1
         log("albums: \(shown[index].title) shown from the library")
         if index != flow.front { flow.jump(to: index) }
     }
@@ -429,6 +446,7 @@ struct LibraryArtist: Identifiable, Equatable {
         if view == .artists, let id = pendingArtist, artists.contains(where: { $0.id == id }) {
             pendingArtist = nil
             artist = id
+            revealed &+= 1
             log("albums: artist \(id) shown from Jump to")
         }
         if view == .artists, artist == nil || !artists.contains(where: { $0.id == artist }) { artist = artists.first?.id }
@@ -1840,11 +1858,11 @@ private struct ArtistList: View {
                     ScrollView(.vertical) {
                         LazyVStack(spacing: 2) { ForEach(model.artists) { row($0).id($0.id) } }
                     }
-                    .onAppear { if let id = model.artist { reader.scrollTo(id, anchor: .center) } }
-                    // ↑ and ↓ keep the picked artist in sight.
-                    .onChange(of: model.artist) { _, id in
-                        guard let id else { return }
-                        withAnimation(.easeOut(duration: 0.15)) { reader.scrollTo(id) }
+                    .onAppear { if let id = model.artist { centre(reader, on: id) } }
+                    // ↑ and ↓ keep the picked artist in sight, and Jump to brings them to the middle.
+                    .onChange(of: ScrollTarget(value: model.artist, revealed: model.revealed)) { old, new in
+                        guard let id = new.value else { return }
+                        scroll(reader, to: id, revealed: new.revealed != old.revealed)
                     }
                     // A new order moves the picked artist, and the list follows it.
                     .onChange(of: model.artistOrder) { _, _ in
@@ -1970,6 +1988,31 @@ private func gridRows(count: Int, picked: Int, columns: Int, height: CGFloat, ro
 
 private func gridColumns(_ count: Int) -> [GridItem] {
     Array(repeating: GridItem(.fixed(CabinetGrid.cell), spacing: CabinetGrid.spacing), count: count)
+}
+
+/// What moves a grid or the list of the artists: the album or the artist picked, and `AlbumCabinetModel.revealed`, which
+/// changes each time that Jump to, Show in Library or a song played elsewhere picks one, also the one picked already.
+private struct ScrollTarget<Value: Equatable>: Equatable {
+    let value: Value
+    let revealed: Int
+}
+
+/// Scrolls to the album or the artist picked. One that Jump to, Show in Library or a song played elsewhere picked comes
+/// to the middle, after the rows that changed with it are laid out. One that a key or a click picked comes into sight
+/// with the least scrolling. Both glide, so the grid never jumps under the pointer.
+@MainActor private func scroll(_ reader: ScrollViewProxy, to id: some Hashable, revealed: Bool) {
+    if revealed {
+        DispatchQueue.main.async { withAnimation(.easeInOut(duration: 0.3)) { reader.scrollTo(id, anchor: .center) } }
+    } else {
+        withAnimation(.easeOut(duration: 0.15)) { reader.scrollTo(id) }
+    }
+}
+
+/// Brings `id` to the middle of a grid or a list that appears, and again once it has laid out its rows, which a lazy grid
+/// may not have done yet when it appears.
+@MainActor private func centre(_ reader: ScrollViewProxy, on id: some Hashable) {
+    reader.scrollTo(id, anchor: .center)
+    DispatchQueue.main.async { reader.scrollTo(id, anchor: .center) }
 }
 
 extension EnvironmentValues {
@@ -2119,11 +2162,12 @@ private struct AlbumGrid: View {
                         .padding(.vertical, 10)
                     }
                     .modifier(ReportsRowsUnderTitleRow())
-                    .onAppear { if albums.indices.contains(picked.index) { reader.scrollTo(albums[picked.index].id, anchor: .center) } }
-                    // The keys keep the album picked in sight, and a new order or artist moves the grid to it.
-                    .onChange(of: picked.index) { _, index in
-                        guard model.shown.indices.contains(index) else { return }
-                        withAnimation(.easeOut(duration: 0.15)) { reader.scrollTo(model.shown[index].id) }
+                    .onAppear { if albums.indices.contains(picked.index) { centre(reader, on: albums[picked.index].id) } }
+                    // The keys keep the album picked in sight, Jump to and Show in Library bring it to the middle, and a
+                    // new order moves the grid to it.
+                    .onChange(of: ScrollTarget(value: picked.index, revealed: model.revealed)) { old, new in
+                        guard model.shown.indices.contains(new.value) else { return }
+                        scroll(reader, to: model.shown[new.value].id, revealed: new.revealed != old.revealed)
                     }
                     .onChange(of: albums.map(\.id)) { _, ids in
                         if ids.indices.contains(picked.index) { reader.scrollTo(ids[picked.index], anchor: .center) }
@@ -2231,10 +2275,10 @@ private struct ArtistGrid: View {
                         .padding(.vertical, 10)
                     }
                     .modifier(ReportsRowsUnderTitleRow())
-                    .onAppear { if let id = model.artist { reader.scrollTo(id, anchor: .center) } }
-                    .onChange(of: model.artist) { _, id in
-                        guard let id else { return }
-                        withAnimation(.easeOut(duration: 0.15)) { reader.scrollTo(id) }
+                    .onAppear { if let id = model.artist { centre(reader, on: id) } }
+                    .onChange(of: ScrollTarget(value: model.artist, revealed: model.revealed)) { old, new in
+                        guard let id = new.value else { return }
+                        scroll(reader, to: id, revealed: new.revealed != old.revealed)
                     }
                     .onChange(of: model.artistOrder) { _, _ in
                         guard let id = model.artist else { return }

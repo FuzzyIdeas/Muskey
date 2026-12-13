@@ -2323,9 +2323,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         jump.model.play = { [weak self] target, library in
             guard let self else { return }
             log("jump to: playing \(library.urls(target).count) songs")
-            // The library moves to the album of the song or of the album. An artist's songs span many albums.
-            if case .artist = target { return open(library.urls(target), follows: false) }
-            open(library.urls(target))
+            // The library moves to the album of the song or of the album. An artist's songs span many albums, so
+            // Artists picks the artist instead, and Albums stays where it was.
+            guard case let .artist(id, _, _) = target else { return open(library.urls(target)) }
+            open(library.urls(target), follows: false)
+            if libraryWindow?.isVisible == true { model.library.followArtist(id) }
         }
         jump.model.queue = { [weak self] target, library in
             self?.log("jump to: adding \(library.urls(target).count) songs to the queue")
@@ -2370,15 +2372,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setUpAlbums() {
         MainActor.assumeIsolated {
             let albums = model.library
+            // The album plays from the library, where it is picked already, so the riffle and the grid stay where they
+            // are instead of scrolling a grid under the pointer.
             albums.play = { [weak self] album in
                 guard let self else { return }
                 log("albums: playing an album of \(album.songs.count) songs")
-                open(album.urls)
+                open(album.urls, follows: false)
             }
             albums.playSong = { [weak self] album, index in
                 guard let self else { return }
                 log("albums: playing an album of \(album.songs.count) songs from song \(index + 1)")
-                open(album.urls, start: index)
+                open(album.urls, start: index, follows: false)
             }
             albums.songKey = { [weak self] album, song in self?.knownKey(for: song.keyName ?? [song.title, album.artist, album.title])?.key }
             // The back of a turned cover marks the song that Muskey Player plays.

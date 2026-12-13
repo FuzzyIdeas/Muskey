@@ -12,6 +12,55 @@ enum CabinetTurnSelfTest {
         model(report: report)
         upright(report: report)
         songsColumn(report: report)
+        gridReveal(report: report)
+    }
+
+    /// Jump to, Show in Library and a song played elsewhere pick the album or the artist in the grids, and count a
+    /// reveal each time, which scrolls the grid to it, also when it was picked already.
+    @MainActor private static func gridReveal(report: (Bool, String) -> Void) {
+        let albums = made(by: "Kite", 4) + made(by: "Lune", 3)
+        let model = AlbumCabinetModel()
+        model.previewView(.albums)
+        model.layout = .grid
+        model.preview(albums: albums, status: .ready)
+        model.setOrder(.artist)
+        model.flow.jump(to: 0)
+        var count = model.revealed
+        // Whether the step since the last call counted a reveal.
+        func revealed() -> Bool {
+            defer { count = model.revealed }
+            return model.revealed > count
+        }
+
+        model.follow(albums[5].songs[1].url)
+        var bumped = revealed()
+        report(model.flow.front == 5 && bumped, "grid: a song played from Jump to picks its album and asks the grid to scroll to it (album \(model.flow.front + 1))")
+        model.follow(albums[5].songs[0].url)
+        bumped = revealed()
+        report(model.flow.front == 5 && bumped, "grid: a song of the album picked already asks the grid to scroll to it again")
+        model.reveal(albums[2].urls[0])
+        bumped = revealed()
+        report(model.flow.front == 2 && bumped, "grid: Show in Library picks the album and asks the grid to scroll to it (album \(model.flow.front + 1))")
+        model.follow(URL(fileURLWithPath: "/music/Elsewhere/1.m4a"))
+        bumped = revealed()
+        report(model.flow.front == 2 && !bumped, "grid: a song of no album in the grid leaves it where it was")
+
+        model.view = .artists
+        model.followArtist("lune")
+        bumped = revealed()
+        report(model.artist == "lune" && bumped && model.shown.first?.artist == "Lune",
+               "grid: Jump to an artist picks them in the grid of Artists and asks it to scroll to them (\(model.artist ?? "none"))")
+        model.followArtist("lune")
+        bumped = revealed()
+        report(model.artist == "lune" && bumped, "grid: Jump to the artist picked already asks the grid to scroll to them again")
+        model.revealArtist("kite")
+        bumped = revealed()
+        report(model.artist == "kite" && bumped, "grid: Show in Library of an artist picks them and asks the grid to scroll to them")
+        model.view = .albums
+        let front = model.flow.front
+        model.followArtist("lune")
+        bumped = revealed()
+        report(model.view == .albums && model.flow.front == front && !bumped, "grid: Jump to an artist leaves Albums where it was")
     }
 
     /// The column beside the grid of Albums lists the songs of the album picked: ⌥↓ and ⌥↑ move the highlight, Return
