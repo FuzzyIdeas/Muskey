@@ -118,8 +118,18 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
         self.panel = panel
         parent = window
         NSApp.takeFocus()
+        // ⌘I over the HUD works with another app in front, and the library then stayed behind that app's windows with
+        // the sheet on it. The library comes to the front with the sheet, and Muskey asks once more when macOS kept the
+        // other app in front.
+        window?.orderFrontRegardless()
         window?.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, self.panel === panel, NSWorkspace.shared.frontmostApplication != .current else { return }
+            NSApp.takeFocus()
+            window?.orderFrontRegardless()
+            panel.makeKeyAndOrderFront(nil)
+        }
         onShown(true)
         log.info("tag sheet: \(sheet.table.rows.count) songs\(sheet.downloads ? " of an album that downloads" : "", privacy: .public)")
         DispatchQueue.main.async { sheet.table.focusGrid() }
