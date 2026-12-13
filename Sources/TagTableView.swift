@@ -190,6 +190,13 @@ struct TagGridView: View {
                     .lineLimit(1)
                     .padding(.horizontal, 8)
                     .frame(width: column.width, height: TagGrid.headerHeight, alignment: column.field == .track ? .trailing : .leading)
+                    .overlay(alignment: .trailing) {
+                        // Album, Single or Live for the selected songs, where no Album field above the table has it.
+                        if column.field == .album, !model.albumFields.contains(.album) {
+                            TagReleaseMenu(model: model, palette: palette, labelled: false)
+                                .padding(.trailing, 4)
+                        }
+                    }
                     .offset(x: column.x)
             }
             if model.mode == .downloads {
@@ -404,6 +411,8 @@ struct TagCellView: View {
     var boxed = false
     /// A field of the tag sheet's inspector, whose block shows where its value goes, so an empty one has no outline.
     var plain = false
+    /// Room at the end of the field for the Release menu, which the text stops before.
+    var trailingInset: CGFloat = 0
     @Environment(\.renderingPreview) private var renderingPreview
     @Environment(\.colorScheme) private var colorScheme
 
@@ -429,7 +438,9 @@ struct TagCellView: View {
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .strokeBorder(palette.ink.opacity(light ? 0.12 : 0.1), lineWidth: 1)
             }
-            content.padding(.horizontal, 7)
+            content
+                .padding(.horizontal, 7)
+                .padding(.trailing, trailingInset)
         }
         .contentShape(Rectangle())
     }
@@ -751,22 +762,25 @@ final class TagGridInputView: NSView {
         NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
 
-    /// Singles and Live as values of the Album column, ticked when every selected song has it.
+    /// Album, Single and Live for the selected songs, as the menu in the Album column's header has them, ticked when
+    /// every selected song shows as it.
     private func addShelves(to menu: NSMenu) {
-        guard model.columns.contains(.album), !model.shelfRows.isEmpty else { return }
+        guard model.columns.contains(.album), model.offersRelease else { return }
         menu.addItem(.separator())
-        menu.addItem(.sectionHeader(title: "Album"))
-        for shelf in AlbumShelf.allCases {
-            let item = menu.addItem(withTitle: shelf.title, action: #selector(toggleShelf(_:)), keyEquivalent: "")
+        menu.addItem(.sectionHeader(title: "Release"))
+        let current = model.release
+        for mark in TagReleaseMenu.marks {
+            let item = menu.addItem(withTitle: TagReleaseMenu.title(mark, one: model.releaseOfOne), action: #selector(pickRelease(_:)), keyEquivalent: "")
             item.target = self
-            item.representedObject = shelf.rawValue
-            item.state = model.onShelf(shelf) ? .on : .off
+            item.representedObject = mark.rawValue
+            item.image = NSImage(systemSymbolName: TagReleaseMenu.symbol(mark), accessibilityDescription: nil)
+            item.state = current == mark ? .on : .off
         }
     }
 
-    @objc private func toggleShelf(_ item: NSMenuItem) {
-        guard let raw = item.representedObject as? String, let shelf = AlbumShelf(rawValue: raw) else { return }
-        model.toggleShelf(shelf)
+    @objc private func pickRelease(_ item: NSMenuItem) {
+        guard let raw = item.representedObject as? String, let mark = AlbumShelfMark(rawValue: raw) else { return }
+        model.pickRelease(mark)
     }
 
     @objc private func copyCells() { TagGridKeys.copy(model) }
@@ -859,5 +873,114 @@ final class TagGridInputView: NSView {
             if let data = board.data(forType: type) { return data }
         }
         return nil
+    }
+}
+
+/// An Album field with the Release menu at its end. The menu shows its name while the field has room for it beside
+/// the text, and only its icon otherwise.
+struct TagAlbumField<Field: View>: View {
+    @ObservedObject var model: TagTableModel
+    let cell: TagCell
+    let palette: Palette
+    /// The size of the field's text.
+    let size: CGFloat
+    /// The width before the field's box, like the column of names in the inspector.
+    var lead: CGFloat = 0
+    /// The field, given the room to keep free at its end.
+    @ViewBuilder let field: (CGFloat) -> Field
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        let one = model.releaseOfOne
+        let text = model.editing == cell ? model.draft : model.mixed(cell) ? "Mixed" : model.value(cell)
+        let labelled = width > 0 && TagReleaseMenu.fits(width: width - lead, text: text, size: size, one: one)
+        field((labelled ? TagReleaseMenu.labelledWidth(one: one) : TagReleaseMenu.iconWidth) + 2)
+            .overlay(alignment: .trailing) {
+                TagReleaseMenu(model: model, palette: palette, labelled: labelled)
+                    .padding(.trailing, 3)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+}
+
+/// The Release menu at the end of the Album field: Album, Single or Live for the songs, with the pick's icon, and its
+/// name while the field has room for it beside its text.
+struct TagReleaseMenu: View {
+    @ObservedObject var model: TagTableModel
+    let palette: Palette
+    /// The name beside the icon, which `fits` measures.
+    var labelled = true
+
+    var body: some View {
+        let current = model.release
+        let one = model.releaseOfOne
+        Menu {
+            Picker("Album", selection: Binding(get: { current }, set: { mark in
+                guard let mark else { return }
+                if !model.pickRelease(mark) { model.focusGrid() }
+            })) {
+                ForEach(Self.marks, id: \.self) { mark in
+                    Label(Self.title(mark, one: one), systemImage: Self.symbol(mark)).tag(AlbumShelfMark?.some(mark))
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: current.map(Self.symbol) ?? (model.offersRelease ? Self.mixedSymbol : Self.symbol(.album)))
+                    .font(.system(size: 10, weight: .semibold))
+                if labelled {
+                    Text(current.map { Self.title($0, one: one) } ?? "Mixed")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                }
+            }
+            .foregroundStyle(palette.muted)
+            .padding(.horizontal, labelled ? 8 : 6)
+            .frame(height: 20)
+            .background(Capsule().fill(palette.ink.opacity(0.07)))
+            .contentShape(Capsule())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(!model.offersRelease || model.busy)
+        .help(current.map { Self.title($0, one: one) } ?? "Mixed")
+        .accessibilityLabel("Release")
+        .accessibilityValue(current.map { Self.title($0, one: one) } ?? "Mixed")
+        .accessibilityIdentifier("album-shelf")
+    }
+
+    /// The menu's order: the album first, then the shelves.
+    static let marks: [AlbumShelfMark] = [.album, .single, .live]
+    static let mixedSymbol = "square.dashed"
+
+    static func symbol(_ mark: AlbumShelfMark) -> String {
+        switch mark {
+        case .album: "square.stack"
+        case .single: "music.note"
+        case .live: "music.mic"
+        }
+    }
+
+    /// Single for one song, Singles for several, as the shelf of their artist is named.
+    static func title(_ mark: AlbumShelfMark, one: Bool) -> String {
+        mark == .single && !one ? AlbumShelf.singles.title : mark.title
+    }
+
+    /// The menu's width with its icon alone.
+    static let iconWidth: CGFloat = 12 + 14
+
+    /// The menu's width with its name, for the widest name it can show.
+    static func labelledWidth(one: Bool) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        let widest = ["Album", "Live", "Mixed", one ? "Single" : "Singles"].map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 40
+        return 16 + 14 + 4 + widest.rounded(.up)
+    }
+
+    /// The menu shows its name when the room that is left beside the field's text holds it.
+    static func fits(width: CGFloat, text: String, size: CGFloat, one: Bool) -> Bool {
+        let font = NSFont.systemFont(ofSize: size, weight: .medium)
+        let textWidth = (text as NSString).size(withAttributes: [.font: font]).width
+        return width - textWidth - 16 - labelledWidth(one: one) >= 8
     }
 }

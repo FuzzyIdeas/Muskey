@@ -105,9 +105,9 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     /// Wide enough for "Album artist" and "Noiseblend".
     static let nameWidth: CGFloat = 76
 
-    /// The fields' rows of the inspector, with Release for a song that is the only one of its album.
+    /// The fields' rows of the inspector.
     static func inspectorRows(_ table: TagTableModel) -> Int {
-        table.suggestedCells.count + (table.releaseRows.isEmpty ? 0 : 1)
+        table.suggestedCells.count
     }
 
     /// The cover beside the blocks of suggestions and fields.
@@ -416,16 +416,6 @@ struct TagSheetView: View {
                     ForEach(Array(table.suggestedCells.enumerated()), id: \.element) { index, cell in
                         inspectorRow(cell, first: index == 0)
                     }
-                    if !table.releaseRows.isEmpty {
-                        HStack(spacing: 8) {
-                            name("Release")
-                            releases(named: false)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 8)
-                        .frame(height: TagSheet.inspectorRow)
-                        .overlay(alignment: .top) { separator }
-                    }
                 }
             }
         }
@@ -464,24 +454,13 @@ struct TagSheetView: View {
 
     private func inspectorRow(_ cell: TagCell, first: Bool) -> some View {
         HStack(spacing: 8) {
-            HStack(spacing: 8) {
-                name(cell.field == .track ? "Track" : cell.field.title)
-                TagCellView(model: table, cell: cell, palette: palette, plain: true)
-                    .frame(height: 24)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2) {
-                table.click(cell)
-                table.beginEdit()
-            }
-            .simultaneousGesture(TapGesture().onEnded {
-                let flags = NSEvent.modifierFlags
-                table.click(cell, shift: flags.contains(.shift), command: flags.contains(.command))
-                table.focusGrid()
-            })
-            .contextMenu { cellMenu(cell) }
-            if cell.field == .album, table.releaseRows.isEmpty {
-                shelves(named: false)
+            if cell.field == .album {
+                // The menu sits over the end of the field, outside the clicks that pick the field.
+                TagAlbumField(model: table, cell: cell, palette: palette, size: 12.5, lead: TagSheet.nameWidth + 8) { inset in
+                    inspectorField(cell, inset: inset)
+                }
+            } else {
+                inspectorField(cell, inset: 0)
             }
             if cell.field == .title, let row = cell.row, table.rows.indices.contains(row), let failure = table.rows[row].failure {
                 Text(failure)
@@ -497,6 +476,26 @@ struct TagSheetView: View {
         .padding(.horizontal, 8)
         .frame(height: TagSheet.inspectorRow)
         .overlay(alignment: .top) { if !first { separator } }
+    }
+
+    /// A field's name and its value, which a click selects and a double click opens for typing.
+    private func inspectorField(_ cell: TagCell, inset: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            name(cell.field == .track ? "Track" : cell.field.title)
+            TagCellView(model: table, cell: cell, palette: palette, plain: true, trailingInset: inset)
+                .frame(height: 24)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            table.click(cell)
+            table.beginEdit()
+        }
+        .simultaneousGesture(TapGesture().onEnded {
+            let flags = NSEvent.modifierFlags
+            table.click(cell, shift: flags.contains(.shift), command: flags.contains(.command))
+            table.focusGrid()
+        })
+        .contextMenu { cellMenu(cell) }
     }
 
     /// Copy, Paste and Clear for the field that was right-clicked, as the table's menu has them.
@@ -695,19 +694,29 @@ struct TagSheetView: View {
             Text(field.title)
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
                 .foregroundStyle(palette.muted)
-            TagCellView(model: table, cell: cell, palette: palette, boxed: true)
-                .frame(height: 26)
-                .onTapGesture(count: 2) {
-                    table.click(cell)
-                    table.beginEdit()
+            if field == .album {
+                TagAlbumField(model: table, cell: cell, palette: palette, size: 13) { inset in
+                    headerCell(cell, inset: inset)
                 }
-                .simultaneousGesture(TapGesture().onEnded {
-                    table.click(cell)
-                    table.focusGrid()
-                })
+            } else {
+                headerCell(cell, inset: 0)
+            }
         }
         .frame(width: width)
         .frame(maxWidth: width == nil ? .infinity : nil)
+    }
+
+    private func headerCell(_ cell: TagCell, inset: CGFloat) -> some View {
+        TagCellView(model: table, cell: cell, palette: palette, boxed: true, trailingInset: inset)
+            .frame(height: 26)
+            .onTapGesture(count: 2) {
+                table.click(cell)
+                table.beginEdit()
+            }
+            .simultaneousGesture(TapGesture().onEnded {
+                table.click(cell)
+                table.focusGrid()
+            })
     }
 
     private var footer: some View {
@@ -718,12 +727,9 @@ struct TagSheetView: View {
         .frame(height: TagSheet.footerHeight)
     }
 
-    /// ⌘I's footer: Cancel and Save share the width, after the notice and, for songs in a table, their Album pills.
+    /// ⌘I's footer: Cancel and Save share the width, after the notice.
     private var halves: some View {
         HStack(spacing: 8) {
-            if !sheet.inspects {
-                if !table.releaseRows.isEmpty { releases() } else { shelves() }
-            }
             if let notice = sheet.notice { noticePill(notice) }
             wideButton("Cancel", key: escape, cancel: true, enabled: true) { TagSheet.shared.close(force: true) }
             wideButton(sheet.saveTitle, key: "⌘↩", cancel: false, enabled: sheet.canSave) { actions.save() }
@@ -763,11 +769,6 @@ struct TagSheetView: View {
 
     private var buttons: some View {
         HStack(spacing: 12) {
-            if !table.releaseRows.isEmpty {
-                releases()
-            } else if case .edit = sheet.kind {
-                shelves()
-            }
             Spacer(minLength: 0)
             if let notice = sheet.notice {
                 Text(notice)
@@ -790,77 +791,6 @@ struct TagSheetView: View {
             }
             button(sheet.saveTitle, key: "⌘↩", primary: true, enabled: sheet.canSave) { actions.save() }
         }
-    }
-
-    /// Singles and Live as the album of the selected songs, or of every song under the album's fields, which puts them
-    /// on that shelf of their artist in the library. A picked pill takes them off again.
-    /// `named` puts the name of the field before the pills, where no name column does it.
-    @ViewBuilder private func shelves(named: Bool = true) -> some View {
-        if table.albumFields.contains(.album) || table.columns.contains(.album) {
-            HStack(spacing: 6) {
-                if named {
-                    Text("Album")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(palette.muted)
-                }
-                ForEach(AlbumShelf.allCases, id: \.self) { shelf in
-                    let on = table.onShelf(shelf)
-                    Button {
-                        table.toggleShelf(shelf)
-                        table.focusGrid()
-                    } label: {
-                        Text(shelf.title)
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(on ? palette.ink : palette.muted)
-                            .padding(.horizontal, 9)
-                            .frame(height: 20)
-                            .background(Capsule().fill(palette.ink.opacity(on ? 0.16 : 0.06)))
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(table.shelfRows.isEmpty || table.busy)
-                    .help(on ? "Take the songs out of \(shelf.title)"
-                        : table.mode == .album ? "Move every song to \(shelf.title)" : "Move the selected songs to \(shelf.title)")
-                    .accessibilityLabel("Album: \(shelf.title)")
-                    .accessibilityAddTraits(on ? .isSelected : [])
-                }
-            }
-            .fixedSize()
-        }
-    }
-
-    /// Single, Live or Album for the only song of an album, in place of the shelves: an album that downloads with one
-    /// song, or songs that are each the only song of their album. Single and Live put the song on that shelf of its
-    /// artist and keep its album's name, and Album shows it as an album.
-    private func releases(named: Bool = true) -> some View {
-        HStack(spacing: 6) {
-            if named {
-                Text("Release")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(palette.muted)
-            }
-            ForEach(AlbumShelfMark.allCases, id: \.self) { mark in
-                let on = table.isRelease(mark)
-                Button {
-                    table.setRelease(mark)
-                    table.focusGrid()
-                } label: {
-                    Text(mark.title)
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(on ? palette.ink : palette.muted)
-                        .padding(.horizontal, 9)
-                        .frame(height: 20)
-                        .background(Capsule().fill(palette.ink.opacity(on ? 0.16 : 0.06)))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(table.busy)
-                .help(mark.shelf.map { "Move the song to \($0.title)" } ?? "Show the song as an album")
-                .accessibilityLabel("Release: \(mark.title)")
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }
-        .fixedSize()
     }
 
     /// Escape cancels the edit of a cell while one is typed into, so the button that closes the sheet doesn't name it then.

@@ -13,6 +13,7 @@ enum TagTableSelfTest {
             defer { try? FileManager.default.removeItem(at: root) }
             model(report)
             shelfSheet(report)
+            releaseMenu(report)
             inspector(report)
             do {
                 try await files(root, report)
@@ -138,6 +139,62 @@ enum TagTableSelfTest {
         report.check(m.onShelf(.singles) && m.rows.allSatisfy { $0.shelf == nil }, "shelf sheet: ⌘Z puts them back")
         m.toggleShelf(.live)
         report.check(m.onShelf(.live) && m.rows.allSatisfy { $0.value(.album) == "Live" }, "shelf sheet: Live moves them to Live")
+    }
+
+    // MARK: The Release menu
+
+    /// The menu at the end of the Album field: it names where the library shows the songs, and a pick writes what the
+    /// Singles, Live and Release pills wrote.
+    @MainActor private static func releaseMenu(_ report: TagEditSelfTest.Report) {
+        let album = sample()
+        report.check(album.offersRelease && album.release == .album && !album.releaseOfOne, "release menu: an album's songs show as Album")
+        album.pickRelease(.single)
+        report.check(album.rows.allSatisfy { $0.value(.album) == "Singles" } && album.release == .single
+            && TagReleaseMenu.title(.single, one: album.releaseOfOne) == "Singles", "release menu: Singles names the album of every song")
+        album.pickRelease(.album)
+        report.check(album.rows.allSatisfy { $0.value(.album) == "Harbour" } && album.release == .album, "release menu: Album gives the songs their album back")
+        album.undo()
+        report.check(album.rows.allSatisfy { $0.value(.album) == "Singles" }, "release menu: one ⌘Z takes back Album")
+        album.pickRelease(.live)
+        report.check(album.rows.allSatisfy { $0.value(.album) == "Live" } && album.release == .live, "release menu: Live names the album of every song")
+
+        // Songs that differ show Mixed.
+        var single = tags("Paper Kite", "June Harlow", track: nil)
+        single.album = "Singles"
+        let mixed = TagTableModel(mode: .songs, rows: [
+            TagTableModel.Row(id: "a", url: URL(fileURLWithPath: "/music/a.m4a"), tags: single),
+            TagTableModel.Row(id: "b", url: URL(fileURLWithPath: "/music/b.m4a"), tags: tags("Low Tide", "June Harlow", track: 2)),
+        ])
+        mixed.click(TagCell(row: 0, field: .album))
+        mixed.click(TagCell(row: 1, field: .album), shift: true)
+        report.check(mixed.release == nil, "release menu: Singles beside an album shows Mixed")
+
+        // A file named Singles has no album to go back to, so Album opens the field for a name and the menu keeps Singles.
+        let named = TagTableModel(mode: .songs, rows: [TagTableModel.Row(id: "a", url: URL(fileURLWithPath: "/music/a.m4a"), tags: single)],
+                                  columns: [.title, .artist, .album])
+        named.stacked = true
+        named.click(TagCell(row: 0, field: .album))
+        report.check(named.release == .single && named.releaseOfOne, "release menu: a song named Singles shows as Single")
+        let opened = named.pickRelease(.album)
+        report.check(opened && named.editing == TagCell(row: 0, field: .album) && named.rows[0].value(.album).isEmpty && named.release == .single,
+                     "release menu: Album without an album name opens the Album field and keeps Single")
+        named.endEditing()
+
+        // A song without an album shows on Singles, as the library groups it.
+        var loose = tags("Glass Harbour (Live at Leeds)", "June Harlow", track: nil)
+        loose.album = nil
+        let empty = TagTableModel(mode: .songs, rows: [TagTableModel.Row(id: "a", url: URL(fileURLWithPath: "/music/a.m4a"), tags: loose)])
+        empty.click(TagCell(row: 0, field: .album))
+        report.check(empty.release == .live, "release menu: a live song without an album shows as Live")
+
+        // The only song of an album takes the marks.
+        let alone = TagTableModel(mode: .album, rows: [TagTableModel.Row(id: "a", url: URL(fileURLWithPath: "/music/a.m4a"), tags: tags("Paper Kite", "June Harlow", track: 1))])
+        report.check(alone.release == .single, "release menu: an album's only song shows as Single")
+        alone.pickRelease(.album)
+        report.check(alone.rows[0].shelf == .album && alone.release == .album && alone.rows[0].value(.album) == "Harbour",
+                     "release menu: Album marks the only song and keeps its album")
+        alone.pickRelease(.live)
+        report.check(alone.rows[0].shelf == .live && alone.release == .live, "release menu: Live marks the only song")
     }
 
     // MARK: The model

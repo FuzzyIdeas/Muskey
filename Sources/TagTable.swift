@@ -134,11 +134,16 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         /// The file can keep Single, Live or Album: an M4A, or a song that still downloads as one.
         var markable: Bool { url == nil || TagEdit.markable.contains(original.format) }
 
-        /// The song is on the shelf: its album names it, its mark puts it there, or it came from that shelf (`from`)
-        /// and still has the album and the mark of its file.
+        /// The song is on the shelf: its album names it, its mark puts it there, it has no album (Singles, or Live when
+        /// its title says so, as the library groups it), or it came from that shelf (`from`) and still has the album and
+        /// the mark of its file.
         func on(_ shelf: AlbumShelf, from: AlbumShelf?) -> Bool {
             if let named = AlbumShelf(albumTag: value(.album)) { return named == shelf }
-            if let mark = self.shelf { return mark.shelf == shelf }
+            if let marked = self.shelf?.shelf { return marked == shelf }
+            if AlbumShelves.isPlaceholder(TagEdit.clean(value(.album))) {
+                return (AlbumShelves.isLive(value(.title)) ? AlbumShelf.live : .singles) == shelf
+            }
+            if self.shelf == .album { return false }
             return from == shelf && original.shelf == nil && !changed(.album)
         }
 
@@ -704,6 +709,65 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         for (row, new) in zip(picked, marks) { rows[row].shelf = new }
         onChange()
         log("tag table: \(mark.rawValue) for \(picked.count) song\(picked.count == 1 ? "" : "s")")
+    }
+
+    // MARK: The Release menu
+
+    /// The songs that the Release menu in the Album field acts on: Single, Live or Album marks for the only song of an
+    /// album, or Singles and Live as the album of the others.
+    var offersRelease: Bool { !releaseRows.isEmpty || !shelfRows.isEmpty }
+
+    /// The menu acts on one song, so its shelf is named "Single" rather than "Singles".
+    var releaseOfOne: Bool { (releaseRows.isEmpty ? shelfRows : releaseRows).count == 1 }
+
+    /// What the Release menu shows as picked: nil while the songs differ.
+    var release: AlbumShelfMark? {
+        if !releaseRows.isEmpty { return AlbumShelfMark.allCases.first { isRelease($0) } }
+        let picked = shelfRows.filter { rows[$0].editable }
+        guard !picked.isEmpty else { return nil }
+        if onShelf(.singles) { return .single }
+        if onShelf(.live) { return .live }
+        return picked.contains { row in AlbumShelf.allCases.contains { rows[row].on($0, from: from) } } ? nil : .album
+    }
+
+    /// A pick of the Release menu, which writes what the pills wrote: the mark of an album's only song, or Singles and
+    /// Live as the album of the others. Album takes the songs off their shelf, as one step that ⌘Z takes back. A song
+    /// that is left without an album name stays on its shelf in the library, so its Album field opens for typing one.
+    /// True when that field opened.
+    @discardableResult
+    func pickRelease(_ mark: AlbumShelfMark) -> Bool {
+        if !releaseRows.isEmpty {
+            setRelease(mark)
+            return false
+        }
+        if let shelf = mark.shelf {
+            if !onShelf(shelf) { toggleShelf(shelf) }
+            return false
+        }
+        if editing != nil { endEditing() }
+        let picked = shelfRows.filter { rows[$0].editable }
+        var next = rows
+        for row in picked {
+            for shelf in AlbumShelf.allCases where next[row].on(shelf, from: from) {
+                if AlbumShelf(albumTag: next[row].value(.album)) == shelf {
+                    let original = TagField.album.value(of: next[row].original)
+                    next[row].values[.album] = AlbumShelf(albumTag: original) != nil ? "" : original
+                }
+                if next[row].markable, next[row].on(shelf, from: from) { next[row].shelf = .album }
+            }
+        }
+        if next != rows {
+            remember()
+            rows = next
+            onChange()
+            log("tag table: took \(picked.count) songs off their shelf")
+        }
+        guard let unnamed = picked.first(where: { AlbumShelves.isPlaceholder(TagEdit.clean(rows[$0].value(.album))) }),
+              let cell = suggestedCells.first(where: { $0.field == .album }) ?? (columns.contains(.album) ? TagCell(row: unnamed, field: .album) : nil)
+        else { return false }
+        click(cell)
+        beginEdit()
+        return true
     }
 
     // MARK: Cover
