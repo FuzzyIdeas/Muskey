@@ -122,11 +122,14 @@ struct TagRow: Identifiable, Equatable, Sendable {
     /// Single, Live or Album, as the song shows in the library while it is the only song of its album.
     var release: AlbumShelfMark { shelf ?? AlbumShelves.lone(entry) }
 
-    /// The row is on the shelf: its album names it, its mark puts it there, or it came from that shelf (`from`) and
-    /// still has the album and the mark of its file.
+    /// The row is on the shelf: its album names it, its mark puts it there, it has no album (Singles, or Live when its
+    /// title says so, as the library groups it), or it came from that shelf (`from`) and still has the album and the
+    /// mark of its file.
     func on(_ shelf: AlbumShelf, from: AlbumShelf?) -> Bool {
         if let named = AlbumShelf(albumTag: self[.album]) { return named == shelf }
-        if let mark = self.shelf { return mark.shelf == shelf }
+        if let marked = self.shelf?.shelf { return marked == shelf }
+        if AlbumShelves.isPlaceholder(self[.album]) { return (AlbumShelves.isLive(self[.title]) ? AlbumShelf.live : .singles) == shelf }
+        if self.shelf == .album { return false }
         return from == shelf && tags.shelf == nil && self[.album] == TagField.album.text(in: tags)
     }
 }
@@ -263,6 +266,49 @@ struct TagDraft: Equatable, Sendable {
         guard marks.contains(where: { rows[$0.0].shelf != $0.1 }) else { return }
         checkpoint()
         for (i, new) in marks { rows[i].shelf = new }
+    }
+
+    // MARK: The Release menu
+
+    /// What the Release menu at the end of the Album field shows for the rows of `ids` (every row for nil): Single, Live
+    /// or Album for `alone`, songs that are each the only one of their album, or the shelf that the album of the others
+    /// puts them on. Nil while the rows differ.
+    func release(rows ids: Set<String>? = nil, alone: Set<String>, from: AlbumShelf?) -> AlbumShelfMark? {
+        if !alone.isEmpty { return AlbumShelfMark.allCases.first { isRelease($0, rows: alone) } }
+        let picked = rows.filter { $0.editable && (ids?.contains($0.id) ?? true) }
+        guard !picked.isEmpty else { return nil }
+        if onShelf(.singles, rows: ids, from: from) { return .single }
+        if onShelf(.live, rows: ids, from: from) { return .live }
+        return picked.contains { row in AlbumShelf.allCases.contains { row.on($0, from: from) } } ? nil : .album
+    }
+
+    /// A pick of the Release menu, which writes what the pills wrote: the mark of `alone`, or Singles and Live as the
+    /// album of the others. Album takes the rows off their shelf. A row that is left without an album name stays on its
+    /// shelf in the library, so its id comes back for its Album field to open.
+    mutating func pickRelease(_ mark: AlbumShelfMark, rows ids: Set<String>? = nil, alone: Set<String>, from: AlbumShelf?) -> String? {
+        if !alone.isEmpty {
+            setRelease(mark, rows: alone)
+            return nil
+        }
+        if let shelf = mark.shelf {
+            if !onShelf(shelf, rows: ids, from: from) { toggleShelf(shelf, rows: ids, from: from) }
+            return nil
+        }
+        var next = rows
+        for i in next.indices where next[i].editable && (ids?.contains(next[i].id) ?? true) {
+            for shelf in AlbumShelf.allCases where next[i].on(shelf, from: from) {
+                if AlbumShelf(albumTag: next[i][.album]) == shelf {
+                    let original = TagField.album.text(in: next[i].tags)
+                    next[i][.album] = AlbumShelf(albumTag: original) != nil ? "" : original
+                }
+                if next[i].markable, next[i].on(shelf, from: from) { next[i].shelf = .album }
+            }
+        }
+        if next != rows {
+            checkpoint()
+            rows = next
+        }
+        return rows.first { $0.editable && (ids?.contains($0.id) ?? true) && AlbumShelves.isPlaceholder($0[.album]) }?.id
     }
 
     /// A new cover for every row, or empty data to remove it.

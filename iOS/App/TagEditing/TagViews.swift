@@ -3,8 +3,8 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-/// A row of the Edit sheet's inspector: the field's name in a column on the left, its value beside it, and pills that
-/// pick a value on the right where the field has them.
+/// A row of the Edit sheet's inspector: the field's name in a column on the left, its value beside it, and a menu that
+/// picks a value on the right where the field has one.
 struct TagInspectorField: View {
     /// Wide enough for "Album artist", so every value starts at the same place.
     static let nameWidth: CGFloat = 80
@@ -19,7 +19,9 @@ struct TagInspectorField: View {
     var completes = false
     /// Gives the field the focus, for a tap on its name.
     var focus: () -> Void = {}
-    var trailing: AnyView?
+    /// The view at the end of the row, given the width that is left beside the typed text.
+    var trailing: ((CGFloat) -> AnyView)?
+    @State private var width: CGFloat = 0
 
     var body: some View {
         HStack(spacing: 8) {
@@ -42,9 +44,24 @@ struct TagInspectorField: View {
                 .accessibilityIdentifier(identifier)
                 .accessibilityLabel(name)
                 .frame(maxWidth: .infinity, minHeight: 38)
-            if let trailing { trailing }
+            if let trailing { trailing(room) }
         }
         .opacity(disabled ? 0.5 : 1)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    /// The width beside the name and the typed text, or the placeholder while nothing is typed.
+    private var room: CGFloat {
+        guard width > 0 else { return 0 }
+        let shown = text.isEmpty ? placeholder : text
+        let font = UIFont.systemFont(ofSize: 16).rounded
+        return width - Self.nameWidth - 16 - (shown as NSString).size(withAttributes: [.font: font]).width
+    }
+}
+
+private extension UIFont {
+    var rounded: UIFont {
+        fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: pointSize) } ?? self
     }
 }
 
@@ -175,79 +192,56 @@ struct TagOpenInRow: View {
     }
 }
 
-/// Singles and Live as values of the Album field, which move songs to that shelf of their artist. A picked pill takes
-/// them off again. `label` names the field beside the pills where no Album field is next to them.
-struct ShelfChips: View {
-    var label = false
-    /// The size of the pills in a row of the Edit sheet's inspector.
-    var small = false
-    let picked: (AlbumShelf) -> Bool
-    let toggle: (AlbumShelf) -> Void
-
-    var body: some View {
-        HStack(spacing: small ? 5 : 8) {
-            if label {
-                Text("Album")
-                    .font(Theme.font(12, .semibold))
-                    .foregroundStyle(Theme.muted)
-            }
-            ForEach(AlbumShelf.allCases, id: \.self) { shelf in
-                let on = picked(shelf)
-                Button {
-                    Haptics.tap()
-                    toggle(shelf)
-                } label: {
-                    Text(shelf.title)
-                        .font(Theme.font(small ? 13 : 14, .semibold))
-                        .foregroundStyle(on ? Theme.ink : Theme.muted)
-                        .padding(.horizontal, small ? 10 : 14)
-                        .frame(height: small ? 28 : 32)
-                        .background(on ? Theme.honeyTint : Theme.fill, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Album: \(shelf.title)")
-                .accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityIdentifier("tag-shelf-\(shelf.rawValue)")
-            }
-        }
-    }
-}
-
-/// Single, Live or Album for the only song of an album, in place of `ShelfChips`: Single and Live put the song on that
-/// shelf of its artist and keep its album's name, and Album shows it as an album. One of them is always picked.
-struct ReleaseChips: View {
-    /// Names the choice beside the pills where no name column does it.
-    var label = true
-    var small = false
-    let picked: (AlbumShelfMark) -> Bool
+/// The Release menu at the end of the Album field: Album, Single or Live for the songs, with the pick's icon, and its
+/// name while the field has room for it beside the text. Mixed while the songs differ.
+struct TagReleaseMenu: View {
+    let current: AlbumShelfMark?
+    /// The menu acts on one song, so its shelf is named "Single" rather than "Singles".
+    let one: Bool
+    /// The width beside the field's text, which decides whether the menu's name fits beside its icon.
+    var room: CGFloat = .infinity
     let pick: (AlbumShelfMark) -> Void
 
     var body: some View {
-        HStack(spacing: small ? 5 : 8) {
-            if label {
-                Text("Release")
-                    .font(Theme.font(12, .semibold))
-                    .foregroundStyle(Theme.muted)
-            }
-            ForEach(AlbumShelfMark.allCases, id: \.self) { mark in
-                let on = picked(mark)
-                Button {
-                    Haptics.tap()
-                    pick(mark)
-                } label: {
-                    Text(mark.title)
-                        .font(Theme.font(small ? 13 : 14, .semibold))
-                        .foregroundStyle(on ? Theme.ink : Theme.muted)
-                        .padding(.horizontal, small ? 10 : 14)
-                        .frame(height: small ? 28 : 32)
-                        .background(on ? Theme.honeyTint : Theme.fill, in: Capsule())
+        let name = current.map { $0.title(one: one) } ?? "Mixed"
+        let labelled = room >= Self.labelledWidth(one: one) + 8
+        Menu {
+            Picker("Release", selection: Binding(get: { current }, set: { mark in
+                guard let mark else { return }
+                Haptics.tap()
+                pick(mark)
+            })) {
+                ForEach(AlbumShelfMark.menu, id: \.self) { mark in
+                    Label(mark.title(one: one), systemImage: mark.symbol).tag(AlbumShelfMark?.some(mark))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Release: \(mark.title)")
-                .accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityIdentifier("tag-release-\(mark.rawValue)")
             }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: current?.symbol ?? AlbumShelfMark.mixedSymbol)
+                    .font(.system(size: 12, weight: .semibold))
+                if labelled {
+                    Text(name).font(Theme.font(13, .semibold))
+                }
+            }
+            .foregroundStyle(Theme.muted)
+            .padding(.horizontal, labelled ? 10 : 8)
+            .frame(minWidth: 30, minHeight: 28)
+            .background(Theme.fill, in: Capsule())
+            .contentShape(Capsule())
         }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityLabel("Release")
+        .accessibilityValue(name)
+        .accessibilityIdentifier("album-shelf")
+    }
+
+    /// The menu's width with its name, for the widest name it can show.
+    static func labelledWidth(one: Bool) -> CGFloat {
+        let font = UIFont.systemFont(ofSize: 13, weight: .semibold).rounded
+        let widest = ["Album", "Live", "Mixed", one ? "Single" : "Singles"].map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 40
+        return 20 + 14 + 5 + widest.rounded(.up)
     }
 }
 

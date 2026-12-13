@@ -41,8 +41,8 @@ final class SongsShelvesTests: SongsFaceTestCase {
         shot("shelves-full-album-numbered")
     }
 
-    /// The Edit sheet of an album of one song offers Single, Live and Album in place of the Album pills, and Single
-    /// moves the song to Singles.
+    /// The Edit sheet of an album of one song has Single, Live and Album in the menu at the end of its Album field, and
+    /// Single moves the song to Singles.
     func testAlbumOfOneSongMovesToSingles() {
         launch("songs", ["--shelves", "--album-view=grid"])
         openAlbum("Lantern Days")
@@ -52,18 +52,21 @@ final class SongsShelvesTests: SongsFaceTestCase {
         let edit = app.buttons["Edit Album"]
         XCTAssertTrue(edit.appears(within: 3))
         edit.tap()
-        let album = app.buttons["tag-release-album"]
-        XCTAssertTrue(album.appears(within: 5))
-        XCTAssertTrue(album.isSelected, "the song's mark")
-        XCTAssertFalse(app.buttons["tag-shelf-singles"].exists, "no Album pills beside the choice")
+        let menu = app.buttons["album-shelf"]
+        XCTAssertTrue(menu.appears(within: 5))
+        XCTAssertEqual(menu.value as? String, "Album", "the song's mark")
         shot("shelves-release-album")
-        app.buttons["tag-release-single"].tap()
-        XCTAssertTrue(app.buttons["tag-release-single"].isSelected)
+        menu.tap()
+        let single = app.buttons["Single"]
+        XCTAssertTrue(single.appears(within: 3))
+        shot("shelves-release-menu")
+        single.tap()
+        XCTAssertTrue(poll(3) { (menu.value as? String) == "Single" })
         shot("shelves-release-single")
         app.buttons["tag-save"].tap()
         XCTAssertTrue(app.buttons["tag-undo"].appears(within: 5))
         app.buttons["tag-close"].tap()
-        XCTAssertTrue(album.disappears(within: 4))
+        XCTAssertTrue(menu.disappears(within: 4))
         app.collectionViews.firstMatch.swipeDown(velocity: .fast)
         XCTAssertTrue(poll(5) { !self.app.buttons["album-tile.Lantern Days"].exists }, "the song left its album for Singles")
         openAlbum("Singles")

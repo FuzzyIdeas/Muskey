@@ -132,6 +132,21 @@ import SwiftUI
                                                                                              album: "Lantern Days", track: 4, trackCount: 11, year: "2019"))],
                   "tags-inspector-single")
 
+            // The Release menu: its icon alone beside a long album name, and Mixed for songs that differ.
+            var long = TagEdit.Tags()
+            long.title = "Northbound"
+            long.artist = "Mira Vale"
+            long.album = "The Long Winding Collection of Every Song Recorded in the Spring Sessions at the Harbour (Deluxe Edition)"
+            inspect(one(long, alone: false), [], "tags-inspector-long-album")
+            var mixedRows = albumRows(3)
+            mixedRows[0].values[.album] = "Singles"
+            let mixed = TagTableModel(mode: .songs, rows: mixedRows)
+            mixed.selectRows([0, 1])
+            let mixedSheet = TagSheetModel(table: mixed, title: "3 songs")
+            write(TagSheetView(sheet: mixedSheet, table: mixed)
+                .frame(width: TagSheet.width + TagSheet.margin * 2, height: TagSheet.height(for: mixedSheet) + TagSheet.margin * 2)
+                .background(backdrop(scheme)), "tags-release-mixed", scheme)
+
             let three = ["Tidewater", "Paper Lantern", "Signal Hill"].enumerated().map { index, title in
                 var tags = TagEdit.Tags()
                 tags.title = title

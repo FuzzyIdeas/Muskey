@@ -944,28 +944,18 @@ struct TagReleaseMenu: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .disabled(!model.offersRelease || model.busy)
-        .help(current.map { Self.title($0, one: one) } ?? "Mixed")
+        .help("Release")
         .accessibilityLabel("Release")
         .accessibilityValue(current.map { Self.title($0, one: one) } ?? "Mixed")
         .accessibilityIdentifier("album-shelf")
     }
 
-    /// The menu's order: the album first, then the shelves.
-    static let marks: [AlbumShelfMark] = [.album, .single, .live]
-    static let mixedSymbol = "square.dashed"
+    static let marks = AlbumShelfMark.menu
+    static let mixedSymbol = AlbumShelfMark.mixedSymbol
 
-    static func symbol(_ mark: AlbumShelfMark) -> String {
-        switch mark {
-        case .album: "square.stack"
-        case .single: "music.note"
-        case .live: "music.mic"
-        }
-    }
+    static func symbol(_ mark: AlbumShelfMark) -> String { mark.symbol }
 
-    /// Single for one song, Singles for several, as the shelf of their artist is named.
-    static func title(_ mark: AlbumShelfMark, one: Bool) -> String {
-        mark == .single && !one ? AlbumShelf.singles.title : mark.title
-    }
+    static func title(_ mark: AlbumShelfMark, one: Bool) -> String { mark.title(one: one) }
 
     /// The menu's width with its icon alone.
     static let iconWidth: CGFloat = 12 + 14

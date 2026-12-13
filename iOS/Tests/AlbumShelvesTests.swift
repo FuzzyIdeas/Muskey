@@ -120,6 +120,51 @@ final class AlbumShelvesTests: XCTestCase {
         XCTAssertEqual(draft.rows[0].change.shelf, "single")
     }
 
+    /// The Release menu at the end of the Album field names where the library shows the songs, and a pick writes what
+    /// the Singles, Live and Release pills wrote.
+    func testTheReleaseMenuNamesTheShelfAndPicksIt() {
+        func tags(_ title: String, album: String?, track: Int) -> TagEdit.Tags {
+            var tags = TagEdit.Tags()
+            tags.title = title
+            tags.artist = "Fen Ashby"
+            tags.album = album
+            tags.track = track
+            tags.format = "m4a"
+            tags.editable = true
+            return tags
+        }
+        var album = TagDraft(rows: [TagRow(id: "a", tags: tags("One", album: "Harbour", track: 1)), TagRow(id: "b", tags: tags("Two", album: "Harbour", track: 2))])
+        XCTAssertEqual(album.release(alone: [], from: nil), .album)
+        XCTAssertNil(album.pickRelease(.single, alone: [], from: nil))
+        XCTAssertEqual(album.rows.map { $0[.album] }, ["Singles", "Singles"])
+        XCTAssertEqual(album.release(alone: [], from: nil), .single)
+        XCTAssertNil(album.pickRelease(.album, alone: [], from: nil))
+        XCTAssertEqual(album.rows.map { $0[.album] }, ["Harbour", "Harbour"], "Album gives the songs their album back")
+        album.undo()
+        XCTAssertEqual(album.rows.map { $0[.album] }, ["Singles", "Singles"], "one Undo takes back Album")
+        album.rows[1][.album] = "Harbour"
+        XCTAssertNil(album.release(alone: [], from: nil), "Singles beside an album shows Mixed")
+
+        // A file named Singles has no album to go back to, so Album asks for a name and the menu keeps Single.
+        var named = TagDraft(rows: [TagRow(id: "c", tags: tags("Three", album: "Singles", track: 0))])
+        XCTAssertEqual(named.release(rows: ["c"], alone: [], from: nil), .single)
+        XCTAssertEqual(named.pickRelease(.album, rows: ["c"], alone: [], from: nil), "c")
+        XCTAssertEqual(named.rows[0][.album], "")
+        XCTAssertEqual(named.release(rows: ["c"], alone: [], from: nil), .single)
+
+        // A live song without an album shows on Live, as the library groups it.
+        let loose = TagDraft(rows: [TagRow(id: "d", tags: tags("Four (Live at the Pier)", album: nil, track: 0))])
+        XCTAssertEqual(loose.release(rows: ["d"], alone: [], from: nil), .live)
+
+        // The only song of an album takes the marks.
+        var alone = TagDraft(rows: [TagRow(id: "e", tags: tags("Five", album: "Five", track: 1))])
+        XCTAssertEqual(alone.release(alone: ["e"], from: nil), .single)
+        XCTAssertNil(alone.pickRelease(.album, alone: ["e"], from: nil))
+        XCTAssertEqual(alone.release(alone: ["e"], from: nil), .album)
+        XCTAssertEqual(alone.rows[0].change.shelf, "album")
+        XCTAssertEqual(alone.rows[0][.album], "Five")
+    }
+
     func testFoldersWithoutTagsStayFolders() {
         let songs = [song("2024-05-01/a.m4a", artist: "2024-05-01", album: "2024-05-01", untagged: true)]
         XCTAssertTrue(AlbumShelves.shelves(of: songs).isEmpty)

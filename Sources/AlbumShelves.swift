@@ -52,6 +52,27 @@ enum AlbumShelfMark: String, Codable, Sendable, CaseIterable {
         guard let text, let mark = AlbumShelfMark(rawValue: text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) else { return nil }
         self = mark
     }
+
+    // MARK: The Release menu
+
+    /// The order of the Release menu at the end of the tag editors' Album field: the album first, then the shelves.
+    static let menu: [AlbumShelfMark] = [.album, .single, .live]
+
+    /// The menu's icon while the songs differ.
+    static let mixedSymbol = "square.dashed"
+
+    var symbol: String {
+        switch self {
+        case .album: "square.stack"
+        case .single: "music.note"
+        case .live: "music.mic"
+        }
+    }
+
+    /// Single for one song, Singles for several, as the shelf of their artist is named.
+    func title(one: Bool) -> String {
+        self == .single && !one ? AlbumShelf.singles.title : title
+    }
 }
 
 /// Which songs go in an artist's Singles and Live instead of an album. The Mac's library and the iPhone

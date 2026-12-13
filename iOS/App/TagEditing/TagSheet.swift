@@ -269,14 +269,14 @@ struct TagSheet: View {
             field(.title, row: row)
             field(.track, row: row)
             field(.artist, row: row)
-            field(.album, row: row, trailing: alone.isEmpty ? AnyView(ShelfChips(small: true, picked: { editor.draft.onShelf($0, rows: [row.id], from: editor.shelf) },
-                                                                                  toggle: { editor.draft.toggleShelf($0, rows: [row.id], from: editor.shelf) })) : nil)
+            field(.album, row: row, trailing: { room in
+                AnyView(TagReleaseMenu(current: editor.draft.release(rows: [row.id], alone: alone, from: editor.shelf), one: true, room: room) { mark in
+                    pickRelease(mark, rows: [row.id], alone: alone, cell: TagCell(row: row.id, field: .album))
+                })
+            })
             field(.albumArtist, row: row)
             field(.year, row: row)
             field(.genre, row: row)
-            if !alone.isEmpty {
-                releaseRow(alone)
-            }
         } footer: {
             if editor.draft.rows.count > 1 {
                 Text("\(editor.current + 1) of \(editor.draft.rows.count)")
@@ -287,7 +287,7 @@ struct TagSheet: View {
         .disabled(!row.editable)
     }
 
-    private func field(_ field: TagField, row: TagRow, trailing: AnyView? = nil) -> some View {
+    private func field(_ field: TagField, row: TagRow, trailing: ((CGFloat) -> AnyView)? = nil) -> some View {
         let cell = TagCell(row: row.id, field: field)
         let changed = row.editable && row[field].trimmed != field.text(in: row.tags)
         return TagInspectorField(name: field.name, text: Binding(get: { editor.draft[cell] }, set: { editor.draft.set($0, row: row.id, field: field, remember: false) }),
@@ -299,19 +299,10 @@ struct TagSheet: View {
             .listRowInsets(Self.rowInsets)
     }
 
-    /// Single, Live or Album for the only song of an album, as a row of its own.
-    private func releaseRow(_ alone: Set<String>) -> some View {
-        HStack(spacing: 8) {
-            Text("Release")
-                .font(Theme.font(14))
-                .foregroundStyle(Theme.muted)
-                .frame(width: TagInspectorField.nameWidth, alignment: .leading)
-            ReleaseChips(label: false, small: true, picked: { editor.draft.isRelease($0, rows: alone) }, pick: { editor.draft.setRelease($0, rows: alone) })
-            Spacer(minLength: 0)
-        }
-        .frame(minHeight: 40)
-        .listRowBackground(Theme.card)
-        .listRowInsets(Self.rowInsets)
+    /// A pick of the Release menu. A song left without an album name stays on its shelf, so its Album field gets the
+    /// focus for a name.
+    private func pickRelease(_ mark: AlbumShelfMark, rows ids: Set<String>?, alone: Set<String>, cell: TagCell) {
+        if editor.draft.pickRelease(mark, rows: ids, alone: alone, from: editor.shelf) != nil { focus = cell }
     }
 
     /// The card behind a row, tinted while its value differs from the file's.
@@ -360,21 +351,21 @@ struct TagSheet: View {
     private var albumFields: some View {
         let alone = editor.draft.rows.count == 1 ? editor.releaseRows(Set(editor.draft.rows.map(\.id))) : []
         return Section {
-            albumField(.album, trailing: alone.isEmpty ? AnyView(ShelfChips(small: true, picked: { editor.draft.onShelf($0, from: editor.shelf) },
-                                                                             toggle: { editor.draft.toggleShelf($0, from: editor.shelf) })) : nil)
+            albumField(.album, trailing: { room in
+                AnyView(TagReleaseMenu(current: editor.draft.release(alone: alone, from: editor.shelf), one: editor.draft.rows.count == 1, room: room) { mark in
+                    pickRelease(mark, rows: nil, alone: alone, cell: TagCell(row: Self.albumRow, field: .album))
+                })
+            })
             albumField(.albumArtist)
             albumField(.year)
             albumField(.genre)
-            if !alone.isEmpty {
-                releaseRow(alone)
-            }
         }
     }
 
     /// The focus of an album-wide field, which belongs to no single row.
     static let albumRow = "\u{1F}album"
 
-    private func albumField(_ field: TagField, trailing: AnyView? = nil) -> some View {
+    private func albumField(_ field: TagField, trailing: ((CGFloat) -> AnyView)? = nil) -> some View {
         let shared = editor.draft.shared(field)
         let cell = TagCell(row: Self.albumRow, field: field)
         let changed = editor.draft.rows.contains { $0.editable && $0[field].trimmed != field.text(in: $0.tags) }

@@ -38,24 +38,6 @@ struct PadTagTable: View {
                     .padding(.horizontal, 20)
                     .padding(.bottom, 10)
             }
-            Group {
-                let alone = editor.releaseRows(shelfRows)
-                if alone.isEmpty {
-                    ShelfChips(label: true, picked: { !shelfRows.isEmpty && editor.draft.onShelf($0, rows: shelfRows, from: editor.shelf) }) { shelf in
-                        finishEditing(moving: 0)
-                        guard !shelfRows.isEmpty else { return }
-                        editor.draft.toggleShelf(shelf, rows: shelfRows, from: editor.shelf)
-                    }
-                } else {
-                    ReleaseChips(picked: { editor.draft.isRelease($0, rows: alone) }) { mark in
-                        finishEditing(moving: 0)
-                        editor.draft.setRelease(mark, rows: alone)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20)
-            .padding(.bottom, 10)
             GeometryReader { geometry in
                 let widths = Self.widths(geometry.size.width - 40, years: editor.draft.rows.map { TagField.year.text(in: $0.tags) })
                 VStack(spacing: 0) {
@@ -259,9 +241,26 @@ struct PadTagTable: View {
                     .foregroundStyle(Theme.muted)
                     .padding(.horizontal, 10)
                     .frame(width: widths.columns[field] ?? 80, alignment: .leading)
+                    .overlay(alignment: .trailing) {
+                        if field == .album { releaseMenu.padding(.trailing, 6) }
+                    }
             }
         }
         .frame(height: 30)
+    }
+
+    /// Album, Single or Live for the picked songs, as an icon in the Album column's header.
+    private var releaseMenu: some View {
+        let ids = shelfRows
+        let alone = editor.releaseRows(ids)
+        return TagReleaseMenu(current: ids.isEmpty ? nil : editor.draft.release(rows: ids, alone: alone, from: editor.shelf), one: ids.count == 1, room: 0) { mark in
+            finishEditing(moving: 0)
+            guard !ids.isEmpty else { return }
+            if let id = editor.draft.pickRelease(mark, rows: ids, alone: alone, from: editor.shelf) {
+                startEditing(TagCell(row: id, field: .album))
+            }
+        }
+        .disabled(ids.isEmpty)
     }
 
     // MARK: Rows
