@@ -597,8 +597,12 @@ struct TagGridInput: NSViewRepresentable {
         view.model = model
         view.layout = layout
         view.actions = actions
-        model.focusGrid = { [weak view] in
-            guard let view, let window = view.window else { return }
+        model.focusGrid = { [weak view, weak model] in
+            // A sheet that opens asks for the keyboard right away, and its grid is sometimes not in the panel yet.
+            guard let view, let window = view.window else {
+                model?.gridWantsFocus = true
+                return
+            }
             window.makeFirstResponder(view)
         }
         return view
@@ -625,6 +629,13 @@ final class TagGridInputView: NSView {
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window, let model, model.gridWantsFocus else { return }
+        model.gridWantsFocus = false
+        window.makeFirstResponder(self)
+    }
     override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {

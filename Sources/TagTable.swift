@@ -169,6 +169,8 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
     var onChange: () -> Void = {}
     /// Gives the keyboard back to the grid after an edit, set by the view that takes its keys.
     var focusGrid: () -> Void = {}
+    /// The grid takes the keyboard as soon as it is in a window, for a sheet that asked before SwiftUI put it there.
+    var gridWantsFocus = false
     var log: (String) -> Void = { _ in }
 
     init(mode: Mode, rows: [Row], columns: [TagField]? = nil, albumFields: [TagField]? = nil) {
