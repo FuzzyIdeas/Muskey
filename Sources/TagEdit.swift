@@ -106,6 +106,18 @@ enum TagEdit {
 
         var isEmpty: Bool { self == Change() }
 
+        /// This change with the new artist as the album artist too, for a file that has an album artist. The editors
+        /// show only Artist, while the Music app files and groups songs by the album artist, so an artist left behind
+        /// there would keep the song under its old name. A compilation and an album of Various Artists keep theirs.
+        func carryingArtist(to tags: Tags, compilation: Bool) -> Change {
+            guard let artist, albumArtist == nil, !compilation, let old = tags.albumArtist, !old.isEmpty,
+                  old.compare("Various Artists", options: [.caseInsensitive, .diacriticInsensitive]) != .orderedSame
+            else { return self }
+            var change = self
+            change.albumArtist = artist
+            return change
+        }
+
         /// The fields of `tags` that this change would make different. A cover always counts as different.
         func differs(from tags: Tags) -> Bool {
             func text(_ new: String?, _ old: String?) -> Bool {
@@ -530,17 +542,19 @@ enum TagEdit {
                 guard TagEdit.writable.contains(before.format) else { throw TagEdit.Failure.format(before.format.uppercased()) }
                 guard before.editable else { throw TagEdit.Failure.protected }
                 let target = targets[edit.url.path] ?? targets[url.path]
-                let rewrite = edit.change.differs(from: before)
+                let place = await MusicPlace.read(url)
+                // An undo writes back exactly what the step changed, album artist included.
+                let change = undoing ? edit.change : edit.change.carryingArtist(to: before, compilation: place?.compilation == true)
+                let rewrite = change.differs(from: before)
                 guard rewrite || target != nil else { continue }
                 let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
                 let oldSize = (attributes[.size] as? NSNumber)?.int64Value ?? 0
                 let oldModified = attributes[.modificationDate] as? Date ?? Date()
                 let oldHash = ContentHash.of(url)
-                let oldCover = edit.change.cover != nil && before.hasCover ? await TagEdit.cover(of: url) : nil
-                let place = await MusicPlace.read(url)
+                let oldCover = change.cover != nil && before.hasCover ? await TagEdit.cover(of: url) : nil
                 if rewrite {
                     let playing = await MainActor.run { host.isPlaying(url) }
-                    try await TagWriter.write(edit.change, to: url, tags: before, playing: playing)
+                    try await TagWriter.write(change, to: url, tags: before, playing: playing)
                 }
                 var after = try await TagEdit.read(url)
                 var now = url
@@ -555,7 +569,7 @@ enum TagEdit {
                                         newHash: rewrite ? ContentHash.of(now) : oldHash, undo: undoing)
                 guard rewrite || done.moved else { continue }
                 written.append((done, root))
-                entries.append(Step.Entry(now: now, was: url, back: edit.change.reverse(before, cover: oldCover)))
+                entries.append(Step.Entry(now: now, was: url, back: change.reverse(before, cover: oldCover)))
             } catch let failure as TagEdit.Failure {
                 log.error("tags of \(url.lastPathComponent, privacy: .public) not written: \(failure.message, privacy: .public)")
                 result.failed.append(TagEdit.Failed(url: edit.url, failure: failure))

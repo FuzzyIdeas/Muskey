@@ -173,6 +173,26 @@ enum TagEditSelfTest {
         let removed = try await TagEdit.read(tide)
         report.check(removed.albumArtist == nil && !removed.hasCover, "remove: album artist and cover are gone")
 
+        // MARK: The album artist goes along with the artist
+
+        let glow = root.appending(path: "June/Bright/01 Glow.m4a")
+        try await tag(plain, into: glow, title: "Glow", artist: "June", album: "Bright", track: 1, count: 1)
+        result = await TagEdit.apply([TagEdit.Edit(url: glow, change: TagEdit.Change(artist: "June Harlow"))])
+        let renamed = result.done.first?.to ?? glow
+        let carried = try await TagEdit.read(renamed)
+        report.check(carried.artist == "June Harlow" && carried.albumArtist == "June Harlow" && renamed.path.contains("/June Harlow/Bright/"),
+                     "artist: the album artist took the new artist and the song moved to its folder (\(carried.albumArtist ?? "-"), \(renamed.path))")
+        undone = await TagEdit.undo()
+        let carriedBack = try? await TagEdit.read(glow)
+        report.check(carriedBack?.artist == "June" && carriedBack?.albumArtist == "June", "artist: undo puts the album artist back")
+        let mixtape = root.appending(path: "Ada/Mixtape/01 Dune.m4a")
+        try await tag(plain, into: mixtape, title: "Dune", artist: "Ada", album: "Mixtape", track: 1, count: 1)
+        result = await TagEdit.apply([TagEdit.Edit(url: mixtape, change: TagEdit.Change(albumArtist: "Various Artists"))])
+        let various = result.done.first?.to ?? mixtape
+        result = await TagEdit.apply([TagEdit.Edit(url: various, change: TagEdit.Change(artist: "Ada Vale"))])
+        let kept = try await TagEdit.read(result.done.first?.to ?? various)
+        report.check(kept.artist == "Ada Vale" && kept.albumArtist == "Various Artists", "artist: an album of Various Artists keeps its album artist")
+
         // MARK: Songs that stay where they are
 
         let mix = root.appending(path: "My Mix/Wave.m4a")
