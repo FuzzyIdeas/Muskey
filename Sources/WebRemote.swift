@@ -725,6 +725,9 @@ struct WebNotes: Encodable {
             return json(await shared.suggestTags(song))
         case "api/songs" where reads && parts.count == 2:
             return json(await shared.songs().map(\.song))
+        case "api/artists" where reads && parts.count == 2:
+            // The artists of the music folders, most songs first, which the Artist fields of the tag editor complete from.
+            return json(await shared.artists())
         case "api/cover" where reads:
             guard let id, let jpeg = await shared.cover(id) else { return .notFound }
             return WebResponse(status: 200, headers: [("Content-Type", "image/jpeg"), ("Cache-Control", "private, max-age=600")], body: .data(jpeg))
@@ -1276,6 +1279,22 @@ struct WebNotes: Encodable {
             var seen = Set<String>()
             return (groups.flatMap(\.songs) + (order ?? [])).filter { seen.insert($0).inserted }
         }
+    }
+
+    /// An artist of the music folders, with the number of songs that name it, as `GET /api/artists` sends it.
+    struct WebArtist: Encodable {
+        let name: String
+        let songs: Int
+    }
+
+    /// The artists of the music folders, most songs first, in the order that `LibraryCompletion` completes them. Songs
+    /// without an artist tag are left out, since their artist is their folder's name.
+    func artists() async -> [WebArtist] {
+        let index = await folderIndex()
+        let names = await WebLibrary.shared.albumTags(index).tags.compactMap { $0?.artist }
+        return await Task.detached(priority: .userInitiated) {
+            LibraryCompletion(counting: names).entries.map { WebArtist(name: $0.name, songs: $0.count) }
+        }.value
     }
 
     struct WebTags: Encodable {

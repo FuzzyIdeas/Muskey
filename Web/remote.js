@@ -2,6 +2,114 @@
 // the song that the Mac plays, with the HUD's key row, tempo and instruments, a transport, and the notes of the notes
 // window. Output picks where it is heard: the Mac, or this phone, which then gets the Mac's output as a live stream
 // played with Web Audio, so every change is heard on the phone as it is on the Mac.
+/**
+ * Text fields as Muskey wants them, in every part of the page. The browser adds no autocorrection, spell checking,
+ * capitals, autofill or writing suggestions to them, since each one holds a name, a link or a search. The Artist
+ * fields of the tag editor and of Downloads complete from the Mac's artists, as iTunes did and the Mac's tag editor
+ * does: typing at the end fills in the rest of the first matching artist and selects it, typing on narrows it, Delete
+ * takes it away, and Return or ⇥ keeps it.
+ */
+(() => {
+    "use strict";
+
+    // MARK: Quiet text fields
+
+    const NOT_TEXT = new Set(["file", "password", "checkbox", "radio", "range", "hidden", "button", "submit", "reset", "color", "image"]);
+
+    function quiet(element) {
+        if (element.localName === "input" && NOT_TEXT.has(element.type)) return;
+        element.setAttribute("autocomplete", "off");
+        element.setAttribute("autocorrect", "off");
+        element.setAttribute("autocapitalize", "off");
+        element.setAttribute("spellcheck", "false");
+        element.setAttribute("writingsuggestions", "false");
+    }
+
+    function quietAll(root) {
+        if (root.matches?.("input, textarea")) quiet(root);
+        root.querySelectorAll?.("input, textarea").forEach(quiet);
+    }
+
+    quietAll(document);
+    // The fields that the page adds later, like the tag editor's.
+    new MutationObserver((records) => {
+        for (const record of records) for (const node of record.addedNodes) if (node.nodeType === Node.ELEMENT_NODE) quietAll(node);
+    }).observe(document.documentElement, { childList: true, subtree: true });
+
+    // MARK: Artist completion
+
+    const ARTIST_FIELD = 'input[data-complete="artists"]';
+    /** The Mac's artists, most songs first, as `GET /api/artists` sends them, with the text that each is compared by. */
+    let artists = [];
+    let artistsAt = 0;
+    let loadingArtists = false;
+
+    /** Names are compared without case, diacritics and full-width forms, as LibraryCompletion compares them. */
+    const nameKey = (text) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/ß/g, "ss");
+
+    /** Asks for the artists when an Artist field gets the focus, at most every few seconds, so a new one shows soon. */
+    async function loadArtists() {
+        if (loadingArtists || Date.now() - artistsAt < 5000) return;
+        loadingArtists = true;
+        try {
+            const response = await fetch("/api/artists", { cache: "no-store" });
+            if (response.ok) artists = (await response.json()).map((artist) => ({ name: artist.name, key: nameKey(artist.name) }));
+        } catch {
+            // Without the artists, the fields work as plain fields.
+        } finally {
+            artistsAt = Date.now();
+            loadingArtists = false;
+        }
+    }
+
+    const segmenter = globalThis.Intl?.Segmenter ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
+    /** The letters of a name with their accents, so a selection never splits them. */
+    const letters = (text) => (segmenter ? [...segmenter.segment(text)].map((part) => part.segment) : Array.from(text));
+
+    /** Where the typed text ends in `name`, in the units that a selection counts, or -1 when it ends inside a letter. */
+    function typedEnd(typed, name) {
+        const target = nameKey(typed);
+        if (!target) return -1;
+        let prefix = "";
+        for (const letter of letters(name)) {
+            prefix += letter;
+            const key = nameKey(prefix);
+            if (key === target) return prefix.length;
+            if (!target.startsWith(key)) return -1;
+        }
+        return -1;
+    }
+
+    /** The whole name when the text already is one, or else the first artist that starts with the text. */
+    function completeArtist(typed) {
+        const target = nameKey(typed);
+        if (!target.trim()) return null;
+        const exact = artists.find((artist) => artist.key === target);
+        if (exact) return exact.name;
+        return artists.find((artist) => artist.key.startsWith(target) && typedEnd(typed, artist.name) >= 0)?.name ?? null;
+    }
+
+    document.addEventListener("focusin", (event) => {
+        if (event.target.matches?.(ARTIST_FIELD)) loadArtists();
+    });
+
+    // Before the field's own listeners, so they read the completed name.
+    document.addEventListener("input", (event) => {
+        const input = event.target;
+        if (!input.matches?.(ARTIST_FIELD)) return;
+        // Delete, Backspace and Cut leave the field as it is, and the letters of an input method wait until one is picked.
+        if (event.isComposing || (event.inputType !== "insertText" && event.inputType !== "insertFromPaste")) return;
+        const text = input.value;
+        if (input.selectionStart !== text.length || input.selectionEnd !== text.length) return;
+        const name = completeArtist(text);
+        if (!name || name === text) return;
+        const end = typedEnd(text, name);
+        if (end < 0) return;
+        input.value = name;
+        input.setSelectionRange(end, name.length);
+    }, true);
+})();
+
 (() => {
     "use strict";
 
@@ -636,6 +744,7 @@
             input.spellcheck = false;
             if (key === "track" || key === "year") input.inputMode = "numeric";
             if (key === "album") albumInput = input;
+            if (key === "artist" || key === "albumArtist") input.dataset.complete = "artists";
             parts.push(tagFieldBox(input, label));
         }
         if (albumInput) parts.push(tagShelves(current, albumInput));
@@ -6802,6 +6911,7 @@
         input.setAttribute("aria-label", placeholder);
         input.autocomplete = "off";
         input.spellcheck = false;
+        if (name === "artist") input.dataset.complete = "artists";
         input.value = typed.get(item.id)?.[name] ?? item[name] ?? "";
         input.addEventListener("input", () => {
             const values = typed.get(item.id) || {};
