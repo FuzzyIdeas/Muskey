@@ -62,6 +62,8 @@ enum MockLinks {
     /// Mac and the iPhone keep them.
     static var downloaded: Set<Int> = []
     private static var adds = 0
+    /// Keep or Delete that the mock Mac was told, by the add's id.
+    static var endings: [String: AlbumEnd] = [:]
 
     /// Where a song of the mock album is written: `Coastal Radio/Night Drive/01 Slow Signal.m4a`.
     static func place(_ index: Int) -> String {
@@ -83,6 +85,17 @@ enum MockLinks {
     static func addAlbum(id: String, link: URL, from: AlbumStatus?, synced: Bool, failing: Bool, onIPhone: Bool, throwing: Error? = nil,
                          progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus {
         adds += 1
+        // Keep or Delete, which the mock Mac ends the album with at its next step.
+        func ended(_ status: inout AlbumStatus) -> Bool {
+            guard let ending = endings.removeValue(forKey: id) else { return false }
+            if ending == .kept {
+                status.keep(written: Set((status.tracks ?? []).indices.filter { status.tracks?[$0].state == .done }))
+            } else {
+                status.delete()
+            }
+            progress(status)
+            return true
+        }
         let stops = stopsAlbum || (stopsAlbumOnce && adds == 1)
         var status = AlbumStatus(id: id, link: link.absoluteString, title: "Night Drive", artist: "Coastal Radio", synced: synced,
                                  folder: "Coastal Radio/Night Drive")
@@ -97,6 +110,7 @@ enum MockLinks {
             if !downloaded.contains(index) {
                 for step in 1 ... 4 {
                     try await Task.sleep(for: .milliseconds(150))
+                    if ended(&status) { return status }
                     if index == 3, step == 3, holdsAlbum || slowAlbum {
                         status.downloading(index, part: 0.42)
                         if slowAlbum { status.tracks?[index].moved = Date().timeIntervalSince1970 - 30 }

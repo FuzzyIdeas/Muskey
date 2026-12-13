@@ -1,6 +1,9 @@
 import Foundation
 import Observation
+import os
 import SwiftUI
+
+private let downloadLog = Logger(subsystem: "com.lowtechguys.Muskey", category: "Downloads")
 
 /// A folder that the songs face lists at the end: the iPhone's Muskey folder, or one of the current Mac's folders.
 enum FolderRef: Hashable {
@@ -85,6 +88,8 @@ struct AlbumAdding: Equatable, Codable {
     }
 
     var added: Bool { status?.done == true && !failed }
+    /// The songs that Keep kept, once the add ended with Keep.
+    var keptSongs: Int? { status?.ended == .kept ? status?.added : nil }
     /// It stopped before every song was tried, and Resume goes on from where it stopped.
     var stopped: Bool { failed && status?.stopped == true }
     /// The songs still download.
@@ -222,6 +227,15 @@ final class SongsState {
     private var listTask: Task<Void, Never>?
     /// The adds that run, by their link, which a Resume or the end of a background task stops.
     @ObservationIgnored private var albumTasks: [URL: Task<Void, Never>] = [:]
+    /// The add whose ✕ was pressed once songs had finished, which shows Keep, Delete and Continue.
+    var albumChoosing: URL?
+    /// Keep or Delete of an add, from the press until the add ends, while its ✕ hides.
+    private var albumEndings: [URL: AlbumEnd] = [:]
+    /// The adds of a Mac that were told to end, since a Mac that hadn't answered yet is told once it does.
+    @ObservationIgnored private var albumEndsSent: Set<URL> = []
+    /// The download of the pasted link's song, and of Play all's first song, which their ✕ stops.
+    @ObservationIgnored private var linkTask: Task<Void, Never>?
+    @ObservationIgnored private var playAllTask: Task<Void, Never>?
     /// The task that keeps an album that the iPhone adds going in the background.
     @ObservationIgnored private var albumBackgrounds: [URL: AlbumBackground] = [:]
     /// When the add was written to its file last, since its percent changes many times a second.
@@ -932,7 +946,7 @@ final class SongsState {
         guard canDownload else { return }
         Haptics.tap()
         link = LinkJob(url: url, progress: 0)
-        Task {
+        linkTask = Task {
             do {
                 let file = try await fetch(url, names: names) { progress in
                     Task { @MainActor [weak self] in
@@ -940,15 +954,44 @@ final class SongsState {
                         self.link?.progress = progress
                     }
                 }
+                // A stop that came while the song was written into the folder takes it back.
+                if Task.isCancelled { return discardStopped(file) }
                 let song = await importFile(file)
                 link = nil
                 query = ""
                 play(song, .single)
             } catch {
+                // The ✕ stopped it, and the row went back to the link already.
+                if Task.isCancelled { return }
                 if SongsFailure.of(error) == .pairAgain { macFailure = .pairAgain }
                 link = LinkJob(url: url, progress: nil, failed: true)
             }
         }
+    }
+
+    /// The ✕ of a song that downloads: the download stops, and what it wrote goes.
+    func stopLink() {
+        guard link?.failed == false else { return }
+        downloadLog.notice("the download of a pasted link was stopped, nothing kept")
+        linkTask?.cancel()
+        linkTask = nil
+        link = nil
+    }
+
+    /// The ✕ of Play all while its first song downloads.
+    func stopPlayAll() {
+        guard playingAll?.failed == false else { return }
+        downloadLog.notice("Play all was stopped while its first song downloaded, nothing kept")
+        playAllTask?.cancel()
+        playAllTask = nil
+        playingAll = nil
+    }
+
+    /// A song that finished downloading after its ✕ was pressed.
+    private func discardStopped(_ file: URL) {
+        try? FileManager.default.removeItem(at: file)
+        downloadLog.notice("a stopped download finished as it stopped, its file deleted")
+        Task { await library.scanLocal() }
     }
 
     /// Play all of a pasted playlist or album: its first song downloads and plays, as soon as it arrives, and the songs
@@ -971,7 +1014,7 @@ final class SongsState {
         Haptics.tap()
         listTask?.cancel()
         playingAll = LinkJob(url: list, progress: 0)
-        Task {
+        playAllTask = Task {
             do {
                 let file = try await fetch(url, names: .download(first, in: details)) { progress in
                     Task { @MainActor [weak self] in
@@ -979,6 +1022,7 @@ final class SongsState {
                         self.playingAll?.progress = progress
                     }
                 }
+                if Task.isCancelled { return discardStopped(file) }
                 let song = await importFile(file)
                 playingAll = nil
                 query = ""
@@ -988,6 +1032,7 @@ final class SongsState {
                 guard !rest.isEmpty else { return }
                 listTask = Task { await queueList(rest, of: details, after: song) }
             } catch {
+                if Task.isCancelled { return }
                 if SongsFailure.of(error) == .pairAgain { macFailure = .pairAgain }
                 playingAll = LinkJob(url: list, progress: nil, failed: true)
             }
@@ -1027,6 +1072,100 @@ final class SongsState {
         guard addingAlbum?.url == url, addingAlbum?.running == true else { return }
         addingAlbum?.status = status
         albumBackgrounds[url]?.update(status)
+        // The choice goes once nothing is left to keep.
+        if albumChoosing == url, status.added == 0 { albumChoosing = nil }
+        // Keep or Delete, pressed before the Mac answered, is sent once it does.
+        if let ending = albumEndings[url], addingAlbum?.place == .mac, !status.id.isEmpty { tellMac(url, id: status.id, ending: ending) }
+    }
+
+    /// The ✕ of an album that is being added: before any song finished it stops and deletes what the add wrote, and
+    /// after that it asks whether to keep the songs that finished.
+    func stopAlbum() {
+        guard let adding = addingAlbum, adding.running, albumEndings[adding.url] == nil else { return }
+        if (adding.status?.added ?? 0) == 0 { return endAlbum(keep: false) }
+        albumChoosing = adding.url
+    }
+
+    /// Keep or Delete was pressed, and the add hasn't ended yet.
+    func albumEnding(_ url: URL) -> Bool { albumEndings[url] != nil }
+
+    /// Continue: the album goes on, as before the ✕.
+    func continueAlbum() {
+        albumChoosing = nil
+    }
+
+    /// Keep or Delete: the songs that download stop. Keep leaves the songs that finished in the album, and Delete
+    /// deletes them. The Mac ends an add that it runs, and the iPhone ends its own once its task stops.
+    func endAlbum(keep: Bool) {
+        guard let adding = addingAlbum, adding.running, albumEndings[adding.url] == nil else { return }
+        albumChoosing = nil
+        let url = adding.url
+        let ending: AlbumEnd = keep && (adding.status?.added ?? 0) > 0 ? .kept : .deleted
+        albumEndings[url] = ending
+        downloadLog.notice("adding an album is stopping with \(ending == .kept ? "Keep" : "Delete", privacy: .public) on \(adding.place.onIPhone ? "the iPhone" : "the Mac", privacy: .public)")
+        if adding.place.onIPhone {
+            albumTasks[url]?.cancel()
+        } else if let id = adding.status?.id, !id.isEmpty {
+            tellMac(url, id: id, ending: ending)
+        }
+    }
+
+    private func tellMac(_ url: URL, id: String, ending: AlbumEnd) {
+        guard !albumEndsSent.contains(url), let mac = linkMac else { return }
+        albumEndsSent.insert(url)
+        Task {
+            do {
+                try await mac.endAlbum(id, keep: ending == .kept)
+            } catch {
+                // The ✕ shows again, so it can be pressed again.
+                downloadLog.error("the Mac couldn't end an album: \(error.localizedDescription, privacy: .public)")
+                albumEndsSent.remove(url)
+                albumEndings[url] = nil
+            }
+        }
+    }
+
+    /// Keep or Delete ended the add. The Mac ended an add that it ran, so its status says what it kept. The iPhone ends
+    /// its own here: Keep leaves the songs that were written into the Muskey folder, Delete deletes them, and both
+    /// delete the parts of the songs that didn't finish. Delete forgets the add, so the link shows Add Album again.
+    private func ended(_ url: URL, status: AlbumStatus, ending: AlbumEnd) {
+        albumChoosing = nil
+        albumEndsSent.remove(url)
+        var status = status
+        if addingAlbum?.place.onIPhone == true {
+            let written = (status.tracks ?? []).indices.filter { status.tracks?[$0].state == .done }
+            var deleted = 0
+            if ending == .deleted {
+                for index in written {
+                    guard let file = status.tracks?[index].file else { continue }
+                    if (try? FileManager.default.removeItem(at: Library.folder.appending(path: file))) != nil { deleted += 1 }
+                }
+                if let folder = status.folder {
+                    let album = Library.folder.appending(path: folder)
+                    if Self.removeIfEmpty(album) { _ = Self.removeIfEmpty(album.deletingLastPathComponent()) }
+                }
+                status.delete()
+            } else {
+                status.keep(written: Set(written))
+            }
+            try? FileManager.default.removeItem(at: PhoneLinks.albumWork(for: url))
+            downloadLog.notice("adding an album on the iPhone was stopped: kept \(ending == .kept ? written.count : 0) songs, deleted \(deleted) songs and the parts of the others")
+            Task { await library.scanLocal() }
+        }
+        if status.ended == .deleted {
+            addingAlbum = nil
+            return
+        }
+        addingAlbum?.status = status
+        addingAlbum?.failed = false
+    }
+
+    /// Removes a folder that holds nothing but Finder's `.DS_Store`, inside the Muskey folder only.
+    private static func removeIfEmpty(_ folder: URL) -> Bool {
+        guard folder.standardizedFileURL.path.hasPrefix(Library.folder.standardizedFileURL.path + "/"),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path), names.allSatisfy({ $0 == ".DS_Store" })
+        else { return false }
+        return (try? FileManager.default.removeItem(at: folder)) != nil
     }
 
     private func runAlbum(_ details: MacWire.LinkDetails, from url: URL, previous: AlbumAdding?, onIPhone: Bool) async {
@@ -1069,8 +1208,8 @@ final class SongsState {
             }
             background?.end(success: status?.error == nil)
             albumBackgrounds[url] = nil
-            // The folder sync carries the album to the Mac.
-            if (status?.added ?? 0) > 0, model.mac?.current != nil { try? await model.mac?.sync() }
+            // The folder sync carries the album to the Mac, except an album that Delete takes back.
+            if (status?.added ?? 0) > 0, model.mac?.current != nil, albumEndings[url] != .deleted { try? await model.mac?.sync() }
         }
         guard let status else { return }
         endAlbum(url, status: status)
@@ -1081,6 +1220,10 @@ final class SongsState {
     private func endAlbum(_ url: URL, failure error: Error) {
         if SongsFailure.of(error) == .pairAgain { macFailure = .pairAgain }
         guard addingAlbum?.url == url else { return }
+        // An add of the iPhone that Keep or Delete stopped.
+        if let ending = albumEndings.removeValue(forKey: url), addingAlbum?.place.onIPhone == true, let status = addingAlbum?.status {
+            return ended(url, status: status, ending: ending)
+        }
         if addingAlbum?.status?.total ?? 0 > 0 {
             addingAlbum?.status?.stop()
             addingAlbum?.status?.error = "Stopped"
@@ -1090,6 +1233,10 @@ final class SongsState {
 
     private func endAlbum(_ url: URL, status: AlbumStatus) {
         guard addingAlbum?.url == url else { return }
+        let ending = albumEndings.removeValue(forKey: url)
+        // Keep or Delete, from this iPhone or from the Mac. A Mac that finished the album before it was told to end it
+        // ended it as usual.
+        if let how = addingAlbum?.place.onIPhone == true ? ending : status.ended { return ended(url, status: status, ending: how) }
         addingAlbum?.status = status
         addingAlbum?.failed = status.error != nil
         guard status.error == nil, status.synced else { return }

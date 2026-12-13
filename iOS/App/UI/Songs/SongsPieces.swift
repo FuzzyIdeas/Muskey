@@ -251,6 +251,8 @@ struct SongsCapsuleButton: View {
 
 /// The ✕ beside a failed control, which puts it back as it was.
 struct SongsDismissButton: View {
+    /// What the ✕ does, for VoiceOver: a failure goes, or a download stops.
+    var label = "Dismiss"
     let action: () -> Void
 
     var body: some View {
@@ -263,7 +265,7 @@ struct SongsDismissButton: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Dismiss")
+        .accessibilityLabel(label)
     }
 }
 

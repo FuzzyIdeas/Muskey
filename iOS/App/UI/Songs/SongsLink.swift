@@ -217,6 +217,9 @@ private struct SongsLinkRow: View {
                 SongsDismissButton {
                     if downloadFailed { state.link = nil } else { state.dismissLinkFailure() }
                 }
+            } else if job != nil {
+                SongsDismissButton(label: "Stop the download") { state.stopLink() }
+                    .accessibilityIdentifier("link-stop")
             }
         }
         .listRowBackground(SongsLinkFill(progress: job?.progress, failed: failure != nil))
@@ -302,6 +305,9 @@ private struct SongsLinkEntryRow: View {
             if failed {
                 SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { download() }
                 SongsDismissButton { state.link = nil }
+            } else if job != nil {
+                SongsDismissButton(label: "Stop the download") { state.stopLink() }
+                    .accessibilityIdentifier("link-stop")
             }
         }
         .listRowBackground(SongsLinkFill(progress: job?.progress ?? (downloading ? track?.progress ?? 0 : nil), failed: failed))
@@ -364,6 +370,21 @@ private struct SongsLinkListHeader: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .accessibilityIdentifier("link-album-failure")
             }
+            // The ✕ of an album once songs finished: the choice goes on its own line under the album's pill, lined up
+            // with it on the right, since three buttons don't fit beside the title.
+            if let album, album.running, state.albumChoosing == url {
+                let songs = album.status?.added ?? 0
+                let count = songs == 1 ? "1 Song" : "\(spacedCount(songs)) Songs"
+                HStack(spacing: 8) {
+                    SongsCapsuleButton(title: "Keep \(count)", tint: Theme.honeyTint, textColor: Theme.honeyText) { state.endAlbum(keep: true) }
+                        .accessibilityIdentifier("link-album-keep")
+                    SongsCapsuleButton(title: "Delete \(count)", tint: Theme.redTint, textColor: Theme.redText) { state.endAlbum(keep: false) }
+                        .accessibilityIdentifier("link-album-delete")
+                    SongsCapsuleButton(title: "Continue") { state.continueAlbum() }
+                        .accessibilityIdentifier("link-album-continue")
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
             // Whether the add keeps going when Muskey leaves the screen, which depends on where it runs. It starts where
             // the title and the artist start, past the cover, and it is dimmer than the artist, since it only says
             // where the work happens.
@@ -411,6 +432,8 @@ private struct SongsLinkListHeader: View {
                 SongsDismissButton { state.playingAll = nil }
             } else if let progress = job?.progress {
                 SongsLinkProgress(progress: progress)
+                SongsDismissButton(label: "Stop the download") { state.stopPlayAll() }
+                    .accessibilityIdentifier("link-play-all-stop")
             } else {
                 SongsCapsuleButton(title: "Play all", systemImage: "play.fill", tint: Theme.honeyTint, textColor: Theme.honeyText) {
                     state.playAll(details, from: url)
@@ -446,19 +469,29 @@ private struct SongsLinkListHeader: View {
                     SongsDismissButton { state.dismissAlbum() }
                 }
             } else if album.added {
-                Pill(text: "Added", tint: Theme.sageTint, textColor: Theme.sageText)
+                let kept = album.keptSongs
+                Pill(text: kept.map { $0 == 1 ? "1 song added" : "\(spacedCount($0)) songs added" } ?? "Added", tint: Theme.sageTint, textColor: Theme.sageText)
                     .accessibilityIdentifier("link-album-added")
-            } else if let count = album.count {
-                Pill(text: count, tint: Theme.honeyTint, textColor: Theme.honeyText)
-                    .monospacedDigit()
-                    .accessibilityLabel("Adding album, \(count)")
-                    .accessibilityIdentifier("link-album-progress")
             } else {
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(height: 30)
-                    .accessibilityLabel("Adding album")
-                    .accessibilityIdentifier("link-album-progress")
+                HStack(spacing: 8) {
+                    if let count = album.count {
+                        Pill(text: count, tint: Theme.honeyTint, textColor: Theme.honeyText)
+                            .monospacedDigit()
+                            .accessibilityLabel("Adding album, \(count)")
+                            .accessibilityIdentifier("link-album-progress")
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(height: 30)
+                            .accessibilityLabel("Adding album")
+                            .accessibilityIdentifier("link-album-progress")
+                    }
+                    // The choice that the ✕ shows takes its place while it shows, and Keep or Delete hides it.
+                    if state.albumChoosing != url, !state.albumEnding(url) {
+                        SongsDismissButton(label: "Stop adding the album") { state.stopAlbum() }
+                            .accessibilityIdentifier("link-album-stop")
+                    }
+                }
             }
         } else if state.canAddAlbum(url) {
             SongsCapsuleButton(title: "Add Album", systemImage: "plus") { state.addAlbum(details, from: url) }

@@ -542,6 +542,12 @@ final class MockMac: MacService {
         return await MockServices.foundKey(song)
     }
 
+    /// Keep or Delete: the mock album ends at its next step.
+    func endAlbum(_ id: String, keep: Bool) async throws {
+        try await request()
+        MockLinks.endings[id] = keep ? .kept : .deleted
+    }
+
     /// Goes on with an album that the mock Mac started before the app was quit, from the songs that it had done.
     func watchAlbum(_ started: AlbumStatus, progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus {
         try await MockLinks.addAlbum(id: started.id, link: URL(string: started.link)!, from: started, synced: true, failing: false,

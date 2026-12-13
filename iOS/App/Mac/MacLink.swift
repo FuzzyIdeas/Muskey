@@ -1242,11 +1242,17 @@ final class MacLink: MacService {
         guard let id = job.job else { throw Failure.mac(job.error ?? "The Mac couldn't download the link") }
         progress(0)
         let deadline = Date().addingTimeInterval(15 * 60)
-        while !job.done {
-            guard Date() < deadline else { throw Failure.mac("The download took too long") }
-            try await Task.sleep(for: .milliseconds(500))
-            job = try await get("/api/job/\(id)", mac: mac)
-            if let value = job.progress { progress(min(1, value) * 0.8) }
+        do {
+            while !job.done {
+                guard Date() < deadline else { throw Failure.mac("The download took too long") }
+                try await Task.sleep(for: .milliseconds(500))
+                job = try await get("/api/job/\(id)", mac: mac)
+                if let value = job.progress { progress(min(1, value) * 0.8) }
+            }
+        } catch {
+            // The ✕ of the download, or a download that took too long: the Mac stops it and deletes its part.
+            Task { _ = try? await call("/api/cancel/\(id)", method: "POST", mac: mac) }
+            throw error
         }
         if let error = job.error { throw Failure.mac(error) }
         guard let file = job.file else { throw Failure.mac("The Mac couldn't download the link") }
@@ -1301,6 +1307,13 @@ final class MacLink: MacService {
         let status: AlbumStatus = try await post("/api/album", ["link": link.absoluteString], mac: mac)
         progress(status)
         return try await watchAlbum(status, progress: progress)
+    }
+
+    /// Keep or Delete of an album that the Mac adds: the Mac stops it, and keeps the songs that finished or deletes
+    /// every song of it. `watchAlbum` gets the status that says which, once the Mac ended it.
+    func endAlbum(_ id: String, keep: Bool) async throws {
+        guard let mac = current else { throw Failure.noMac }
+        let _: AlbumStatus = try await post("/api/album/\(id)", ["end": keep ? "keep" : "delete"], mac: mac)
     }
 
     /// Follows an album that the Mac adds, also one that it started before the app was quit. The Mac goes on adding it
