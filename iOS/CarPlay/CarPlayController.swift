@@ -213,7 +213,10 @@ final class CarPlayController: NSObject {
             return Array(all.dropFirst(albumPage * size).prefix(size))
         case .smart, .random:
             let library = model.library
-            if drawnAlbums.isEmpty { drawnAlbums = AlbumOrder.draw(all, model.settings.carPlayAlbums, plays: { library.plays(of: $0) }) }
+            if drawnAlbums.isEmpty {
+                let now = Date()
+                drawnAlbums = AlbumOrder.draw(all, model.settings.carPlayAlbums, signals: { library.smartSignals(of: $0, now: now) })
+            }
             return Array(AlbumOrder.arrange(all, drawn: drawnAlbums).prefix(size))
         }
     }

@@ -101,6 +101,8 @@ enum MacWire {
         /// The page that the song was downloaded from and its album's link, for a song that Muskey downloaded.
         var source: String?
         var albumSource: String?
+        /// When the file came to the Mac's music folder, in seconds since 1970.
+        var added: Double?
 
         /// The song as the songs face lists it. Songs without tags are grouped under their folder's name.
         func song(macID: String) -> Song {
@@ -109,7 +111,8 @@ enum MacWire {
                         artist: artist ?? folder, album: album ?? folder, trackNumber: track, discNumber: max(disc, 1),
                         duration: duration, size: size, key: key, bpm: bpm, melodyLow: melodyLow, melodyHigh: melodyHigh, contentHash: hash,
                         untagged: artist == nil, albumFromFolder: artist != nil && album == nil,
-                        sourceLink: SourceLinks.clean(source), albumSourceLink: SourceLinks.clean(albumSource))
+                        sourceLink: SourceLinks.clean(source), albumSourceLink: SourceLinks.clean(albumSource),
+                        added: added.map(Date.init(timeIntervalSince1970:)))
         }
     }
 

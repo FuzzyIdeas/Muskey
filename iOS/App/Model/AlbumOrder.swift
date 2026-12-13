@@ -45,18 +45,18 @@ enum AlbumOrder: String, CaseIterable, Sendable {
     }
 
     /// A new order for Smart or Random, as album ids.
-    static func draw(_ albums: [Album], _ order: AlbumOrder, plays: (Album) -> Int) -> [String] {
+    static func draw(_ albums: [Album], _ order: AlbumOrder, signals: (Album) -> SmartOrder.Signals) -> [String] {
         if let seed = testSeed {
             var random = SeededGenerator(state: seed)
-            return draw(albums, order, plays: plays, using: &random)
+            return draw(albums, order, signals: signals, using: &random)
         }
         var random = SystemRandomNumberGenerator()
-        return draw(albums, order, plays: plays, using: &random)
+        return draw(albums, order, signals: signals, using: &random)
     }
 
-    private static func draw(_ albums: [Album], _ order: AlbumOrder, plays: (Album) -> Int, using random: inout some RandomNumberGenerator)
-        -> [String] {
-        let drawn = order == .smart ? smart(albums, plays: plays, using: &random) : albums.shuffled(using: &random)
+    private static func draw(_ albums: [Album], _ order: AlbumOrder, signals: (Album) -> SmartOrder.Signals,
+                             using random: inout some RandomNumberGenerator) -> [String] {
+        let drawn = order == .smart ? SmartOrder.arrange(albums, signals: signals, using: &random) : albums.shuffled(using: &random)
         return drawn.map(\.id)
     }
 
@@ -87,7 +87,7 @@ enum AlbumOrder: String, CaseIterable, Sendable {
         return drawn.compactMap { byID[$0] } + albums.filter { !seen.contains($0.id) }
     }
 
-    /// Albums played often and albums never played, in turns (`SmartOrder`, which the Mac's vinyl cabinet uses too).
+    /// The Smart order with nothing known but the plays (`SmartOrder`, which the Mac's vinyl cabinet uses too).
     static func smart(_ albums: [Album], plays: (Album) -> Int, using random: inout some RandomNumberGenerator) -> [Album] {
         SmartOrder.arrange(albums, plays: plays, using: &random)
     }

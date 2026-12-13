@@ -53,6 +53,9 @@ actor WebLibrary {
         /// it downloads.
         var source: String? = nil
         var albumSource: String? = nil
+        /// When the file came to the music folder, in seconds since 1970, for the Smart order. A move of the folders
+        /// doesn't count.
+        var added: Double? = nil
     }
 
     struct Listing: Encodable, Sendable {
@@ -198,7 +201,8 @@ actor WebLibrary {
                 duration: tag?.duration ?? 0, size: stats[i]?.size ?? 0, modified: stats[i]?.modified ?? 0, hash: tag?.hash,
                 cover: tag?.cover ?? false, stems: stems, key: known?.key ?? tag?.key, bpm: known?.bpm ?? tag?.bpm,
                 melodyLow: known?.melodyLow ?? tag?.melodyLow, melodyHigh: known?.melodyHigh ?? tag?.melodyHigh,
-                source: tag?.links?.song, albumSource: tag?.links?.album
+                source: tag?.links?.song, albumSource: tag?.links?.album,
+                added: song.added == .distantPast ? nil : song.added.timeIntervalSince1970.rounded()
             ))
         }
         // The tags that the Mac's albums asked for may still be read, and the listens wait for them.

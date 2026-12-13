@@ -79,23 +79,64 @@ enum SongPlays {
     private static let key = "songPlays"
     private static let limit = 5000
     private static var counts: [String: Int] = UserDefaults.standard.dictionary(forKey: key) as? [String: Int] ?? [:]
+    /// When each file played last and its plays counted with less weight the older they are, as `[score, last]` with
+    /// the score as it was at `last` (seconds since 1970). Kept in the defaults as `songPlayTimes`.
+    private static let timesKey = "songPlayTimes"
+    private static var times: [String: [Double]] = UserDefaults.standard.dictionary(forKey: timesKey) as? [String: [Double]] ?? [:]
 
-    static func add(_ url: URL) {
+    static func add(_ url: URL, at now: Date = Date()) {
         guard url.isFileURL else { return }
-        counts[url.standardizedFileURL.path, default: 0] += 1
+        let path = url.standardizedFileURL.path
+        counts[path, default: 0] += 1
         // The songs played least go first, once the list is longer than any library plays through.
         if counts.count > limit {
             for (path, _) in counts.sorted(by: { $0.value < $1.value }).prefix(counts.count - limit) { counts[path] = nil }
         }
         UserDefaults.standard.set(counts, forKey: key)
+        times[path] = [recent(times[path], now: now) + 1, now.timeIntervalSince1970]
+        // The songs played longest ago go first.
+        if times.count > limit {
+            for (path, _) in times.sorted(by: { ($0.value.last ?? 0) < ($1.value.last ?? 0) }).prefix(times.count - limit) { times[path] = nil }
+        }
+        UserDefaults.standard.set(times, forKey: timesKey)
     }
 
     /// A song file moved after an edit of its tags, and keeps its plays.
     static func moved(from: URL, to: URL) {
-        let old = from.standardizedFileURL.path
-        guard let plays = counts.removeValue(forKey: old) else { return }
-        counts[to.standardizedFileURL.path, default: 0] += plays
-        UserDefaults.standard.set(counts, forKey: key)
+        let old = from.standardizedFileURL.path, new = to.standardizedFileURL.path
+        if let plays = counts.removeValue(forKey: old) {
+            counts[new, default: 0] += plays
+            UserDefaults.standard.set(counts, forKey: key)
+        }
+        if let time = times.removeValue(forKey: old), time.count == 2 {
+            let now = Date()
+            let last = max(time[1], times[new]?.last ?? 0)
+            times[new] = [recent(time, now: now) + recent(times[new], now: now), last]
+            UserDefaults.standard.set(times, forKey: timesKey)
+        }
+    }
+
+    private static func recent(_ time: [Double]?, now: Date) -> Double {
+        guard let time, time.count == 2 else { return 0 }
+        return SmartOrder.decayed(time[0], since: Date(timeIntervalSince1970: time[1]), now: now)
+    }
+
+    /// What the Smart order knows about an album: its plays, its plays of lately, and when it played last, from the
+    /// counts and from Recents.
+    static func signals(of album: MacAlbum, recents: [String: Date], now: Date) -> SmartOrder.Signals {
+        var signals = SmartOrder.Signals(plays: of(album, recents: Set(recents.keys)), arrived: album.added, artist: album.artist)
+        var last: Double?
+        for song in album.songs {
+            let path = song.url.standardizedFileURL.path
+            if let time = times[path], time.count == 2 {
+                signals.recentPlays += recent(time, now: now)
+                last = max(last ?? 0, time[1])
+            }
+            if let played = recents[path] { last = max(last ?? 0, played.timeIntervalSince1970) }
+        }
+        signals.lastPlayed = last.map(Date.init(timeIntervalSince1970:))
+        if !album.untagged { signals.genres = ArtistGenres.shared.genres(of: album.artist) }
+        return signals
     }
 
     /// The plays of an album's songs, and at least one for an album with a song in Recents, which covers the songs
@@ -112,7 +153,13 @@ enum SongPlays {
 
     /// The paths of the files in Recents, for `of(_:recents:)`.
     static func recentPaths() -> Set<String> {
-        Set(RecentSongs.load().lazy.filter(\.url.isFileURL).map { $0.url.standardizedFileURL.path })
+        Set(recentDates().keys)
+    }
+
+    /// When each file in Recents played last, by path, for `signals(of:recents:now:)`.
+    static func recentDates() -> [String: Date] {
+        Dictionary(RecentSongs.load().lazy.filter(\.url.isFileURL).map { ($0.url.standardizedFileURL.path, $0.played) },
+                   uniquingKeysWith: { max($0, $1) })
     }
 }
 

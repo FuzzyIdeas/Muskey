@@ -52,6 +52,8 @@ struct Song: Identifiable, Hashable, Codable, Sendable {
     /// files that it downloads.
     var sourceLink: String? = nil
     var albumSourceLink: String? = nil
+    /// When the file came to the Muskey folder or to the Mac's music folder, for the Smart order. Nil when unknown.
+    var added: Date? = nil
 
     var isLocal: Bool {
         if case .local = source { return true }

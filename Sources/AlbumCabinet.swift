@@ -232,6 +232,7 @@ struct LibraryArtist: Identifiable, Equatable {
     /// The ids of the albums in the order of the last draw of Random, which holds while the tags of new files are read
     /// and until Random is picked again.
     private var drawn: [String] = []
+    private var drawnAt = Date.distantPast
     /// The view and the order are kept for the next time, except in renders.
     fileprivate var remembers = true
     /// The album in front of the last riffle that showed.
@@ -260,6 +261,7 @@ struct LibraryArtist: Identifiable, Equatable {
     var setCover: (MacAlbum, Data) -> Void = { _, _ in }
     /// The albums are read while the library shows, and read again after a tag edit.
     private var isOpen = false
+    static let redrawAfter: TimeInterval = 30 * 60
     private var tagsObserver: NSObjectProtocol?
 
     /// Bumped on each open and close, so a read that started before stops.
@@ -290,6 +292,14 @@ struct LibraryArtist: Identifiable, Equatable {
     /// minutes, or until Albums closes.
     func open() {
         isOpen = true
+        // Smart draws again when the library opens after a while, with the first album of the draw in front, so the
+        // albums added and played since then come up.
+        let sinceDraw = Date().timeIntervalSince(drawnAt)
+        if order == .smart, !drawn.isEmpty, sinceDraw > Self.redrawAfter {
+            drawn = []
+            arrange(switching: true, fromTop: true)
+            log("albums: Smart drawn again after \(Int(sinceDraw / 60)) minutes")
+        }
         generation += 1
         let generation = generation
         reading?.cancel()
@@ -381,6 +391,11 @@ struct LibraryArtist: Identifiable, Equatable {
         status = noFolders ? .noFolders : grouped.isEmpty ? (pending > 0 ? .loading : .noSongs) : .ready
         guard changed || grouped != albums else { return }
         albums = grouped
+        // The genres of new artists, for the Smart order's albums like the music played lately.
+        if changed {
+            let artists = grouped.filter { !$0.untagged }.map(\.artist)
+            Task { await ArtistGenres.shared.fill(artists) }
+        }
         setArtists(Self.sorted(Self.artists(of: grouped), by: artistOrder))
         arrange(switching: false)
         if changed { log("albums: \(grouped.count) albums, \(artists.count) artists, \(pending) songs to read") }
@@ -403,11 +418,11 @@ struct LibraryArtist: Identifiable, Equatable {
     /// The riffle gets the albums of the view, in its order. The album in front stays in front where it can: always
     /// after a switch of the view, the order or the artist, and only while the flow stands still after a read, so a
     /// riffle that goes on isn't moved under the pointer.
-    private func arrange(switching: Bool) {
+    private func arrange(switching: Bool, fromTop: Bool = false) {
         defer { revealIfRead() }
         // Recents has no riffle, and the album that was in front before it comes back after it.
         if let id = frontAlbum?.id { keptFront = id }
-        let frontID = frontAlbum?.id ?? (switching ? keptFront : nil)
+        let frontID = fromTop ? nil : frontAlbum?.id ?? (switching ? keptFront : nil)
         if view == .artists, let id = pendingArtist, artists.contains(where: { $0.id == id }) {
             pendingArtist = nil
             artist = id
@@ -452,9 +467,10 @@ struct LibraryArtist: Identifiable, Equatable {
             return albums.sorted { $0.added > $1.added }
         case .smart, .random:
             if drawn.isEmpty {
+                drawnAt = Date()
                 if order == .smart {
-                    let recents = SongPlays.recentPaths()
-                    drawn = SmartOrder.arrange(albums) { SongPlays.of($0, recents: recents) }.map(\.id)
+                    let recents = SongPlays.recentDates(), now = Date()
+                    drawn = SmartOrder.arrange(albums, signals: { SongPlays.signals(of: $0, recents: recents, now: now) }, now: now).map(\.id)
                 } else {
                     drawn = albums.shuffled().map(\.id)
                 }

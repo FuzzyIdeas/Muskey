@@ -105,6 +105,11 @@ enum TagRekey {
         if !albums.isEmpty {
             let plays = movedCounts(library.albumPlays, albums)
             if plays != library.albumPlays { library.albumPlays = plays }
+            var times = library.albumPlayTimes
+            for (old, new) in albums {
+                if let time = times.removeValue(forKey: old), times[new] == nil { times[new] = time }
+            }
+            if times != library.albumPlayTimes { library.albumPlayTimes = times }
             var hints = library.trackHints
             for (old, new) in albums { if let hint = hints.removeValue(forKey: old), hints[new] == nil { hints[new] = hint } }
             if hints != library.trackHints { library.trackHints = hints }

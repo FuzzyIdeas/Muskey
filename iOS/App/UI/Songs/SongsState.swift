@@ -165,6 +165,13 @@ final class SongsState {
     /// The album ids of the last Smart or Random draw, which the grid keeps until the shuffle button or another order
     /// asks for a new one. Albums added after the draw come after it.
     @ObservationIgnored private var drawnAlbums: [String] = []
+    @ObservationIgnored private var drawnAt = Date.distantPast
+
+    /// Smart draws again when the app comes back after half an hour, so the albums added and played since then come up.
+    func drawAgainIfStale() {
+        guard model.settings.songsAlbums == .smart, !drawnAlbums.isEmpty, Date().timeIntervalSince(drawnAt) > 30 * 60 else { return }
+        drawAlbumsAgain()
+    }
     /// Bumped after each new draw, so the grid reads the albums again.
     private(set) var draws = 0
     /// Where the sleeve flow of Smart and Random stands, kept here so it stays after the list scrolls it away.
@@ -247,7 +254,11 @@ final class SongsState {
         let order = model.settings.songsAlbums
         guard order != .alphabetical else { return all }
         let library = model.library
-        if drawnAlbums.isEmpty { drawnAlbums = AlbumOrder.draw(all, order, plays: { library.plays(of: $0) }) }
+        if drawnAlbums.isEmpty {
+            let now = Date()
+            drawnAt = now
+            drawnAlbums = AlbumOrder.draw(all, order, signals: { library.smartSignals(of: $0, now: now) })
+        }
         return AlbumOrder.arrange(all, drawn: drawnAlbums)
     }
 
@@ -278,6 +289,9 @@ final class SongsState {
 
     init(model: AppModel) {
         self.model = model
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.drawAgainIfStale() }
+        }
         // Chained, so another part that listens to the same Mac or models still hears about changes.
         if let mac = model.mac {
             let previous = mac.onChange

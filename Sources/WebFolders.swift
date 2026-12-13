@@ -11,8 +11,19 @@ struct FolderIndex: Sendable {
         let name: String
         /// The name without case or accents, which a search is checked against.
         let search: String
+        /// When the file came to the folder. A file moved from another folder keeps the date that it was made, which
+        /// is older, so a move of the music folders doesn't count as songs added.
         let added: Date
         let folder: Int
+    }
+
+    static func arrival(_ values: URLResourceValues?) -> Date {
+        switch (values?.addedToDirectoryDate, values?.creationDate) {
+        case let (added?, created?): min(added, created)
+        case let (added?, nil): added
+        case let (nil, created?): created
+        case (nil, nil): .distantPast
+        }
     }
 
     struct Folder: Sendable {
@@ -79,7 +90,7 @@ struct FolderIndex: Sendable {
                 let name = url.deletingPathExtension().lastPathComponent
                 folders[parent].songs.append(songs.count)
                 songs.append(Song(url: url, id: id(url), name: name, search: name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil),
-                                  added: values?.addedToDirectoryDate ?? values?.creationDate ?? .distantPast, folder: parent))
+                                  added: arrival(values), folder: parent))
                 if songs.count >= limit {
                     full = true
                     break

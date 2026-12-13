@@ -187,6 +187,11 @@ final class Library {
     var recentIDs: [String] = [] { didSet { UserDefaults.standard.set(recentIDs, forKey: "recents") } }
     /// How many songs of each album started playing, by album id, counted on this iPhone.
     var albumPlays: [String: Int] = [:] { didSet { UserDefaults.standard.set(albumPlays, forKey: "albumPlays") } }
+    /// When each album played last and its plays counted with less weight the older they are, as `[score, last]` with
+    /// the score as it was at `last` (seconds since 1970), for the Smart order.
+    @ObservationIgnored var albumPlayTimes: [String: [Double]] = [:] {
+        didSet { UserDefaults.standard.set(albumPlayTimes, forKey: "albumPlayTimes") }
+    }
     /// Ids in the Queue, in play order.
     var queueIDs: [String] = [] { didSet { UserDefaults.standard.set(queueIDs, forKey: "queue") } }
     var scanning = false
@@ -210,6 +215,7 @@ final class Library {
     init() {
         recentIDs = UserDefaults.standard.stringArray(forKey: "recents") ?? []
         albumPlays = UserDefaults.standard.dictionary(forKey: "albumPlays") as? [String: Int] ?? [:]
+        albumPlayTimes = UserDefaults.standard.dictionary(forKey: "albumPlayTimes") as? [String: [Double]] ?? [:]
         queueIDs = UserDefaults.standard.stringArray(forKey: "queue") ?? []
         trackHints = UserDefaults.standard.dictionary(forKey: "albumTrackHints") as? [String: [String: Int]] ?? [:]
     }
@@ -247,6 +253,9 @@ final class Library {
         }
         artists = Self.artists(of: hidden.isEmpty ? shown : shown.filter { !hides($0) }, shelves: shelves, hints: trackHints)
         generation += 1
+        // The genres of new artists, for the Smart order's albums like the music played lately.
+        let names = artists.flatMap(\.albums).filter { !$0.untagged }.map(\.artist)
+        Task { await ArtistGenres.shared.fill(names) }
     }
 
     /// The Mac songs that have no copy in the iPhone's Muskey folder. A sync copies the Mac's Synced folder to the
@@ -315,7 +324,24 @@ final class Library {
         recentIDs.removeAll { $0 == song.id }
         recentIDs.insert(song.id, at: 0)
         if recentIDs.count > 50 { recentIDs.removeLast(recentIDs.count - 50) }
-        albumPlays[albumID(of: song), default: 0] += 1
+        let id = albumID(of: song), now = Date()
+        albumPlays[id, default: 0] += 1
+        albumPlayTimes[id] = [recentPlays(albumPlayTimes[id], now: now) + 1, now.timeIntervalSince1970]
+    }
+
+    private func recentPlays(_ time: [Double]?, now: Date) -> Double {
+        guard let time, time.count == 2 else { return 0 }
+        return SmartOrder.decayed(time[0], since: Date(timeIntervalSince1970: time[1]), now: now)
+    }
+
+    /// What the Smart order knows about an album: its plays, its plays of lately, when it played last and when its
+    /// newest song came to the library.
+    func smartSignals(of album: Album, now: Date) -> SmartOrder.Signals {
+        let time = albumPlayTimes[album.id]
+        return SmartOrder.Signals(plays: plays(of: album), recentPlays: recentPlays(time, now: now),
+                                  lastPlayed: time.flatMap { $0.count == 2 ? Date(timeIntervalSince1970: $0[1]) : nil },
+                                  arrived: album.songs.compactMap(\.added).max(), artist: album.artist,
+                                  genres: album.untagged ? [] : ArtistGenres.shared.genres(of: album.artist))
     }
 
     /// How often an album played: its counted plays, and at least one for an album with a song in Recents, which
@@ -405,10 +431,12 @@ final class Library {
     /// Lists the folder and reads the tags of new and changed files, four at a time. Returns the new index and how many
     /// files were read.
     nonisolated static func scan(_ root: URL, previous: [String: ScannedFile]) async -> ([String: ScannedFile], Int) {
-        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey, .creationDateKey]
         let rootPath = root.standardizedFileURL.path
         var scanned: [String: ScannedFile] = [:]
         var changed: [(file: URL, rel: String, size: Int64, modified: Double)] = []
+        // When each file came to the folder, for the Smart order. It changes without a new modification date.
+        var created: [String: Date] = [:]
         // Hidden files are left out: the Trash, where the folder sync puts the songs it replaces or removes, and songs
         // that are still being written under a hidden name.
         let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])?.allObjects as? [URL] ?? []
@@ -418,6 +446,7 @@ final class Library {
             let rel = String(file.standardizedFileURL.path.dropFirst(rootPath.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             let size = Int64(values?.fileSize ?? 0)
             let modified = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
+            created[rel] = values?.creationDate
             if let known = previous[rel], known.size == size, known.modified == modified {
                 scanned[rel] = known
             } else {
@@ -439,6 +468,7 @@ final class Library {
                 add()
             }
         }
+        for (rel, date) in created { scanned[rel]?.song.added = date }
         return (scanned, changed.count)
     }
 

@@ -2167,6 +2167,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     if !ok { failures += 1 }
                     print((ok ? "PASS  " : "FAIL  ") + line)
                 }
+                SmartOrderSelfTest.run { ok, line in
+                    if !ok { failures += 1 }
+                    print((ok ? "PASS  " : "FAIL  ") + line)
+                }
             }
             exit(failures)
         }
