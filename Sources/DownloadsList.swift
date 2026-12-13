@@ -81,8 +81,11 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
             suggested.insert(song.id)
             let url = store.url(of: song)
             let tags = tags[song.id] ?? TagEdit.Tags()
+            let store = store
             Task { @MainActor [weak self] in
-                let suggestions = await TagSuggest.suggest(for: url, tags: tags, page: song.page, online: Preferences.shared.onlineKeys)
+                // The page's year, read again for a song that waited before Muskey kept it.
+                let page = await store.page(of: song, tags: tags)
+                let suggestions = await TagSuggest.suggest(for: url, tags: tags, page: page, online: Preferences.shared.onlineKeys)
                 self?.table.suggest(suggestions, for: song.id)
             }
         }

@@ -305,6 +305,31 @@ enum AlbumNames {
         return counts.max { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }?.key
     }
 
+    /// The year of an album from the pages of its songs: the year that most pages say their song came out in, or when
+    /// no page says, the year that most of the videos were uploaded in. Upload years never outvote release years.
+    static func albumYear(_ pages: [PageDates?]) -> Int? {
+        year(pages.map { $0?.released }) ?? year(pages.map { $0?.uploaded })
+    }
+
+    // MARK: Years
+
+    /// The year of a date as pages and Spotify write it: `2023`, `2023-03-14`, `2023-03`, or yt-dlp's `20230314`. Nil
+    /// for any other text, and for a year before 1800 or after next year.
+    static func year(of date: String?) -> Int? {
+        guard let date = date?.trimmingCharacters(in: .whitespaces), date.count >= 4 else { return nil }
+        let digit = { (c: Character) in c.isASCII && c.isNumber }
+        let head = date.prefix(4), rest = date.dropFirst(4)
+        guard head.allSatisfy(digit), rest.isEmpty || rest.first == "-" || (rest.count == 4 && rest.allSatisfy(digit)) else { return nil }
+        return plausibleYear(Int(head))
+    }
+
+    /// The year, when it can be the year of a song: from 1800 to next year.
+    static func plausibleYear(_ year: Int?) -> Int? {
+        guard let year else { return nil }
+        let next = Calendar(identifier: .gregorian).component(.year, from: Date()) + 1
+        return (1800 ... next).contains(year) ? year : nil
+    }
+
     // MARK: Matching
 
     /// A song's title in letters and digits only, without what streaming sites add to it, for telling whether the
@@ -521,4 +546,50 @@ enum AlbumNames {
         }
         return folder.appending(path: "\(stem) \(UUID().uuidString.prefix(6)).\(ext)")
     }
+}
+
+/// The dates that yt-dlp gives for a page, as its JSON names them (`--write-info-json`, `--dump-single-json`, or a
+/// `--print` of these fields), for the year of a downloaded song. Each field is read on its own, so a field of another
+/// type is left out instead of failing the whole read.
+struct PageDates: Codable, Equatable, Sendable {
+    var releaseYear: Int?
+    /// `20230314`, when the song came out, which music sites and labels give.
+    var releaseDate: String?
+    /// `20230314`, when the video was uploaded, which can be years after the song came out.
+    var uploadDate: String?
+
+    enum CodingKeys: String, CodingKey {
+        case releaseYear = "release_year"
+        case releaseDate = "release_date"
+        case uploadDate = "upload_date"
+    }
+
+    init(releaseYear: Int? = nil, releaseDate: String? = nil, uploadDate: String? = nil) {
+        self.releaseYear = releaseYear
+        self.releaseDate = releaseDate
+        self.uploadDate = uploadDate
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        func text(_ key: CodingKeys) -> String? {
+            if let text = try? values.decodeIfPresent(String.self, forKey: key) { return text }
+            return (try? values.decodeIfPresent(Int.self, forKey: key)).flatMap { $0.map(String.init) }
+        }
+        releaseYear = (try? values.decodeIfPresent(Int.self, forKey: .releaseYear)) ?? text(.releaseYear).flatMap { Int($0) }
+        releaseDate = text(.releaseDate)
+        uploadDate = text(.uploadDate)
+    }
+
+    /// The dates in yt-dlp's JSON about a page, or nil when it isn't JSON.
+    static func read(_ json: Data) -> PageDates? {
+        try? JSONDecoder().decode(PageDates.self, from: json)
+    }
+
+    /// The year that the page says the song came out in: its release year, or else its release date.
+    var released: Int? { AlbumNames.plausibleYear(releaseYear) ?? AlbumNames.year(of: releaseDate) }
+    /// The year that the video was uploaded in.
+    var uploaded: Int? { AlbumNames.year(of: uploadDate) }
+    /// The release year, the release date, then the upload date.
+    var year: Int? { released ?? uploaded }
 }

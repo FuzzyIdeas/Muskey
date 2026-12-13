@@ -193,11 +193,27 @@ def _thumbnails(thumbnails):
     return [{'url': t['url'], 'width': t.get('width')} for t in thumbnails or [] if isinstance(t, dict) and t.get('url')]
 
 
+def _dates(info):
+    """The dates that the year of a song is read from, with the types that the app decodes: the release year as a
+    number, and the release and upload dates as text like `20230314`. A value of another kind is left out."""
+    year = info.get('release_year')
+    try:
+        year = int(year) if year is not None else None
+    except (TypeError, ValueError):
+        year = None
+
+    def text(value):
+        return str(value) if isinstance(value, (str, int)) and not isinstance(value, bool) else None
+
+    return {'release_year': year, 'release_date': text(info.get('release_date')), 'upload_date': text(info.get('upload_date'))}
+
+
 def _page(info, with_entries=True):
     """The parts of yt-dlp's answer that the app reads, as `yt-dlp --dump-single-json` names them."""
     page = {key: info.get(key) for key in (
         '_type', 'id', 'title', 'track', 'artist', 'album', 'uploader', 'channel', 'duration', 'thumbnail', 'url',
         'webpage_url', 'playlist_count', 'extractor_key', 'ie_key')}
+    page.update(_dates(info))
     page['thumbnails'] = _thumbnails(info.get('thumbnails'))
     if with_entries and info.get('entries') is not None:
         page['entries'] = [_page(entry, with_entries=False) for entry in list(info['entries'])[:MAX_ENTRIES] if entry]

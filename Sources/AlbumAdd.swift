@@ -207,9 +207,7 @@ enum AlbumDownload {
         var upload_date: String?
         var duration: Double?
 
-        /// The year that the song was released in, or nil when the page doesn't say: the upload date of a video is
-        /// often years after the song.
-        var year: Int? { release_year ?? release_date.flatMap { Int($0.prefix(4)) } }
+        var dates: PageDates { PageDates(releaseYear: release_year, releaseDate: release_date, uploadDate: upload_date) }
     }
 
     private static let progressTag = "muskey-progress ", infoTag = "muskey-info ", fileTag = "muskey-file "
@@ -578,16 +576,23 @@ final class AlbumJob: @unchecked Sendable {
         for worker in workers { await worker.value }
         guard !job.cancelled else { return stop(job) }
 
-        // The year that the pages give, the same for every song, once they are all known.
+        // The year of the album, the same for every song, once the pages are all known: Spotify's for an album that
+        // Noiseblend knows, else the year that most pages say their songs came out in, else the year that most of them
+        // were uploaded in. The songs of a playlist that isn't an album keep the year of their own page.
         let downloaded = state.downloaded
-        let year = AlbumNames.year(downloaded.values.map { $0.info?.year })
+        let kind = AlbumNames.kind(of: job.link)
+        var year: Int?
+        if kind == .spotifyAlbum, OnlineLinks.allowed {
+            year = await NoiseblendMatch.shared.releaseYear(album: plan.title, artist: LyricsFinder.firstArtistName(plan.artist))
+        }
+        if year == nil, kind != .youtubePlaylist { year = AlbumNames.albumYear(downloaded.values.map { $0.info?.dates }) }
         let art = await cover
         var added = 0
         for index in downloaded.keys.sorted() {
             guard !job.cancelled else { return stop(job) }
-            guard let (file, _) = downloaded[index] else { continue }
+            guard let (file, info) = downloaded[index] else { continue }
             var tags = plan.songs[index].tags
-            tags.year = year
+            tags.year = kind == .youtubePlaylist ? info?.dates.year : year
             tags.discs = max(tags.discs, discs)
             tags.links = SourceLinks.Pair(song: plan.songs[index].page ?? plan.songs[index].link, album: job.link)
             if let target = await AlbumNames.write(file, tags: tags, cover: art, to: folder.appending(path: names[index])) {

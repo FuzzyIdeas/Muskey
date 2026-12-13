@@ -15,6 +15,9 @@ struct WaitingSong: Codable, Identifiable, Equatable, Sendable {
     /// The title of the page and its channel, which the suggestions read again after a relaunch.
     var pageTitle: String?
     var channel: String?
+    /// The page's release and upload dates, for the suggested year. Nil until they are read: songs downloaded before
+    /// Muskey kept them have their page read again once.
+    var dates: PageDates?
     var added: Date
     /// The Add Album job that the song came with, and the album's name, for songs of an album.
     var album: String?
@@ -28,7 +31,7 @@ struct WaitingSong: Codable, Identifiable, Equatable, Sendable {
 
     var page: TagSuggest.Page? {
         guard let pageTitle, !pageTitle.isEmpty else { return nil }
-        return TagSuggest.Page(title: pageTitle, channel: channel, link: link.flatMap(URL.init(string:)))
+        return TagSuggest.Page(title: pageTitle, channel: channel, link: link.flatMap(URL.init(string:)), year: dates?.year)
     }
 }
 
@@ -139,7 +142,8 @@ struct WaitingSong: Codable, Identifiable, Equatable, Sendable {
 
     /// Adds a song whose file is in the folder of the waiting downloads already.
     @discardableResult
-    func add(_ file: URL, link: String?, site: String?, pageTitle: String?, channel: String?, album: String? = nil, albumTitle: String? = nil) -> WaitingSong? {
+    func add(_ file: URL, link: String?, site: String?, pageTitle: String?, channel: String?, dates: PageDates? = nil, album: String? = nil,
+             albumTitle: String? = nil) -> WaitingSong? {
         load()
         let root = TagEdit.resolved(folder).path + "/"
         let path = TagEdit.resolved(file).path
@@ -149,8 +153,8 @@ struct WaitingSong: Codable, Identifiable, Equatable, Sendable {
         }
         let relative = String(path.dropFirst(root.count))
         if let known = songs.first(where: { $0.file == relative }) { return known }
-        let song = WaitingSong(id: Self.newID(), file: relative, link: link, site: site, pageTitle: pageTitle, channel: channel, added: Date(), album: album,
-                               albumTitle: albumTitle)
+        let song = WaitingSong(id: Self.newID(), file: relative, link: link, site: site, pageTitle: pageTitle, channel: channel, dates: dates, added: Date(),
+                               album: album, albumTitle: albumTitle)
         songs.insert(song, at: 0)
         save()
         log.info("downloads: a song waits for Keep\(album == nil ? "" : " with its album", privacy: .public), \(self.songs.count) waiting")
@@ -170,6 +174,49 @@ struct WaitingSong: Codable, Identifiable, Equatable, Sendable {
         guard songs[index].typed != typed else { return }
         songs[index].typed = typed
         save()
+    }
+
+    // MARK: The page's year
+
+    /// The last read of a page's dates, which the next one waits for, so the songs of a long list never start a yt-dlp
+    /// each at once.
+    private var datesRead: Task<Void, Never>?
+
+    /// The page that the suggestions of a waiting song read, with its year. A song that waited before Muskey kept the
+    /// dates of its page, whose file has no year, has its page read once with yt-dlp. Spotify songs, songs of albums
+    /// and links to files are left as they are, and a page that couldn't be read is read again after a relaunch.
+    func page(of song: WaitingSong, tags: TagEdit.Tags) async -> TagSuggest.Page? {
+        guard let page = song.page else { return nil }
+        guard song.dates == nil, tags.year?.trimmingCharacters(in: .whitespaces).isEmpty != false, song.album == nil,
+              let link = song.link, Spotify.uri(from: link) == nil, !LinkAdder.direct(link), let downloader = Downloader.find()
+        else { return page }
+        let previous = datesRead
+        let read = Task { @MainActor () -> PageDates? in
+            await previous?.value
+            return await Self.readDates(link, downloader: downloader)
+        }
+        datesRead = Task { _ = await read.value }
+        guard let dates = await read.value else { return page }
+        if let index = songs.firstIndex(where: { $0.id == song.id }) {
+            songs[index].dates = dates
+            save()
+        }
+        var dated = page
+        dated.year = dates.year
+        return dated
+    }
+
+    /// The release and upload dates of a page, read with yt-dlp without downloading anything.
+    nonisolated static func readDates(_ link: String, downloader: URL) async -> PageDates? {
+        let arguments = ["--ignore-config", "--no-warnings", "--skip-download", "--no-playlist", "--playlist-items", "1",
+                         "--print", "%(.{release_year,release_date,upload_date})j", "--", link]
+        let result = await LinkReader.run(downloader, arguments, seconds: 40)
+        guard result.status == 0 else {
+            log.info("downloads: the dates of a page couldn't be read: \(result.error, privacy: .public)")
+            return nil
+        }
+        let line = String(decoding: result.output, as: UTF8.self).split(separator: "\n").last { $0.hasPrefix("{") }
+        return line.flatMap { PageDates.read(Data($0.utf8)) }
     }
 
     // MARK: Remove and Keep

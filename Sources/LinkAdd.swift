@@ -230,13 +230,17 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
         var cover = await AlbumReader.cover(names?.cover.map { [AlbumNames.largeSpotifyCover($0), $0] } ?? [])
         if cover == nil, let artwork = song.artwork, let data = try? Data(contentsOf: URL(fileURLWithPath: artwork)) { cover = AlbumNames.coverJPEG(data) }
         if cover == nil { cover = own.cover.flatMap { AlbumNames.coverJPEG($0) } }
+        let duration = try? await AVURLAsset(url: source).load(.duration).seconds
+        let year = await LinkYear.resolve(own: own.year, title: title, artist: artist, album: album, duration: duration, page: song.dates,
+                                          online: OnlineLinks.allowed)
         // The link that was copied is kept as the song's link: a Spotify song keeps its page on Spotify rather than the search
         // that it downloaded from.
-        let items = Self.metadata(title: title, artist: artist, album: album, cover: cover) + SourceLinks.items(SourceLinks.Pair(song: link))
+        let items = Self.metadata(title: title, artist: artist, album: album, year: year, cover: cover) + SourceLinks.items(SourceLinks.Pair(song: link))
         guard let written = await AlbumNames.write(source, metadata: items, to: target) else { return failed(link) }
         if let waiting {
-            // The page's title and channel, which the suggestions of the Downloads list read.
-            waiting.add(written, link: link, site: LinkParse.siteName(link), pageTitle: song.title ?? names?.title, channel: song.artist)
+            // The page's title, channel and dates, which the suggestions of the Downloads list read.
+            waiting.add(written, link: link, site: LinkParse.siteName(link), pageTitle: song.title ?? names?.title, channel: song.artist,
+                        dates: song.dates ?? PageDates())
             log.info("\(String(format: "downloaded the song of a link in %.1f s, waiting for Keep, cover %@", Date().timeIntervalSince(started), cover == nil ? "missing" : "written"), privacy: .public)")
             return added(written, waits: true)
         }
@@ -414,8 +418,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
     }
 
     /// The tags that the iPhone writes for the song of a link: no track number, so it goes in the artist's Singles or
-    /// Live until four songs of its album are in the library.
-    nonisolated static func metadata(title: String, artist: String?, album: String?, cover: Data?) -> [AVMetadataItem] {
+    /// Live until four songs of its album are in the library. The year is written as `LinkYear` picks it.
+    nonisolated static func metadata(title: String, artist: String?, album: String?, year: String? = nil, cover: Data?) -> [AVMetadataItem] {
         func item(_ identifier: AVMetadataIdentifier, _ value: (any NSCopying & NSObjectProtocol)?) -> AVMetadataItem? {
             guard let value else { return nil }
             let item = AVMutableMetadataItem()
@@ -429,13 +433,14 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
             item(.commonIdentifierTitle, title as NSString),
             item(.commonIdentifierArtist, text(artist)),
             item(.commonIdentifierAlbumName, text(album)),
+            item(.iTunesMetadataReleaseDate, text(year)),
             item(.commonIdentifierArtwork, cover as NSData?),
             item(.iTunesMetadataEncodingTool, AlbumNames.encoder as NSString),
         ].compactMap { $0 }
     }
 
-    /// The title, artist, album and cover that a downloaded file carries, which a link to a file keeps.
-    nonisolated static func tags(of file: URL) async -> (title: String?, artist: String?, album: String?, cover: Data?) {
+    /// The title, artist, album, year and cover that a downloaded file carries, which a link to a file keeps.
+    nonisolated static func tags(of file: URL) async -> (title: String?, artist: String?, album: String?, year: String?, cover: Data?) {
         let common = (try? await AVURLAsset(url: file).load(.commonMetadata)) ?? []
         func string(_ key: AVMetadataKey) async -> String? {
             guard let item = AVMetadataItem.metadataItems(from: common, withKey: key, keySpace: .common).first,
@@ -444,7 +449,9 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
             return value
         }
         let art = AVMetadataItem.metadataItems(from: common, withKey: AVMetadataKey.commonKeyArtwork, keySpace: .common).first
-        return (await string(.commonKeyTitle).map(SongName.title), await string(.commonKeyArtist), await string(.commonKeyAlbumName),
+        // The year as the tag editor reads it, from the tags of M4A and MP3 files.
+        let year = (try? await TagEdit.read(file))?.year
+        return (await string(.commonKeyTitle).map(SongName.title), await string(.commonKeyArtist), await string(.commonKeyAlbumName), year,
                 art == nil ? nil : try? await art?.load(.dataValue))
     }
 }

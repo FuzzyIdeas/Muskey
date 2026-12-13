@@ -35,6 +35,8 @@ struct PhoneDownload: Sendable {
     var expectedDuration: Double?
     var format: String
     var byYTDLP: Bool
+    /// The page's release and upload dates, for the year of a song of an album.
+    var dates: PageDates? = nil
 }
 
 @MainActor
@@ -63,9 +65,10 @@ final class PhoneLinks: PhoneLinkService {
     /// it as a tagged M4A and adds it to the library. iOS gives an app some time to finish when it leaves the screen,
     /// and the download asks for it, so a song keeps downloading while another app is in front.
     /// With `keeping`, the audio downloads into that folder, which a download that stops leaves as it is, and the next
-    /// download of the same song goes on from the part that it holds.
+    /// download of the same song goes on from the part that it holds. With `lookups` (the Online key lookup setting of
+    /// the paired Mac), Noiseblend is asked for the year of the song's album.
     func timedDownload(link: URL, names: MacWire.LinkNames?, into destination: URL? = nil, addToLibrary: Bool = true, keeping: URL? = nil,
-                       progress: @Sendable @escaping (Double) -> Void) async throws -> PhoneDownload {
+                       lookups: Bool = OnlineLinks.allowed, progress: @Sendable @escaping (Double) -> Void) async throws -> PhoneDownload {
         let started = Date()
         let background = UIApplication.shared.beginBackgroundTask(withName: "Download a song") {}
         defer { if background != .invalid { UIApplication.shared.endBackgroundTask(background) } }
@@ -106,7 +109,10 @@ final class PhoneLinks: PhoneLinkService {
             bytes = Int64((try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         }
 
-        let named = Self.names(names, page: page, link: link)
+        var named = Self.names(names, page: page, link: link)
+        let own = (try? await TagEdit.read(source))?.year
+        named.year = await LinkYear.resolve(own: own, title: named.title, artist: named.artist, album: named.album, duration: page.duration ?? audio.duration,
+                                            page: page.dates, online: lookups)
         let cover = await Self.coverJPEG(named.cover)
         let ext = source.pathExtension.isEmpty ? (audio.ext ?? "m4a") : source.pathExtension
         let file = try await LinkFile.finish(source, ext: ext, names: named, cover: cover, into: destination ?? Library.folder)
@@ -115,7 +121,7 @@ final class PhoneLinks: PhoneLinkService {
         progress(1)
         let result = PhoneDownload(file: file, bytes: bytes, fetchSeconds: fetchSeconds, waitSeconds: waitSeconds, totalSeconds: Date().timeIntervalSince(started),
                                    duration: duration, expectedDuration: page.duration ?? audio.duration,
-                                   format: "\(audio.formatID ?? "?") \(audio.ext ?? "?") \(audio.protocol ?? "?")", byYTDLP: byYTDLP)
+                                   format: "\(audio.formatID ?? "?") \(audio.ext ?? "?") \(audio.protocol ?? "?")", byYTDLP: byYTDLP, dates: page.dates)
         log.notice("downloaded \(file.lastPathComponent, privacy: .public): \(bytes, privacy: .public) bytes in \(String(format: "%.2f", fetchSeconds), privacy: .public) s, \(String(format: "%.1f", duration), privacy: .public) s long")
         return result
     }
@@ -151,6 +157,12 @@ final class PhoneLinks: PhoneLinkService {
         defer { run.end() }
         run.send()
         let cover = await Self.albumCover(details)
+        // The album's year: Spotify's for an album that Noiseblend knows, else the first year that a song's page says
+        // the song came out in, as each song is written once it downloads. The songs of a playlist that isn't an album
+        // keep the year of their own page.
+        let kind = AlbumNames.kind(of: link.absoluteString)
+        var albumYear: Int?
+        if kind == .spotifyAlbum, OnlineLinks.allowed { albumYear = await NoiseblendMatch.shared.releaseYear(album: album, artist: albumArtist) }
         for index in run.status.remaining {
             if Task.isCancelled { return run.stop("it was stopped", kept: [:]) }
             guard let url = URL(string: entries[index].link) else {
@@ -162,11 +174,13 @@ final class PhoneLinks: PhoneLinkService {
             let from = run.status.tracks?[index].progress ?? 0
             run.downloading(index)
             do {
-                let song = try await timedDownload(link: url, names: nil, into: work, addToLibrary: false, keeping: keeping) { part in
+                let song = try await timedDownload(link: url, names: nil, into: work, addToLibrary: false, keeping: keeping, lookups: false) { part in
                     Task { @MainActor in run.part(index, max(part, from)) }
                 }
+                if kind != .youtubePlaylist, albumYear == nil { albumYear = song.dates?.released }
                 let tags = AlbumTags(title: songs[index].title, artist: songs[index].artist ?? albumArtist, album: album, albumArtist: albumArtist,
                                      track: index + 1, tracks: entries.count,
+                                     year: kind == .youtubePlaylist ? song.dates?.year : albumYear ?? song.dates?.year,
                                      links: SourceLinks.Pair(song: SourceLinks.songSource(link: entries[index].link, uri: entries[index].uri),
                                                              album: link.absoluteString))
                 let target = Library.folder.appending(path: places[index])

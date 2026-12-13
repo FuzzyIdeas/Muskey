@@ -558,6 +558,8 @@ final class FilePlayer {
         /// The name of the file that a link points to, which names a song whose file carries no title. Without it, such
         /// a song is named by its file, which for a link is a file of Muskey's cache.
         var name: String?
+        /// The release and upload dates of a link's page, for the year that the song is tagged with.
+        var dates: PageDates?
     }
 
     /// Counts the songs handed to Muskey Player and the cancels, so a song that was cancelled while the other players
@@ -1012,9 +1014,12 @@ final class LinkDownload: NSObject, URLSessionDownloadDelegate {
         let ok = await Self.remux(source, to: target)
         if ok { try? FileManager.default.removeItem(at: source) }
         let infoURL = folder.appending(path: "\(base).download.info.json")
-        let info = (try? Data(contentsOf: infoURL)).flatMap { try? JSONDecoder().decode(PageInfo.self, from: $0) }
+        let infoData = try? Data(contentsOf: infoURL)
+        let info = infoData.flatMap { try? JSONDecoder().decode(PageInfo.self, from: $0) }
         try? FileManager.default.removeItem(at: infoURL)
         var song = FilePlayer.Song(path: ok ? target.path : file)
+        // Read apart from the names, so a date of an unexpected type never loses the title and the cover.
+        song.dates = infoData.flatMap(PageDates.read)
         if let info {
             let named = info.song
             song.title = named.title.map(SongName.title)

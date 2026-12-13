@@ -532,7 +532,11 @@ extension DetectedKey {
                 let artist = names?.artist.flatMap { $0.isEmpty ? nil : $0 } ?? song.artist
                 let album = names?.album.flatMap { $0.isEmpty ? nil : $0 }
                 let kept = SourceLinks.Pair(song: links?.song ?? url.absoluteString, album: links?.album)
-                if !(await Self.tagged(source, title: title, artist: artist, album: album, cover: cover, links: kept, to: out)) {
+                let own = (try? await TagEdit.read(source))?.year
+                let duration = try? await AVURLAsset(url: source).load(.duration).seconds
+                let year = await LinkYear.resolve(own: own, title: title, artist: artist, album: album, duration: duration, page: song.dates,
+                                                  online: OnlineLinks.allowed)
+                if !(await Self.tagged(source, title: title, artist: artist, album: album, year: year, cover: cover, links: kept, to: out)) {
                     try? FileManager.default.removeItem(at: out)
                     try FileManager.default.copyItem(at: source, to: out)
                 }
@@ -547,8 +551,8 @@ extension DetectedKey {
     }
 
     /// Writes an M4A again with tags, without encoding it again. False for other formats or when the export fails.
-    nonisolated static func tagged(_ source: URL, title: String, artist: String?, album: String? = nil, cover: String?, links: SourceLinks.Pair? = nil,
-                                   to out: URL) async -> Bool {
+    nonisolated static func tagged(_ source: URL, title: String, artist: String?, album: String? = nil, year: String? = nil, cover: String?,
+                                   links: SourceLinks.Pair? = nil, to out: URL) async -> Bool {
         guard source.pathExtension.lowercased() == "m4a",
               let export = AVAssetExportSession(asset: AVURLAsset(url: source), presetName: AVAssetExportPresetPassthrough)
         else { return false }
@@ -563,6 +567,12 @@ extension DetectedKey {
         if let artist { items.append(item(.commonKeyArtist, artist as NSString)) }
         if let album { items.append(item(.commonKeyAlbumName, album as NSString)) }
         if let cover, let data = try? Data(contentsOf: URL(fileURLWithPath: cover)) { items.append(item(.commonKeyArtwork, data as NSData)) }
+        if let year, !year.isEmpty {
+            let released = AVMutableMetadataItem()
+            released.identifier = .iTunesMetadataReleaseDate
+            released.value = year as NSString
+            items.append(released)
+        }
         let encoder = AVMutableMetadataItem()
         encoder.identifier = .iTunesMetadataEncodingTool
         encoder.value = AlbumNames.encoder as NSString

@@ -57,13 +57,23 @@ struct YTDLPPage: Decodable, Equatable, Sendable {
     var playlistCount: Int?
     var entries: [YTDLPPage]?
     var audio: YTDLPAudio?
+    /// The release year, and the release and upload dates as `20230314`, which `muskey_ytdlp.py` sends with these types.
+    var releaseYear: Int?
+    var releaseDate: String?
+    var uploadDate: String?
 
     enum CodingKeys: String, CodingKey {
         case type = "_type"
         case id, title, track, artist, album, uploader, channel, duration, thumbnail, thumbnails, url, entries, audio
         case webpageURL = "webpage_url"
         case playlistCount = "playlist_count"
+        case releaseYear = "release_year"
+        case releaseDate = "release_date"
+        case uploadDate = "upload_date"
     }
+
+    /// The dates that the year of the song is read from.
+    var dates: PageDates { PageDates(releaseYear: releaseYear, releaseDate: releaseDate, uploadDate: uploadDate) }
 }
 
 /// The address of a song's audio and the headers that it is downloaded with.

@@ -32,16 +32,19 @@ enum TagSuggest {
         var spotify: URL?
     }
 
-    /// What the download's page said about the song: the video's title and its channel.
+    /// What the download's page said about the song: the video's title, its channel, and the year from its release or
+    /// upload date.
     struct Page: Sendable {
         var title: String
         var channel: String?
         var link: URL?
+        var year: Int?
 
-        init(title: String, channel: String? = nil, link: URL? = nil) {
+        init(title: String, channel: String? = nil, link: URL? = nil, year: Int? = nil) {
             self.title = title
             self.channel = channel
             self.link = link
+            self.year = year
         }
     }
 
@@ -91,7 +94,28 @@ enum TagSuggest {
         if !song.title.isEmpty, song.title != tags.title { change.title = song.title }
         if let artist = song.artist, !artist.isEmpty, artist != tags.artist { change.artist = artist }
         if tags.link == nil, let link = page.link?.absoluteString { change.link = link }
+        // A year that the file has is never replaced by the page's, which is often only the date of the upload.
+        if tags.year?.trimmingCharacters(in: .whitespaces).isEmpty != false, let year = AlbumNames.plausibleYear(page.year) { change.year = String(year) }
         return change.isEmpty ? nil : Suggestion(source: .page, change: change)
+    }
+}
+
+// MARK: Years of downloads
+
+/// The year that a song downloaded from a link is tagged with, the same on the Mac and on the iPhone.
+enum LinkYear {
+    /// The year that the file has already, as it writes it (a whole date stays whole); else the release year of the
+    /// album of the Spotify track that Noiseblend matched; else the page's release year, release date, then upload date.
+    static func pick(own: String?, album: Int?, page: PageDates?) -> String? {
+        if let own = own?.trimmingCharacters(in: .whitespaces), !own.isEmpty { return own }
+        return (AlbumNames.plausibleYear(album) ?? page?.year).map(String.init)
+    }
+
+    /// `pick`, asking Noiseblend only when the file has no year and `online` (the Online key lookup setting) is on.
+    static func resolve(own: String?, title: String, artist: String?, album: String?, duration: Double?, page: PageDates?, online: Bool) async -> String? {
+        if let own = own?.trimmingCharacters(in: .whitespaces), !own.isEmpty { return own }
+        let matched = online ? await NoiseblendMatch.shared.albumYear(title: title, artist: artist, album: album, duration: duration) : nil
+        return pick(own: nil, album: matched, page: page)
     }
 }
 
@@ -151,6 +175,51 @@ actor NoiseblendMatch {
         let name: String
         let genres: [String]?
         let followers: Int?
+    }
+
+    /// The answer of `/api/v1/album`.
+    struct AlbumInfo: Decodable {
+        let name: String
+        let releaseDate: String?
+        let artists: [Match.Artist]?
+    }
+
+    private static let album = URL(string: "https://www.noiseblend.com/api/v1/album")!
+
+    /// The release year of the album of the Spotify track that Noiseblend matches to a song, or nil when it doesn't
+    /// know the song or isn't sure of it.
+    func albumYear(title: String, artist: String?, album: String?, duration: Double?) async -> Int? {
+        var query = [URLQueryItem(name: "title", value: title)]
+        if let artist, !artist.isEmpty { query.append(URLQueryItem(name: "artist", value: artist)) }
+        if let album, !album.isEmpty { query.append(URLQueryItem(name: "album", value: album)) }
+        if let duration, duration > 0 { query.append(URLQueryItem(name: "duration", value: String(Int(duration.rounded())))) }
+        guard let data = await get(Self.match, query), let found = try? JSONDecoder().decode(Match.self, from: data) else { return nil }
+        return Self.albumYear(found, artist: artist, duration: duration)
+    }
+
+    /// The release year of a match's album, as sure as a suggestion has to be: a score of at least `minimumScore`, a
+    /// length within 30 seconds of the song's, and among its artists the song's first artist when the song names one.
+    static func albumYear(_ found: Match, artist: String?, duration: Double?) -> Int? {
+        guard found.score >= minimumScore else { return nil }
+        if let length = found.track.durationMs, let duration, duration > 0, abs(Double(length) / 1000 - duration) > 30 { return nil }
+        if let artist, !artist.isEmpty, !found.artists.contains(where: { LyricsFinder.sameArtist($0.name, artist) }) { return nil }
+        return AlbumNames.year(of: found.album?.releaseDate)
+    }
+
+    /// The release year of an album that Noiseblend knows by its title and artist, as a Spotify album names them.
+    func releaseYear(album: String, artist: String) async -> Int? {
+        guard let data = await get(Self.album, [URLQueryItem(name: "title", value: album), URLQueryItem(name: "artist", value: artist)]),
+              let found = try? JSONDecoder().decode(AlbumInfo.self, from: data)
+        else { return nil }
+        return Self.releaseYear(found, album: album, artist: artist)
+    }
+
+    /// The release year of Noiseblend's album, when it has the same title and the same first artist.
+    static func releaseYear(_ found: AlbumInfo, album: String, artist: String) -> Int? {
+        let name = LyricsFinder.normalized(found.name), wanted = LyricsFinder.normalized(album)
+        guard !name.isEmpty, !wanted.isEmpty, name.contains(wanted) || wanted.contains(name) else { return nil }
+        if let artists = found.artists, !artists.isEmpty, !artists.contains(where: { LyricsFinder.sameArtist($0.name, artist) }) { return nil }
+        return AlbumNames.year(of: found.releaseDate)
     }
 
     /// The song as Noiseblend matched it, or nil when it doesn't know it, isn't sure, or matched a channel.

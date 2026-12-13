@@ -193,6 +193,8 @@ enum LinkFile {
         var cover: String?
         /// The page that the song was downloaded from and its album's link, which the file keeps.
         var links: SourceLinks.Pair? = nil
+        /// As `LinkYear` picks it: the file's own, Noiseblend's album year, or the page's.
+        var year: String? = nil
     }
 
     /// `Artist - Title`, without the characters that a file name can't hold.
@@ -247,6 +249,7 @@ enum LinkFile {
             item(.commonIdentifierTitle, names.title as NSString),
             item(.commonIdentifierArtist, names.artist.flatMap { $0.isEmpty ? nil : $0 as NSString }),
             item(.commonIdentifierAlbumName, names.album.flatMap { $0.isEmpty ? nil : $0 as NSString }),
+            item(.iTunesMetadataReleaseDate, names.year.flatMap { $0.isEmpty ? nil : $0 as NSString }),
             item(.commonIdentifierArtwork, cover as NSData?),
             item(.iTunesMetadataEncodingTool, AlbumNames.encoder as NSString),
         ].compactMap { $0 } + SourceLinks.items(names.links)
