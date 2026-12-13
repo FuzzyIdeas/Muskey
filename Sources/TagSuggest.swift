@@ -80,10 +80,18 @@ enum TagSuggest {
     static func fromFileName(_ url: URL, tags: TagEdit.Tags) -> Suggestion? {
         let named = fileName(url, track: tags.track)
         var change = TagEdit.Change()
-        if !named.title.isEmpty, named.title != tags.title { change.title = named.title }
-        if let artist = named.artist, artist != tags.artist { change.artist = artist }
+        if !named.title.isEmpty, !sameName(named.title, tags.title) { change.title = named.title }
+        if let artist = named.artist, !sameName(artist, tags.artist) { change.artist = artist }
         if tags.track == nil, let track = named.track, track > 0 { change.track = track }
         return change.isEmpty ? nil : Suggestion(source: .fileName, change: change)
+    }
+
+    /// A file name writes `_` for a character that a name can't hold, so `Journey Enter_ Live` names the same song as
+    /// the tag `Journey Enter: Live`, and suggesting it would only put the `_` in the tags.
+    static func sameName(_ fromFile: String, _ tagged: String?) -> Bool {
+        guard let tagged else { return false }
+        let file = Array(fromFile), tag = Array(tagged)
+        return file.count == tag.count && zip(file, tag).allSatisfy { $0 == $1 || $0 == "_" }
     }
 
     // MARK: Page

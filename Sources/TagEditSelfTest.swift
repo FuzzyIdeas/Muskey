@@ -59,6 +59,11 @@ enum TagEditSelfTest {
         let tags = try await TagEdit.read(song)
         report.check(tags.title == "Slow Signal" && tags.artist == "June Harlow" && tags.album == "Harbour", "read: title, artist and album")
         report.check(tags.track == 3 && tags.trackCount == 9 && tags.disc == 1, "read: track 3 of 9, disc 1")
+        var colon = tags
+        colon.title = "Journey Enter: Live"
+        report.check(TagSuggest.fromFileName(outside.appending(path: "Journey Enter_ Live.m4a"), tags: colon) == nil
+            && TagSuggest.fromFileName(outside.appending(path: "Journey Enter Live.m4a"), tags: colon)?.change.title == "Journey Enter Live",
+            "suggest: a file name with _ for a colon is no suggestion, another title is")
         report.check(tags.year == "2014" && tags.genre == "Rock" && tags.hasCover && tags.encoder == AlbumNames.encoder,
                      "read: year, genre from its number, cover and encoder (\(tags.year ?? "-"), \(tags.genre ?? "-"))")
         report.check(tags.editable && tags.format == "m4a" && tags.duration > 2.9, "read: editable M4A of 3 s")
