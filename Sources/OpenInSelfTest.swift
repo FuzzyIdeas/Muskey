@@ -32,14 +32,15 @@ enum OpenInSelfTest {
         // A song has its album and its artist, an album its artist.
         let song = OpenIn.song("Lantern Song", artist: "Mira Vale", album: "Harbour Lights", duration: 214)
         let album = OpenIn.album("Harbour Lights", artist: "Mira Vale")
-        report(headers(song) == ["Lantern Song", "Harbour Lights", "Mira Vale"] && song.map(\.kind) == [.song, .album, .artist]
-            && headers(album) == ["Harbour Lights", "Mira Vale"] && headers(OpenIn.artist("Mira Vale")) == ["Mira Vale"],
+        report(headers(song) == ["Open “Lantern Song” in…", "Open “Harbour Lights” in…", "Open “Mira Vale” in…"] && song.map(\.kind) == [.song, .album, .artist]
+            && headers(album) == ["Open “Harbour Lights” in…", "Open “Mira Vale” in…"] && headers(OpenIn.artist("Mira Vale")) == ["Open “Mira Vale” in…"],
             "open in names    \(headers(song)) \(headers(album))")
 
         // A single named like its album, and a song named after its artist.
         let single = headers(OpenIn.song("Harbour Lights", artist: "Mira Vale", album: "Harbour Lights"))
         let named = headers(OpenIn.song("Mira Vale", artist: "Mira Vale", album: nil))
-        report(single == ["Harbour Lights", "Album", "Mira Vale"] && named == ["Mira Vale", "Artist"], "open in twice    \(single) \(named)")
+        report(single == ["Open “Harbour Lights” in…", "Open album in…", "Open “Mira Vale” in…"] && named == ["Open “Mira Vale” in…", "Open artist in…"],
+               "open in twice    \(single) \(named)")
 
         // A song without an artist is searched by its title alone, and a song without tags too.
         let alone = OpenIn.song("Lantern Song", artist: " ", album: "Harbour Lights")
@@ -54,13 +55,13 @@ enum OpenInSelfTest {
         report(folder.isEmpty && shelf == [.artist("Mira Vale")] && OpenIn.artist("  ").isEmpty && OpenIn.song(" ", artist: "Mira Vale", album: nil).isEmpty,
                "open in none     \(folder.count) \(shelf.map(\.kind)) ")
 
-        // A link that isn't downloaded offers itself only, under its site's name.
+        // A link that isn't downloaded offers itself only.
         let link = OpenIn.sections(OpenIn.link("https://www.youtube.com/watch?v=abc123&si=x"), links: offline)
         let item = OpenIn.item(QueueItem(url: URL(string: "https://youtu.be/abc123")!, cached: nil))
         let recentsFolder = URL(fileURLWithPath: "/users/alex/Music/Field Notes", isDirectory: true)
         let folderRow = OpenIn.item(QueueItem(url: recentsFolder, cached: nil, folder: recentsFolder))
         let file = OpenIn.item(QueueItem(url: URL(fileURLWithPath: "/users/alex/Music/Lantern Song.m4a"), cached: nil))
-        report(link.count == 1 && link[0].header == "YouTube" && link[0].links.map(\.kind) == [.source] && link[0].links[0].url == "https://www.youtube.com/watch?v=abc123"
+        report(link.count == 1 && link[0].header == "Open link in…" && link[0].links.map(\.kind) == [.source] && link[0].links[0].url == "https://www.youtube.com/watch?v=abc123"
             && item.count == 1 && item[0].source == "https://youtu.be/abc123" && folderRow.isEmpty && file.map(\.kind) == [.song] && file.first?.title == "Lantern Song",
             "open in links    \(link.map(\.header)) \(item.count) \(folderRow.count) \(file.map(\.title))")
 
@@ -86,7 +87,7 @@ enum OpenInSelfTest {
         let song = OpenIn.song("Lantern Song", artist: "Mira Vale", album: "Harbour Lights", duration: 214)
         let answer = await WebOpenIn.answer(for: song, links: offline)
         let json = (try? JSONEncoder().encode(answer)).map { String(decoding: $0, as: UTF8.self) } ?? ""
-        report(!answer.pending && answer.sections.map(\.title) == ["Lantern Song", "Harbour Lights", "Mira Vale"]
+        report(!answer.pending && answer.sections.map(\.title) == ["Open “Lantern Song” in…", "Open “Harbour Lights” in…", "Open “Mira Vale” in…"]
             && answer.sections.map(\.kind) == [.song, .album, .artist] && json.contains("\"pending\":false") && json.contains("\"kind\":\"album\""),
             "open in web      \(answer.sections.map(\.title)) pending \(answer.pending)")
 

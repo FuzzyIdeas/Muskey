@@ -4,7 +4,7 @@ import SwiftUI
 /// A section of an Open in menu: the links of a song, an album or an artist, under its name.
 struct OpenInSection: Identifiable, Hashable, Sendable {
     let subject: LinkSubject
-    /// The song's or the album's title, or the artist's name.
+    /// `Open “Lantern Song” in…`, with the song's or the album's title, or the artist's name.
     let header: String
     let links: [OutLink]
 
@@ -56,18 +56,20 @@ enum OpenIn {
         return [LinkSubject(kind: .song, title: "", source: clean)]
     }
 
-    /// The sections of the subjects, without the ones that have no links. A header that an earlier section already shows,
-    /// like the album of a single named after its song, is named after its kind instead. `links` gives the links of
-    /// each subject: the ones Noiseblend named before, with Online key lookup.
+    /// The sections of the subjects, without the ones that have no links, each headed `Open “name” in…`. A name that an
+    /// earlier section already shows, like the album of a single named after its song, gives way to its kind (`Open album
+    /// in…`), and a link without a title is `Open link in…`. `links` gives the links of each subject: the ones Noiseblend
+    /// named before, with Online key lookup.
     static func sections(_ subjects: [LinkSubject], links: (LinkSubject) -> [OutLink] = { OnlineLinks.shared.links(for: $0) }) -> [OpenInSection] {
         var sections: [OpenInSection] = []
         var used: Set<String> = []
         for subject in subjects {
             let found = links(subject)
             guard !found.isEmpty else { continue }
-            var header = subject.title.isEmpty ? subject.source.map(SourceLinks.name(of:)) ?? kindName(subject.kind) : subject.title
-            if used.contains(header.lowercased()) { header = kindName(subject.kind) }
-            used.insert(header.lowercased())
+            let name = subject.title.isEmpty || used.contains(subject.title.lowercased()) ? nil : subject.title
+            if let name { used.insert(name.lowercased()) }
+            let header = name.map { "Open “\($0)” in…" }
+                ?? (subject.title.isEmpty && subject.source != nil ? "Open link in…" : "Open \(kindName(subject.kind).lowercased()) in…")
             sections.append(OpenInSection(subject: subject, header: header, links: found))
         }
         return sections
