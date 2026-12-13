@@ -132,6 +132,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
         }
         onShown(true)
         log.info("tag sheet: \(sheet.table.rows.count) songs\(sheet.downloads ? " of an album that downloads" : "", privacy: .public)")
+        // The grid may not exist yet, so the request stays until it is in the panel.
+        sheet.table.gridWantsFocus = true
         DispatchQueue.main.async { sheet.table.focusGrid() }
     }
 

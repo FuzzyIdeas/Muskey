@@ -603,6 +603,7 @@ struct TagGridInput: NSViewRepresentable {
                 model?.gridWantsFocus = true
                 return
             }
+            model?.gridWantsFocus = false
             window.makeFirstResponder(view)
         }
         return view
