@@ -1705,6 +1705,7 @@ struct AlbumCabinetView<Recents: View>: View {
             // The mini player's key shows beside the keys of the view, never alone in an empty Downloads.
             if window != nil, model.view != .downloads || downloads.count > 0 { hint(["⌘", "M"], "mini player") }
             if model.view != .downloads { hint(["J"], "jump to") }
+            if window != nil, model.view != .downloads, model.playing?.isFileURL == true { hint(["⌘", "↩"], "show in library") }
         }
     }
 

@@ -2628,8 +2628,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// ⌘L, the vinyl cabinet buttons and the menus open the library window, or close it while it is the window in
     /// front.
+    /// ⌘L and File > Library: the library opens, with the HUD along its bottom, or closes and leaves the HUD floating.
     @objc private func showAlbums() {
-        MainActor.assumeIsolated { libraryInFront ? closeLibrary() : showLibrary() }
+        MainActor.assumeIsolated { libraryInFront ? closeLibrary(keepingHUD: true) : showLibrary() }
+    }
+
+    /// ⌘↩ in the library and File > Show in Library: the album of the song that Muskey Player plays.
+    @objc private func showPlayingInLibrary() {
+        guard let url = playingFile else { return }
+        log("library: showing the song that plays")
+        showInLibrary(url)
+    }
+
+    /// The file of the queue's song that plays, which the back of a turned cover marks too. Nil for a link.
+    private var playingFile: URL? {
+        guard filePlayer.hasSong, let url = model.queue.first(where: { $0.id == model.queueCurrent })?.url, url.isFileURL else { return nil }
+        return url
     }
 
     /// Show in Library, on the pill of a song or an album that was added: the library opens on its album.
@@ -2646,9 +2660,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The vinyl cabinet hotkey, from any app: opens the library window, or closes it while it is the window in front.
+    /// The vinyl cabinet hotkey, from any app: opens the library window, or closes it while it is the window in front,
+    /// leaving the HUD floating as ⌘L does.
     private func toggleCabinet() {
-        MainActor.assumeIsolated { libraryInFront ? closeLibrary() : showLibrary() }
+        MainActor.assumeIsolated { libraryInFront ? closeLibrary(keepingHUD: true) : showLibrary() }
     }
 
     // MARK: Library window
@@ -2786,18 +2801,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// ⌘W, the close button and the vinyl cabinet hotkey close the library window. The song plays on.
-    private func closeLibrary() {
+    /// `keepingHUD` is for ⌘L, which toggles the library: the HUD in it stays and floats where it was. ⌘W and the
+    /// close button close the HUD with the library.
+    private func closeLibrary(keepingHUD: Bool = false) {
+        libraryClosesKeepingHUD = keepingHUD
         libraryWindow?.performClose(nil)
+        libraryClosesKeepingHUD = false
     }
+    private var libraryClosesKeepingHUD = false
 
     /// The library closed: the HUD in it closes with it, except over a recording or a save, which keep their HUD, and
-    /// then it floats.
+    /// then it floats. After ⌘L it floats in any case, narrowing to its size over other apps.
     private func libraryClosed() {
         guard let window = libraryWindow else { return }
         MainActor.assumeIsolated { model.library.closed() }
         if panel.docked {
-            panel.detach(home: false)
-            if model.mic == nil, model.saving == nil, state != .idle { dismiss() }
+            if libraryClosesKeepingHUD, model.shown {
+                withAnimation(Self.glassResize) { panel.detach(home: false) }
+                panel.draggedOut = true
+                log("library: closed with ⌘L, the HUD stays")
+            } else {
+                panel.detach(home: false)
+                if model.mic == nil, model.saving == nil, state != .idle { dismiss() }
+            }
         }
         window.fitHUD(nil, animated: false)
         log("library: closed")
@@ -3006,8 +3032,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     albums.view = view
                     return true
                 }
+                // ⌘↩ shows the album of the song that plays. Downloads keeps ⌘↩ for Keep before it gets here.
+                if code == kVK_Return || code == kVK_ANSI_KeypadEnter, inWindow {
+                    guard playingFile != nil else { return false }
+                    showPlayingInLibrary()
+                    return true
+                }
                 guard code == kVK_ANSI_W || code == kVK_ANSI_L else { return false }
-                inWindow ? closeLibrary() : closeAlbums()
+                inWindow ? closeLibrary(keepingHUD: code == kVK_ANSI_L) : closeAlbums()
                 return true
             }
             // ⌥↑ and ⌥↓ step the upright riffle beside the grid of Artists, whose arrows move between the artists.
@@ -7582,6 +7614,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch item.action {
         case #selector(stopPlaying): filePlayer.hasSong
         case #selector(saveFromMenu): model.savable
+        // Only with the library as the key window: the HUD and the tag sheet take ⌘↩ for their own buttons.
+        case #selector(showPlayingInLibrary): playingFile != nil && libraryWindow?.isKeyWindow == true
         case #selector(showLibraryView(_:)):
             MainActor.assumeIsolated {
                 // The view that shows has a checkmark while the library is open.
@@ -7728,6 +7762,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         file.addItem(withTitle: "Open File…", action: #selector(openFile), keyEquivalent: "o").target = self
         file.addItem(withTitle: "Open URL…", action: #selector(openLocation), keyEquivalent: "u").target = self
         file.addItem(withTitle: "Library", action: #selector(showAlbums), keyEquivalent: "l").target = self
+        file.addItem(withTitle: "Show in Library", action: #selector(showPlayingInLibrary), keyEquivalent: "\r").target = self
         file.addItem(withTitle: "Add Files to Queue…", action: #selector(addFiles), keyEquivalent: "O").target = self
         file.addItem(withTitle: "Add URL to Queue…", action: #selector(addLocation), keyEquivalent: "U").target = self
         file.addItem(withTitle: "Save Song…", action: #selector(saveFromMenu), keyEquivalent: "s").target = self
