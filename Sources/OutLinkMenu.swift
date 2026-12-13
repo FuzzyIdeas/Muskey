@@ -58,6 +58,14 @@ enum OutLinkMenu {
         shown(false)
     }
 
+    /// The menu of the subjects on a right-click, for something that has no other menu.
+    @MainActor static func popUpContextMenu(_ subjects: [LinkSubject], with event: NSEvent, for view: NSView) {
+        guard let menu = menu(subjects) else { return }
+        shown(true)
+        NSMenu.popUpContextMenu(menu, with: event, for: view)
+        shown(false)
+    }
+
     /// `Search Spotify for Mira Vale Harbour Lights`, or `Open the album on Spotify`.
     static func help(_ link: OutLink, _ subject: LinkSubject) -> String {
         if link.kind == .source { return "Open the \(subject.kind.rawValue)'s link" }
@@ -100,6 +108,12 @@ extension OpenIn {
         self.album(album.title, artist: album.artist, source: album.source, untagged: album.untagged, shelf: album.shelf != nil)
     }
 
+    /// An artist of the library. A folder of songs without tags is listed as an artist named after the folder, which
+    /// no other site knows.
+    static func artist(_ artist: LibraryArtist) -> [LinkSubject] {
+        artist.albums.allSatisfy(\.untagged) ? [] : self.artist(artist.name)
+    }
+
     /// A result of Jump to.
     static func target(_ target: JumpLibrary.Target, in library: JumpLibrary) -> [LinkSubject] {
         switch target {
@@ -127,6 +141,8 @@ struct OpenInButton: View {
     var file: URL? = nil
     let palette: Palette
     var size: CGFloat = 20
+    /// White on a dark circle, over a cover, like the play button of a tile.
+    var overCover = false
     let subjects: () -> [LinkSubject]
     @State private var hovering = false
 
@@ -140,9 +156,9 @@ struct OpenInButton: View {
         } label: {
             Image(systemName: "arrow.up.right")
                 .font(.system(size: size * 0.45, weight: .bold))
-                .foregroundStyle(hovering ? palette.ink : palette.muted)
+                .foregroundStyle(overCover ? .white : hovering ? palette.ink : palette.muted)
                 .frame(width: size, height: size)
-                .background(Circle().fill(palette.ink.opacity(hovering ? 0.12 : 0)))
+                .background(Circle().fill(overCover ? .black.opacity(hovering ? 0.6 : 0.45) : palette.ink.opacity(hovering ? 0.12 : 0)))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)

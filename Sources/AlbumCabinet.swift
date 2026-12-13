@@ -833,12 +833,9 @@ struct LibraryArtist: Identifiable, Equatable {
         menu.items.last?.keyEquivalent = "i"
         menu.items.last?.keyEquivalentModifierMask = .command
         item("Show in Finder", #selector(CabinetMenuTarget.showInFinder))
-        // A folder without tags is named after the folder, which no other site knows.
-        if !album.untagged {
+        if let openIn = OutLinkMenu.item(OpenIn.album(album)) {
             menu.addItem(.separator())
-            // Singles and Live are Muskey's own shelves, which no other site has as an album.
-            if album.shelf == nil { OutLinkMenu.add(.album(album.title, artist: album.artist, source: album.source), header: "Album", to: menu) }
-            OutLinkMenu.add(.artist(album.artist), header: album.artist, to: menu)
+            menu.addItem(openIn)
         }
         menuShown(true)
         NSMenu.popUpContextMenu(menu, with: event, for: view)
@@ -1913,6 +1910,12 @@ private struct ArtistList: View {
             .lineLimit(1)
             .truncationMode(.tail)
             Spacer(minLength: 4)
+            ZStack {
+                if hovered == artist.id, !renderingPreview, !OpenIn.artist(artist).isEmpty {
+                    OpenInButton(palette: palette) { OpenIn.artist(artist) }
+                }
+            }
+            .frame(width: 20)
             ArtistShelf(artist: artist, picked: on, plays: model.artistOrder == .plays ? model.mostAlbumPlays : nil,
                         front: model.pickedFront, covers: covers, palette: palette) { model.showAlbum($0, of: artist.id) }
         }
@@ -1922,6 +1925,10 @@ private struct ArtistList: View {
         .contentShape(Rectangle())
         .onTapGesture { model.selectArtist(artist.id) }
         .onHover { hovered = $0 ? artist.id : hovered == artist.id ? nil : hovered }
+        .overlay { if !renderingPreview { RightClick { event, view in
+            model.selectArtist(artist.id)
+            OutLinkMenu.popUpContextMenu(OpenIn.artist(artist), with: event, for: view)
+        } } }
         .onAppear {
             covers.request([artist.albums[0]], around: 0)
             covers.requestSpines(artist.albums.prefix(ArtistShelf.most))
@@ -2211,6 +2218,12 @@ private struct AlbumGrid: View {
                 .frame(width: CabinetGrid.cover, height: CabinetGrid.cover)
                 .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                 .shadow(color: .black.opacity(0.22), radius: 3, y: 1.5)
+                .overlay(alignment: .topTrailing) {
+                    if over, !renderingPreview, !OpenIn.album(album).isEmpty {
+                        OpenInButton(palette: palette, size: 24, overCover: true) { OpenIn.album(album) }
+                            .padding(5)
+                    }
+                }
                 // The album picked plays on the next click.
                 .overlay {
                     if on, over {
@@ -2321,6 +2334,11 @@ private struct ArtistGrid: View {
         return VStack(spacing: 2) {
             ArtistRecord(artist: artist, picked: on, front: model.pickedFront, covers: covers, size: CabinetGrid.cover - 8)
                 .frame(width: CabinetGrid.cover, height: CabinetGrid.cover)
+                .overlay(alignment: .topTrailing) {
+                    if over, !renderingPreview, !OpenIn.artist(artist).isEmpty {
+                        OpenInButton(palette: palette, size: 24, overCover: true) { OpenIn.artist(artist) }
+                    }
+                }
                 .padding(.bottom, 4)
             Text(artist.name)
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
@@ -2337,6 +2355,10 @@ private struct ArtistGrid: View {
         .contentShape(Rectangle())
         .onTapGesture { model.selectArtist(artist.id) }
         .onHover { hovered = $0 ? artist.id : hovered == artist.id ? nil : hovered }
+        .overlay { if !renderingPreview { RightClick { event, view in
+            model.selectArtist(artist.id)
+            OutLinkMenu.popUpContextMenu(OpenIn.artist(artist), with: event, for: view)
+        } } }
         .onAppear { covers.requestTile(artist.albums[0]) }
         .onDisappear { covers.tileGone(artist.albums[0].id) }
         .help(artist.name)
@@ -3008,6 +3030,8 @@ private struct CabinetBackContent: View, Equatable {
     private func row(_ song: MacAlbum.Song, at index: Int, key: String?, palette: Palette) -> some View {
         let current = song.url.standardizedFileURL.path == playing
         let lit = hovered == index
+        // The ↗ takes the place of the key while the pointer rests on the row.
+        let openIn = lit && !renderingPreview && !OpenIn.song(song, in: album).isEmpty
         return Button { play(index) } label: {
             HStack(spacing: 8) {
                 Group {
@@ -3029,11 +3053,11 @@ private struct CabinetBackContent: View, Equatable {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
-                if let key {
-                    Text(key)
-                        .font(.system(size: 10.5, weight: .heavy, design: .rounded))
-                        .foregroundStyle(palette.ink.opacity(0.85))
-                }
+                Text(key ?? "")
+                    .font(.system(size: 10.5, weight: .heavy, design: .rounded))
+                    .foregroundStyle(palette.ink.opacity(0.85))
+                    .frame(minWidth: 20, alignment: .trailing)
+                    .opacity(openIn ? 0 : 1)
             }
             .padding(.horizontal, 6)
             .frame(height: 26)
@@ -3043,7 +3067,14 @@ private struct CabinetBackContent: View, Equatable {
         }
         .buttonStyle(.plain)
         .focusable(false)
+        .overlay(alignment: .trailing) {
+            if openIn {
+                OpenInButton(palette: palette) { OpenIn.song(song, in: album) }
+                    .padding(.trailing, 6)
+            }
+        }
         .onHover { hovered = $0 ? index : (hovered == index ? nil : hovered) }
+        .contextMenu { if !renderingPreview { OpenInMenu(subjects: OpenIn.song(song, in: album)) } }
         .accessibilityLabel(song.title)
         .accessibilityValue(key ?? "")
     }
