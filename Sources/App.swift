@@ -1445,6 +1445,8 @@ struct HUDBackground: ViewModifier {
     /// the window a shadow that follows the glass, and the window cuts the glass's shadow off at its smaller corners,
     /// which left a grey band around each corner of the glass.
     var shadow = true
+    /// The radius of the glass's corners: the HUD's own, or the one that macOS gives a titled window, for the library.
+    var corner: CGFloat = 26
     @Environment(\.renderingPreview) private var renderingPreview
     @Environment(\.glassStandIn) private var glassStandIn
 
@@ -1469,7 +1471,7 @@ struct HUDBackground: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 26)
+        let shape = RoundedRectangle(cornerRadius: corner)
         let painted = content.background {
             ZStack {
                 // A neutral grey under the warm layers, so the colours of the desktop behind the glass show less.
@@ -1479,9 +1481,9 @@ struct HUDBackground: ViewModifier {
         }
         if renderingPreview {
             // ImageRenderer draws neither glass nor what sits inside it, so previews put the layers on a flat stand-in.
-            painted.background(shape.fill(Color(white: dark ? 0.2 : 0.97).opacity(glassStandIn))).background { if shadow { GlassShadow(corner: 26, dark: dark) } }
+            painted.background(shape.fill(Color(white: dark ? 0.2 : 0.97).opacity(glassStandIn))).background { if shadow { GlassShadow(corner: corner, dark: dark) } }
         } else {
-            painted.glassEffect(.regular, in: shape).background { if shadow { GlassShadow(corner: 26, dark: dark) } }
+            painted.glassEffect(.regular, in: shape).background { if shadow { GlassShadow(corner: corner, dark: dark) } }
         }
     }
 
@@ -2057,6 +2059,16 @@ final class HUDPanel: NSPanel {
 
 /// Stays running with no Dock icon. The hotkey starts a listen, cancels a listen in progress, or closes the result.
 /// A result can start a pitch change, which keeps running after the HUD closes.
+/// Window managers like rcmd move and resize the window that Accessibility reports as focused. The HUD in the library
+/// takes the keyboard while the pointer is over it, and it can't leave the library, so the library is the focused
+/// window while the HUD sits in it.
+final class MuskeyApplication: NSApplication {
+    override func accessibilityFocusedWindow() -> Any? {
+        if let panel = keyWindow as? HUDPanel, let library = panel.dock, library.isVisible { return library }
+        return super.accessibilityFocusedWindow()
+    }
+}
+
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let delegate = AppDelegate()
@@ -2094,7 +2106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let link = TestFlags.value("--add-album"), let folder = TestFlags.value("--add-album-to") { AlbumAddSelfTest.add(link, into: folder) }
         if let link = TestFlags.value("--add-link"), let folder = TestFlags.value("--add-link-to") { LinkAddSelfTest.run(link, into: folder) }
         if let path = TestFlags.value("--stems-cache") { exit(CachedStemsTest.runFile(path, speed: TestFlags.value("--speed").flatMap(Double.init) ?? 1)) }
-        let app = NSApplication.shared
+        let app = MuskeyApplication.shared
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
         app.run()
@@ -2604,12 +2616,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let libraryWindow { return libraryWindow }
         let window = LibraryWindow(content: LibraryWindowView(model: model))
         window.onMinimize = { [weak self] in self?.minimizeToMini(fromLibrary: true) }
-        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.libraryClosed() }
-        }
-        NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.libraryBecameKey() }
-        }
+        libraryObservers = [
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.libraryClosed() }
+            },
+            NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.libraryBecameKey() }
+            },
+        ]
         libraryWindow = window
         return window
     }
@@ -2628,6 +2642,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let url { model.library.reveal(url) }
             miniFolded = nil
             NSApp.setActivationPolicy(.regular)
+            // The window shows on the Space in front before Muskey becomes the active app: activating an app with no
+            // window on that Space switches to a Space where it has one.
+            if opening { window.orderFrontRegardless() }
             NSApp.takeFocus()
             dockingUntil = Date().addingTimeInterval(2)
             window.makeKeyAndOrderFront(nil)
@@ -2705,7 +2722,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async { [weak self] in
             self?.refreshDockIcon()
             self?.syncMini()
+            self?.releaseLibrary()
         }
+    }
+
+    /// The observers of the library window, removed with it.
+    private var libraryObservers: [NSObjectProtocol] = []
+
+    /// A closed library lets go of its window and of the views in it, so nothing in it draws or updates while it is
+    /// closed. The next one is a new window, which opens on the Space in front: macOS keeps a window that was only
+    /// ordered out on the Space where it showed last, and switched back to that Space to show it again.
+    private func releaseLibrary() {
+        guard let window = libraryWindow, !window.isVisible, !window.isMiniaturized else { return }
+        for observer in libraryObservers { NotificationCenter.default.removeObserver(observer) }
+        libraryObservers = []
+        // The new window takes the saved frame, which needs the name to be free.
+        window.saveFrame(usingName: LibraryWindow.frameName)
+        window.setFrameAutosaveName("")
+        window.contentView = nil
+        libraryWindow = nil
+        log("library: window released")
     }
 
     /// Where the HUD opens: in the library while the library is the window in front, or while it opens.

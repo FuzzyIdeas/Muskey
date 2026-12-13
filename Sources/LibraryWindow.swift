@@ -11,6 +11,11 @@ final class LibraryWindow: NSWindow {
     /// The vinyl cabinet, without the HUD.
     static var shelfHeight: CGFloat { AlbumsGlass.height }
 
+    /// The name that the window's place on the screen is saved under.
+    static let frameName = "MuskeyLibrary"
+    /// The radius that macOS gives the corners of a titled window, which the glass of the library takes.
+    private(set) static var corner: CGFloat = 16
+
     /// ⌘M, the yellow button and Window > Minimize fold the library into the mini player instead of the Dock.
     var onMinimize: () -> Void = {}
     /// The height of the HUD's glass under the vinyl cabinet, which the window reaches down to, or nil without the HUD.
@@ -29,9 +34,10 @@ final class LibraryWindow: NSWindow {
         hasShadow = true
         isReleasedWhenClosed = false
         tabbingMode = .disallowed
+        if let radius = systemCornerRadius() { Self.corner = radius }
         contentView = FirstClickHostingView(rootView: content)
         center()
-        setFrameAutosaveName("MuskeyLibrary")
+        setFrameAutosaveName(Self.frameName)
         // The saved frame can be from a window with or without the HUD: the top edge stays, and the height starts
         // without it.
         var frame = frame
@@ -59,6 +65,16 @@ final class LibraryWindow: NSWindow {
             let y = (middle - button.frame.height / 2).rounded()
             if button.frame.origin.y != y { button.setFrameOrigin(NSPoint(x: button.frame.origin.x, y: y)) }
         }
+    }
+
+    /// AppKit has no public way to read a window's corner radius. Its own answer is read when it has one, and the
+    /// radius of a titled window without a toolbar in macOS 26 and 27 stays otherwise.
+    private func systemCornerRadius() -> CGFloat? {
+        let selector = Selector(("_cornerRadius"))
+        guard responds(to: selector), let method = method(for: selector) else { return nil }
+        typealias Getter = @convention(c) (AnyObject, Selector) -> CGFloat
+        let radius = unsafeBitCast(method, to: Getter.self)(self, selector)
+        return radius > 0 && radius < 40 ? radius : nil
     }
 
     override func performMiniaturize(_: Any?) { onMinimize() }
@@ -106,10 +122,10 @@ struct LibraryWindowView: View {
                         add: model.onRecentAdd, remove: model.onRecentRemove, clear: model.onRecentsClear, close: model.onLibraryClose,
                         showsHeader: false, editTags: model.onRecentEditTags)
         }
-        .environment(\.libraryCorner, 26 - LibraryWindow.inset)
+        .environment(\.libraryCorner, max(0, LibraryWindow.corner - LibraryWindow.inset))
         .padding(.horizontal, LibraryWindow.inset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .modifier(HUDBackground(tint: .current, scheme: colorScheme, shadow: false))
+        .modifier(HUDBackground(tint: .current, scheme: colorScheme, shadow: false, corner: LibraryWindow.corner))
         .ignoresSafeArea()
     }
 }

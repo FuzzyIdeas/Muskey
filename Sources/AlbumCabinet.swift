@@ -1308,12 +1308,9 @@ struct AlbumCabinetView<Recents: View>: View {
         .background(Capsule().strokeBorder(palette.ink.opacity(0.22), lineWidth: 1))
     }
 
-    /// The key of a control, dimmed after its name, like the keys on the buttons of the tag sheet.
+    /// The key of a control, in a keycap after its name, like the keys in the hints under the cabinet.
     private func controlKey(_ key: String) -> some View {
-        Text(key)
-            .font(.system(size: 10, weight: .semibold, design: .rounded))
-            .foregroundStyle(palette.ink.opacity(0.45))
-            .fixedSize()
+        Keycap(text: key, palette: palette, small: true)
     }
 
     /// The order of the riffle, which opens a menu of the orders under it.
