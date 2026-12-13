@@ -1877,7 +1877,17 @@ final class HUDPanel: NSPanel {
         level = window.level
         collectionBehavior = [.ignoresCycle, .fullScreenAuxiliary]
         setFrameOrigin(dockOrigin(in: window))
-        if isVisible { window.addChildWindow(self, ordered: .above) }
+        if isVisible { joinDock(window) }
+    }
+
+    /// The HUD joins the library's child windows under the others, like the tag sheet, which stays over it. Added last,
+    /// it went over the sheet each time it came back from a drag or a resize of the library.
+    func joinDock(_ window: NSWindow) {
+        window.addChildWindow(self, ordered: .above)
+        for child in window.childWindows ?? [] where child !== self && child.isVisible {
+            window.removeChildWindow(child)
+            window.addChildWindow(child, ordered: .above)
+        }
     }
 
     /// A HUD that a person dragged somewhere stays there when the library comes in front, until it closes or goes back
@@ -1915,7 +1925,7 @@ final class HUDPanel: NSPanel {
         } completionHandler: { [weak self] in
             // The drag took the panel out of the window's children, so the window could resize under it.
             guard let self, self.dock === dock, isVisible else { return }
-            dock.addChildWindow(self, ordered: .above)
+            joinDock(dock)
         }
     }
 
@@ -1939,7 +1949,7 @@ final class HUDPanel: NSPanel {
             attach(to: window)
             if !isVisible { alphaValue = 0 }
             orderFront(nil)
-            window.addChildWindow(self, ordered: .above)
+            joinDock(window)
             if isKeyWindow, !overGlass(NSEvent.mouseLocation) { window.makeKey() }
             NSAnimationContext.runAnimationGroup { $0.duration = 0.15; animator().alphaValue = 1 }
             return
@@ -2832,7 +2842,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.removeChildWindow(panel)
         window.fitHUD(height, animated: animated)
         panel.followDock()
-        if panel.isVisible { window.addChildWindow(panel, ordered: .above) }
+        if panel.isVisible { panel.joinDock(window) }
     }
 
     /// The HUD closed in the library, which gives up the room it had along the bottom.
