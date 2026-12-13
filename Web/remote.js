@@ -721,10 +721,16 @@
     /** A row of `kind` picks its song while its list is edited, and plays it otherwise. */
     function tagRow(kind, item, row, play) {
         row.dataset.tagId = item.id;
-        row.onclick = () => (tagEditing === kind ? pickTagRow(item.id, row) : play());
+        row.onclick = (event) => {
+            if (tagEditing !== kind) return play();
+            // The cover of the one picked song picks a new cover.
+            if (event.target.closest?.(".tag-cover-pick") && tagForm?.coverInput) return tagForm.coverInput.click();
+            pickTagRow(item.id, row);
+        };
         if (tagPicked.has(item.id) && tagEditing === kind) {
             tagPicked.set(item.id, row);
             row.classList.add("tag-picked");
+            if (tagForm?.ids.length === 1 && tagForm.ids[0] === item.id) markTagCover(row);
         }
         const failure = tagFailures.get(item.id);
         if (failure) {
@@ -758,6 +764,7 @@
     function closeTagForm() {
         tagForm?.element.remove();
         tagForm = null;
+        unmarkTagCovers();
     }
 
     async function openTagForm() {
@@ -787,23 +794,33 @@
         current.ids = songs.map((song) => song.id);
         const fields = songs.length === 1 ? tagSongFields : tagAlbumFields;
         const parts = [];
-        if (songs.length > 1) {
-            const title = document.createElement("div");
-            title.className = "tag-title";
-            title.textContent = `${songs.length} songs`;
-            parts.push(title);
-        }
         // Several songs of an artist's Singles or Live come from several singles, so a suggestion or a cover for the
         // first one would go into all of them.
         const shelved = songs.length > 1 && songs.every((song) => tagShelfName(song.tags.album ?? "") !== null);
-        if (!shelved) parts.push(tagChips(current, songs, fields), tagCover(current, songs));
-        let albumInput = null;
+        // One song's cover is the cover of its row, which picks a new one. Several songs, and a file's row that shows
+        // no cover, have a tile above the fields.
+        const row = songs.length === 1 ? tagPicked.get(songs[0].id) : null;
+        current.coverOnRow = Boolean(row?.querySelector(":scope > .cover"));
+        const head = document.createElement("div");
+        head.className = "tag-head";
+        if (!shelved && !current.coverOnRow) head.append(tagCover(current, songs));
+        if (songs.length > 1) {
+            const count = document.createElement("span");
+            count.className = "tag-count";
+            count.textContent = `${songs.length} songs`;
+            head.append(count);
+        }
+        if (head.children.length) parts.push(head);
+        if (!shelved) parts.push(tagChips(current, songs, fields));
+        const block = document.createElement("div");
+        block.className = "tag-block";
+        let albumRow = null;
         for (const [key, label] of fields) {
             const values = new Set(songs.map((song) => tagValue(song.tags, key)));
             const start = values.size === 1 ? [...values][0] : null;
             current.start[key] = start;
             const input = document.createElement("input");
-            input.className = "field tag-field";
+            input.className = "tag-field";
             input.name = key;
             input.value = start ?? "";
             input.placeholder = start === null ? "Mixed" : "";
@@ -811,33 +828,28 @@
             input.autocomplete = "off";
             input.spellcheck = false;
             if (key === "track" || key === "year") input.inputMode = "numeric";
-            if (key === "album") albumInput = input;
             if (key === "artist" || key === "albumArtist") input.dataset.complete = "artists";
-            parts.push(tagFieldBox(input, label));
+            const line = tagFieldRow(current, input, label);
+            if (key === "album") albumRow = line;
+            block.append(line);
         }
         const only = songs.length === 1 ? songs[0] : null;
-        if (only?.alone && ["m4a", "mp4", "mp3"].includes(only.tags.format)) parts.push(tagRelease(current, only));
-        else if (albumInput) parts.push(tagShelves(current, albumInput));
+        if (only?.alone && ["m4a", "mp4", "mp3"].includes(only.tags.format)) block.append(tagRelease(current, only));
+        else if (albumRow) albumRow.append(tagShelves(current, albumRow.querySelector("input")));
+        parts.push(block);
         // Several songs of one album list the whole album, which Save numbers 1…n. Songs without an album, or on an
         // artist's Singles or Live, come from several albums and have no order.
-        if (songs.length > 1 && !shelved) parts.push(tagOrderList(current, answer.album?.length > songs.length ? answer.album.filter((song) => song.tags) : songs));
-        const actions = document.createElement("div");
-        actions.className = "tag-actions";
-        const save = document.createElement("button");
-        save.className = "tag-round save";
-        save.setAttribute("aria-label", "Save tags");
-        save.append(icon("checkmark"));
-        save.onclick = () => saveTags();
-        const cancel = document.createElement("button");
-        cancel.className = "tag-round";
-        cancel.setAttribute("aria-label", "Cancel editing");
-        cancel.append(icon("xmark"));
-        cancel.onclick = () => cancelTags();
-        actions.append(save, cancel);
+        const ordered = songs.length > 1 && !shelved;
+        if (ordered) parts.push(tagOrderList(current, answer.album?.length > songs.length ? answer.album.filter((song) => song.tags) : songs));
+        const buttons = document.createElement("div");
+        buttons.className = "tag-buttons";
+        // The keys as Jump to writes them, with ↩ asked for in its text form, since iOS draws it as an emoji otherwise.
+        buttons.append(tagButton("Cancel", "esc", "Cancel editing", "cancel", cancelTags), tagButton("Save", "↩\uFE0E", "Save tags", "save", saveTags));
+        // Tab, ⌘Z and the arrows that move a song are the keys that no button shows.
         const hints = document.createElement("div");
         hints.className = "tag-hints";
-        const keys = [["⏎", "save"], ["⎋", "cancel"], ["⇥", "next field"], ["⌘Z", "undo"]];
-        if (songs.length > 1 && !shelved) keys.push(["↑ ↓", "move song"]);
+        const keys = [["⇥", "next field"], ["⌘Z", "undo"]];
+        if (ordered) keys.push(["↑ ↓", "move song"]);
         for (const [key, text] of keys) {
             const hint = document.createElement("span");
             const kbd = document.createElement("kbd");
@@ -845,7 +857,8 @@
             hint.append(kbd, ` ${text}`);
             hints.append(hint);
         }
-        form.replaceChildren(...parts, actions, hints);
+        form.replaceChildren(...parts, buttons, hints);
+        if (current.coverOnRow) markTagCover(row);
         form.onkeydown = (event) => {
             // Return on a handle does nothing: the handle moves its song with ↑ and ↓.
             if (event.key === "Enter" && event.target.closest?.(".tag-handle")) {
@@ -872,23 +885,80 @@
             event.preventDefault();
             setTagCover(current, file);
         };
-        form.querySelector("input")?.focus({ preventScroll: true });
+        form.querySelector("input.tag-field")?.focus({ preventScroll: true });
     }
 
-    /** The cover tile of the fields, which picks a new cover from the phone's photos or files. */
+    /** Cancel and Save, each half of the width, with their keys where there is a keyboard. */
+    function tagButton(title, key, label, kind, action) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = `tag-button ${kind}`;
+        button.setAttribute("aria-label", label);
+        const kbd = document.createElement("kbd");
+        kbd.textContent = key;
+        button.append(title, kbd);
+        button.onclick = () => action();
+        return button;
+    }
+
+    /** The file input that picks a new cover from the phone's photos or files. */
+    function tagCoverInput(form) {
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = "image/*";
+        input.className = "tag-cover-input";
+        input.tabIndex = -1;
+        input.onchange = () => input.files?.[0] && setTagCover(form, input.files[0]);
+        return input;
+    }
+
+    /** The cover tile above the fields, which picks a new cover. */
     function tagCover(form, songs) {
         const tile = document.createElement("label");
         tile.className = "tag-cover";
         tile.setAttribute("aria-label", "Cover");
         const withCover = songs.find((song) => song.tags.hasCover);
-        tile.append(withCover ? cover(`/api/cover/${withCover.id}?v=${Date.now()}`) : cover(null));
-        const input = document.createElement("input");
-        input.type = "file";
-        input.accept = "image/*";
-        input.hidden = true;
-        input.onchange = () => input.files?.[0] && setTagCover(form, input.files[0]);
-        tile.append(input);
+        tile.append(withCover ? cover(`/api/cover/${withCover.id}?v=${Date.now()}`) : cover(null), tagCoverBadge(), tagCoverInput(form));
         return tile;
+    }
+
+    function tagCoverBadge() {
+        const badge = document.createElement("span");
+        badge.className = "tag-cover-badge";
+        badge.append(icon("photo"));
+        return badge;
+    }
+
+    /**
+     * The cover of the one picked song's row, with a badge: a tap on it picks a new cover instead of putting the row
+     * back, and shows the picked image until the fields close. Rows are made again on every redraw, so a redraw marks
+     * the new row too.
+     */
+    function markTagCover(row) {
+        const form = tagForm;
+        const image = row?.querySelector(":scope > .cover");
+        if (!form?.coverOnRow || !image || row.querySelector(".tag-cover-pick")) return;
+        const pick = document.createElement("span");
+        pick.className = "tag-cover-pick";
+        pick.setAttribute("aria-label", "Cover");
+        image.replaceWith(pick);
+        pick.original = image;
+        pick.append(form.coverURL ? tagCoverImage(form.coverURL) : image, tagCoverBadge());
+        if (!form.coverInput) form.coverInput = tagCoverInput(form);
+        form.element.append(form.coverInput);
+    }
+
+    /** Puts back the covers of rows that `markTagCover` marked. */
+    function unmarkTagCovers() {
+        for (const pick of document.querySelectorAll(".tag-cover-pick")) pick.replaceWith(pick.original);
+    }
+
+    function tagCoverImage(url) {
+        const image = document.createElement("img");
+        image.className = "cover";
+        image.alt = "";
+        image.src = url;
+        return image;
     }
 
     /** Scales an image to at most 1000 pixels as a JPEG, which the Mac makes square and writes into the songs. */
@@ -910,27 +980,36 @@
             if (url.length > 900000) throw new Error("too big");
             if (tagForm !== form) return;
             form.cover = url.slice(url.indexOf(",") + 1);
-            const tile = form.element.querySelector(".tag-cover");
-            const image = document.createElement("img");
-            image.className = "cover";
-            image.alt = "";
-            image.src = url;
-            tile.firstChild.replaceWith(image);
+            form.coverURL = url;
+            const tile = form.element.querySelector(".tag-cover") ?? document.querySelector(".tag-cover-pick");
+            tile?.firstChild.replaceWith(tagCoverImage(url));
         } catch {
             drawTagError("That image can't be read");
         }
     }
 
-    /** A field with its name small inside its top edge, so a field that is empty or "Mixed" still says what it holds. */
-    function tagFieldBox(input, label) {
+    /**
+     * A row of the fields, like an inspector's: the name in a column on the left and the value beside it. The row is
+     * tinted while its value differs from the song's.
+     */
+    function tagFieldRow(form, input, label) {
+        const row = document.createElement("div");
+        row.className = "tag-irow";
+        row.dataset.field = input.name;
         const box = document.createElement("label");
-        box.className = "tag-box";
-        box.dataset.field = input.name;
+        box.className = "tag-ibox";
         const name = document.createElement("span");
-        name.className = "tag-name";
+        name.className = "tag-iname";
         name.textContent = label;
         box.append(name, input);
-        return box;
+        row.append(box);
+        const draw = () => {
+            const start = form.start[input.name];
+            row.classList.toggle("changed", start === null ? input.value.trim() !== "" : input.value.trim() !== start);
+        };
+        input.addEventListener("input", draw);
+        input.draw = draw;
+        return row;
     }
 
     /**
@@ -944,14 +1023,13 @@
         return name === "" || name === "unknown album" ? "" : null;
     }
 
-    /** Singles and Live as values of the Album field, which move the songs to that shelf of their artist. A picked pill takes them off again. */
+    /**
+     * Singles and Live as values of the Album field, at the end of its row, which move the songs to that shelf of their
+     * artist. A picked pill takes them off again.
+     */
     function tagShelves(form, input) {
-        const row = document.createElement("div");
+        const row = document.createElement("span");
         row.className = "tag-shelves";
-        const name = document.createElement("span");
-        name.className = "tag-shelves-name";
-        name.textContent = "Album";
-        row.append(name);
         const pills = ["Singles", "Live"].map((title) => {
             const pill = document.createElement("button");
             pill.type = "button";
@@ -963,6 +1041,7 @@
                 const start = form.start.album ?? "";
                 if (tagShelfName(input.value) === shelf) input.value = tagShelfName(start) === shelf ? "" : start;
                 else input.value = title;
+                input.draw?.();
                 draw();
             };
             return pill;
@@ -991,11 +1070,13 @@
         form.startShelf = song.tags.shelf ?? null;
         form.release = form.startShelf ?? form.lone;
         const row = document.createElement("div");
-        row.className = "tag-shelves";
+        row.className = "tag-irow tag-release";
         const name = document.createElement("span");
-        name.className = "tag-shelves-name";
+        name.className = "tag-iname";
         name.textContent = "Release";
-        row.append(name);
+        const group = document.createElement("span");
+        group.className = "tag-shelves";
+        row.append(name, group);
         const pills = [["single", "Single"], ["live", "Live"], ["album", "Album"]].map(([mark, title]) => {
             const pill = document.createElement("button");
             pill.type = "button";
@@ -1016,7 +1097,7 @@
                 pill.setAttribute("aria-pressed", String(on));
             }
         }
-        row.append(...pills);
+        group.append(...pills);
         draw();
         return row;
     }
@@ -1029,18 +1110,14 @@
     }
 
     /**
-     * The suggestions of TagSuggest above the fields, a row for each with the values, their source and Use: a tap fills
-     * the fields in, and ✓ or Return saves them.
+     * The suggestions of TagSuggest above the fields, an inspector row for each: the source in the names' column, the
+     * values beside it and Use, which fills the fields in for Save or Return.
      * Several songs take the album-wide fields of the first song's suggestions.
      */
     function tagChips(form, songs, fields) {
         const row = document.createElement("div");
-        row.className = "tag-chips";
+        row.className = "tag-block tag-chips";
         row.hidden = true;
-        const heading = document.createElement("div");
-        heading.className = "tag-chips-name";
-        heading.textContent = "Suggested tags";
-        row.append(heading);
         (async () => {
             let found;
             try {
@@ -1057,10 +1134,11 @@
                 const source = tagSources[suggestion.source] ?? suggestion.source;
                 const chip = document.createElement("button");
                 chip.type = "button";
-                chip.className = "tag-chip";
+                chip.className = "tag-irow tag-chip";
                 chip.setAttribute("aria-label", `Use tags from ${source}`);
-                const lines = document.createElement("span");
-                lines.className = "tag-chip-lines";
+                const name = document.createElement("span");
+                name.className = "tag-iname";
+                name.textContent = source;
                 const text = document.createElement("span");
                 text.className = "tag-chip-text";
                 // No-break spaces keep a short value whole and each dot on the line of the value before it.
@@ -1068,24 +1146,23 @@
                     .map(([key, value]) => (key === "track" ? `#${value}` : value))
                     .map((value) => (value.length <= 24 ? value.replaceAll(" ", "\u00a0") : value))
                     .join("\u00a0· ");
-                const name = document.createElement("span");
-                name.className = "tag-chip-source";
-                name.textContent = source;
-                lines.append(text, name);
                 const use = document.createElement("span");
                 use.className = "tag-chip-use";
                 use.textContent = "Use";
-                chip.append(lines, use);
+                chip.append(name, text, use);
                 chip.onclick = () => {
                     for (const [key, value] of values) {
                         const input = form.element.querySelector(`input.tag-field[name="${key}"]`);
-                        if (input) input.value = value;
+                        if (!input) continue;
+                        input.value = value;
+                        // The Album pills and the tint follow the new value.
+                        input.dispatchEvent(new Event("input"));
                     }
                     form.element.querySelector("input.tag-field")?.focus({ preventScroll: true });
                 };
                 row.append(chip);
             }
-            row.hidden = row.children.length < 2;
+            row.hidden = !row.children.length;
         })();
         return row;
     }
@@ -1103,7 +1180,7 @@
         const wrap = document.createElement("div");
         wrap.className = "tag-order";
         const heading = document.createElement("div");
-        heading.className = "tag-title";
+        heading.className = "tag-order-heading";
         heading.textContent = "Track order";
         const list = document.createElement("ol");
         list.className = "tag-order-list";
@@ -1271,7 +1348,10 @@
         if (!line) {
             line = document.createElement("div");
             line.className = "tag-error";
-            tagForm.element.append(line);
+            // Above Cancel and Save, once the fields are there.
+            const buttons = tagForm.element.querySelector(".tag-buttons");
+            if (buttons) buttons.before(line);
+            else tagForm.element.append(line);
         }
         line.textContent = message;
     }
