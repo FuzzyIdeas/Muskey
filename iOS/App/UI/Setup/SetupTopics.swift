@@ -208,7 +208,7 @@ struct SetupSyncedTopic: View {
         _ = state.version
         guard let folder = model.settings.syncedFolder, !folder.isEmpty else { return "None" }
         let name = (folder as NSString).lastPathComponent
-        guard let mac = model.mac?.current?.name else { return name }
+        guard let mac = model.mac?.syncMac?.name else { return name }
         return "\(name) on \(mac)"
     }
 
@@ -256,7 +256,7 @@ struct SetupSyncedTopic: View {
                 try await mac.sync()
             } catch MacLink.Failure.noSyncedFolder {
             } catch {
-                if mac.current.map({ mac.status(of: $0) }) != .connected { failed = true }
+                if (mac.syncMac ?? mac.current).map({ mac.status(of: $0) }) != .connected { failed = true }
             }
             syncing = false
             state.version += 1

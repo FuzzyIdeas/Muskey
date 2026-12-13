@@ -173,21 +173,32 @@ final class HiddenTests: XCTestCase {
         XCTAssertEqual(SongsState.deleteMessage(count: 1, iPhone: false, mac: "Studio Mac"), "1 song on Studio Mac. Studio Mac moves it to the Trash.")
         XCTAssertEqual(SongsState.deleteMessage(count: 12, iPhone: true, mac: "Studio Mac"),
                        "12 songs on iPhone and Studio Mac. Studio Mac moves its copies to the Trash.")
+        XCTAssertEqual(SongsState.deleteMessage(count: 3, iPhone: true, macs: ["Laptop", "Studio Mac"]),
+                       "3 songs on iPhone, Laptop and Studio Mac. The Macs move their copies to the Trash.")
+        XCTAssertEqual(SongsState.deleteMessage(count: 3, iPhone: true, macs: ["Studio Mac"]),
+                       "3 songs on iPhone and Studio Mac. Studio Mac moves its copies to the Trash.")
         XCTAssertEqual(SongsState.unshareMessage(count: 19, mac: "Studio Mac"), "Studio Mac stops sharing this folder. Its 19 songs stay on Studio Mac.")
         XCTAssertEqual(SongsState.unshareMessage(count: 1, mac: "Studio Mac"), "Studio Mac stops sharing this folder. Its 1 song stays on Studio Mac.")
     }
 
-    /// iPhone songs go through the Mac only while it syncs its Synced folder with the iPhone.
+    /// iPhone songs go through the Mac only while it syncs its Synced folder with the iPhone, and through the Mac that
+    /// syncs when another Mac is browsed.
     func testDeletePlaces() {
         let model = MockServices.model(scenario: "idle")
         let state = SongsState(model: model)
         let local = MockServices.songs[0], onMac = MockServices.songs[4]
         model.settings.syncedFolder = nil
         XCTAssertTrue(state.places(of: [local]).iPhone)
-        XCTAssertNil(state.places(of: [local]).mac)
+        XCTAssertEqual(state.places(of: [local]).macs, [])
         XCTAssertFalse(state.places(of: [onMac]).iPhone)
-        XCTAssertEqual(state.places(of: [onMac]).mac, "Studio Mac")
+        XCTAssertEqual(state.places(of: [onMac]).macs, ["Studio Mac"])
         model.settings.syncedFolder = "Music"
-        XCTAssertEqual(state.places(of: [local]).mac, "Studio Mac")
+        XCTAssertEqual(state.places(of: [local]).macs, ["Studio Mac"])
+        XCTAssertEqual(state.places(of: [local, onMac]).macs, ["Studio Mac"])
+        model.mac?.current = model.mac?.macs.last
+        XCTAssertEqual(state.places(of: [local]).macs, ["Studio Mac"])
+        XCTAssertEqual(state.places(of: [onMac, local]).macs, ["Laptop", "Studio Mac"])
+        model.mac?.setSyncMac(nil)
+        XCTAssertEqual(state.places(of: [local]).macs, [])
     }
 }

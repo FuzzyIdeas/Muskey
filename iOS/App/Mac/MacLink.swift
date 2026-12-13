@@ -18,6 +18,8 @@ final class MacLink: MacService {
         case unreachable(String)
         case refused
         case noSyncedFolder
+        /// No Mac is picked in Settings > Synced folder, on an iPhone that synced before.
+        case noSyncMac
         case notAMacSong
         /// The Mac doesn't list the song anymore: its file was moved, renamed or deleted there.
         case gone
@@ -31,6 +33,7 @@ final class MacLink: MacService {
             case let .unreachable(name): "\(name) can't be reached"
             case .refused: "The pairing code changed on the Mac. Scan it again"
             case .noSyncedFolder: "The Mac has no synced folder"
+            case .noSyncMac: "No Mac to sync with"
             case .notAMacSong: "That song isn't on a Mac"
             case .gone: "The Mac doesn't list this song anymore"
             case .needsDownloader: "The Mac needs yt-dlp to read the link"
@@ -54,6 +57,44 @@ final class MacLink: MacService {
             Task { await refreshSongs() }
         }
     }
+
+    /// The Mac whose Synced folder the iPhone's Muskey folder syncs with, picked in Settings > Synced folder apart from
+    /// `current`. A sync with another Mac merges the two folders: songs missing on either side are copied over, and a
+    /// song that differs is kept twice. Two Macs can share one folder through another sync app, and switching between
+    /// them would turn every song changed since the last sync into two copies. So picking a Mac to browse never moves
+    /// the sync, and an iPhone that never synced adopts the first Mac that syncs. Forgetting the Mac keeps its id, so
+    /// pairing it again resumes the sync instead of moving it to another Mac.
+    private(set) var syncMacID: String?
+    var syncMac: MacInfo? { macs.first { $0.id == syncMacID } }
+
+    /// Settings > Synced folder > Mac, after its alert: the next sync runs with this Mac, or no sync runs with nil.
+    func setSyncMac(_ mac: MacInfo?) {
+        guard mac?.id != syncMacID else { return }
+        syncMacID = mac?.id
+        defaults.set(syncMacID, forKey: "macSync")
+        stoppedSync = nil
+        dismissedSync = nil
+        syncAnswer = nil
+        setHasSyncedFolder(false)
+        AppModel.shared?.settings.syncedFolder = nil
+        onChange?()
+        guard mac != nil else { return }
+        let running = syncTask
+        Task {
+            _ = try? await running?.value
+            try? await sync()
+            onChange?()
+        }
+    }
+
+    /// The Mac that the sync ran with before it had a Mac of its own: the one that synced last, among the paired Macs.
+    private static func lastSyncedMac(among macs: [MacInfo]) -> String? {
+        let synced = SyncState.load().lastSync.compactMap { key, date in macs.first { key.hasPrefix($0.id + "/") }.map { ($0.id, date) } }
+        return synced.max { $0.1 < $1.1 }?.0
+    }
+
+    /// A sync can run: with the picked Mac, or on an iPhone that never synced, with the Mac that is browsed.
+    private var canSync: Bool { syncMac != nil || syncMacID == nil && current != nil }
 
     var output: MacOutput {
         didSet {
@@ -139,6 +180,13 @@ final class MacLink: MacService {
         }
         let currentID = defaults.string(forKey: "macCurrent")
         current = macs.first { $0.id == currentID } ?? macs.first
+        if let id = defaults.string(forKey: "macSync") {
+            syncMacID = id
+        } else if let id = Self.lastSyncedMac(among: macs) ?? (hasSyncedFolder ? current?.id : nil) {
+            // Before the sync had a Mac of its own, it ran with the Mac that was browsed, which keeps it.
+            syncMacID = id
+            defaults.set(id, forKey: "macSync")
+        }
         for mac in macs { listings[mac.id] = Self.loadListing(mac.id) }
         // Bonjour browsing starts once the app is active (becameActive), not during launch or a background refresh, and
         // only with a paired Mac or once Pair a Mac opened.
@@ -215,6 +263,12 @@ final class MacLink: MacService {
         try? FileManager.default.removeItem(at: Self.listingURL(mac.id))
         saveMacs()
         if current?.id == mac.id { current = macs.first }
+        if mac.id == syncMacID {
+            stoppedSync = nil
+            dismissedSync = nil
+            setHasSyncedFolder(false)
+            AppModel.shared?.settings.syncedFolder = nil
+        }
         onChange?()
     }
 
@@ -672,8 +726,8 @@ final class MacLink: MacService {
     /// The Mac moves the files to its Trash. A user asked for it, so a Mac that didn't answer the last probe is asked
     /// too. The songs leave the listing that shows while the Mac doesn't answer, with the Mac's copies of the iPhone
     /// songs, and their copies in the cache are deleted.
-    func trash(_ songs: [Song]) async throws -> [String] {
-        guard let mac = current else { throw Failure.noMac }
+    func trash(_ songs: [Song], on target: MacInfo?) async throws -> [String] {
+        guard let mac = target ?? current else { throw Failure.noMac }
         var paths: [String] = [], synced: [String] = []
         for song in songs {
             switch song.source {
@@ -1380,8 +1434,10 @@ final class MacLink: MacService {
     }
 
     private func runSync() async throws {
-        guard let mac = current else { throw Failure.noMac }
         var state = SyncState.load()
+        // An iPhone that never synced syncs with the Mac that is browsed, which keeps the sync from then on.
+        let first = syncMacID == nil && state.bases.isEmpty ? current : nil
+        guard let mac = syncMac ?? first else { throw macs.isEmpty ? Failure.noMac : Failure.noSyncMac }
         let answer = syncAnswer
         syncAnswer = nil
         let report: SyncReport
@@ -1392,6 +1448,10 @@ final class MacLink: MacService {
             setHasSyncedFolder(false)
             AppModel.shared?.settings.syncedFolder = nil
             throw Failure.noSyncedFolder
+        }
+        if syncMacID == nil {
+            syncMacID = mac.id
+            defaults.set(mac.id, forKey: "macSync")
         }
         setHasSyncedFolder(true)
         if AppModel.shared?.settings.syncedFolder != report.folder { AppModel.shared?.settings.syncedFolder = report.folder }
@@ -1535,13 +1595,13 @@ final class MacLink: MacService {
     }
 
     private func syncIfDue(after seconds: TimeInterval) {
-        guard current != nil, !noSync, syncTask == nil, Date().timeIntervalSince(lastSync ?? .distantPast) > seconds else { return }
+        guard canSync, !noSync, syncTask == nil, Date().timeIntervalSince(lastSync ?? .distantPast) > seconds else { return }
         lastSync = Date()
         Task { try? await sync() }
     }
 
     func scheduleBackgroundSync() {
-        guard current != nil, hasSyncedFolder else { return }
+        guard canSync, hasSyncedFolder else { return }
         let request = BGAppRefreshTaskRequest(identifier: Self.syncTaskID)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
         Task { try? await BGTaskScheduler.shared.submitTaskRequest(request) }

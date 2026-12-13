@@ -236,8 +236,12 @@ protocol MacService: AnyObject {
     func linkDetails(_ link: URL) async throws -> MacWire.LinkDetails
     /// Sends a link to the Mac, which downloads it with yt-dlp and returns the file, tagged with `names` when given.
     func download(link: URL, names: MacWire.LinkNames?, progress: @Sendable @escaping (Double) -> Void) async throws -> URL
-    /// Two-way sync of the Mac's Synced folder with the iPhone's Muskey folder.
+    /// Two-way sync of the Mac's Synced folder with the iPhone's Muskey folder, with `syncMac`.
     func sync() async throws
+    /// The Mac that the sync runs with, picked apart from `current` in Settings > Synced folder.
+    var syncMac: MacInfo? { get }
+    /// Settings > Synced folder > Mac: the Mac that the next sync runs with, or nil for no sync.
+    func setSyncMac(_ mac: MacInfo?)
     /// A sync that stopped before removing many files, while its reminder shows.
     var syncStop: SyncStop? { get }
     /// Runs the stopped sync again: `remove` removes the files that it named, otherwise they are copied back to the side
@@ -272,9 +276,9 @@ protocol MacService: AnyObject {
     /// The folder of a Mac's last listing that is also its Synced folder: empty when none is, nil when the Mac doesn't
     /// say, as an older Mac doesn't.
     func syncedRoot(of macID: String) -> String?
-    /// Delete: the current Mac moves its songs among `songs` to its Trash, and the files of its Synced folder at the
-    /// paths of the iPhone songs among them. Gives the paths that the Mac moved or had no file at.
-    func trash(_ songs: [Song]) async throws -> [String]
+    /// Delete: `mac`, or the current Mac for nil, moves its songs among `songs` to its Trash, and the files of its
+    /// Synced folder at the paths of the iPhone songs among them. Gives the paths that the Mac moved or had no file at.
+    func trash(_ songs: [Song], on mac: MacInfo?) async throws -> [String]
     /// Remove on a folder: the current Mac stops listing the songs of one of its folders, by its name in the listing.
     /// No file is deleted.
     func unshare(root: String) async throws

@@ -569,10 +569,10 @@ final class SongsState {
 
     // MARK: Delete
 
-    /// The current Mac syncs its Synced folder with the iPhone's Muskey folder, so deleting an iPhone song moves the
-    /// Mac's copy to the Mac's Trash too.
+    /// A Mac syncs its Synced folder with the iPhone's Muskey folder, so deleting an iPhone song moves that Mac's copy to
+    /// its Trash too. It is the Mac picked in Settings > Synced folder, which can differ from the Mac that is browsed.
     private var syncsWithMac: Bool {
-        model.settings.syncedFolder?.isEmpty == false && model.mac?.current != nil
+        model.settings.syncedFolder?.isEmpty == false && model.mac?.syncMac != nil
     }
 
     private static func onMac(_ song: Song) -> Bool {
@@ -580,11 +580,22 @@ final class SongsState {
         return false
     }
 
-    /// The Mac whose files a Delete moves to its Trash, if any, and whether it deletes files on the iPhone.
-    func places(of songs: [Song]) -> (iPhone: Bool, mac: String?) {
+    /// The Macs whose files a Delete moves to their Trash, and whether it deletes files on the iPhone: the Mac that is
+    /// browsed for its songs, and the Mac that syncs for its copies of the iPhone songs.
+    func places(of songs: [Song]) -> (iPhone: Bool, macs: [String]) {
         let iPhone = songs.contains(where: \.isLocal)
-        let mac = songs.contains(where: Self.onMac) || iPhone && syncsWithMac ? model.mac?.current?.name : nil
-        return (iPhone, mac)
+        var macs: [String] = []
+        if songs.contains(where: Self.onMac), let name = model.mac?.current?.name { macs.append(name) }
+        if iPhone, syncsWithMac, let name = model.mac?.syncMac?.name, !macs.contains(name) { macs.append(name) }
+        return (iPhone, macs)
+    }
+
+    /// The words under the Delete dialog's title, when the songs and the copies of the iPhone songs are on two Macs.
+    static func deleteMessage(count: Int, iPhone: Bool, macs: [String]) -> String {
+        guard macs.count > 1 else { return deleteMessage(count: count, iPhone: iPhone, mac: macs.first) }
+        let songs = count == 1 ? "1 song" : "\(spacedCount(count)) songs"
+        let names = macs.dropLast().joined(separator: ", ") + " and " + (macs.last ?? "")
+        return "\(songs) on iPhone, \(names). The Macs move their copies to the Trash."
     }
 
     /// The words under the Delete dialog's title: how many songs, where they are, and where the Mac's files go.
@@ -623,11 +634,19 @@ final class SongsState {
             var copies: [Song] = []
             if let mac = model.mac, !fromMac.isEmpty || syncs && !local.isEmpty {
                 working.insert(control)
-                if syncs, let macID = mac.current?.id, let root = model.syncedRoot(macID: macID) {
+                let syncMac = syncs ? mac.syncMac : nil
+                if let macID = syncMac?.id, let root = model.syncedRoot(macID: macID) {
                     copies = library.syncedCopies(of: local, macID: macID, synced: root)
                 }
                 do {
-                    _ = try await mac.trash(syncs ? songs : fromMac)
+                    if let syncMac, syncMac.id != mac.current?.id {
+                        // The Mac that syncs moves its copies of the iPhone songs to its Trash, and the Mac that is
+                        // browsed its own songs.
+                        if !local.isEmpty { _ = try await mac.trash(local, on: syncMac) }
+                        if !fromMac.isEmpty { _ = try await mac.trash(fromMac, on: nil) }
+                    } else {
+                        _ = try await mac.trash(syncs ? songs : fromMac, on: nil)
+                    }
                 } catch {
                     working.remove(control)
                     failed(control, error, fallback: .deleteFailed) { [weak self] in self?.delete(pending) }
@@ -825,7 +844,7 @@ final class SongsState {
         if let failure = error as? MacLink.Failure {
             switch failure {
             case .unreachable, .noMac, .needsDownloader: return true
-            case .refused, .noSyncedFolder, .notAMacSong, .gone, .mac: return false
+            case .refused, .noSyncedFolder, .noSyncMac, .notAMacSong, .gone, .mac: return false
             }
         }
         return false

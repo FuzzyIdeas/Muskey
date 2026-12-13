@@ -38,7 +38,7 @@ private struct SongsDeleteDialogs: ViewModifier {
                 Button("Cancel", role: .cancel) {}
             } message: { pending in
                 let places = state.places(of: pending.songs)
-                Text(SongsState.deleteMessage(count: pending.songs.count, iPhone: places.iPhone, mac: places.mac))
+                Text(SongsState.deleteMessage(count: pending.songs.count, iPhone: places.iPhone, macs: places.macs))
             }
             .confirmationDialog(state.pendingUnshare.map { "Remove “\($0.root)”?" } ?? "", isPresented: unshareShown,
                                 titleVisibility: .visible, presenting: state.pendingUnshare) { pending in

@@ -1115,6 +1115,43 @@ final class SongsPageTests: SongsFaceTestCase {
         app.buttons["Close"].tap()
         waitForProbe("output=iPhone|mac=Studio Mac")
     }
+
+    /// The Mac that the folder syncs with is picked apart from the Mac that is browsed: a tap on another Mac in Macs
+    /// leaves the sync where it was. Another Mac in Synced folder > Mac asks first, Cancel keeps the Mac that syncs,
+    /// and None stops the sync without asking.
+    func testSyncMacIsPickedApartFromTheBrowsedMac() {
+        launch("library", ["--synced-folder"])
+        openSettings()
+        app.buttons["settings-mac.Laptop"].tap()
+        app.buttons["Close"].tap()
+        waitForProbe("mac=Laptop|syncmac=Studio Mac")
+        openSettings()
+        let picker = app.buttons["sync-mac"]
+        if !picker.isHittable { app.swipeUp() }
+        XCTAssertTrue(picker.appears(within: 3))
+        picker.tap()
+        app.buttons["Laptop"].firstMatch.tap()
+        let alert = app.alerts["Sync with “Laptop”?"]
+        XCTAssertTrue(alert.appears(within: 3))
+        shot("settings-sync-mac-alert")
+        alert.buttons["Cancel"].tap()
+        app.buttons["Close"].tap()
+        waitForProbe("mac=Laptop|syncmac=Studio Mac")
+        openSettings()
+        if !app.buttons["sync-mac"].isHittable { app.swipeUp() }
+        app.buttons["sync-mac"].tap()
+        app.buttons["Laptop"].firstMatch.tap()
+        app.alerts["Sync with “Laptop”?"].buttons["Sync with Laptop"].tap()
+        app.buttons["Close"].tap()
+        waitForProbe("mac=Laptop|syncmac=Laptop")
+        openSettings()
+        if !app.buttons["sync-mac"].isHittable { app.swipeUp() }
+        app.buttons["sync-mac"].tap()
+        app.buttons["None"].firstMatch.tap()
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        app.buttons["Close"].tap()
+        waitForProbe("mac=Laptop|syncmac=|")
+    }
 }
 
 // MARK: Glass controls

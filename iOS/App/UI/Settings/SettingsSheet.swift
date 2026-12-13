@@ -8,6 +8,9 @@ struct SettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var pairing = false
     @State private var answeringSync = false
+    /// Another Mac picked in Settings > Synced folder > Mac, while its alert asks first.
+    @State private var askedSyncMac: MacInfo?
+    @State private var askingSyncMac = false
 
     static let sizeLimits = [5, 10, 25, 50, 100]
 
@@ -237,6 +240,38 @@ struct SettingsSheet: View {
     private var syncedSection: some View {
         Section {
             let stop = syncStop
+            if let mac = model.mac, !mac.macs.isEmpty {
+                // The Mac that the folder syncs with, apart from the Mac that is browsed: another Mac merges its
+                // folder with the iPhone's, so the alert asks first. None stops the sync without asking.
+                LabeledContent("Mac") {
+                    Picker("Mac", selection: Binding(get: { syncMacID }, set: { id in
+                        Haptics.tick()
+                        if let info = mac.macs.first(where: { $0.id == id }) {
+                            askedSyncMac = info
+                            askingSyncMac = true
+                        } else {
+                            mac.setSyncMac(nil)
+                            state.version += 1
+                        }
+                    })) {
+                        ForEach(mac.macs) { info in Text(info.name).tag(info.id) }
+                        Text("None").tag("")
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityIdentifier("sync-mac")
+                }
+                .listRowBackground(Theme.card)
+                .alert(Text("Sync with “\(askedSyncMac?.name ?? "")”?"), isPresented: $askingSyncMac, presenting: askedSyncMac) { info in
+                    Button("Sync with \(info.name)", role: .destructive) {
+                        model.mac?.setSyncMac(info)
+                        state.version += 1
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: { _ in
+                    Text("Songs missing on either side are copied to the other side. A song that differs between the two is kept as two copies.")
+                }
+            }
             LabeledContent {
                 Text(syncedValue)
                     .font(Theme.font(16))
@@ -264,6 +299,11 @@ struct SettingsSheet: View {
         return model.mac?.syncStop
     }
 
+    private var syncMacID: String {
+        _ = state.version
+        return model.mac?.syncMac?.id ?? ""
+    }
+
     /// A sync that would delete many files stopped before doing anything: how many it would delete on each side, and
     /// the answers that run it again.
     private func syncStopRow(_ stop: SyncStop) -> some View {
@@ -271,7 +311,7 @@ struct SettingsSheet: View {
             LabeledContent("Files to delete") {
                 HStack(spacing: 6) {
                     if !stop.onIPhone.isEmpty { Pill(text: "\(spacedCount(stop.onIPhone.count)) on iPhone") }
-                    if !stop.onMac.isEmpty { Pill(text: "\(spacedCount(stop.onMac.count)) on \(model.mac?.current?.name ?? "Mac")") }
+                    if !stop.onMac.isEmpty { Pill(text: "\(spacedCount(stop.onMac.count)) on \(model.mac?.syncMac?.name ?? "Mac")") }
                 }
             }
             HStack(spacing: 8) {
@@ -307,9 +347,7 @@ struct SettingsSheet: View {
     private var syncedValue: String {
         _ = state.version
         guard let folder = model.settings.syncedFolder, !folder.isEmpty else { return "None" }
-        let name = (folder as NSString).lastPathComponent
-        guard let mac = model.mac?.current?.name else { return name }
-        return "\(name) on \(mac)"
+        return (folder as NSString).lastPathComponent
     }
 
     // MARK: Hidden

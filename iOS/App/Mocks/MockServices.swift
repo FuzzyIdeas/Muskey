@@ -384,6 +384,7 @@ final class MockMac: MacService {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("--no-mac") { macs = [] }
         current = macs.first
+        if !args.contains("--no-sync-mac") { syncMac = macs.first }
         func seconds(_ flag: String) -> Double? { args.first { $0.hasPrefix(flag) }.flatMap { Double($0.dropFirst(flag.count)) } }
         if args.contains("--mac-offline") {
             reachable = false
@@ -503,6 +504,13 @@ final class MockMac: MacService {
     }
     func sync() async throws {}
 
+    /// The first mock Mac, unless `--no-sync-mac` stands for an iPhone that synced with a Mac that was forgotten.
+    private(set) var syncMac: MacInfo?
+    func setSyncMac(_ mac: MacInfo?) {
+        syncMac = mac
+        onChange?()
+    }
+
     /// `--sync-stopped` stands for a sync that stopped before removing 120 files on the iPhone and 3 on the Mac.
     var syncStop: SyncStop? = ProcessInfo.processInfo.arguments.contains("--sync-stopped")
         ? SyncStop(onIPhone: (1 ... 120).map { "Album/\($0).m4a" }, onMac: ["One.m4a", "Two.m4a", "Three.m4a"]) : nil
@@ -581,7 +589,7 @@ final class MockMac: MacService {
     func syncedRoot(of macID: String) -> String? { macID == "mock" ? synced ?? "" : nil }
 
     /// `--fail=trash` stands for a Mac that refuses to delete, and `--mac-offline` for one that doesn't answer.
-    func trash(_ songs: [Song]) async throws -> [String] {
+    func trash(_ songs: [Song], on _: MacInfo?) async throws -> [String] {
         try await request()
         try await Task.sleep(for: .milliseconds(500))
         if MockServices.failing.contains("trash") { throw MacLink.Failure.mac("The Mac refused to delete those songs") }

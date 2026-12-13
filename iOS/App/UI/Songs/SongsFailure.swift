@@ -50,7 +50,7 @@ enum SongsFailure: Equatable {
             case .unreachable, .noMac: return .notReachable
             case .gone: return .notOnMac
             case .needsDownloader: return .needsDownloader
-            case .noSyncedFolder, .notAMacSong, .mac: return nil
+            case .noSyncedFolder, .noSyncMac, .notAMacSong, .mac: return nil
             }
         }
         if let failure = error as? SpotifyLinks.Failure {
