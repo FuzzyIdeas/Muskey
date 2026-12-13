@@ -279,7 +279,7 @@ struct JumpRow: Identifiable, Equatable {
         panel.becomesKeyOnlyIfNeeded = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.delegate = self
-        panel.onQueue = { [weak self] in _ = self?.model.command(.queue) }
+        panel.onReveal = { [weak self] in _ = self?.model.command(.reveal) }
         panel.contentView = FirstClickHostingView(rootView: JumpView(model: model))
         return panel
     }()
@@ -375,16 +375,16 @@ struct JumpRow: Identifiable, Equatable {
 }
 
 /// Takes the keyboard as a borderless panel, gives the field the editing shortcuts in case the main menu doesn't
-/// answer them, and adds the highlighted result to the queue on ⌘↩.
+/// answer them, and shows the highlighted result in the library on ⌘↩.
 final class JumpKeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
-    var onQueue: () -> Void = {}
+    var onReveal: () -> Void = {}
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         // Return and the Enter key of the keypad.
         if flags == .command || flags == [.command, .numericPad], event.keyCode == 36 || event.keyCode == 76 {
-            onQueue()
+            onReveal()
             return true
         }
         let action: Selector? = switch (flags, event.charactersIgnoringModifiers?.lowercased()) {
@@ -569,8 +569,8 @@ struct JumpView: View {
     private var hints: some View {
         HStack(spacing: 13) {
             hint(["↩"], "play")
-            hint(["⌘", "↩"], "add to queue")
-            hint(["⌥", "↩"], "show in library")
+            hint(["⌘", "↩"], "show in library")
+            hint(["⌥", "↩"], "add to queue")
             Spacer(minLength: 0)
         }
         .opacity(0.62)
@@ -675,7 +675,7 @@ private struct JumpField: NSViewRepresentable {
             case #selector(NSResponder.moveDown(_:)): parent.command(.down)
             case #selector(NSResponder.insertNewline(_:)): parent.command(.play)
             // ⌥↩
-            case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)): parent.command(.reveal)
+            case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)): parent.command(.queue)
             case #selector(NSResponder.cancelOperation(_:)): parent.command(.close)
             default: false
             }
