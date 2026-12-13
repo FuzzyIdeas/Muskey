@@ -82,7 +82,19 @@ enum SongPlays {
     /// When each file played last and its plays counted with less weight the older they are, as `[score, last]` with
     /// the score as it was at `last` (seconds since 1970). Kept in the defaults as `songPlayTimes`.
     private static let timesKey = "songPlayTimes"
-    private static var times: [String: [Double]] = UserDefaults.standard.dictionary(forKey: timesKey) as? [String: [Double]] ?? [:]
+    private static var times: [String: [Double]] = loadTimes()
+
+    /// The play times, or the first ones when Muskey kept none yet: one play for each song in Recents, at the date it
+    /// played last, so the songs played just before the update count as played lately.
+    private static func loadTimes() -> [String: [Double]] {
+        if let stored = UserDefaults.standard.dictionary(forKey: timesKey) as? [String: [Double]] { return stored }
+        var first: [String: [Double]] = [:]
+        for (path, played) in recentDates() where played > .distantPast {
+            first[path] = [1, played.timeIntervalSince1970]
+        }
+        UserDefaults.standard.set(first, forKey: timesKey)
+        return first
+    }
 
     static func add(_ url: URL, at now: Date = Date()) {
         guard url.isFileURL else { return }

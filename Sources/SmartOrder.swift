@@ -2,7 +2,7 @@ import Foundation
 
 /// The Smart order of the albums, the same on the iPhone and in the Mac's vinyl cabinet:
 ///
-/// - Albums added in the last day or two come near the top, though not always first, and sink over two weeks.
+/// - Albums added today or yesterday come near the top, though not always first, and sink fast after the second day.
 /// - Albums played lately, albums of the artists played lately and albums played often fill the top. Albums never
 ///   played don't, unless they were added lately.
 /// - A few albums never played that are like the music played lately (the same artist, the same genres) are spread
@@ -26,9 +26,11 @@ enum SmartOrder {
     }
 
     static let playHalfLife: TimeInterval = 7 * 86400
-    /// Albums added lately weigh half as much after this, and nothing extra after `freshWindow`.
-    static let freshHalfLife: TimeInterval = 1.5 * 86400
-    static let freshWindow: TimeInterval = 14 * 86400
+    /// Albums added lately weigh half as much after this, a sixteenth after twice this, and nothing extra after
+    /// `freshWindow`: an album that came the day before still leads, and one of three days ago weighs less than an album
+    /// played a few times.
+    static let freshHalfLife: TimeInterval = 86400
+    static let freshWindow: TimeInterval = 3 * 86400
     /// The weight of an album added just now, against the weight of one play for the others.
     static let freshWeight = 300.0
     /// A never played album at least this alike to the music played lately is spread near the top.
@@ -100,7 +102,7 @@ enum SmartOrder {
         }
         if let arrived = s.arrived {
             let age = max(0, now.timeIntervalSince(arrived))
-            if age < freshWindow { weight += freshWeight * pow(0.5, age / freshHalfLife) }
+            if age < freshWindow { weight += freshWeight * pow(0.5, pow(age / freshHalfLife, 2)) }
         }
         return weight
     }

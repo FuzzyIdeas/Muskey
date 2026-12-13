@@ -74,6 +74,22 @@ enum SmartOrderSelfTest {
         }
         report(aboveWeek < draws / 3, "smart order: an album added ten days ago comes before the album played today in \(aboveWeek) of \(draws) draws")
 
+        // Albums played often but with no dates, as right after the update: an album added yesterday comes before them,
+        // and an album added three days ago and never played comes after them.
+        var often = (0 ..< 5).map { album("often\($0)", artist: "Often \($0)", plays: 6 + $0) }
+        often += (0 ..< 20).map { album("never\($0)", artist: "Never \($0)", genres: ["metal"]) }
+        often += [album("yesterday", artist: "Paper Moon", arrivedDays: 1), album("three-days", artist: "Kite Theory", arrivedDays: 3)]
+        var yesterdayFirst = 0, threeDaysAbove = 0
+        for _ in 0 ..< draws {
+            let order = SmartOrder.arrange(often, signals: { $0.signals }, now: now, using: &random).map(\.id)
+            if order.firstIndex(of: "yesterday")! < order.firstIndex(of: "often0")! { yesterdayFirst += 1 }
+            if order.firstIndex(of: "three-days")! < order.firstIndex(of: "often0")! { threeDaysAbove += 1 }
+        }
+        report(yesterdayFirst > draws * 9 / 10,
+               "smart order: an album added yesterday comes before an album played 6 times in \(yesterdayFirst) of \(draws) draws")
+        report(threeDaysAbove < draws / 10,
+               "smart order: an album added three days ago and never played comes before an album played 6 times in \(threeDaysAbove) of \(draws) draws")
+
         // Nothing known but the plays, as on an iPhone that counted no dates yet: the most played album comes first in
         // most draws, and the albums never played come after the played ones.
         let plain = (0 ..< 40).map { Album(id: "a\($0)", signals: SmartOrder.Signals(plays: $0 == 0 ? 50 : $0 < 10 ? 1 : 0, artist: "X")) }
