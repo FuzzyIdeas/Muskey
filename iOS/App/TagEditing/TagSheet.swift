@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// The Edit sheet of the iPhone and of an upright iPad: large fields for one song, or an album's shared fields with its
-/// songs under them. The bar over the keyboard moves to the previous and the next song, and Done saves. Undo shows
-/// after a save, and ⌘↩, ⌘Z and ⎋ work on a hardware keyboard.
+/// The Edit sheet of the iPhone and of an upright iPad, laid out like an inspector: the cover and the names of the songs
+/// at the top, then the names of the fields in a column with their values beside them, and an album's songs under its
+/// fields. The bar over the keyboard moves to the previous and the next song, and Done saves. Undo shows after a save,
+/// and ⌘↩, ⌘Z and ⎋ work on a hardware keyboard.
 struct TagSheet: View {
     @Bindable var editor: TagEditor
     /// Called after the sheet closed, with whether anything was saved.
@@ -17,19 +18,23 @@ struct TagSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                head
                 if !editor.suggestions.isEmpty {
-                    Section("Suggested tags") {
-                        TagSuggestionRows(suggestions: editor.suggestions, fields: editor.isAlbum ? TagField.albumWide : [.title, .track, .artist, .album, .year]) {
-                            editor.accept($0)
+                    Section {
+                        let fields = editor.isAlbum ? TagField.albumWide : [.title, .track, .artist, .album, .year]
+                        ForEach(Array(editor.suggestions.enumerated()), id: \.offset) { index, suggestion in
+                            TagSuggestionRow(suggestion: suggestion, fields: fields, index: index) { editor.accept(suggestion) }
+                                .listRowBackground(Theme.card)
+                                .listRowInsets(Self.rowInsets)
                         }
+                    } header: {
+                        Self.header("Suggested tags")
                     }
-                    .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                 }
                 if editor.loading {
-                    Section { ProgressView().frame(maxWidth: .infinity) }.listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
+                    Section { ProgressView().frame(maxWidth: .infinity) }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 } else if editor.isAlbum {
                     albumFields
                     songRows
@@ -37,23 +42,27 @@ struct TagSheet: View {
                     songFields(row)
                 }
                 if !editor.loading, let subjects = openInSubjects {
-                    Section {
-                        TagOpenInRow(subjects: subjects)
+                    let sections = OpenIn.sections(subjects)
+                    if !sections.isEmpty {
+                        Section {
+                            TagOpenInRow(sections: sections)
+                                .listRowBackground(Theme.card)
+                                .listRowInsets(Self.rowInsets)
+                        }
                     }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                 }
                 if TagKeyHints.keyboard {
                     Section {
                         TagKeyHints(hints: [("⌘↩", "save"), ("⌘Z", "undo"), ("⎋", "close")])
                     }
                     .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
+                    .listRowSeparator(.hidden)
                 }
             }
             .listStyle(.insetGrouped)
-            .listSectionSpacing(.compact)
+            .listSectionSpacing(14)
+            .contentMargins(.top, 4, for: .scrollContent)
+            .environment(\.defaultMinListRowHeight, 38)
             .scrollContentBackground(.hidden)
             .background(Theme.background)
             // The songs of Singles and Live come from several albums, so they have no order to drag.
@@ -179,27 +188,94 @@ struct TagSheet: View {
         return editor.draft.rows.indices.contains(editor.current + offset)
     }
 
+    // MARK: Head
+
+    /// The insets of an inspector row: the name column starts close to the edge of its block, and pills keep a small
+    /// margin on the right.
+    static let rowInsets = EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 10)
+
+    /// The cover, which changes the cover of every song that the sheet edits, and the names of what the sheet edits.
+    private var head: some View {
+        Section {
+            HStack(spacing: 12) {
+                // The songs of Singles and Live each keep the cover of the single they came from.
+                if !editor.isAlbum || editor.shelf == nil {
+                    TagCoverTile(song: headSong, pending: editor.isAlbum ? editor.draft.rows.first?.cover : editor.row?.cover, size: 56, badge: true) { jpeg in
+                        if editor.isAlbum {
+                            editor.draft.setCover(jpeg)
+                        } else if let row = editor.row {
+                            editor.draft.setCover(jpeg, rows: [row.id])
+                        }
+                    }
+                    .disabled(editor.loading || editor.row.map { !$0.editable } ?? false)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(headTitle)
+                        .font(Theme.font(16, .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                    if let line = headLine {
+                        Text(line)
+                            .font(Theme.font(13))
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(1)
+                    }
+                    if !editor.isAlbum, let error = editor.row?.error {
+                        errorPill(error).padding(.top, 2)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+        }
+    }
+
+    /// The song whose cover the head shows, also while its tags load.
+    private var headSong: Song? {
+        if editor.isAlbum { return editor.songs.first }
+        return editor.songs.indices.contains(editor.current) ? editor.songs[editor.current] : nil
+    }
+
+    /// The title as it is typed, or the song's name in the library while the title tag is empty.
+    private var headTitle: String {
+        if editor.isAlbum {
+            if let album = editor.draft.shared(.album)?.trimmed, !album.isEmpty { return album }
+            if case let .album(title) = editor.mode { return title }
+            return ""
+        }
+        if let title = editor.row?[.title].trimmed, !title.isEmpty { return title }
+        return headSong?.title ?? ""
+    }
+
+    /// The artist as it is typed, and an album's number of songs after it.
+    private var headLine: String? {
+        if editor.isAlbum {
+            let artist = [TagField.albumArtist, .artist].lazy.compactMap { editor.draft.shared($0)?.trimmed }.first { !$0.isEmpty } ?? ""
+            let count = editor.draft.rows.isEmpty ? editor.songs.count : editor.draft.rows.count
+            let songs = count == 1 ? "1 song" : "\(count) songs"
+            return artist.isEmpty ? songs : "\(artist) · \(songs)"
+        }
+        let artist = editor.row?[.artist].trimmed ?? headSong?.artist ?? ""
+        return artist.isEmpty ? nil : artist
+    }
+
     // MARK: One song
 
     @ViewBuilder private func songFields(_ row: TagRow) -> some View {
-        let disabled = !row.editable
+        let alone = editor.releaseRows([row.id])
         Section {
-            HStack(alignment: .top, spacing: 12) {
-                TagCoverTile(song: editor.currentSong, pending: row.cover, size: 118) { editor.draft.setCover($0, rows: [row.id]) }
-                    .disabled(disabled)
-                VStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        box(.title, row: row)
-                        box(.track, row: row, name: "#").frame(width: 64)
-                    }
-                    box(.artist, row: row)
-                }
-            }
-            .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-            if let error = row.error {
-                errorPill(error)
+            field(.title, row: row)
+            field(.track, row: row)
+            field(.artist, row: row)
+            field(.album, row: row, trailing: alone.isEmpty ? AnyView(ShelfChips(small: true, picked: { editor.draft.onShelf($0, rows: [row.id], from: editor.shelf) },
+                                                                                  toggle: { editor.draft.toggleShelf($0, rows: [row.id], from: editor.shelf) })) : nil)
+            field(.albumArtist, row: row)
+            field(.year, row: row)
+            field(.genre, row: row)
+            if !alone.isEmpty {
+                releaseRow(alone)
             }
         } footer: {
             if editor.draft.rows.count > 1 {
@@ -208,37 +284,42 @@ struct TagSheet: View {
                     .foregroundStyle(Theme.muted)
             }
         }
-        Section {
-            VStack(spacing: 8) {
-                box(.album, row: row)
-                Group {
-                    let alone = editor.releaseRows([row.id])
-                    if alone.isEmpty {
-                        ShelfChips(picked: { editor.draft.onShelf($0, rows: [row.id], from: editor.shelf) }, toggle: { editor.draft.toggleShelf($0, rows: [row.id], from: editor.shelf) })
-                    } else {
-                        ReleaseChips(picked: { editor.draft.isRelease($0, rows: alone) }, pick: { editor.draft.setRelease($0, rows: alone) })
-                    }
-                }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                box(.albumArtist, row: row)
-                HStack(spacing: 8) {
-                    box(.year, row: row).frame(width: 110)
-                    box(.genre, row: row)
-                }
-            }
-            .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-        }
-        .disabled(disabled)
+        .disabled(!row.editable)
     }
 
-    private func box(_ field: TagField, row: TagRow, name: String? = nil) -> some View {
+    private func field(_ field: TagField, row: TagRow, trailing: AnyView? = nil) -> some View {
         let cell = TagCell(row: row.id, field: field)
-        return TagFieldBox(name: name ?? field.name, text: Binding(get: { editor.draft[cell] }, set: { editor.draft.set($0, row: row.id, field: field, remember: false) }),
-                           numeric: field.numeric, disabled: !row.editable, identifier: "tag-\(field.rawValue)", completes: field.completesArtists)
+        let changed = row.editable && row[field].trimmed != field.text(in: row.tags)
+        return TagInspectorField(name: field.name, text: Binding(get: { editor.draft[cell] }, set: { editor.draft.set($0, row: row.id, field: field, remember: false) }),
+                                 numeric: field.numeric, disabled: !row.editable, identifier: "tag-\(field.rawValue)", completes: field.completesArtists,
+                                 focus: { focus = cell }, trailing: trailing)
             .focused($focus, equals: cell)
             .onSubmit { advance(from: cell) }
+            .listRowBackground(Self.background(changed))
+            .listRowInsets(Self.rowInsets)
+    }
+
+    /// Single, Live or Album for the only song of an album, as a row of its own.
+    private func releaseRow(_ alone: Set<String>) -> some View {
+        HStack(spacing: 8) {
+            Text("Release")
+                .font(Theme.font(14))
+                .foregroundStyle(Theme.muted)
+                .frame(width: TagInspectorField.nameWidth, alignment: .leading)
+            ReleaseChips(label: false, small: true, picked: { editor.draft.isRelease($0, rows: alone) }, pick: { editor.draft.setRelease($0, rows: alone) })
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 40)
+        .listRowBackground(Theme.card)
+        .listRowInsets(Self.rowInsets)
+    }
+
+    /// The card behind a row, tinted while its value differs from the file's.
+    private static func background(_ changed: Bool) -> some View {
+        ZStack {
+            Theme.card
+            if changed { Theme.honeyTint }
+        }
     }
 
     /// Return moves to the next field, and saves after the last one.
@@ -268,10 +349,8 @@ struct TagSheet: View {
             .font(Theme.font(13, .semibold))
             .foregroundStyle(Theme.redText)
             .padding(.horizontal, 10)
-            .frame(height: 26)
+            .frame(height: 24)
             .background(Theme.redTint, in: Capsule())
-            .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
             .accessibilityIdentifier("tag-error")
     }
 
@@ -279,76 +358,91 @@ struct TagSheet: View {
 
     /// Album, Album artist, Year and Genre once for every song, "Mixed" where the songs differ.
     private var albumFields: some View {
-        Section {
-            HStack(alignment: .top, spacing: 12) {
-                // The songs of Singles and Live each keep the cover of the single they came from.
-                if editor.shelf == nil {
-                    TagCoverTile(song: editor.songs.first, pending: editor.draft.rows.first?.cover, size: 118) { editor.draft.setCover($0) }
-                }
-                VStack(spacing: 8) {
-                    albumBox(.album)
-                    albumBox(.albumArtist)
-                }
+        let alone = editor.draft.rows.count == 1 ? editor.releaseRows(Set(editor.draft.rows.map(\.id))) : []
+        return Section {
+            albumField(.album, trailing: alone.isEmpty ? AnyView(ShelfChips(small: true, picked: { editor.draft.onShelf($0, from: editor.shelf) },
+                                                                             toggle: { editor.draft.toggleShelf($0, from: editor.shelf) })) : nil)
+            albumField(.albumArtist)
+            albumField(.year)
+            albumField(.genre)
+            if !alone.isEmpty {
+                releaseRow(alone)
             }
-            .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-            Group {
-                let alone = editor.draft.rows.count == 1 ? editor.releaseRows(Set(editor.draft.rows.map(\.id))) : []
-                if alone.isEmpty {
-                    ShelfChips(label: true, picked: { editor.draft.onShelf($0, from: editor.shelf) }, toggle: { editor.draft.toggleShelf($0, from: editor.shelf) })
-                } else {
-                    ReleaseChips(picked: { editor.draft.isRelease($0, rows: alone) }, pick: { editor.draft.setRelease($0, rows: alone) })
-                }
-            }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-            HStack(spacing: 8) {
-                albumBox(.year).frame(width: 110)
-                albumBox(.genre)
-            }
-            .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
         }
     }
 
     /// The focus of an album-wide field, which belongs to no single row.
     static let albumRow = "\u{1F}album"
 
-    private func albumBox(_ field: TagField) -> some View {
+    private func albumField(_ field: TagField, trailing: AnyView? = nil) -> some View {
         let shared = editor.draft.shared(field)
         let cell = TagCell(row: Self.albumRow, field: field)
+        let changed = editor.draft.rows.contains { $0.editable && $0[field].trimmed != field.text(in: $0.tags) }
         // A field that gets the focus remembers the rows once, so Undo takes back the whole text typed into it.
-        return TagFieldBox(name: field.name, text: Binding(get: { shared ?? "" }, set: { editor.draft.setAll(field, $0, remember: false) }),
-                           placeholder: shared == nil ? "Mixed" : "", numeric: field.numeric, identifier: "tag-album-\(field.rawValue)",
-                           completes: field.completesArtists)
+        return TagInspectorField(name: field.name, text: Binding(get: { shared ?? "" }, set: { editor.draft.setAll(field, $0, remember: false) }),
+                                 placeholder: shared == nil ? "Mixed" : "", numeric: field.numeric, identifier: "tag-album-\(field.rawValue)",
+                                 completes: field.completesArtists, focus: { focus = cell }, trailing: trailing)
             .focused($focus, equals: cell)
             .onSubmit { advance(from: cell) }
+            .listRowBackground(Self.background(changed))
+            .listRowInsets(Self.rowInsets)
     }
 
     /// The album's songs, which a drag by their handle puts in a new order, numbered 1…n.
     private var songRows: some View {
-        Section("Songs") {
+        Section {
             ForEach(editor.draft.rows) { row in
                 HStack(spacing: 8) {
-                    box(.track, row: row, name: "#").frame(width: 64)
-                    box(.title, row: row)
+                    songField(.track, row: row)
+                        .frame(width: 30)
+                    songField(.title, row: row)
+                    if let error = row.error { errorPill(error) }
                 }
-                .overlay(alignment: .bottomTrailing) {
-                    if let error = row.error { errorPill(error).scaleEffect(0.85).offset(y: 10) }
-                }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 8))
+                .opacity(row.editable ? 1 : 0.5)
+                .listRowBackground(Self.background(row.editable && (row[.title].trimmed != TagField.title.text(in: row.tags) || row[.track].trimmed != TagField.track.text(in: row.tags))))
+                .listRowInsets(EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 8))
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("tag-song-\(row[.title])")
                 .accessibilityAction(named: "Move \(row[.title]) up") { if editor.reorders { editor.draft.move(row.id, by: -1) } }
                 .accessibilityAction(named: "Move \(row[.title]) down") { if editor.reorders { editor.draft.move(row.id, by: 1) } }
             }
             .onMove(perform: editor.reorders ? { editor.draft.move(fromOffsets: $0, toOffset: $1) } : nil)
+        } header: {
+            Self.header("Songs")
         }
     }
+
+    /// A section's name, small and in the muted colour, so it doesn't outweigh the rows under it.
+    static func header(_ text: String) -> some View {
+        Text(text)
+            .font(Theme.font(13, .semibold))
+            .foregroundStyle(Theme.muted)
+            .textCase(nil)
+            .padding(.leading, -4)
+            .padding(.bottom, -2)
+    }
+
+    /// The number or the title of a song in the album's list, without a name column: the list's heading names them.
+    private func songField(_ field: TagField, row: TagRow) -> some View {
+        let cell = TagCell(row: row.id, field: field)
+        let name = field == .track ? "Track" : field.name
+        return TextField(name, text: Binding(get: { editor.draft[cell] }, set: { editor.draft.set($0, row: row.id, field: field, remember: false) }),
+                         prompt: Text(field == .track ? "#" : "").foregroundStyle(Theme.muted.opacity(0.45)))
+            .font(field == .track ? Theme.font(15).monospacedDigit() : Theme.font(16))
+            .foregroundStyle(field == .track ? Theme.muted : Theme.ink)
+            .keyboardType(field.numeric ? .numberPad : .default)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .submitLabel(.next)
+            .disabled(!row.editable)
+            .accessibilityIdentifier("tag-\(field.rawValue)")
+            .accessibilityLabel(name)
+            .frame(minHeight: 38)
+            .focused($focus, equals: cell)
+            .onSubmit { advance(from: cell) }
+    }
+}
+
+private extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 }

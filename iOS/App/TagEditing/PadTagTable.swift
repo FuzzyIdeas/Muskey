@@ -74,12 +74,15 @@ struct PadTagTable: View {
                 }
                 .padding(.horizontal, 20)
             }
-            TagKeyHints(hints: [("arrows", "move"), ("⇥", "next cell"), ("↩", "edit"), ("⇧ or ⌘ tap", "picks more cells"),
-                                ("typing", "fills every picked cell"), ("⌘C", "copy"), ("⌘V", "paste"), ("⌘↩", "save"), ("⌘Z", "undo")])
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card)
+            // Keys are worth showing only while a hardware keyboard is connected.
+            if TagKeyHints.keyboard {
+                TagKeyHints(hints: [("arrows", "move"), ("⇥", "next cell"), ("↩", "edit"), ("⇧ or ⌘ tap", "picks more cells"),
+                                    ("typing", "fills every picked cell"), ("⌘C", "copy"), ("⌘V", "paste"), ("⌘↩", "save"), ("⌘Z", "undo")])
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.card)
+            }
         }
         .background(Theme.background)
         // Edit interactions keep the arrows and ⇥ for the cells, rather than for moving the focus between views.

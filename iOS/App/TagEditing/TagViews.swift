@@ -3,9 +3,12 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-/// A large field of the Edit sheet, with its name small inside its top edge, so a field that is empty or "Mixed" still
-/// says what it holds.
-struct TagFieldBox: View {
+/// A row of the Edit sheet's inspector: the field's name in a column on the left, its value beside it, and pills that
+/// pick a value on the right where the field has them.
+struct TagInspectorField: View {
+    /// Wide enough for "Album artist", so every value starts at the same place.
+    static let nameWidth: CGFloat = 80
+
     let name: String
     @Binding var text: String
     var placeholder = ""
@@ -14,15 +17,21 @@ struct TagFieldBox: View {
     var identifier: String
     /// Completes from the library's artists while typing.
     var completes = false
+    /// Gives the field the focus, for a tap on its name.
+    var focus: () -> Void = {}
+    var trailing: AnyView?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
+        HStack(spacing: 8) {
             Text(name)
-                .font(Theme.font(11, .semibold))
-                .foregroundStyle(Theme.muted.opacity(0.8))
+                .font(Theme.font(14))
+                .foregroundStyle(Theme.muted)
                 .lineLimit(1)
+                .frame(width: Self.nameWidth, alignment: .leading)
+                // The tap sits on a view behind the name, so the name stays plain text for VoiceOver.
+                .background { Color.clear.contentShape(Rectangle()).onTapGesture(perform: focus) }
             TextField(name, text: $text, prompt: Text(placeholder).foregroundStyle(Theme.muted.opacity(0.45)))
-                .font(Theme.font(17, .medium))
+                .font(Theme.font(16))
                 .foregroundStyle(Theme.ink)
                 .keyboardType(numeric ? .numberPad : .default)
                 .autocorrectionDisabled()
@@ -32,13 +41,50 @@ struct TagFieldBox: View {
                 .disabled(disabled)
                 .accessibilityIdentifier(identifier)
                 .accessibilityLabel(name)
+                .frame(maxWidth: .infinity, minHeight: 38)
+            if let trailing { trailing }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 7)
-        .padding(.bottom, 8)
-        .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .opacity(disabled ? 0.5 : 1)
+    }
+}
+
+/// A suggestion of TagSuggest as a row of the Edit sheet's inspector: where it comes from in the name column, the
+/// values that it fills, and Use, which fills them in.
+struct TagSuggestionRow: View {
+    let suggestion: TagSuggest.Suggestion
+    let fields: [TagField]
+    let index: Int
+    let accept: () -> Void
+
+    var body: some View {
+        let source = TagSuggestionRows.source(suggestion.source)
+        Button(action: accept) {
+            HStack(spacing: 8) {
+                Text(source)
+                    .font(Theme.font(14))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                    .frame(width: TagInspectorField.nameWidth, alignment: .leading)
+                Text(TagSuggestionRows.line(fields.compactMap { field in field.text(in: suggestion.change)?.nonEmpty(field) }))
+                    .font(Theme.font(14, .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("Use")
+                    .font(Theme.font(14, .semibold))
+                    .foregroundStyle(Theme.honeyText)
+                    .padding(.horizontal, 12)
+                    .frame(height: 28)
+                    .background(Theme.honeyTint, in: Capsule())
+            }
+            .padding(.vertical, 5)
+            .frame(minHeight: 38)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("tag-chip-\(index)")
+        .accessibilityLabel("Use tags from \(source)")
     }
 }
 
@@ -105,32 +151,27 @@ struct TagSuggestionRows: View {
 /// Open in for the songs of the Edit sheet: the song, its album and its artist, or the album and its artist, on other
 /// sites. A row near the end, since it's rarely what the sheet is opened for.
 struct TagOpenInRow: View {
-    let subjects: [LinkSubject]
+    let sections: [OpenInSection]
 
     var body: some View {
-        let sections = OpenIn.sections(subjects)
-        if !sections.isEmpty {
-            Menu {
-                OpenInMenuSections(sections: sections)
-            } label: {
-                HStack {
-                    Text("Open in")
-                        .font(Theme.font(16, .medium))
-                        .foregroundStyle(Theme.ink)
-                    Spacer()
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(Theme.muted)
-                }
-                .padding(.horizontal, 14)
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        Menu {
+            OpenInMenuSections(sections: sections)
+        } label: {
+            HStack {
+                Text("Open in")
+                    .font(Theme.font(15))
+                    .foregroundStyle(Theme.ink)
+                Spacer()
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Theme.muted)
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("tag-open-in")
+            .frame(maxWidth: .infinity, minHeight: 38)
+            .contentShape(Rectangle())
         }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("tag-open-in")
     }
 }
 
@@ -138,11 +179,13 @@ struct TagOpenInRow: View {
 /// them off again. `label` names the field beside the pills where no Album field is next to them.
 struct ShelfChips: View {
     var label = false
+    /// The size of the pills in a row of the Edit sheet's inspector.
+    var small = false
     let picked: (AlbumShelf) -> Bool
     let toggle: (AlbumShelf) -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: small ? 5 : 8) {
             if label {
                 Text("Album")
                     .font(Theme.font(12, .semibold))
@@ -155,10 +198,10 @@ struct ShelfChips: View {
                     toggle(shelf)
                 } label: {
                     Text(shelf.title)
-                        .font(Theme.font(14, .semibold))
+                        .font(Theme.font(small ? 13 : 14, .semibold))
                         .foregroundStyle(on ? Theme.ink : Theme.muted)
-                        .padding(.horizontal, 14)
-                        .frame(height: 32)
+                        .padding(.horizontal, small ? 10 : 14)
+                        .frame(height: small ? 28 : 32)
                         .background(on ? Theme.honeyTint : Theme.fill, in: Capsule())
                 }
                 .buttonStyle(.plain)
@@ -173,14 +216,19 @@ struct ShelfChips: View {
 /// Single, Live or Album for the only song of an album, in place of `ShelfChips`: Single and Live put the song on that
 /// shelf of its artist and keep its album's name, and Album shows it as an album. One of them is always picked.
 struct ReleaseChips: View {
+    /// Names the choice beside the pills where no name column does it.
+    var label = true
+    var small = false
     let picked: (AlbumShelfMark) -> Bool
     let pick: (AlbumShelfMark) -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text("Release")
-                .font(Theme.font(12, .semibold))
-                .foregroundStyle(Theme.muted)
+        HStack(spacing: small ? 5 : 8) {
+            if label {
+                Text("Release")
+                    .font(Theme.font(12, .semibold))
+                    .foregroundStyle(Theme.muted)
+            }
             ForEach(AlbumShelfMark.allCases, id: \.self) { mark in
                 let on = picked(mark)
                 Button {
@@ -188,10 +236,10 @@ struct ReleaseChips: View {
                     pick(mark)
                 } label: {
                     Text(mark.title)
-                        .font(Theme.font(14, .semibold))
+                        .font(Theme.font(small ? 13 : 14, .semibold))
                         .foregroundStyle(on ? Theme.ink : Theme.muted)
-                        .padding(.horizontal, 14)
-                        .frame(height: 32)
+                        .padding(.horizontal, small ? 10 : 14)
+                        .frame(height: small ? 28 : 32)
                         .background(on ? Theme.honeyTint : Theme.fill, in: Capsule())
                 }
                 .buttonStyle(.plain)
@@ -217,6 +265,8 @@ struct TagCoverTile: View {
     /// A new cover that isn't saved yet, or empty data for a removed one.
     let pending: Data?
     var size: CGFloat = 96
+    /// A small photo badge on the corner, which says the cover can be changed where the tile is small.
+    var badge = false
     let set: (Data) -> Void
     @Environment(AppModel.self) private var model
     @State private var image: UIImage?
@@ -241,11 +291,27 @@ struct TagCoverTile: View {
                 if let shown {
                     Image(uiImage: shown).resizable().scaledToFill()
                 } else {
-                    Image(systemName: "photo.badge.plus").font(.system(size: size * 0.26)).foregroundStyle(Theme.muted.opacity(0.6))
+                    Image(systemName: badge ? "music.note" : "photo.badge.plus").font(.system(size: size * 0.3)).foregroundStyle(Theme.muted.opacity(0.6))
                 }
             }
             .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: badge ? 9 : 10, style: .continuous))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        // The badge sits outside the menu, which clips its label to the tile.
+        .overlay(alignment: .bottomTrailing) {
+            if badge {
+                Image(systemName: "photo")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.muted)
+                    .frame(width: 20, height: 20)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.separator))
+                    .offset(x: 5, y: 5)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .accessibilityLabel("Cover")
         .accessibilityIdentifier("tag-cover")
