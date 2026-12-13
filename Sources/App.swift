@@ -2851,12 +2851,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return false
         }
         if panel.docked {
-            if window.frame.contains(NSPoint(x: glass.midX, y: glass.midY)) {
+            if (dockedDragZone ?? window.frame).contains(NSPoint(x: glass.midX, y: glass.midY)) {
                 panel.returnToDock()
                 return true
             }
             panel.draggedOut = true
-            hudLeftLibrary()
+            // The glass narrows to its size over other apps as the library gives up its room, rather than at once.
+            withAnimation(Self.glassResize) { hudLeftLibrary() }
             log("library: the HUD was dragged out of the library")
             return false
         }
@@ -2873,6 +2874,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Whether the drag of the HUD that runs would put it in the library if it ended now, nil while no drag runs.
     private var dockPreview: Bool?
+    /// The library's frame when a drag of the HUD in it started, with the HUD's room along its bottom. The HUD goes
+    /// back in while its glass is over that frame, also after the library gave up the room during the drag, so that a
+    /// person who changed their mind can drag it back to its place before letting go.
+    private var dockedDragZone: NSRect?
 
     /// While the HUD is dragged, the library shows what a drop would do, with the same rules as `dockAfterDrag`. Where
     /// the HUD would go in, the library grows to its height and lights the place it goes. Where it would come out, the
@@ -2881,10 +2886,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let window = libraryWindow, window.isVisible, let glass = panel.glassOnScreen else { return }
         let first = dockPreview == nil
         // A window resizes with its children, so the HUD leaves the library's children while it is dragged.
-        if first, panel.docked { window.removeChildWindow(panel) }
+        if first, panel.docked {
+            window.removeChildWindow(panel)
+            dockedDragZone = window.frame
+        }
         let docks: Bool
         if panel.docked {
-            docks = window.frame.contains(NSPoint(x: glass.midX, y: glass.midY))
+            docks = (dockedDragZone ?? window.frame).contains(NSPoint(x: glass.midX, y: glass.midY))
         } else {
             let under = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: panel.windowNumber)
             docks = under == window.windowNumber && model.mic == nil
@@ -2903,6 +2911,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func endDockPreview() {
+        dockedDragZone = nil
         guard dockPreview != nil else { return }
         dockPreview = nil
         withAnimation(.easeOut(duration: 0.2)) { model.dockZone = false }
