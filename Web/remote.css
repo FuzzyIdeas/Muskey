@@ -982,6 +982,22 @@ html[data-song-title="cover"] .record .spindle { display: none; }
 .keep.out-link::before { inset: -6px 0; }
 .keep.out-link .icon { width: 11px; height: 11px; }
 
+/* Open in: a muted ↗ on rows and beside Share, which opens a sheet of the item's links. A mouse shows the row's ↗ only
+   while the pointer is over the row, or on the result that the keys highlight. */
+.open-in-button { display: grid; flex: none; place-items: center; width: 32px; height: 32px; margin: -6px -4px; border-radius: 50%; color: color-mix(in srgb, var(--muted) 70%, transparent); }
+.open-in-button[hidden] { display: none; }
+.open-in-button .icon { width: 13px; height: 13px; }
+.open-in-button:active { background: var(--fill-2); }
+@media (hover: hover) and (pointer: fine) {
+    .song-row:not(:hover):not(.selected) .open-in-button { visibility: hidden; }
+    .open-in-button:hover { background: var(--fill); color: var(--ink); }
+}
+.tag-editing .open-in-button { display: none; }
+#open-in-song { color: var(--muted); }
+#open-in-song .icon { width: 16px; height: 16px; }
+.out-row { color: inherit; text-decoration: none; }
+.out-row .icon { width: 15px; height: 15px; color: var(--muted); }
+
 /* Tempo: one capsule with steps of 1% and 5% on each side of the tempo, which a slide changes smoothly */
 .wide-step { display: flex; align-items: center; height: 52px; padding: 4px; gap: 3px; border-radius: 18px; background: var(--fill); }
 .wide-step button { flex: 1; height: 44px; border-radius: 14px; font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; }

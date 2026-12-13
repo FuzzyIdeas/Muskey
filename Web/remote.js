@@ -653,7 +653,7 @@
             drawSongKey(pills, item);
             const chevron = icon("chevron.right");
             chevron.classList.add("chevron");
-            row.append(cover(item.cover ? `/api/cover/${item.id}?v=${tagVersion}` : null), texts, pills, chevron);
+            row.append(cover(item.cover ? `/api/cover/${item.id}?v=${tagVersion}` : null), texts, pills, openInButton({ kind: "song", id: item.id }), chevron);
             tagRow("songs", item, row, () => playSong(item, row));
             return row;
         }));
@@ -1715,6 +1715,7 @@
             // A recording shows on the Now playing row, which opens it.
             $("now").disabled = false;
             $("now-chevron").hidden = false;
+            $("now-open-in").hidden = true;
             setText($("now-title"), "Recording");
             setText($("now-artist"), state.mic.device || "");
             const pills = $("now-pills");
@@ -1731,6 +1732,7 @@
         const playing = Boolean(state?.title);
         $("now").disabled = !playing;
         $("now-chevron").hidden = !playing;
+        $("now-open-in").hidden = !playing;
         setText($("now-title"), playing ? state.title : "Nothing playing");
         setText($("now-artist"), playing ? state.artist || "" : "");
         if (playing) nowPills($("now-pills"));
@@ -1741,6 +1743,97 @@
             $("now-cover").replaceChildren(cover(source));
         }
     }
+
+    // MARK: Open in
+
+    /** The ↗ of a row, which opens the Open in sheet of its song, album or artist. A span, since the row is a button,
+     * and a tap on it leaves the row's own tap alone. `ask` names the item for `/api/links`. */
+    function openInButton(ask) {
+        const button = document.createElement("span");
+        button.className = "open-in-button";
+        button.setAttribute("role", "button");
+        button.setAttribute("aria-label", "Open in");
+        button.append(icon("arrow.up.right"));
+        button.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            showOpenIn(ask);
+        });
+        return button;
+    }
+
+    let openInAsked = 0;
+    let openInTimer = null;
+
+    /** The sheet with the item on other sites: the song, its album and its artist, as the Mac names them. While
+     * Noiseblend looks for their pages on the Mac, the sheet asks again a few times and shows the pages in place of the
+     * searches. */
+    async function showOpenIn(ask) {
+        const asked = ++openInAsked;
+        clearTimeout(openInTimer);
+        $("open-in-list").replaceChildren();
+        $("open-in-error").hidden = true;
+        $("open-in").hidden = false;
+        await loadOpenIn(ask, asked, 0);
+    }
+
+    function closeOpenIn() {
+        openInAsked++;
+        clearTimeout(openInTimer);
+        $("open-in").hidden = true;
+    }
+
+    async function loadOpenIn(ask, asked, tries) {
+        let answer;
+        try {
+            answer = await api(`/api/links?${new URLSearchParams(ask)}`);
+        } catch (error) {
+            // Links that were shown stay when a later ask fails.
+            if (asked !== openInAsked || $("open-in-list").childElementCount) return;
+            $("open-in-error").textContent = error.message;
+            $("open-in-error").hidden = false;
+            return;
+        }
+        if (asked !== openInAsked) return;
+        drawOpenIn(answer.sections ?? []);
+        if (answer.pending && tries < 3) openInTimer = setTimeout(() => loadOpenIn(ask, asked, tries + 1), 1500);
+    }
+
+    function drawOpenIn(sections) {
+        $("open-in-list").replaceChildren(...sections.map((section) => {
+            const group = document.createElement("div");
+            const label = document.createElement("div");
+            label.className = "settings-label";
+            label.textContent = section.title;
+            const card = document.createElement("div");
+            card.className = "card";
+            card.append(...section.links.filter((link) => /^https?:\/\//.test(link.url)).map((link) => {
+                const row = document.createElement("a");
+                row.className = "row open-row out-row";
+                row.href = link.url;
+                row.target = "_blank";
+                row.rel = "noopener noreferrer";
+                const name = document.createElement("span");
+                name.className = "grow";
+                name.textContent = link.title;
+                row.append(icon(link.search ? "magnifyingglass" : "arrow.up.right"), name);
+                return row;
+            }));
+            group.append(label, card);
+            return group;
+        }));
+    }
+
+    $("open-in-close").onclick = closeOpenIn;
+    $("open-in").addEventListener("click", (event) => {
+        if (event.target === $("open-in")) closeOpenIn();
+    });
+    $("open-in-song").onclick = () => showOpenIn({ kind: "now" });
+    $("now-open-in").addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        showOpenIn({ kind: "now" });
+    });
 
     // MARK: Song view
 
@@ -5877,7 +5970,9 @@
         subtitle.className = "song-artist";
         subtitle.textContent = result.subtitle;
         texts.append(title, subtitle);
-        row.append(art, texts, pill(JUMP_KINDS[result.kind] ?? "", "muted"));
+        row.append(art, texts);
+        if (result.openIn) row.append(openInButton({ kind: result.kind, id: result.id }));
+        row.append(pill(JUMP_KINDS[result.kind] ?? "", "muted"));
         row.onclick = () => playJump(result, row);
         // Only a pointer that moves highlights a row, so rows that change under a still pointer keep the highlight.
         row.onpointermove = (event) => {
@@ -5934,6 +6029,11 @@
             if (!jumpResults.length) return;
             const step = event.key === "ArrowDown" ? 1 : -1;
             selectJump(Math.min(Math.max(jumpSelected + step, 0), jumpResults.length - 1));
+        } else if (event.key === "Enter" && event.shiftKey) {
+            // ⇧↩ opens the highlighted result on other sites, as on the Mac.
+            event.preventDefault();
+            const result = jumpResults[jumpSelected];
+            if (result?.openIn) showOpenIn({ kind: result.kind, id: result.id });
         } else if (event.key === "Enter") {
             event.preventDefault();
             const row = $("jump-list").querySelectorAll(".jump-row")[jumpSelected];
@@ -5946,6 +6046,7 @@
     // J on a keyboard opens Jump to, unless a field has the keyboard, and Escape closes it.
     document.addEventListener("keydown", (event) => {
         if (event.metaKey || event.ctrlKey || event.altKey) return;
+        if (event.key === "Escape" && !$("open-in").hidden) return closeOpenIn();
         if (event.key === "Escape" && !$("jump").hidden) return showJump(false);
         if (event.key !== "j" && event.key !== "J") return;
         const target = event.target;
@@ -6182,7 +6283,7 @@
             folder.textContent = file.folder;
             texts.append(folder);
         }
-        row.append(icon("music.note"), texts);
+        row.append(icon("music.note"), texts, openInButton({ kind: "song", id: file.id }));
         tagRow("files", file, row, () => playSong(file, row));
         return row;
     }
@@ -6824,6 +6925,7 @@
      * search shows a magnifying glass and a page shows an arrow. */
     let drawnLinks = "";
     function drawLinks() {
+        $("open-in-song").hidden = !state?.title;
         const links = (state?.links ?? []).filter((link) => /^https?:\/\//.test(link.url));
         const key = JSON.stringify(links);
         if (key === drawnLinks) return;

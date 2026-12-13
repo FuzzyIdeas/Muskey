@@ -38,6 +38,7 @@
                     <div class="song-artist" id="now-artist"></div>
                     <div class="pills" id="now-pills"></div>
                 </div>
+                <span class="open-in-button" id="now-open-in" role="button" aria-label="Open in" hidden><span class="icon" style="--symbol: url(/api/symbol/arrow.up.right)"></span></span>
                 <span class="icon chevron" id="now-chevron" hidden></span>
             </button>
         </div>
@@ -124,6 +125,7 @@
         <button class="glass-round" id="close" aria-label="Close song"><span class="icon" style="--symbol: url(/api/symbol/chevron.left)"></span></button>
         <div class="names in-bar" id="bar-names"><div class="song-title" id="bar-title"></div><div class="song-artist" id="bar-artist"></div></div>
         <div class="gestures-hint" id="gestures-hint" hidden><button class="gestures-hint-open" id="gestures-hint-open"><span class="icon" style="--symbol: url(/api/symbol/hand.tap)"></span>Gestures</button><button class="gestures-hint-close" id="gestures-hint-close" aria-label="Dismiss"><span class="icon" style="--symbol: url(/api/symbol/xmark)"></span></button></div>
+        <button class="glass-round" id="open-in-song" aria-label="Open in" hidden><span class="icon" style="--symbol: url(/api/symbol/arrow.up.right)"></span></button>
         <button class="glass-round" id="save" aria-label="Share" hidden><span class="icon" id="save-icon" style="--symbol: url(/api/symbol/square.and.arrow.up)"></span></button>
     </header>
     <div class="error-line" id="save-error" hidden></div>
@@ -237,8 +239,19 @@
         </div>
         <div id="jump-list"></div>
         <div class="jump-hints" aria-hidden="true">
-            <span><kbd>↑</kbd><kbd>↓</kbd>select</span><span><kbd>↩</kbd>play</span><span><kbd>esc</kbd>close</span>
+            <span><kbd>↑</kbd><kbd>↓</kbd>select</span><span><kbd>↩</kbd>play</span><span><kbd>⇧</kbd><kbd>↩</kbd>open in</span><span><kbd>esc</kbd>close</span>
         </div>
+    </div>
+</div>
+<!-- Open in: a song, its album and its artist on other sites, from the ↗ of a row or of the song that plays. -->
+<div class="settings open-in" id="open-in" hidden>
+    <div class="settings-sheet" role="dialog" aria-label="Open in">
+        <div class="settings-head">
+            <h2>Open in</h2>
+            <button class="install-pill-close" id="open-in-close" aria-label="Close Open in"><span class="icon" style="--symbol: url(/api/symbol/xmark)"></span></button>
+        </div>
+        <div id="open-in-list"></div>
+        <div class="error-line" id="open-in-error" hidden></div>
     </div>
 </div>
 <!-- Settings of this phone, from the gear on Home. -->

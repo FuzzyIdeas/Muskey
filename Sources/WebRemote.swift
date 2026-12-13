@@ -495,6 +495,10 @@ struct WebNotes: Encodable {
             state.listeners = WebStream.shared.listeners
             state.links = await Self.links(of: state, shown: request.query["view"] == "song")
             return json(state)
+        case "api/links" where reads && parts.count == 2:
+            // Open in: a song, an album or an artist of the page on other sites.
+            guard let answer = await WebOpenIn.answer(request.query) else { return .text("That song is no longer on the Mac", status: 404) }
+            return json(answer)
         case "api/nowcover" where reads && parts.count == 2:
             guard let jpeg = await MainActor.run(body: { shared.nowCoverJPEG() }) else { return .notFound }
             return WebResponse(status: 200, headers: [("Content-Type", "image/jpeg"), ("Cache-Control", "no-store")], body: .data(jpeg))
@@ -1124,12 +1128,15 @@ struct WebNotes: Encodable {
         if shown, links.contains(where: \.resolvable) {
             Task.detached(priority: .utility) { _ = await OnlineLinks.shared.id(for: subject, timeout: 10) }
         }
-        // The phone opens a link in a page of its own, so a link that Noiseblend names on the click stays a search.
-        return links.filter { !($0.kind == .noiseblend && $0.resolvable) }.map { link in
-            var link = link
-            link.resolvable = false
-            return link
-        }
+        return WebOpenIn.phoneLinks(links)
+    }
+
+    /// The song that plays, its album and its artist, for Open in on the page.
+    func nowSubjects() async -> [LinkSubject] {
+        guard let state = state(), let title = state.title, !title.isEmpty else { return [] }
+        var source: SourceLinks.Pair?
+        if let file = state.file { source = await SourceLinkFiles.shared.read(file) }
+        return OpenIn.song(title, artist: state.artist, album: state.album, duration: state.duration, source: source?.song, albumSource: source?.album)
     }
 
     /// A change to the song that plays on the Mac: a key like `+2` or `Am`, a speed and the instruments to play.
@@ -1218,6 +1225,9 @@ struct WebNotes: Encodable {
                             bpm: item.bpm ?? analysed?.bpm, duration: item.duration, cover: item.artwork != nil), item)
         }
     }
+
+    /// A song of Recents or of the music folders by its ID, for Open in.
+    func queueItem(_ id: String) async -> QueueItem? { await item(id) }
 
     private func item(_ id: String) async -> QueueItem? {
         if let item = await songs().first(where: { $0.song.id == id })?.item { return item }

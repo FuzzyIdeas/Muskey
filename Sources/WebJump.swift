@@ -11,6 +11,8 @@ import Foundation
         let subtitle: String
         /// The address of the cover of the result's album, for the page.
         let cover: String?
+        /// The result has links to other sites, which a folder without tags hasn't.
+        let openIn: Bool
     }
 
     struct Answer: Encodable {
@@ -64,7 +66,7 @@ import Foundation
             case let .artist(artist, _, _): id = artist
             }
             return Result(kind: result.kind, id: id, title: row.title, subtitle: row.subtitle,
-                          cover: library.coverAlbum(target).map { coverAddress($0, ids: ids) })
+                          cover: library.coverAlbum(target).map { coverAddress($0, ids: ids) }, openIn: !OpenIn.target(target, in: library).isEmpty)
         }
         return Answer(results: results, recent: trimmed.isEmpty, pending: library.pending, folders: folders)
     }
@@ -85,6 +87,28 @@ import Foundation
         guard let target else { return nil }
         let paths = library.urls(target).map(\.path)
         return paths.isEmpty ? nil : paths
+    }
+
+    /// Open in for a song of the music folders by its file, nil for a file that isn't one of them.
+    static func openIn(path: String) async -> [LinkSubject]? {
+        let (library, _) = await library()
+        for album in library.albums {
+            if let song = album.songs.first(where: { $0.url.path == path }) { return OpenIn.song(song, in: album) }
+        }
+        return nil
+    }
+
+    /// Open in for an album of Jump to, by the id of its result.
+    static func openIn(album id: String) async -> [LinkSubject]? {
+        await library().library.albums.first { $0.id == id }.map(OpenIn.album)
+    }
+
+    /// Open in for an artist of Jump to, by the id of its result.
+    static func openIn(artist id: String) async -> [LinkSubject]? {
+        for target in await library().library.targets {
+            if case let .artist(artist, name, _) = target, artist == id { return OpenIn.artist(name) }
+        }
+        return nil
     }
 
     private static let queryValue: CharacterSet = {
