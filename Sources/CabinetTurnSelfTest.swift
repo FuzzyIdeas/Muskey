@@ -1,0 +1,130 @@
+import AppKit
+import Carbon.HIToolbox
+
+/// The turn of the riffle's front cover over to its album's songs, checked without a window: the motion that the
+/// iPhone shares, what a press or a swipe does from where it starts, and the keys and the moves that turn the cover
+/// back. `--cabinet-selftest` runs these alone, and `--selftest` runs them with the rest.
+enum CabinetTurnSelfTest {
+    @MainActor static func run(report: (Bool, String) -> Void) {
+        motion(report: report)
+        gestures(report: report)
+        model(report: report)
+    }
+
+    /// Fingers that move `share` of the cover's side across it in `duration` seconds, in events at 120 Hz, and lift
+    /// after resting for `rest` seconds, then the spring until it stands still.
+    private static func turned(by share: Double, in duration: Double, rest: Double = 0, from angle: Double = 0) -> CoverFlipMotion {
+        var m = CoverFlipMotion()
+        m.set(angle)
+        var t = 10.0
+        m.begin(at: t)
+        let steps = max(1, Int(duration * 120))
+        for i in 1 ... steps {
+            t += duration / Double(steps)
+            m.drag(share * Double(i) / Double(steps), at: t)
+        }
+        t += rest
+        m.release(at: t)
+        for _ in 0 ..< 1200 where m.moving { m.step(1.0 / 120) }
+        return m
+    }
+
+    private static func motion(report: (Bool, String) -> Void) {
+        let slow = turned(by: 0.6, in: 1.2, rest: 0.2)
+        report(slow.angle == 180 && slow.restsOnBack,
+               String(format: "cover turn: a slow swipe over 60%% of the side lands on the back (%.0f°)", slow.angle))
+        let short = turned(by: -0.3, in: 1, rest: 0.2)
+        report(short.angle == 0 && short.restsOnFront,
+               String(format: "cover turn: a slow swipe over 30%% springs back to the front (%.0f°)", short.angle))
+        let flick = turned(by: -0.2, in: 0.06)
+        report(flick.angle == -180, String(format: "cover turn: a flick over 20%% turns it over the way it went (%.0f°)", flick.angle))
+        let back = [0.7, -0.7].map { turned(by: $0, in: 0.8, rest: 0.2, from: 180).angle }
+        report(back == [0, 0], "cover turn: the back turns to the front either way (\(back))")
+        var held = CoverFlipMotion()
+        held.begin(at: 0)
+        held.drag(3, at: 0.5)
+        let up = held.angle
+        held.drag(-3, at: 1)
+        report(up == 180 && held.angle == -180, "cover turn: a swipe turns it at most half way round (\(up)°, \(held.angle)°)")
+        var key = CoverFlipMotion()
+        key.turn(toBack: true)
+        for _ in 0 ..< 1200 where key.moving { key.step(1.0 / 120) }
+        let over = key.restsOnBack
+        key.turn(toBack: false)
+        for _ in 0 ..< 1200 where key.moving { key.step(1.0 / 120) }
+        report(over && key.restsOnFront, "cover turn: T turns it over and back")
+    }
+
+    private static func gestures(report: (Bool, String) -> Void) {
+        let table: [(SleeveFlowZone, Bool, CabinetGesture)] = [
+            (.front, true, .turn), (.front, false, .riffle), (.backHeading, true, .turn), (.backHeading, false, .none),
+            (.back, true, .none), (.back, false, .none), (.outside, true, .riffle), (.outside, false, .riffle),
+        ]
+        let wrong = table.filter { $0.0.gesture(across: $0.1) != $0.2 }
+        report(wrong.isEmpty, "cover turn: across the front or the heading turns, along the front riffles, the stacks always riffle"
+            + (wrong.isEmpty ? "" : " (wrong: \(wrong.map { "\($0.0) \($0.1 ? "across" : "along")" }))"))
+        report(SleeveFlowZone.front.catchesFlow && SleeveFlowZone.outside.catchesFlow && !SleeveFlowZone.backHeading.catchesFlow
+            && !SleeveFlowZone.back.catchesFlow, "cover turn: fingers on a turned cover don't catch the flow")
+    }
+
+    @MainActor private static func model(report: (Bool, String) -> Void) {
+        let albums = (0 ..< 6).map { i in
+            let songs = (1 ... 4).map {
+                MacAlbum.Song(url: URL(fileURLWithPath: "/music/A/\(i)/\($0).m4a"), title: "Song \($0)", track: $0, disc: 1, duration: 200)
+            }
+            return MacAlbum(id: MacAlbum.id(artist: "A", album: "Album \(i)"), title: "Album \(i)", artist: "A", songs: songs, untagged: false,
+                            added: Date(timeIntervalSince1970: 1_700_000_000 + Double(i)))
+        }
+        let model = AlbumCabinetModel()
+        model.previewView(.albums)
+        model.layout = .riffle
+        model.preview(albums: albums, status: .ready)
+        // The order saved for the app could be Smart or Random, which a preview isn't kept for.
+        model.setOrder(.artist)
+        model.flow.jump(to: 2)
+        var played: (String, Int)?
+        model.playSong = { album, index in played = (album.title, index) }
+
+        // Without a window there are no frames, so every turn lands at once.
+        let turnedOver = model.toggleBack()
+        report(turnedOver && model.turned && model.flow.backReady && model.flippedAlbum?.title == "Album 2",
+               "cover turn: T turns the front cover over to its songs (turned \(model.turned), ready \(model.flow.backReady))")
+        let keys = [kVK_DownArrow, kVK_DownArrow, kVK_UpArrow].map { code -> Int? in
+            _ = model.handleBackKey(code)
+            return model.backSelection
+        }
+        report(keys == [0, 1, 0], "cover turn: ↓ ↓ ↑ on the back highlight songs 1, 2 and 1 (\(keys))")
+        let returned = model.handleBackKey(kVK_Return)
+        let from = played.map { "\($0.0), song \($0.1 + 1)" } ?? "nothing"
+        report(returned && played?.0 == "Album 2" && played?.1 == 0, "cover turn: Return plays the album from the highlighted song (\(from))")
+        let escaped = model.handleBackKey(kVK_Escape)
+        report(escaped && !model.turned && model.flow.flippedID == nil, "cover turn: Escape turns it back to its cover")
+        report(!model.handleBackKey(kVK_Escape) && !model.handleBackKey(kVK_DownArrow),
+               "cover turn: on the cover, Escape and ↓ are left to the library")
+
+        model.toggleBack()
+        model.step(1)
+        report(!model.turned && model.flow.front == 3,
+               "cover turn: → turns the cover back and moves on to the next album (album \(model.flow.front + 1))")
+        model.toggleBack()
+        model.bringToFront(5)
+        report(!model.turned && model.flow.front == 5,
+               "cover turn: a click on another sleeve turns the cover back and brings that sleeve to the front")
+        model.toggleBack()
+        model.toggleBack()
+        report(!model.turned, "cover turn: T on the back turns it back")
+
+        model.flow.holdFlip(id: albums[5].id, at: 0.4)
+        report(model.turned && !model.flow.backReady && abs(model.flow.turn - 72) < 1e-9,
+               String(format: "cover turn: --cover-flipped 0.4 holds it at %.0f°, with its list still closed", model.flow.turn))
+        model.view = .artists
+        report(!model.turned, "cover turn: another view shows the cover again")
+        model.view = .albums
+        model.layout = .grid
+        report(!model.toggleBack() && !model.turns, "cover turn: the grid and its upright riffle don't turn covers")
+        model.layout = .riffle
+        model.toggleBack()
+        model.closed()
+        report(!model.turned, "cover turn: closing the library shows the cover again")
+    }
+}

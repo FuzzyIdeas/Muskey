@@ -12,6 +12,9 @@ struct MacAlbum: Identifiable, Hashable, Sendable {
         let duration: Double
         /// The page that the song was downloaded from.
         var source: String? = nil
+        /// The title, artist and album tags that the song's key is known by, as the iPhone's songs and Now Playing name
+        /// it: the song's own tags, not the folder's name or the shelf that the album shows for them.
+        var keyName: [String?]? = nil
     }
 
     /// The artist and the album in lower case, as the iPhone's `Song.albumID` and the covers of `WebLibrary` key them.
@@ -51,8 +54,9 @@ enum MacAlbums {
             let shelf = shelfOf[i]
             let album = shelf?.title ?? tag?.album ?? folder
             let id = shelf.map { AlbumShelves.id(artist: artist, shelf: $0) } ?? MacAlbum.id(artist: artist, album: album)
+            let keyName = [tag?.title ?? SongName.title(song.url.deletingPathExtension().lastPathComponent), tag?.artist, tag?.album]
             let entry = MacAlbum.Song(url: song.url, title: tag?.title ?? song.name, track: tag?.track ?? 0, disc: max(tag?.disc ?? 1, 1),
-                                      duration: tag?.duration ?? 0, source: tag?.links?.song)
+                                      duration: tag?.duration ?? 0, source: tag?.links?.song, keyName: keyName)
             if var group = byID[id] {
                 group.songs.append(entry)
                 group.untagged = group.untagged && tag?.artist == nil

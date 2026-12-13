@@ -2149,6 +2149,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             exit(failures)
         }
+        // Only the turn of the riffle's front cover, which needs no window.
+        if TestFlags.has("--cabinet-selftest") {
+            var failures: Int32 = 0
+            MainActor.assumeIsolated {
+                CabinetTurnSelfTest.run { ok, line in
+                    if !ok { failures += 1 }
+                    print((ok ? "PASS  " : "FAIL  ") + line)
+                }
+            }
+            exit(failures)
+        }
         if let link = TestFlags.value("--link-details") { LinkDetailsSelfTest.read(link) }
         if let link = TestFlags.value("--add-album"), let folder = TestFlags.value("--add-album-to") { AlbumAddSelfTest.add(link, into: folder) }
         if let link = TestFlags.value("--add-link"), let folder = TestFlags.value("--add-link-to") { LinkAddSelfTest.run(link, into: folder) }
@@ -2348,6 +2359,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 log("albums: playing an album of \(album.songs.count) songs")
                 open(album.urls)
             }
+            albums.playSong = { [weak self] album, index in
+                guard let self else { return }
+                log("albums: playing an album of \(album.songs.count) songs from song \(index + 1)")
+                open(album.urls, start: index)
+            }
+            albums.songKey = { [weak self] album, song in self?.knownKey(for: song.keyName ?? [song.title, album.artist, album.title])?.key }
+            // The back of a turned cover marks the song that Muskey Player plays.
+            model.$queue.combineLatest(model.$queueCurrent).map { queue, id in queue.first { $0.id == id }?.url }.removeDuplicates()
+                .sink { [weak albums] url in albums?.playing = url }
+                .store(in: &prefChanges)
             albums.queue = { [weak self] album, next in
                 self?.log("albums: \(next ? "playing next" : "adding to the queue") an album of \(album.songs.count) songs")
                 self?.add(album.urls, next: next)
@@ -2937,7 +2958,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 1, 2 and 3 show Albums, Artists and Recents, and so do Tab and Shift-Tab, one after the other. ← and → step
     /// through the albums, ten at a time with Shift, Home and End go to the first and the last, and Return plays the
-    /// album in front. O opens the menu of the orders, and ↑ and ↓ pick an artist in Artists. S switches the style
+    /// album in front. O opens the menu of the orders, and ↑ and ↓ pick an artist in Artists. T turns the riffle's front
+    /// cover over to its songs, where ↑ and ↓ move a highlight that Return plays from, and T or Escape turns it back. S switches the style
     /// between the riffle and the grid, as it switches the HUD between Wide and Card, and in the grid ↑ and ↓ step a
     /// row. In the grid of Artists the arrows move between the artists, ⌥↑ and ⌥↓ step the riffle of the picked
     /// artist's albums beside it, and Return plays the album in front. Recents takes ↑, ↓, Return and Delete, as on the
@@ -2973,6 +2995,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return true
             }
             guard flags.isEmpty || flags == .shift else { return false }
+            // A cover of the riffle turned over to its songs takes Escape, T, ↑, ↓ and Return first.
+            if flags.isEmpty, albums.handleBackKey(code) { return true }
             if code == kVK_Escape {
                 // A window stays open on Escape, as other windows do.
                 if !inWindow { closeAlbums() }
@@ -3009,6 +3033,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 albums.orderMenu(under: albums.orderFrame, in: inWindow ? libraryWindow?.contentView : panel.contentView)
                 return true
             }
+            // T turns the riffle's front cover over to its album's songs.
+            if code == kVK_ANSI_T, flags.isEmpty, albums.toggleBack() { return true }
             if albums.layout == .grid { return handleAlbumsGridKey(code, flags: flags) }
             switch code {
             case kVK_LeftArrow: albums.step(flags == .shift ? -10 : -1)
@@ -3695,6 +3721,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if prefs.rememberKeys { log(keyCache.store(key, strength: result.strength, bpm: tempo, for: song)) }
             if let id = KeyCache.id(song) { heardKeys[id] = (key, tempo) }
             keyLookup.heard(key, for: song)
+            Task { @MainActor [weak self] in self?.model.library.keyHeard() }
             // A pitch change that runs on into this song starts from its key.
             if pitchActive, keptKey == nil { shiftBase = key }
             songKey = (song, key, true, false)
@@ -4866,8 +4893,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Plays files or links: dropped on the HUD, pasted, or picked with Open File… and Open URL…, or sent by the tool
-    /// or the phone (`fromMac` false).
-    private func open(_ urls: [URL], fromMac: Bool = true) {
+    /// or the phone (`fromMac` false). `start` is the song of `urls` that plays first, for files that are no folders,
+    /// like the songs of an album.
+    private func open(_ urls: [URL], fromMac: Bool = true, start: Int = 0) {
         if fromMac { revealHeadless() }
         withFolders(urls) { [self] urls, folders in
             log("opening \(urls.count == 1 ? (urls[0].isFileURL ? "a file" : "a link") : "\(urls.count) items")\(folders.isEmpty ? "" : " from \(Set(folders.values).count == 1 ? "a folder" : "\(Set(folders.values).count) folders")")")
@@ -4876,7 +4904,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             raisesHUD = true
             openedByPerson = true
             keptSkipped = false
-            filePlayer.open(urls, folders: folders)
+            filePlayer.open(urls, folders: folders, start: folders.isEmpty ? start : 0)
             raisesHUD = false
         }
     }
@@ -8248,6 +8276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if prefs.rememberKeys { log(keyCache.store(key, strength: result.strength, bpm: tempo, for: song, replace: redetecting)) }
             if let id = KeyCache.id(song) { heardKeys[id] = (key, tempo) }
             keyLookup.heard(key, for: song)
+            Task { @MainActor [weak self] in self?.model.library.keyHeard() }
         }
         redetecting = false
         updateHoverKeys()
@@ -11445,8 +11474,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             let keys = [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow, kVK_Tab].flatMap { [($0, 0), ($0, shiftKey)] }
                 + [(kVK_UpArrow, optionKey), (kVK_DownArrow, optionKey)]
-                + ([kVK_Home, kVK_End, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Escape, kVK_ANSI_S, kVK_ANSI_O, kVK_Space, kVK_ANSI_N, kVK_ANSI_P,
-                    kVK_Delete, kVK_ForwardDelete] + Self.digitKeys[1 ... 4]).map { ($0, 0) }
+                + ([kVK_Home, kVK_End, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Escape, kVK_ANSI_S, kVK_ANSI_O, kVK_ANSI_T, kVK_Space, kVK_ANSI_N,
+                    kVK_ANSI_P, kVK_Delete, kVK_ForwardDelete] + Self.digitKeys[1 ... 4]).map { ($0, 0) }
             for (code, modifiers) in keys { add(code, modifiers) }
             // A kind of their own, since a key is registered again only when its kind changes, and ⌘L opens Albums
             // once it closes.

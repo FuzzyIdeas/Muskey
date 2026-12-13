@@ -190,9 +190,19 @@ struct LibraryArtist: Identifiable, Equatable {
     @Published private(set) var status: Status = .loading
     /// Songs whose tags aren't read yet.
     @Published private(set) var pending = 0
+    /// The front cover of the riffle is turned over to its songs, or on its way there or back, for the hints. Published
+    /// only when it changes, unlike the turn itself, which the flow publishes on every frame.
+    @Published private(set) var turned = false
+    /// The file that Muskey Player plays, which the back of a turned cover marks.
+    @Published var playing: URL?
+    /// The song highlighted on the back of the turned cover, which ↑ and ↓ move and Return plays.
+    @Published private(set) var backSelection: Int?
+    /// Counts the keys heard for songs, so the back of a turned cover shows a key found while it shows.
+    @Published private(set) var keysHeard = 0
     @Published var view = LibraryView(rawValue: UserDefaults.standard.string(forKey: "libraryView") ?? "") ?? .albums {
         didSet {
             guard view != oldValue else { return }
+            flow.unflip()
             if remembers { UserDefaults.standard.set(view.rawValue, forKey: "libraryView") }
             // The album in front stays in front: Artists opens on its artist.
             if view == .artists, oldValue == .albums, let album = frontAlbum { artist = Self.artistID(album) }
@@ -203,6 +213,8 @@ struct LibraryArtist: Identifiable, Equatable {
     @Published var layout = LibraryLayout(rawValue: UserDefaults.standard.string(forKey: "libraryLayout") ?? "") ?? .riffle {
         didSet {
             guard layout != oldValue else { return }
+            // The grid's upright riffle has no turned covers.
+            flow.unflip()
             if remembers { UserDefaults.standard.set(layout.rawValue, forKey: "libraryLayout") }
             // A riffle that still coasts stops where it would have settled, which the grid shows as the album picked.
             if !shown.isEmpty { flow.jump(to: flow.front) }
@@ -230,6 +242,10 @@ struct LibraryArtist: Identifiable, Equatable {
     private var pendingArtist: String?
 
     var play: (MacAlbum) -> Void = { _ in }
+    /// A song on the back of a turned cover: the album plays from it.
+    var playSong: (MacAlbum, Int) -> Void = { _, _ in }
+    /// The key known for a song of an album, which the back of a turned cover shows beside it.
+    var songKey: (MacAlbum, MacAlbum.Song) -> DetectedKey? = { _, _ in nil }
     var queue: (MacAlbum, Bool) -> Void = { _, _ in }
     var queueable: () -> Bool = { false }
     var close: () -> Void = {}
@@ -263,6 +279,7 @@ struct LibraryArtist: Identifiable, Equatable {
             }
         }
         flow.onFront = { [weak self] front in self?.frontChanged(front) }
+        flow.onFlip = { [weak self] id in self?.flipChanged(id) }
         covers.onReset = { [weak self] in
             guard let self, !shown.isEmpty, riffles else { return }
             covers.request(shown, around: flow.front)
@@ -328,6 +345,7 @@ struct LibraryArtist: Identifiable, Equatable {
         reading?.cancel()
         reading = nil
         flow.stop()
+        flow.unflip()
     }
 
     /// New albums keep the album in front where the flow stands still, and the new ones fill in around it.
@@ -341,6 +359,20 @@ struct LibraryArtist: Identifiable, Equatable {
         setArtists(Self.sorted(Self.artists(of: grouped), by: artistOrder))
         arrange(switching: false)
         if changed { log("albums: \(grouped.count) albums, \(artists.count) artists, \(pending) songs to read") }
+        holdTurnForScreenshots()
+    }
+
+    /// `--cover-flipped` holds the riffle's front cover turned over to its songs once the albums are read, and
+    /// `--cover-flipped 0.4` holds it that share of the way over, for screenshots of the library window.
+    private static let heldTurn: Double? = TestFlags.has("--cover-flipped")
+        ? TestFlags.value("--cover-flipped").flatMap(Double.init) ?? 1 : nil
+    private var turnHeld = false
+
+    private func holdTurnForScreenshots() {
+        guard let share = Self.heldTurn, !turnHeld, turns, let album = frontAlbum else { return }
+        turnHeld = true
+        flow.holdFlip(id: album.id, at: share)
+        log(String(format: "albums: %@ held %.0f%% of the way over for --cover-flipped", album.title, share * 100))
     }
 
     /// The riffle gets the albums of the view, in its order. The album in front stays in front where it can: always
@@ -373,6 +405,8 @@ struct LibraryArtist: Identifiable, Equatable {
                 flow.jump(to: 0)
             }
         }
+        // Another album where the turned one was, or the turned one gone: the front shows its cover.
+        flow.unflip(unless: frontAlbum?.id)
         // The grid asks for its own covers, tile by tile.
         if riffles { covers.request(shown, around: flow.front) }
     }
@@ -534,6 +568,7 @@ struct LibraryArtist: Identifiable, Equatable {
 
     private func frontChanged(_ front: Int) {
         pickedFront.set(front)
+        flow.unflip(unless: frontAlbum?.id)
         if riffles { covers.request(shown, around: front) }
         if let album = frontAlbum { log("albums: \(album.title) in front, \(front + 1) of \(shown.count)") }
     }
@@ -541,7 +576,84 @@ struct LibraryArtist: Identifiable, Equatable {
     var frontAlbum: MacAlbum? { shown.indices.contains(flow.front) ? shown[flow.front] : nil }
 
     func step(_ by: Int) {
+        // The turned cover turns back while the flow moves on.
+        flow.unflip(animated: true)
         flow.step(by, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+
+    /// A click on a sleeve that isn't in front brings it there, and turns a turned cover back on the way.
+    func bringToFront(_ index: Int) {
+        guard shown.indices.contains(index), index != flow.front else { return }
+        flow.unflip(animated: true)
+        flow.goTo(index)
+    }
+
+    // MARK: Turning the front cover
+
+    /// The riffle stands in a row, whose front cover turns over to its album's songs. The upright riffle beside the
+    /// grid of Artists keeps its covers, like the iPad's rail, since its sleeves are small.
+    var turns: Bool { layout == .riffle && (view == .albums || view == .artists) }
+
+    /// The album whose cover is turned over, while it is the album in front.
+    var flippedAlbum: MacAlbum? {
+        guard let id = flow.flippedID, let album = frontAlbum, album.id == id else { return nil }
+        return album
+    }
+
+    /// T turns the front cover over to its songs, and back to its cover. False where covers don't turn.
+    @discardableResult
+    func toggleBack() -> Bool {
+        guard turns, let album = frontAlbum else { return false }
+        if flippedAlbum != nil, flow.headsToBack {
+            flow.showBack(false, id: nil)
+        } else {
+            flow.settle()
+            flow.showBack(true, id: album.id)
+        }
+        return true
+    }
+
+    /// The keys of a turned cover: Escape and T turn it back, ↑ and ↓ move the highlight on its songs, and Return plays
+    /// the album from the highlighted song. Returns false for the other keys, and for every key while no cover is turned.
+    func handleBackKey(_ code: Int) -> Bool {
+        guard let album = flippedAlbum, flow.headsToBack else { return false }
+        switch code {
+        case kVK_Escape, kVK_ANSI_T:
+            flow.showBack(false, id: nil)
+        case kVK_UpArrow, kVK_DownArrow:
+            guard !album.songs.isEmpty else { return true }
+            let down = code == kVK_DownArrow
+            let at = backSelection ?? (down ? -1 : album.songs.count)
+            backSelection = min(max(at + (down ? 1 : -1), 0), album.songs.count - 1)
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            // With no song highlighted, Return plays the album, as it does on the cover.
+            guard let index = backSelection else { return false }
+            playBackSong(index)
+        default:
+            return false
+        }
+        return true
+    }
+
+    /// A key was heard for a song, which the back of a turned cover lists.
+    func keyHeard() { keysHeard &+= 1 }
+
+    /// A song on the back of the turned cover plays its album from it.
+    func playBackSong(_ index: Int) {
+        guard let album = flippedAlbum, album.songs.indices.contains(index) else { return }
+        backSelection = index
+        log("albums: song \(index + 1) of \(album.title) plays from the back of its cover")
+        playSong(album, index)
+    }
+
+    private func flipChanged(_ id: String?) {
+        backSelection = nil
+        if turned != (id != nil) { turned = id != nil }
+        if let id, let album = shown.first(where: { $0.id == id }) {
+            log("albums: \(album.title) turned over to its songs")
+        } else if id == nil {
+            log("albums: the cover is back on its front")
+        }
     }
 
     func playFront() {
@@ -651,10 +763,23 @@ private final class CabinetMenuTarget: NSObject {
 // MARK: Flow
 
 /// The flow's position, moved by the pointer and by a display link while it coasts or springs, with a tick of the
-/// trackpad for each sleeve that passes the front.
+/// trackpad for each sleeve that passes the front, and the turn of the front cover over to its album's songs, which the
+/// same display link springs.
 @MainActor final class CabinetFlow: ObservableObject {
     @Published private(set) var pos: Double = 0
     @Published private(set) var front = 0
+    /// The album whose front cover is turned over to its songs, or on its way there or back.
+    @Published private(set) var flippedID: String?
+    /// The turn of that cover in degrees, which the sleeves read on every frame of it: 0 for its front, 180 or -180 for
+    /// its back.
+    @Published private(set) var turn: Double = 0
+    /// The back of the turned cover has landed facing the eye, where its list scrolls and its songs play.
+    @Published private(set) var backReady = false
+    /// The height of the heading on the back, where a swipe or a drag across the cover turns it back to its front.
+    var backHeading: CGFloat = 0
+    /// The turned album changed, or the cover came back to its front (nil).
+    var onFlip: (String?) -> Void = { _ in }
+    private(set) var flip = CoverFlipMotion()
     private(set) var motion = SleeveFlowMotion(count: 0)
     /// The last press or touch caught the flow while it moved, so letting go only lets it settle.
     private(set) var caught = false
@@ -724,6 +849,7 @@ private final class CabinetMenuTarget: NSObject {
 
     func jump(to index: Int) {
         stop()
+        landFlip()
         motion.jump(to: index)
         sync(tick: false)
     }
@@ -731,8 +857,112 @@ private final class CabinetMenuTarget: NSObject {
     /// Stands still between two albums, for renders of a riffle in the middle.
     func stand(at position: Double) {
         stop()
+        landFlip()
         motion.stand(at: position)
         sync(tick: false)
+    }
+
+    // MARK: Turning the front cover
+
+    /// The cover shows its back, or more of its back than of its front mid-turn.
+    var showsBack: Bool { flippedID != nil && cos(turn * .pi / 180) < 0 }
+
+    /// The cover is turned over, or on its way over, rather than on its way back to its front. A drag counts by the
+    /// face that shows.
+    var headsToBack: Bool {
+        guard flippedID != nil else { return false }
+        if flip.dragging { return showsBack }
+        return abs(remainder(flip.target, 360)) == 180
+    }
+
+    /// The fingers or the pointer catch the front cover of `id` to turn it, or the turned cover to turn it back.
+    func beginFlip(id: String, at time: TimeInterval) {
+        if flippedID != id {
+            flip.set(0)
+            setFlipped(id)
+        }
+        flip.begin(at: time)
+        syncFlip()
+        run()
+    }
+
+    /// The fingers or the pointer moved `share` of the cover's side across it since they caught the cover.
+    func dragFlip(_ share: Double, at time: TimeInterval) {
+        flip.drag(share, at: time)
+        syncFlip()
+    }
+
+    func releaseFlip(at time: TimeInterval) {
+        flip.release(at: time)
+        syncFlip()
+        run()
+    }
+
+    /// A turn that was cancelled before the fingers lifted settles on the nearest face.
+    func releaseFlip() {
+        guard flip.dragging else { return }
+        flip.release(velocity: 0)
+        syncFlip()
+        run()
+    }
+
+    /// Turns the front cover of `id` over to its songs, or back to its front, with the spring, as T and VoiceOver's
+    /// actions do.
+    func showBack(_ back: Bool, id: String?) {
+        if back {
+            guard let id else { return }
+            if flippedID != id {
+                flip.set(0)
+                setFlipped(id)
+            }
+        } else if flippedID == nil {
+            return
+        }
+        flip.turn(toBack: back)
+        syncFlip()
+        run()
+    }
+
+    /// The cover turns back to its front at once, or with the spring.
+    func unflip(animated: Bool = false) {
+        guard flippedID != nil else { return }
+        if animated { return showBack(false, id: nil) }
+        flip.set(0)
+        syncFlip()
+    }
+
+    /// Only the front cover shows its back. A cover that already turns back while its album leaves the front goes on
+    /// turning, and one that rests turned or is held turns back at once.
+    func unflip(unless frontID: String?) {
+        guard let id = flippedID, id != frontID else { return }
+        if flip.moving, !flip.dragging, remainder(flip.target, 360) == 0 { return }
+        unflip()
+    }
+
+    /// Holds the front cover of `id` part of the way over, for renders and screenshots: 1 shows its back.
+    func holdFlip(id: String, at share: Double) {
+        if flippedID != id { setFlipped(id) }
+        flip.set(min(max(share, 0), 1) * 180)
+        syncFlip()
+    }
+
+    /// A turn that the spring still finishes lands where it was going, for a flow that stops its frames.
+    private func landFlip() {
+        guard flip.moving else { return }
+        flip.set(remainder(flip.target, 360))
+        syncFlip()
+    }
+
+    private func setFlipped(_ id: String?) {
+        flippedID = id
+        onFlip(id)
+    }
+
+    private func syncFlip() {
+        if turn != flip.angle { turn = flip.angle }
+        let ready = flippedID != nil && flip.landedOnBack
+        if backReady != ready { backReady = ready }
+        if flip.restsOnFront, flippedID != nil { setFlipped(nil) }
     }
 
     private func sync(tick: Bool = true) {
@@ -751,8 +981,10 @@ private final class CabinetMenuTarget: NSObject {
     private func run() {
         guard link == nil else { return }
         guard let host, host.window != nil else {
-            // Without a view on screen there are no frames, so the flow goes straight to where it would settle.
+            // Without a view on screen there are no frames, so the flow and a turning cover go straight to where they
+            // would settle.
             if motion.moving { motion.jump(to: Int(min(max(motion.target, 0), Double(max(motion.count - 1, 0))).rounded())) }
+            landFlip()
             return sync(tick: false)
         }
         let link = host.displayLink(target: CabinetTicker { [weak self] link in self?.frame(link) }, selector: #selector(CabinetTicker.fire))
@@ -771,8 +1003,11 @@ private final class CabinetMenuTarget: NSObject {
         let dt = min(0.05, max(0, now - lastFrame))
         lastFrame = now
         let moving = motion.step(dt)
+        let turning = flip.step(dt)
         sync()
-        if !moving, motion.mode != .drag { stop() }
+        if flippedID != nil { syncFlip() }
+        // The link keeps running while the fingers or the pointer hold the flow or the cover.
+        if !moving, !turning, motion.mode != .drag, !flip.dragging { stop() }
     }
 }
 
@@ -1418,10 +1653,12 @@ struct AlbumCabinetView<Recents: View>: View {
             case .albums:
                 hint(["↩"], "play")
                 riffle
+                turn
                 hint(["⌘", "I"], "edit tags")
             case .artists:
                 hint(["↩"], "play")
                 riffle
+                turn
                 hint(["⌘", "I"], "edit tags")
             case .recents:
                 // An empty Recents has nothing to select, play or remove.
@@ -1453,6 +1690,21 @@ struct AlbumCabinetView<Recents: View>: View {
                 GestureCap(symbol: "arrow.left.and.right", text: "scroll", palette: palette)
             }
             Text("riffle")
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundStyle(palette.muted)
+                .fixedSize()
+        }
+    }
+
+    /// A swipe up or down on the front cover, or T, turns it over to its album's songs, and back. On the back the hint
+    /// names what the same swipe and key close.
+    private var turn: some View {
+        HStack(spacing: 5) {
+            HStack(spacing: 3) {
+                GestureCap(symbol: "arrow.up.and.down", text: "swipe", palette: palette)
+                Keycap(text: "T", palette: palette)
+            }
+            Text(model.turned ? "close tracks" : "tracks")
                 .font(.system(size: 11, weight: .medium, design: .rounded))
                 .foregroundStyle(palette.muted)
                 .fixedSize()
@@ -2138,7 +2390,8 @@ private struct GestureCap: View {
 }
 
 /// The sleeves near the front, drawn on every frame of a riffle with transforms, opacity and order only, the title of
-/// the front album under it, or over it in an upright riffle, and the view that takes the pointer over them.
+/// the front album under it, or over it in an upright riffle, and the view that takes the pointer over them. In a row,
+/// the front cover turns over to its album's songs, which `CabinetBackContent` draws on its back.
 private struct CabinetStage: View {
     @ObservedObject var model: AlbumCabinetModel
     @ObservedObject var flow: CabinetFlow
@@ -2146,17 +2399,36 @@ private struct CabinetStage: View {
     let palette: Palette
     let layout: CabinetLayout
     @Environment(\.renderingPreview) private var renderingPreview
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The place in `shown` of the album whose cover turns, while it is drawn in a row.
+    private var flipped: Int? {
+        guard !layout.vertical, let id = flow.flippedID else { return nil }
+        return model.shown.firstIndex { $0.id == id }
+    }
 
     var body: some View {
+        let flipped = flipped
         ZStack(alignment: .topLeading) {
-            sleeves(layout)
+            sleeves(layout, flipped: flipped)
                 // The stacks fade out at both ends of the glass, or at the top and the bottom of the column.
                 .mask {
                     LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.06),
                                            .init(color: .black, location: 0.94), .init(color: .clear, location: 1)],
                                    startPoint: layout.vertical ? .top : .leading, endPoint: layout.vertical ? .bottom : .trailing)
                 }
-            if layout.vertical { overCaption(layout) } else { caption(layout) }
+            if let flipped {
+                // Under the view that takes the pointer, which lets the clicks and scrolls over the list through to it.
+                back(model.shown[flipped], index: flipped)
+            }
+            if layout.vertical {
+                overCaption(layout)
+            } else {
+                // The back of a turned cover has the title.
+                caption(layout)
+                    .opacity(flow.flippedID == nil ? 1 : 0)
+                    .animation(.easeOut(duration: 0.2), value: flow.flippedID == nil)
+            }
             if !renderingPreview {
                 CabinetInput(model: model, layout: layout)
                     .accessibilityElement()
@@ -2170,22 +2442,71 @@ private struct CabinetStage: View {
                         }
                     }
                     .accessibilityAction(named: "Play") { model.playFront() }
+                    // The swipe up or down on the front cover and T, which turn it over to its songs and back.
+                    .accessibilityActions {
+                        if model.turns {
+                            Button(model.turned ? "Close tracks" : "Tracks") { model.toggleBack() }
+                        }
+                    }
             }
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
     }
 
-    private var accessibilityValue: String {
-        guard let album = model.frontAlbum else { return "" }
-        return "\(album.title), \(subtitle(album)), \(FeedbackKit.spaced(flow.front + 1)) of \(FeedbackKit.spaced(model.shown.count))"
+    /// The back of the turned cover, with the same turn and place as its front, which the sleeves draw.
+    private func back(_ album: MacAlbum, index: Int) -> some View {
+        let side = layout.side
+        let angle = flow.turn
+        let radians = angle * .pi / 180
+        let d = Double(index) - flow.pos
+        let sides = layout.sides(pos: flow.pos, count: model.shown.count)
+        let placement = (d < 0 ? sides.before : sides.after).place(d)
+        let shows = cos(radians) < 0
+        let ready = flow.backReady
+        // Landed on its back in front, the list is drawn where it lies, with no transform at all, so it takes clicks and
+        // scrolls there. With Reduce Motion the back fades in over the cover instead of turning.
+        let transform = if ready, abs(d) < 0.001 {
+            CATransform3DIdentity
+        } else if reduceMotion {
+            placement.transform
+        } else {
+            CATransform3DConcat(layout.geometry.turn(angle - 180), placement.transform)
+        }
+        return CabinetBackContent(album: album, cover: covers.clean[album.id] ?? covers.images[album.id], side: side, radius: layout.radius,
+                                  playing: model.playing?.standardizedFileURL.path, selection: model.backSelection, keysHeard: model.keysHeard,
+                                  key: { [model] in model.songKey(album, $0)?.short },
+                                  play: { [model] in model.playBackSong($0) }, heading: { [flow] in flow.backHeading = $0 })
+            .equatable()
+            .overlay {
+                // Shaded as it turns edge-on, like the front.
+                if !reduceMotion, !ready {
+                    RoundedRectangle(cornerRadius: layout.radius, style: .continuous)
+                        .fill(.black.opacity(abs(sin(radians)) * 0.35 + placement.shade))
+                        .allowsHitTesting(false)
+                }
+            }
+            .projectionEffect(ProjectionTransform(transform))
+            .opacity(reduceMotion ? (1 - cos(radians)) / 2 * placement.opacity : shows ? placement.opacity : 0)
+            // The list scrolls and its songs play once the cover stands still on its back.
+            .allowsHitTesting(ready)
+            .accessibilityHidden(!shows)
+            .frame(width: side, height: side)
+            .offset(x: layout.front.minX, y: layout.front.minY)
+            .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
     }
 
-    private func subtitle(_ album: MacAlbum) -> String {
+    private var accessibilityValue: String {
+        guard let album = model.frontAlbum else { return "" }
+        return "\(album.title), \(Self.subtitle(album)), \(FeedbackKit.spaced(flow.front + 1)) of \(FeedbackKit.spaced(model.shown.count))"
+    }
+
+    /// The artist, or for a folder of songs without tags (named after the folder, like its artist), its song count.
+    static func subtitle(_ album: MacAlbum) -> String {
         guard album.untagged else { return album.artist }
         return album.songs.count == 1 ? "1 song" : "\(FeedbackKit.spaced(album.songs.count)) songs"
     }
 
-    private func sleeves(_ layout: CabinetLayout) -> some View {
+    private func sleeves(_ layout: CabinetLayout, flipped: Int?) -> some View {
         let albums = model.shown
         let pos = flow.pos
         let count = albums.count
@@ -2194,12 +2515,19 @@ private struct CabinetStage: View {
         let sides = layout.sides(pos: pos, count: count)
         let lo = max(0, Int((pos - geometry.range).rounded(.up)))
         let hi = min(count - 1, Int((pos + geometry.range).rounded(.down)))
+        // Read only while a cover turns, so a riffle doesn't redraw for it.
+        let turn = flipped == nil ? 0 : flow.turn
+        let radians = turn * .pi / 180
         return ZStack {
             if lo <= hi {
                 ForEach(Array(albums[lo ... hi].enumerated()), id: \.element.id) { offset, album in
                     let d = Double(lo + offset) - pos
                     let placement = (d < 0 ? sides.before : sides.after).place(d)
                     let cover = covers.images[album.id]
+                    let turned = lo + offset == flipped
+                    // Its front faces the eye until the turn passes edge-on. With Reduce Motion it fades instead.
+                    let face = !turned ? 1 : reduceMotion ? (1 + cos(radians)) / 2 : cos(radians) >= 0 ? 1.0 : 0
+                    let shade = turned && !reduceMotion ? abs(sin(radians)) * 0.35 : 0
                     CabinetSleeve(album: album, cover: cover, side: side, radius: layout.radius, palette: palette)
                         .equatable()
                         .overlay {
@@ -2208,9 +2536,12 @@ private struct CabinetStage: View {
                                 SleeveSheenBands(shape: sheen, side: side, radius: layout.radius, offset: d, vertical: layout.vertical)
                             }
                         }
-                        .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade)) }
-                        .projectionEffect(ProjectionTransform(placement.transform))
-                        .opacity(placement.opacity)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade + shade))
+                        }
+                        .projectionEffect(ProjectionTransform(turned && !reduceMotion
+                                ? CATransform3DConcat(geometry.turn(turn), placement.transform) : placement.transform))
+                        .opacity(placement.opacity * face)
                         .zIndex(placement.zIndex)
                 }
                 // The column of an upright riffle has no room for a record beside the sleeve, as on the iPhone.
@@ -2243,7 +2574,7 @@ private struct CabinetStage: View {
                 Text(album.title)
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
                     .foregroundStyle(palette.ink)
-                Text(subtitle(album))
+                Text(Self.subtitle(album))
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(palette.muted)
             }
@@ -2275,7 +2606,7 @@ private struct CabinetStage: View {
                         .font(.system(size: (side * 0.09).rounded(), weight: .heavy).width(Font.Width(-0.1)))
                         .foregroundStyle(.white)
                         .lineLimit(2)
-                    Text(subtitle(album))
+                    Text(Self.subtitle(album))
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.85))
                         .lineLimit(1)
@@ -2343,6 +2674,184 @@ private struct CabinetSleeve: View, Equatable {
             }
             .padding(side * 0.07)
         }
+    }
+}
+
+/// The back of the riffle's front cover, turned over, as on the iPhone: the album's title and its artist, and its
+/// songs in a list that scrolls inside the cover, over the cover blurred under a veil. A click on a song plays the album
+/// from it, and the song that Muskey Player plays has a speaker in place of its number. Its contents change only with
+/// the album, the song that plays and the highlight, so a frame of the turn moves them without building the list again.
+private struct CabinetBackContent: View, Equatable {
+    let album: MacAlbum
+    let cover: NSImage?
+    let side: CGFloat
+    let radius: CGFloat
+    /// The path of the file that Muskey Player plays.
+    let playing: String?
+    let selection: Int?
+    /// Changes when a key is heard for a song, which `key` then finds.
+    let keysHeard: Int
+    /// The key known for a song, as the queue writes it.
+    let key: (MacAlbum.Song) -> String?
+    let play: (Int) -> Void
+    /// The height of the heading, where a swipe or a drag across turns the cover back.
+    let heading: (CGFloat) -> Void
+    @Environment(\.renderingPreview) private var renderingPreview
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var hovered: Int?
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.album == b.album && a.cover === b.cover && a.side == b.side && a.radius == b.radius && a.playing == b.playing
+            && a.selection == b.selection && a.keysHeard == b.keysHeard
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let inset = max(14, (side * 0.055).rounded())
+        let palette = Palette.of(colorScheme)
+        let keys = album.songs.map(key)
+        ZStack {
+            CabinetShadow(side: side, corner: radius, blur: side * 0.035, drop: side * 0.025)
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(album.title)
+                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .foregroundStyle(palette.ink)
+                        .lineLimit(2)
+                    Text(CabinetStage.subtitle(album))
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .foregroundStyle(palette.muted)
+                        .lineLimit(1)
+                }
+                .truncationMode(.tail)
+                .padding(.horizontal, inset)
+                .padding(.top, inset)
+                .padding(.bottom, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // A swipe or a drag across the heading turns the cover back, since the list under it scrolls.
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heading($0) }
+                Rectangle()
+                    .fill(palette.ink.opacity(0.14))
+                    .frame(height: 1)
+                    .padding(.horizontal, inset)
+                songs(keys: keys, palette: palette, inset: inset)
+                    .mask {
+                        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.04),
+                                               .init(color: .black, location: 0.9), .init(color: .clear, location: 1)],
+                                       startPoint: .top, endPoint: .bottom)
+                    }
+            }
+            .frame(width: side, height: side)
+            .background { backdrop }
+            .clipShape(shape)
+            // The paper edge of the front.
+            .overlay { shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.75) }
+        }
+        .frame(width: side, height: side)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Tracks")
+    }
+
+    @ViewBuilder private func songs(keys: [String?], palette: Palette, inset: CGFloat) -> some View {
+        let rows = ForEach(Array(album.songs.enumerated()), id: \.offset) { index, song in
+            row(song, at: index, key: keys[index], palette: palette).id(index)
+        }
+        if renderingPreview {
+            // ImageRenderer draws no scroll view, so `--render` gets the rows stacked, in an overlay that leaves the
+            // heading where it is when they don't fit.
+            Color.clear
+                .overlay(alignment: .top) {
+                    VStack(spacing: 0) { rows }
+                        .padding(.horizontal, inset - 6)
+                        .padding(.vertical, 6)
+                }
+                .clipped()
+        } else {
+            ScrollViewReader { reader in
+                ScrollView(.vertical) {
+                    LazyVStack(spacing: 0) { rows }
+                        .padding(.horizontal, inset - 6)
+                        .padding(.vertical, 6)
+                }
+                .scrollIndicators(.never)
+                .onAppear {
+                    if let at = album.songs.firstIndex(where: { $0.url.standardizedFileURL.path == playing }) { reader.scrollTo(at, anchor: .center) }
+                }
+                // ↑ and ↓ keep the highlighted song in sight.
+                .onChange(of: selection) { _, at in
+                    guard let at else { return }
+                    withAnimation(.easeOut(duration: 0.15)) { reader.scrollTo(at) }
+                }
+            }
+        }
+    }
+
+    private func row(_ song: MacAlbum.Song, at index: Int, key: String?, palette: Palette) -> some View {
+        let current = song.url.standardizedFileURL.path == playing
+        let lit = hovered == index
+        return Button { play(index) } label: {
+            HStack(spacing: 8) {
+                Group {
+                    if current {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(StripColors.text(.honey, colorScheme))
+                    } else {
+                        Text(song.track > 0 ? "\(song.track)" : "·")
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.muted.opacity(0.75))
+                    }
+                }
+                .frame(width: 20)
+                Text(song.title)
+                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                if let key {
+                    Text(key)
+                        .font(.system(size: 10.5, weight: .heavy, design: .rounded))
+                        .foregroundStyle(palette.ink.opacity(0.85))
+                }
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 26)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(palette.ink.opacity(index == selection ? (lit ? 0.16 : 0.12) : lit ? 0.07 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .onHover { hovered = $0 ? index : (hovered == index ? nil : hovered) }
+        .accessibilityLabel(song.title)
+        .accessibilityValue(key ?? "")
+    }
+
+    /// The cover blurred to its colours, under a veil of white or black that keeps the text readable over it, as the
+    /// iPhone's back has. Without a cover, the plain colour of the glass.
+    private var backdrop: some View {
+        let dark = colorScheme == .dark
+        return ZStack {
+            Color(white: dark ? 0.16 : 0.9)
+            if let cover {
+                Image(nsImage: cover)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: side, height: side)
+                    .blur(radius: side * 0.08, opaque: true)
+                    // The blur darkens the edges; a little larger, they stay outside the sleeve.
+                    .scaleEffect(1.15)
+            }
+            // As strong as the iPhone's veil gets over a bright cover under light text, or a dark one under dark text.
+            (dark ? Color.black : Color.white).opacity(0.62)
+        }
+        .frame(width: side, height: side)
+        .clipped()
+        .drawingGroup()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -2454,23 +2963,66 @@ private struct CabinetInput: NSViewRepresentable {
     }
 }
 
+/// What a press or a two-finger swipe over the riffle does once it has a direction, from where it started.
+enum CabinetGesture: Equatable {
+    case riffle, turn, none
+}
+
+extension SleeveFlowZone {
+    /// A drag or a swipe across the flow turns the front cover over, or the turned cover back from its heading. One
+    /// along the flow riffles, except on a turned cover, which keeps still under it as on the iPhone. The stacks riffle
+    /// whichever way the fingers go, as they always did.
+    func gesture(across: Bool) -> CabinetGesture {
+        switch self {
+        case .front: across ? .turn : .riffle
+        case .backHeading: across ? .turn : .none
+        case .back: .none
+        case .outside: .riffle
+        }
+    }
+
+    /// Fingers or a press here catch the flow, which stops under them.
+    var catchesFlow: Bool { self == .front || self == .outside }
+}
+
 final class CabinetInputView: NSView {
     fileprivate var model: AlbumCabinetModel?
     fileprivate var layout = CabinetLayout(width: AlbumsGlass.width)
 
     /// A press that moves less than this many points is a click.
     static let clickSlop: CGFloat = 10
+    /// Fingers on the front cover that moved less than this many points don't yet say whether they riffle or turn it.
+    static let swipeDecide: CGFloat = 6
 
     private var pressed: CGPoint?
     private var dragging = false
+    /// Where the press started, and what its drag does once it moved past the click's slop.
+    private var pressZone = SleeveFlowZone.outside
+    private var dragGesture: CabinetGesture?
     /// Where the pointer was along the flow: across a row, or down a column.
     private var last: CGFloat = 0
+    /// Where the pointer was across the flow when a drag started to turn the cover.
+    private var turnStart: CGFloat = 0
     /// The axis that a scroll from the trackpad riffles along, picked by its first movement.
     private var scrollAxis: Bool?
     private var scrolling = false
+    /// Where the fingers of the scroll touched down, and what the scroll does once it has a direction.
+    private var scrollZone = SleeveFlowZone.outside
+    private var scrollGesture: CabinetGesture?
+    /// How far the fingers went before the scroll had a direction, right and down positive.
+    private var scrollTravel = CGSize.zero
+    /// How far the fingers went across the flow since the turn started: up a row, or right across a column.
+    private var turnTravel: CGFloat = 0
 
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
+
+    /// The list on the back of a turned cover takes its own clicks, scrolls and hovers, as the tiles of the grid take
+    /// theirs through `RightClickView`. The heading over it stays here, where a swipe across turns the cover back.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if let superview, zone(at: convert(point, from: superview)) == .back { return nil }
+        return super.hitTest(point)
+    }
 
     private var flow: CabinetFlow? { model?.flow }
 
@@ -2478,15 +3030,44 @@ final class CabinetInputView: NSView {
 
     private func along(_ p: CGPoint) -> CGFloat { layout.vertical ? p.y : p.x }
 
+    /// Where the pointer is across the flow, growing up a row, and to the right across a column, the ways that turn the
+    /// cover with its bottom or its left edge toward the eye.
+    private func across(_ p: CGPoint) -> CGFloat { layout.vertical ? p.x : -p.y }
+
     private func log(_ text: String) { model?.log(text) }
+
+    /// What a press or a swipe that starts at `p` can do, as on the iPhone: turn the front cover over while the flow
+    /// stands on it, turn the turned cover back from its heading, scroll or play the list under that heading, or riffle
+    /// from the stacks. A cover still on its way over can be caught anywhere, since its list doesn't take clicks yet.
+    private func zone(at p: CGPoint) -> SleeveFlowZone {
+        guard let flow, let model, model.turns, !layout.vertical else { return .outside }
+        let rect = layout.front
+        guard rect.contains(p) else { return .outside }
+        if model.flippedAlbum != nil {
+            return !flow.backReady || p.y - rect.minY < flow.backHeading ? .backHeading : .back
+        }
+        return abs(flow.pos - Double(flow.front)) < 0.3 ? .front : .outside
+    }
+
+    /// The fingers or the pointer start to turn the front cover, or the turned one back. The flow, which they caught
+    /// when they touched down, settles where it stands.
+    private func beginTurn(at time: TimeInterval) {
+        guard let flow, let model, let id = model.flippedAlbum?.id ?? model.frontAlbum?.id else { return }
+        flow.settle()
+        flow.beginFlip(id: id, at: time)
+    }
 
     override func mouseDown(with event: NSEvent) {
         guard let flow, flow.count > 0 else { return }
         let p = point(event)
         pressed = p
         dragging = false
+        dragGesture = nil
+        pressZone = zone(at: p)
         last = along(p)
-        flow.touchDown(at: event.timestamp, screenLength: layout.screenLength, pointsPerAlbum: layout.pointsPerAlbum)
+        if pressZone.catchesFlow {
+            flow.touchDown(at: event.timestamp, screenLength: layout.screenLength, pointsPerAlbum: layout.pointsPerAlbum)
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -2495,15 +3076,36 @@ final class CabinetInputView: NSView {
         if !dragging {
             guard hypot(p.x - pressed.x, p.y - pressed.y) >= Self.clickSlop else { return }
             dragging = true
-            // The first points aren't applied, so the flow doesn't jump, but they count for the speed.
-            flow.start(after: Double(along(p) - along(pressed)), at: event.timestamp)
-            last = along(p)
-            log("albums: drag riffles")
+            let goesAcross = layout.vertical ? abs(p.x - pressed.x) > abs(p.y - pressed.y) : abs(p.y - pressed.y) > abs(p.x - pressed.x)
+            let gesture = pressZone.gesture(across: goesAcross)
+            dragGesture = gesture
+            switch gesture {
+            case .riffle:
+                // A turned cover turns back while the flow riffles away from it.
+                flow.unflip(animated: true)
+                // The first points aren't applied, so the flow doesn't jump, but they count for the speed.
+                flow.start(after: Double(along(p) - along(pressed)), at: event.timestamp)
+                last = along(p)
+                log("albums: drag riffles")
+            case .turn:
+                turnStart = across(p)
+                beginTurn(at: event.timestamp)
+                log("albums: drag turns the cover")
+            case .none:
+                break
+            }
             return
         }
-        // The sleeves follow the pointer: moving it left, or up a column, brings the next albums to the front.
-        flow.drag(-Double(along(p) - last), at: event.timestamp)
-        last = along(p)
+        switch dragGesture {
+        case .riffle?:
+            // The sleeves follow the pointer: moving it left, or up a column, brings the next albums to the front.
+            flow.drag(-Double(along(p) - last), at: event.timestamp)
+            last = along(p)
+        case .turn?:
+            flow.dragFlip(Double((across(p) - turnStart) / max(layout.side, 1)), at: event.timestamp)
+        case .none?, nil:
+            break
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -2511,20 +3113,31 @@ final class CabinetInputView: NSView {
         self.pressed = nil
         if dragging {
             dragging = false
-            flow.release(at: event.timestamp)
-            log("albums: drag let go at album \(flow.front + 1)")
+            let gesture = dragGesture
+            dragGesture = nil
+            switch gesture {
+            case .riffle?:
+                flow.release(at: event.timestamp)
+                log("albums: drag let go at album \(flow.front + 1)")
+            case .turn?:
+                flow.releaseFlip(at: event.timestamp)
+                log("albums: drag let go of the cover \(flow.headsToBack ? "on its way to its songs" : "on its way to its front")")
+            case .none?, nil:
+                flow.settle()
+            }
             return
         }
         click(at: pressed, flow: flow)
     }
 
     /// A click on the front sleeve plays its album, and a click on another sleeve brings it to the front. A click that
-    /// caught the flow while it coasted only stops it.
+    /// caught the flow while it coasted only stops it. The heading of a turned cover takes no click, as on the iPhone.
     private func click(at point: CGPoint, flow: CabinetFlow) {
+        if pressZone == .backHeading || pressZone == .back { return }
         guard let model, !flow.caught, let index = layout.sleeve(at: point, pos: flow.pos, count: flow.count) else { return flow.settle() }
         if index != flow.front {
             log("albums: click brings album \(index + 1) to the front")
-            return flow.goTo(index)
+            return model.bringToFront(index)
         }
         flow.settle()
         if abs(flow.pos - Double(index)) < 0.12 { model.playFront() }
@@ -2534,13 +3147,14 @@ final class CabinetInputView: NSView {
         guard let model, let flow, flow.count > 0 else { return }
         flow.settle()
         guard let index = layout.sleeve(at: point(event), pos: flow.pos, count: flow.count) else { return }
-        if index != flow.front { flow.goTo(index) }
+        if index != flow.front { model.bringToFront(index) }
         model.menu(for: index, event: event, in: self)
     }
 
     override func scrollWheel(with event: NSEvent) {
         guard let flow, flow.count > 0 else { return }
-        // The system's momentum after the fingers lift is left out: the flow coasts with its own, which ends on a sleeve.
+        // The system's momentum after the fingers lift is left out: the flow coasts with its own, which ends on a sleeve,
+        // and the cover springs to its nearest face.
         guard event.momentumPhase.isEmpty else { return }
         guard event.hasPreciseScrollingDeltas else { return wheel(event, flow: flow) }
         let phase = event.phase
@@ -2548,23 +3162,20 @@ final class CabinetInputView: NSView {
         // Mice smoothed by apps like Mos or Logi Options+ send precise deltas without phases: their notches are added up.
         guard !phase.isEmpty else { return smooth(event) }
         if phase.contains(.mayBegin) {
-            // Fingers resting on the trackpad catch the flow, as a finger on the iPhone's sleeves does.
-            flow.touchDown(at: event.timestamp, screenLength: layout.screenLength, pointsPerAlbum: layout.pointsPerAlbum)
+            // Fingers resting on the trackpad catch the flow, as a finger on the iPhone's sleeves does. On a turned cover
+            // they catch nothing.
+            startScroll(event, flow: flow)
             scrolling = false
-            scrollAxis = nil
             return
         }
         if phase.contains(.began) {
-            if flow.motion.mode != .drag {
-                flow.touchDown(at: event.timestamp, screenLength: layout.screenLength, pointsPerAlbum: layout.pointsPerAlbum)
-            }
+            startScroll(event, flow: flow)
             scrolling = true
-            scrollAxis = nil
         }
         if phase.contains(.changed) || phase.contains(.began) {
             if !scrolling {
                 scrolling = true
-                if flow.motion.mode != .drag {
+                if scrollZone.catchesFlow, flow.motion.mode != .drag {
                     flow.touchDown(at: event.timestamp, screenLength: layout.screenLength, pointsPerAlbum: layout.pointsPerAlbum)
                 }
             }
@@ -2572,23 +3183,80 @@ final class CabinetInputView: NSView {
             // next albums to the front, as with natural scrolling.
             let sign: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
             let x = event.scrollingDeltaX * sign, y = event.scrollingDeltaY * sign
-            if scrollAxis == nil, abs(x) + abs(y) > 0 { scrollAxis = abs(x) >= abs(y) }
-            guard let horizontal = scrollAxis else { return }
-            flow.drag(-Double(horizontal ? x : y), at: event.timestamp)
+            if scrollGesture == nil, !decideScroll(x: x, y: y, at: event.timestamp, flow: flow) { return }
+            switch scrollGesture {
+            case .riffle?:
+                guard let horizontal = scrollAxis else { return }
+                flow.drag(-Double(horizontal ? x : y), at: event.timestamp)
+            case .turn?:
+                turnTravel += layout.vertical ? x : -y
+                flow.dragFlip(Double(turnTravel / max(layout.side, 1)), at: event.timestamp)
+            case .none?, nil:
+                break
+            }
             return
         }
-        if phase.contains(.ended) {
+        if phase.contains(.ended) || phase.contains(.cancelled) {
+            let cancelled = !phase.contains(.ended)
+            let gesture = scrollGesture
             scrolling = false
             scrollAxis = nil
-            flow.release(at: event.timestamp)
-            log("albums: scroll let go at album \(flow.front + 1)")
-            return
+            scrollGesture = nil
+            switch gesture {
+            case .turn?:
+                if cancelled { flow.releaseFlip() } else { flow.releaseFlip(at: event.timestamp) }
+                log("albums: scroll let go of the cover \(flow.headsToBack ? "on its way to its songs" : "on its way to its front")")
+            case .riffle? where !cancelled:
+                flow.release(at: event.timestamp)
+                log("albums: scroll let go at album \(flow.front + 1)")
+            default:
+                flow.settle()
+            }
         }
-        if phase.contains(.cancelled) {
-            scrolling = false
-            scrollAxis = nil
-            flow.settle()
+    }
+
+    /// The fingers touch down, or start to move without having touched down first.
+    private func startScroll(_ event: NSEvent, flow: CabinetFlow) {
+        scrollZone = zone(at: point(event))
+        scrollAxis = nil
+        scrollGesture = nil
+        scrollTravel = .zero
+        turnTravel = 0
+        if scrollZone.catchesFlow, flow.motion.mode != .drag {
+            flow.touchDown(at: event.timestamp, screenLength: layout.screenLength, pointsPerAlbum: layout.pointsPerAlbum)
         }
+    }
+
+    /// Decides what the scroll does from the fingers' first movement, of `x` and `y` points with right and down
+    /// positive. On the stacks it riffles at once, along the axis of that movement, as it always did. On the front
+    /// cover the fingers first move a few points, which aren't applied, and the longer axis picks a riffle or a turn.
+    /// Returns whether this movement goes on to riffle or turn.
+    private func decideScroll(x: CGFloat, y: CGFloat, at time: TimeInterval, flow: CabinetFlow) -> Bool {
+        if scrollZone == .outside {
+            guard abs(x) + abs(y) > 0 else { return false }
+            scrollAxis = abs(x) >= abs(y)
+            scrollGesture = .riffle
+            flow.unflip(animated: true)
+            return true
+        }
+        scrollTravel.width += x
+        scrollTravel.height += y
+        let w = abs(scrollTravel.width), h = abs(scrollTravel.height)
+        guard max(w, h) >= Self.swipeDecide else { return false }
+        let gesture = scrollZone.gesture(across: layout.vertical ? w > h : h > w)
+        scrollGesture = gesture
+        switch gesture {
+        case .riffle:
+            scrollAxis = !layout.vertical
+            flow.start(after: Double(layout.vertical ? scrollTravel.height : scrollTravel.width), at: time)
+            log("albums: scroll riffles")
+        case .turn:
+            beginTurn(at: time)
+            log("albums: scroll turns the cover")
+        case .none:
+            break
+        }
+        return false
     }
 
     /// The points that a smoothed wheel scrolls for one notch, more or less, and the time after which a new roll starts.
@@ -2628,7 +3296,8 @@ final class CabinetInputView: NSView {
 // MARK: Renders
 
 /// `--render DIR --render-only albums`: Albums in the HUD, in both layouts, with made-up albums, at rest, in the middle of a riffle, at the last
-/// album, without covers, empty, and with only a few albums, in light and dark.
+/// album, without covers, empty, with only a few albums, and with the front cover turned over to its songs or part of the
+/// way (`albums-flipped`, `albums-flipping`), in light and dark.
 @MainActor func renderAlbumPreviews(to dir: String) {
     let names = [("Low Tide Radio", "Mira Vale"), ("Northern Lines", "The Field Notes"), ("Salt and Copper", "Ana Ruiz"),
                  ("Paper Lanterns", "Mira Vale"), ("Quiet Machines", "Odd Harbour"), ("Golden Hour", "Lune"), ("Static Bloom", "Kite Theory"),
@@ -2684,7 +3353,12 @@ final class CabinetInputView: NSView {
         ("artists-grid-few", 1, true, .ready, .artists, .artist), ("artists-grid-one", 0, true, .ready, .artists, .artist),
         ("few", 4, true, .ready, .albums, .artist), ("few-riffle", 4.45, true, .ready, .albums, .artist), ("few-start", 0, true, .ready, .albums, .artist),
         ("five", 2, true, .ready, .albums, .artist), ("three", 1, true, .ready, .albums, .artist),
+        ("flipped", 6, true, .ready, .albums, .artist), ("flipping", 6, true, .ready, .albums, .artist),
+        ("flipped-nocover", 6, false, .ready, .albums, .artist), ("flipped-picked", 6, true, .ready, .albums, .artist),
+        ("artists-flipped", 1, true, .ready, .artists, .artist),
     ]
+    // The front cover turned over to its songs, or held part of the way, as `--cover-flipped` holds it in the window.
+    let turned = ["flipped": 1.0, "flipping": 0.4, "flipped-nocover": 1, "flipped-picked": 1, "artists-flipped": 1]
     // Libraries of a few albums, whose stacks spread out to reach the edges.
     let counts = ["few": 9, "few-riffle": 9, "few-start": 9, "five": 5, "three": 3]
     // The artist picked in Artists: Mira Vale has three albums, Kite Theory eight and Ana Ruiz one.
@@ -2721,6 +3395,16 @@ final class CabinetInputView: NSView {
                     }
                 }
                 if let position { model.flow.stand(at: position) }
+                if let share = turned[name], let album = model.frontAlbum {
+                    model.flow.holdFlip(id: album.id, at: share)
+                    // The third song plays, and a few songs have a key known.
+                    model.playing = album.songs.dropFirst(2).first?.url
+                    model.songKey = { _, song in
+                        song.track % 3 == 0 ? nil : DetectedKey(pitchClass: song.track * 5 % 12, minor: song.track % 2 == 0)
+                    }
+                    // ↓ twice highlights the second song.
+                    if name == "flipped-picked" { for _ in 0 ..< 2 { _ = model.handleBackKey(kVK_DownArrow) } }
+                }
                 let content = HUDView(model: hud)
                     .frame(width: HUDPanel.size.width, height: HUDPanel.size.height)
                     .background(scheme == .dark ? Color(white: 0.12) : Color(white: 0.93))

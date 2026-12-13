@@ -943,6 +943,7 @@ enum PitchSelfTest {
         LyricsSelfTest.run(report: report)
         SongName.selfTest(report: report)
         TrackpadSwipe.selfTest(report: report)
+        MainActor.assumeIsolated { CabinetTurnSelfTest.run(report: report) }
         LinkDetailsSelfTest.run(report: report)
         AlbumAddSelfTest.run(report: report)
         SourceLinksSelfTest.run(report: report)
