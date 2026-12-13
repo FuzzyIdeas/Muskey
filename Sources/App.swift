@@ -4258,6 +4258,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self, albumShown?.id == id, case .albumFailed = albumActivity else { return }
                 albumActivity = nil
             }
+            if !TestFlags.has("--downloads-preview") { ActiveDownloads.shared.restore() }
             MusicAutoAdd.shared.start()
         }
         filePlayer.onPlaying = { [weak self] in self?.filePlays() }

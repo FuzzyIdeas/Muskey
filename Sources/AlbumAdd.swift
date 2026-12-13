@@ -442,6 +442,11 @@ final class AlbumJob: @unchecked Sendable {
         // An album that was added is asked about for a while after, by a phone that was in the background.
         jobs = jobs.filter { Date().timeIntervalSince(finished[$0.key] ?? Date()) < 3600 }
         jobs[job.id] = job
+        // A new add of a link that failed before starts without that failure.
+        Self.save(job) {
+            $0.failed = nil
+            $0.error = nil
+        }
         let previous = last
         last = Task { @MainActor in
             await previous?.value
@@ -490,7 +495,13 @@ final class AlbumJob: @unchecked Sendable {
     }
 
     private func end(_ job: AlbumJob, error: String? = nil) {
-        if let error { log.error("adding an album failed: \(error, privacy: .public)") }
+        if let error {
+            log.error("adding an album failed: \(error, privacy: .public)")
+            Self.save(job) {
+                $0.failed = job.status.failed
+                $0.error = error
+            }
+        }
         finished[job.id] = Date()
         update(job) {
             $0.done = true
@@ -503,6 +514,7 @@ final class AlbumJob: @unchecked Sendable {
     /// they have on disk, which the next add of the album goes on from.
     private func stop(_ job: AlbumJob) {
         log.info("adding an album stopped")
+        Self.unsave(job)
         finished[job.id] = Date()
         update(job) {
             $0.stop()
@@ -530,7 +542,7 @@ final class AlbumJob: @unchecked Sendable {
         written = written.filter { !files.contains($0.value) }
         job.files = [:]
         let work = Self.workFolder(for: job)
-        let parts = (try? fm.contentsOfDirectory(atPath: work.path))?.count ?? 0
+        let parts = (try? fm.contentsOfDirectory(atPath: work.path))?.filter { $0 != Self.savedName }.count ?? 0
         try? fm.removeItem(at: work)
         if let folder = job.folder, Self.removeIfEmpty(folder) {
             let parent = folder.deletingLastPathComponent().standardizedFileURL
@@ -545,6 +557,7 @@ final class AlbumJob: @unchecked Sendable {
     /// Keep: the songs that were written stay as ordinary songs of the album. The parts of the songs that didn't
     /// finish stay in the work folder for a later add of the same album, as after a stop, until a week passes.
     private func kept(_ job: AlbumJob) {
+        Self.unsave(job)
         log.notice("adding an album was stopped with Keep: kept \(job.files.count) songs, deleted nothing, the parts of the others stay for a later add")
         finished[job.id] = Date()
         update(job) { $0.keep(written: Set(job.files.keys)) }
@@ -590,8 +603,10 @@ final class AlbumJob: @unchecked Sendable {
     /// The folder that an album's songs download into before they are written into the album: one for each link and
     /// destination, kept when the add stops or fails, so the next add of the same album takes the songs that are
     /// whole from there and continues the ones that aren't.
-    static func workFolder(for job: AlbumJob) -> URL {
-        let key = job.link + "|" + (job.into?.path ?? "")
+    static func workFolder(for job: AlbumJob) -> URL { workFolder(link: job.link, into: job.into) }
+
+    static func workFolder(link: String, into: URL?) -> URL {
+        let key = link + "|" + (into?.path ?? "")
         let hash = SHA256.hash(data: Data(key.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
         return works.appending(path: hash)
     }
@@ -602,6 +617,69 @@ final class AlbumJob: @unchecked Sendable {
 
     /// The work folders of the self-tests, which leave the real ones alone.
     static var testWorks: URL?
+
+    // MARK: Saved adds
+
+    /// What an add keeps in its work folder, for the Downloads view to offer Retry after Muskey quits: the link and the
+    /// place that Retry adds again, and how the add ended. Keep, Delete, Ctrl-C and a finished add remove it, and the
+    /// ✕ of the add's row in the Downloads view.
+    struct Saved: Codable, Equatable {
+        var link: String
+        var into: String?
+        var library = false
+        var review = false
+        var title: String?
+        var total = 0
+        /// Set once the add ended with songs that failed or before any song; nil while it runs, and for an add that
+        /// Muskey quit during.
+        var error: String?
+        var failed: Int?
+
+        var intoURL: URL? { into.map { URL(fileURLWithPath: $0, isDirectory: true) } }
+    }
+
+    static let savedName = "add.json"
+
+    private static func save(_ job: AlbumJob, _ change: (inout Saved) -> Void = { _ in }) {
+        let work = workFolder(for: job)
+        let file = work.appending(path: savedName)
+        var saved = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
+            ?? Saved(link: job.link)
+        saved.into = job.into?.path
+        saved.library = job.library
+        saved.review = job.review
+        change(&saved)
+        try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(saved) { try? data.write(to: file, options: .atomic) }
+    }
+
+    private static func unsave(_ job: AlbumJob) {
+        try? FileManager.default.removeItem(at: workFolder(for: job).appending(path: savedName))
+    }
+
+    /// The ✕ of an add's row in the Downloads view: the row stays away after a restart. The parts that downloaded stay
+    /// for a later add of the same album, until a week passes.
+    static func forgetSaved(link: String, into: URL?) {
+        try? FileManager.default.removeItem(at: workFolder(link: link, into: into).appending(path: savedName))
+    }
+
+    /// The adds that didn't finish before Muskey quit, and the ones that ended with songs that failed, with the songs
+    /// that each one has downloaded.
+    static func savedAdds() -> [(folder: URL, saved: Saved, downloaded: Int)] {
+        let fm = FileManager.default
+        let folders = (try? fm.contentsOfDirectory(at: works, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        return folders.compactMap { folder in
+            guard let data = try? Data(contentsOf: folder.appending(path: savedName)),
+                  let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return nil }
+            let downloaded = ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasSuffix(".done.json") }.count
+            return (folder, saved, downloaded)
+        }
+        .sorted { modified($0.folder) > modified($1.folder) }
+    }
+
+    private static func modified(_ url: URL) -> Date {
+        (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+    }
 
     /// Removes the work folders of albums that nobody added again for a week.
     private static func clearOldWork(except kept: URL) {
@@ -629,6 +707,10 @@ final class AlbumJob: @unchecked Sendable {
         }
         guard !job.cancelled else { return halt(job) }
         job.plan = plan
+        Self.save(job) {
+            $0.title = plan.title
+            $0.total = plan.songs.count
+        }
         let root = job.into ?? destination()
         let folder: URL
         if let root {

@@ -31,6 +31,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
         var ending: Bool
         /// It ended with songs that failed, or before any song, and Retry adds it again.
         var failure: String?
+        /// Read at launch from an add that ran before Muskey quit: no job runs it, and Retry starts one.
+        var restored = false
     }
 
     struct Song: Equatable {
@@ -64,15 +66,15 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
 
     /// The album's job changed.
     func update(_ job: AlbumJob) {
+        // A new add of an album from before the launch takes the place of its row.
+        albums.removeAll { $0.restored && $0.link == job.link && $0.into?.path == job.into?.path }
         let s = job.status
         // `muskey --add` stopped with Ctrl-C, and Keep and Delete, end without a row.
         if s.done, job.cancelled || s.error == nil {
             albums.removeAll { $0.id == job.id }
             return
         }
-        let failure: String? = if s.done, s.error != nil {
-            s.failed > 0 ? "\(s.failed) \(s.failed == 1 ? "song" : "songs") failed" : "Adding failed"
-        } else { nil }
+        let failure: String? = s.done && s.error != nil ? Self.failure(failed: s.failed) : nil
         let album = Album(id: job.id, link: job.link, into: job.into, library: job.library, review: job.review,
                           title: s.title ?? LinkParse.siteName(job.link), completed: s.completed, total: s.total, progress: s.progress,
                           failed: s.failed, finished: s.added, queued: !job.started, running: !s.done, ending: job.ending != nil, failure: failure)
@@ -101,10 +103,34 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
         onRetryAlbum(album)
     }
 
-    /// The ✕ of an album that ended with failed songs.
+    /// The ✕ of an album that ended with failed songs, which also keeps it away after a restart.
     func dismiss(_ id: String) {
+        if let album = albums.first(where: { $0.id == id }) { AlbumAdder.forgetSaved(link: album.link, into: album.into) }
         forget(id)
         onDismissAlbum(id)
+    }
+
+    private static func failure(failed: Int) -> String {
+        failed > 0 ? "\(failed) \(failed == 1 ? "song" : "songs") failed" : "Adding failed"
+    }
+
+    /// The adds from before the launch that didn't finish: the ones that Muskey quit during, and the ones that ended
+    /// with songs that failed. Each one gets a row with Retry, which goes on with the songs that it downloaded.
+    func restore() {
+        let rows = Self.rows(AlbumAdder.savedAdds()).filter { row in
+            !albums.contains { $0.link == row.link && $0.into?.path == row.into?.path }
+        }
+        if !rows.isEmpty { log.info("downloads: \(rows.count, privacy: .public) album adds from before the launch") }
+        albums += rows
+    }
+
+    static func rows(_ saved: [(folder: URL, saved: AlbumAdder.Saved, downloaded: Int)]) -> [Album] {
+        saved.map { folder, add, downloaded in
+            Album(id: "saved-" + folder.lastPathComponent, link: add.link, into: add.intoURL, library: add.library, review: add.review,
+                  title: add.title ?? LinkParse.siteName(add.link), completed: downloaded, total: add.total, progress: nil,
+                  failed: add.failed ?? 0, finished: downloaded, queued: false, running: false, ending: false,
+                  failure: add.error == nil ? "Interrupted" : failure(failed: add.failed ?? 0), restored: true)
+        }
     }
 
     /// Drops the row of an album whose failure was dismissed in the pill.

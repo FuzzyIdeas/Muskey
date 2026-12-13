@@ -152,6 +152,11 @@ enum DownloadCancelSelfTest {
                "album keep       the Downloads view lists the add: \(row(kept).map { "\($0.completed) of \($0.total), \($0.finished) finished" } ?? "no row")")
         let work = AlbumAdder.workFolder(for: kept)
         let parts = files(in: work).filter { $0.hasSuffix(".part") }
+        let running = AlbumAdder.savedAdds().first { $0.folder.lastPathComponent == work.lastPathComponent }
+        let interrupted = ActiveDownloads.rows(running.map { [$0] } ?? []).first
+        report(running?.saved.title != nil && running?.saved.total == 3 && interrupted?.failure == "Interrupted" && interrupted?.link == link
+            && interrupted?.into?.path == keepInto.path,
+            "album restart    a running add is saved, and after a quit its row says \(interrupted?.failure ?? "nothing")")
         report(!kept.cancelled && !kept.status.done, "album keep       the add goes on until Keep or Delete is picked in the Stop menu")
         active.keep(kept.id)
         let keptEnded = await wait(15) { kept.status.done }
@@ -164,6 +169,8 @@ enum DownloadCancelSelfTest {
         report(kept.status.tracks?.map(\.state) == [.done, .waiting, .waiting] && kept.status.error == nil && kept.status.stopped == nil,
                "album keep       the songs that didn't finish wait, with no error: \(kept.status.tracks?.map { "\($0.state)" } ?? [])")
         report(row(kept) == nil, "album keep       the Downloads view drops the add once Keep ended it")
+        report(!FileManager.default.fileExists(atPath: work.appending(path: AlbumAdder.savedName).path),
+               "album keep       Keep forgets the saved add, so no row comes back after a restart")
 
         // Delete, once a song finished: nothing of the album is left, neither its songs nor its work folder.
         let deleteInto = root.appending(path: "delete")
@@ -192,15 +199,29 @@ enum DownloadCancelSelfTest {
         let failing = adder.add("https://music.youtube.com/playlist?list=OLAK5uy_failing", into: root.appending(path: "failing"))
         _ = await wait(20) { failing.status.done }
         report(row(failing)?.failure == "1 song failed", "album failure    the Downloads view keeps the add with \(row(failing)?.failure ?? "no row")")
+        let saved = AlbumAdder.savedAdds().first { $0.saved.link == failing.link }?.saved
+        report(saved?.error != nil && saved?.failed == 1 && saved?.into == failing.into?.path,
+               "album restart    the add saved its link, its folder and its failure: \(saved?.error ?? "nothing")")
+        active.forget(failing.id)
+        active.restore()
+        let restored = active.albums.first { $0.restored && $0.link == failing.link }
+        report(restored?.failure == "1 song failed" && restored?.into?.path == failing.into?.path && restored?.running == false,
+               "album restart    after a launch, the Downloads view lists it again with \(restored?.failure ?? "no row")")
+        active.update(failing)
+        report(!active.albums.contains { $0.restored && $0.link == failing.link } && row(failing) != nil,
+               "album restart    an add of the same album takes the place of the restored row")
         active.retry(failing.id)
         report(row(failing) == nil && retried?.link == failing.link && retried?.into == failing.into, "album failure    Retry adds the same link into the same folder again")
         active.update(failing)
         active.dismiss(failing.id)
         report(row(failing) == nil, "album failure    its ✕ dismisses it")
+        report(!AlbumAdder.savedAdds().contains { $0.saved.link == failing.link }, "album restart    the ✕ forgets the saved add")
 
         // Delete before any song finished deletes the parts that downloaded.
         let early = adder.add("https://music.youtube.com/playlist?list=OLAK5uy_slowonly", into: root.appending(path: "early"))
-        let earlyStarted = await wait(20) { (early.status.tracks ?? []).contains { $0.state == .downloading } && !files(in: AlbumAdder.workFolder(for: early)).isEmpty }
+        let earlyStarted = await wait(20) {
+            (early.status.tracks ?? []).contains { $0.state == .downloading } && files(in: AlbumAdder.workFolder(for: early)).contains { $0 != AlbumAdder.savedName }
+        }
         active.delete(early.id)
         let earlyEnded = await wait(15) { early.status.done }
         report(earlyStarted && earlyEnded && early.status.ended == .deleted
