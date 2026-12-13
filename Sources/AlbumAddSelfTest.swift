@@ -8,6 +8,28 @@ import UniformTypeIdentifiers
 /// `--add-album <link> --add-album-to <folder>`, which adds one album into a folder over the network.
 enum AlbumAddSelfTest {
     static func run(report: (Bool, String) -> Void) {
+        // A program whose exit another thread collected: Foundation may never see it end, and the wait still returns.
+        let collected = Process()
+        collected.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        collected.arguments = ["0.2"]
+        let failing = Process()
+        failing.executableURL = URL(fileURLWithPath: "/usr/bin/false")
+        if (try? collected.run()) != nil, (try? failing.run()) != nil {
+            let pid = collected.processIdentifier
+            DispatchQueue.global().async {
+                var raw: Int32 = 0
+                _ = waitpid(pid, &raw, 0)
+            }
+            let started = Date()
+            let status = collected.waitForExit(grace: 0.5, seconds: 5)
+            let waited = Date().timeIntervalSince(started)
+            let failed = failing.waitForExit()
+            report(waited < 2 && (status == 0 || status == Process.unknownExit) && failed == 1,
+                   String(format: "program exit     collected elsewhere: status %d after %.2f s, false: %d", status, waited, failed))
+        } else {
+            report(false, "program exit     the test programs didn't start")
+        }
+
         let kinds = ["https://music.youtube.com/browse/MPREb_DysYPhLwfgT", "https://music.youtube.com/playlist?list=OLAK5uy_mfg6NA2Q6rWf2THgxCy4kLKAu7gSy0OrA",
                      "https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI", "https://open.spotify.com/album/5uRdvUR7xCnHmUW8n64n9y?si=x",
                      "spotify:album:5uRdvUR7xCnHmUW8n64n9y", "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M",

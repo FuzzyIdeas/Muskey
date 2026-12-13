@@ -130,7 +130,7 @@ final class NowPlaying {
             guard !reports.isEmpty else { return }
             DispatchQueue.main.async {
                 guard let self, let process, self.process === process else { return }
-                for report in reports { self.update(report.track, cover: report.cover) }
+                for report in reports { self.update(report.track, cover: report.cover, from: "Now Playing") }
             }
         }
         process.terminationHandler = { [weak self] ended in
@@ -259,8 +259,8 @@ final class NowPlaying {
         // here too.
         DispatchQueue.global(qos: .userInitiated).async {
             let data = output.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            finish(process.terminationStatus == 0 ? Track.decode(data) : nil)
+            let status = process.waitForExit(grace: 0.5, seconds: 3)
+            finish(status == 0 || (status == Process.unknownExit && !data.isEmpty) ? Track.decode(data) : nil)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             if process.isRunning { process.terminate() }
@@ -349,7 +349,7 @@ final class NowPlaying {
     func moved(to seconds: Double, bundleID: String) {
         clock = (seconds, Date().timeIntervalSince1970, clock?.bundleID == bundleID ? clock?.rate : nil, bundleID)
         guard let player, player.bundleID == bundleID else { return }
-        update(player, cover: nil)
+        update(player, cover: nil, from: "a move of Muskey Player")
     }
 
     /// Muskey Player reported where its song was at `at`, moving on at `rate`.
@@ -358,14 +358,14 @@ final class NowPlaying {
         if let clock, clock.bundleID == bundleID, clock.at > at { return }
         clock = (elapsed, at, rate, bundleID)
         guard let player, player.bundleID == bundleID else { return }
-        update(player, cover: nil)
+        update(player, cover: nil, from: "Muskey Player's clock")
     }
 
     /// `--log-playhead` logs every report of a player with its elapsed time and timestamp, and whether a move overrides
     /// it, for finding the report that sets the song's place back.
     private static let logReports = TestFlags.has("--log-playhead")
 
-    private func update(_ track: Track, cover: NSImage??) {
+    private func update(_ track: Track, cover: NSImage??, from source: String) {
         var track = track
         if Self.logReports {
             let now = Date().timeIntervalSince1970
@@ -389,6 +389,13 @@ final class NowPlaying {
         } else if track.artworkBytes == 0, track.song != player?.song {
             // Players report no cover for a moment on pause and resume, so the cover only goes with its song.
             playerArtwork = nil
+        }
+        // A play or pause that a player reports, with where it came from, for finding a HUD that shows the wrong one.
+        if let last = player, last.bundleID == track.bundleID, last.song == track.song, last.playing != track.playing {
+            let line = String(format: "player: %@ reports the song %@ (rate %.2f, at %.1f s, stamped %.1f s ago), by %@", track.bundleID ?? "a player",
+                              track.playing ? "playing" : "paused", track.rate ?? 0, track.elapsed ?? -1,
+                              Date().timeIntervalSince1970 - (track.timestamp ?? Date().timeIntervalSince1970), source)
+            log.info("\(line, privacy: .public)")
         }
         player = track
         onPlayerReport(track)

@@ -1098,8 +1098,8 @@ final class LinkDownload: NSObject, URLSessionDownloadDelegate {
             do { try process.run() } catch { return resume(nil) }
             DispatchQueue.global().async {
                 let data = output.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-                resume(process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) : nil)
+                let status = process.waitForExit()
+                resume(status == 0 || (status == Process.unknownExit && !data.isEmpty) ? String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) : nil)
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
                 if process.isRunning { process.terminate() }

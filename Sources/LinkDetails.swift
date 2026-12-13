@@ -431,10 +431,12 @@ enum LinkParse {
             }
             DispatchQueue.global().async {
                 group.wait()
-                process.waitUntilExit()
+                // A run that ended without a status but wrote its JSON counts as one that worked.
+                var status = process.waitForExit()
+                if status == Process.unknownExit, !data.isEmpty { status = 0 }
                 let error = String(decoding: errorData, as: UTF8.self).split(separator: "\n").last { $0.hasPrefix("ERROR") }
                     .map { String($0.dropFirst("ERROR: ".count)) } ?? ""
-                resume(process.terminationStatus, data, error)
+                resume(status, data, error)
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
                 if process.isRunning { process.terminate() }

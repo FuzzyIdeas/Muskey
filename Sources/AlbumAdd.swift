@@ -239,7 +239,9 @@ enum AlbumDownload {
             if let done = numbers.first ?? nil, let total, total > 0 { progress(min(1, done / total)) }
         }
         let info = lines.output.last { $0.hasPrefix(infoTag) }.flatMap { try? JSONDecoder().decode(Info.self, from: Data($0.dropFirst(infoTag.count).utf8)) }
-        guard lines.status == 0, let path = lines.output.last(where: { $0.hasPrefix(fileTag) })?.dropFirst(fileTag.count),
+        // yt-dlp prints the file's path only once the file is in place, so a run that ended without a status but printed
+        // it downloaded the song.
+        guard lines.status == 0 || lines.status == Process.unknownExit, let path = lines.output.last(where: { $0.hasPrefix(fileTag) })?.dropFirst(fileTag.count),
               FileManager.default.fileExists(atPath: String(path))
         else { return nil }
         return (URL(fileURLWithPath: String(path)), info, lines.error)
@@ -279,6 +281,8 @@ enum Lines {
             process.standardOutput = output
             process.standardError = errors
             let last = OSAllocatedUnfairLock(initialState: Date())
+            // Set once the output ends, so the watch below stops and never signals a process ID that is used again.
+            let ended = OSAllocatedUnfairLock(initialState: false)
             do { try process.run() } catch { return continuation.resume(returning: (-1, [], "the program didn't start")) }
             // The errors are read on their own, since a full pipe of errors would stop the program before it ends.
             let errorsRead = DispatchGroup()
@@ -309,14 +313,16 @@ enum Lines {
                 }
                 if !pending.isEmpty { take(String(decoding: pending, as: UTF8.self)) }
                 errorsRead.wait()
-                process.waitUntilExit()
+                ended.withLock { $0 = true }
+                let status = process.waitForExit()
+                if status == Process.unknownExit { log.error("\(program.lastPathComponent, privacy: .public) ended without a status, so its output decides") }
                 let error = errorText.split(separator: "\n").last { $0.hasPrefix("ERROR") }.map(String.init) ?? ""
-                continuation.resume(returning: (process.terminationStatus, kept, error))
+                continuation.resume(returning: (status, kept, error))
             }
             let started = Date()
             func watch() {
                 DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
-                    guard process.isRunning else { return }
+                    guard process.isRunning, !ended.withLock({ $0 }) else { return }
                     if stopped() {
                         process.terminate()
                         return

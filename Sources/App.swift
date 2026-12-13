@@ -3141,11 +3141,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Muskey Player takes the command straight from Muskey and reports its clock at once, so the playhead moves
         // with the press instead of up to a second later.
-        if nowPlaying.track?.bundleID == FilePlayer.bundleID, filePlayer.pid != nil { filePlayer.toggle() } else { nowPlaying.togglePlayPause() }
-        log("play or pause")
-        guard let track = nowPlaying.track, track.title?.isEmpty == false else { return }
+        let toMuskeyPlayer = nowPlaying.track?.bundleID == FilePlayer.bundleID && filePlayer.pid != nil
+        if toMuskeyPlayer { filePlayer.toggle() } else { nowPlaying.togglePlayPause() }
+        guard let track = nowPlaying.track, track.title?.isEmpty == false else { return log("play or pause, with no song") }
         // A second press before the report counts from the first one.
         let playing = !(playGuess?.playing ?? track.playing)
+        log("play or pause: asked \(toMuskeyPlayer ? "Muskey Player" : track.bundleID ?? "the player") to \(playing ? "play" : "pause"), "
+            + "which reported the song \(track.playing ? "playing" : "paused")\(playGuess == nil ? "" : ", a press before it answered the last one")")
         playGuess = (playing, Date())
         pitch.paused = !playing
         showPlaying(playing, flash: true)
@@ -3154,6 +3156,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         playGuessCheck?.cancel()
         let check = DispatchWorkItem { [weak self] in
             guard let self else { return }
+            if let asked = playGuess?.playing, let track = nowPlaying.track, track.playing != asked {
+                log("play or pause: \(track.bundleID ?? "the player") still reports the song \(track.playing ? "playing" : "paused") 1.5 s after "
+                    + "Muskey asked it to \(asked ? "play" : "pause"), so the HUD shows it \(track.playing ? "playing" : "paused")")
+            }
             playGuess = nil
             syncPaused()
             syncNotesPlaying()
