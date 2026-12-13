@@ -43,18 +43,22 @@ final class QuietTextInputTests: XCTestCase {
         assertQuiet(field)
     }
 
-    func testKeyboardSecureEntryAndCapitalsStay() {
+    func testKeyboardAndSecureEntryStay() {
         let number = UITextField()
         number.keyboardType = .numberPad
         XCTAssertEqual(number.keyboardType, .numberPad)
         let secure = UITextField()
         secure.isSecureTextEntry = true
         XCTAssertTrue(secure.isSecureTextEntry)
+    }
+
+    func testNoCapitals() {
         let names = UITextField()
         names.autocapitalizationType = .words
-        XCTAssertEqual(names.autocapitalizationType, .words)
-        names.autocapitalizationType = .none
         XCTAssertEqual(names.autocapitalizationType, .none)
+        let notes = UITextView()
+        notes.autocapitalizationType = .sentences
+        XCTAssertEqual(notes.autocapitalizationType, .none)
     }
 
     func testInstallTwice() {

@@ -1,19 +1,20 @@
 import ObjectiveC
 import UIKit
 
-/// Turns off what iOS adds to typing, in every text field and text view of the app: autocorrection, spell and grammar
-/// checking, inline predictions (the grey text after the caret), smart quotes, dashes and spaces, math completion and
-/// Writing Tools with its Siri button. With autocorrection and spell checking off, iOS also leaves out the QuickType
+/// Turns off what iOS adds to typing, in every text field and text view of the app: capitals, autocorrection, spell and
+/// grammar checking, inline predictions (the grey text after the caret), smart quotes, dashes and spaces, math completion
+/// and Writing Tools with its Siri button. With autocorrection and spell checking off, iOS also leaves out the QuickType
 /// bar above the keyboard. Every field of the app holds a name, a link or a search, where those only get in the way.
 ///
 /// There is no app-wide switch for these, so `install()` replaces their getters and setters on `UITextField` and
 /// `UITextView` at launch, the way Muskey's Mac app hides the Siri button. Views made later, SwiftUI's fields among
 /// them, inherit the change. Whatever a view sets, its getter answers off and its setter stores off, and every field
 /// writes the values once more as it becomes first responder, so the keyboard reads them off on either path. The
-/// keyboard type, secure entry and capitals are left alone: a field sets its own capitals.
+/// keyboard type and secure entry are left alone.
 @MainActor enum QuietTextInput {
     /// The property, and the value that turns it off. All of them are `NSInteger` enums of `UITextInputTraits`.
     static let traits: [(name: String, off: Int)] = [
+        ("autocapitalizationType", UITextAutocapitalizationType.none.rawValue),
         ("autocorrectionType", UITextAutocorrectionType.no.rawValue),
         ("spellCheckingType", UITextSpellCheckingType.no.rawValue),
         ("grammarCheckingType", UITextGrammarCheckingType.no.rawValue),
