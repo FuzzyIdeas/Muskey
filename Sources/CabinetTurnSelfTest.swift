@@ -9,6 +9,57 @@ enum CabinetTurnSelfTest {
         motion(report: report)
         gestures(report: report)
         model(report: report)
+        upright(report: report)
+    }
+
+    /// Albums of `artist` with four songs each, by title.
+    private static func made(by artist: String, _ count: Int) -> [MacAlbum] {
+        (0 ..< count).map { i in
+            let songs = (1 ... 4).map {
+                MacAlbum.Song(url: URL(fileURLWithPath: "/music/\(artist)/\(i)/\($0).m4a"), title: "Song \($0)", track: $0, disc: 1, duration: 200)
+            }
+            return MacAlbum(id: MacAlbum.id(artist: artist, album: "Album \(i)"), title: "Album \(i)", artist: artist, songs: songs, untagged: false,
+                            added: Date(timeIntervalSince1970: 1_700_000_000 + Double(i)))
+        }
+    }
+
+    /// The upright riffle beside the grid of Artists, driven through the view that takes the pointer over it: a drag
+    /// left or right across the front cover turns it over to its songs, one across the heading of its back turns it
+    /// back, and a drag up or down riffles.
+    @MainActor private static func upright(report: (Bool, String) -> Void) {
+        let albums = made(by: "Kite", 6)
+        let model = AlbumCabinetModel()
+        model.previewView(.artists)
+        model.layout = .grid
+        model.preview(albums: albums, status: .ready)
+        model.flow.jump(to: 2)
+        var played: (String, Int)?
+        model.playSong = { album, index in played = (album.title, index) }
+        let layout = CabinetLayout(column: CGSize(width: AlbumsGlass.artistRiffle, height: CabinetLayout.height))
+        report(model.turns && layout.vertical && layout.across(dx: 20, dy: 4) && !layout.across(dx: 4, dy: 20),
+               "upright riffle: its covers turn, and left and right go across it")
+        let centre = CGPoint(x: layout.front.midX, y: layout.front.midY)
+        report(model.zone(at: centre, in: layout) == .front && model.zone(at: CGPoint(x: centre.x, y: 4), in: layout) == .outside,
+               "upright riffle: a press on the front cover can turn it, one on the stacks riffles")
+
+        let view = CabinetInputView.detached(model: model, layout: layout)
+        view.drag(from: centre, by: CGSize(width: layout.side * 0.6, height: 0))
+        report(model.turned && model.flow.backReady && model.flippedAlbum?.title == "Album 2" && model.flow.front == 2,
+               String(format: "upright riffle: a drag to the right over 60%% of the cover turns it over to its songs (%.0f°)", model.flow.turn))
+        _ = model.handleBackKey(kVK_DownArrow)
+        _ = model.handleBackKey(kVK_DownArrow)
+        let returned = model.handleBackKey(kVK_Return)
+        report(returned && played?.0 == "Album 2" && played?.1 == 1, "upright riffle: ↓ ↓ and Return on the back play the album from song 2")
+        // No view lays the heading out here, so it gets the height of a heading of one line.
+        model.flow.backHeading = 50
+        view.drag(from: CGPoint(x: centre.x, y: layout.front.minY + 20), by: CGSize(width: -layout.side * 0.6, height: 0))
+        report(!model.turned && model.flow.flippedID == nil, "upright riffle: a drag to the left across the heading of the back turns it back")
+        view.drag(from: centre, by: CGSize(width: 0, height: 110))
+        report(!model.turned && model.flow.front < 2, "upright riffle: a drag down the front cover riffles to earlier albums (album \(model.flow.front + 1))")
+        model.toggleBack()
+        let turnedByKey = model.turned
+        model.step(1)
+        report(turnedByKey && !model.turned, "upright riffle: T turns the cover over, and ⌥↓ turns it back while the riffle moves on")
     }
 
     /// Fingers that move `share` of the cover's side across it in `duration` seconds, in events at 120 Hz, and lift
@@ -134,7 +185,7 @@ enum CabinetTurnSelfTest {
         report(!model.turned, "cover turn: another view shows the cover again")
         model.view = .albums
         model.layout = .grid
-        report(!model.toggleBack() && !model.turns, "cover turn: the grid and its upright riffle don't turn covers")
+        report(!model.toggleBack() && !model.turns, "cover turn: the grid of Albums has no cover to turn")
         model.follow(albums[1].songs[0].url)
         report(model.flow.front == 1, "jump to: the grid picks the album of the song (album \(model.flow.front + 1))")
         model.layout = .riffle

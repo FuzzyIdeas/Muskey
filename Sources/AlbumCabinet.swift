@@ -213,7 +213,7 @@ struct LibraryArtist: Identifiable, Equatable {
     @Published var layout = LibraryLayout(rawValue: UserDefaults.standard.string(forKey: "libraryLayout") ?? "") ?? .riffle {
         didSet {
             guard layout != oldValue else { return }
-            // The grid's upright riffle has no turned covers.
+            // Another stage shows, with the cover in front on its front.
             flow.unflip()
             if remembers { UserDefaults.standard.set(layout.rawValue, forKey: "libraryLayout") }
             // A riffle that still coasts stops where it would have settled, which the grid shows as the album picked.
@@ -631,9 +631,24 @@ struct LibraryArtist: Identifiable, Equatable {
 
     // MARK: Turning the front cover
 
-    /// The riffle stands in a row, whose front cover turns over to its album's songs. The upright riffle beside the
-    /// grid of Artists keeps its covers, like the iPad's rail, since its sleeves are small.
-    var turns: Bool { layout == .riffle && (view == .albums || view == .artists) }
+    /// The front cover of a riffle turns over to its album's songs: in the row of the riffle layout with a swipe up or
+    /// down, and in the upright riffle beside the grid of Artists with a swipe left or right. The grid of Albums has no
+    /// riffle.
+    var turns: Bool { (view == .albums && layout == .riffle) || view == .artists }
+
+    /// What a press or a swipe that starts at `p` on a stage of `layout` can do, as on the iPhone: turn the front cover
+    /// over while the flow stands on it, turn the turned cover back from its heading, scroll or play the list under that
+    /// heading, or riffle from the stacks. A cover still on its way over can be caught anywhere, since its list doesn't
+    /// take clicks yet.
+    func zone(at p: CGPoint, in layout: CabinetLayout) -> SleeveFlowZone {
+        guard turns else { return .outside }
+        let rect = layout.front
+        guard rect.contains(p) else { return .outside }
+        if flippedAlbum != nil {
+            return !flow.backReady || p.y - rect.minY < flow.backHeading ? .backHeading : .back
+        }
+        return abs(flow.pos - Double(flow.front)) < 0.3 ? .front : .outside
+    }
 
     /// The album whose cover is turned over, while it is the album in front.
     var flippedAlbum: MacAlbum? {
@@ -1300,11 +1315,12 @@ struct CabinetLayout: Equatable {
         (step, range) = Self.stack(side: side, vertical: false, reach: max(reachBefore, reachAfter))
     }
 
-    /// The upright flow in a column, with the iPhone's portrait proportions: a sleeve about half as tall as the column.
+    /// The upright flow in a column, with the iPhone's portrait proportions: a sleeve 0.6 of the column's height, which
+    /// leaves the stacks above and under it a strip of each cover.
     init(column size: CGSize) {
         self.size = size
         vertical = true
-        let side = max(40, min(size.width - 2 * Self.columnMargin, size.height * 0.52).rounded())
+        let side = max(40, min(size.width - 2 * Self.columnMargin, size.height * 0.6).rounded())
         self.side = side
         centre = CGPoint(x: (size.width / 2).rounded(), y: (size.height / 2).rounded())
         reachBefore = centre.y - side / 2
@@ -1341,6 +1357,10 @@ struct CabinetLayout: Equatable {
     var screenLength: Double { Double(vertical ? size.height : size.width) }
     /// The front sleeve and its record, which a click counts as part of it.
     var frontWidth: CGFloat { vertical ? side : side * (1 + Self.peek) }
+
+    /// A movement of `dx` and `dy` points goes across the flow rather than along it: up or down in a row, and left or
+    /// right in a column. Across the front cover, it turns the cover.
+    func across(dx: CGFloat, dy: CGFloat) -> Bool { vertical ? abs(dx) > abs(dy) : abs(dy) > abs(dx) }
 
     /// The spacing and the number of stacked sleeves that make a stack end at `reach` points past the front sleeve,
     /// as the iPhone's row does: the sleeve before the last, half faded, ends at the edge.
@@ -1691,15 +1711,16 @@ struct AlbumCabinetView<Recents: View>: View {
             case .artists where model.layout == .grid:
                 hint(["⌥", "↑", "↓"], "album")
                 hint(["↩"], "play")
+                turn(sideways: true)
             case .albums:
                 hint(["↩"], "play")
                 riffle
-                turn
+                turn(sideways: false)
                 hint(["⌘", "I"], "edit tags")
             case .artists:
                 hint(["↩"], "play")
                 riffle
-                turn
+                turn(sideways: false)
                 hint(["⌘", "I"], "edit tags")
             case .recents:
                 // An empty Recents has nothing to select, play or remove.
@@ -1738,12 +1759,13 @@ struct AlbumCabinetView<Recents: View>: View {
         }
     }
 
-    /// A swipe up or down on the front cover, or T, turns it over to its album's songs, and back. On the back the hint
-    /// names what the same swipe and key close.
-    private var turn: some View {
+    /// A swipe across the front cover, or T, turns it over to its album's songs, and back: up or down in a row, and left
+    /// or right in the upright riffle beside the grid of Artists. On the back the hint names what the same swipe and key
+    /// close.
+    private func turn(sideways: Bool) -> some View {
         HStack(spacing: 5) {
             HStack(spacing: 3) {
-                GestureCap(symbol: "arrow.up.and.down", text: "swipe", palette: palette)
+                GestureCap(symbol: sideways ? "arrow.left.and.right" : "arrow.up.and.down", text: "swipe", palette: palette)
                 Keycap(text: "T", palette: palette)
             }
             Text(model.turned ? "close tracks" : "tracks")
@@ -2435,8 +2457,8 @@ private struct GestureCap: View {
 }
 
 /// The sleeves near the front, drawn on every frame of a riffle with transforms, opacity and order only, the title of
-/// the front album under it, or over it in an upright riffle, and the view that takes the pointer over them. In a row,
-/// the front cover turns over to its album's songs, which `CabinetBackContent` draws on its back.
+/// the front album under it, or over it in an upright riffle, and the view that takes the pointer over them. The front
+/// cover turns over to its album's songs, which `CabinetBackContent` draws on its back.
 private struct CabinetStage: View {
     @ObservedObject var model: AlbumCabinetModel
     @ObservedObject var flow: CabinetFlow
@@ -2446,9 +2468,9 @@ private struct CabinetStage: View {
     @Environment(\.renderingPreview) private var renderingPreview
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// The place in `shown` of the album whose cover turns, while it is drawn in a row.
+    /// The place in `shown` of the album whose cover turns.
     private var flipped: Int? {
-        guard !layout.vertical, let id = flow.flippedID else { return nil }
+        guard let id = flow.flippedID else { return nil }
         return model.shown.firstIndex { $0.id == id }
     }
 
@@ -2487,7 +2509,7 @@ private struct CabinetStage: View {
                         }
                     }
                     .accessibilityAction(named: "Play") { model.playFront() }
-                    // The swipe up or down on the front cover and T, which turn it over to its songs and back.
+                    // The swipe across the front cover and T, which turn it over to its songs and back.
                     .accessibilityActions {
                         if model.turns {
                             Button(model.turned ? "Close tracks" : "Tracks") { model.toggleBack() }
@@ -2633,12 +2655,20 @@ private struct CabinetStage: View {
     }
 
     /// The title and artist of the front album over the lower edge of its sleeve, in white over a shade that darkens
-    /// the bottom of the cover, as on the iPhone's column. They tilt with the sleeve and fade out as it leaves the front.
+    /// the bottom of the cover, as on the iPhone's column. They tilt with the sleeve and fade out as it leaves the front,
+    /// and turn with the cover as if printed on it, hidden while its back shows.
     private func overCaption(_ layout: CabinetLayout) -> some View {
         let side = layout.side
         let inset = (side * 0.07).rounded()
         let front = min(max(Int(flow.pos.rounded()), 0), max(model.shown.count - 1, 0))
         let d = Double(front) - flow.pos
+        let turning = model.shown.indices.contains(front) && flow.flippedID == model.shown[front].id
+        let angle = turning ? flow.turn : 0
+        let radians = angle * .pi / 180
+        // As the front cover's face in `sleeves`: hidden past edge-on, or faded with Reduce Motion.
+        let face = !turning ? 1 : reduceMotion ? (1 + cos(radians)) / 2 : cos(radians) >= 0 ? 1.0 : 0
+        let placement = layout.geometry.place(d).transform
+        let transform = turning && !reduceMotion ? CATransform3DConcat(layout.geometry.turn(angle), placement) : placement
         return ZStack(alignment: .bottomLeading) {
             if model.shown.indices.contains(front) {
                 let album = model.shown[front]
@@ -2663,10 +2693,10 @@ private struct CabinetStage: View {
             }
         }
         .frame(width: side, height: side)
-        .projectionEffect(ProjectionTransform(layout.geometry.place(d).transform))
+        .projectionEffect(ProjectionTransform(transform))
         .offset(x: layout.front.minX, y: layout.front.minY)
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
-        .opacity(max(0, 1 - abs(d) * 3))
+        .opacity(max(0, 1 - abs(d) * 3) * face)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -3081,18 +3111,7 @@ final class CabinetInputView: NSView {
 
     private func log(_ text: String) { model?.log(text) }
 
-    /// What a press or a swipe that starts at `p` can do, as on the iPhone: turn the front cover over while the flow
-    /// stands on it, turn the turned cover back from its heading, scroll or play the list under that heading, or riffle
-    /// from the stacks. A cover still on its way over can be caught anywhere, since its list doesn't take clicks yet.
-    private func zone(at p: CGPoint) -> SleeveFlowZone {
-        guard let flow, let model, model.turns, !layout.vertical else { return .outside }
-        let rect = layout.front
-        guard rect.contains(p) else { return .outside }
-        if model.flippedAlbum != nil {
-            return !flow.backReady || p.y - rect.minY < flow.backHeading ? .backHeading : .back
-        }
-        return abs(flow.pos - Double(flow.front)) < 0.3 ? .front : .outside
-    }
+    private func zone(at p: CGPoint) -> SleeveFlowZone { model?.zone(at: p, in: layout) ?? .outside }
 
     /// The fingers or the pointer start to turn the front cover, or the turned one back. The flow, which they caught
     /// when they touched down, settles where it stands.
@@ -3121,8 +3140,7 @@ final class CabinetInputView: NSView {
         if !dragging {
             guard hypot(p.x - pressed.x, p.y - pressed.y) >= Self.clickSlop else { return }
             dragging = true
-            let goesAcross = layout.vertical ? abs(p.x - pressed.x) > abs(p.y - pressed.y) : abs(p.y - pressed.y) > abs(p.x - pressed.x)
-            let gesture = pressZone.gesture(across: goesAcross)
+            let gesture = pressZone.gesture(across: layout.across(dx: p.x - pressed.x, dy: p.y - pressed.y))
             dragGesture = gesture
             switch gesture {
             case .riffle:
@@ -3286,9 +3304,8 @@ final class CabinetInputView: NSView {
         }
         scrollTravel.width += x
         scrollTravel.height += y
-        let w = abs(scrollTravel.width), h = abs(scrollTravel.height)
-        guard max(w, h) >= Self.swipeDecide else { return false }
-        let gesture = scrollZone.gesture(across: layout.vertical ? w > h : h > w)
+        guard max(abs(scrollTravel.width), abs(scrollTravel.height)) >= Self.swipeDecide else { return false }
+        let gesture = scrollZone.gesture(across: layout.across(dx: scrollTravel.width, dy: scrollTravel.height))
         scrollGesture = gesture
         switch gesture {
         case .riffle:
@@ -3342,7 +3359,7 @@ final class CabinetInputView: NSView {
 
 /// `--render DIR --render-only albums`: Albums in the HUD, in both layouts, with made-up albums, at rest, in the middle of a riffle, at the last
 /// album, without covers, empty, with only a few albums, and with the front cover turned over to its songs or part of the
-/// way (`albums-flipped`, `albums-flipping`), in light and dark.
+/// way (`albums-flipped`, `albums-flipping`, and `albums-artists-grid-flipped` for the upright riffle), in light and dark.
 @MainActor func renderAlbumPreviews(to dir: String) {
     let names = [("Low Tide Radio", "Mira Vale"), ("Northern Lines", "The Field Notes"), ("Salt and Copper", "Ana Ruiz"),
                  ("Paper Lanterns", "Mira Vale"), ("Quiet Machines", "Odd Harbour"), ("Golden Hour", "Lune"), ("Static Bloom", "Kite Theory"),
@@ -3401,13 +3418,16 @@ final class CabinetInputView: NSView {
         ("flipped", 6, true, .ready, .albums, .artist), ("flipping", 6, true, .ready, .albums, .artist),
         ("flipped-nocover", 6, false, .ready, .albums, .artist), ("flipped-picked", 6, true, .ready, .albums, .artist),
         ("artists-flipped", 1, true, .ready, .artists, .artist),
+        ("artists-grid-flipped", 3, true, .ready, .artists, .artist), ("artists-grid-flipping", 3, true, .ready, .artists, .artist),
     ]
     // The front cover turned over to its songs, or held part of the way, as `--cover-flipped` holds it in the window.
-    let turned = ["flipped": 1.0, "flipping": 0.4, "flipped-nocover": 1, "flipped-picked": 1, "artists-flipped": 1]
+    let turned = ["flipped": 1.0, "flipping": 0.4, "flipped-nocover": 1, "flipped-picked": 1, "artists-flipped": 1, "artists-grid-flipped": 1,
+                  "artists-grid-flipping": 0.4]
     // Libraries of a few albums, whose stacks spread out to reach the edges.
     let counts = ["few": 9, "few-riffle": 9, "few-start": 9, "five": 5, "three": 3]
     // The artist picked in Artists: Mira Vale has three albums, Kite Theory eight and Ana Ruiz one.
-    let picked = ["artists-grid": "kite theory", "artists-grid-riffle": "kite theory", "artists-grid-one": "ana ruiz"]
+    let picked = ["artists-grid": "kite theory", "artists-grid-riffle": "kite theory", "artists-grid-one": "ana ruiz",
+                  "artists-grid-flipped": "kite theory", "artists-grid-flipping": "kite theory"]
     let only = TestFlags.value("--render-only")
     // Plays that differ from album to album, for Most played.
     AlbumCabinetModel.renderPlays = { album in album.id.utf8.reduce(7) { ($0 &* 33 &+ Int($1)) % 977 } * 3 }
@@ -3463,6 +3483,40 @@ final class CabinetInputView: NSView {
                 }
             }
         }
+    }
+}
+
+extension CabinetInputView {
+    /// For the self-test: the view that takes the pointer over a stage of `layout`, without a window, where the flow and
+    /// a turning cover land at once.
+    static func detached(model: AlbumCabinetModel, layout: CabinetLayout) -> CabinetInputView {
+        let view = CabinetInputView(frame: CGRect(origin: .zero, size: layout.size))
+        view.model = model
+        view.layout = layout
+        return view
+    }
+
+    /// For the self-test: a press at `start` on the stage, moved by `travel` in 20 steps over half a second, and let go
+    /// after resting for a fifth of a second, so it lands on the nearest album or face.
+    func drag(from start: CGPoint, by travel: CGSize) {
+        // Without a window, the view's window points count up from its bottom edge.
+        func send(_ type: NSEvent.EventType, _ p: CGPoint, _ time: TimeInterval) {
+            guard let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: p.x, y: bounds.height - p.y), modifierFlags: [], timestamp: time,
+                                                 windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            else { return }
+            switch type {
+            case .leftMouseDown: mouseDown(with: event)
+            case .leftMouseDragged: mouseDragged(with: event)
+            default: mouseUp(with: event)
+            }
+        }
+        var time: TimeInterval = 100
+        send(.leftMouseDown, start, time)
+        for step in 1 ... 20 {
+            time += 0.025
+            send(.leftMouseDragged, CGPoint(x: start.x + travel.width * CGFloat(step) / 20, y: start.y + travel.height * CGFloat(step) / 20), time)
+        }
+        send(.leftMouseUp, CGPoint(x: start.x + travel.width, y: start.y + travel.height), time + 0.2)
     }
 }
 
