@@ -22,7 +22,11 @@ struct MuskeyApp: App {
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        MainActor.assumeIsolated { Services.start() }
+        MainActor.assumeIsolated {
+            // Before any window, so every text field and text view is made without autocorrection and predictions.
+            QuietTextInput.install()
+            Services.start()
+        }
         Task.detached(priority: .utility) { LocalFolder.emptyTrash() }
         return true
     }
