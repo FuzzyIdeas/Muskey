@@ -81,7 +81,7 @@ struct TagChips: View {
     }
 }
 
-/// Singles and Live as values of the Album field, which put songs on that shelf of their artist. A picked pill takes
+/// Singles and Live as values of the Album field, which move songs to that shelf of their artist. A picked pill takes
 /// them off again. `label` names the field beside the pills where no Album field is next to them.
 struct ShelfChips: View {
     var label = false

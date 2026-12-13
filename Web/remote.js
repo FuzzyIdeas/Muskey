@@ -617,8 +617,10 @@
             title.textContent = `${songs.length} songs`;
             parts.push(title);
         }
-        parts.push(tagChips(current, songs, fields));
-        parts.push(tagCover(current, songs));
+        // Several songs of an artist's Singles or Live come from several singles, so a suggestion or a cover for the
+        // first one would go into all of them.
+        const shelved = songs.length > 1 && songs.every((song) => tagShelfName(song.tags.album ?? "") !== null);
+        if (!shelved) parts.push(tagChips(current, songs, fields), tagCover(current, songs));
         let albumInput = null;
         for (const [key, label] of fields) {
             const values = new Set(songs.map((song) => tagValue(song.tags, key)));
@@ -639,7 +641,6 @@
         if (albumInput) parts.push(tagShelves(current, albumInput));
         // Several songs of one album list the whole album, which Save numbers 1…n. Songs without an album, or on an
         // artist's Singles or Live, come from several albums and have no order.
-        const shelved = songs.every((song) => tagShelfName(song.tags.album ?? "") !== null);
         if (songs.length > 1 && !shelved) parts.push(tagOrderList(current, answer.album?.length > songs.length ? answer.album.filter((song) => song.tags) : songs));
         const actions = document.createElement("div");
         actions.className = "tag-actions";
@@ -657,7 +658,7 @@
         const hints = document.createElement("div");
         hints.className = "tag-hints";
         const keys = [["⏎", "save"], ["⎋", "cancel"], ["⇥", "next field"], ["⌘Z", "undo"]];
-        if (songs.length > 1) keys.push(["↑ ↓", "move song"]);
+        if (songs.length > 1 && !shelved) keys.push(["↑ ↓", "move song"]);
         for (const [key, text] of keys) {
             const hint = document.createElement("span");
             const kbd = document.createElement("kbd");
@@ -754,7 +755,7 @@
     }
 
     /**
-     * The shelf that an album puts a song on in the library, as the Mac and the iPhone group them: "singles" or "live"
+     * The shelf that an album tag names in the library, as the Mac and the iPhone group them: "singles" or "live"
      * for an album of exactly that name, "" for none or a placeholder like "Unknown Album" (the library then picks
      * Singles or Live), and null for a real album.
      */
@@ -764,7 +765,7 @@
         return name === "" || name === "unknown album" ? "" : null;
     }
 
-    /** Singles and Live as values of the Album field, which put the songs on that shelf of their artist. A picked pill takes them off again. */
+    /** Singles and Live as values of the Album field, which move the songs to that shelf of their artist. A picked pill takes them off again. */
     function tagShelves(form, input) {
         const row = document.createElement("div");
         row.className = "tag-shelves";

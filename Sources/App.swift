@@ -2428,7 +2428,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// An image dropped or pasted on a sleeve: the cover of every song of the album.
     private func setCover(_ data: Data, of album: MacAlbum) {
-        // The songs of Singles and Live each keep the cover of their own single.
+        // The songs of Singles and Live each keep the cover of the single they came from.
         guard album.shelf == nil else { return log("tags: no cover for the songs of \(album.title)") }
         Task { @MainActor [weak self] in
             let result = await TagEditorApp.setCover(data, of: album.urls)

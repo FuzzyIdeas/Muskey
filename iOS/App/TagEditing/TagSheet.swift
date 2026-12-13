@@ -247,7 +247,10 @@ struct TagSheet: View {
     private var albumFields: some View {
         Section {
             HStack(alignment: .top, spacing: 12) {
-                TagCoverTile(song: editor.songs.first, pending: editor.draft.rows.first?.cover, size: 118) { editor.draft.setCover($0) }
+                // The songs of Singles and Live each keep the cover of the single they came from.
+                if editor.shelf == nil {
+                    TagCoverTile(song: editor.songs.first, pending: editor.draft.rows.first?.cover, size: 118) { editor.draft.setCover($0) }
+                }
                 VStack(spacing: 8) {
                     albumBox(.album)
                     albumBox(.albumArtist)

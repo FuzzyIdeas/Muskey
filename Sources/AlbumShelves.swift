@@ -1,6 +1,6 @@
 import Foundation
 
-/// The albums that collect an artist's songs that have no album of their own, like the songs that a link downloaded one
+/// The albums that collect an artist's songs that are in no album, like the songs that a link downloaded one
 /// at a time: Singles, and Live for the songs that were played live. Shared by the Mac's library and the iPhone app.
 enum AlbumShelf: String, Codable, Sendable, CaseIterable {
     case singles, live
@@ -23,10 +23,10 @@ enum AlbumShelf: String, Codable, Sendable, CaseIterable {
     }
 }
 
-/// Which songs go in an artist's Singles and Live instead of an album of their own. The Mac's library and the iPhone
+/// Which songs go in an artist's Singles and Live instead of an album. The Mac's library and the iPhone
 /// app both group their songs with these rules, so a song shows on the same shelf on both.
 ///
-/// - An album tag of exactly "Singles" or "Live" puts the song on that shelf, whatever its track number.
+/// - An album tag of exactly "Singles" or "Live" moves the song to that shelf, whatever its track number.
 /// - A song without an album tag, or with a name like "Unknown Album" in its place, goes in Singles, or in Live when its
 ///   title says it was played live.
 /// - A song without a track number whose album has fewer than `albumSize` songs in the library goes in Singles, or in

@@ -155,7 +155,7 @@ struct TagsBack: View {
         }
     }
 
-    /// Singles and Live as the album, which puts the song on that shelf of its artist in the library. A picked pill
+    /// Singles and Live as the album, which moves the song to that shelf of its artist in the library. A picked pill
     /// takes it off again: back to the album of the file, or to none when the file names the shelf.
     private var shelves: some View {
         HStack(spacing: 3) {

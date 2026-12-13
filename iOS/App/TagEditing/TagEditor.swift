@@ -491,6 +491,8 @@ final class TagEditor: Identifiable {
     func suggest() {
         suggesting?.cancel()
         suggestions = []
+        // A suggestion for a shelf would write the album of its first single into every song of Singles or Live.
+        guard !(isAlbum && shelf != nil) else { return }
         guard let row = isAlbum ? draft.rows.first(where: \.editable) : row, row.editable, let song = songs.first(where: { $0.id == row.id }) else { return }
         let tags = row.tags
         suggesting = Task { @MainActor in

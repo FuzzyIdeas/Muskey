@@ -2,7 +2,7 @@ import Foundation
 
 /// An album of the music folders in Settings > Library, grouped the way the iPhone app groups the Mac's songs: by the
 /// artist and album tags, a song without an artist tag under its folder's name, as its artist and its album, and a song
-/// without an album of its own in its artist's Singles or Live (`AlbumShelves`).
+/// without an album in its artist's Singles or Live (`AlbumShelves`).
 struct MacAlbum: Identifiable, Hashable, Sendable {
     struct Song: Hashable, Sendable {
         let url: URL
