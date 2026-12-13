@@ -55,10 +55,14 @@ final class LibraryWindow: NSWindow {
 
     /// The middle of the tabs, from the top of the window, where the traffic lights line up with them.
     static let titleRowMiddle: CGFloat = 19.5
+    /// The space between the window's left edge and its traffic lights, which the buttons of the title row keep from
+    /// the right edge.
+    private(set) static var trafficLightsLeading: CGFloat = 20
 
     /// The traffic lights move down to the middle of the tabs. A toolbar would make the title row that tall, but it
     /// takes the clicks on the tabs under it once the window is key.
     @objc private func placeTrafficLights() {
+        if let close = standardWindowButton(.closeButton), close.frame.minX > 0 { Self.trafficLightsLeading = close.frame.minX }
         for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             guard let button = standardWindowButton(kind), let row = button.superview else { continue }
             let middle = row.isFlipped ? Self.titleRowMiddle : row.bounds.height - Self.titleRowMiddle
@@ -82,7 +86,8 @@ final class LibraryWindow: NSWindow {
 
     /// Reaches down to the bottom of the HUD's glass, `height` tall, or up to the vinyl cabinet without the HUD, under
     /// a top edge that stays where it is. The glass grows down from its top, and the window with it.
-    func fitHUD(_ height: CGFloat?, animated: Bool) {
+    /// `smooth` animates without holding up the events, for a drag of the HUD that runs.
+    func fitHUD(_ height: CGFloat?, animated: Bool, smooth: Bool = false) {
         let height = height.map { $0.rounded() }
         guard height != hudHeight else { return }
         hudHeight = height
@@ -95,7 +100,13 @@ final class LibraryWindow: NSWindow {
         if let visible = screen?.visibleFrame, target.minY < visible.minY {
             target.origin.y = min(visible.minY, visible.maxY - total)
         }
-        setFrame(target, display: true, animate: animated && isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        let animate = animated && isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        guard smooth, animate else { return setFrame(target, display: true, animate: animate) }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.22
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().setFrame(target, display: true)
+        }
     }
 }
 
@@ -125,8 +136,30 @@ struct LibraryWindowView: View {
         .environment(\.libraryCorner, max(0, LibraryWindow.corner - LibraryWindow.inset))
         .padding(.horizontal, LibraryWindow.inset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .top) {
+            if model.dockZone {
+                DockZone(palette: palette)
+                    .padding(.top, LibraryWindow.shelfHeight)
+                    .padding([.horizontal, .bottom], LibraryWindow.inset)
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            }
+        }
         .modifier(HUDBackground(tint: .current, scheme: colorScheme, shadow: false, corner: LibraryWindow.corner))
         .ignoresSafeArea()
+    }
+}
+
+/// The place of the HUD in the library, lit while a drag of the HUD would put it there: a dashed outline with the
+/// glass's corners and a faint fill.
+struct DockZone: View {
+    let palette: Palette
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+        shape
+            .fill(palette.ink.opacity(0.06))
+            .overlay(shape.strokeBorder(palette.ink.opacity(0.3), style: StrokeStyle(lineWidth: 1.5, dash: [7, 5])))
+            .allowsHitTesting(false)
     }
 }
 

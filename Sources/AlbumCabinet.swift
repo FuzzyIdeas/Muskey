@@ -474,9 +474,11 @@ struct LibraryArtist: Identifiable, Equatable {
         guard let view = host ?? NSApp.currentEvent?.window?.contentView else { return }
         let menu = NSMenu()
         menu.autoenablesItems = false
+        // The number keys pick an order while the menu is open, shown as keycaps on the right of the items.
         if self.view == .artists {
-            for order in ArtistOrder.allCases {
-                let item = NSMenuItem(title: order.title, action: #selector(CabinetOrderTarget.pick(_:)), keyEquivalent: "")
+            for (index, order) in ArtistOrder.allCases.enumerated() {
+                let item = NSMenuItem(title: order.title, action: #selector(CabinetOrderTarget.pick(_:)), keyEquivalent: "\(index + 1)")
+                item.keyEquivalentModifierMask = []
                 let target = CabinetOrderTarget(artistOrder: order, model: self)
                 item.target = target
                 item.representedObject = target
@@ -484,8 +486,9 @@ struct LibraryArtist: Identifiable, Equatable {
                 menu.addItem(item)
             }
         }
-        for order in LibraryOrder.allCases where self.view != .artists {
-            let item = NSMenuItem(title: order.title, action: #selector(CabinetOrderTarget.pick(_:)), keyEquivalent: "")
+        for (index, order) in LibraryOrder.allCases.enumerated() where self.view != .artists {
+            let item = NSMenuItem(title: order.title, action: #selector(CabinetOrderTarget.pick(_:)), keyEquivalent: "\(index + 1)")
+            item.keyEquivalentModifierMask = []
             let target = CabinetOrderTarget(order: order, model: self)
             item.target = target
             item.representedObject = target
@@ -1219,19 +1222,27 @@ struct AlbumCabinetView<Recents: View>: View {
                 RoundButton(symbol: "trash", help: "Remove every song from Recents", label: "Clear recents", palette: palette, action: clearRecents)
             }
             if let window {
+                // The controls of the view and the ways to open a song are set apart.
+                if viewControls {
+                    Rectangle()
+                        .fill(palette.ink.opacity(0.16))
+                        .frame(width: 1, height: 18)
+                        .padding(.horizontal, 4)
+                }
                 HStack(spacing: 6) {
                     ForEach(window) { action in
                         RoundButton(symbol: action.symbol, help: action.help, label: action.label, key: action.key, palette: palette, action: action.action)
                     }
                 }
-                .padding(.leading, 4)
             } else {
                 RoundButton(symbol: "xmark", help: "Close the library (esc)", label: "Close library", key: "esc", palette: palette, action: model.close)
             }
         }
         // Level with the HUD's ✕ in the top left corner, which closes the HUD, or after the traffic lights of the window.
         .padding(.leading, window == nil ? AlbumsGlass.closeInset : AlbumsGlass.trafficLightsInset)
-        .padding(.trailing, 12)
+        // In the window, the last button is as far from the right edge as the traffic lights are from the left one.
+        // That is less than the window's inset, so the padding can be negative.
+        .padding(.trailing, window == nil ? 12 : LibraryWindow.trafficLightsLeading - LibraryWindow.inset)
         .frame(height: AlbumsGlass.header)
         // Takes the clicks between the tabs and the buttons, so they don't reach the blurred rows under the title row,
         // and in the library window a drag there moves the window.
@@ -1241,6 +1252,15 @@ struct AlbumCabinetView<Recents: View>: View {
             } else {
                 Color.clear.contentShape(Rectangle())
             }
+        }
+    }
+
+    /// The view shows controls of its own in the title row: the layout and the order, Keep All or the trash of Recents.
+    private var viewControls: Bool {
+        switch model.view {
+        case .albums, .artists: model.status == .ready
+        case .downloads: downloads.count > 1
+        case .recents: recentsCount > 0
         }
     }
 

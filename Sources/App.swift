@@ -185,6 +185,10 @@ func writeWAV(_ samples: [Float], rate: UInt32, channels: UInt16 = 1, to path: S
 final class HUDModel: ObservableObject {
     enum Phase { case listening, done, failed, denied, idle }
     @Published var phase: Phase = .listening
+    /// The song paused during its listen, which waits for it to play again: the waveform before the key stands still.
+    @Published var listenPaused = false
+    /// A drag of the HUD would put it in the library if it ended now: the library lights the place where it goes.
+    @Published var dockZone = false
     @Published var key: DetectedKey?
     @Published var progress: Double = 0
     // A repeating symbol effect keeps rendering in an ordered-out window, so effects run only while the HUD is up.
@@ -1718,6 +1722,8 @@ final class HUDPanel: NSPanel {
     var log: (String, OSLogType) -> Void = { _, _ in }
     /// Runs on each move of the pointer while the panel takes clicks.
     var pointerMoved: () -> Void = {}
+    /// Runs on each move of a drag of the glass, after the panel moved.
+    var dragMoved: () -> Void = {}
 
     /// The press is on the time bar, a little taller than the bar, which seeks with its drag.
     private func onTimeBar(_ event: NSEvent) -> Bool {
@@ -1766,6 +1772,7 @@ final class HUDPanel: NSPanel {
                 heading = nil
             }
             setFrameOrigin(NSPoint(x: start.origin.x + dx, y: start.origin.y + dy))
+            dragMoved()
             return
         case .leftMouseUp:
             pressStart = nil
@@ -1905,6 +1912,10 @@ final class HUDPanel: NSPanel {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.25
             animator().setFrame(target, display: true)
+        } completionHandler: { [weak self] in
+            // The drag took the panel out of the window's children, so the window could resize under it.
+            guard let self, self.dock === dock, isVisible else { return }
+            dock.addChildWindow(self, ordered: .above)
         }
     }
 
@@ -2156,6 +2167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let panel = HUDPanel(model: model)
         panel.log = { [weak self] in self?.log($0, $1) }
         panel.dockTarget = { [weak self] in self?.hudDockTarget() }
+        panel.dragMoved = { [weak self] in self?.previewDock() }
         MainActor.assumeIsolated { DockIcon.playerHasSong = { [weak self] in self?.filePlayer.hasSong ?? false } }
         panel.pointerMoved = { [weak self] in
             self?.checkClipboard()
@@ -2810,6 +2822,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// its room. A floating HUD dropped on the library, with no other window between them, goes along its bottom.
     /// Returns true when the drag ended in the library.
     private func dockAfterDrag() -> Bool {
+        defer { endDockPreview() }
         guard let window = libraryWindow, window.isVisible, let glass = panel.glassOnScreen else {
             panel.draggedOut = true
             return false
@@ -2833,6 +2846,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fitLibrary(animated: true)
         log("library: the HUD was dropped on the library")
         return true
+    }
+
+    /// Whether the drag of the HUD that runs would put it in the library if it ended now, nil while no drag runs.
+    private var dockPreview: Bool?
+
+    /// While the HUD is dragged, the library shows what a drop would do, with the same rules as `dockAfterDrag`. Where
+    /// the HUD would go in, the library grows to its height and lights the place it goes. Where it would come out, the
+    /// library gives up its room. Each change taps the trackpad.
+    private func previewDock() {
+        guard let window = libraryWindow, window.isVisible, let glass = panel.glassOnScreen else { return }
+        let first = dockPreview == nil
+        // A window resizes with its children, so the HUD leaves the library's children while it is dragged.
+        if first, panel.docked { window.removeChildWindow(panel) }
+        let docks: Bool
+        if panel.docked {
+            docks = window.frame.contains(NSPoint(x: glass.midX, y: glass.midY))
+        } else {
+            let under = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: panel.windowNumber)
+            docks = under == window.windowNumber && model.mic == nil
+        }
+        guard docks != dockPreview else { return }
+        dockPreview = docks
+        // The start of a drag that changes nothing yet only lights the place of a HUD that is in the library.
+        if !first || docks != panel.docked {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            log(docks ? "library: a drop would put the HUD in the library" : "library: a drop would take the HUD out of the library", .debug)
+        }
+        withAnimation(.spring(duration: 0.3)) { model.dockZone = docks }
+        // A floating glass is about as tall as it is in the library, which fits its height again once it is in.
+        let height = model.glassFrame.height > 0 ? model.glassFrame.height : HUDView.wideUsualHeight
+        window.fitHUD(docks ? height : nil, animated: true, smooth: true)
+    }
+
+    private func endDockPreview() {
+        guard dockPreview != nil else { return }
+        dockPreview = nil
+        withAnimation(.easeOut(duration: 0.2)) { model.dockZone = false }
     }
 
     /// The HUD in the library takes the keyboard from the library while the pointer is over its glass, so that its keys
@@ -2955,7 +3005,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return true
             }
             if code == kVK_ANSI_O, flags.isEmpty {
-                albums.orderMenu(under: albums.orderFrame, in: panel.contentView)
+                // The frame of the order button is in the window that shows it: the library window, or the HUD.
+                albums.orderMenu(under: albums.orderFrame, in: inWindow ? libraryWindow?.contentView : panel.contentView)
                 return true
             }
             if albums.layout == .grid { return handleAlbumsGridKey(code, flags: flags) }
@@ -7852,6 +7903,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func listen() {
         cancelAutoListen()
         model.phase = .listening
+        model.listenPaused = false
         model.progress = 0
         model.pitchFailed = false
         peak = 0
@@ -7960,7 +8012,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tap = nil
         listenPausedAt = Date()
         listenPausedSong = nowPlaying.track?.song
+        model.listenPaused = true
         log("the song paused, and the listen waits for it without recording")
+        readPausedFile()
+    }
+
+    /// A song of the music folders that another app plays has its file on the Mac. When it pauses during its listen,
+    /// the listen reads the key from the file instead of waiting for the song to play again.
+    private func readPausedFile() {
+        guard let track = nowPlaying.track, let title = track.title else { return }
+        let current = session
+        let song = listenPausedSong
+        Task { @MainActor [self] in
+            guard let path = await WebLibrary.shared.file(title: title, artist: track.artist, album: track.album, duration: track.duration) else {
+                return log("the paused song isn't a file of the music folders, so its listen waits for it to play again")
+            }
+            guard session == current, state == .listening, listenPausedAt != nil, listenPausedSong == song else { return }
+            stopCapture()
+            analyzer = nil
+            model.listenPaused = false
+            log("the paused song is a file of the music folders, and its listen reads the file")
+            readKey(of: path)
+        }
     }
 
     /// The song of a paused listen plays again: a new recording goes to the same analyzer, and the listen's time goes
@@ -7970,6 +8043,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let pausedAt = listenPausedAt, state == .listening, let analyzer, let track = nowPlaying.track, track.playing,
               track.song == listenPausedSong else { return }
         listenPausedAt = nil
+        model.listenPaused = false
         startedAt += Date().timeIntervalSince(pausedAt)
         let tap = SystemAudioTap()
         do {
@@ -8109,6 +8183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tap?.stop()
         tap = nil
         listenPausedAt = nil
+        model.listenPaused = false
     }
 
     private func finish() {

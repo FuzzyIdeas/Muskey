@@ -39,7 +39,7 @@ struct HUDSymbol: View {
 
     var body: some View {
         Image(systemName: name)
-            .symbolEffect(.variableColor.iterative, options: .repeating, isActive: model.shown && model.phase == .listening)
+            .symbolEffect(.variableColor.iterative, options: .repeating, isActive: model.shown && model.phase == .listening && !model.listenPaused)
             .symbolEffect(.bounce, value: model.phase == .done)
             .contentTransition(.symbolEffect(.replace))
             .font(.system(size: size, weight: .semibold))
@@ -186,6 +186,8 @@ private struct LiveSoundButton: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+            // A drag of the glass makes the panel key, which would draw a focus ring around the first focusable button.
+            .focusable(false)
             .onHover { hovering = $0 }
             .help(refused ? "Needs System Audio Recording" : "Listen to the song that plays" + (hotkey.isEmpty ? "" : " (\(hotkey))"))
             .overlay(alignment: .topTrailing) {

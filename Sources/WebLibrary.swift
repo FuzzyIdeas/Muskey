@@ -114,6 +114,33 @@ actor WebLibrary {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "Muskey/Library/tags.json")
     }
 
+    /// The file of the music folders whose tags name a song that another app plays: the same title, the same artist
+    /// when both are known, and a length within 2 seconds, or the same album and artist when a length is missing.
+    func file(title: String, artist: String?, album: String?, duration: Double?) -> String? {
+        load()
+        func plain(_ text: String?) -> String? {
+            guard let text else { return nil }
+            let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).trimmingCharacters(in: .whitespaces)
+            return folded.isEmpty ? nil : folded
+        }
+        guard let title = plain(title) else { return nil }
+        let artist = plain(artist), album = plain(album)
+        let length = duration.flatMap { $0 > 0 ? $0 : nil }
+        for (path, tag) in tags where plain(tag.title) == title {
+            // Now Playing can name every artist of a song where its tags name the first one.
+            let sameArtist = artist.flatMap { artist in plain(tag.artist).map { artist == $0 || artist.contains($0) || $0.contains(artist) } }
+            if sameArtist == false { continue }
+            if let length, tag.duration > 0 {
+                guard abs(tag.duration - length) <= 2 else { continue }
+            } else {
+                guard sameArtist == true, let album, plain(tag.album) == album else { continue }
+            }
+            guard FileManager.default.isReadableFile(atPath: path) else { continue }
+            return path
+        }
+        return nil
+    }
+
     private func load() {
         guard !loaded else { return }
         loaded = true
