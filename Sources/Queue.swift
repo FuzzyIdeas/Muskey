@@ -339,6 +339,34 @@ struct SongRow: View {
     private var isFolder: Bool { song.folder == song.url }
 }
 
+/// The trash that clears Recents, in the title row of the list on the record and of the library's Recents. It takes two
+/// clicks: the first turns it red and names what goes, and a second one within three seconds clears the list. A single
+/// click on it, next to the ✕ that closes the list, used to clear every song at once.
+struct ClearRecentsButton: View {
+    let count: Int
+    let palette: Palette
+    let action: () -> Void
+    @State private var armed = false
+    @State private var disarm: DispatchWorkItem?
+
+    var body: some View {
+        RoundButton(symbol: "trash", help: "Remove every song from Recents",
+                    label: armed ? "Clear \(count) \(count == 1 ? "song" : "songs")" : "Clear recents",
+                    tint: armed ? .red : nil, palette: palette) {
+            disarm?.cancel()
+            guard armed else {
+                armed = true
+                let work = DispatchWorkItem { armed = false }
+                disarm = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+                return
+            }
+            armed = false
+            action()
+        }
+    }
+}
+
 /// The songs that Muskey Player played last, on the back of the record while nothing plays. A click plays a song, and
 /// so does Return, on the song that ↑ and ↓ highlight. A song is removed by the ✕ that shows over its row, a swipe to
 /// the left, or Delete on the highlighted song, and the trash in the title row clears them all.
@@ -390,7 +418,7 @@ struct RecentsView: View {
             }
             .overlay(alignment: .trailing) {
                 HStack(spacing: 6) {
-                    RoundButton(symbol: "trash", help: "Remove every song from Recents", label: "Clear recents", palette: palette, action: clear)
+                    ClearRecentsButton(count: songs.count, palette: palette, action: clear)
                     RoundButton(symbol: "xmark", help: "Close the recents", label: "Close recents", gesture: RecordTurn.opensDown ? "swipe ↑" : "swipe ↓", palette: palette, action: close)
                 }
             }

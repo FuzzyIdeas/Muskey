@@ -1479,7 +1479,7 @@ struct AlbumCabinetView<Recents: View>: View {
                 .help("Keep every download in the library")
             }
             if model.view == .recents, recentsCount > 0 {
-                RoundButton(symbol: "trash", help: "Remove every song from Recents", label: "Clear recents", palette: palette, action: clearRecents)
+                ClearRecentsButton(count: recentsCount, palette: palette, action: clearRecents)
             }
             if let window {
                 // The controls of the view and the ways to open a song are set apart.
