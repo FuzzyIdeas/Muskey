@@ -145,14 +145,18 @@ struct ActivityPillView: View {
             done("\(songs) \(songs == 1 ? "song" : "songs") of \(name) added") {
                 button(inDownloads ? "Show in Finder" : "Show in Library", action: model.reveal)
             }
-        case let .albumAdded(name, inDownloads):
-            done(inDownloads ? "\(name) added to Downloads" : "\(name) added") { button(inDownloads ? "Show in Finder" : "Show in Library", action: model.reveal) }
+        case let .albumAdded(name, inDownloads, inLibrary):
+            done(inDownloads ? "\(name) added to Downloads" : "\(name) added", detail: inLibrary > 0 ? "\(inLibrary) already in library" : nil) {
+                button(inDownloads ? "Show in Finder" : "Show in Library", action: model.reveal)
+            }
         case let .albumFailed(name):
             failure("Adding \(name) failed") { button("Retry", action: model.retry) }
         case let .addingSong(name, progress, queued):
             working("Adding \(name)", progress: progress, queued: queued, stop: "Stop and delete the download")
         case let .songAdded(name):
             done("\(name) added") { button("Show in Library", action: model.reveal) }
+        case let .songInLibrary(name):
+            done("\(name) already in library") { button("Show in Library", action: model.reveal) }
         case let .songWaiting(name):
             done("\(name) downloaded") { button("Show in Downloads", action: model.reveal) }
         case let .albumWaiting(name):
@@ -267,7 +271,7 @@ struct ActivityPillView: View {
     }
 
     /// Work that finished, with the action that follows from it and a button that dismisses the pill.
-    private func done(_ text: String, @ViewBuilder action: () -> some View) -> some View {
+    private func done(_ text: String, detail: String? = nil, @ViewBuilder action: () -> some View) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(StripColors.text(.sage, colorScheme))
@@ -275,6 +279,17 @@ struct ActivityPillView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
+            // Songs that the add left out, like the songs that the library has already.
+            if let detail {
+                Text(detail)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .frame(height: 18)
+                    .background(Capsule().fill(.primary.opacity(0.08)))
+                    .fixedSize()
+            }
             action()
         }
         .padding(.leading, 12)

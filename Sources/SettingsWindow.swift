@@ -439,6 +439,9 @@ private struct LibraryPane: View {
                 }
                 Toggle("Worn sleeves", isOn: $prefs.wornSleeves)
             }
+            Section("Duplicates") {
+                DuplicatesRow()
+            }
         }
         .formStyle(.grouped)
     }

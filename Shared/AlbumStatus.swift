@@ -133,6 +133,19 @@ extension AlbumStatus {
         recount()
     }
 
+    /// A song that downloaded and turned out to be in the library already, as the same file or the same recording under
+    /// another name, is left out like the songs that the library has.
+    mutating func inLibrary(_ index: Int) {
+        guard var track = trackAt(index) else { return }
+        track.state = .skipped
+        track.progress = nil
+        track.slow = nil
+        track.moved = nil
+        track.file = nil
+        tracks?[index] = track
+        recount()
+    }
+
     mutating func failed(_ index: Int) {
         guard var track = trackAt(index) else { return }
         track.state = .failed

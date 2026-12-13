@@ -2110,6 +2110,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if TestFlags.has("--jump-selftest") { exit(JumpSelfTest.run()) }
         // The ✕ of downloads: songs of links, the queue, and Keep and Delete of albums, with a stand-in for yt-dlp.
         if TestFlags.has("--download-cancel-selftest") { DownloadCancelSelfTest.run() }
+        // The duplicate finder on songs made in a temporary folder: copies, re-encodes, edits, other songs and the Trash.
+        if TestFlags.has("--duplicates-selftest") { exit(DuplicatesSelfTest.run()) }
+        // `--duplicates-scan <folder> [--duplicates-cache <folder>]`: the duplicates of a folder, without the app.
+        if let folder = TestFlags.value("--duplicates-scan") { exit(DuplicatesSelfTest.scan(folder, cache: TestFlags.value("--duplicates-cache"))) }
         // The tag sheet, the Downloads tab, the back of the record with the tags of a download and an album's review.
         if let dir = TestFlags.value("--tags-render") {
             MainActor.assumeIsolated { renderTagPreviews(to: dir) }
@@ -3985,6 +3989,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         prefs.$cacheCleanup.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.sweepCaches() } }.store(in: &prefChanges)
         cacheSweeper = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in self?.sweepCaches() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.sweepCaches() }
+        MainActor.assumeIsolated { DuplicatesModel.shared.scanAfterLaunch() }
         // Every hotkey is off while a recorder in Settings waits for a shortcut, so it can record one that another
         // hotkey of Muskey holds. That hotkey is then removed (Preferences.release), and two of them can be swapped.
         let recordingAny = prefs.$recordingHotkey.combineLatest(prefs.$recordingMicHotkey, prefs.$recordingLinkHotkey, prefs.$recordingCabinetHotkey)
@@ -4305,7 +4310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.showDownloads()
                 return
             }
-            if self?.saveActivity == nil, case let .albumAdded(_, inDownloads) = self?.albumActivity, let folder = self?.albumShown?.folder {
+            if self?.saveActivity == nil, case let .albumAdded(_, inDownloads, _) = self?.albumActivity, let folder = self?.albumShown?.folder {
                 if inDownloads { NSWorkspace.shared.activateFileViewerSelecting([folder]) } else { self?.showInLibrary(folder) }
                 self?.albumActivity = nil
                 return
@@ -8953,7 +8958,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             albumActivity = .albumFailed(name: name)
         } else {
             // An album that `muskey --add -o` wrote into a folder of its own is neither synced nor in Downloads.
-            albumActivity = waits ? .albumWaiting(name: name) : .albumAdded(name: name, inDownloads: !s.synced && job.into == nil)
+            albumActivity = waits ? .albumWaiting(name: name) : .albumAdded(name: name, inDownloads: !s.synced && job.into == nil, inLibrary: s.skipped)
             // The pill of an album that was added goes away after a while, as the pill of a save does.
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
                 guard self?.albumShown === job else { return }
@@ -13026,6 +13031,8 @@ extension EnvironmentValues {
         ("pill-album-adding", .addingAlbum(name: "Harbour Lights", detail: "3 of 12", progress: 0.27)),
         ("pill-album-added", .albumAdded(name: "Harbour Lights", inDownloads: false)),
         ("pill-album-downloads", .albumAdded(name: "Harbour Lights", inDownloads: true)),
+        ("pill-album-in-library", .albumAdded(name: "Harbour Lights", inDownloads: false, inLibrary: 3)),
+        ("pill-song-in-library", .songInLibrary(name: "Paper Lanterns")),
         ("pill-album-failed", .albumFailed(name: "Harbour Lights")),
         // The ✕ of an album once songs finished, with a long name and two digits, Keep's pill after it, and an album
         // that Keep or Delete ends.

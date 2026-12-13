@@ -331,6 +331,12 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "CLIService")
             log.info("cli: downloads \(request.downloads?.action ?? "list", privacy: .public)")
             Task { @MainActor in await WebDownloads.run(request, job) }
             return job.response
+        case .duplicates:
+            let job = CLIJob()
+            jobs[job.id] = job
+            log.info("cli: duplicates")
+            Task { @MainActor in await DuplicatesModel.shared.run(request, job) }
+            return job.response
         case .tags:
             let job = CLIJob()
             jobs[job.id] = job

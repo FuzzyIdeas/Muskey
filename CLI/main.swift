@@ -58,6 +58,8 @@ Tags:
   muskey tags --undo     Undo the last tag edit
   muskey downloads [keep ID...|--all] [remove ID...]
                          List the link downloads that wait for Keep, keep them in the library or remove them
+  muskey duplicates [--json]
+                         List the songs that the music folders hold more than once
 
 Debug logs:
   muskey logs persist on|off|status
@@ -299,6 +301,10 @@ if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "tags" {
 // And `muskey downloads`.
 if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "downloads" {
     DownloadsCommand.run(Array(CommandLine.arguments.dropFirst(2)))
+}
+// And `muskey duplicates`.
+if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "duplicates" {
+    DuplicatesCommand.run(Array(CommandLine.arguments.dropFirst(2)))
 }
 
 var options = parse(Array(CommandLine.arguments.dropFirst()))

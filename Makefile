@@ -57,6 +57,12 @@ $(BUILD)/obj/pitch.o: Sources/pitch.cpp Sources/pitch.h | $(RUBBERBAND)
 	@mkdir -p $(@D)
 	clang++ $(RBFLAGS) -c $< -o $@
 
+# xxHash 0.8.4 (BSD 2-Clause) hashes whole song files for the duplicate finder, as Clop hashes its files. Built with -O3
+# in every configuration, since XXH3 without optimisation runs many times slower.
+$(BUILD)/obj/xxhash.o: Sources/xxhash.c Sources/xxhash.h
+	@mkdir -p $(@D)
+	clang -O3 -target $(TARGET) -c $< -o $@
+
 # LAME writes MP3 for Save Song, which Core Audio can't. LGPL 2, linked statically from Homebrew's build
 # (`brew install lame`), so nothing else is downloaded for it. Homebrew's LAME calls its decoder from the encoder, and
 # the decoder is mpg123 (LGPL 2.1), which Homebrew installs with it.
@@ -172,13 +178,13 @@ $(BUILD)/obj/Assets.car: muskey.icon/icon.json muskey.icon/Assets/*
 	xcrun actool muskey.icon --compile $(@D) --app-icon muskey --platform macosx --target-device mac \
 		--minimum-deployment-target $(MACOS) --output-partial-info-plist $(@D)/icon.plist >/dev/null
 
-$(APP_BIN): $(DEV_FLAGS) $(FEEDBACK_KEY_SWIFT) Sources/*.swift Shared/*.swift Sources/*.h $(LAME_LIB) $(BUILD)/obj/ekshim.o $(BUILD)/obj/pitch.o $(BUILD)/obj/rubberband.o \
+$(APP_BIN): $(DEV_FLAGS) $(FEEDBACK_KEY_SWIFT) Sources/*.swift Shared/*.swift Sources/*.h $(LAME_LIB) $(BUILD)/obj/ekshim.o $(BUILD)/obj/pitch.o $(BUILD)/obj/rubberband.o $(BUILD)/obj/xxhash.o \
 		$(WHISPER_LIB) $(SPARKLE) $(SENTRY)
 	@mkdir -p $(@D)
 	rm -rf $@ $@.dSYM
 	# With -g, swiftc writes a dSYM next to the binary, which Sentry needs to name the functions in a crash or a hang.
 	swiftc -O -g -target $(TARGET) $(DEV) -parse-as-library -import-objc-header Sources/bridge.h $(WHISPER_INCLUDES) -Xcc -I$(LAME)/include \
-		-F $(SPARKLE) -F $(SENTRY) Sources/*.swift Shared/*.swift $(BUILD)/obj/ekshim.o $(BUILD)/obj/pitch.o $(BUILD)/obj/rubberband.o $(ESSENTIA_LIB) $(WHISPER_LIBS) $(LAME_LIB) $(MPG123_LIB) \
+		-F $(SPARKLE) -F $(SENTRY) Sources/*.swift Shared/*.swift $(BUILD)/obj/ekshim.o $(BUILD)/obj/pitch.o $(BUILD)/obj/rubberband.o $(BUILD)/obj/xxhash.o $(ESSENTIA_LIB) $(WHISPER_LIBS) $(LAME_LIB) $(MPG123_LIB) \
 		-lc++ -framework Accelerate -framework Metal -framework MetalKit -framework Foundation -framework Sparkle -framework Sentry \
 		-Xlinker -rpath -Xlinker @executable_path/../Frameworks \
 		-o $@

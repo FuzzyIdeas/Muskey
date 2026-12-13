@@ -4,3 +4,4 @@
 #include "pitch.h"
 #include "whisper.h"
 #include "lame/lame.h"
+#include "xxhash.h"

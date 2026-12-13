@@ -55,6 +55,9 @@ struct CLIRequest: Codable {
         case tags
         /// Lists, keeps or removes the link downloads that wait for Keep (`muskey downloads`). Answers with a job.
         case downloads
+        /// Scans the music folders for songs that they hold more than once and lists them (`muskey duplicates`). Answers
+        /// with a job.
+        case duplicates
     }
 
     var command: Command
@@ -98,6 +101,13 @@ struct CLIRequest: Codable {
     var tags: CLITags?
     /// What `muskey downloads` asks for.
     var downloads: CLIDownloads?
+    /// What `muskey duplicates` asks for.
+    var duplicates: CLIDuplicates?
+}
+
+/// What `muskey duplicates` asks for.
+struct CLIDuplicates: Codable {
+    var json = false
 }
 
 /// What `muskey downloads` asks for: the list, or Keep or Remove of some of the downloads.

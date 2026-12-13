@@ -259,11 +259,17 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
             // The empty folder that the song would have waited in.
             if waiting != nil { try? FileManager.default.removeItem(at: target.deletingLastPathComponent()) }
             log.info("the song of a link is in the library already")
-            return added(inLibrary)
+            return added(inLibrary, inLibrary: true)
         }
         if FileManager.default.fileExists(atPath: target.path) {
             log.info("the song of a link is in the library already")
-            return added(target)
+            return added(target, inLibrary: true)
+        }
+        // The same recording under another name, from another album, playlist or link, keeps the library's copy.
+        if place.kind != .folder, let copy = await DuplicateFinder.libraryCopy(of: source) {
+            if waiting != nil { try? FileManager.default.removeItem(at: target.deletingLastPathComponent()) }
+            log.info("the song of a link is in the library already as \(copy.lastPathComponent, privacy: .public)")
+            return added(copy, inLibrary: true)
         }
         var cover = await AlbumReader.cover(names?.cover.map { [AlbumNames.largeSpotifyCover($0), $0] } ?? [])
         guard !run.cancelled else { return }
@@ -334,9 +340,11 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
         onChange()
     }
 
-    private func added(_ file: URL, waits: Bool = false) {
+    private func added(_ file: URL, waits: Bool = false, inLibrary: Bool = false) {
         addedFile = file
-        if waits {
+        if inLibrary {
+            show(.songInLibrary(name: name))
+        } else if waits {
             // The song plays at once, and waits in Downloads for its tags and Keep.
             show(.songWaiting(name: name))
             onWaiting(file)
@@ -351,7 +359,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "LinkAdd")
             MainActor.assumeIsolated {
                 guard let self, self.addedFile == file else { return }
                 switch self.activity {
-                case .songAdded, .songWaiting: self.show(self.failure)
+                case .songAdded, .songWaiting, .songInLibrary: self.show(self.failure)
                 default: break
                 }
             }
@@ -620,7 +628,10 @@ enum LinkAddSelfTest {
                 ok = job.status.error == nil
             case .song:
                 while adder.busy { try? await Task.sleep(for: .milliseconds(300)) }
-                if case .songAdded = adder.activity { ok = true } else { ok = false }
+                switch adder.activity {
+                case .songAdded, .songInLibrary: ok = true
+                default: ok = false
+                }
             case .nothing:
                 ok = false
             }

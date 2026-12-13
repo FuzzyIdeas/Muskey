@@ -70,8 +70,9 @@ enum OpenActivity: Equatable {
     /// while a Keep or a Delete ends it.
     case addingAlbum(name: String, detail: String?, progress: Double?, stoppable: Bool = true)
     /// The album was added, and Show in Library opens the vinyl cabinet on it. Without a synced folder it went into
-    /// Downloads, and Show in Finder shows its folder there.
-    case albumAdded(name: String, inDownloads: Bool)
+    /// Downloads, and Show in Finder shows its folder there. `inLibrary` counts the songs that were left out because
+    /// the library has them.
+    case albumAdded(name: String, inDownloads: Bool, inLibrary: Int = 0)
     /// Some songs of the album couldn't be downloaded, and Retry adds the ones that are missing.
     case albumFailed(name: String)
     /// The link hotkey downloads a song into the library, named `song` until the page names it, with the number of
@@ -79,6 +80,9 @@ enum OpenActivity: Equatable {
     case addingSong(name: String, progress: Double?, queued: Int = 0)
     /// The song is in the library, and Show in Library opens the vinyl cabinet on it.
     case songAdded(name: String)
+    /// The library has the song already, as the same file or the same recording, so nothing was written, and Show in
+    /// Library opens the vinyl cabinet on the library's copy.
+    case songInLibrary(name: String)
     /// The song downloaded and waits in the library's Downloads tab for Keep, and Show in Downloads opens it there.
     case songWaiting(name: String)
     /// The album downloaded and waits in Downloads for Keep.

@@ -701,10 +701,20 @@ final class AlbumJob: @unchecked Sendable {
         }
         if year == nil, kind != .youtubePlaylist { year = AlbumNames.albumYear(downloaded.values.map { $0.info?.dates }) }
         let art = await cover
-        var added = 0
+        var added = 0, duplicates = 0
         for index in downloaded.keys.sorted() {
             if job.cancelled, job.ending != .kept { return halt(job) }
             guard let (file, info) = downloaded[index] else { continue }
+            // A song that the library has under another name, as the same file or the same recording, keeps the library's
+            // copy, as does a song that an earlier song of this list wrote.
+            if job.into == nil || job.library, let copy = await DuplicateFinder.libraryCopy(of: file, also: Array(job.files.values)) {
+                log.info("song \(index + 1) of the album is in the library already as \(copy.lastPathComponent, privacy: .public)")
+                duplicates += 1
+                if let page = plan.songs[index].link { written[Self.pageKey(page)] = copy }
+                AlbumRun.forget(index, in: work)
+                update(job) { $0.inLibrary(index) }
+                continue
+            }
             var tags = plan.songs[index].tags
             tags.year = kind == .youtubePlaylist ? info?.dates.year : year
             tags.discs = max(tags.discs, discs)
@@ -721,7 +731,7 @@ final class AlbumJob: @unchecked Sendable {
         onWritten(job)
         if job.ending == .kept { return kept(job) }
         let failed = job.status.failed
-        log.info("\(String(format: "added an album in %.1f s: %d songs added, %d in the library already, %d failed, cover %@", Date().timeIntervalSince(started), added, skipped, failed, art.map { "\($0.count) bytes" } ?? "missing"), privacy: .public)")
+        log.info("\(String(format: "added an album in %.1f s: %d songs added, %d in the library already, %d failed, cover %@", Date().timeIntervalSince(started), added, skipped + duplicates, failed, art.map { "\($0.count) bytes" } ?? "missing"), privacy: .public)")
         if failed > 0 {
             return end(job, error: failed == 1 ? "1 song couldn't be downloaded" : "\(failed) songs couldn't be downloaded")
         }
