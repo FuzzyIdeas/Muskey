@@ -710,6 +710,20 @@ struct WebNotes: Encodable {
             }
             await MainActor.run { shared.mute(muted) }
             return WebResponse(status: 204)
+        case "api/settings" where reads && parts.count == 2:
+            // The Mac's settings that the iPhone app and the web remote show in their own Settings.
+            return json(await MainActor.run { WebSettings.current() })
+        case "api/settings" where request.method == "POST" && parts.count == 2:
+            // `{onlineKeys}` from the switch in the iPhone app's or the web remote's Settings. Preferences publishes the
+            // change, so the Mac's Settings window shows it at once, and the next listing for the iPhone carries it.
+            guard let change = WebSettings.change(request.body) else { return .text("Unreadable request", status: 400) }
+            let now = await MainActor.run { () -> WebSettings in
+                let prefs = Preferences.shared
+                if let on = change.onlineKeys, prefs.onlineKeys != on { prefs.onlineKeys = on }
+                return WebSettings.current()
+            }
+            log.info("remote: Online key lookup is \(now.onlineKeys == true ? "on" : "off", privacy: .public) from \(app ? "the iPhone app" : "the web remote", privacy: .public)")
+            return json(now)
         case "api/tags" where reads && parts.count == 2:
             // The tags of songs of Recent songs or Files, by their ids, for the fields of the tag editor.
             let ids = (request.query["songs"] ?? "").split(separator: ",").map(String.init)
@@ -1702,6 +1716,22 @@ struct WebNotes: Encodable {
             }
         }
         return Self.json(WebJob(CLIService.shared.handle(request)))
+    }
+}
+
+/// The Mac's settings that a paired phone shows and changes through `/api/settings`: only Online key lookup for now. A
+/// change names only the settings that it changes, and the answer names every setting with its value after the change.
+struct WebSettings: Codable, Equatable {
+    var onlineKeys: Bool?
+
+    @MainActor static func current() -> WebSettings {
+        WebSettings(onlineKeys: Preferences.shared.onlineKeys)
+    }
+
+    /// The change in the body of a POST, or nil when the body can't be read or changes nothing that the Mac knows.
+    static func change(_ body: Data) -> WebSettings? {
+        guard let change = try? JSONDecoder().decode(WebSettings.self, from: body), change.onlineKeys != nil else { return nil }
+        return change
     }
 }
 

@@ -5914,8 +5914,52 @@
 
     function showSettings(shown) {
         $("settings").hidden = !shown;
-        if (shown) drawSettings();
+        if (!shown) return;
+        drawSettings();
+        $("online-error").hidden = true;
+        readOnline();
     }
+
+    // MARK: Online key lookup
+
+    /** The Mac's Online key lookup, read again each time Settings opens, and null until the Mac answered once, while
+     * the switch stays dimmed. A change that the Mac didn't make goes back, with the error under the switch. */
+    let onlineKeys = null;
+    let onlineAsking = false;
+    function drawOnline() {
+        const button = $("online-switch");
+        button.setAttribute("aria-checked", String(onlineKeys === true));
+        button.disabled = onlineKeys === null;
+    }
+    async function readOnline() {
+        try {
+            const answer = await api("/api/settings");
+            if (!onlineAsking && typeof answer?.onlineKeys === "boolean") onlineKeys = answer.onlineKeys;
+        } catch {}
+        drawOnline();
+    }
+    async function setOnline(on) {
+        if (onlineKeys === null || onlineAsking) return;
+        const error = $("online-error");
+        error.hidden = true;
+        const before = onlineKeys;
+        onlineAsking = true;
+        onlineKeys = on;
+        drawOnline();
+        try {
+            const answer = await api("/api/settings", { onlineKeys: on });
+            onlineKeys = typeof answer?.onlineKeys === "boolean" ? answer.onlineKeys : on;
+            report(`online key lookup: ${onlineKeys ? "on" : "off"}`, "info");
+        } catch (failure) {
+            onlineKeys = before;
+            error.textContent = failure.message;
+            error.hidden = false;
+        }
+        onlineAsking = false;
+        drawOnline();
+    }
+    // The whole row flips the switch, as a tap on the label of a checkbox does.
+    $("online-row").addEventListener("click", () => setOnline(!onlineKeys));
 
     // MARK: Jump to
 

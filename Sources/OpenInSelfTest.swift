@@ -93,5 +93,15 @@ enum OpenInSelfTest {
 
         let unknown = await [WebOpenIn.subjects(["kind": "playlist", "id": "1"]), WebOpenIn.subjects(["kind": "song"]), WebOpenIn.subjects(["kind": "album", "id": ""])]
         report(unknown.allSatisfy { $0 == nil }, "open in asks     \(unknown.map { $0.map { "\($0.count)" } ?? "none" })")
+
+        // The switches in the phone's Settings change Online key lookup with `{onlineKeys}` as a Boolean, and a body
+        // without it, or with another type, is refused. The setting itself isn't changed here, because a build made
+        // with `make` shares its defaults with the Muskey that is installed.
+        let on = WebSettings.change(Data(#"{"onlineKeys":true}"#.utf8))
+        let off = WebSettings.change(Data(#"{"onlineKeys":false,"other":1}"#.utf8))
+        let refused = [#"{}"#, #"{"onlineKeys":"yes"}"#, #"{"onlineKeys":null}"#, "on"].map { WebSettings.change(Data($0.utf8)) }
+        let encoded = (try? JSONEncoder().encode(WebSettings(onlineKeys: false))).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        report(on?.onlineKeys == true && off?.onlineKeys == false && refused.allSatisfy { $0 == nil } && encoded == #"{"onlineKeys":false}"#,
+               "settings change  \(on?.onlineKeys.map(String.init) ?? "nil") \(off?.onlineKeys.map(String.init) ?? "nil") refused \(refused.filter { $0 == nil }.count)/4 \(encoded)")
     }
 }

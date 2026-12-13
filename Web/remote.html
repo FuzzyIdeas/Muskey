@@ -280,6 +280,18 @@
                 <button data-skip="songs">Songs</button>
             </div>
         </div>
+        <!-- The Mac's Online key lookup, the same setting as in its Settings. -->
+        <div class="settings-label">Song keys</div>
+        <div class="card">
+            <div class="row switch-row" id="online-row">
+                <span class="grow">
+                    <span class="row-label" id="online-label">Online key lookup</span>
+                    <span class="row-sub">Fetch keys and tempos from noiseblend.com by song title and artist</span>
+                </span>
+                <button class="switch" id="online-switch" role="switch" aria-checked="false" aria-labelledby="online-label" disabled></button>
+            </div>
+        </div>
+        <div class="error-line" id="online-error" hidden></div>
         <div class="settings-label">Help</div>
         <div class="card">
             <button class="row open-row" id="settings-gestures"><span class="icon" style="--symbol: url(/api/symbol/hand.tap)"></span><span class="grow label-text">Gestures</span><span class="icon chevron"></span></button>
