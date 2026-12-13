@@ -497,6 +497,9 @@ struct TagCellEditor: NSViewRepresentable {
 
         /// The text as it was typed, without the part that a completion added, which tells typing apart from Delete.
         private var typed: String
+        /// Plain lower-case letters that a completion showed in the name's spelling, and that spelling, for Delete to
+        /// give the letters back as they were typed.
+        private var respelled: (typed: String, shown: String)?
 
         init(model: TagTableModel, cell: TagCell) {
             self.model = model
@@ -515,13 +518,23 @@ struct TagCellEditor: NSViewRepresentable {
         private func complete(_ field: NSTextField) {
             let text = field.stringValue
             let before = typed
+            let wasRespelled = respelled
             typed = text
+            respelled = nil
             guard let names = LibraryNames.completion(for: cell.field), let editor = field.currentEditor() as? NSTextView else { return }
             let length = (text as NSString).length
+            let inserted = length > (before as NSString).length
+            if !inserted, let wasRespelled, text == wasRespelled.shown {
+                editor.replaceCharacters(in: NSRange(location: 0, length: length), with: wasRespelled.typed)
+                typed = wasRespelled.typed
+                return
+            }
             let selection = editor.selectedRange()
-            guard let done = names.complete(field: text, inserted: length > (before as NSString).length,
+            guard let done = names.complete(field: text, inserted: inserted,
                                             caretAtEnd: selection.length == 0 && selection.location == length, composing: editor.hasMarkedText())
             else { return }
+            let shown = String(done.text[..<done.selection.lowerBound])
+            if shown != text { respelled = (text, shown) }
             editor.replaceCharacters(in: NSRange(location: 0, length: length), with: done.text)
             editor.setSelectedRange(NSRange(done.selection, in: done.text))
         }

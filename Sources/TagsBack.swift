@@ -33,6 +33,8 @@ struct TagsBack: View {
     @FocusState private var focus: TagField?
     /// The text of the field as it was typed, without the part that a completion added.
     @State private var typed: (field: TagField, text: String)?
+    /// Plain lower-case letters that a completion showed in the name's spelling, for Delete to give them back.
+    @State private var respelled: (field: TagField, typed: String, shown: String)?
     @Environment(\.renderingPreview) private var renderingPreview
 
     private static let order: [TagField] = [.title, .track, .artist, .album]
@@ -139,14 +141,24 @@ struct TagsBack: View {
     /// that was added selected once the field shows it.
     private func set(_ text: String, in field: TagField) {
         let before = typed?.field == field ? typed?.text ?? "" : values[field] ?? ""
+        let wasRespelled = respelled?.field == field ? respelled : nil
         values[field] = text
         typed = (field, text)
-        guard let names = LibraryNames.completion(for: field), let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
+        respelled = nil
         let length = (text as NSString).length
+        let inserted = length > (before as NSString).length
+        if !inserted, let wasRespelled, text == wasRespelled.shown {
+            values[field] = wasRespelled.typed
+            typed = (field, wasRespelled.typed)
+            return
+        }
+        guard let names = LibraryNames.completion(for: field), let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
         let selection = editor.selectedRange()
-        guard let done = names.complete(field: text, inserted: length > (before as NSString).length,
+        guard let done = names.complete(field: text, inserted: inserted,
                                         caretAtEnd: selection.length == 0 && selection.location == length, composing: editor.hasMarkedText())
         else { return }
+        let shown = String(done.text[..<done.selection.lowerBound])
+        if shown != text { respelled = (field, text, shown) }
         values[field] = done.text
         let added = NSRange(done.selection, in: done.text)
         DispatchQueue.main.async {
