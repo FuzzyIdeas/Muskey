@@ -4503,6 +4503,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, app != .current else { return }
             self?.lastOtherApp = app
+            // An app that comes in front over the library, as with ⌘Tab, covers the HUD in it under a pointer that
+            // stays still, and the keys over the HUD turn off.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                guard let self, model.hovering, dockedHUDCovered else { return }
+                log("hover ended: \(Self.appName(app)) covers the HUD in the library", .debug)
+                model.hovering = false
+            }
         }
 
         if TestFlags.has("--listen") { toggle() }
@@ -5604,7 +5611,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// pointer moves on the glass, only once it leaves and comes back. That left the keys over the HUD off for a pointer
     /// resting on the HUD when the waveform arrived. Each move of the pointer sets the hover from where it is.
     private func followPointer() {
-        let on = panel.pointerOnGlass
+        // The windows above the library are read only when a hover would start, not on every move.
+        let on = panel.pointerOnGlass && (model.hovering || !dockedHUDCovered)
         guard model.hovering != on else { return }
         if Self.logKeys { log("hover \(on ? "started" : "ended") with a move of the pointer", .debug) }
         model.hovering = on
@@ -5767,6 +5775,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         app.localizedName ?? app.bundleIdentifier ?? "another app"
     }
 
+    /// The HUD in the library sits at the level of the windows of other apps, which can cover it. The keys over the HUD
+    /// then stay off with the pointer on its glass, or they took keys like Space from the app in front.
+    private var dockedHUDCovered: Bool {
+        guard let dock = panel.dock, dock.windowNumber > 0,
+              let above = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow, .excludeDesktopElements], CGWindowID(dock.windowNumber)) as? [[String: Any]]
+        else { return false }
+        // The window list counts from the top left of the main screen.
+        let mouse = NSEvent.mouseLocation
+        let point = CGPoint(x: mouse.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - mouse.y)
+        let me = ProcessInfo.processInfo.processIdentifier
+        // Only the windows of other apps at the level of normal windows, since invisible overlays at higher levels
+        // cover every screen.
+        return above.contains { info in
+            guard (info[kCGWindowOwnerPID as String] as? Int32) != me, info[kCGWindowLayer as String] as? Int == 0,
+                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let bounds = info[kCGWindowBounds as String] as? [String: Any], let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary)
+            else { return false }
+            return rect.contains(point)
+        }
+    }
+
     /// The owner and the level of a window of another app.
     private static func otherAppWindow(_ number: Int) -> (owner: String, layer: Int)? {
         guard number > 0, NSApp.window(withWindowNumber: number) == nil,
@@ -5779,7 +5808,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// HUD off until the pointer moves. They stay on while the pointer is still over the glass.
     private func keepHover() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-            guard let self, !model.hovering, panel.pointerOnGlass else { return }
+            guard let self, !model.hovering, panel.pointerOnGlass, !dockedHUDCovered else { return }
             log("hover kept after the layout changed under the pointer", .debug)
             model.hovering = true
         }
