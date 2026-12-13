@@ -241,6 +241,28 @@ enum DownloadCancelSelfTest {
             && !FileManager.default.fileExists(atPath: AlbumAdder.workFolder(for: early).path) && files(in: root.appending(path: "early")).isEmpty,
             "album early      Delete before any song finished deletes the parts")
 
+        // An album whose songs the library has, every one: the header of its tag sheet counts every song of the album,
+        // not the songs that the add wrote.
+        let sheets = Sheets()
+        adder.onChange = { job in
+            active.update(job)
+            TagEditorApp.albumChanged(job, over: nil)
+            if sheets.byJob[job.id] == nil { sheets.byJob[job.id] = TagEditorApp.review(job.id) }
+        }
+        adder.onWritten = { TagEditorApp.albumWritten($0) }
+        let library = adder.librarySongs
+        adder.librarySongs = { [("Fast One", "Mira Vale"), ("Slow Two", "Mira Vale"), ("Slow Three", "Mira Vale")] }
+        let known = adder.add(link, quiet: true, into: root.appending(path: "known"), library: true, review: true)
+        let knownEnded = await wait(20) { known.status.done }
+        // The rows get their files in a task after the songs are written.
+        try? await Task.sleep(for: .milliseconds(300))
+        let knownSheet = sheets.byJob[known.id]
+        report(knownEnded && known.status.skipped == 3 && knownSheet.map { $0.downloaded == 3 && $0.total == 3 && $0.written == 0 } == true,
+               "album sheet      an album that the library has whole reads \(knownSheet.map { "\($0.downloaded) of \($0.total) songs" } ?? "no sheet")")
+        adder.librarySongs = library
+        adder.onChange = { active.update($0) }
+        adder.onWritten = { _ in }
+
         // An album that waits for the one before it ends at once.
         let first = adder.add("https://music.youtube.com/playlist?list=OLAK5uy_slowonly", into: root.appending(path: "first"))
         let queued = adder.add(link, into: root.appending(path: "queued"))
@@ -249,6 +271,12 @@ enum DownloadCancelSelfTest {
         adder.finish(first.id, keep: false)
         _ = await wait(15) { first.status.done }
         report(files(in: root.appending(path: "queued")).isEmpty && files(in: root.appending(path: "first")).isEmpty, "album queued     neither album left a file")
+    }
+
+    /// The tag sheet of each album that downloads, kept from the first change of its add, since the sheet of an add that
+    /// wrote nothing is forgotten when the add ends.
+    @MainActor private final class Sheets {
+        var byJob: [String: TagSheetModel] = [:]
     }
 
     // MARK: Songs of the link hotkey

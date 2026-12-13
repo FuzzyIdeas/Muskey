@@ -97,6 +97,9 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     /// waiting downloads for an album that an older version started.
     private static var reviews: [String: TagSheetModel] = [:]
 
+    /// The sheet of an album that downloads, for the self-tests.
+    static func review(_ id: String) -> TagSheetModel? { reviews[id] }
+
     static func forgetReview(_ id: String) { reviews[id] = nil }
 
     /// An album that downloads into the list of waiting downloads, which an older version started, and that waits for
@@ -175,7 +178,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
                 guard let tags = try? await TagEdit.read(url) else { continue }
                 sheet.table.arrived("\(job.id)-\(index)", url: url, tags: tags)
             }
-            sheet.total = job.files.count
+            // The count of the header stays every song of the album, also when the library had them all.
+            sheet.written = job.files.count
         }
     }
 }

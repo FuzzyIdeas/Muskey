@@ -22,9 +22,11 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     @Published var kind: Kind
     /// A short note on the footer: Unsaved changes, Saving 12 songs.
     @Published var notice: String?
-    /// Songs of a review that downloaded, and every song of it.
+    /// Songs of an album that downloads that are done, and every song of the album, also the ones that the library has.
     @Published var downloaded = 0
     @Published var total = 0
+    /// Songs that the add wrote, which Keep keeps.
+    @Published var written = 0
     /// The review's album ended, with its songs waiting in Downloads.
     @Published var ready = false
     /// Escape was pressed once over changes that aren't saved.
@@ -41,7 +43,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     var downloads: Bool { if case .edit = kind { false } else { true } }
 
     var saveTitle: String {
-        if review { return total > 0 ? "Keep \(total) \(total == 1 ? "Song" : "Songs")" : "Keep" }
+        if review { return written > 0 ? "Keep \(written) \(written == 1 ? "Song" : "Songs")" : "Keep" }
         let count = table.changedRows.count
         return count == 0 ? "Save" : "Save \(count) \(count == 1 ? "Song" : "Songs")"
     }
@@ -211,7 +213,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     private func keepReview(_ id: String, _ sheet: TagSheetModel) {
         let edits = sheet.table.edits()
         sheet.table.busy = true
-        sheet.notice = "Keeping \(sheet.total) songs"
+        sheet.notice = "Keeping \(sheet.written) \(sheet.written == 1 ? "song" : "songs")"
         Task { @MainActor in
             if !edits.isEmpty {
                 let result = await TagEdit.apply(edits, move: false)
@@ -334,7 +336,7 @@ struct TagSheetView: View {
     }
 
     private var reviewCount: some View {
-        Text(sheet.ready ? "\(sheet.total) of \(sheet.total) songs" : "\(sheet.downloaded) of \(sheet.total) songs")
+        Text("\(sheet.downloaded) of \(sheet.total) songs")
             .font(.system(size: 11, weight: .semibold, design: .rounded))
             .monospacedDigit()
             .foregroundStyle(palette.muted)
