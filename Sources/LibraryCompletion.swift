@@ -67,15 +67,21 @@ struct LibraryCompletion: Sendable {
         return entries.first { $0.key.hasPrefix(target) && Self.end(of: prefix, in: $0.name) != nil }?.name
     }
 
-    /// What a field shows after an edit: the library name that its text starts, and the range of that name to select,
-    /// which is the part that the completion adds. The range is empty when the text was a whole name in other capitals.
+    /// What a field shows after an edit: its text with the rest of the library name that the text starts, and the range
+    /// of that rest, which the field selects.
+    ///
+    /// The letters typed stay as they were typed, so a name of the library can be typed again with other capitals or
+    /// accents: `Bjö` shows `Björk` while the library has `Bjork`. Only a text typed plainly, in lower case without
+    /// accents, takes the name's spelling, since a phone types names that way: `mi` shows `Mira Vale`.
     ///
     /// Nil leaves the field as it is: after anything other than typing or pasting (Delete has to be able to take the
-    /// completion away), while an input method composes, with the caret anywhere but at the end, and when no name
-    /// starts with the text.
+    /// completion away), while an input method composes, with the caret anywhere but at the end, when no name starts
+    /// with the text, and when the text already is a whole name, which leaves nothing to add.
     func complete(field text: String, inserted: Bool, caretAtEnd: Bool, composing: Bool = false) -> (text: String, selection: Range<String.Index>)? {
-        guard inserted, caretAtEnd, !composing, let name = complete(text), name != text, let end = Self.end(of: text, in: name) else { return nil }
-        return (name, end ..< name.endIndex)
+        guard inserted, caretAtEnd, !composing, let name = complete(text), let end = Self.end(of: text, in: name), end < name.endIndex else { return nil }
+        let typed = text == Self.key(text) ? String(name[..<end]) : text
+        let shown = typed + String(name[end...])
+        return (shown, shown.index(shown.startIndex, offsetBy: typed.count) ..< shown.endIndex)
     }
 
     /// The text that names are compared by: without case, diacritics and full-width forms. `Björk` is `bjork`.
