@@ -363,7 +363,17 @@ struct LibraryArtist: Identifiable, Equatable {
     /// with the song that plays marked on it.
     func follow(_ url: URL) {
         guard isOpen, view == .albums || view == .artists else { return }
-        guard let index = shownIndex(of: url.standardizedFileURL.path) else {
+        let path = url.standardizedFileURL.path
+        // A song of another artist: Artists picks that artist, as a click on their record does, and then the album.
+        var switched = false
+        if view == .artists, shownIndex(of: path) == nil, let other = albums.first(where: { Self.holds($0, path) }),
+           artists.contains(where: { $0.id == Self.artistID(other) })
+        {
+            selectArtist(Self.artistID(other))
+            switched = true
+            log("albums: \(other.artist) picked for the song that plays")
+        }
+        guard let index = shownIndex(of: path) else {
             return log("albums: the album that plays isn't in \(view == .albums ? "Albums" : "this artist's albums"), so the library stays")
         }
         let album = shown[index]
@@ -372,6 +382,8 @@ struct LibraryArtist: Identifiable, Equatable {
             log("albums: \(album.title) picked in the grid for the song that plays")
             return select(index)
         }
+        // Another artist's riffle starts at its album, with nothing to glide through.
+        if switched { return flow.jump(to: index) }
         // In front and standing still: nothing moves. A flow on its way to another album comes back to it.
         guard index != flow.front || flow.motion.mode != .idle else { return }
         log("albums: \(album.title) brought to the front for the song that plays")

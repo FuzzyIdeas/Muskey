@@ -57,6 +57,12 @@ enum CabinetTurnSelfTest {
         model.revealArtist("kite")
         bumped = revealed()
         report(model.artist == "kite" && bumped, "grid: Show in Library of an artist picks them and asks the grid to scroll to them")
+        let luneAlbum = albums[5]
+        model.follow(luneAlbum.songs[0].url)
+        bumped = revealed()
+        report(model.artist == "lune" && bumped && model.shown.indices.contains(model.flow.front) && model.shown[model.flow.front].id == luneAlbum.id,
+               "grid: a song of another artist played from Jump to picks that artist in Artists and their album (\(model.artist ?? "none"))")
+        model.selectArtist("kite")
         model.view = .albums
         let front = model.flow.front
         model.followArtist("lune")
