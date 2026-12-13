@@ -18,8 +18,8 @@ struct TagSheet: View {
         NavigationStack {
             List {
                 if !editor.suggestions.isEmpty {
-                    Section {
-                        TagChips(suggestions: editor.suggestions, fields: editor.isAlbum ? TagField.albumWide : [.title, .track, .artist, .album, .year]) {
+                    Section("Suggested tags") {
+                        TagSuggestionRows(suggestions: editor.suggestions, fields: editor.isAlbum ? TagField.albumWide : [.title, .track, .artist, .album, .year]) {
                             editor.accept($0)
                         }
                     }
@@ -35,6 +35,14 @@ struct TagSheet: View {
                     songRows
                 } else if let row = editor.row {
                     songFields(row)
+                }
+                if !editor.loading, let subjects = openInSubjects {
+                    Section {
+                        TagOpenInRow(subjects: subjects)
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                 }
                 if TagKeyHints.keyboard {
                     Section {
@@ -89,6 +97,16 @@ struct TagSheet: View {
             }
             Button("Discard Edits", role: .destructive) { dismiss() }
         }
+    }
+
+    /// What Open in offers: the song shown and its album and artist, or the album and its artist.
+    private var openInSubjects: [LinkSubject]? {
+        if editor.isAlbum {
+            guard let first = editor.songs.first, let album = model.library.album(id: model.library.albumID(of: first)) else { return nil }
+            return OpenIn.album(album)
+        }
+        guard editor.songs.indices.contains(editor.current) else { return nil }
+        return OpenIn.song(editor.songs[editor.current])
     }
 
     // MARK: Toolbar

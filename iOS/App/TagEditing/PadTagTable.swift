@@ -34,7 +34,7 @@ struct PadTagTable: View {
         VStack(spacing: 0) {
             bar
             if !editor.suggestions.isEmpty {
-                TagChips(suggestions: editor.suggestions, fields: TagField.albumWide) { editor.accept($0) }
+                TagSuggestionRows(suggestions: editor.suggestions, fields: TagField.albumWide) { editor.accept($0) }
                     .padding(.horizontal, 20)
                     .padding(.bottom, 10)
             }

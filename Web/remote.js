@@ -1021,7 +1021,7 @@
         return row;
     }
 
-    const tagSources = { fileName: "File name", page: "Page", noiseblend: "Noiseblend" };
+    const tagSources = { fileName: "File name", page: "Web page", noiseblend: "Noiseblend" };
 
     function tagSuggested(set, key) {
         if (key === "track") return set.track ? `${set.track}${set.trackCount ? `/${set.trackCount}` : ""}` : "";
@@ -1029,13 +1029,18 @@
     }
 
     /**
-     * The suggestions of TagSuggest above the fields, as chips: a tap fills the fields in, and ✓ or Return saves them.
+     * The suggestions of TagSuggest above the fields, a row for each with the values, their source and Use: a tap fills
+     * the fields in, and ✓ or Return saves them.
      * Several songs take the album-wide fields of the first song's suggestions.
      */
     function tagChips(form, songs, fields) {
         const row = document.createElement("div");
         row.className = "tag-chips";
         row.hidden = true;
+        const heading = document.createElement("div");
+        heading.className = "tag-chips-name";
+        heading.textContent = "Suggested tags";
+        row.append(heading);
         (async () => {
             let found;
             try {
@@ -1053,14 +1058,24 @@
                 const chip = document.createElement("button");
                 chip.type = "button";
                 chip.className = "tag-chip";
-                chip.setAttribute("aria-label", `Use these tags: ${source}`);
+                chip.setAttribute("aria-label", `Use tags from ${source}`);
+                const lines = document.createElement("span");
+                lines.className = "tag-chip-lines";
+                const text = document.createElement("span");
+                text.className = "tag-chip-text";
+                // No-break spaces keep a short value whole and each dot on the line of the value before it.
+                text.textContent = values
+                    .map(([key, value]) => (key === "track" ? `#${value}` : value))
+                    .map((value) => (value.length <= 24 ? value.replaceAll(" ", "\u00a0") : value))
+                    .join("\u00a0· ");
                 const name = document.createElement("span");
                 name.className = "tag-chip-source";
                 name.textContent = source;
-                const text = document.createElement("span");
-                text.className = "tag-chip-text";
-                text.textContent = values.map(([key, value]) => (key === "track" ? `#${value}` : value)).join(" · ");
-                chip.append(name, text);
+                lines.append(text, name);
+                const use = document.createElement("span");
+                use.className = "tag-chip-use";
+                use.textContent = "Use";
+                chip.append(lines, use);
                 chip.onclick = () => {
                     for (const [key, value] of values) {
                         const input = form.element.querySelector(`input.tag-field[name="${key}"]`);
@@ -1070,7 +1085,7 @@
                 };
                 row.append(chip);
             }
-            row.hidden = !row.children.length;
+            row.hidden = row.children.length < 2;
         })();
         return row;
     }

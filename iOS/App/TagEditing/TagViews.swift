@@ -42,8 +42,9 @@ struct TagFieldBox: View {
     }
 }
 
-/// The suggestions of TagSuggest as chips: where each came from, and the fields that it would change.
-struct TagChips: View {
+/// The suggestions of TagSuggest, one row each: the values that it fills, where they come from under them, and Use,
+/// which fills them in.
+struct TagSuggestionRows: View {
     let suggestions: [TagSuggest.Suggestion]
     let fields: [TagField]
     let accept: (TagSuggest.Suggestion) -> Void
@@ -51,35 +52,84 @@ struct TagChips: View {
     static func source(_ source: TagSuggest.Suggestion.Source) -> String {
         switch source {
         case .fileName: "File name"
-        case .page: "Page"
+        case .page: "Web page"
         case .noiseblend: "Noiseblend"
         }
     }
 
+    /// The values with dots between them, broken over two lines only between values: no-break spaces keep a short
+    /// value whole and each dot on the line of the value before it.
+    static func line(_ values: [String]) -> String {
+        values.map { $0.count <= 24 ? $0.replacingOccurrences(of: " ", with: "\u{00A0}") : $0 }.joined(separator: "\u{00A0}· ")
+    }
+
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(Array(suggestions.enumerated()), id: \.offset) { index, suggestion in
-                    Button { accept(suggestion) } label: {
-                        HStack(spacing: 6) {
-                            Text(Self.source(suggestion.source))
-                                .font(Theme.font(11, .semibold))
-                                .foregroundStyle(Theme.honeyText)
-                            Text(fields.compactMap { field in field.text(in: suggestion.change)?.nonEmpty(field) }.joined(separator: " · "))
-                                .font(Theme.font(14, .medium))
+        VStack(spacing: 8) {
+            ForEach(Array(suggestions.enumerated()), id: \.offset) { index, suggestion in
+                Button { accept(suggestion) } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(Self.line(fields.compactMap { field in field.text(in: suggestion.change)?.nonEmpty(field) }))
+                                .font(Theme.font(16, .semibold))
                                 .foregroundStyle(Theme.ink)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(Self.source(suggestion.source))
+                                .font(Theme.font(13, .medium))
+                                .foregroundStyle(Theme.muted)
                                 .lineLimit(1)
                         }
-                        .padding(.horizontal, 12)
-                        .frame(height: 34)
-                        .background(Theme.honeyTint, in: Capsule())
+                        Spacer(minLength: 8)
+                        Text("Use")
+                            .font(Theme.font(15, .semibold))
+                            .foregroundStyle(Theme.honeyText)
+                            .padding(.horizontal, 16)
+                            .frame(height: 32)
+                            .background(Theme.honeyTint, in: Capsule())
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("tag-chip-\(index)")
-                    .accessibilityLabel("Use these tags: \(Self.source(suggestion.source))")
+                    .padding(.leading, 14)
+                    .padding(.trailing, 10)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("tag-chip-\(index)")
+                .accessibilityLabel("Use tags from \(Self.source(suggestion.source))")
             }
-            .padding(.vertical, 2)
+        }
+    }
+}
+
+/// Open in for the songs of the Edit sheet: the song, its album and its artist, or the album and its artist, on other
+/// sites. A row near the end, since it's rarely what the sheet is opened for.
+struct TagOpenInRow: View {
+    let subjects: [LinkSubject]
+
+    var body: some View {
+        let sections = OpenIn.sections(subjects)
+        if !sections.isEmpty {
+            Menu {
+                OpenInMenuSections(sections: sections)
+            } label: {
+                HStack {
+                    Text("Open in")
+                        .font(Theme.font(16, .medium))
+                        .foregroundStyle(Theme.ink)
+                    Spacer()
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Theme.muted)
+                }
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("tag-open-in")
         }
     }
 }
