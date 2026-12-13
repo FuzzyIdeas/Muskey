@@ -2309,10 +2309,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         jump.model.play = { [weak self] target, library in
             guard let self else { return }
             log("jump to: playing \(library.urls(target).count) songs")
+            // The library moves to the album of the song or of the album. An artist's songs span many albums.
+            if case .artist = target { return open(library.urls(target), follows: false) }
             open(library.urls(target))
-            // The library moves to the album of the song or of the album, in the view that shows.
-            if case .artist = target { return }
-            if let url = library.urls(target).first { model.library.follow(url) }
         }
         jump.model.queue = { [weak self] target, library in
             self?.log("jump to: adding \(library.urls(target).count) songs to the queue")
@@ -4897,8 +4896,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Plays files or links: dropped on the HUD, pasted, or picked with Open File… and Open URL…, or sent by the tool
     /// or the phone (`fromMac` false). `start` is the song of `urls` that plays first, for files that are no folders,
-    /// like the songs of an album.
-    private func open(_ urls: [URL], fromMac: Bool = true, start: Int = 0) {
+    /// like the songs of an album. With `follows`, the library's riffle moves to the album of the song that plays first,
+    /// while the library shows.
+    private func open(_ urls: [URL], fromMac: Bool = true, start: Int = 0, follows: Bool = true) {
         if fromMac { revealHeadless() }
         withFolders(urls) { [self] urls, folders in
             log("opening \(urls.count == 1 ? (urls[0].isFileURL ? "a file" : "a link") : "\(urls.count) items")\(folders.isEmpty ? "" : " from \(Set(folders.values).count == 1 ? "a folder" : "\(Set(folders.values).count) folders")")")
@@ -4909,6 +4909,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             keptSkipped = false
             filePlayer.open(urls, folders: folders, start: folders.isEmpty ? start : 0)
             raisesHUD = false
+            // A song played from Recents, Jump to, the phone, the tool or a drop moves the riffle to its album, as a click
+            // on its sleeve does. A song that the queue moves on to leaves the riffle where the person left it.
+            let first = folders.isEmpty && urls.indices.contains(start) ? urls[start] : urls.first
+            if follows, let first, first.isFileURL, libraryWindow?.isVisible == true {
+                MainActor.assumeIsolated { model.library.follow(first) }
+            }
         }
     }
 

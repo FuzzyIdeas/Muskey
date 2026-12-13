@@ -326,23 +326,23 @@ struct LibraryArtist: Identifiable, Equatable {
         if view != .artists { view = .artists } else { arrange(switching: true) }
     }
 
-    /// Jump to played a song or an album: the riffle moves to its album as a click on its sleeve moves it, turning a
-    /// turned cover back on the way, and the grid picks it. The view stays as it is, so an album that it doesn't show
+    /// A person played a song or an album (from Jump to, Recents, the phone or the tool): the riffle moves to its album
+    /// as a click on its sleeve moves it, turning a turned cover back on the way, and the grid picks it. The view stays as it is, so an album that it doesn't show
     /// (in Artists under another artist, or in Recents) leaves the library where it was. A turned cover of the same album
     /// stays turned, with the song that plays marked on it.
     func follow(_ url: URL) {
         guard isOpen, view == .albums || view == .artists else { return }
         guard let index = shownIndex(of: url.standardizedFileURL.path) else {
-            return log("albums: the album that Jump to played isn't in \(view == .albums ? "Albums" : "this artist's albums"), so the library stays")
+            return log("albums: the album that plays isn't in \(view == .albums ? "Albums" : "this artist's albums"), so the library stays")
         }
         let album = shown[index]
         guard riffles else {
-            log("albums: \(album.title) picked in the grid after Jump to")
+            log("albums: \(album.title) picked in the grid for the song that plays")
             return select(index)
         }
         // In front and standing still: nothing moves. A flow on its way to another album comes back to it.
         guard index != flow.front || flow.motion.mode != .idle else { return }
-        log("albums: \(album.title) brought to the front after Jump to")
+        log("albums: \(album.title) brought to the front for the song that plays")
         if flow.flippedID != album.id { flow.unflip(animated: true) }
         flow.goTo(index)
     }
