@@ -2564,11 +2564,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The library is the window in front: Muskey is the app in front, with the library as its key or main window and
     /// no other window over it. A hover over the HUD's waveform makes Muskey active while another app's window covers
     /// the library, so `NSApp.isActive` alone can't tell.
-    private var libraryInFront: Bool {
-        guard let window = libraryWindow, window.isVisible, window.isKeyWindow || window.isMainWindow,
-              NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
-        else { return false }
-        return Self.topWindow(over: window.frame) == window.windowNumber
+    private var libraryInFront: Bool { libraryCovered == nil }
+
+    /// Why the library isn't the window in front, for the log, or nil when it is. The HUD docked in the library takes
+    /// the library's level, so it is one of the windows over the library's middle that count as the library.
+    private var libraryCovered: String? {
+        guard let window = libraryWindow, window.isVisible else { return "the library is closed" }
+        guard window.isKeyWindow || window.isMainWindow else { return "the library is neither the key nor the main window" }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier else {
+            return "another app is in front"
+        }
+        let library = Set([window.windowNumber] + (window.childWindows ?? []).map(\.windowNumber))
+        guard let top = Self.topWindow(over: window.frame) else { return "no window shows at the library's middle" }
+        return library.contains(top) ? nil : "another window covers the library"
     }
 
     /// The window of normal level in front at the middle of a frame, from the window server's list, front to back.
@@ -7571,10 +7579,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // The HUD in a library that another app covers comes out over that app, as the hotkey shows it over the app in
         // front, with what it showed in the library.
-        if fromHotkey, let window = panel.dock, state != .idle, !libraryInFront {
+        if fromHotkey, let window = panel.dock, state != .idle, let covered = libraryCovered {
             panel.detach(home: true)
             window.fitHUD(nil, animated: false)
-            log("hotkey: the HUD comes out of the library over the app in front")
+            log("hotkey: the HUD comes out of the library over the app in front (\(covered))")
             return
         }
         switch state {
@@ -12167,10 +12175,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let current = session
         panel.fadeOut { [self] in
             guard session == current else { return }
+            // Hidden first: the library becomes key again as the HUD goes, and a HUD that still counted as shown went
+            // back into it, which left its room empty along the library's bottom.
+            model.shown = false
             // The library gives up the room that the HUD had along its bottom.
             hudLeftLibrary()
             panel.orderOut(nil)
-            model.shown = false
             model.overRecord = false
             model.wave.clearEnd()
         }
