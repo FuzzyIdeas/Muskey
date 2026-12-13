@@ -101,6 +101,14 @@ enum TagTableSelfTest {
         report.check(!adding.canSave, "save: an album that downloads saves once its add ended")
         adding.ready = true
         report.check(adding.canSave, "save: an album whose add ended saves without edits")
+        var known = TagEdit.Tags()
+        known.title = "Low Tide"
+        known.album = "Harbour"
+        let skipped = TagTableModel(mode: .album, rows: [TagTableModel.Row(id: "job-0", url: nil, tags: known, download: .queued)])
+        skipped.setDownload("job-0", .skipped)
+        skipped.set("Harbour (Deluxe)", cells: [TagCell(row: nil, field: .album)])
+        report.check(!skipped.editable(TagCell(row: 0, field: .title)) && !skipped.hasChanges,
+                     "save: a song that the library has already can't be typed into, so Save loses nothing")
 
         // The album's fields
         m = sample()

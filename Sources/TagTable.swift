@@ -761,6 +761,8 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
     func setDownload(_ id: String, _ download: Download?) {
         guard let index = rows.firstIndex(where: { $0.id == id }), rows[index].download != download else { return }
         rows[index].download = download
+        // The add doesn't write a song that the library has already, so what is typed into it would never be saved.
+        if download == .skipped { rows[index].editable = false }
     }
 
     /// The values typed into each row that differ from its file, by row, for the Downloads list to keep.
