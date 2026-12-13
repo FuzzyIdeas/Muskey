@@ -134,7 +134,7 @@ struct JumpRow: Identifiable, Equatable {
 
 /// The search bar of Jump to and its results.
 @MainActor final class JumpModel: ObservableObject {
-    enum Command { case up, down, play, queue, reveal, close }
+    enum Command { case up, down, play, queue, reveal, openIn, close }
     enum Status { case loading, noFolders, ready }
 
     @Published var query = "" {
@@ -160,7 +160,11 @@ struct JumpRow: Identifiable, Equatable {
     var play: (JumpLibrary.Target, JumpLibrary) -> Void = { _, _ in }
     var queue: (JumpLibrary.Target, JumpLibrary) -> Void = { _, _ in }
     var reveal: (JumpLibrary.Target, JumpLibrary) -> Void = { _, _ in }
+    /// ⇧↩: the highlighted result's Open in menu, beside its row, while the search bar stays open.
+    var openIn: (JumpLibrary.Target, JumpLibrary) -> Void = { _, _ in }
     var close: () -> Void = {}
+    /// Where each row is in the panel, for the Open in menu that ⇧↩ opens beside the highlighted one.
+    var rowFrames: [Int: CGRect] = [:]
 
     func reset() {
         query = ""
@@ -224,6 +228,9 @@ struct JumpRow: Identifiable, Equatable {
         case .up:
             guard let selection else { return false }
             self.selection = selection == 0 ? (showsRecent ? nil : 0) : selection - 1
+        case .openIn:
+            guard let selection, rows.indices.contains(selection), let library else { return true }
+            openIn(library.targets[rows[selection].id], library)
         case .play, .queue, .reveal:
             guard let selection, rows.indices.contains(selection), let library else { return true }
             let target = library.targets[rows[selection].id]
@@ -280,6 +287,8 @@ struct JumpRow: Identifiable, Equatable {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.delegate = self
         panel.onReveal = { [weak self] in _ = self?.model.command(.reveal) }
+        panel.onOpenIn = { [weak self] in _ = self?.model.command(.openIn) }
+        model.openIn = { [weak self] target, library in self?.openIn(target, library) }
         panel.contentView = FirstClickHostingView(rootView: JumpView(model: model))
         return panel
     }()
@@ -323,6 +332,14 @@ struct JumpRow: Identifiable, Equatable {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
             onLog("jump to: key \(panel.isKeyWindow), Muskey in front \(NSApp.isActive), first responder \(panel.firstResponder.map { String(describing: type(of: $0)) } ?? "none")")
         }
+    }
+
+    /// The Open in menu of a result beside its row, or under the search bar while the row isn't known.
+    private func openIn(_ target: JumpLibrary.Target, _ library: JumpLibrary) {
+        guard let view = panel.contentView else { return }
+        let row = model.selection.flatMap { model.rowFrames[$0] } ?? CGRect(x: JumpView.margin + 18, y: JumpView.margin, width: 0, height: JumpView.fieldHeight)
+        let point = NSPoint(x: row.minX + 54, y: view.isFlipped ? row.maxY : view.bounds.height - row.maxY)
+        OutLinkMenu.popUp(OpenIn.target(target, in: library), at: point, in: view)
     }
 
     func close() {
@@ -379,6 +396,18 @@ struct JumpRow: Identifiable, Equatable {
 final class JumpKeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     var onReveal: () -> Void = {}
+    var onOpenIn: () -> Void = {}
+
+    /// ⇧↩ opens the highlighted result's Open in menu. Taken before the field, which reads it as Return.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76,
+           event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function]) == .shift
+        {
+            onOpenIn()
+            return
+        }
+        super.sendEvent(event)
+    }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -418,6 +447,8 @@ struct JumpView: View {
     static let height = fieldHeight + 1 + listHeight + 1 + hintsHeight
 
     private var palette: Palette { Palette.of(colorScheme) }
+    /// The row under the pointer, which shows its ↗.
+    @State private var pointerRow: Int?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -497,13 +528,20 @@ struct JumpView: View {
                     .padding(.bottom, 3)
             }
             ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
-                self.row(row, highlighted: model.selection == index)
+                self.row(row, highlighted: model.selection == index, pointer: pointerRow == index)
                     .id(row.id)
                     .contentShape(Rectangle())
                     .onTapGesture { model.click(index) }
                     .onContinuousHover { phase in
-                        if case .active = phase { model.hover(index) }
+                        switch phase {
+                        case .active:
+                            model.hover(index)
+                            pointerRow = index
+                        case .ended:
+                            if pointerRow == index { pointerRow = nil }
+                        }
                     }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.rowFrames[index] = $0 }
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { model.click(index) }
@@ -520,7 +558,13 @@ struct JumpView: View {
         }
     }
 
-    private func row(_ row: JumpRow, highlighted: Bool) -> some View {
+    /// The song, album or artist of a row, for its Open in menu.
+    private func subjects(_ row: JumpRow) -> [LinkSubject] {
+        guard let library = model.library, library.targets.indices.contains(row.id) else { return [] }
+        return OpenIn.target(library.targets[row.id], in: library)
+    }
+
+    private func row(_ row: JumpRow, highlighted: Bool, pointer: Bool) -> some View {
         HStack(spacing: 10) {
             cover(row)
             VStack(alignment: .leading, spacing: 1) {
@@ -533,6 +577,9 @@ struct JumpView: View {
             }
             .lineLimit(1)
             Spacer(minLength: 8)
+            if pointer, !subjects(row).isEmpty {
+                OpenInButton(palette: palette) { subjects(row) }
+            }
             Text(row.pill)
                 .font(.system(size: 10, weight: .semibold, design: .rounded))
                 .foregroundStyle(palette.muted)
@@ -571,6 +618,7 @@ struct JumpView: View {
             hint(["↩"], "play")
             hint(["⌘", "↩"], "show in library")
             hint(["⌥", "↩"], "add to queue")
+            hint(["⇧", "↩"], "open in")
             Spacer(minLength: 0)
         }
         .opacity(0.62)

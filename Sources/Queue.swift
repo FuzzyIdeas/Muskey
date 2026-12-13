@@ -171,6 +171,8 @@ struct QueueView: View {
     @Environment(\.renderingPreview) private var renderingPreview
     @Environment(\.cornerLabelsShown) private var labelsShown
     @State private var closeHovered = false
+    /// The row under the pointer, which shows its ↗ in place of its key and tempo.
+    @State private var hovered: UUID?
     private var closeOpen: Bool { closeHovered || labelsShown }
 
     private var total: Double { songs.compactMap(\.duration).reduce(0, +) }
@@ -246,6 +248,14 @@ struct QueueView: View {
             if let id = ids.first, ids.count == 1 {
                 Button("Play") { play(id) }
                 Button("Play Next") { playNext(id) }
+                if let song = songs.first(where: { $0.id == id }) {
+                    let openIn = OpenIn.item(song)
+                    if !openIn.isEmpty {
+                        Divider()
+                        OpenInMenu(subjects: openIn)
+                        Divider()
+                    }
+                }
             }
             Button(ids.count > 1 ? "Remove \(ids.count) Songs" : "Remove", role: .destructive) { remove(ids) }
         } primaryAction: { ids in
@@ -257,7 +267,21 @@ struct QueueView: View {
     }
 
     private func row(_ song: QueueItem) -> some View {
-        SongRow(song: song, playing: song.id == current, waiting: !song.analysed, compact: compact, palette: palette)
+        let lit = hovered == song.id && !OpenIn.item(song).isEmpty
+        return SongRow(song: song, playing: song.id == current, waiting: !song.analysed, compact: compact, accessoryHidden: lit, accessoryWidth: 20, palette: palette)
+            .overlay(alignment: .trailing) {
+                if lit {
+                    OpenInButton(file: song.file, palette: palette) { OpenIn.item(song) }
+                        .padding(.trailing, 4)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.12), value: lit)
+            .onHover { inside in
+                hovered = inside ? song.id : (hovered == song.id ? nil : hovered)
+                // The links that the file keeps, for the right-click menu.
+                if inside, let file = song.file?.path { Task.detached(priority: .utility) { _ = await SourceLinkFiles.shared.read(file) } }
+            }
     }
 }
 
@@ -270,6 +294,9 @@ struct SongRow: View {
     var compact = false
     /// The remove button of Recents takes the place of the key and the tempo while the pointer is over the row.
     var accessoryHidden = false
+    /// The width that the key and the tempo keep for the buttons that take their place, so the title doesn't run under
+    /// them.
+    var accessoryWidth: CGFloat = 0
     let palette: Palette
     @Environment(\.colorScheme) private var scheme
 
@@ -328,6 +355,7 @@ struct SongRow: View {
                 }
             }
             .opacity(accessoryHidden ? 0 : 1)
+            .frame(minWidth: accessoryWidth, alignment: .trailing)
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 2)
@@ -507,7 +535,7 @@ struct RecentsView: View {
 
     private func row(_ song: QueueItem) -> some View {
         Button { play(song) } label: {
-            SongRow(song: song, compact: compact, accessoryHidden: lit(song), palette: palette)
+            SongRow(song: song, compact: compact, accessoryHidden: lit(song), accessoryWidth: OpenIn.item(song).isEmpty ? 20 : 42, palette: palette)
                 .padding(.vertical, 1)
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(palette.ink.opacity(song.id == selection ? (lit(song) ? 0.16 : 0.12) : lit(song) ? 0.07 : 0)))
@@ -516,32 +544,50 @@ struct RecentsView: View {
         // In the place of the key and the tempo, inside the hover of the row so it stays while the pointer is on it.
         .overlay(alignment: .trailing) {
             if lit(song) {
-                Button { remove(song) } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(removeHovered ? palette.ink : palette.muted)
-                        .frame(width: 20, height: 20)
-                        .background(Circle().fill(palette.ink.opacity(removeHovered ? 0.16 : 0.08)))
-                        .contentShape(Circle())
+                HStack(spacing: 2) {
+                    if !OpenIn.item(song).isEmpty {
+                        OpenInButton(file: song.file, palette: palette) { OpenIn.item(song) }
+                    }
+                    removeButton(song)
                 }
-                .buttonStyle(.plain)
-                .onHover { removeHovered = $0 }
-                .help("Remove from Recents")
                 .padding(.trailing, 7)
                 .transition(.opacity)
             }
         }
         .animation(.easeOut(duration: 0.12), value: lit(song))
-        .onHover { hovered = $0 ? song.id : (hovered == song.id ? nil : hovered) }
+        .onHover { inside in
+            hovered = inside ? song.id : (hovered == song.id ? nil : hovered)
+            // The links that the file keeps, for the right-click menu.
+            if inside, let file = song.file?.path { Task.detached(priority: .utility) { _ = await SourceLinkFiles.shared.read(file) } }
+        }
         .contextMenu {
             Button("Play") { play(song) }
             Button("Add to Queue") { add(song) }
             if let editTags, song.file != nil {
                 Button("Edit Tags…") { editTags(song) }
             }
+            let openIn = OpenIn.item(song)
+            if !openIn.isEmpty {
+                Divider()
+                OpenInMenu(subjects: openIn)
+            }
             Divider()
             Button("Remove from Recents") { remove(song) }
         }
+    }
+
+    private func removeButton(_ song: QueueItem) -> some View {
+        Button { remove(song) } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 8.5, weight: .bold))
+                .foregroundStyle(removeHovered ? palette.ink : palette.muted)
+                .frame(width: 20, height: 20)
+                .background(Circle().fill(palette.ink.opacity(removeHovered ? 0.16 : 0.08)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { removeHovered = $0 }
+        .help("Remove from Recents")
     }
 }
 

@@ -147,6 +147,13 @@ struct AlbumView: View {
                     .opacity(closeHovered || labelsShown ? 0 : 1)
                     .animation(.easeOut(duration: 0.15), value: closeHovered || labelsShown)
                 Spacer(minLength: 0)
+                // The album and its artist on other sites, which the pill of Close album covers too.
+                if !albumSubjects.isEmpty {
+                    OpenInButton(palette: palette) { albumSubjects }
+                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                        .opacity(closeHovered || labelsShown ? 0 : 1)
+                        .animation(.easeOut(duration: 0.15), value: closeHovered || labelsShown)
+                }
                 Color.clear.frame(width: 20, height: 20)
             }
             .overlay(alignment: .trailing) {
@@ -202,18 +209,41 @@ struct AlbumView: View {
         .fixedSize()
     }
 
+    /// The album and its artist, for Open in. Singles and Live are Muskey's own shelves, which have only their artist.
+    private var albumSubjects: [LinkSubject] {
+        OpenIn.album(album.name, artist: album.artist ?? "", shelf: album.shelf != nil)
+    }
+
     private func row(_ song: QueueItem, at index: Int) -> some View {
         let lit = hovered == song.id
+        let openIn = lit && !OpenIn.item(song).isEmpty
         return Button { play(index) } label: {
-            SongRow(song: song, playing: song.url == current, compact: compact, palette: palette)
+            SongRow(song: song, playing: song.url == current, compact: compact, accessoryHidden: openIn, accessoryWidth: 20, palette: palette)
                 .padding(.vertical, 1)
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(palette.ink.opacity(song.id == selection ? (lit ? 0.16 : 0.12) : lit ? 0.07 : 0)))
         }
         .buttonStyle(.plain)
-        .onHover { hovered = $0 ? song.id : (hovered == song.id ? nil : hovered) }
+        .overlay(alignment: .trailing) {
+            if openIn {
+                OpenInButton(file: song.file, palette: palette) { OpenIn.item(song) }
+                    .padding(.trailing, 4)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: openIn)
+        .onHover { inside in
+            hovered = inside ? song.id : (hovered == song.id ? nil : hovered)
+            // The links that the file keeps, for the right-click menu.
+            if inside, let file = song.file?.path { Task.detached(priority: .utility) { _ = await SourceLinkFiles.shared.read(file) } }
+        }
         .contextMenu {
             Button("Play") { play(index) }
+            let openIn = OpenIn.item(song)
+            if !openIn.isEmpty {
+                Divider()
+                OpenInMenu(subjects: openIn)
+            }
             if let editTags, song.file != nil {
                 Divider()
                 Button("Edit Tags…") { editTags(index) }
