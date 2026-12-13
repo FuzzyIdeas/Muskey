@@ -86,8 +86,8 @@ enum TagSuggest {
         return change.isEmpty ? nil : Suggestion(source: .fileName, change: change)
     }
 
-    /// A file name writes `_` for a character that a name can't hold, so `Journey Enter_ Live` names the same song as
-    /// the tag `Journey Enter: Live`, and suggesting it would only put the `_` in the tags.
+    /// A file name writes `_` for a character that a name can't hold, so `Harbour Lights_ Live` names the same song as
+    /// the tag `Harbour Lights: Live`, and suggesting it would only put the `_` in the tags.
     static func sameName(_ fromFile: String, _ tagged: String?) -> Bool {
         guard let tagged else { return false }
         let file = Array(fromFile), tag = Array(tagged)
