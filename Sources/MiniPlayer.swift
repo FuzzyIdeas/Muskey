@@ -511,11 +511,11 @@ struct MiniPlayerView: View {
     }
 
     private var libraryButton: GrooveButton {
-        GrooveButton(symbol: "square.stack", help: "Open the library", label: "Library") { [mini] in mini.onLibrary() }
+        GrooveButton(title: "Library", help: "Open the library", label: "Library") { [mini] in mini.onLibrary() }
     }
 
     private var hideButton: GrooveButton {
-        GrooveButton(symbol: "xmark", help: "Hide the mini player", label: "Hide mini player") { [mini] in mini.onHide() }
+        GrooveButton(title: "Close", help: "Hide the mini player", label: "Close") { [mini] in mini.onHide() }
     }
 
     // MARK: The background

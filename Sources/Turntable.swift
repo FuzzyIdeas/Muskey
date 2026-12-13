@@ -230,7 +230,8 @@ struct RecordActions {
 
 /// A button on the outer part of the record's groove, above or below the cover.
 struct GrooveButton {
-    let symbol: String
+    /// The word laid along the groove.
+    let title: String
     let help: String
     let label: String
     let action: () -> Void
@@ -342,7 +343,7 @@ struct RecordControls: ViewModifier {
                     ZStack {
                         // Under the other buttons, which it never overlaps, so their hover stays theirs.
                         if actions.grooveTop != nil || actions.grooveBottom != nil {
-                            GrooveButtons(top: actions.grooveTop, bottom: actions.grooveBottom, diameter: diameter, glyph: rim * 0.42)
+                            GrooveButtons(top: actions.grooveTop, bottom: actions.grooveBottom, diameter: diameter)
                         }
                         CoverButton(size: cover, glyph: glyph, playing: playing, action: click) { coverHovered = $0 }
                         RimGlyph(symbol: "backward.end.fill", size: rim, help: "Play the previous song", label: "Previous song") { actions.skip(-1) }
@@ -440,15 +441,15 @@ private struct CoverButton: View {
     }
 }
 
-/// The buttons on the outer part of the groove, above and below the cover: an arc of the record's edge with a bare glyph
-/// in it, and the accent red in the arc while the pointer is over it. They keep clear of the cover by an eighth of the
-/// record, so a click a little above or below the cover still plays or pauses. Hover and tooltips go by a view's frame,
-/// which is the whole record here, so the pointer is checked against the arcs, and each tooltip sits on its glyph.
+/// The buttons on the outer part of the groove, above and below the cover: an arc of the record's edge with a word laid
+/// along it, as the iPhone lays the title and the artist on its grooves, and the accent red in the arc while the pointer
+/// is over it. They keep clear of the cover by an eighth of the record, so a click a little above or below the cover
+/// still plays or pauses. Hover and tooltips go by a view's frame, which is the whole record here, so the pointer is
+/// checked against the arcs, and each tooltip sits on its word.
 private struct GrooveButtons: View {
     let top: GrooveButton?
     let bottom: GrooveButton?
     let diameter: CGFloat
-    let glyph: CGFloat
     @Environment(\.colorScheme) private var colorScheme
     /// The arc under the pointer: true for the top one, false for the bottom one.
     @State private var hot: Bool?
@@ -457,10 +458,10 @@ private struct GrooveButtons: View {
     static let inner: CGFloat = 0.75
     /// Degrees on each side of the top or the bottom, which leave previous and next on the sides clear.
     static let half: Double = 40
-    /// Where the glyphs sit, against the record's radius: halfway across the arc.
-    static let glyphRadius: CGFloat = (1 + inner) / 2
-    /// The glyphs' size against the arc's width, which leaves a margin on both sides of them.
-    static let glyphShare: CGFloat = 0.45
+    /// Where the words sit, against the record's radius: halfway across the arc.
+    static let textRadius: CGFloat = (1 + inner) / 2
+    /// The words' size against the arc's width, which leaves a margin on both sides of them.
+    static let textShare: CGFloat = 0.5
 
     private func shape(top: Bool) -> GrooveArcShape { GrooveArcShape(inner: Self.inner, top: top, half: Self.half) }
 
@@ -488,15 +489,19 @@ private struct GrooveButtons: View {
 
     private func arc(_ button: GrooveButton, top: Bool) -> some View {
         let lit = hot == top
+        let band = diameter * (1 - Self.inner) / 2
+        let radius = diameter / 2 * Self.textRadius
         return Button(action: button.action) {
             ZStack {
                 shape(top: top).fill(StripColors.tint(.red, strong: true, colorScheme).opacity(lit ? 0.55 : 0))
-                Image(systemName: button.symbol)
-                    .font(.system(size: min(glyph, diameter * (1 - Self.inner) / 2 * Self.glyphShare), weight: .bold))
-                    .foregroundStyle(.white.opacity(lit ? 1 : 0.85))
+                ArcLabel(text: button.title, radius: radius, size: band * Self.textShare, top: top, color: .white.opacity(lit ? 1 : 0.85))
                     .shadow(color: .black.opacity(0.4), radius: 2)
+                // The letters of the word are offset from the middle of the record, so the tooltip gets a frame of its
+                // own over the word.
+                Color.clear
+                    .frame(width: radius * 0.8, height: band)
                     .help(button.help)
-                    .offset(y: (top ? -1 : 1) * diameter / 2 * Self.glyphRadius)
+                    .offset(y: (top ? -1 : 1) * radius)
             }
             .frame(width: diameter, height: diameter)
             .contentShape(shape(top: top))
@@ -504,6 +509,43 @@ private struct GrooveButtons: View {
         .buttonStyle(.plain)
         .focusable(false)
         .accessibilityLabel(button.label)
+    }
+}
+
+/// Text laid along an arc of a circle, upright at the top or the bottom, in the bold rounded type of the iPhone's title
+/// and artist on the grooves (`ArcText` in the iPhone app). The words are short and always fit their arc.
+private struct ArcLabel: View {
+    let text: String
+    let radius: CGFloat
+    let size: CGFloat
+    let top: Bool
+    let color: Color
+
+    private var font: NSFont {
+        let base = NSFont.systemFont(ofSize: size, weight: .bold)
+        return base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? base
+    }
+
+    var body: some View {
+        let font = font
+        let tracking = size * 0.07
+        let glyphs = text.map { character in
+            (character: String(character), width: (String(character) as NSString).size(withAttributes: [.font: font]).width + tracking)
+        }
+        let total = glyphs.reduce(0) { $0 + $1.width }
+        ZStack {
+            ForEach(glyphs.indices, id: \.self) { i in
+                let along = glyphs[..<i].reduce(0) { $0 + $1.width } + glyphs[i].width / 2 - total / 2
+                let phi = top ? -.pi / 2 + along / radius : .pi / 2 - along / radius
+                Text(glyphs[i].character)
+                    .font(Font(font as CTFont))
+                    .foregroundStyle(color)
+                    .fixedSize()
+                    .rotationEffect(.radians(top ? phi + .pi / 2 : phi - .pi / 2))
+                    .offset(x: cos(phi) * radius, y: sin(phi) * radius)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
