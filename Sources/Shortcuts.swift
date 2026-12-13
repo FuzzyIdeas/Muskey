@@ -52,7 +52,9 @@ struct ShortcutsSheet: View {
         case gesture(String, symbol: String)
     }
 
-    private static let width: CGFloat = 226
+    /// Three columns of this width, their spacing and the sheet's padding make 850 points, which fits in the glass of
+    /// the HUD docked in the library (880 points). A name too long for its column takes a second line.
+    private static let width: CGFloat = 262
 
     private var columns: [[KeyGroup]] {
         let stems = "1–\(Stem.shown.count)"
@@ -230,9 +232,7 @@ struct ShortcutsSheet: View {
                     // on one line.
                     ForEach(column) { GroupTile(group: $0, fills: $0.id == column.last?.id, palette: palette) }
                 }
-                // As wide as its widest group, the mouse and trackpad's chips with their words included.
-                .frame(minWidth: Self.width)
-                .fixedSize(horizontal: true, vertical: false)
+                .frame(width: Self.width)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -267,6 +267,7 @@ struct ShortcutsSheet: View {
                             HStack(spacing: 3) {
                                 ForEach(Array(row.caps.enumerated()), id: \.offset) { _, cap in capView(cap) }
                             }
+                            .fixedSize()
                             .gridColumnAlignment(.trailing)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(row.name)
@@ -278,7 +279,9 @@ struct ShortcutsSheet: View {
                                         .foregroundStyle(palette.muted.opacity(0.75))
                                 }
                             }
-                            .fixedSize()
+                            .fixedSize(horizontal: false, vertical: true)
+                            // The names take what the keycaps leave of the column, and wrap only past that.
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                 }
