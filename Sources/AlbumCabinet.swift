@@ -3545,6 +3545,7 @@ final class CabinetInputView: NSView {
         ("flipped-nocover", 6, false, .ready, .albums, .artist), ("flipped-picked", 6, true, .ready, .albums, .artist),
         ("artists-flipped", 1, true, .ready, .artists, .artist),
         ("artists-grid-flipped", 3, true, .ready, .artists, .artist), ("artists-grid-flipping", 3, true, .ready, .artists, .artist),
+        ("artists-grid-initials", 0, true, .ready, .artists, .artist),
     ]
     // The front cover turned over to its songs, or held part of the way, as `--cover-flipped` holds it in the window.
     let turned = ["flipped": 1.0, "flipping": 0.4, "flipped-nocover": 1, "flipped-picked": 1, "artists-flipped": 1, "artists-grid-flipped": 1,
@@ -3553,7 +3554,9 @@ final class CabinetInputView: NSView {
     let counts = ["few": 9, "few-riffle": 9, "few-start": 9, "five": 5, "three": 3]
     // The artist picked in Artists: Mira Vale has three albums, Kite Theory eight and Ana Ruiz one.
     let picked = ["artists-grid": "kite theory", "artists-grid-riffle": "kite theory", "artists-grid-one": "ana ruiz",
-                  "artists-grid-flipped": "kite theory", "artists-grid-flipping": "kite theory"]
+                  "artists-grid-flipped": "kite theory", "artists-grid-flipping": "kite theory",
+                  // Open Water has no cover, so the record of Tall Pines shows their initials.
+                  "artists-grid-initials": "tall pines"]
     let only = TestFlags.value("--render-only")
     // Plays that differ from album to album, for Most played.
     AlbumCabinetModel.renderPlays = { album in album.id.utf8.reduce(7) { ($0 &* 33 &+ Int($1)) % 977 } * 3 }
