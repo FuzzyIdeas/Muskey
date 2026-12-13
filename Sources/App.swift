@@ -7754,7 +7754,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
         let windows = NSApp.windows.filter { $0.isVisible && $0.screen != nil && $0.styleMask.contains(.titled) }
         if !windows.isEmpty {
-            log("reopen: \(windows.map { $0.title.isEmpty ? "untitled window" : $0.title }.joined(separator: ", ")) already shows")
+            log("reopen: \(windows.map { $0.title.isEmpty ? "untitled window" : $0.title }.joined(separator: ", ")) already shows, brought to the front")
+            // An open from the Dock, Spotlight or Finder makes Muskey active without raising a window that sits behind
+            // other apps' windows, so the windows come forward from the back one to the front one, keeping their order.
+            let ordered = NSApp.orderedWindows.filter { windows.contains($0) }
+            for window in ordered.reversed() { window.orderFront(nil) }
+            ordered.first?.makeKey()
             return false
         }
         log("reopen: showing the library")
