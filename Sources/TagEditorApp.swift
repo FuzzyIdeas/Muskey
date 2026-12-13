@@ -20,7 +20,10 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
             songs.append((url, tags))
         }
         let mode: TagTableModel.Mode = album && urls.count > 1 ? .album : .songs
-        let table = TagTableModel(mode: mode, rows: TagTableModel.rows(songs, mode: mode))
+        // One song shows every field in the sheet's inspector, and an album its shared fields there.
+        let one = mode == .songs && urls.count == 1
+        let table = TagTableModel(mode: mode, rows: TagTableModel.rows(songs, mode: mode), columns: one ? inspectorFields : nil)
+        table.stacked = one || mode == .album
         table.from = shelf
         // The songs that are the only one of their album offer Single, Live and Album.
         if mode == .songs {
@@ -28,11 +31,27 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
             let alone = MacAlbums.alone(urls, index: index, tags: await WebLibrary.shared.albumTags(index).tags)
             table.alone = Set(table.rows.filter { row in row.url.map { alone.contains(realPath($0.path)) } ?? false }.map(\.id))
         }
-        if mode == .album, let first = urls.first, let cover = await TagEdit.cover(of: first) { table.coverImage = NSImage(data: cover) }
+        if mode == .album || one, let first = urls.first, let cover = await TagEdit.cover(of: first) { table.coverImage = NSImage(data: cover) }
         // One song is named by its title. Several songs that aren't an album are the songs of Singles or Live, named by
         // their shelf.
         let name = mode == .album || urls.count > 1 ? title : songs.first?.tags.title ?? title
-        return TagSheetModel(table: table, title: name)
+        let sheet = TagSheetModel(table: table, title: name)
+        if table.stacked, let first = songs.first(where: \.tags.editable) { suggest(sheet, for: first.url, tags: first.tags) }
+        return sheet
+    }
+
+    /// The fields of one song in the tag sheet's inspector, in the order of the iPhone's and the web remote's.
+    static let inspectorFields: [TagField] = [.title, .track, .artist, .album, .albumArtist, .year, .genre]
+
+    /// The suggestions of the file name, the page and Noiseblend for the sheet's inspector, read after the sheet shows,
+    /// since Noiseblend can take a second to answer. An album gets those of its first song, for its shared fields.
+    private static func suggest(_ sheet: TagSheetModel, for url: URL, tags: TagEdit.Tags) {
+        Task { @MainActor in
+            let found = await TagSuggest.suggest(for: url, tags: tags, online: Preferences.shared.onlineKeys)
+            sheet.suggestions = found.filter { sheet.table.offers($0.change) }.sorted { rank($0.source) > rank($1.source) }
+            if !sheet.suggestions.isEmpty, TagSheet.shared.sheet === sheet { TagSheet.shared.resize() }
+            log.info("tags: \(sheet.suggestions.count) suggestions for the tag sheet")
+        }
     }
 
     /// An image dropped or pasted on a sleeve: the cover of every song of the album, as one change that ⌘Z in the tag

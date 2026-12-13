@@ -402,6 +402,8 @@ struct TagCellView: View {
     let palette: Palette
     /// The album's fields above the table, which are larger and boxed.
     var boxed = false
+    /// A field of the tag sheet's inspector, whose block shows where its value goes, so an empty one has no outline.
+    var plain = false
     @Environment(\.renderingPreview) private var renderingPreview
     @Environment(\.colorScheme) private var colorScheme
 
@@ -412,7 +414,7 @@ struct TagCellView: View {
         // The light glass is close to white, so its fills need more ink to show.
         let light = colorScheme == .light
         // An empty cell that takes a value looks like a field to type into.
-        let empty = cell.row != nil && model.editable(cell) && model.value(cell).isEmpty && !model.mixed(cell)
+        let empty = !plain && cell.row != nil && model.editable(cell) && model.value(cell).isEmpty && !model.mixed(cell)
         ZStack(alignment: cell.field == .track ? .trailing : .leading) {
             RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(changed ? TagGrid.changed.opacity(light ? 0.28 : 0.2) : selected ? palette.ink.opacity(light ? 0.12 : 0.1)

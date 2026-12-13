@@ -43,6 +43,7 @@ import SwiftUI
         // and a title being typed.
         do {
             let table = TagTableModel(mode: .album, rows: albumRows())
+            table.stacked = true
             table.coverImage = cover
             table.set("2020", cells: [TagCell(row: nil, field: .year)])
             table.set("June Harlow", cells: [TagCell(row: 3, field: .artist)])
@@ -54,6 +55,7 @@ import SwiftUI
 
             // Typing into a cell, with several cells of the column selected.
             let typing = TagTableModel(mode: .album, rows: albumRows())
+            typing.stacked = true
             typing.coverImage = cover
             typing.drag(from: TagCell(row: 2, field: .artist), to: TagCell(row: 5, field: .artist))
             typing.type("M")
@@ -65,6 +67,7 @@ import SwiftUI
 
             // Two rows dragged to a new place, and the numbers of the songs after an earlier move.
             let dragging = TagTableModel(mode: .album, rows: albumRows())
+            dragging.stacked = true
             dragging.coverImage = cover
             dragging.moveRows([8], to: 2)
             dragging.selectRows([5, 6])
@@ -89,6 +92,61 @@ import SwiftUI
             write(TagSheetView(sheet: fewSheet, table: few)
                 .frame(width: TagSheet.width + TagSheet.margin * 2, height: TagSheet.height(for: fewSheet) + TagSheet.margin * 2)
                 .background(backdrop(scheme)), "tags-sheet-songs", scheme)
+        }
+
+        // ⌘I's inspector for a recording, for a single downloaded from a video with what its file name and Noiseblend
+        // suggest, and for three songs of an album with a lower-case name.
+        do {
+            func one(_ tags: TagEdit.Tags, alone: Bool) -> TagTableModel {
+                var tags = tags
+                tags.format = "m4a"
+                tags.editable = true
+                let row = TagTableModel.Row(id: "one", url: URL(fileURLWithPath: "/music/one.m4a"), tags: tags)
+                let table = TagTableModel(mode: .songs, rows: [row], columns: TagEditorApp.inspectorFields)
+                table.stacked = true
+                if alone { table.alone = [row.id] }
+                return table
+            }
+            func inspect(_ table: TagTableModel, _ suggestions: [TagSuggest.Suggestion], _ name: String) {
+                let sheet = TagSheetModel(table: table, title: table.rows.count == 1 ? table.rows[0].value(.title) : "Northern Lines")
+                sheet.suggestions = suggestions
+                write(TagSheetView(sheet: sheet, table: table)
+                    .frame(width: TagSheet.width + TagSheet.margin * 2, height: TagSheet.height(for: sheet) + TagSheet.margin * 2)
+                    .background(backdrop(scheme)), name, scheme)
+            }
+
+            var recording = TagEdit.Tags()
+            recording.artist = "Recordings"
+            inspect(one(recording, alone: false), [TagSuggest.Suggestion(source: .fileName, change: TagEdit.Change(title: "Recording 2026-12-12 16.38.05"))],
+                  "tags-inspector-recording")
+
+            var video = TagEdit.Tags()
+            video.title = "Ada Vale - Glass Harbour (Live at the Roundhouse) [Official Video]"
+            video.artist = "AdaValeVEVO"
+            video.year = "2023"
+            let single = one(video, alone: true)
+            single.coverImage = cover
+            single.click(TagCell(row: 0, field: .artist))
+            inspect(single, [TagSuggest.Suggestion(source: .fileName, change: TagEdit.Change(title: "Glass Harbour (Live at the Roundhouse)", artist: "Ada Vale")),
+                           TagSuggest.Suggestion(source: .noiseblend, change: TagEdit.Change(title: "Glass Harbour (Live at the Roundhouse)", artist: "Ada Vale",
+                                                                                             album: "Lantern Days", track: 4, trackCount: 11, year: "2019"))],
+                  "tags-inspector-single")
+
+            let three = ["Tidewater", "Paper Lantern", "Signal Hill"].enumerated().map { index, title in
+                var tags = TagEdit.Tags()
+                tags.title = title
+                tags.artist = index == 1 ? "The Quiet Arcs, Mira Ondes" : "The Quiet Arcs"
+                tags.album = "northern lines"
+                tags.albumArtist = "The Quiet Arcs"
+                tags.track = index + 2
+                tags.format = "m4a"
+                tags.editable = true
+                return TagTableModel.Row(id: "\(index)", url: URL(fileURLWithPath: "/music/The Quiet Arcs/northern lines/\(title).m4a"), tags: tags)
+            }
+            let album = TagTableModel(mode: .album, rows: three)
+            album.stacked = true
+            album.coverImage = cover
+            inspect(album, [TagSuggest.Suggestion(source: .noiseblend, change: TagEdit.Change(album: "Northern Lines", year: "2021"))], "tags-inspector-album")
         }
 
         // An album that downloads into the library: six songs done, two downloading, one queued and one that the library

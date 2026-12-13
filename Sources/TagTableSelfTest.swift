@@ -13,6 +13,7 @@ enum TagTableSelfTest {
             defer { try? FileManager.default.removeItem(at: root) }
             model(report)
             shelfSheet(report)
+            inspector(report)
             do {
                 try await files(root, report)
                 try await waiting(root, report)
@@ -45,6 +46,57 @@ enum TagTableSelfTest {
         let rows = [("Slow Signal", "June Harlow", 1), ("Low Tide", "June Harlow", 2), ("Paper Moon", "Mira Vale", 3), ("Lighthouse", "Dorian Sage", 4)]
             .map { TagTableModel.Row(id: $0.0, url: URL(fileURLWithPath: "/music/\($0.0).m4a"), tags: tags($0.0, $0.1, track: $0.2)) }
         return TagTableModel(mode: mode, rows: rows)
+    }
+
+    // MARK: The inspector
+
+    /// ⌘I's inspector: the arrows step through fields that stand in a column, and Use of a suggestion fills them in as
+    /// one step of ⌘Z.
+    @MainActor private static func inspector(_ report: TagEditSelfTest.Report) {
+        let fields: [TagField] = [.title, .track, .artist, .album, .albumArtist, .year, .genre]
+        let row = TagTableModel.Row(id: "one", url: URL(fileURLWithPath: "/music/one.m4a"), tags: tags("Ada Vale - Glass Harbour", "AdaValeVEVO", track: nil))
+        let one = TagTableModel(mode: .songs, rows: [row], columns: fields)
+        one.stacked = true
+        report.check(one.active == TagCell(row: 0, field: .title), "inspector: one song starts on its title")
+        one.move(0, 1)
+        one.move(0, 1)
+        report.check(one.active == TagCell(row: 0, field: .artist), "inspector: ↓ steps down the fields of one song")
+        one.move(1, 0)
+        report.check(one.active == TagCell(row: 0, field: .artist), "inspector: → leaves the field alone")
+        for _ in 0 ..< 5 { one.move(0, -1) }
+        report.check(one.active == TagCell(row: 0, field: .title), "inspector: ↑ stops at the first field")
+        one.next()
+        report.check(one.active == TagCell(row: 0, field: .track), "inspector: ⇥ goes to the next field")
+
+        let suggestion = TagEdit.Change(title: "Glass Harbour", artist: "Ada Vale", album: "Lantern Days", track: 4)
+        report.check(one.offers(suggestion), "inspector: a suggestion with other values is offered")
+        one.accept(suggestion)
+        report.check(one.rows[0].value(.title) == "Glass Harbour" && one.rows[0].value(.artist) == "Ada Vale" && one.rows[0].value(.album) == "Lantern Days"
+            && one.rows[0].value(.track) == "4" && one.rows[0].value(.year) == "2014", "inspector: Use fills in the suggested fields and keeps the others")
+        report.check(!one.offers(suggestion), "inspector: a suggestion that was used offers nothing more")
+        one.undo()
+        report.check(one.rows[0].value(.title) == "Ada Vale - Glass Harbour" && one.rows[0].value(.artist) == "AdaValeVEVO" && one.edits().isEmpty,
+                     "inspector: one ⌘Z takes back the whole suggestion")
+
+        let album = sample()
+        album.stacked = true
+        album.click(TagCell(row: nil, field: .album))
+        album.move(0, 1)
+        report.check(album.active == TagCell(row: nil, field: .albumArtist), "inspector: ↓ steps down the album's fields")
+        album.move(0, 1)
+        album.move(0, 1)
+        album.move(0, 1)
+        report.check(album.active == TagCell(row: 0, field: .title), "inspector: ↓ from the last album field goes to the first song's title")
+        album.move(0, -1)
+        report.check(album.active == TagCell(row: nil, field: .genre), "inspector: ↑ from the first song goes to the last album field")
+        album.click(TagCell(row: 1, field: .artist))
+        album.move(0, 1)
+        report.check(album.active == TagCell(row: 2, field: .artist), "inspector: the songs' table keeps its arrows")
+        album.accept(TagEdit.Change(title: "Not for an album", album: "Harbour (Deluxe)", year: "2015"))
+        report.check(album.rows.allSatisfy { $0.value(.album) == "Harbour (Deluxe)" && $0.value(.year) == "2015" } && album.rows[0].value(.title) == "Slow Signal",
+                     "inspector: Use on an album fills in only the album's fields, in every song")
+        album.undo()
+        report.check(album.rows.allSatisfy { $0.value(.album) == "Harbour" && $0.value(.year) == "2014" }, "inspector: one ⌘Z takes back the album's suggestion")
     }
 
     // MARK: The sheet of a shelf

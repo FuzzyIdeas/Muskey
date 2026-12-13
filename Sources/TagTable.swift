@@ -190,6 +190,10 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
     /// Singles or Live, for the sheet of a shelf of the library. Most of its songs sit there because they are alone in
     /// their album, not because of their album tag.
     var from: AlbumShelf?
+    /// The fields stand in a column, one under the other, as the tag sheet's inspector shows the album's fields and the
+    /// fields of one song: ↑ and ↓ step through them, ↓ from the last of the album's fields goes to the first song, and
+    /// ← and → leave them alone.
+    var stacked = false
 
     /// The cell that a shift-click or a drag extends the selection from.
     private var anchor: TagCell?
@@ -357,6 +361,7 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
     func move(_ dx: Int, _ dy: Int, extend: Bool = false) {
         if editing != nil { endEditing() }
         guard let from = active else { return select(order.first) }
+        if stacked, let to = stackedMove(from, dy: dy, extend: extend) { return select(to) }
         var to = from
         if let row = from.row {
             let column = columns.firstIndex(of: from.field) ?? 0
@@ -380,6 +385,22 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         } else {
             select(to)
         }
+    }
+
+    /// The arrows over fields that stand in a column. Nil for the rows of an album's table, which move as a grid.
+    private func stackedMove(_ from: TagCell, dy: Int, extend: Bool) -> TagCell? {
+        let title = columns.contains(.title) ? TagField.title : columns[0]
+        if from.row == nil {
+            guard let index = albumFields.firstIndex(of: from.field), dy != 0 else { return from }
+            if index + dy >= albumFields.count, !rows.isEmpty { return TagCell(row: 0, field: title) }
+            return TagCell(row: nil, field: albumFields[min(max(index + dy, 0), albumFields.count - 1)])
+        }
+        if albumFields.isEmpty, rows.count == 1 {
+            guard let index = columns.firstIndex(of: from.field), dy != 0 else { return from }
+            return TagCell(row: 0, field: columns[min(max(index + dy, 0), columns.count - 1)])
+        }
+        if from.row == 0, dy < 0, !extend, let last = albumFields.last { return TagCell(row: nil, field: last) }
+        return nil
     }
 
     private func select(_ cell: TagCell?) {
@@ -695,6 +716,29 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
     }
 
     // MARK: Suggestions
+
+    /// The cells that a suggestion of the tag sheet fills: the album's fields of an album, or the fields of its one song.
+    var suggestedCells: [TagCell] {
+        albumFields.isEmpty ? (rows.count == 1 ? columns.map { TagCell(row: 0, field: $0) } : []) : albumFields.map { TagCell(row: nil, field: $0) }
+    }
+
+    /// The suggestion has a value that differs from the cell's.
+    func offers(_ change: TagEdit.Change) -> Bool {
+        suggestedCells.contains { cell in
+            guard let value = cell.field.value(of: change), !value.isEmpty else { return false }
+            return TagEdit.clean(value) != TagEdit.clean(self.value(cell))
+        }
+    }
+
+    /// Use of a suggestion: its values go into the cells of `suggestedCells`, as one step that ⌘Z takes back.
+    func accept(_ change: TagEdit.Change) {
+        if editing != nil { endEditing() }
+        set(suggestedCells.compactMap { cell in
+            guard let value = cell.field.value(of: change), !value.isEmpty else { return nil }
+            return (cell, value)
+        })
+        log("tag table: took a suggestion")
+    }
 
     /// The suggestions of a row, best first: Noiseblend's match, the page, then the file name. Each field takes the
     /// value of the best suggestion that has one.

@@ -33,6 +33,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     @Published var ready = false
     /// Escape was pressed once over changes that aren't saved.
     var warned = false
+    /// What the file name, the page and Noiseblend suggest for the inspector's fields, each with Use.
+    @Published var suggestions: [TagSuggest.Suggestion] = []
 
     init(table: TagTableModel, title: String, kind: Kind = .edit) {
         self.table = table
@@ -41,6 +43,9 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     }
 
     var review: Bool { if case .review = kind { true } else { false } }
+    /// ⌘I's sheet of one song or of an album, which shows its fields as an inspector: their names in a column and the
+    /// values beside them.
+    var inspects: Bool { kind == .edit && table.stacked }
     /// The add of an album that downloads.
     var jobID: String? {
         switch kind {
@@ -94,7 +99,32 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
 
     var isShown: Bool { panel?.isVisible == true }
 
+    static let inspectorRow: CGFloat = 30
+    static let inspectorPadding: CGFloat = 14
+    static let coverSize: CGFloat = 86
+    /// Wide enough for "Album artist" and "Noiseblend".
+    static let nameWidth: CGFloat = 76
+
+    /// The fields' rows of the inspector, with Release for a song that is the only one of its album.
+    static func inspectorRows(_ table: TagTableModel) -> Int {
+        table.suggestedCells.count + (table.releaseRows.isEmpty ? 0 : 1)
+    }
+
+    /// The cover beside the blocks of suggestions and fields.
+    static func inspectorHeight(for sheet: TagSheetModel) -> CGFloat {
+        let fields = CGFloat(inspectorRows(sheet.table)) * inspectorRow
+        let suggestions = sheet.suggestions.isEmpty ? 0 : CGFloat(sheet.suggestions.count) * inspectorRow + 8
+        return max(coverSize, fields + suggestions) + inspectorPadding * 2
+    }
+
     static func height(for sheet: TagSheetModel) -> CGFloat {
+        if sheet.inspects {
+            var height = inspectorHeight(for: sheet)
+            if sheet.table.mode == .album {
+                height += 1 + TagGrid.headerHeight + 1 + CGFloat(max(min(sheet.table.rows.count, 12), 3)) * TagGrid.rowHeight + 8
+            }
+            return height + 1 + footerHeight
+        }
         let top = sheet.table.mode == .album ? headerHeight : titleHeight
         let rows = CGFloat(max(min(sheet.table.rows.count, 12), 3)) * TagGrid.rowHeight
         return top + 1 + TagGrid.headerHeight + 1 + rows + 8 + 1 + footerHeight
@@ -194,7 +224,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     }
 
     func setCover(_ data: Data) {
-        guard let sheet, sheet.table.mode == .album else { return }
+        guard let sheet, sheet.table.mode == .album || sheet.inspects else { return }
         if !sheet.table.setCover(data) { sheet.notice = "That image can't be read" }
     }
 
@@ -340,12 +370,17 @@ struct TagSheetView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if table.mode == .album { header } else { titleRow }
-            Rectangle().fill(palette.ink.opacity(0.08)).frame(height: 1)
-            TagGridView(model: table, palette: palette, width: TagSheet.width - 16, review: sheet.downloads, retry: { TagSheet.shared.retry($0) },
-                        actions: actions)
-                .padding(.horizontal, 8)
-                .padding(.bottom, 8)
+            if sheet.inspects {
+                inspector
+                if table.mode == .album {
+                    Rectangle().fill(palette.ink.opacity(0.08)).frame(height: 1)
+                    grid
+                }
+            } else {
+                if table.mode == .album { header } else { titleRow }
+                Rectangle().fill(palette.ink.opacity(0.08)).frame(height: 1)
+                grid
+            }
             Rectangle().fill(palette.ink.opacity(0.08)).frame(height: 1)
             footer
         }
@@ -354,6 +389,182 @@ struct TagSheetView: View {
         .padding(TagSheet.margin)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
+
+    private var grid: some View {
+        TagGridView(model: table, palette: palette, width: TagSheet.width - 16, review: sheet.downloads, retry: { TagSheet.shared.retry($0) },
+                    actions: actions)
+            .padding(.horizontal, 8)
+            .padding(.bottom, 8)
+    }
+
+    // MARK: Inspector
+
+    /// The cover, then the suggestions and the fields in blocks beside it: each row names its field in a column, with
+    /// the value beside the name.
+    private var inspector: some View {
+        HStack(alignment: .top, spacing: 16) {
+            cover
+            VStack(spacing: 8) {
+                if !sheet.suggestions.isEmpty {
+                    block {
+                        ForEach(Array(sheet.suggestions.enumerated()), id: \.offset) { index, suggestion in
+                            suggestionRow(suggestion, first: index == 0)
+                        }
+                    }
+                }
+                block {
+                    ForEach(Array(table.suggestedCells.enumerated()), id: \.element) { index, cell in
+                        inspectorRow(cell, first: index == 0)
+                    }
+                    if !table.releaseRows.isEmpty {
+                        HStack(spacing: 8) {
+                            name("Release")
+                            releases(named: false)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 8)
+                        .frame(height: TagSheet.inspectorRow)
+                        .overlay(alignment: .top) { separator }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, TagSheet.inspectorPadding)
+        .frame(height: TagSheet.inspectorHeight(for: sheet), alignment: .top)
+        // One song has no table, so the keys of its fields go to a grid input of no size, which takes no clicks.
+        .background(alignment: .topLeading) {
+            if !renderingPreview, table.mode != .album {
+                TagGridInput(model: table, layout: TagGrid.layout(table, width: 0, review: false), actions: actions)
+                    .frame(width: 0, height: 0)
+            }
+        }
+    }
+
+    private func block(@ViewBuilder _ content: () -> some View) -> some View {
+        VStack(spacing: 0) { content() }
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.ink.opacity(colorScheme == .light ? 0.05 : 0.06)))
+    }
+
+    /// The line between two rows of a block, which starts at the values.
+    private var separator: some View {
+        Rectangle()
+            .fill(palette.ink.opacity(0.08))
+            .frame(height: 1)
+            .padding(.leading, TagSheet.nameWidth + 16)
+    }
+
+    private func name(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+            .foregroundStyle(palette.muted)
+            .lineLimit(1)
+            .frame(width: TagSheet.nameWidth, alignment: .trailing)
+    }
+
+    private func inspectorRow(_ cell: TagCell, first: Bool) -> some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                name(cell.field == .track ? "Track" : cell.field.title)
+                TagCellView(model: table, cell: cell, palette: palette, plain: true)
+                    .frame(height: 24)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                table.click(cell)
+                table.beginEdit()
+            }
+            .simultaneousGesture(TapGesture().onEnded {
+                let flags = NSEvent.modifierFlags
+                table.click(cell, shift: flags.contains(.shift), command: flags.contains(.command))
+                table.focusGrid()
+            })
+            .contextMenu { cellMenu(cell) }
+            if cell.field == .album, table.releaseRows.isEmpty {
+                shelves(named: false)
+            }
+            if cell.field == .title, let row = cell.row, table.rows.indices.contains(row), let failure = table.rows[row].failure {
+                Text(failure)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(StripColors.text(.red, colorScheme))
+                    .lineLimit(1)
+                    .padding(.horizontal, 9)
+                    .frame(height: 20)
+                    .background(Capsule().fill(StripColors.tint(.red, strong: false, colorScheme)))
+                    .fixedSize()
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: TagSheet.inspectorRow)
+        .overlay(alignment: .top) { if !first { separator } }
+    }
+
+    /// Copy, Paste and Clear for the field that was right-clicked, as the table's menu has them.
+    @ViewBuilder private func cellMenu(_ cell: TagCell) -> some View {
+        Button("Copy") {
+            if !table.selection.contains(cell) { table.click(cell) }
+            TagGridKeys.copy(table)
+        }
+        Button("Paste") {
+            if !table.selection.contains(cell) { table.click(cell) }
+            TagGridKeys.paste(table, actions: actions)
+        }
+        Button("Clear") {
+            if !table.selection.contains(cell) { table.click(cell) }
+            table.clearSelection()
+        }
+    }
+
+    static func source(_ source: TagSuggest.Suggestion.Source) -> String {
+        switch source {
+        case .fileName: "File name"
+        case .page: "Web page"
+        case .noiseblend: "Noiseblend"
+        }
+    }
+
+    /// Where a suggestion comes from, the values that it fills, and Use, which fills them in as one step of ⌘Z.
+    private func suggestionRow(_ suggestion: TagSuggest.Suggestion, first: Bool) -> some View {
+        let values = table.suggestedCells.compactMap { cell -> String? in
+            guard let value = cell.field.value(of: suggestion.change)?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
+            return cell.field == .track ? "#\(value)" : value
+        }
+        return Button {
+            table.accept(suggestion.change)
+            if let url = suggestion.cover {
+                Task { @MainActor in
+                    if let (data, _) = try? await URLSession.shared.data(from: url) { TagSheet.shared.setCover(data) }
+                }
+            }
+            table.focusGrid()
+        } label: {
+            HStack(spacing: 8) {
+                name(Self.source(suggestion.source))
+                Text(values.joined(separator: " · "))
+                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.horizontal, 7)
+                Spacer(minLength: 8)
+                Text("Use")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(palette.ink)
+                    .padding(.horizontal, 10)
+                    .frame(height: 20)
+                    .background(Capsule().fill(palette.ink.opacity(0.1)))
+            }
+            .padding(.horizontal, 8)
+            .frame(height: TagSheet.inspectorRow)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .help("Fill in the tags from \(Self.source(suggestion.source))")
+        .overlay(alignment: .top) { if !first { separator } }
+    }
+
+    // MARK: Header
 
     private var header: some View {
         HStack(alignment: .top, spacing: 16) {
@@ -500,17 +711,62 @@ struct TagSheetView: View {
     }
 
     private var footer: some View {
-        buttons
-            .padding(.horizontal, 16)
-            .frame(height: TagSheet.footerHeight)
+        Group {
+            if case .edit = sheet.kind { halves } else { buttons }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: TagSheet.footerHeight)
+    }
+
+    /// ⌘I's footer: Cancel and Save share the width, after the notice and, for songs in a table, their Album pills.
+    private var halves: some View {
+        HStack(spacing: 8) {
+            if !sheet.inspects {
+                if !table.releaseRows.isEmpty { releases() } else { shelves() }
+            }
+            if let notice = sheet.notice { noticePill(notice) }
+            wideButton("Cancel", key: escape, cancel: true, enabled: true) { TagSheet.shared.close(force: true) }
+            wideButton(sheet.saveTitle, key: "⌘↩", cancel: false, enabled: sheet.canSave) { actions.save() }
+        }
+    }
+
+    private func noticePill(_ notice: String) -> some View {
+        Text(notice)
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .foregroundStyle(palette.muted)
+            .padding(.horizontal, 9)
+            .frame(height: 20)
+            .background(Capsule().fill(palette.ink.opacity(0.07)))
+            .fixedSize()
+    }
+
+    /// A button of half the footer: Cancel tinted red, Save in the ink of the sheet's other buttons.
+    private func wideButton(_ title: String, key: String, cancel: Bool, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(title).font(.system(size: 12, weight: .semibold, design: .rounded))
+                if !key.isEmpty {
+                    Text(key)
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .opacity(0.6)
+                }
+            }
+            .foregroundStyle(cancel ? StripColors.text(.red, colorScheme) : palette.ink.opacity(enabled ? 1 : 0.4))
+            .frame(maxWidth: .infinity)
+            .frame(height: 28)
+            .background(Capsule().fill(cancel ? StripColors.tint(.red, strong: false, colorScheme) : palette.ink.opacity(enabled ? 0.14 : 0.08)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
     }
 
     private var buttons: some View {
         HStack(spacing: 12) {
             if !table.releaseRows.isEmpty {
-                releases
+                releases()
             } else if case .edit = sheet.kind {
-                shelves
+                shelves()
             }
             Spacer(minLength: 0)
             if let notice = sheet.notice {
@@ -538,12 +794,15 @@ struct TagSheetView: View {
 
     /// Singles and Live as the album of the selected songs, or of every song under the album's fields, which puts them
     /// on that shelf of their artist in the library. A picked pill takes them off again.
-    @ViewBuilder private var shelves: some View {
+    /// `named` puts the name of the field before the pills, where no name column does it.
+    @ViewBuilder private func shelves(named: Bool = true) -> some View {
         if table.albumFields.contains(.album) || table.columns.contains(.album) {
             HStack(spacing: 6) {
-                Text("Album")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(palette.muted)
+                if named {
+                    Text("Album")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(palette.muted)
+                }
                 ForEach(AlbumShelf.allCases, id: \.self) { shelf in
                     let on = table.onShelf(shelf)
                     Button {
@@ -573,11 +832,13 @@ struct TagSheetView: View {
     /// Single, Live or Album for the only song of an album, in place of the shelves: an album that downloads with one
     /// song, or songs that are each the only song of their album. Single and Live put the song on that shelf of its
     /// artist and keep its album's name, and Album shows it as an album.
-    private var releases: some View {
+    private func releases(named: Bool = true) -> some View {
         HStack(spacing: 6) {
-            Text("Release")
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .foregroundStyle(palette.muted)
+            if named {
+                Text("Release")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(palette.muted)
+            }
             ForEach(AlbumShelfMark.allCases, id: \.self) { mark in
                 let on = table.isRelease(mark)
                 Button {
