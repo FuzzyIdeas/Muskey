@@ -705,6 +705,10 @@ struct HUDView: View {
         model.docked && !model.card && model.mic == nil && model.saving == nil && !library && model.opening == nil && !model.shortcuts && !focus
     }
 
+    /// In the library, the ✕ stays in the corner of the glass when a song opens, a save runs or the shortcuts show,
+    /// which keep their own size in the middle of the glass. The card and karaoke keep their buttons on their own glass.
+    private var dockedGlass: Bool { model.docked && !model.card && !focus }
+
     /// The key column of the wide layout in the library: the glass less its side paddings, the divider with its padding
     /// and the record with its padding. Without a record the key row keeps this width, so it doesn't change size when a
     /// record comes or goes.
@@ -830,7 +834,7 @@ struct HUDView: View {
         // In the library, the wide layout takes the whole width of the glass, so that its ✕, its buttons and the record
         // keep the same distance from the edges of the glass as on the screen.
         .fixedSize(horizontal: (model.heldGlass == nil && !dockedWide) || library, vertical: true)
-        .frame(width: library ? nil : dockedWide ? AlbumsGlass.width : model.heldGlass?.width)
+        .frame(width: library ? nil : dockedGlass ? AlbumsGlass.width : model.heldGlass?.width)
         .frame(minWidth: 180, minHeight: max(92, library ? 0 : model.heldGlass?.height ?? 0), alignment: .top)
         .overlay(alignment: .topLeading) {
             // In karaoke, the close button, the timing of the lyrics, the key, the lyrics' source and the karaoke button
@@ -12595,16 +12599,16 @@ extension EnvironmentValues {
                                "-tempo", "-lock", "-lock-hover", "-paused", "-arriving"]
     for (name, phase, result, progress, shift, picking, relative, keep) in states {
         for (suffix, song, artwork) in songs {
-        for layout in ["", "-card", "-card-shortcuts", "-shortcuts", "-docked"] {
+        for layout in ["", "-card", "-card-shortcuts", "-shortcuts", "-docked", "-docked-shortcuts"] {
             if layout.isEmpty {
                 // Only a few states with a song, and the cover-less record once.
                 if song != nil, !["listening-start", "done-Csm+2", "picking-Csm-3", "picking-A-to-Cm", "listening-waiting-Cm"].contains(name) { continue }
                 if song != nil, artwork == nil || suffix == "-long", name != "picking-Csm-3" { continue }
             } else if layout == "-docked" {
                 // The wide layout in the library, as wide as the vinyl cabinet above it: a few states with a song, the long
-                // title once, and Nothing playing.
+                // title once, a key with no record, and Nothing playing.
                 guard suffix == "-song" && ["listening-start", "done-Csm+2", "picking-Csm-3", "picking-A-to-Cm", "listening-waiting-Cm"].contains(name)
-                    || suffix == "-long" && name == "picking-Csm-3" || suffix.isEmpty && name == "idle" else { continue }
+                    || suffix == "-long" && name == "picking-Csm-3" || suffix.isEmpty && ["idle", "picking-Csm-3"].contains(name) else { continue }
             } else {
                 guard cardStates.contains(name), suffix == "-song" || (suffix.isEmpty && ["listening-start", "idle"].contains(name)) else { continue }
                 if layout.hasSuffix("-shortcuts"), name != "picking-Csm-3" { continue }
@@ -12711,7 +12715,7 @@ extension EnvironmentValues {
             }
             model.card = layout.hasPrefix("-card")
             model.shortcuts = layout.hasSuffix("-shortcuts")
-            model.docked = layout == "-docked"
+            model.docked = layout.hasPrefix("-docked")
             model.phase = phase
             model.key = result.flatMap(DetectedKey.init)
             model.progress = progress
