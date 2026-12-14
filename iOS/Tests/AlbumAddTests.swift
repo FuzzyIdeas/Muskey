@@ -163,9 +163,9 @@ final class AlbumAddTests: XCTestCase {
         XCTAssertTrue(adding.running)
         XCTAssertEqual(adding.placeLine, "Downloading on Studio Mac · safe to leave")
         adding.place = .iPhoneBackground
-        XCTAssertEqual(adding.placeLine, "Downloading on this iPhone · safe to switch apps")
+        XCTAssertEqual(adding.placeLine, "On this iPhone · safe to switch apps")
         adding.place = .iPhoneOpen
-        XCTAssertEqual(adding.placeLine, "Downloading on this iPhone · keep Muskey open")
+        XCTAssertEqual(adding.placeLine, "On this iPhone · keep Muskey open")
 
         adding.status?.stop()
         adding.status?.error = "Stopped"
