@@ -57,6 +57,7 @@ final class StudioAudioGraph {
     private var monitorMixer: AVAudioMixerNode?
     private var feeder: DispatchSourceTimer?
     private let usesMicrophone: Bool
+    private var tapCount: StudioTapCount?
 
     init(transport: StudioTransport, pipeline: StudioInputPipeline, outputMeter: StudioMeter, voiceIsolation: Bool, stereo: Bool,
          debug: StudioDebugInput.Source?, muted: Bool) throws {
@@ -111,8 +112,16 @@ final class StudioAudioGraph {
         monitor.outputVolume = 0
         monitorMixer = monitor
         let inputRate = inputFormat.sampleRate
+        let taps = StudioTapCount()
+        tapCount = taps
         try input.installAudioTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, when in
-            guard let samples = Self.samples(buffer, channels: channels) else { return }
+            if taps.add() == 1 {
+                log.notice("studio: first microphone buffer, \(buffer.frameLength) frames, \(buffer.format.channelCount) channels, interleaved \(buffer.format.isInterleaved), format \(buffer.format.commonFormat.rawValue)")
+            }
+            guard let samples = Self.samples(buffer, channels: channels) else {
+                if taps.dropped() == 1 { log.error("studio: a microphone buffer couldn't be read") }
+                return
+            }
             let duration = Double(buffer.frameLength) / inputRate
             let host = when.isHostTimeValid ? when.hostTime : mach_absolute_time() &- StudioTransport.ticks(duration)
             pipeline.take(samples, channels: channels, rate: inputRate, host: host)
@@ -122,6 +131,13 @@ final class StudioAudioGraph {
     func start() throws {
         engine.prepare()
         try engine.start()
+        // What the microphone delivered in the first seconds, for a recording that stays empty.
+        let engine = engine
+        let taps = tapCount
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            let session = AVAudioSession.sharedInstance()
+            log.notice("studio: 3 s after the start: engine running \(engine.isRunning), \(taps?.count ?? -1) microphone buffers, category \(session.category.rawValue, privacy: .public), input available \(session.isInputAvailable), permission \(AVAudioApplication.shared.recordPermission.rawValue), input \(engine.inputNode.outputFormat(forBus: 0).channelCount) channels at \(Int(engine.inputNode.outputFormat(forBus: 0).sampleRate)) Hz, output \(Int(engine.outputNode.outputFormat(forBus: 0).sampleRate)) Hz")
+        }
     }
 
     func stop() {
@@ -335,4 +351,19 @@ final class StudioAudioGraph {
         let session = AVAudioSession.sharedInstance()
         return session.inputLatency + session.outputLatency + session.ioBufferDuration
     }
+}
+
+/// Counts the microphone's buffers from its tap's thread, for the log of a recording that stays empty.
+final class StudioTapCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var buffers = 0
+    private var unreadable = 0
+
+    var count: Int { lock.withLock { buffers } }
+
+    /// Returns the count with this buffer.
+    func add() -> Int { lock.withLock { buffers += 1; return buffers } }
+
+    /// Returns the count of buffers that couldn't be read, with this one.
+    func dropped() -> Int { lock.withLock { unreadable += 1; return unreadable } }
 }
