@@ -1,3 +1,54 @@
+# 2.0.0
+
+**[Download Muskey 2.0.0 →](https://files.lowtechguys.com/releases/Muskey-2.0.0.dmg)**
+## Features
+
+- **Library**: the albums of your music folders as a cabinet of vinyl sleeves, with the HUD docked under it
+    > Open Muskey from the Dock, Spotlight or Finder, or press `⌃⌥⌘L` in any app
+    >
+    > Browse by *Albums*, *Artists* or *Recents*, in a riffle or a grid, ordered by artist, title, date or *Smart*
+
+![Library](https://files.lowtechguys.com/changelog/muskey/1.6.0-library.jpeg)
+
+- **Jump to**: search the songs, albums and artists of the library (`J`, or `⌃⌥⌘J` in any app)
+
+![Jump to](https://files.lowtechguys.com/changelog/muskey/1.6.0-jump-to.jpeg)
+
+- **Tag editor** for songs and albums, with suggestions from the file name, the page it was downloaded from and Noiseblend (`⌘I`)
+    > Pick *Album*, *Single* or *Live* for a song, and Muskey files it on the right shelf of its artist
+
+![Tag editor](https://files.lowtechguys.com/changelog/muskey/1.6.0-tag-editor.jpeg)
+
+- **Download music from copied URL** into the library with `⌃⌥⌘D`
+    > Albums and playlists from YouTube, YouTube Music and Spotify download with their tags, track order and cover
+    >
+    > New songs are added to the Music app
+
+- **Lock key, tempo and instruments** for the next songs (`K`)
+- **Open in** YouTube, Spotify or Noiseblend for a song, its album or its artist (`↗`)
+- **Duplicates** in Settings > Library finds the songs that the music folders hold twice
+- **Muskey for iPhone and iPad** pairs with the Mac to play the songs of its music folders and sync a folder both ways
+- **Web remote**: Jump to, tag editing, Lock and a swipe on the record to skip songs
+- CLI stuff: `muskey --add` for albums and playlists, `muskey tags` to print and edit tags, and `muskey downloads`
+
+## Fixes
+
+- Fixed a possible freeze when *Always listening* starts on a new song
+- Fixed a possible crash when the helper that reads what plays quits
+- Fix the `muskey` command starting a second copy of Muskey
+- Fix songs below 32 kHz failing to save as M4A
+- Fix separating and saving songs whose AAC audio macOS refuses to decode
+- Make sure the HUD goes back to its exact place after karaoke closes
+
+## Improvements
+
+- Global hotkeys can be changed or removed in Settings > General
+- The microphone recording hotkey is `⌃⌥⌘R`
+- Waveforms show how loud each part of the song is, so quiet and loud parts stand apart
+- A song that starts with silence gets its key from its file
+- Turn off autocorrection, smart quotes and smart dashes in text fields
+- Update Sparkle framework to 2.11.0 for its security fixes
+
 # 1.5.0
 
 **[Download Muskey 1.5.0 →](https://files.lowtechguys.com/releases/Muskey-1.5.0.dmg)**
