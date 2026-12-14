@@ -195,15 +195,21 @@ final class ClipSound {
     }
 
     /// Hears a clip file again from its samples and saves what was heard beside it: for a clip whose analysis is
-    /// missing, or behind its samples after a crash.
-    static func hear(_ clipFile: URL, rate: Double, source: WindowScorer.Source) -> RecordingAnalysis {
+    /// missing, or behind its samples after a crash. A stereo clip is heard with its channels mixed, as it was while it
+    /// recorded.
+    static func hear(_ clipFile: URL, rate: Double, channels: Int = 1, source: WindowScorer.Source) -> RecordingAnalysis {
         let sound = ClipSound(rate: rate, file: nil, source: source, listener: nil)
-        if let data = ClipData(url: clipFile), let samples = data.samples {
+        if let data = ClipData(url: clipFile, channels: channels), let samples = data.samples {
             let step = Int64(rate)
             var i: Int64 = 0
             while i < data.frames {
                 let n = Int(min(step, data.frames - i))
-                sound.take(UnsafeBufferPointer(start: samples + Int(i), count: n), sensitivity: RecordingSensitivity())
+                if data.channels > 1 {
+                    let mixed = StudioChannels.mono(samples + Int(i) * data.channels, frames: n, channels: data.channels)
+                    _ = mixed.withUnsafeBufferPointer { sound.take($0, sensitivity: RecordingSensitivity()) }
+                } else {
+                    sound.take(UnsafeBufferPointer(start: samples + Int(i), count: n), sensitivity: RecordingSensitivity())
+                }
                 i += Int64(n)
             }
         }

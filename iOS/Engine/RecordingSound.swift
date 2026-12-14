@@ -25,10 +25,10 @@ enum StudioSound {
 
     /// The analysis saved beside a clip, nil when it is missing or has fewer quarter seconds than the clip's samples:
     /// it is saved every five seconds while recording, so a crash leaves it behind them.
-    static func saved(for clipFile: URL, rate: Double) -> RecordingAnalysis? {
+    static func saved(for clipFile: URL, rate: Double, channels: Int = 1) -> RecordingAnalysis? {
         guard let analysis = load(clipFile) else { return nil }
         let size = (try? FileManager.default.attributesOfItem(atPath: clipFile.path)[.size] as? Int) ?? 0
-        let full = Int(Double(size / 4) / (rate * RecordingAnalysis.cell))
+        let full = Int(Double(size / (4 * max(1, channels))) / (rate * RecordingAnalysis.cell))
         return analysis.levels.count >= full ? analysis : nil
     }
 

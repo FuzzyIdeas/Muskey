@@ -2,6 +2,7 @@ import Accelerate
 import AVFoundation
 import Foundation
 import os
+import UIKit
 
 private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "Studio")
 
@@ -49,21 +50,26 @@ final class StudioClock: @unchecked Sendable {
 @MainActor
 final class StudioAudioGraph {
     let engine = AVAudioEngine()
+    /// The channels that the microphone's tap delivers: 2 when stereo was asked for and the input gives two channels or
+    /// more (the first two are kept), 1 otherwise (all the input's channels mixed).
+    private(set) var inputChannels = 1
     private let source: AVAudioSourceNode
     private var monitorMixer: AVAudioMixerNode?
     private var feeder: DispatchSourceTimer?
     private let usesMicrophone: Bool
 
-    init(transport: StudioTransport, pipeline: StudioInputPipeline, outputMeter: StudioMeter, voiceIsolation: Bool,
+    init(transport: StudioTransport, pipeline: StudioInputPipeline, outputMeter: StudioMeter, voiceIsolation: Bool, stereo: Bool,
          debug: StudioDebugInput.Source?, muted: Bool) throws {
         usesMicrophone = debug == nil
-        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: transport.rate, channels: 1, interleaved: false)!
+        // The lanes play in stereo: a stereo clip on both sides, a mono one in the middle.
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: transport.rate, channels: 2, interleaved: false)!
         source = AVAudioSourceNode(format: format) { _, timestamp, frameCount, data -> OSStatus in
             let buffers = UnsafeMutableAudioBufferListPointer(data)
             guard let out = buffers.first?.mData?.assumingMemoryBound(to: Float.self) else { return noErr }
+            let right = buffers.count > 1 ? buffers[1].mData?.assumingMemoryBound(to: Float.self) : nil
             let host = timestamp.pointee.mFlags.contains(.hostTimeValid) ? timestamp.pointee.mHostTime : mach_absolute_time()
-            transport.render(out, count: Int(frameCount), host: host)
-            for b in buffers.indices.dropFirst() {
+            transport.render(out, right: right, count: Int(frameCount), host: host)
+            for b in buffers.indices.dropFirst(2) {
                 buffers[b].mData?.assumingMemoryBound(to: Float.self).update(from: out, count: Int(frameCount))
             }
             return noErr
@@ -71,7 +77,7 @@ final class StudioAudioGraph {
         engine.attach(source)
         try engine.connectNode(source, to: engine.mainMixerNode, format: format)
         engine.mainMixerNode.outputVolume = muted ? 0 : 1
-        // What plays, for the level and the dots while playing.
+        // What plays, for the level and the dots while playing, with its channels mixed.
         try source.installAudioTap(onBus: 0, bufferSize: 1024, format: format) { buffer, when in
             guard let samples = Self.mono(buffer) else { return }
             let host = when.isHostTimeValid ? when.hostTime : mach_absolute_time()
@@ -88,8 +94,13 @@ final class StudioAudioGraph {
             // Voice processing would turn down the lanes that play during an overdub, so ducking is kept at its minimum.
             input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
         }
+        // The channels that the input gives decide, not the ones asked for: an input that ignored the request records
+        // in mono.
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else { throw MicError.noInput }
+        let channels = stereo && inputFormat.channelCount >= 2 ? 2 : 1
+        inputChannels = channels
+        log.info("studio: input \(inputFormat.channelCount) channels at \(Int(inputFormat.sampleRate)) Hz, recording \(channels)")
         let monitor = AVAudioMixerNode()
         engine.attach(monitor)
         try engine.connectNode(input, to: monitor, format: inputFormat)
@@ -98,10 +109,10 @@ final class StudioAudioGraph {
         monitorMixer = monitor
         let inputRate = inputFormat.sampleRate
         try input.installAudioTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, when in
-            guard let samples = Self.mono(buffer) else { return }
+            guard let samples = Self.samples(buffer, channels: channels) else { return }
             let duration = Double(buffer.frameLength) / inputRate
             let host = when.isHostTimeValid ? when.hostTime : mach_absolute_time() &- StudioTransport.ticks(duration)
-            pipeline.take(samples, rate: inputRate, host: host)
+            pipeline.take(samples, channels: channels, rate: inputRate, host: host)
         }
     }
 
@@ -154,6 +165,36 @@ final class StudioAudioGraph {
         feeder = timer
     }
 
+    /// A tap's buffer of Float32 samples as `channels` channels: all of its channels mixed to one, or its first two
+    /// interleaved, left first. A buffer of one channel asked for two has it in both.
+    nonisolated static func samples(_ buffer: AVReadOnlyAudioPCMBuffer, channels: Int) -> [Float]? {
+        guard channels > 1 else { return mono(buffer) }
+        let count = buffer.frameLength
+        let format = buffer.format
+        let available = Int(format.channelCount)
+        guard count > 0, available > 0, format.commonFormat == .pcmFormatFloat32 else { return nil }
+        return buffer.withUnsafeAudioBufferList { list -> [Float]? in
+            let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: list))
+            var out = [Float](repeating: 0, count: count * 2)
+            for c in 0 ..< 2 {
+                let from = min(c, available - 1)
+                let data: UnsafePointer<Float>
+                let stride: Int
+                if format.isInterleaved {
+                    guard let first = buffers.first?.mData?.assumingMemoryBound(to: Float.self) else { return nil }
+                    data = UnsafePointer(first + from)
+                    stride = available
+                } else {
+                    guard from < buffers.count, let channel = buffers[from].mData?.assumingMemoryBound(to: Float.self) else { return nil }
+                    data = UnsafePointer(channel)
+                    stride = 1
+                }
+                for i in 0 ..< count { out[i * 2 + c] = data[i * stride] }
+            }
+            return out
+        }
+    }
+
     /// A tap's buffer of Float32 samples mixed to one channel.
     nonisolated static func mono(_ buffer: AVReadOnlyAudioPCMBuffer) -> [Float]? {
         let count = buffer.frameLength
@@ -192,6 +233,77 @@ final class StudioAudioGraph {
         // Short buffers keep the microphone in the headphones close to the playing.
         try? session.setPreferredIOBufferDuration(0.005)
         try session.setActive(true)
+    }
+
+    /// Asks the input in use for two channels, or lets it give its usual one, once the session is active. The built-in
+    /// microphones record in stereo through a data source with the stereo polar pattern, as Apple's "Capturing stereo
+    /// audio from built-in microphones" sets them up, with left and right placed by `orientation`, which stays as it is
+    /// until the engine starts again, so it never changes during a recording. An audio interface is asked for two
+    /// channels. Bluetooth microphones give one. Each preference is set only when it differs from the one in place,
+    /// since a change reconfigures the route and the engine starts again after it.
+    static func configureInput(stereo: Bool, orientation: AVAudioSession.StereoOrientation) {
+        let session = AVAudioSession.sharedInstance()
+        guard let current = session.currentRoute.inputs.first else { return }
+        // The data sources are set through the port that availableInputs lists.
+        let port = session.availableInputs?.first { $0.uid == current.uid } ?? current
+        if port.portType == .builtInMic {
+            let sources = port.dataSources ?? []
+            if stereo, let source = stereoSource(sources) {
+                do {
+                    if source.preferredPolarPattern != .stereo { try source.setPreferredPolarPattern(.stereo) }
+                    if port.preferredDataSource?.dataSourceID != source.dataSourceID { try port.setPreferredDataSource(source) }
+                    if session.preferredInputOrientation != orientation { try session.setPreferredInputOrientation(orientation) }
+                } catch {
+                    log.error("studio: stereo couldn't be set up: \(error.localizedDescription, privacy: .public)")
+                }
+            } else {
+                // Mono: the microphones as iOS sets them up for one channel.
+                for source in sources where source.preferredPolarPattern == .stereo { try? source.setPreferredPolarPattern(nil) }
+                if port.preferredDataSource != nil { try? port.setPreferredDataSource(nil) }
+            }
+        } else if stereo, !isBluetooth(port), session.maximumInputNumberOfChannels >= 2, session.preferredInputNumberOfChannels != 2 {
+            do { try session.setPreferredInputNumberOfChannels(2) } catch {
+                log.error("studio: two input channels couldn't be set: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    /// The input in use can record two channels: the built-in microphones through a data source that has the stereo
+    /// polar pattern, or a wired input such as an audio interface with two channels or more. Bluetooth microphones
+    /// record one.
+    static var offersStereo: Bool {
+        let session = AVAudioSession.sharedInstance()
+        guard let current = session.currentRoute.inputs.first else { return false }
+        if current.portType == .builtInMic {
+            let port = session.availableInputs?.first { $0.uid == current.uid } ?? current
+            return stereoSource(port.dataSources ?? []) != nil
+        }
+        return !isBluetooth(current) && session.maximumInputNumberOfChannels >= 2
+    }
+
+    /// The built-in data source that records in stereo: the front one, which faces the person who looks at the screen,
+    /// then the back one, then any other.
+    private static func stereoSource(_ sources: [AVAudioSessionDataSourceDescription]) -> AVAudioSessionDataSourceDescription? {
+        let stereo = sources.filter { $0.supportedPolarPatterns?.contains(.stereo) == true }
+        return stereo.first { $0.orientation == .front } ?? stereo.first { $0.orientation == .back } ?? stereo.first
+    }
+
+    /// AirPods that record in full bandwidth have the Bluetooth microphone extension, whatever their port type.
+    private static func isBluetooth(_ port: AVAudioSessionPortDescription) -> Bool {
+        [.bluetoothHFP, .bluetoothLE, .bluetoothA2DP].contains(port.portType) || port.bluetoothMicrophoneExtension != nil
+    }
+
+    /// How the screen is turned, which places left and right for the built-in microphones' stereo. The iPhone's recording
+    /// screen stays upright; an iPad's turns every way.
+    static var inputOrientation: AVAudioSession.StereoOrientation {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        switch scene?.effectiveGeometry.interfaceOrientation {
+        case .portraitUpsideDown: return .portraitUpsideDown
+        case .landscapeLeft: return .landscapeLeft
+        case .landscapeRight: return .landscapeRight
+        default: return .portrait
+        }
     }
 
     /// The player's session, as the microphone recording leaves it.

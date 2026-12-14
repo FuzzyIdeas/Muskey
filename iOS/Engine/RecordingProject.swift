@@ -5,8 +5,9 @@ import Foundation
 // project.json and the raw clips that its lanes are made of. The folder stays out of Documents, which the songs face
 // lists; only Save writes a song file there.
 
-/// One stretch of recorded audio in a lane: frames of a raw Float32 mono file in the project folder, placed on the
-/// recording's timeline. A clip recorded later covers the clips under it, which is how Replace and takes work.
+/// One stretch of recorded audio in a lane: frames of a raw Float32 file in the project folder, placed on the
+/// recording's timeline. A stereo file holds its two channels interleaved, left first. A clip recorded later covers the
+/// clips under it, which is how Replace and takes work.
 struct ProjectClip: Codable, Equatable, Sendable {
     var id: UUID
     /// The raw file in the project folder, written as the microphone delivered it.
@@ -24,8 +25,11 @@ struct ProjectClip: Codable, Equatable, Sendable {
     var fresh = false
     /// Still being recorded. A crash leaves the file longer than `frames`, and the next launch adopts its length.
     var open = false
+    /// 2 for a stereo file. Nil in clips recorded before stereo, which are mono, so their projects still load.
+    var channels: Int?
 
     var end: Int64 { start + frames }
+    var channelCount: Int { min(2, max(1, channels ?? 1)) }
 }
 
 struct ProjectLane: Codable, Equatable, Sendable {
@@ -75,6 +79,8 @@ struct LanePiece: Equatable, Sendable {
     var offset: Int64
     var frames: Int64
     var fresh: Bool
+    /// The channels of the clip's file, 1 or 2.
+    var channels = 1
 
     var end: Int64 { start + frames }
 }
@@ -106,7 +112,7 @@ extension ProjectState {
         var pieces: [LanePiece] = []
         for clip in lane.clips + (live.map { [$0] } ?? []) where clip.frames > 0 && heard(clip) {
             pieces = Self.overlay(pieces, LanePiece(clip: clip.id, file: clip.file, start: clip.start, offset: clip.offset,
-                                                    frames: clip.frames, fresh: clip.fresh))
+                                                    frames: clip.frames, fresh: clip.fresh, channels: clip.channelCount))
         }
         return pieces.sorted { $0.start < $1.start }
     }
@@ -200,7 +206,8 @@ extension ProjectState {
                 // A clip split in two by a later one becomes two clips, the second with an id of its own.
                 let id = used.contains(piece.clip) ? UUID() : piece.clip
                 used.insert(id)
-                return ProjectClip(id: id, file: piece.file, start: piece.start, offset: piece.offset, frames: piece.frames)
+                return ProjectClip(id: id, file: piece.file, start: piece.start, offset: piece.offset, frames: piece.frames,
+                                   channels: piece.channels)
             }
         }
         lanes.removeAll { $0.clips.isEmpty }
@@ -216,6 +223,11 @@ extension ProjectState {
     }
 
     var files: Set<String> { Set(lanes.flatMap { $0.clips.map(\.file) }) }
+
+    /// The channel count of each clip file, which its size and its samples are read with.
+    var fileChannels: [String: Int] {
+        Dictionary(lanes.flatMap { $0.clips.map { ($0.file, $0.channelCount) } }) { first, _ in first }
+    }
 }
 
 /// project.json
@@ -272,7 +284,7 @@ struct RecordingProjectFile: Codable, Equatable, Sendable {
             for j in state.lanes[i].clips.indices where state.lanes[i].clips[j].open {
                 let clip = state.lanes[i].clips[j]
                 let size = (try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(clip.file).path)[.size] as? Int) ?? 0
-                let frames = max(0, Int64(size / 4) - clip.offset)
+                let frames = max(0, Int64(size / (4 * clip.channelCount)) - clip.offset)
                 state.lanes[i].clips[j].frames = max(clip.frames, frames)
                 state.lanes[i].clips[j].open = false
                 changed = true
@@ -322,7 +334,8 @@ struct StudioFolders: Sendable {
     }
 }
 
-/// Peaks kept for the waveforms: the loudest sample of every 10 ms of a clip file.
+/// Peaks kept for the waveforms: the loudest sample of every 10 ms of a clip file, of its channels mixed in a stereo
+/// file, as every waveform of the screen shows one line for a lane.
 enum StudioPeaks {
     static let perSecond = 100.0
 
@@ -336,25 +349,31 @@ enum StudioPeaks {
     }
 
     /// The peaks saved next to a clip, or read again from its samples when they are missing or too short.
-    static func read(for clipFile: URL, rate: Double) -> [Float] {
+    static func read(for clipFile: URL, rate: Double, channels: Int = 1) -> [Float] {
         let binFrames = binFrames(rate)
         let size = (try? FileManager.default.attributesOfItem(atPath: clipFile.path)[.size] as? Int) ?? 0
-        let needed = (size / 4 + binFrames - 1) / binFrames
+        let needed = (size / (4 * max(1, channels)) + binFrames - 1) / binFrames
         if let data = try? Data(contentsOf: url(clipFile)), data.count / 4 >= needed {
             return data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
         }
-        guard let clip = ClipData(url: clipFile), let samples = clip.samples else { return [] }
-        let peaks = compute(samples, count: Int(clip.frames), binFrames: binFrames)
+        guard let clip = ClipData(url: clipFile, channels: channels), let samples = clip.samples else { return [] }
+        let peaks = compute(samples, count: Int(clip.frames), channels: clip.channels, binFrames: binFrames)
         write(peaks, for: clipFile)
         return peaks
     }
 
-    static func compute(_ samples: UnsafePointer<Float>, count: Int, binFrames: Int) -> [Float] {
+    /// `count` frames of `channels` interleaved channels.
+    static func compute(_ samples: UnsafePointer<Float>, count: Int, channels: Int = 1, binFrames: Int) -> [Float] {
         var peaks = [Float](repeating: 0, count: (count + binFrames - 1) / binFrames)
         for b in peaks.indices {
             let lower = b * binFrames, upper = min(count, lower + binFrames)
             var peak: Float = 0
-            vDSP_maxmgv(samples + lower, 1, &peak, vDSP_Length(upper - lower))
+            if channels > 1 {
+                let mixed = StudioChannels.mono(samples + lower * channels, frames: upper - lower, channels: channels)
+                vDSP_maxmgv(mixed, 1, &peak, vDSP_Length(mixed.count))
+            } else {
+                vDSP_maxmgv(samples + lower, 1, &peak, vDSP_Length(upper - lower))
+            }
             peaks[b] = peak
         }
         return peaks

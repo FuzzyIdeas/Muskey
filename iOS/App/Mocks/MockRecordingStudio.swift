@@ -35,6 +35,9 @@ final class MockRecordingStudio: RecordingStudio {
     private(set) var canMonitor = false
     var voiceIsolation = false
     var preRoll: TimeInterval = 2
+    var stereo = true
+    /// The iPhone's microphones record in stereo, as on iPhones that support it, and AirPods in mono.
+    var canRecordStereo: Bool { input != "airpods" && !voiceIsolation }
     /// What each lane keeps or leaves out on top of what was heard, as the taps and edge drags left it.
     var laneEdits: [UUID: [RecordingAnalysis.Edit]] = [:]
     /// The recording's sensitivity, kept for the next recording.
@@ -126,6 +129,14 @@ final class MockRecordingStudio: RecordingStudio {
         case .recording, .preRoll, .playing: Float(Self.amplitude(position, seed: 1))
         case .paused: heldNote ? 0.42 : 0.08
         }
+    }
+
+    /// Left and right a little apart, as a sound to one side of the iPhone.
+    var channelLevels: [Float] {
+        let level = level
+        guard stereo, canRecordStereo, state != .playing else { return [level] }
+        let t = Date().timeIntervalSinceReferenceDate
+        return [level, max(0, level * Float(0.82 + 0.1 * sin(t * 1.7)))]
     }
 
     var clipping: Bool { clips && state == .recording && Int(position * 2) % 3 == 0 }

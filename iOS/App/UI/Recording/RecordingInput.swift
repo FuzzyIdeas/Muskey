@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The Input button's sheet: the microphone, its gain and level, how readily silence, noise and speech are heard,
-/// Monitor, Voice isolation and Pre-roll.
+/// The Input button's sheet: the microphone and its channels, its gain and level, how readily silence, noise and speech
+/// are heard, Monitor, Voice isolation and Pre-roll.
 struct RecordingInputSheet: View {
     let studio: RecordingStudio
     @Environment(\.dismiss) private var dismiss
@@ -19,6 +19,19 @@ struct RecordingInputSheet: View {
                         .labelsHidden()
                         .fixedSize()
                         .accessibilityIdentifier("rec-input-mic")
+                    }
+                    // Only a microphone that can record two channels has a choice to make.
+                    if studio.canRecordStereo {
+                        LabeledContent("Channels") {
+                            Picker("Channels", selection: stereo) {
+                                Text("Stereo").tag(true)
+                                Text("Mono").tag(false)
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .fixedSize()
+                            .accessibilityIdentifier("rec-channels")
+                        }
                     }
                     LabeledContent("Gain") {
                         HStack(spacing: 10) {
@@ -84,8 +97,8 @@ struct RecordingInputSheet: View {
             }
         }
         // Tall enough for every row with the Sensitivity bars, and low enough that the kind heard now stays in view
-        // at the top of the field.
-        .presentationDetents([.height(640), .large])
+        // at the top of the field. The Channels row adds a row's height.
+        .presentationDetents([.height(studio.canRecordStereo ? 684 : 640), .large])
         .presentationBackground(Theme.background)
         .presentationDragIndicator(.visible)
     }
@@ -108,32 +121,44 @@ struct RecordingInputSheet: View {
         Binding(get: { studio.voiceIsolation }, set: { studio.voiceIsolation = $0 })
     }
 
+    private var stereo: Binding<Bool> {
+        Binding(get: { studio.stereo }, set: { studio.stereo = $0 })
+    }
+
     private var preRoll: Binding<TimeInterval> {
         Binding(get: { studio.preRoll }, set: { studio.preRoll = $0 })
     }
 }
 
-/// The microphone's level as a bar, red while it clips.
+/// The microphone's level as a bar, red while it clips: one bar per channel in stereo, left above right, in the height
+/// of the one bar of mono.
 private struct LevelMeter: View {
     let studio: RecordingStudio
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30)) { context in
             let _ = context.date
-            let level = CGFloat(min(1, max(0, studio.level)))
+            let level = Float(min(1, max(0, studio.level)))
+            let channels = studio.channelLevels.map { min(1, max(0, $0)) }
+            let shown = channels.count >= 2 ? Array(channels.prefix(2)) : [level]
             let clipping = studio.clipping
             GeometryReader { box in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Theme.fill)
-                    Capsule()
-                        .fill(clipping ? Theme.failed : Theme.honeyText)
-                        .frame(width: max(8, box.size.width * level))
+                VStack(spacing: 2) {
+                    ForEach(shown.indices, id: \.self) { c in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Theme.fill)
+                            Capsule()
+                                .fill(clipping ? Theme.failed : Theme.honeyText)
+                                .frame(width: max(shown.count > 1 ? 4 : 8, box.size.width * CGFloat(shown[c])))
+                        }
+                    }
                 }
             }
             .frame(height: 8)
             .accessibilityElement()
             .accessibilityLabel("Level")
-            .accessibilityValue(RecordingText.percent(Float(level)))
+            .accessibilityValue(shown.count > 1 ? "Left \(RecordingText.percent(shown[0])), right \(RecordingText.percent(shown[1]))"
+                                                : RecordingText.percent(level))
             .accessibilityIdentifier("rec-level")
         }
     }

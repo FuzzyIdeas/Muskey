@@ -104,6 +104,16 @@ final class LiveRecordingStudio: RecordingStudio {
         didSet { UserDefaults.standard.set(preRoll, forKey: Self.preRollKey) }
     }
 
+    private(set) var canRecordStereo = false
+    var stereo = true {
+        didSet {
+            guard stereo != oldValue else { return }
+            UserDefaults.standard.set(stereo, forKey: Self.stereoKey)
+            // The input is set up for the channels when the engine starts.
+            if canRecordStereo { restartGraph() }
+        }
+    }
+
     var sensitivity = RecordingSensitivity() {
         didSet {
             guard sensitivity != oldValue, !publishing else { return }
@@ -126,6 +136,8 @@ final class LiveRecordingStudio: RecordingStudio {
     @ObservationIgnored let clock: StudioClock
     /// Seconds that an overdub is moved earlier by in tests, in place of the session's latency.
     @ObservationIgnored var manualLatency: TimeInterval = 0
+    /// The channels that tests feed the microphone with, which the clips are recorded in.
+    @ObservationIgnored var manualChannels = 1
     /// The project that is open, as it is on disk after `persist()`.
     @ObservationIgnored var project: RecordingProjectFile?
     @ObservationIgnored private var transport: StudioTransport?
@@ -180,6 +192,7 @@ final class LiveRecordingStudio: RecordingStudio {
     static let gainKey = "studioGain"
     static let monitorKey = "studioMonitor"
     static let voiceIsolationKey = "studioVoiceIsolation"
+    static let stereoKey = "studioStereo"
 
     init(output: Output = .device, folders: StudioFolders = .live) {
         self.output = output
@@ -190,6 +203,7 @@ final class LiveRecordingStudio: RecordingStudio {
         gain = Float(defaults.double(forKey: Self.gainKey))
         monitor = defaults.bool(forKey: Self.monitorKey)
         voiceIsolation = defaults.bool(forKey: Self.voiceIsolationKey)
+        stereo = defaults.object(forKey: Self.stereoKey) as? Bool ?? true
         if output == .device { observeSession() }
         startup = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -227,6 +241,7 @@ final class LiveRecordingStudio: RecordingStudio {
     }
 
     var level: Float { meter?.read(now: clock.now()).level ?? 0 }
+    var channelLevels: [Float] { meter?.read(now: clock.now()).levels ?? [0] }
     var bands: [Float] { meter?.read(now: clock.now()).bands ?? StudioMeter.silentBands }
     var clipping: Bool { inputMeter?.clipping(now: clock.now()) ?? false }
     var tuner: TunerReading? { state == .paused ? inputMeter?.tuner : nil }
@@ -277,8 +292,11 @@ final class LiveRecordingStudio: RecordingStudio {
         let folder = folders.project(file.id)
         let rate = file.rate
         let names = Array(file.state.files)
+        let channels = file.state.fileChannels
         clipPeaks = await Task.detached(priority: .userInitiated) {
-            Dictionary(uniqueKeysWithValues: names.map { ($0, StudioPeaks.read(for: folder.appendingPathComponent($0), rate: rate)) })
+            Dictionary(uniqueKeysWithValues: names.map { name in
+                (name, StudioPeaks.read(for: folder.appendingPathComponent(name), rate: rate, channels: channels[name] ?? 1))
+            })
         }.value
         clips = [:]
         await loadSound(file, imported: imported)
@@ -314,8 +332,10 @@ final class LiveRecordingStudio: RecordingStudio {
         armCount += 1
         generation += 1
         let latency = plan.alongside ? StudioTransport.ticks(output == .manual ? manualLatency : StudioAudioGraph.roundTrip) : 0
+        // The clips get the channels that the microphone delivers now; a lane can hold mono and stereo clips.
+        let channels = output == .manual ? manualChannels : graph?.inputChannels ?? 1
         let arm = StudioRecorder.Arm(id: armCount, generation: generation, lane: plan.lane, start: plan.start, loop: plan.loop,
-                                     takes: plan.takes, latency: latency, folder: folder)
+                                     takes: plan.takes, latency: latency, folder: folder, channels: channels)
         activeArm = (armCount, plan)
         finishing = nil
         recorder.listener = listener
@@ -610,6 +630,9 @@ final class LiveRecordingStudio: RecordingStudio {
         if available != inputs { inputs = available }
         let headphones = StudioAudioGraph.headphones
         if headphones != canMonitor { canMonitor = headphones }
+        // Voice isolation records one channel: it isn't asked for stereo.
+        let stereoInput = StudioAudioGraph.offersStereo && !voiceIsolation
+        if stereoInput != canRecordStereo { canRecordStereo = stereoInput }
         updateMonitor()
     }
 
@@ -659,11 +682,15 @@ final class LiveRecordingStudio: RecordingStudio {
         do {
             stopGraph(restoreSession: false)
             try StudioAudioGraph.activateSession()
+            // Stereo when it's chosen and the input in use can give it; Voice isolation records one channel.
+            let wantsStereo = stereo && !voiceIsolation && debug == nil
+            StudioAudioGraph.configureInput(stereo: wantsStereo, orientation: StudioAudioGraph.inputOrientation)
             if project?.rate == 0 { project?.rate = StudioAudioGraph.sessionRate }
             prepareAudio(rate: project?.rate ?? StudioAudioGraph.sessionRate)
             guard let transport, let pipeline, let outputMeter else { return false }
             let graph = try StudioAudioGraph(transport: transport, pipeline: pipeline, outputMeter: outputMeter, voiceIsolation: voiceIsolation,
-                                             debug: debug, muted: StudioDebugInput.override != nil)
+                                             stereo: wantsStereo && StudioAudioGraph.offersStereo, debug: debug,
+                                             muted: StudioDebugInput.override != nil)
             try graph.start()
             self.graph = graph
             // The transport starts paused where the playhead is.
@@ -778,8 +805,10 @@ final class LiveRecordingStudio: RecordingStudio {
         for lane in state.lanes {
             var pieces: [RenderPiece] = []
             for piece in state.pieces(of: lane) {
-                guard let data = clipData(piece.file, frames: piece.offset + piece.frames), let samples = data.samples else { continue }
-                pieces.append(RenderPiece(start: piece.start, frames: piece.frames, samples: samples + Int(piece.offset)))
+                guard let data = clipData(piece.file, frames: piece.offset + piece.frames, channels: piece.channels), let samples = data.samples
+                else { continue }
+                pieces.append(RenderPiece(start: piece.start, frames: piece.frames, samples: samples + Int(piece.offset) * data.channels,
+                                          channels: data.channels))
                 used.append(data)
             }
             lanes.append(RenderLane(volume: lane.volume, muteFrom: mute?.lane == lane.id ? mute!.from : .max, pieces: pieces))
@@ -787,9 +816,10 @@ final class LiveRecordingStudio: RecordingStudio {
         return (lanes, used)
     }
 
-    private func clipData(_ file: String, frames: Int64) -> ClipData? {
-        if let data = clips[file], data.frames >= frames { return data }
-        guard let folder = projectFolder, let data = ClipData(url: folder.appendingPathComponent(file)), data.frames >= frames else { return nil }
+    private func clipData(_ file: String, frames: Int64, channels: Int) -> ClipData? {
+        if let data = clips[file], data.frames >= frames, data.channels == channels { return data }
+        guard let folder = projectFolder, let data = ClipData(url: folder.appendingPathComponent(file), channels: channels), data.frames >= frames
+        else { return nil }
         clips[file] = data
         return data
     }
@@ -1177,7 +1207,8 @@ final class LiveRecordingStudio: RecordingStudio {
         file.savedFile = name
         file.unsaved = false
         file.modified = ((try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date) ?? Date()
-        let lane = ProjectLane(id: UUID(), name: "First take", clips: [ProjectClip(id: UUID(), file: imported.file, start: 0, frames: imported.frames)])
+        let lane = ProjectLane(id: UUID(), name: "First take",
+                               clips: [ProjectClip(id: UUID(), file: imported.file, start: 0, frames: imported.frames, channels: imported.channels)])
         file.state.lanes = [lane]
         file.state.selectedLane = lane.id
         if folders.inLibrary, let entry = SongAnalysisStore.shared.entry(forID: StudioFolders.analysisID(url)) {
@@ -1324,10 +1355,10 @@ final class LiveRecordingStudio: RecordingStudio {
         return (host, out)
     }
 
-    /// Feeds samples as the microphone would, the first one captured at `host`.
-    func manualFeed(_ samples: [Float], host: UInt64) {
+    /// Feeds samples as the microphone would, the first frame captured at `host`: `channels` channels interleaved.
+    func manualFeed(_ samples: [Float], channels: Int = 1, host: UInt64) {
         guard output == .manual, let pipeline else { return }
-        pipeline.take(samples, rate: pipeline.rate, host: host)
+        pipeline.take(samples, channels: channels, rate: pipeline.rate, host: host)
     }
 }
 
@@ -1362,7 +1393,10 @@ enum StudioLibrary {
             guard var file = RecordingProjectFile.load(folder) else { continue }
             if recover, file.recover(in: folder) {
                 var peaks: [String: [Float]] = [:]
-                for clip in file.state.files { peaks[clip] = StudioPeaks.read(for: folder.appendingPathComponent(clip), rate: file.rate) }
+                let channels = file.state.fileChannels
+                for clip in file.state.files {
+                    peaks[clip] = StudioPeaks.read(for: folder.appendingPathComponent(clip), rate: file.rate, channels: channels[clip] ?? 1)
+                }
                 let end = Double(file.state.endFrame()) / file.rate
                 file.rowPeaks = StudioWaveform.peaks(file.state, rate: file.rate, clipPeaks: peaks, lane: nil, columns: 48,
                                                      range: 0 ... max(end, 0.001), end: end).map { max(0, $0) }

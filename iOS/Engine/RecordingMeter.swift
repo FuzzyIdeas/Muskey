@@ -4,11 +4,14 @@ import Foundation
 /// The live values that the recording screen draws on every frame: the level, the clipping light, 16 bands and the
 /// tuner. The samples come in blocks of about 100 ms, late by about as much, so each block is cut in hops of about
 /// 20 ms, and every hop is shown when its moment comes round again after that delay: the dots move smoothly instead of
-/// jumping ten times a second.
+/// jumping ten times a second. In stereo, each channel has its level and clips on its own, so a loud left channel shows
+/// even when the right one is quiet; the bands and the tuner hear the channels mixed.
 final class StudioMeter: @unchecked Sendable {
     struct Frame {
         var host: UInt64
+        /// The louder channel's level.
         var level: Float
+        var levels: [Float]
         var bands: [Float]
     }
 
@@ -29,10 +32,16 @@ final class StudioMeter: @unchecked Sendable {
     private var lastClip: UInt64 = 0
     private var _tunerOn = false
     private var _tuner: TunerReading?
+    /// The channels of the last samples, for the levels of silence.
+    private var lastChannels = 1
 
     // On the feeding thread.
+    /// The channels mixed, newest last.
     private var history = [Float](repeating: 0, count: 4096)
     private var filled = 0
+    /// The sum of squares and the peak of each channel in the hop being filled.
+    private var hopSquares: [Float] = [0]
+    private var hopPeaks: [Float] = [0]
     private let bands: BandAnalyzer
     private let pitch: PitchTracker
 
@@ -67,8 +76,17 @@ final class StudioMeter: @unchecked Sendable {
 
     // MARK: Feeding
 
-    /// Samples whose first one was captured, or played, at `host`.
-    func take(_ samples: UnsafeBufferPointer<Float>, host: UInt64, now: UInt64 = mach_absolute_time()) {
+    /// Samples whose first frame was captured, or played, at `host`: `channels` channels interleaved.
+    func take(_ samples: UnsafeBufferPointer<Float>, channels: Int = 1, host: UInt64, now: UInt64 = mach_absolute_time()) {
+        let channels = max(1, channels)
+        guard let base = samples.baseAddress else { return }
+        let frameCount = samples.count / channels
+        let mixed = channels > 1 ? StudioChannels.mono(base, frames: frameCount, channels: channels) : []
+        if hopSquares.count != channels {
+            // Another input: the hop being filled starts over with its channels.
+            hopSquares = [Float](repeating: 0, count: channels)
+            hopPeaks = [Float](repeating: 0, count: channels)
+        }
         let tpf = StudioTransport.ticksPerSecond / rate
         let delay = now > host ? Double(now - host) / StudioTransport.ticksPerSecond : 0
         var made: [Frame] = []
@@ -76,12 +94,24 @@ final class StudioMeter: @unchecked Sendable {
         let tunerOn = tunerOn
         var reading: TunerReading??
         var i = 0
-        while i < samples.count {
-            let n = min(hop - filled, samples.count - i)
+        while i < frameCount {
+            let n = min(hop - filled, frameCount - i)
             // The newest samples go to the end of the history.
             history.withUnsafeMutableBufferPointer { h in
                 memmove(h.baseAddress!, h.baseAddress! + n, (h.count - n) * 4)
-                memcpy(h.baseAddress! + h.count - n, samples.baseAddress! + i, n * 4)
+                if channels > 1 {
+                    _ = mixed.withUnsafeBufferPointer { memcpy(h.baseAddress! + h.count - n, $0.baseAddress! + i, n * 4) }
+                } else {
+                    memcpy(h.baseAddress! + h.count - n, base + i, n * 4)
+                }
+            }
+            for c in 0 ..< channels {
+                var squares: Float = 0
+                var peak: Float = 0
+                vDSP_svesq(base + i * channels + c, vDSP_Stride(channels), &squares, vDSP_Length(n))
+                vDSP_maxmgv(base + i * channels + c, vDSP_Stride(channels), &peak, vDSP_Length(n))
+                hopSquares[c] += squares
+                hopPeaks[c] = max(hopPeaks[c], peak)
             }
             filled += n
             i += n
@@ -90,17 +120,15 @@ final class StudioMeter: @unchecked Sendable {
             // A hop can start in the block before this one.
             let offset = Double(i - hop) * tpf
             let hopHost = offset >= 0 ? host &+ UInt64(offset) : host &- UInt64(-offset)
-            history.withUnsafeBufferPointer { h in
-                let latest = h.baseAddress! + h.count - hop
-                var squares: Float = 0
-                vDSP_svesq(latest, 1, &squares, vDSP_Length(hop))
+            let levels = hopSquares.map { squares in
                 let decibels = 10 * log10(max(squares / Float(hop), 1e-10))
-                if isInput {
-                    var peak: Float = 0
-                    vDSP_maxmgv(latest, 1, &peak, vDSP_Length(hop))
-                    if peak >= Self.clipLevel { clipAt = hopHost }
-                }
-                made.append(Frame(host: hopHost, level: max(0, min(1, (decibels + 60) / 60)),
+                return max(0, min(1, (decibels + 60) / 60))
+            }
+            if isInput, (hopPeaks.max() ?? 0) >= Self.clipLevel { clipAt = hopHost }
+            hopSquares = [Float](repeating: 0, count: channels)
+            hopPeaks = [Float](repeating: 0, count: channels)
+            history.withUnsafeBufferPointer { h in
+                made.append(Frame(host: hopHost, level: levels.max() ?? 0, levels: levels,
                                   bands: bands.bands(h.baseAddress! + h.count - BandAnalyzer.size)))
                 if isInput, tunerOn {
                     reading = pitch.take(h.baseAddress!, count: h.count, time: Double(hopHost) / StudioTransport.ticksPerSecond)
@@ -114,19 +142,22 @@ final class StudioMeter: @unchecked Sendable {
             if frames.count > 64 { frames.removeFirst(frames.count - 64) }
             if let clipAt { lastClip = clipAt }
             if let reading, _tunerOn { _tuner = reading }
+            lastChannels = channels
         }
     }
 
     // MARK: Reading
 
-    /// The level and bands of the hop whose moment is now, the meter's delay ago.
-    func read(now: UInt64 = mach_absolute_time()) -> (level: Float, bands: [Float]) {
+    /// The level and bands of the hop whose moment is now, the meter's delay ago. `level` is the louder channel's, and
+    /// `levels` has one for each channel.
+    func read(now: UInt64 = mach_absolute_time()) -> (level: Float, levels: [Float], bands: [Float]) {
         lock.withLock {
+            let silent = [Float](repeating: 0, count: lastChannels)
             let target = now > StudioTransport.ticks(lag) ? now - StudioTransport.ticks(lag) : 0
-            guard let frame = frames.last(where: { $0.host <= target }) ?? frames.first else { return (0, Self.silentBands) }
+            guard let frame = frames.last(where: { $0.host <= target }) ?? frames.first else { return (0, silent, Self.silentBands) }
             // Nothing new for half a second: the input stopped.
-            if target > frame.host, Double(target - frame.host) / StudioTransport.ticksPerSecond > 0.5 { return (0, Self.silentBands) }
-            return (frame.level, frame.bands)
+            if target > frame.host, Double(target - frame.host) / StudioTransport.ticksPerSecond > 0.5 { return (0, silent, Self.silentBands) }
+            return (frame.level, frame.levels, frame.bands)
         }
     }
 

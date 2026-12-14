@@ -4,22 +4,63 @@ import Foundation
 import os
 import Synchronization
 
+/// The channels of the recording screen's audio. A clip, a lane and a saved recording have one channel or two (left and
+/// right); the classifier, the key and tempo, the tuner, the bands and the waveforms always get one.
+enum StudioChannels {
+    /// Interleaved frames mixed to one channel, each channel at an equal share, so a sound that is the same in both
+    /// channels keeps its level.
+    static func mono(_ samples: UnsafePointer<Float>, frames: Int, channels: Int) -> [Float] {
+        guard frames > 0 else { return [] }
+        guard channels > 1 else { return Array(UnsafeBufferPointer(start: samples, count: frames)) }
+        var out = [Float](repeating: 0, count: frames)
+        for c in 0 ..< channels {
+            vDSP_vadd(out, 1, samples + c, vDSP_Stride(channels), &out, 1, vDSP_Length(frames))
+        }
+        var scale = 1 / Float(channels)
+        vDSP_vsmul(out, 1, &scale, &out, 1, vDSP_Length(frames))
+        return out
+    }
+
+    static func mono(_ samples: UnsafeBufferPointer<Float>, channels: Int) -> [Float] {
+        guard let base = samples.baseAddress else { return [] }
+        return mono(base, frames: samples.count / max(1, channels), channels: channels)
+    }
+
+    /// Interleaved frames of `from` channels as `to` channels: mixed to one, or one channel in both, so a recording keeps
+    /// the channel count that it started with when the input changes under it.
+    static func fit(_ samples: UnsafeBufferPointer<Float>, from: Int, to: Int) -> [Float] {
+        if from == to { return Array(samples) }
+        let mixed = mono(samples, channels: from)
+        guard to > 1 else { return mixed }
+        var out = [Float](repeating: 0, count: mixed.count * to)
+        for (i, sample) in mixed.enumerated() {
+            for c in 0 ..< to { out[i * to + c] = sample }
+        }
+        return out
+    }
+}
+
 /// A clip file mapped into memory, read by the render thread and by Save. The pages come from the file as they are
 /// read, so long recordings don't take their size in memory.
 final class ClipData: @unchecked Sendable {
     let frames: Int64
+    /// 1, or 2 for a stereo file whose samples are interleaved.
+    let channels: Int
     let samples: UnsafePointer<Float>?
     private let base: UnsafeMutableRawPointer?
     private let length: Int
 
-    init?(url: URL) {
+    init?(url: URL, channels: Int = 1) {
+        self.channels = max(1, channels)
         let fd = open(url.path, O_RDONLY)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var info = stat()
         guard fstat(fd, &info) == 0 else { return nil }
-        length = Int(info.st_size) / 4 * 4
-        frames = Int64(length / 4)
+        // Whole frames only: a crash in the middle of a stereo frame would otherwise swap left and right after it.
+        let frameBytes = 4 * self.channels
+        length = Int(info.st_size) / frameBytes * frameBytes
+        frames = Int64(length / frameBytes)
         guard length > 0, let mapped = mmap(nil, length, PROT_READ, MAP_PRIVATE, fd, 0), mapped != MAP_FAILED else {
             base = nil
             samples = nil
@@ -40,6 +81,8 @@ struct RenderPiece: @unchecked Sendable {
     let frames: Int64
     /// The piece's first frame.
     let samples: UnsafePointer<Float>
+    /// 2 for interleaved stereo samples.
+    var channels = 1
 }
 
 struct RenderLane: Sendable {
@@ -149,8 +192,9 @@ final class StudioTransport: @unchecked Sendable {
 
     // MARK: Render thread
 
-    /// Fills `out` (when given) with the mix of the lanes for the next `count` frames, which are output at `host`.
-    func render(_ out: UnsafeMutablePointer<Float>?, count: Int, host: UInt64) {
+    /// Fills `out` (when given) with the mix of the lanes for the next `count` frames, which are output at `host`: the
+    /// left channel in `out` and the right one in `right`, or both mixed in `out` without `right`.
+    func render(_ out: UnsafeMutablePointer<Float>?, right: UnsafeMutablePointer<Float>? = nil, count: Int, host: UInt64) {
         // The lock is only tried: when the main actor holds it, the new program waits for the next buffer.
         if let next = pending.withLockIfAvailable({ state -> StudioProgram? in
             defer { state = nil }
@@ -159,6 +203,8 @@ final class StudioTransport: @unchecked Sendable {
             adopt(next)
         }
         if let out { out.initialize(repeating: 0, count: count) }
+        let right = out == nil ? nil : right
+        if let right { right.initialize(repeating: 0, count: count) }
         mark(host: host)
         var done = 0
         while advancing, done < count {
@@ -178,7 +224,7 @@ final class StudioTransport: @unchecked Sendable {
                 }
                 chunk = min(chunk, Int(stopAt - frame))
             }
-            if let out, let program { Self.mix(program.lanes, from: frame, count: chunk, into: out + done) }
+            if let out, let program { Self.mix(program.lanes, from: frame, count: chunk, into: out + done, right: right.map { $0 + done }) }
             frame += Int64(chunk)
             done += chunk
         }
@@ -225,39 +271,53 @@ final class StudioTransport: @unchecked Sendable {
     // MARK: Mixing
 
     /// Adds the lanes' frames `from..<from+count` into `out`, as heard: each piece at its lane's volume, with short
-    /// fades at its edges.
-    static func mix(_ lanes: [RenderLane], from: Int64, count: Int, into out: UnsafeMutablePointer<Float>) {
+    /// fades at its edges. With `right`, the left channel goes into `out` and the right one into `right`, and a mono
+    /// piece plays in the middle, at its full level in both. Without it, a stereo piece's channels are mixed into `out`.
+    static func mix(_ lanes: [RenderLane], from: Int64, count: Int, into out: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>? = nil) {
         let upper = from + Int64(count)
         for lane in lanes where lane.volume > 0 {
             let laneUpper = min(upper, lane.muteFrom)
             guard laneUpper > from else { continue }
             for piece in lane.pieces where piece.start < laneUpper && piece.start + piece.frames > from {
                 let lower = max(from, piece.start), end = min(laneUpper, piece.start + piece.frames)
-                add(piece, frames: lower ..< end, volume: lane.volume, into: out + Int(lower - from))
+                let offset = Int(lower - from)
+                if piece.channels < 2 {
+                    add(piece, channel: 0, frames: lower ..< end, volume: lane.volume, into: out + offset)
+                    if let right { add(piece, channel: 0, frames: lower ..< end, volume: lane.volume, into: right + offset) }
+                } else if let right {
+                    add(piece, channel: 0, frames: lower ..< end, volume: lane.volume, into: out + offset)
+                    add(piece, channel: 1, frames: lower ..< end, volume: lane.volume, into: right + offset)
+                } else {
+                    add(piece, channel: 0, frames: lower ..< end, volume: lane.volume / 2, into: out + offset)
+                    add(piece, channel: 1, frames: lower ..< end, volume: lane.volume / 2, into: out + offset)
+                }
             }
         }
     }
 
-    private static func add(_ piece: RenderPiece, frames: Range<Int64>, volume: Float, into out: UnsafeMutablePointer<Float>) {
+    /// Adds one channel of a piece into `out`.
+    private static func add(_ piece: RenderPiece, channel: Int, frames: Range<Int64>, volume: Float, into out: UnsafeMutablePointer<Float>) {
         let fade = Int64(min(fadeFrames, Int(piece.frames / 2)))
+        let stride = max(1, piece.channels)
+        let samples = piece.samples + min(channel, stride - 1)
         var i = frames.lowerBound - piece.start
         let last = frames.upperBound - piece.start
         var o = 0
         // The fade in, then the middle at full volume, then the fade out.
         while i < last, i < fade {
-            out[o] += piece.samples[Int(i)] * volume * Float(i + 1) / Float(fade + 1)
+            out[o] += samples[Int(i) * stride] * volume * Float(i + 1) / Float(fade + 1)
             i += 1
             o += 1
         }
         let middleEnd = min(last, piece.frames - fade)
         if middleEnd > i {
             var v = volume
-            vDSP_vsma(piece.samples + Int(i), 1, &v, out + o, 1, out + o, 1, vDSP_Length(middleEnd - i))
+            vDSP_vsma(samples + Int(i) * stride, vDSP_Stride(stride), &v, out + o, 1, out + o, 1, vDSP_Length(middleEnd - i))
             o += Int(middleEnd - i)
             i = middleEnd
         }
         while i < last {
-            out[o] += piece.samples[Int(i)] * volume * Float(piece.frames - i) / Float(fade + 1)
+            out[o] += samples[Int(i) * stride] * volume * Float(piece.frames - i) / Float(fade + 1)
             i += 1
             o += 1
         }

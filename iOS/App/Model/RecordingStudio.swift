@@ -128,8 +128,12 @@ protocol RecordingStudio: AnyObject, Observable {
 
     /// The playhead, in seconds from the start of the recording.
     var position: TimeInterval { get }
-    /// The microphone's level from 0 (−60 dBFS) to 1 (0 dBFS), or the output's while playing.
+    /// The microphone's level from 0 (−60 dBFS) to 1 (0 dBFS), or the output's while playing. In stereo, the louder
+    /// channel's.
     var level: Float { get }
+    /// The level of each channel, as `level`: left and right while the microphone records in stereo, one otherwise and
+    /// while playing.
+    var channelLevels: [Float] { get }
     /// The input reached full scale in the last 0.6 seconds.
     var clipping: Bool { get }
     /// 16 bands from 80 Hz to 8 kHz, each 0…1: of the microphone while recording or paused, of the output while playing.
@@ -225,6 +229,14 @@ protocol RecordingStudio: AnyObject, Observable {
     var canMonitor: Bool { get }
     /// iOS's voice processing on the microphone: noise suppression and echo cancellation.
     var voiceIsolation: Bool { get set }
+    /// The microphone in use can record two channels: the built-in microphones of iPhones that support stereo, or an
+    /// audio interface with two inputs or more. False for Bluetooth microphones such as AirPods, and while Voice
+    /// isolation is on, which records one channel.
+    var canRecordStereo: Bool { get }
+    /// Records left and right while `canRecordStereo` is true, one channel otherwise. Kept for the next recordings, true
+    /// by default. Each clip keeps the channels that it was recorded in, and Save writes a stereo file when a lane that
+    /// is heard has a stereo part, with the mono parts in the middle.
+    var stereo: Bool { get set }
     /// Seconds played before a recording that starts inside earlier audio: 0, 1, 2 or 4. 2 by default.
     var preRoll: TimeInterval { get set }
 }

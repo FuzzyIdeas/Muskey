@@ -21,6 +21,8 @@ final class StudioRecorder: @unchecked Sendable {
         /// The input and output latency in host ticks, 0 when nothing plays along.
         let latency: UInt64
         let folder: URL
+        /// The clips' channels: 2 in stereo, 1 in mono.
+        var channels = 1
     }
 
     enum Event: Sendable {
@@ -90,20 +92,27 @@ final class StudioRecorder: @unchecked Sendable {
         if position.generation != arm.generation || !position.advancing { end() }
     }
 
-    /// Mono samples at the project's rate, gain applied, the first one captured at `host`.
-    func ingest(_ samples: UnsafeBufferPointer<Float>, host: UInt64) {
+    /// Samples at the project's rate, gain applied, the first frame captured at `host`: `channels` channels interleaved.
+    func ingest(_ samples: UnsafeBufferPointer<Float>, channels: Int = 1, host: UInt64) {
         guard let arm, !samples.isEmpty else { return }
+        // The input can change under a recording for a buffer or two before the recording ends with it, so a buffer
+        // with other channels is made to fit the clip's.
+        guard channels == arm.channels else {
+            StudioChannels.fit(samples, from: channels, to: arm.channels).withUnsafeBufferPointer { ingest($0, channels: arm.channels, host: host) }
+            return
+        }
+        let frameCount = samples.count / channels
         let tpf = transport.ticksPerFrame
         let base = host > arm.latency ? host - arm.latency : 0
         var k = 0
-        while k < samples.count, self.arm != nil {
+        while k < frameCount, self.arm != nil {
             let h = base &+ UInt64(Double(k) * tpf)
             guard let (mark, next) = transport.segment(at: h) else {
                 // Older than every mark: from before the output started.
                 k += 64
                 continue
             }
-            var count = samples.count - k
+            var count = frameCount - k
             if let next, next > h { count = min(count, max(1, Int((Double(next - h) / tpf).rounded(.up)))) }
             if mark.generation < arm.generation {
                 k += count
@@ -122,25 +131,27 @@ final class StudioRecorder: @unchecked Sendable {
             let lower = max(first, arm.start), upper = min(first + Int64(count), arm.loop?.upperBound ?? .max)
             if upper > lower {
                 let from = k + Int(lower - first)
-                write(UnsafeBufferPointer(rebasing: samples[from ..< from + Int(upper - lower)]), at: lower, arm: arm)
+                write(UnsafeBufferPointer(rebasing: samples[from * channels ..< (from + Int(upper - lower)) * channels]), at: lower, arm: arm)
             }
             k += count
         }
     }
 
+    /// Interleaved frames of the arm's channels.
     private func write(_ samples: UnsafeBufferPointer<Float>, at frame: Int64, arm: Arm) {
         var samples = samples
+        let channels = arm.channels
         if let writer {
             let gap = frame - writer.next
             if abs(gap) <= 2 {
                 // The marks are a sample apart at most from where the clip goes on: the same run of samples.
             } else if gap > 0, gap < Int64(rate) {
                 // A buffer that the input dropped: silence keeps what follows in time.
-                [Float](repeating: 0, count: Int(gap)).withUnsafeBufferPointer { writer.write($0) }
+                [Float](repeating: 0, count: Int(gap) * writer.channels).withUnsafeBufferPointer { writer.write($0) }
             } else if gap < 0 {
                 let skip = Int(-gap)
-                guard skip < samples.count else { return }
-                samples = UnsafeBufferPointer(rebasing: samples[skip...])
+                guard skip < samples.count / channels else { return }
+                samples = UnsafeBufferPointer(rebasing: samples[(skip * channels)...])
             } else {
                 finishWriter()
             }
@@ -149,7 +160,7 @@ final class StudioRecorder: @unchecked Sendable {
         guard let writer else { return }
         if let loop = arm.loop {
             let room = Int(max(0, loop.upperBound - writer.next))
-            if room < samples.count { samples = UnsafeBufferPointer(rebasing: samples[..<room]) }
+            if room < samples.count / channels { samples = UnsafeBufferPointer(rebasing: samples[..<(room * channels)]) }
         }
         guard !samples.isEmpty else { return }
         writer.write(samples)
@@ -174,7 +185,8 @@ final class StudioRecorder: @unchecked Sendable {
             take = nextTake
             nextTake += 1
         }
-        let clip = ProjectClip(id: id, file: file, start: frame, frames: 0, takes: arm.takes, take: take, fresh: true, open: true)
+        let clip = ProjectClip(id: id, file: file, start: frame, frames: 0, takes: arm.takes, take: take, fresh: true, open: true,
+                               channels: arm.channels)
         classifier?.startClip(url, listener: listener)
         writer = Writer(clip: clip, url: url, handle: handle, binFrames: StudioPeaks.binFrames(rate), classifier: classifier)
         lock.withLock { _live = Live(lane: arm.lane, clip: clip, peaks: []) }
@@ -191,13 +203,15 @@ final class StudioRecorder: @unchecked Sendable {
         deliver(.finished(arm: arm.id, clip: writer.clip.id, frames: writer.frames, peaks: writer.peaks))
     }
 
-    /// One clip file being written, and its peaks. The classifier hears what is written, silence filled in included.
+    /// One clip file being written, and its peaks. The classifier hears what is written, silence filled in included, and
+    /// the peaks and the classifier get a stereo clip's channels mixed.
     private final class Writer {
         let clip: ProjectClip
         let url: URL
         let handle: FileHandle
         let binFrames: Int
         let classifier: StudioClassifier?
+        let channels: Int
         private(set) var frames: Int64 = 0
         /// The last one is the bin being filled.
         private(set) var peaks: [Float] = []
@@ -209,16 +223,32 @@ final class StudioRecorder: @unchecked Sendable {
             self.handle = handle
             self.binFrames = binFrames
             self.classifier = classifier
+            channels = clip.channelCount
         }
 
         var next: Int64 { clip.start + frames }
 
+        /// Interleaved frames of the clip's channels.
         func write(_ samples: UnsafeBufferPointer<Float>) {
             do {
                 try handle.write(contentsOf: UnsafeRawBufferPointer(samples))
             } catch {
                 log.error("studio: samples couldn't be written: \(error.localizedDescription, privacy: .public)")
             }
+            if channels > 1 {
+                StudioChannels.mono(samples, channels: channels).withUnsafeBufferPointer { heard($0) }
+            } else {
+                heard(samples)
+            }
+            // The samples reach the disk every two seconds, so a crash loses at most that much.
+            if Date().timeIntervalSince(lastSync) >= 2 {
+                try? handle.synchronize()
+                lastSync = Date()
+            }
+        }
+
+        /// One channel of what was written: to the classifier and the peaks.
+        private func heard(_ samples: UnsafeBufferPointer<Float>) {
             classifier?.takeClip(clip.file, samples)
             var i = 0
             while i < samples.count {
@@ -230,11 +260,6 @@ final class StudioRecorder: @unchecked Sendable {
                 peaks[peaks.count - 1] = max(peaks[peaks.count - 1], peak)
                 frames += Int64(n)
                 i += n
-            }
-            // The samples reach the disk every two seconds, so a crash loses at most that much.
-            if Date().timeIntervalSince(lastSync) >= 2 {
-                try? handle.synchronize()
-                lastSync = Date()
             }
         }
 
@@ -309,8 +334,9 @@ final class StudioListener: @unchecked Sendable {
     }
 }
 
-/// The microphone's way in: mono, at the project's rate, with the gain, then to the meter, the recorder and the
-/// classifier. Runs on a serial queue of its own, or on the caller's thread when `queue` is nil (tests).
+/// The microphone's way in: one channel or two interleaved, at the project's rate, with the gain, then to the meter and
+/// the recorder, and with the channels mixed to the classifier. Runs on a serial queue of its own, or on the caller's
+/// thread when `queue` is nil (tests).
 final class StudioInputPipeline: @unchecked Sendable {
     let queue: DispatchQueue?
     let rate: Double
@@ -325,6 +351,7 @@ final class StudioInputPipeline: @unchecked Sendable {
     // On the queue.
     private var converter: AVAudioConverter?
     private var converterRate = 0.0
+    private var converterChannels = 0
 
     init(recorder: StudioRecorder, meter: StudioMeter, clock: StudioClock, queue: DispatchQueue?, classifier: StudioClassifier? = nil) {
         self.recorder = recorder
@@ -349,38 +376,46 @@ final class StudioInputPipeline: @unchecked Sendable {
         if let queue { queue.sync(execute: work) } else { work() }
     }
 
-    /// Mono samples at `inputRate`, the first one captured at `host`.
-    func take(_ samples: [Float], rate inputRate: Double, host: UInt64) {
-        run { [self] in process(samples, inputRate: inputRate, host: host) }
+    /// Samples at `inputRate`, the first frame captured at `host`: `channels` channels interleaved, 1 or 2.
+    func take(_ samples: [Float], channels: Int = 1, rate inputRate: Double, host: UInt64) {
+        run { [self] in process(samples, channels: max(1, channels), inputRate: inputRate, host: host) }
     }
 
-    private func process(_ input: [Float], inputRate: Double, host: UInt64) {
-        var samples = inputRate == rate ? input : convert(input, from: inputRate)
+    private func process(_ input: [Float], channels: Int, inputRate: Double, host: UInt64) {
+        var samples = inputRate == rate ? input : convert(input, channels: channels, from: inputRate)
         guard !samples.isEmpty else { return }
         var gain = gain
         if gain != 1 { vDSP_vsmul(samples, 1, &gain, &samples, 1, vDSP_Length(samples.count)) }
         samples.withUnsafeBufferPointer { buffer in
-            meter.take(buffer, host: host, now: clock.now())
-            recorder.ingest(buffer, host: host)
-            classifier?.hear(buffer)
+            meter.take(buffer, channels: channels, host: host, now: clock.now())
+            recorder.ingest(buffer, channels: channels, host: host)
+            if channels > 1 {
+                StudioChannels.mono(buffer, channels: channels).withUnsafeBufferPointer { classifier?.hear($0) }
+            } else {
+                classifier?.hear(buffer)
+            }
         }
     }
 
     /// The microphone at another rate than the project's (a headset), converted as it streams.
-    private func convert(_ samples: [Float], from inputRate: Double) -> [Float] {
-        if converter == nil || converterRate != inputRate {
-            guard let from = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: inputRate, channels: 1, interleaved: false),
-                  let to = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false)
+    private func convert(_ samples: [Float], channels: Int, from inputRate: Double) -> [Float] {
+        if converter == nil || converterRate != inputRate || converterChannels != channels {
+            let count = AVAudioChannelCount(channels)
+            guard let from = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: inputRate, channels: count, interleaved: true),
+                  let to = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: count, interleaved: true)
             else { return [] }
             converter = AVAudioConverter(from: from, to: to)
             converterRate = inputRate
+            converterChannels = channels
         }
-        guard let converter, let input = AVAudioPCMBuffer(pcmFormat: converter.inputFormat, frameCapacity: AVAudioFrameCount(samples.count)),
+        let frames = samples.count / channels
+        guard let converter, let input = AVAudioPCMBuffer(pcmFormat: converter.inputFormat, frameCapacity: AVAudioFrameCount(frames)),
               let output = AVAudioPCMBuffer(pcmFormat: converter.outputFormat,
-                                            frameCapacity: AVAudioFrameCount(Double(samples.count) * rate / inputRate) + 64)
+                                            frameCapacity: AVAudioFrameCount(Double(frames) * rate / inputRate) + 64)
         else { return [] }
-        input.frameLength = AVAudioFrameCount(samples.count)
-        samples.withUnsafeBufferPointer { input.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+        input.frameLength = AVAudioFrameCount(frames)
+        // An interleaved buffer's first channel pointer is the start of all its samples.
+        samples.withUnsafeBufferPointer { input.floatChannelData![0].update(from: $0.baseAddress!, count: frames * channels) }
         var fed = false
         var error: NSError?
         _ = converter.convert(to: output, error: &error) { _, status in
@@ -392,6 +427,6 @@ final class StudioInputPipeline: @unchecked Sendable {
             status.pointee = .haveData
             return input
         }
-        return Array(UnsafeBufferPointer(start: output.floatChannelData![0], count: Int(output.frameLength)))
+        return Array(UnsafeBufferPointer(start: output.floatChannelData![0], count: Int(output.frameLength) * channels))
     }
 }

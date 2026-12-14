@@ -190,9 +190,11 @@ extension LiveRecordingStudio {
     /// after a crash, are heard again in the background: from the samples, or for a clip made from an older recording,
     /// from its file with `RecordingAnalysis.analyze`.
     func loadSound(_ file: RecordingProjectFile, imported: (clip: String, url: URL)?) async {
-        let folder = folders.project(file.id), rate = file.rate, names = Array(file.state.files)
+        let folder = folders.project(file.id), rate = file.rate, names = Array(file.state.files), channels = file.state.fileChannels
         let loaded = await Task.detached(priority: .userInitiated) {
-            names.compactMap { name in StudioSound.saved(for: folder.appendingPathComponent(name), rate: rate).map { (name, $0) } }
+            names.compactMap { name in
+                StudioSound.saved(for: folder.appendingPathComponent(name), rate: rate, channels: channels[name] ?? 1).map { (name, $0) }
+            }
         }.value
         guard project?.id == file.id else { return }
         clipSounds = Dictionary(loaded) { first, _ in first }
@@ -209,7 +211,7 @@ extension LiveRecordingStudio {
                         StudioSound.save(heard, for: url)
                         return heard
                     }
-                    return ClipSound.hear(url, rate: rate, source: source)
+                    return ClipSound.hear(url, rate: rate, channels: channels[name] ?? 1, source: source)
                 }.value
                 guard let self, self.project?.id == id else { return }
                 self.clipSounds[name] = analysis
