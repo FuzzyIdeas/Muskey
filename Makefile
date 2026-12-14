@@ -366,7 +366,7 @@ download-dsym:
 	done; \
 	echo "Downloaded dSYMs for $(VERSION) to $$out"
 
-.PHONY: all install clean setversion build appcast upload release sentry record-dsyms download-dsym stems-model winds-model dettato-model aligner-model trash-test sync-test
+.PHONY: all install clean setversion build appcast upload release sentry record-dsyms download-dsym stems-model winds-model dettato-model aligner-model trash-test sync-test appstore-test
 
 # The Core ML models behind the stems. Each prints the size and the SHA-256 of its zip, which go into ModelDownload.
 # stems-model: BS-Roformer-SW, from its checkpoint and YAML config.
@@ -423,3 +423,9 @@ sync-test:
 	$(BUILD)/websync-tests
 	swiftc -O -target $(TARGET) Shared/Logging.swift Sources/ContentHash.swift Sources/MusicFolderApps.swift Sources/WebSync.swift iOS/App/Mac/FolderSync.swift Scripts/foldersync-tests/shim.swift Scripts/foldersync-tests/main.swift -o $(BUILD)/foldersync-tests
 	$(BUILD)/foldersync-tests
+
+# Checks the reading and keeping of the App Store's listing of the iPhone app, on made-up answers and without the network.
+appstore-test:
+	mkdir -p $(BUILD)
+	swiftc -O -target $(TARGET) Sources/AppStoreLookup.swift Scripts/appstore-tests/main.swift -o $(BUILD)/appstore-tests
+	$(BUILD)/appstore-tests

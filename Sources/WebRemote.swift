@@ -1078,12 +1078,22 @@ struct WebNotes: Encodable {
     nonisolated static var headless: Bool? { UserDefaults.standard.bool(forKey: "remoteHeadless") ? true : nil }
     nonisolated private static let macName = Host.current().localizedName ?? "Mac"
 
+    /// The place in the head of remote.html for Safari's Smart App Banner, which offers Muskey for iPhone and iPad once
+    /// the App Store lists it. The pairing page has no marker, so it never shows the banner.
+    nonisolated private static let appStoreMarker = "<!-- app store -->"
+    nonisolated private static var appStoreBanner: String {
+        guard let listing = AppStoreLink.current, AppStoreLookup.isID(listing.id) else { return "" }
+        return #"<meta name="apple-itunes-app" content="app-id=\#(listing.id)">"#
+    }
+
     nonisolated private static func page(_ name: String) -> WebResponse {
         guard let url = Bundle.main.url(forResource: name, withExtension: "html", subdirectory: "Web"), var data = try? Data(contentsOf: url) else {
             return .notFound
         }
-        if let html = String(data: data, encoding: .utf8), html.contains("<!-- app -->") {
-            data = Data(html.replacingOccurrences(of: "<!-- app -->", with: WebApp.head).utf8)
+        if var html = String(data: data, encoding: .utf8), html.contains("<!-- app -->") || html.contains(appStoreMarker) {
+            html = html.replacingOccurrences(of: "<!-- app -->", with: WebApp.head)
+            html = html.replacingOccurrences(of: appStoreMarker, with: appStoreBanner)
+            data = Data(html.utf8)
         }
         return page(html: data)
     }
@@ -1760,11 +1770,14 @@ struct WebNotes: Encodable {
 
 /// The Mac's settings that a paired phone shows and changes through `/api/settings`: only Noiseblend integration for now. A
 /// change names only the settings that it changes, and the answer names every setting with its value after the change.
+/// `appStore` is the App Store page of Muskey for iPhone and iPad, only while the App Store lists it, and a change of it
+/// is ignored.
 struct WebSettings: Codable, Equatable {
     var onlineKeys: Bool?
+    var appStore: String?
 
     @MainActor static func current() -> WebSettings {
-        WebSettings(onlineKeys: Preferences.shared.onlineKeys)
+        WebSettings(onlineKeys: Preferences.shared.onlineKeys, appStore: AppStoreLink.current?.page.absoluteString)
     }
 
     /// The change in the body of a POST, or nil when the body can't be read or changes nothing that the Mac knows.

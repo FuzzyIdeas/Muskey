@@ -6332,7 +6332,7 @@
         if (!shown) return;
         drawSettings();
         $("online-error").hidden = true;
-        readOnline();
+        readSettings();
     }
 
     // MARK: Noiseblend integration
@@ -6347,10 +6347,12 @@
         button.disabled = onlineKeys === null;
         $("online-details").classList.toggle("off", onlineKeys !== true);
     }
-    async function readOnline() {
+    /** The Mac's settings, read again each time Settings opens: Noiseblend integration and the App Store link. */
+    async function readSettings() {
         try {
             const answer = await api("/api/settings");
             if (!onlineAsking && typeof answer?.onlineKeys === "boolean") onlineKeys = answer.onlineKeys;
+            drawAppStore(answer?.appStore);
         } catch {}
         drawOnline();
     }
@@ -6376,6 +6378,16 @@
     }
     // The whole row flips the switch, as a tap on the label of a checkbox does.
     $("online-row").addEventListener("click", () => setOnline(!onlineKeys));
+
+    // MARK: App Store
+
+    /** Muskey on the App Store shows once the Mac found the iPhone app listed there, and never on Android. */
+    function drawAppStore(link) {
+        const shown = typeof link === "string" && link.startsWith("https://apps.apple.com/") && !/Android/i.test(navigator.userAgent);
+        $("app-store").hidden = !shown;
+        if (shown) $("app-store-link").href = link;
+        else $("app-store-link").removeAttribute("href");
+    }
 
     // MARK: Jump to
 

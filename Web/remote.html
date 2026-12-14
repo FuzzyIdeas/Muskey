@@ -12,6 +12,7 @@
 <meta name="theme-color" content="rgb(17 15 16)" media="(prefers-color-scheme: dark)">
 <meta name="generator" content="Muskey">
 <!-- app -->
+<!-- app store -->
 <title>Muskey</title>
 <link rel="stylesheet" href="/web/sheet.css">
 <link rel="stylesheet" href="/web/remote.css">
@@ -302,6 +303,13 @@
             </dl>
         </div>
         <div class="error-line" id="online-error" hidden></div>
+        <!-- Muskey for iPhone and iPad, once the App Store lists it, and never on Android. -->
+        <div class="app-store" id="app-store" hidden>
+            <div class="settings-label">iPhone and iPad</div>
+            <div class="card">
+                <a class="row open-row" id="app-store-link" target="_blank" rel="noopener"><span class="icon" style="--symbol: url(/api/symbol/iphone)"></span><span class="grow label-text">Muskey on the App Store</span><span class="icon chevron" style="--symbol: url(/api/symbol/arrow.up.right)"></span></a>
+            </div>
+        </div>
         <div class="settings-label">Help</div>
         <div class="card">
             <button class="row open-row" id="settings-gestures"><span class="icon" style="--symbol: url(/api/symbol/hand.tap)"></span><span class="grow label-text">Gestures</span><span class="icon chevron"></span></button>

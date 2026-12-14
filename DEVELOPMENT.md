@@ -335,6 +335,10 @@ While the song view shows, the page asks for the state with `view=song`, and Mus
 
 The page reports what goes wrong on the phone to `/api/log`, which writes it into Muskey's log as `remote page:` lines (at most 30 a minute), and every 10 seconds while it listens, the seconds of audio received, their peak level and how far ahead the phone plays.
 
+#### App Store link
+
+At launch and then once a day, Muskey asks the App Store's lookup (`itunes.apple.com/lookup?bundleId=com.lowtechguys.Muskey`) whether it lists Muskey for iPhone and iPad. The request carries no cookies and nothing about the person. While the App Store lists the app, Settings > Remote shows **View in App Store**, the web remote's page carries Safari's Smart App Banner (the `apple-itunes-app` meta tag), and the web remote's Settings show **Muskey on the App Store**, except on Android. An answer without the app removes all three. After a failed lookup, Muskey keeps the last answer and asks again at the next launch or a day later.
+
 ## Limitations
 
 - A pitch change moves every note by the same amount, so a major song stays major. Muskey reaches a key in the other mode through its relative, which has the same notes: from A major, C minor plays as E♭ major.
@@ -453,8 +457,11 @@ A scroll over a stem changes its volume, from 0 to 150 %, by 1 % for every 3 poi
 | `--link-details LINK` | Read a link's details as `/api/link` does, print them as JSON with the time that the read took, and quit |
 | `--test-sentry` | Send one event to the `dev` environment of Muskey's Sentry project, print its ID, and quit |
 | `--test-hang S` | Block the main thread for S seconds, 3 seconds after launch, and report hangs to Sentry from 2 seconds on |
+| `--test-appstore-id ID` | Show the App Store link of Muskey for iPhone and iPad with that ID, in Settings > Remote and in the web remote, without asking the App Store. `none` hides the link |
 
 Muskey writes each result to its log, which [Logs](#logs) explains how to read.
+
+The command `make appstore-test` checks how Muskey reads the App Store's answer and when it asks again, on made-up answers and without the network.
 
 ## Testing the iPhone app
 

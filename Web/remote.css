@@ -197,7 +197,7 @@ html.offline #output-button.phone { color: var(--failed); background: color-mix(
     overflow-y: auto;
     overscroll-behavior: contain;
 }
-.settings-sheet > .settings-label { padding-top: 14px; }
+.settings-sheet > .settings-label, .app-store > .settings-label { padding-top: 14px; }
 /* Jump to: a search sheet from the top, which the phone's keyboard leaves in sight. */
 .jump { align-items: flex-start; }
 .jump-sheet { border-radius: 0 0 26px 26px; padding: calc(10px + var(--safe-top)) var(--gutter) 14px; box-shadow: 0 8px 30px rgb(0 0 0 / 0.18); max-height: calc(100dvh - 24px); }
@@ -408,6 +408,8 @@ a.button { text-decoration: none; }
 .button.big { height: 52px; border-radius: 16px; font-size: 17px; }
 #link-play { min-width: 84px; }
 .open-row { width: 100%; text-align: left; font-size: 17px; font-weight: 500; }
+/* A row that opens a page on another site, such as Muskey on the App Store. */
+a.open-row { color: inherit; text-decoration: none; touch-action: manipulation; }
 /* Install Muskey, floating at the bottom of Home as on legume: one line of title and one of hint, never wrapping,
    with the page under it still usable around the pill. */
 .install-pill {

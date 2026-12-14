@@ -4156,6 +4156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         model.onUpdate = { Updates.shared.check() }
         Updates.shared.start()
+        MainActor.assumeIsolated { AppStoreLink.shared.start() }
         // Keep debug logs: the time that the old Settings row kept, and the state of a daemon that ran out while Muskey
         // wasn't running.
         KeptLogsRow.migrate()

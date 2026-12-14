@@ -346,12 +346,21 @@ private struct GeneralPane: View {
 private struct RemotePane: View {
     @ObservedObject var prefs: Preferences
     @ObservedObject private var links = WebLinks.shared
+    @ObservedObject private var appStore = AppStoreLink.shared
     @State private var confirmsHTTPS = false
 
     var body: some View {
         Form {
             Section {
                 CLIToolRow()
+            }
+            // Only once the App Store lists Muskey for iPhone and iPad.
+            if let listing = appStore.listing {
+                Section("iPhone and iPad") {
+                    LabeledContent("Muskey app") {
+                        Button("View in App Store") { NSWorkspace.shared.open(listing.page) }
+                    }
+                }
             }
             Section("Web remote") {
                 Toggle(isOn: $prefs.webRemote) {
