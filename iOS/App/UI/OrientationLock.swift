@@ -1,9 +1,10 @@
 import SwiftUI
 import UIKit
 
-/// Which ways the screen may turn. The songs face turns to landscape while nothing covers it; the player face, the
-/// recording screen and pairing stay upright, and a page turn to the player turns the screen back upright. An iPad
-/// turns every way on every screen.
+/// Which ways the screen may turn. The songs face turns to landscape while nothing covers it, and so does the player
+/// face while it shows the notes, which fill the screen sideways; otherwise the player face, the recording screen and
+/// pairing stay upright, and a page turn to the player turns the screen back upright. An iPad turns every way on every
+/// screen.
 @MainActor
 enum OrientationLock {
     /// Screens over the songs face that keep it upright while they show, by name.
@@ -38,7 +39,9 @@ enum OrientationLock {
             return
         }
         let songs = AppModel.shared.map { $0.face == .songs && !$0.recordingScreen } ?? false
-        let new: UIInterfaceOrientationMask = songs && holds.isEmpty ? [.portrait, .landscapeLeft, .landscapeRight] : .portrait
+        let notes = AppModel.shared.map { $0.face == .player && !$0.recordingScreen } ?? false
+        let turns = (songs || notes && NotesOrientation.showing) && holds.isEmpty
+        let new: UIInterfaceOrientationMask = turns ? [.portrait, .landscapeLeft, .landscapeRight] : .portrait
         guard new != mask else { return }
         mask = new
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes where scene.session.role == .windowApplication {

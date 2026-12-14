@@ -86,6 +86,12 @@ struct GestureGroup: Identifiable {
             GestureLine("Swipe left or right", "Show the record"),
             GestureLine("Swipe up or down", "Show Songs", "only while the song has no lyrics"),
         ]),
+        GestureGroup(title: "Notes", lines: [
+            GestureLine("Tap a note", "Play from that note"),
+            GestureLine("Hold, then slide", "Loop a part", "only in Tab, Sheet and Piano roll"),
+            GestureLine("Swipe left or right", "Turn the page", "only in Tab, Sheet and Chords"),
+            GestureLine("Turn the iPhone sideways", "Notes on the whole screen"),
+        ]),
         GestureGroup(title: "Track list", lines: [
             GestureLine("Tap a song", "Play it"),
             GestureLine("Slide down on the heading", "Show the record"),

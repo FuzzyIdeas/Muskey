@@ -10,6 +10,7 @@ import UIKit
 ///     --transcribe-failed=model|separation|copy|download|mac|memory|unreadable|error   --transcribe-separating=0.4
 ///     --transcribe-place=here|mac   --transcribed   --slow-notes=6   --skip-buttons=seconds|songs
 ///     --test-background-task[=gpu]   --test-background-expire=3   --test-background-gpu-refused (BackgroundWork)
+///     --notes=guitar|bass|piano|empty   --notes-view=tab|sheet|chords|roll   --capo=2
 ///     --zoom=3   --loop-start=10   --wave-style=matrix   --wave-fps   --lyrics-unavailable   --lyrics-full   --pinch=1.2   --no-cover   --dock
 ///     --cover-tone=grey|bright (every mock cover a mid grey or almost white)
 ///     --lyrics-writing=0.4 (-1 before the progress is known)   --lyrics-write-failed   --mock-write (MockLyrics writes every song by ear)
@@ -129,6 +130,15 @@ enum PlayerTestHooks {
         }
         if flag("notes"), let notes = try? await MockNotes().transcribe(URL(filePath: "/dev/null"), stem: .vocals, range: nil, progress: { _ in }) {
             ui.notes = NotesSheet(stem: .vocals, notes: notes)
+        }
+        // `--notes=guitar|bass|piano|vocals` opens the notes screen on MockNotesScore's part, in the view of
+        // `--notes-view=tab|sheet|chords|roll` and with `--capo=2`; `--notes=empty` opens it with no notes.
+        if let name = value("notes"), let song = player.song {
+            let stem = stem(named: name) ?? .guitar
+            if let view = value("notes-view").flatMap(NotesScreenView.init(rawValue:)) { NotesScreenView.remember(view, for: stem) }
+            NotesCapoStore.set(value("capo").flatMap(Int.init) ?? 0, for: song.id)
+            let notes = name == "empty" ? [] : MockNotesScore.notes(for: stem, duration: player.duration, bpm: song.bpm ?? 96)
+            ui.notes = NotesSheet(stem: stem, notes: notes)
         }
         if let zoom = value("zoom").flatMap(Double.init) {
             // The waveform loads its bars when it appears, which resets the zoom.

@@ -107,7 +107,7 @@ struct PadSideStage: View {
             // Under the record, which takes the touches on the ring where the band of lyrics reaches under it. The
             // notes take the lyrics' place, in a card over the one of Tempo and Instruments.
             if let notes = ui.notes {
-                NotesRoll(sheet: notes)
+                NotesScreen(ui: ui, sheet: notes)
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
             } else if model.player.song != nil {
                 PadLyrics(ui: ui, layout: layout)

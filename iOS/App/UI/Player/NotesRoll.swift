@@ -1,19 +1,24 @@
 import SwiftUI
 
-/// The transcribed notes in the record's place, as a piano roll that moves under a fixed line while the song plays. A
-/// tap seeks to the moment under it.
+/// The transcribed notes as a piano roll that moves under a fixed line while the song plays, the Piano roll view of the
+/// notes screen. A tap seeks to the moment under it; holding, then sliding sets a region loop that covers every note it
+/// cuts, as on the pages of tab and sheet music.
 struct NotesRoll: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
     @Environment(\.padPlayer) private var pad
-    let sheet: NotesSheet
+    let book: NotesBook
+    let pager: NotesPager
+    @State private var touch = NotesTouch()
+    /// The loop that a slide is setting, in seconds of the song.
+    @State private var dragged: (from: Double, to: Double)?
 
     /// Points per second of the song on an iPhone. A wider iPad card moves faster, so the same few seconds fill it.
     private static let speed: CGFloat = 90
     /// The tallest row of a pitch: 16 points on an iPhone, and more on an iPad, whose card is as tall as its rows.
     private static let phoneRow: CGFloat = 16
     private static let padRow: CGFloat = 24
-    private static let top: CGFloat = 44
+    private static let top: CGFloat = 14
     private static let bottom: CGFloat = 12
 
     private func speed(width: CGFloat) -> CGFloat {
@@ -23,57 +28,71 @@ struct NotesRoll: View {
     private static let line: CGFloat = 0.3
     private static let labels: CGFloat = 30
 
-    var body: some View {
-        let low = (sheet.notes.map(\.pitch).min() ?? 60) - 2
-        let high = (sheet.notes.map(\.pitch).max() ?? 72) + 2
-        if pad == nil {
-            card(low: low, high: high)
-        } else {
-            // On an iPad the card is as tall as its rows, in the middle of the room, instead of a large empty sheet.
-            GeometryReader { space in
-                let rows = CGFloat(max(1, high - low + 1))
-                let row = min(Self.padRow, (space.size.height - Self.top - Self.bottom) / rows)
-                card(low: low, high: high)
-                    .frame(height: min(space.size.height, Self.top + Self.bottom + row * rows))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
+    /// The notes moved by the key change, as the pages show them.
+    private var notes: [Note] {
+        book.sheet.notes.map { Note(pitch: $0.pitch + book.shift, start: $0.start, duration: $0.duration, velocity: $0.velocity) }
     }
 
-    private func card(low: Int, high: Int) -> some View {
+    var body: some View {
+        let notes = notes
+        let low = (notes.map(\.pitch).min() ?? 60) - 2
+        let high = (notes.map(\.pitch).max() ?? 72) + 2
         let player = model.player
-        let shape = RoundedRectangle(cornerRadius: pad == nil ? 16 : 30, style: .continuous)
-        return GeometryReader { space in
-            TimelineView(.animation(paused: !player.isPlaying)) { _ in
-                let now = player.engine.currentTime
+        GeometryReader { space in
+            let paused = player.time
+            TimelineView(.animation(paused: !player.isPlaying)) { timeline in
                 Canvas { context, size in
-                    draw(in: &context, size: size, now: now, low: low, high: high)
+                    _ = timeline.date
+                    draw(in: &context, size: size, notes: notes, now: player.isPlaying ? player.engine.currentTime : paused, low: low, high: high)
                 }
             }
             .contentShape(Rectangle())
-            .onTapGesture { point in
-                let lineX = Self.labels + (space.size.width - Self.labels) * Self.line
-                player.seek(to: player.engine.currentTime + Double((point.x - lineX) / speed(width: space.size.width)))
-                Haptics.tick()
-            }
+            .gesture(gesture(width: space.size.width))
         }
-        .overlay(alignment: .topTrailing) {
-            Text(sheet.stem.name)
-                .font(Theme.font(12, .bold))
-                .foregroundStyle(Theme.ink)
-                .padding(.horizontal, 9)
-                .frame(height: 24)
-                .background(Theme.fill, in: .capsule)
-                .padding(pad == nil ? 10 : 14)
-                .accessibilityHidden(true)
+        .notesPageElement(.roll, pager: pager)
+        .onAppear {
+            pager.count = 1
+            pager.page = 0
+            pager.go = { _ in }
         }
-        .modifier(NotesCard(shape: shape, glass: pad != nil))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(sheet.stem.name)
-        .accessibilityIdentifier("notes")
     }
 
-    private func draw(in context: inout GraphicsContext, size: CGSize, now: TimeInterval, low: Int, high: Int) {
+    /// The song's time under an x, from the time at the line.
+    private func time(atX x: CGFloat, width: CGFloat) -> Double {
+        let lineX = Self.labels + (width - Self.labels) * Self.line
+        return model.player.engine.currentTime + Double((x - lineX) / speed(width: width))
+    }
+
+    private func gesture(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if touch.moved(value) == .loop {
+                    dragged = (time(atX: value.startLocation.x, width: width), time(atX: value.location.x, width: width))
+                }
+            }
+            .onEnded { value in
+                defer {
+                    dragged = nil
+                    touch = NotesTouch()
+                }
+                switch touch.ended(value) {
+                case .tap:
+                    model.player.seek(to: max(0, time(atX: value.location.x, width: width)))
+                    Haptics.tick()
+                case .loop:
+                    guard let dragged, abs(dragged.to - dragged.from) >= 0.15 else { return }
+                    let score = book.fullScore
+                    let beats = score.encompassing(from: Score.position(of: min(dragged.from, dragged.to), in: score.beats),
+                                                   to: Score.position(of: max(dragged.from, dragged.to), in: score.beats))
+                    model.player.setLoop(score.time(at: beats.start) ... score.time(at: beats.end))
+                    Haptics.tap()
+                case .swipe, .waiting:
+                    break
+                }
+            }
+    }
+
+    private func draw(in context: inout GraphicsContext, size: CGSize, notes: [Note], now: TimeInterval, low: Int, high: Int) {
         let rows = max(1, high - low + 1)
         let top = Self.top
         let bottom = Self.bottom
@@ -105,10 +124,21 @@ struct NotesRoll: View {
             }
         }
 
+        // The loop that plays, or the one that a slide is setting, as a band of the accent across the rows.
+        let accent = NotesAccent.color(scheme)
+        if let loop = dragged.map({ (min($0.from, $0.to), max($0.from, $0.to)) }) ?? model.player.loop.map({ ($0.lowerBound, $0.upperBound) }) {
+            let from = max(left, lineX + CGFloat(loop.0 - now) * speed), to = min(size.width, lineX + CGFloat(loop.1 - now) * speed)
+            if to > from {
+                let band = CGRect(x: from, y: rollTop - 4, width: to - from, height: rowHeight * CGFloat(rows) + 8)
+                context.fill(Path(roundedRect: band, cornerRadius: 5), with: .color(accent.opacity(0.14)))
+                context.stroke(Path(roundedRect: band, cornerRadius: 5), with: .color(accent.opacity(0.5)), lineWidth: 1)
+            }
+        }
+
         let honey = Color(Theme.honey)
         var lit = context
         lit.addFilter(.shadow(color: Color(Theme.oklch(0.8, 0.16, 74, scheme == .dark ? 0.8 : 0.6)), radius: 6))
-        for note in sheet.notes {
+        for note in notes {
             let x = lineX + CGFloat(note.start - now) * speed
             let width = max(3, CGFloat(note.duration) * speed - 1.5)
             guard x + width > left, x < size.width else { continue }
@@ -126,25 +156,5 @@ struct NotesRoll: View {
         playhead.move(to: CGPoint(x: lineX, y: rollTop - 6))
         playhead.addLine(to: CGPoint(x: lineX, y: rollTop + rowHeight * CGFloat(rows) + 6))
         context.stroke(playhead, with: .color(Theme.ink.opacity(0.8)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-    }
-}
-
-/// The notes' card: white with a thin line on an iPhone, where it stands in the record's place, and glass on an iPad,
-/// like the cards of the dock beside it.
-private struct NotesCard<S: InsettableShape>: ViewModifier {
-    let shape: S
-    let glass: Bool
-
-    func body(content: Content) -> some View {
-        if glass {
-            content
-                .clipShape(shape)
-                .glassEffect(.regular, in: shape)
-        } else {
-            content
-                .background(Theme.card, in: shape)
-                .overlay(shape.strokeBorder(Theme.cardLine, lineWidth: 1))
-                .clipShape(shape)
-        }
     }
 }

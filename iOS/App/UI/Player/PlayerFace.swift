@@ -24,6 +24,13 @@ struct PlayerFace: View {
             ZStack(alignment: rail.trailing ? .topLeading : .topTrailing) {
                 face(pad: pad, side: side, size: CGSize(width: width, height: space.size.height), safeBottom: space.safeAreaInsets.bottom)
                     .frame(width: width)
+                    .accessibilityHidden(ui.notes != nil && NotesScreen.fills(pad: pad, size: space.size))
+                // An iPhone held sideways shows the notes over the whole screen, with a close and a play button of their own.
+                if let notes = ui.notes, NotesScreen.fills(pad: pad, size: space.size) {
+                    NotesScreen(ui: ui, sheet: notes, full: true)
+                        .transition(.opacity)
+                        .zIndex(3)
+                }
                 if let placement = pad?.rail {
                     // Above the record, which a finger can slide or a skip can throw past the rail.
                     PadRail(ui: ui, placement: placement, faceWidth: space.size.width)
@@ -64,6 +71,9 @@ struct PlayerFace: View {
             if old != nil, model.dockOpen, ui.notes == nil { sawTranscribe() }
         }
         .task { await PlayerTestHooks.apply(model: model, ui: ui) }
+        // The screen turns sideways while the notes show, so they can fill it.
+        .onChange(of: ui.notes != nil, initial: true) { _, shown in NotesOrientation.shown(shown) }
+        .onDisappear { NotesOrientation.shown(false) }
     }
 
     /// The wide Transcribe button shows the first three times it is seen, and a pill beside Instruments does after that.
@@ -95,8 +105,8 @@ struct PlayerFace: View {
                     .zIndex(1)
                 Group {
                     // Sideways, the notes take the place of the lyrics beside the record (`PadSideStage`).
-                    if let notes = ui.notes, side == nil {
-                        NotesRoll(sheet: notes)
+                    if let notes = ui.notes, side == nil, !NotesScreen.fills(pad: pad, size: size) {
+                        NotesScreen(ui: ui, sheet: notes)
                             .padding(.top, 8)
                             .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     } else {
