@@ -5,6 +5,8 @@ import SwiftUI
 /// a song of the list has no key that Muskey can read, from a song on the iPhone or a song of a Mac that answers.
 struct SongsAnalyzeButton: View {
     let songs: [Song]
+    /// Analyze shows before it runs. An open album starts it from its More menu instead, so only "3 of 12" shows there.
+    var offersStart = true
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -34,7 +36,7 @@ struct SongsAnalyzeButton: View {
             .accessibilityLabel("Stop analysis")
             .accessibilityValue("\(progress.done) of \(progress.total) keys")
             .accessibilityIdentifier("analyze-progress")
-        } else if keys.canAnalyze(songs) {
+        } else if offersStart, keys.canAnalyze(songs) {
             Button {
                 Haptics.tap()
                 keys.analyze(songs)

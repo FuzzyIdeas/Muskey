@@ -370,7 +370,7 @@ struct SongsAlbumActions: View {
                     SongsFullAlbumButton(album: album, state: state)
                 }
                 if has(.analyze) {
-                    SongsAnalyzeButton(songs: album.songs)
+                    SongsAnalyzeButton(songs: album.songs, offersStart: false)
                 }
                 if has(.queue) && !queueInMore {
                     queueButton
@@ -393,11 +393,15 @@ struct SongsAlbumActions: View {
     /// Full Album shows in this group of buttons.
     private var fullAlbumHere: Bool { has(.fullAlbum) && state.showsFullAlbum(album) }
 
-    /// With Analyze beside Full Album as well, even Queue's icon leaves the artist's name a few letters on an iPhone, so
-    /// on one row Queue moves into the More menu until one of the two is done. A song downloaded one at a time usually
-    /// has no key yet, so the two show together more often than not.
+    /// With a running Analyze beside Full Album as well, even Queue's icon leaves the artist's name a few letters on an
+    /// iPhone, so on one row Queue moves into the More menu until one of the two is done.
     private var queueInMore: Bool {
-        oneRow && fullAlbumHere && (model.keys.isRunning(album.songs) || model.keys.canAnalyze(album.songs))
+        oneRow && fullAlbumHere && model.keys.isRunning(album.songs)
+    }
+
+    /// Analyze in the More menu, while a song of the album has no key that Muskey can read and Analyze isn't running.
+    private var analyzeInMore: Bool {
+        !model.keys.isRunning(album.songs) && model.keys.canAnalyze(album.songs)
     }
 
     /// Beside Full Album on one row, the ↗ button would leave the artist's name no width, so Open in moves into More.
@@ -405,6 +409,15 @@ struct SongsAlbumActions: View {
 
     private var moreMenu: some View {
         SongsMoreMenu {
+            // Edit first, since it is used the most.
+            Button { state.editTags(album) } label: { Label("Edit Album", systemImage: "pencil") }
+            if analyzeInMore {
+                Button {
+                    Haptics.tap()
+                    model.keys.analyze(album.songs)
+                } label: { Label("Analyze Keys", systemImage: "waveform") }
+            }
+            Divider()
             if queueInMore {
                 Button { state.queueAlbum(album) } label: {
                     Label("Queue Album", systemImage: "text.line.last.and.arrowtriangle.forward")
@@ -416,7 +429,6 @@ struct SongsAlbumActions: View {
             if queueInMore || openInMore {
                 Divider()
             }
-            Button { state.editTags(album) } label: { Label("Edit Album", systemImage: "pencil") }
             Button { state.hide(.album(album)) } label: { Label("Hide Album", systemImage: "eye.slash") }
             if !album.untagged {
                 Button { state.hide(.artist(album.artist)) } label: { Label("Hide Artist", systemImage: "eye.slash") }
@@ -434,10 +446,10 @@ struct SongsAlbumActions: View {
         .accessibilityIdentifier("album-more")
     }
 
-    /// Beside Full Album, or beside Analyze with every button on one row, Queue shows its icon alone rather than a
-    /// name cut short.
+    /// Beside Full Album, or beside a running Analyze with every button on one row, Queue shows its icon alone rather
+    /// than a name cut short.
     private var compactQueue: Bool {
-        fullAlbumHere || oneRow && (model.keys.isRunning(album.songs) || model.keys.canAnalyze(album.songs))
+        fullAlbumHere || oneRow && model.keys.isRunning(album.songs)
     }
 
     private var queueButton: some View {
@@ -502,6 +514,8 @@ struct SongsMoreMenu<Content: View>: View {
                 .background(Theme.fill, in: .capsule)
                 .contentShape(.capsule)
         }
+        // The items keep their order when the menu opens upwards, low on the screen, so Edit stays at the top.
+        .menuOrder(.fixed)
         .menuStyle(.button)
         .buttonStyle(.plain)
         .fixedSize()

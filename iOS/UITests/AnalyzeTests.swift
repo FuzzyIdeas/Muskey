@@ -85,21 +85,38 @@ final class TrackListAnalyzeTests: PlayerFaceTestCase {
     }
 }
 
-/// Analyze in an open album of the songs face: Mac songs get their keys from the Mac, and the songs of a Mac that
-/// doesn't answer are left alone.
+/// Analyze Keys in the More menu of an open album of the songs face: Mac songs get their keys from the Mac, and the
+/// songs of a Mac that doesn't answer are left alone. While it runs, "3 of 12" shows in the album's heading.
 final class SongsAnalyzeTests: SongsFaceTestCase {
+    /// The More menu of the open album, opened.
+    private func openMore() {
+        let more = reveal(app.buttons["album-more"])
+        more.tap()
+        XCTAssertTrue(app.buttons["Edit Album"].appears(within: 3))
+    }
+
+    private func closeMenu() {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        XCTAssertTrue(app.buttons["Edit Album"].disappears(within: 3))
+    }
+
     func testMacSongsGetTheirKeysFromTheMac() {
         launch("songs", ["--keys-missing", "--album-view=grid"])
         openAlbum("Field Notes")
-        let analyze = reveal(app.buttons["analyze"])
-        shot("analyze-album-idle")
+        XCTAssertFalse(app.buttons["analyze"].exists, "Analyze is in the More menu, not in the heading")
+        openMore()
+        let analyze = app.buttons["Analyze Keys"]
+        XCTAssertTrue(analyze.exists)
+        XCTAssertLessThan(app.buttons["Edit Album"].frame.minY, analyze.frame.minY, "Edit Album comes first")
+        shot("analyze-album-menu")
         analyze.tap()
         let progress = app.buttons["analyze-progress"]
         XCTAssertTrue(progress.appears(within: 2))
         shot("analyze-album-running")
         XCTAssertTrue(progress.disappears(within: 8))
-        XCTAssertFalse(app.buttons["analyze"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["key-waiting"].exists)
+        openMore()
+        XCTAssertFalse(app.buttons["Analyze Keys"].exists, "every song has its key")
         shot("analyze-album-done")
     }
 
@@ -107,10 +124,13 @@ final class SongsAnalyzeTests: SongsFaceTestCase {
         launch("songs", ["--keys-missing", "--album-view=grid", "--mac-offline"])
         openAlbum("Field Notes")
         XCTAssertTrue(reveal(app.buttons["album-queue"]).exists)
-        XCTAssertFalse(app.buttons["analyze"].exists)
+        openMore()
+        XCTAssertFalse(app.buttons["Analyze Keys"].exists)
+        closeMenu()
         // The iPhone's own album can still be analysed.
         app.collectionViews.firstMatch.swipeDown(velocity: .fast)
         openAlbum("Low Tide")
-        XCTAssertTrue(reveal(app.buttons["analyze"]).exists)
+        openMore()
+        XCTAssertTrue(app.buttons["Analyze Keys"].exists)
     }
 }
