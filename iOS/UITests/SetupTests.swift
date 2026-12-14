@@ -103,7 +103,7 @@ final class SongsAlbumViewTests: SongsFaceTestCase {
 /// Settings > Mac songs and Settings > Help: Setup's topics and the gestures.
 final class SongsHelpTests: SongsFaceTestCase {
 
-    func testStreamHidesTheCopySizeLimit() {
+    func testStreamDirectlyHidesTheSizeLimit() {
         launch("library")
         openSettings()
         let picker = app.segmentedControls["mac-songs-picker"]

@@ -24,11 +24,11 @@ struct SettingsSheet: View {
                 Section {
                     MacSongsPicker()
                         .listRowBackground(Theme.card)
-                    // Mac songs up to this size are copied before they play, bigger ones stream while they copy. Stream
-                    // copies none.
+                    // Mac songs up to this size are downloaded before they play, bigger ones play from the stream while
+                    // they download. Stream directly downloads none.
                     if settings.macSongs == .download {
-                        LabeledContent("Copy size limit") {
-                            Picker("Copy size limit", selection: $settings.sizeLimitMB) {
+                        LabeledContent("Size limit") {
+                            Picker("Size limit", selection: $settings.sizeLimitMB) {
                                 ForEach(sizeChoices, id: \.self) { mb in Text("\(mb) MB").tag(mb) }
                             }
                             .labelsHidden()
