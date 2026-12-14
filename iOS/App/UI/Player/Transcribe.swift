@@ -6,7 +6,9 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "Notes")
 /// Transcribe, at the bottom of the open dock: a staff (or a tab for guitar and bass) behind the label, whose notes light
 /// up as the transcription passes them. It writes the notes of the one instrument that plays alone, so with several
 /// playing it waits for a long press on one. While the instrument is still being separated it waits for it, and when
-/// something it needs is missing, a red pill on the button says what, with the button that gets it.
+/// something it needs is missing, a red pill on the button says what, with the button that gets it. While it works, a
+/// line names the device that does the work, and whether Muskey has to stay open for it. Notes that were transcribed
+/// already for the instrument and the loop keep the button lit, and a tap opens them.
 struct TranscribeButton: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
@@ -20,25 +22,42 @@ struct TranscribeButton: View {
         return stem
     }
 
+    /// The notes of the instrument and the part that Transcribe would write, when they were transcribed already.
+    private func transcribed(_ target: Stem?, loop: ClosedRange<TimeInterval>?) -> [Note]? {
+        guard let target else { return nil }
+        return ui.transcriptions[TranscriptionKey(stem: target, range: loop)]
+    }
+
     var body: some View {
         let target = target
-        let looped = model.player.loop != nil
+        let loop = model.player.loop
         let state = ui.transcribe
         let tab = target == .guitar || target == .bass
+        let finished = state == .idle ? transcribed(target, loop: loop) : nil
+        let place = place(state: state)
+        let keepOpen = place == .here && !continues(state: state)
         ZStack(alignment: .topTrailing) {
             if case let .failed(failure) = state {
                 failed(failure, tab: tab)
             } else {
-                Button { tapped(target: target) } label: {
+                Button { tapped(target: target, finished: finished) } label: {
                     ZStack {
                         // While it waits for the stems or the model, the notes light in a sweep, as before the first progress.
-                        TranscribeArt(tab: tab, state: state.busy && !isWorking(state) ? .working(0) : state, dark: scheme == .dark)
-                        VStack(spacing: 1) {
-                            Text(label(target: target, looped: looped, state: state))
-                                .font(Theme.font(17, .heavy))
-                                .monospacedDigit()
-                                .contentTransition(.numericText())
-                            if let sub = subtitle(target: target, state: state) {
+                        TranscribeArt(tab: tab, state: state.busy && !isWorking(state) ? .working(0) : state, dark: scheme == .dark, lit: finished != nil)
+                        VStack(spacing: 2) {
+                            HStack(spacing: 7) {
+                                Text(label(target: target, looped: loop != nil, state: state, finished: finished != nil))
+                                    .font(Theme.font(17, .heavy))
+                                    .monospacedDigit()
+                                    .contentTransition(.numericText())
+                                if finished != nil {
+                                    Pill(text: "Transcribed", tint: Theme.sageTint, textColor: Theme.sageText)
+                                        .accessibilityIdentifier("transcribeDone")
+                                }
+                            }
+                            if state.busy, let place {
+                                placeLine(place, keepOpen: keepOpen)
+                            } else if let sub = subtitle(target: target, state: state) {
                                 Text(sub)
                                     .font(Theme.font(12.5, .semibold))
                                     .foregroundStyle(Theme.muted.opacity(0.85))
@@ -61,8 +80,9 @@ struct TranscribeButton: View {
                 .buttonStyle(PressStyle())
                 .disabled(target == nil && !state.busy)
                 .opacity(target != nil || state.busy ? 1 : 0.5)
-                .accessibilityLabel(label(target: target, looped: looped, state: state))
-                .accessibilityHint(subtitle(target: target, state: state) ?? "")
+                .accessibilityLabel(label(target: target, looped: loop != nil, state: state, finished: finished != nil))
+                .accessibilityValue([finished != nil ? "Transcribed" : nil, PlayerTestHooks.computeValue].compactMap(\.self).joined(separator: ", "))
+                .accessibilityHint(hint(target: target, state: state, place: place, keepOpen: keepOpen))
                 .accessibilityIdentifier("transcribe")
             }
 
@@ -86,6 +106,43 @@ struct TranscribeButton: View {
             }
         }
         .animation(.snappy(duration: 0.2), value: state)
+        .animation(.snappy(duration: 0.2), value: finished != nil)
+    }
+
+    /// The device that does the step that runs: the one that separates while Transcribe waits for the stems, and the
+    /// one that transcribes after.
+    private func place(state: TranscribeState) -> WorkPlace? {
+        switch state {
+        case .separating: model.stemsPlace ?? ui.transcribePlace
+        case .working, .downloading: ui.transcribePlace
+        case .idle, .failed: nil
+        }
+    }
+
+    /// The step goes on while Muskey is in the background (BackgroundWork).
+    private func continues(state: TranscribeState) -> Bool {
+        if case .separating = state, model.stemsPlace == .here { return model.background.continues(model.stemsJob) }
+        return model.background.continues(ui.transcribeJob)
+    }
+
+    /// `[iphone] iPhone · tap to stop`, or `keep Muskey open` when the work stops once Muskey leaves the screen.
+    private func placeLine(_ place: WorkPlace, keepOpen: Bool) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: place.symbol)
+                .font(.system(size: 10.5, weight: .semibold))
+            Text(place.name)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Text("·")
+            Text(keepOpen ? "keep Muskey open" : "tap to stop")
+                .lineLimit(1)
+                .fixedSize()
+                .accessibilityIdentifier(keepOpen ? "transcribeKeepOpen" : "transcribeStop")
+        }
+        .font(Theme.font(12.5, .semibold))
+        .foregroundStyle(Theme.muted.opacity(0.85))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("transcribePlace")
     }
 
     /// The button after a failure: the staff faded, the reason in a red pill and the button that recovers from it.
@@ -96,7 +153,7 @@ struct TranscribeButton: View {
             HStack(spacing: 8) {
                 Pill(text: failure.text, tint: Theme.redTint, textColor: Theme.redText)
                     .lineLimit(1)
-                    .truncationMode(.tail)
+                    .fixedSize()
                     .accessibilityIdentifier("transcribeFailure")
                 if let action = failure.action {
                     SongsCapsuleButton(title: action, systemImage: failure == .modelMissing ? "arrow.down" : nil,
@@ -118,7 +175,7 @@ struct TranscribeButton: View {
         return false
     }
 
-    private func label(target: Stem?, looped: Bool, state: TranscribeState) -> String {
+    private func label(target: Stem?, looped: Bool, state: TranscribeState, finished: Bool) -> String {
         switch state {
         case let .working(progress):
             return progress > 0 ? "\(Int((progress * 100).rounded()))%" : "Transcribing \((target?.name ?? "").lowercased())"
@@ -129,6 +186,7 @@ struct TranscribeButton: View {
         case let .failed(failure):
             return failure.text
         case .idle:
+            if finished, let target { return looped ? "\(target.name) notes in loop" : "\(target.name) notes" }
             let what = target.map { "Transcribe \($0.name.lowercased())" } ?? "Transcribe"
             guard looped else { return what }
             return target == nil ? "Transcribe loop" : "\(what) in loop"
@@ -143,10 +201,16 @@ struct TranscribeButton: View {
         }
     }
 
-    private func tapped(target: Stem?) {
+    private func hint(target: Stem?, state: TranscribeState, place: WorkPlace?, keepOpen: Bool) -> String {
+        guard state.busy, let place else { return subtitle(target: target, state: state) ?? "" }
+        return "\(place.name), \(keepOpen ? "keep Muskey open" : "tap to stop")"
+    }
+
+    private func tapped(target: Stem?, finished: [Note]?) {
         if ui.transcribe.busy {
             ui.transcribeTask?.cancel()
             ui.transcribeTask = nil
+            endJob()
             ui.transcribe = .idle
             Haptics.tick()
             return
@@ -155,7 +219,15 @@ struct TranscribeButton: View {
             ui.transcribe = .idle
             return
         }
+        if let finished { return open(finished, of: target) }
         start(target)
+    }
+
+    /// The notes take the record's place, as when the transcription ends.
+    private func open(_ notes: [Note], of stem: Stem) {
+        withAnimation(.snappy(duration: 0.3)) { ui.notes = NotesSheet(stem: stem, notes: notes) }
+        model.dockOpen = false
+        Haptics.flip()
     }
 
     private func recover(_ failure: TranscribeFailure) {
@@ -166,9 +238,15 @@ struct TranscribeButton: View {
         case .notSeparated:
             model.player.separateStems()
             if let target { start(target) } else { ui.transcribe = .idle }
-        case .notCopied, .other:
+        case .notCopied, .unreadable, .macUnreachable, .memory, .failed:
             if let target { start(target) } else { ui.transcribe = .idle }
         }
+    }
+
+    private func endJob() {
+        model.background.end(ui.transcribeJob)
+        ui.transcribeJob = nil
+        ui.transcribePlace = nil
     }
 
     private func start(_ stem: Stem) {
@@ -180,24 +258,27 @@ struct TranscribeButton: View {
         if audio == nil {
             guard case .mac = song.source, model.macLink?.macs.isEmpty == false else { return fail(.notCopied, stem: stem) }
         }
-        guard let transcriber = model.notes else { return fail(.other("Notes unavailable"), stem: stem) }
+        guard let transcriber = model.notes else { return fail(.failed, stem: stem, error: TranscriptionError(message: "no transcriber")) }
         let range = player.loop
         let ui = ui
         let model = model
+        endJob()
         ui.transcribe = .working(0)
         Haptics.tap()
         ui.transcribeTask = Task { @MainActor in
             @MainActor func show(_ notes: [Note]) {
                 guard !Task.isCancelled, model.player.song?.id == song.id else { return }
                 ui.transcribeTask = nil
+                endJob()
                 ui.transcribe = .idle
-                withAnimation(.snappy(duration: 0.3)) { ui.notes = NotesSheet(stem: stem, notes: notes) }
-                model.dockOpen = false
-                Haptics.flip()
+                ui.transcriptions[TranscriptionKey(stem: stem, range: range)] = notes
+                open(notes, of: stem)
             }
             // A paired Mac transcribes the notes when it gives them sooner, with its progress across the upload, the
             // separation and the transcription. When it fails, the iPhone transcribes them.
-            let fromMac = await model.notesFromMac(song, stem: stem, range: range, audio: audio, progress: { progress in
+            let fromMac = await model.notesFromMac(song, stem: stem, range: range, audio: audio, placed: { mac in
+                if ui.transcribe.busy { ui.transcribePlace = .mac(mac) }
+            }, progress: { progress in
                 if ui.transcribe.busy { ui.transcribe = .working(progress) }
             })
             if case let .done(notes) = fromMac { return show(notes) }
@@ -205,16 +286,29 @@ struct TranscribeButton: View {
             // Without a file the iPhone can't hear the song, unless the copy arrived while the Mac worked.
             guard let audio = audio ?? model.fileOnPhone(of: song) else {
                 guard model.player.song?.id == song.id else { return }
-                return fail(Self.failureWithoutFile(macFailed: fromMac.failed), stem: stem)
+                return fail(Self.failureWithoutFile(fromMac), stem: stem)
             }
             if ui.transcribe.busy { ui.transcribe = .working(0) }
+            // The iPhone transcribes: a continued processing task keeps it going in the background where iOS gives one.
+            ui.transcribePlace = .here
+            let notesStep = "\(stem.name) notes"
+            let job = model.background.begin(.notes, key: song.id, song: song.title, step: notesStep)
+            ui.transcribeJob = job
+            defer {
+                model.background.end(job)
+                if ui.transcribeJob === job { ui.transcribeJob = nil }
+            }
+            // With a separation first, it takes the first half of the job's progress.
+            var separated = false
             var askedForStems = false
             var stalled = 0
+            var retriedInFront = false
             while !Task.isCancelled {
                 do {
                     let notes = try await transcriber.transcribe(audio, stem: stem, range: range) { progress in
                         Task { @MainActor in
                             if ui.transcribe.busy { ui.transcribe = .working(progress) }
+                            model.background.update(job, step: notesStep, progress: separated ? 0.5 + progress / 2 : progress)
                         }
                     }
                     return show(notes)
@@ -222,14 +316,17 @@ struct TranscribeButton: View {
                     // The instrument isn't separated for what Transcribe hears yet: wait while the separation runs (a loop
                     // is heard as soon as its part is there), and start it when nothing asked for it.
                     guard !Task.isCancelled, model.player.song?.id == song.id else { return }
+                    separated = true
                     switch model.player.stemsState {
                     case let .separating(progress):
                         stalled = 0
                         ui.transcribe = .separating(progress)
+                        model.background.update(job, step: "Separating instruments", progress: progress / 2)
                     case .none where !askedForStems:
                         askedForStems = true
                         model.player.separateStems()
                         ui.transcribe = .separating(0)
+                        model.background.update(job, step: "Separating instruments", progress: 0)
                     case .failed:
                         return fail(.notSeparated, stem: stem, error: NotesError.notSeparated)
                     case .none, .ready:
@@ -240,6 +337,16 @@ struct TranscribeButton: View {
                     try? await Task.sleep(for: .milliseconds(500))
                 } catch {
                     guard !Task.isCancelled else { return }
+                    // An error in the background, where iOS refuses what the app may do in front: the transcription
+                    // starts again once Muskey is in front, from where the stems are.
+                    if SeparationLimits.background, !retriedInFront {
+                        retriedInFront = true
+                        log.notice("transcribe \(stem.name, privacy: .public): \(String(describing: error), privacy: .public) in the background, again once in front")
+                        while SeparationLimits.background, !Task.isCancelled {
+                            try? await Task.sleep(for: .milliseconds(500))
+                        }
+                        continue
+                    }
                     return fail(Self.failure(for: error), stem: stem, error: error)
                 }
             }
@@ -250,6 +357,7 @@ struct TranscribeButton: View {
     private func download(then stem: Stem?) {
         guard let store = model.models else { return }
         let ui = ui
+        ui.transcribePlace = .here
         ui.transcribe = .downloading(store.downloading[.notes] ?? 0)
         ui.transcribeTask = Task { @MainActor in
             let watch = Task { @MainActor in
@@ -268,6 +376,7 @@ struct TranscribeButton: View {
             guard !Task.isCancelled else { return }
             if let stem { start(stem) } else {
                 ui.transcribeTask = nil
+                ui.transcribePlace = nil
                 ui.transcribe = .idle
             }
         }
@@ -278,26 +387,34 @@ struct TranscribeButton: View {
         let detail = error.map { String(describing: $0) } ?? "nothing thrown"
         log.error("transcribe \(what, privacy: .public): \(failure.text, privacy: .public) (\(detail, privacy: .public))")
         ui.transcribeTask = nil
+        endJob()
         ui.transcribe = .failed(failure)
         Haptics.tick()
     }
 
-    /// The pill for a song that has no file on the iPhone: Retry after a Mac failed, and the wait for the copy when no
-    /// Mac could transcribe it.
-    static func failureWithoutFile(macFailed: Bool) -> TranscribeFailure {
-        macFailed ? .other("Transcribe failed") : .notCopied
+    /// The pill for a song that has no file on the iPhone: Retry after a Mac failed or stopped answering, and the wait
+    /// for the copy when no Mac could transcribe it.
+    static func failureWithoutFile(_ work: MacWork<[Note]>) -> TranscribeFailure {
+        switch work {
+        case .unreachable: .macUnreachable
+        case .failed: .failed
+        case .notTaken, .done: .notCopied
+        }
     }
 
-    /// The reason for the pill: a known one, or the error's text without its full stop.
+    /// The pill for an error: one of the known reasons, or Transcribe failed. The error's own text only goes to the log,
+    /// since a framework's text (Core ML's "Unable to compute the prediction using a neural network model") says
+    /// nothing that helps on the button.
     static func failure(for error: Error) -> TranscribeFailure {
         switch error {
         case NotesError.modelMissing: return .modelMissing
         case NotesError.notSeparated: return .notSeparated
+        case let error as TranscriptionError where error.message.hasPrefix("The song can't be decoded"): return .unreadable
         default:
-            var text = (error as? TranscriptionError)?.message ?? error.localizedDescription
-            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.hasSuffix(".") { text.removeLast() }
-            return .other(text.isEmpty ? "Transcribe failed" : text)
+            let error = error as NSError
+            if error.domain == NSPOSIXErrorDomain, error.code == Int(ENOMEM) { return .memory }
+            if error.localizedDescription.localizedCaseInsensitiveContains("memory") { return .memory }
+            return .failed
         }
     }
 }
@@ -307,6 +424,8 @@ private struct TranscribeArt: View {
     let tab: Bool
     let state: TranscribeState
     let dark: Bool
+    /// Every note lit and still, without the progress tint: the notes are transcribed.
+    var lit = false
     @State private var clock = ArtClock()
 
     private struct ArtNote {
@@ -403,12 +522,15 @@ private struct TranscribeArt: View {
         for (index, note) in Self.notes.enumerated() {
             let x = edge + 6 + CGFloat(note.x) * (span - 12)
             let y = tab ? top + CGFloat(note.string) * gap : top + gap * 4 - CGFloat(note.place) * gap / 2
-            let reached = unknown || (shown != nil && x <= front)
+            let reached = self.lit || unknown || (shown != nil && x <= front)
             // Like phosphor on the Mac's notes: a note barely stirs as the front comes close, flashes a little past full
             // brightness when the front touches it, and keeps an afterglow that fades over about a second. With no
             // progress known, a sweep lights each note in turn.
             var level = 0.0
-            if unknown {
+            if self.lit {
+                // A faint, steady glow behind each note.
+                level = 0.3
+            } else if unknown {
                 let behind = ((sweep - Double((x - edge) / span) + 1).truncatingRemainder(dividingBy: 1)) * 2.6
                 level = Self.phosphor(age: behind)
             } else if reached {

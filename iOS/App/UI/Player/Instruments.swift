@@ -83,7 +83,9 @@ struct InstrumentsSection: View {
                 // The progress sits in the header, apart from the volume rings, which it would look like. It needs
                 // the room while it runs, and Transcribe waits for it anyway.
                 if player.instrumentsWaiting {
-                    SeparatingBar(progress: player.separationProgress ?? 0)
+                    let place = model.stemsPlace
+                    SeparatingBar(progress: player.separationProgress ?? 0, place: place,
+                                  keepOpen: place == .here && !model.background.continues(model.stemsJob))
                         .transition(.opacity)
                 } else if !ui.transcribeWide {
                     transcribePill(named: named)
@@ -146,9 +148,12 @@ extension InstrumentsSection {
 }
 
 /// How far the separation got toward the moment that the changed instruments play from, as a bar with "Separating" in
-/// it. The fill pulses slowly, so a separation that moves the bar slowly never looks stalled.
+/// it, after the symbol of the device that separates. The fill pulses slowly, so a separation that moves the bar slowly
+/// never looks stalled. When the separation stops once Muskey leaves the screen, the bar says to keep it open.
 private struct SeparatingBar: View {
     let progress: Double
+    var place: WorkPlace?
+    var keepOpen = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -161,16 +166,25 @@ private struct SeparatingBar: View {
                         fill.opacity(bright ? 1 : 0.55)
                     } animation: { _ in .easeInOut(duration: 1.4) }
                     .animation(.linear(duration: 0.3), value: progress)
-                Text("Separating")
-                    .font(Theme.font(11, .bold))
-                    .foregroundStyle(Theme.honeyText)
-                    .frame(maxWidth: .infinity)
+                HStack(spacing: 4) {
+                    if let place {
+                        Image(systemName: place.symbol)
+                            .font(.system(size: 9.5, weight: .bold))
+                    }
+                    Text(keepOpen ? "Separating · keep Muskey open" : "Separating")
+                        .font(Theme.font(11, .bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                .foregroundStyle(Theme.honeyText)
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity)
             }
         }
         .frame(height: 22)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Separating")
+        .accessibilityLabel(["Separating", place?.name, keepOpen ? "keep Muskey open" : nil].compactMap(\.self).joined(separator: ", "))
         .accessibilityValue("\(Int((progress * 100).rounded()))%")
         .accessibilityIdentifier("separatingBar")
     }

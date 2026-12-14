@@ -15,17 +15,58 @@ final class TranscribeTests: XCTestCase {
     func testFailuresKeepTheirReason() {
         XCTAssertEqual(TranscribeButton.failure(for: NotesError.modelMissing), .modelMissing)
         XCTAssertEqual(TranscribeButton.failure(for: NotesError.notSeparated), .notSeparated)
-        XCTAssertEqual(TranscribeButton.failure(for: TranscriptionError(message: "The song can't be decoded.")), .other("The song can't be decoded"))
+        XCTAssertEqual(TranscribeButton.failure(for: TranscriptionError(message: "The song can't be decoded")), .unreadable)
+        XCTAssertEqual(TranscribeButton.failure(for: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOMEM))), .memory)
         XCTAssertEqual(TranscribeFailure.modelMissing.action, "Download")
         XCTAssertNil(TranscribeFailure.notCopied.action)
-        XCTAssertEqual(TranscribeFailure.other("Dettato returned no maps").text, "Dettato returned no maps")
+        XCTAssertNil(TranscribeFailure.unreadable.action)
+        XCTAssertEqual(TranscribeFailure.macUnreachable.action, "Retry")
     }
 
-    /// A Mac's song without a file on the iPhone: Retry after a Mac failed, the wait for the copy when no Mac took it.
+    /// A framework's error never reaches the pill: Core ML's text for a GPU that iOS refused in the background, and
+    /// Dettato's own messages, all show as Transcribe failed.
+    func testFrameworkTextNeverShows() {
+        let coreML = NSError(domain: "com.apple.CoreML", code: 0, userInfo: [
+            NSLocalizedDescriptionKey: "Unable to compute the prediction using a neural network model. It can be an invalid input data or broken/unsupported model (error code: -1).",
+        ])
+        XCTAssertEqual(TranscribeButton.failure(for: coreML), .failed)
+        XCTAssertEqual(TranscribeButton.failure(for: TranscriptionError(message: "Dettato returned no maps")), .failed)
+        XCTAssertEqual(TranscribeButton.failure(for: URLError(.timedOut)), .failed)
+        XCTAssertEqual(TranscribeFailure.failed.text, "Transcribe failed")
+    }
+
+    /// Every pill fits on one line beside its button on the smallest iPhone, which leaves about 20 characters.
+    func testPillsAreShort() {
+        for failure in TranscribeFailure.allCases {
+            XCTAssertLessThanOrEqual(failure.text.count, 20, failure.text)
+            XCTAssertFalse(failure.text.hasSuffix("."), failure.text)
+        }
+    }
+
+    /// A Mac's song without a file on the iPhone: Retry after a Mac failed or stopped answering, the wait for the copy
+    /// when no Mac took it.
     func testFailuresWithoutAFile() {
-        XCTAssertEqual(TranscribeButton.failureWithoutFile(macFailed: true), .other("Transcribe failed"))
-        XCTAssertEqual(TranscribeButton.failureWithoutFile(macFailed: true).action, "Retry")
-        XCTAssertEqual(TranscribeButton.failureWithoutFile(macFailed: false), .notCopied)
+        XCTAssertEqual(TranscribeButton.failureWithoutFile(.failed), .failed)
+        XCTAssertEqual(TranscribeButton.failureWithoutFile(.failed).action, "Retry")
+        XCTAssertEqual(TranscribeButton.failureWithoutFile(.unreachable), .macUnreachable)
+        XCTAssertEqual(TranscribeButton.failureWithoutFile(.notTaken), .notCopied)
+    }
+
+    /// A Mac that didn't answer is told apart from one whose job failed.
+    func testUnreachableMac() {
+        XCTAssertTrue(AppModel.unreachable(URLError(.cannotConnectToHost)))
+        XCTAssertTrue(AppModel.unreachable(MacLink.Failure.unreachable("Studio")))
+        XCTAssertFalse(AppModel.unreachable(MacLink.Failure.mac("The Mac's job stopped moving")))
+    }
+
+    /// Notes are kept by instrument and part: the same loop finds them, another loop or instrument doesn't.
+    func testTranscriptionsAreKeptByInstrumentAndPart() {
+        let whole = TranscriptionKey(stem: .guitar, range: nil)
+        XCTAssertEqual(whole, TranscriptionKey(stem: .guitar, range: nil))
+        XCTAssertNotEqual(whole, TranscriptionKey(stem: .bass, range: nil))
+        XCTAssertEqual(TranscriptionKey(stem: .guitar, range: 10.001 ... 20.0), TranscriptionKey(stem: .guitar, range: 10.0 ... 20.002))
+        XCTAssertNotEqual(TranscriptionKey(stem: .guitar, range: 10 ... 20), TranscriptionKey(stem: .guitar, range: 10 ... 21))
+        XCTAssertNotEqual(TranscriptionKey(stem: .guitar, range: 10 ... 20), whole)
     }
 
     /// A loop is heard from stems that are still being separated once its part is there; the whole song needs them all.

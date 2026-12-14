@@ -7,7 +7,9 @@ import UIKit
 ///     --title=below|cover|top|grooves   --page-turn=slide|tilt|zoom|flip   --seek=40   --shift=2   --relatives   --suggest=3   --loop=10-20
 ///     --repeat   --speed=0.9   --mute=vocals,drums   --solo=vocals   --volume=bass:0.8   --paused   --hot   --keep=key,tempo,instruments
 ///     --share=0.6   --share-failed   --tracks   --flip=0.4   --activity=copying|failed   --notes   --transcribing=0.4
-///     --transcribe-failed=model|separation|copy|download|error   --transcribe-separating=0.4   --skip-buttons=seconds|songs
+///     --transcribe-failed=model|separation|copy|download|mac|memory|unreadable|error   --transcribe-separating=0.4
+///     --transcribe-place=here|mac   --transcribed   --slow-notes=6   --skip-buttons=seconds|songs
+///     --test-background-task[=gpu]   --test-background-expire=3   --test-background-gpu-refused (BackgroundWork)
 ///     --zoom=3   --loop-start=10   --wave-style=matrix   --wave-fps   --lyrics-unavailable   --lyrics-full   --pinch=1.2   --no-cover   --dock
 ///     --cover-tone=grey|bright (every mock cover a mid grey or almost white)
 ///     --lyrics-writing=0.4 (-1 before the progress is known)   --lyrics-write-failed   --mock-write (MockLyrics writes every song by ear)
@@ -28,6 +30,9 @@ enum PlayerTestHooks {
     }
 
     private static func flag(_ name: String) -> Bool { active && arguments.contains("--\(name)") }
+
+    /// `on the CPU` once a model's window moved to the CPU, for UI tests that refuse the GPU in the background.
+    static var computeValue: String? { active && ModelCompute.cpuMoves > 0 ? "on the CPU" : nil }
 
     static func apply(model: AppModel, ui: PlayerUI) async {
         guard active else { return }
@@ -83,14 +88,37 @@ enum PlayerTestHooks {
         }
         if let progress = value("transcribing").flatMap(Double.init) { ui.transcribe = .working(progress) }
         if let progress = value("transcribe-separating").flatMap(Double.init) { ui.transcribe = .separating(progress) }
-        // `--transcribe-failed=model|separation|copy|download|error`; the bare flag shows the model one.
+        // `--transcribe-failed=model|separation|copy|download|mac|memory|unreadable|error`; the bare flag shows the model one.
         switch value("transcribe-failed") ?? (flag("transcribe-failed") ? "model" : nil) {
         case "model": ui.transcribe = .failed(.modelMissing)
         case "separation": ui.transcribe = .failed(.notSeparated)
         case "copy": ui.transcribe = .failed(.notCopied)
         case "download": ui.transcribe = .failed(.downloadFailed)
-        case "error": ui.transcribe = .failed(TranscribeButton.failure(for: TranscriptionError(message: "The song can't be decoded.")))
+        case "mac": ui.transcribe = .failed(.macUnreachable)
+        case "memory": ui.transcribe = .failed(.memory)
+        case "unreadable": ui.transcribe = .failed(TranscribeButton.failure(for: TranscriptionError(message: "The song can't be decoded")))
+        // The Core ML error that a refused GPU gives, which the pill never shows.
+        case "error": ui.transcribe = .failed(TranscribeButton.failure(for: NSError(domain: "com.apple.CoreML", code: 0, userInfo: [
+                NSLocalizedDescriptionKey: "Unable to compute the prediction using a neural network model. It can be an invalid input data or broken/unsupported model (error code: -1).",
+            ])))
         default: break
+        }
+        // `--transcribe-place=here|mac`: the device line of a Transcribe that works (with `--transcribing`), on this
+        // device as a background job (Muskey has to stay open unless `--test-background-task` stands for a granted task),
+        // or on a Mac named Studio.
+        switch value("transcribe-place") {
+        case "here":
+            ui.transcribePlace = .here
+            if let song = player.song { ui.transcribeJob = model.background.begin(.notes, key: song.id, song: song.title, step: "Notes") }
+        case "mac":
+            ui.transcribePlace = .mac(model.mac?.macs.first ?? MacInfo(id: "studio", name: "Studio", addresses: [], port: 0, key: "", https: false))
+        default: break
+        }
+        // `--transcribed`: the notes of the instrument that plays alone (or vocals) were transcribed, for the loop when
+        // there is one.
+        if flag("transcribed"), let notes = try? await MockNotes().transcribe(URL(filePath: "/dev/null"), stem: .vocals, range: nil, progress: { _ in }) {
+            let alone = Stem.allCases.filter { (player.volumes[$0] ?? 1) > 0.01 }
+            ui.transcriptions[TranscriptionKey(stem: alone.count == 1 ? alone[0] : .vocals, range: player.loop)] = notes
         }
         if flag("notes"), let notes = try? await MockNotes().transcribe(URL(filePath: "/dev/null"), stem: .vocals, range: nil, progress: { _ in }) {
             ui.notes = NotesSheet(stem: .vocals, notes: notes)

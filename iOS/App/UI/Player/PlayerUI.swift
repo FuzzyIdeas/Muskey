@@ -21,9 +21,17 @@ final class PlayerUI {
     /// Transcribe as a pill beside Instruments instead of the wide button under them, once the wide one was seen in
     /// the dock three times. The pill opens the wide button, which then shows until the dock opens again.
     var transcribePill = false
-    /// The wide Transcribe button, as long as it isn't a pill or it has progress or a failure to show.
-    var transcribeWide: Bool { !transcribePill || transcribe != .idle }
+    /// The wide Transcribe button, as long as it isn't a pill, it has progress or a failure to show, or the song has
+    /// notes transcribed, which it opens.
+    var transcribeWide: Bool { !transcribePill || transcribe != .idle || !transcriptions.isEmpty }
     @ObservationIgnored var transcribeTask: Task<Void, Never>?
+    /// The device that transcribes, while Transcribe works.
+    var transcribePlace: WorkPlace?
+    /// Transcribe on this device, as a job that a continued processing task keeps going in the background.
+    var transcribeJob: BackgroundWork.Job?
+    /// The notes transcribed for the song that plays, by instrument and part, which Transcribe opens instead of
+    /// transcribing them again.
+    var transcriptions: [TranscriptionKey: [Note]] = [:]
     /// Transcribed notes, shown in place of the record.
     var notes: NotesSheet?
     /// The waveform's bars, zoom and touches.
@@ -331,6 +339,8 @@ final class PlayerUI {
         notes = nil
         transcribeTask?.cancel()
         transcribe = .idle
+        transcribePlace = nil
+        transcriptions = [:]
         if !frozenShare { share = .idle }
     }
 }
@@ -359,14 +369,20 @@ enum TranscribeState: Equatable {
     }
 }
 
-/// Why Transcribe stopped, shown in a red pill on its button with the action that recovers from it.
-enum TranscribeFailure: Equatable {
+/// Why Transcribe stopped, shown in a red pill on its button with the action that recovers from it. The pills are
+/// short enough for one line on the smallest iPhone; the error itself goes to the log.
+enum TranscribeFailure: Equatable, CaseIterable {
     case modelMissing
     case notSeparated
     case notCopied
     case downloadFailed
-    /// Any other error, by its text.
-    case other(String)
+    /// The Mac that transcribed stopped answering, and the iPhone has no file of the song to transcribe it.
+    case macUnreachable
+    case memory
+    /// The song's file can't be decoded.
+    case unreadable
+    /// Anything else, on the iPhone or on the Mac.
+    case failed
 
     var text: String {
         switch self {
@@ -374,7 +390,10 @@ enum TranscribeFailure: Equatable {
         case .notSeparated: "Not separated"
         case .notCopied: "Not copied yet"
         case .downloadFailed: "Download failed"
-        case let .other(message): message
+        case .macUnreachable: "Mac not reachable"
+        case .memory: "Not enough memory"
+        case .unreadable: "Song unreadable"
+        case .failed: "Transcribe failed"
         }
     }
 
@@ -382,9 +401,23 @@ enum TranscribeFailure: Equatable {
     var action: String? {
         switch self {
         case .modelMissing: "Download"
-        case .notCopied: nil
-        case .notSeparated, .downloadFailed, .other: "Retry"
+        case .notCopied, .unreadable: nil
+        case .notSeparated, .downloadFailed, .macUnreachable, .memory, .failed: "Retry"
         }
+    }
+}
+
+/// The instrument and the part of the song that notes were transcribed for: the whole song, or a loop, to the
+/// hundredth of a second.
+struct TranscriptionKey: Hashable {
+    var stem: Stem
+    var from: Int?
+    var to: Int?
+
+    init(stem: Stem, range: ClosedRange<TimeInterval>?) {
+        self.stem = stem
+        from = range.map { Int(($0.lowerBound * 100).rounded()) }
+        to = range.map { Int(($0.upperBound * 100).rounded()) }
     }
 }
 
