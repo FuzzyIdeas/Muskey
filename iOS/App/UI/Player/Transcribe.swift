@@ -16,11 +16,7 @@ struct TranscribeButton: View {
 
     /// The instrument that Transcribe writes: the only one that plays, since its stem is already separated. Drums have
     /// no notes.
-    private var target: Stem? {
-        let playing = Stem.allCases.filter { (model.player.volumes[$0] ?? 1) > 0.01 }
-        guard playing.count == 1, let stem = playing.first, stem != .drums else { return nil }
-        return stem
-    }
+    private var target: Stem? { Stem.transcribeTarget(volumes: model.player.volumes) }
 
     /// The notes of the instrument and the part that Transcribe would write, when they were transcribed already.
     private func transcribed(_ target: Stem?, loop: ClosedRange<TimeInterval>?) -> [Note]? {
@@ -645,5 +641,14 @@ private final class ArtClock {
         let touch = date == opened ? .distantPast : date
         touched[index] = touch
         return touch
+    }
+}
+
+extension Stem {
+    /// The instrument that Transcribe writes: the only one that plays. Drums have no notes.
+    static func transcribeTarget(volumes: [Stem: Float]) -> Stem? {
+        let playing = allCases.filter { (volumes[$0] ?? 1) > 0.01 }
+        guard playing.count == 1, let stem = playing.first, stem != .drums else { return nil }
+        return stem
     }
 }

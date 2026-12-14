@@ -142,6 +142,7 @@ struct DockDrag {
 /// The open part of the dock: Tempo, Instruments and Transcribe. A wide window puts Tempo and Instruments side by side
 /// where the dock is wide enough for both.
 struct DockSheet: View {
+    @Environment(AppModel.self) private var model
     let ui: PlayerUI
     @Environment(\.padPlayer) private var pad
     @Environment(\.padToolsRow) private var toolsRow
@@ -159,12 +160,12 @@ struct DockSheet: View {
                 TempoSection()
                 InstrumentsSection(ui: ui)
             }
-            if ui.transcribeWide {
+            if ui.transcribeWide(volumes: model.player.volumes) {
                 TranscribeButton(ui: ui)
                     .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
             }
         }
-        .animation(.snappy(duration: 0.28), value: ui.transcribeWide)
+        .animation(.snappy(duration: 0.28), value: ui.transcribeWide(volumes: model.player.volumes))
     }
 
     private var row: some View {

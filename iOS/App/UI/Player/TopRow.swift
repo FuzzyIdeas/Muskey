@@ -1,9 +1,10 @@
+import AVKit
 import SwiftUI
 import UIKit
 
-/// The top row, always reserved: Songs on the left, which turns the page over (or closes the notes), and Output beside
-/// it while a Mac's song plays, the title when the Song title setting puts it here or the activity pill, and Open in
-/// and Share on the right.
+/// The top row, always reserved: Songs on the left, which turns the page over (or closes the notes), and AirPlay beside
+/// it, or Output while a Mac's song plays, the title when the Song title setting puts it here or the activity pill, and
+/// Open in and Share on the right.
 struct TopRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.turnPage) private var turnPage
@@ -29,13 +30,12 @@ struct TopRow: View {
                 GlassRoundButton(systemImage: "music.note.list", label: "Songs") { turnPage(.down) }
                     .accessibilityIdentifier("songsButton")
             }
-            // Its place stays taken while a Mac is paired, so the title doesn't move when a Mac's song starts.
-            if model.mac?.macs.isEmpty == false {
-                ZStack {
-                    if model.player.song?.macID != nil { OutputButton() }
-                }
-                .frame(width: 44, height: 44)
+            // AirPlay, or for a Mac's song the output, whose menu also opens AirPlay. The place stays taken, so the
+            // title doesn't move when a Mac's song starts.
+            ZStack {
+                if model.player.song?.macID != nil { OutputButton() } else { AirPlayButton() }
             }
+            .frame(width: 44, height: 44)
             // What the app is doing before the song plays takes the middle of the row, over the title when the
             // title sits there, so it never covers the ring.
             ZStack {
@@ -70,6 +70,10 @@ struct OutputButton: View {
     private static let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
     private static let deviceSymbol = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
 
+    /// Counts the AirPlay item's taps, each of which opens the system's list of speakers and TVs.
+    @State private var airPlay = 0
+    @State private var route = AudioRoute()
+
     var body: some View {
         let macName = model.player.song?.macID.flatMap { model.mac?.mac(id: $0)?.name } ?? model.mac?.current?.name ?? "Mac"
         Menu {
@@ -82,8 +86,14 @@ struct OutputButton: View {
                 Label(Self.device, systemImage: Self.deviceSymbol).tag(MacOutput.iPhone)
             }
             .pickerStyle(.inline)
+            // AirPlay sends what this device plays, so it moves the song to this device first.
+            Button("AirPlay", systemImage: "airplay.audio") {
+                output = .iPhone
+                model.mac?.output = .iPhone
+                airPlay += 1
+            }
         } label: {
-            Image(systemName: output == .mac ? "laptopcomputer" : Self.deviceSymbol)
+            Image(systemName: output == .mac ? "laptopcomputer" : route.airPlay ? "airplay.audio" : Self.deviceSymbol)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(Theme.ink)
                 .frame(width: 44, height: 44)
@@ -95,6 +105,7 @@ struct OutputButton: View {
         .accessibilityLabel("Output")
         .accessibilityValue(output == .mac ? macName : Self.device)
         .accessibilityIdentifier("output-button")
+        .background { RoutePicker(trigger: airPlay, hidden: true).frame(width: 1, height: 1).opacity(0.01) }
         .onAppear { output = model.mac?.output ?? .iPhone }
         .onChange(of: model.player.song?.id) { output = model.mac?.output ?? .iPhone }
     }
@@ -295,5 +306,82 @@ struct ActivityPill: View {
             }
         }
         .animation(.snappy(duration: 0.25), value: player.activity)
+    }
+}
+
+/// AirPlay: the system's list of the speakers and TVs that can play what this device plays.
+struct AirPlayButton: View {
+    var body: some View {
+        RoutePicker()
+            .frame(width: 44, height: 44)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityLabel("AirPlay")
+            .accessibilityIdentifier("airplay-button")
+    }
+}
+
+/// The system's AirPlay button. A change of `trigger` opens its list, for a menu item that stands in for the button.
+struct RoutePicker: UIViewRepresentable {
+    var trigger = 0
+    /// Left out of VoiceOver, where the menu item stands in for it.
+    var hidden = false
+
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.prioritizesVideoDevices = false
+        view.tintColor = UIColor(Theme.ink)
+        view.activeTintColor = UIColor(Theme.honeyText)
+        view.backgroundColor = .clear
+        view.accessibilityElementsHidden = hidden
+        context.coordinator.trigger = trigger
+        return view
+    }
+
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {
+        guard trigger != context.coordinator.trigger else { return }
+        context.coordinator.trigger = trigger
+        // The list opens from the picker's own button, which has no public way to be pressed. A menu item asks for
+        // it while its menu is still closing, and iOS shows nothing over a menu that is on its way out.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak view] in
+            guard let view, let button = Self.button(in: view) else { return }
+            button.sendActions(for: .touchUpInside)
+        }
+    }
+
+    private static func button(in view: UIView) -> UIButton? {
+        for subview in view.subviews {
+            if let button = subview as? UIButton { return button }
+            if let button = button(in: subview) { return button }
+        }
+        return nil
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator {
+        var trigger = 0
+    }
+}
+
+/// Whether this device's audio goes to an AirPlay speaker or TV, kept up to date with the audio session's route.
+@MainActor
+@Observable
+final class AudioRoute {
+    private(set) var airPlay = false
+    @ObservationIgnored nonisolated(unsafe) private var observer: NSObjectProtocol?
+
+    init() {
+        read()
+        observer = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.read() }
+        }
+    }
+
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    private func read() {
+        airPlay = AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
     }
 }

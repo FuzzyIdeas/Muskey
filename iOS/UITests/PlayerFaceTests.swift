@@ -841,6 +841,13 @@ final class PlayerInstrumentTests: PlayerFaceTestCase {
         XCTAssertFalse(element("transcribePill").exists)
     }
 
+    /// With one instrument playing alone, the wide button shows in place of the pill, ready to transcribe it.
+    func testInstrumentAloneShowsTheWideTranscribeButton() {
+        launch("--scenario=dock", "--transcribe-seen=3", "--solo=vocals")
+        XCTAssertTrue(element("transcribe").appears(within: 3))
+        XCTAssertFalse(element("transcribePill").exists)
+    }
+
     func testWaveformShowsTheInstrumentsThatPlay() {
         launch("--scenario=dock")
         let vocals = element("stem-vocals")
@@ -923,8 +930,43 @@ final class PlayerInstrumentTests: PlayerFaceTestCase {
         XCTAssertTrue(sheet.appears(within: 6))
     }
 
+    /// A song of the iPhone shows AirPlay beside Songs, and the AirPlay item of a Mac song's Output menu opens the same
+    /// list of speakers.
+    func testAirPlayButtonAndMenuItem() {
+        launch()
+        let button = element("airplay-button")
+        XCTAssertTrue(button.appears(within: 4))
+        let row = XCTAttachment(screenshot: app.screenshot())
+        row.name = "top-row-airplay"
+        row.lifetime = .keepAlways
+        add(row)
+        button.tap()
+        sleep(2)
+        let direct = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        direct.name = "airplay-list-direct"
+        direct.lifetime = .keepAlways
+        add(direct)
+        app.terminate()
+
+        launch("--mac-playing")
+        let output = element("output-button")
+        XCTAssertTrue(output.appears(within: 4))
+        XCTAssertFalse(element("airplay-button").exists)
+        output.tap()
+        let item = app.collectionViews.buttons["AirPlay"]
+        XCTAssertTrue(item.appears(within: 3))
+        item.tap()
+        // The song moves to this device, and the system's list opens over the player.
+        waitFor { self.value("output-button") == "iPhone" }
+        sleep(2)
+        let list = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        list.name = "airplay-list"
+        list.lifetime = .keepAlways
+        add(list)
+    }
+
     /// A song of the Mac shows Output beside Songs, on the iPhone at launch, and its menu sends the song to the Mac. A
-    /// song of the iPhone leaves the place empty.
+    /// song of the iPhone shows AirPlay there instead.
     func testOutputButtonSendsTheSongToTheMac() {
         launch("--mac-playing")
         let output = element("output-button")
@@ -943,6 +985,7 @@ final class PlayerInstrumentTests: PlayerFaceTestCase {
 
         launch()
         XCTAssertFalse(element("output-button").exists)
+        XCTAssertTrue(element("airplay-button").exists)
     }
 
     func testFailedActivityRetries() {

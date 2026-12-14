@@ -21,9 +21,11 @@ final class PlayerUI {
     /// Transcribe as a pill beside Instruments instead of the wide button under them, once the wide one was seen in
     /// the dock three times. The pill opens the wide button, which then shows until the dock opens again.
     var transcribePill = false
-    /// The wide Transcribe button, as long as it isn't a pill, it has progress or a failure to show, or the song has
-    /// notes transcribed, which it opens.
-    var transcribeWide: Bool { !transcribePill || transcribe != .idle || !transcriptions.isEmpty }
+    /// The wide Transcribe button, as long as it isn't a pill, it has progress or a failure to show, the song has
+    /// notes transcribed, which it opens, or one instrument with notes plays alone, which it would transcribe.
+    func transcribeWide(volumes: [Stem: Float]) -> Bool {
+        !transcribePill || transcribe != .idle || !transcriptions.isEmpty || Stem.transcribeTarget(volumes: volumes) != nil
+    }
     @ObservationIgnored var transcribeTask: Task<Void, Never>?
     /// The device that transcribes, while Transcribe works.
     var transcribePlace: WorkPlace?

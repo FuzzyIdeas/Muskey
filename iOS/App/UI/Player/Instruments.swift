@@ -60,7 +60,7 @@ struct InstrumentsSection: View {
             }
             .animation(.snappy(duration: 0.2), value: changed)
             .animation(.snappy(duration: 0.2), value: player.keepInstruments)
-            .animation(.snappy(duration: 0.28), value: ui.transcribeWide)
+            .animation(.snappy(duration: 0.28), value: ui.transcribeWide(volumes: model.player.volumes))
             .animation(.easeOut(duration: 0.2), value: player.instrumentsWaiting)
             .frame(minHeight: 30)
             .padding(.horizontal, 2)
@@ -87,7 +87,7 @@ struct InstrumentsSection: View {
                     SeparatingBar(progress: player.separationProgress ?? 0, place: place,
                                   keepOpen: place == .here && !model.background.continues(model.stemsJob))
                         .transition(.opacity)
-                } else if !ui.transcribeWide {
+                } else if !ui.transcribeWide(volumes: model.player.volumes) {
                     transcribePill(named: named)
                         .transition(.scale(scale: 0.8, anchor: .leading).combined(with: .opacity))
                 }
