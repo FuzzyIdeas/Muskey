@@ -2,10 +2,13 @@ import AppIntents
 import Foundation
 
 /// The round button of the recording's Live Activity. The intent is compiled into the app and the MuskeyLive
-/// extension, and iOS runs `perform()` in the app, which has the studio, also while the app is in the background.
-struct RecordingToggleIntent: LiveActivityIntent {
+/// extension, and iOS runs `perform()` in the app, which has the studio, also while the app is in the background. It
+/// is an `AudioRecordingIntent` as well, since Record on the Lock Screen may have to start the microphone again in
+/// the background, after a phone call paused the recording.
+struct RecordingToggleIntent: LiveActivityIntent, AudioRecordingIntent {
     static let title: LocalizedStringResource = "Pause or Record"
     static let isDiscoverable = false
+    static let allowedExecutionTargets: IntentExecutionTargets = [.main]
 
     /// What the button showed when it was pressed: Pause, or Record. A button drawn before the latest update still
     /// does what it showed.

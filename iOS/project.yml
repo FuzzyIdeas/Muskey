@@ -193,9 +193,10 @@ targets:
       - path: LiveActivity
         optional: true
       - path: App/Model/LiveLyrics.swift
-      # The recording's activity, and its button's intent, which iOS runs in the app.
+      # The recording's activity, and the intents of its buttons and of the Record control, which iOS runs in the app.
       - path: App/Model/RecordingActivityAttributes.swift
       - path: App/Recording/RecordingActivityIntent.swift
+      - path: App/Recording/RecordingStartIntent.swift
     settings:
       base:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) MUSKEY_LIVE_EXTENSION

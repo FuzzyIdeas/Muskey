@@ -19,6 +19,8 @@ struct RecordingActivityAttributes: ActivityAttributes {
         var details: String
         /// Six bars from 0 to 1, the oldest first: the level over the last second. All 0 while paused.
         var levels: [Double]
+        /// The markers dropped with Mark, shown beside the Mark button once there are any.
+        var marks: Int = 0
 
         /// The time runs.
         var running: Bool { recording || playing }

@@ -3,7 +3,8 @@ import SwiftUI
 /// The fingers on the dock's waveform of the recording. A tap keeps or leaves out the part under the finger on the lane
 /// that it lands on, as a click does on the Mac's recording strip. A slide moves the playhead there when the finger
 /// lifts, a hold of 400 ms and then a slide makes a loop, and the loop's A and B tabs move its ends. A slide that starts
-/// within 12 points of an edge of a kept part moves that edge. Nothing changes while the recording runs.
+/// within 12 points of an edge of a kept part moves that edge. A touch on a marker's number, at the top, moves the
+/// playhead to the marker, and a hold of 400 ms on it removes the marker. Nothing changes while the recording runs.
 @MainActor @Observable
 final class StudioWaveModel {
     enum LoopEnd { case start, end }
@@ -32,6 +33,8 @@ final class StudioWaveModel {
     var press: Press?
     /// The edge of a kept part that a finger moves, and where the finger has it.
     var dragged: (edge: Edge, to: TimeInterval)?
+    /// The marker under a finger that is down and hasn't moved, drawn larger until the finger lifts or removes it.
+    var heldMarker: UUID?
     /// Bumped after every seek, so the views that show the playhead read it again: the studio's playhead is read on
     /// every frame and isn't observed.
     private(set) var seeks = 0
@@ -39,6 +42,8 @@ final class StudioWaveModel {
     private(set) var edits = 0
     /// Called after a tap or an edge drag changed what a lane keeps.
     @ObservationIgnored var onEdit: (() -> Void)?
+    /// Called when a hold on a marker's number asks to remove it.
+    @ObservationIgnored var onRemoveMarker: ((StudioMarker) -> Void)?
 
     /// The waveform's size in points, the length of time that it shows, and its rows: the lanes, or one row for the
     /// mix (nil), under a strip at the top for the loop's tabs.
@@ -52,15 +57,20 @@ final class StudioWaveModel {
     static let holdToLoop = 0.4
     /// How far from an edge of a kept part a finger can start to move it.
     static let edgeReach: CGFloat = 12
+    /// How far from a marker a finger can start to hold it, and how far below the strip of the numbers.
+    static let markerReach: CGFloat = 12
+    static let markerDepth: CGFloat = 10
 
     private struct Touch {
-        enum Mode { case tap, scrub, select, end, edge }
+        /// `marker` is a finger that started on a marker's number, `removed` one whose hold removed it.
+        enum Mode { case tap, scrub, select, end, edge, marker, removed }
         let x: CGFloat
         var mode: Mode
         var end: LoopEnd?
         /// The lane under the finger, and the edge of a kept part that a slide would move.
         var lane: UUID?
         var edge: Edge?
+        var marker: StudioMarker?
         var moved = false
         var hold: Task<Void, Never>?
     }
@@ -119,6 +129,13 @@ final class StudioWaveModel {
         return nil
     }
 
+    /// The marker whose number is under a touch at the top of the waveform, the nearest within reach of a finger.
+    private func marker(at point: CGPoint, _ studio: RecordingStudio) -> StudioMarker? {
+        guard point.y <= top + Self.markerDepth else { return nil }
+        let near = studio.markers.map { (distance: abs(x(of: $0.time) - point.x), marker: $0) }.filter { $0.distance <= Self.markerReach }
+        return near.min { $0.distance < $1.distance }?.marker
+    }
+
     /// The edge of a kept part nearest to `x` on a lane, within reach of a finger.
     private func edge(at x: CGFloat, lane: UUID, analysis: RecordingAnalysis) -> Edge? {
         var best: (distance: CGFloat, edge: Edge)?
@@ -154,6 +171,21 @@ final class StudioWaveModel {
         guard var current = touch else {
             let start = value.startLocation
             let grabbed = end(at: start.x, loop: studio.loop)
+            // After the loop's tabs, a marker's number at the top: a hold removes the marker, a tap goes to it.
+            if grabbed == nil, let marker = marker(at: start, studio) {
+                var next = Touch(x: start.x, mode: .marker)
+                next.marker = marker
+                heldMarker = marker.id
+                next.hold = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(Self.holdToLoop))
+                    guard let self, !Task.isCancelled, self.touch?.mode == .marker else { return }
+                    self.touch?.mode = .removed
+                    self.heldMarker = nil
+                    self.onRemoveMarker?(marker)
+                }
+                touch = next
+                return
+            }
             var next = Touch(x: start.x, mode: grabbed == nil ? .tap : .end, end: grabbed)
             if let grabbed {
                 movingEnd = grabbed
@@ -201,6 +233,14 @@ final class StudioWaveModel {
             selection = min(current.x, x) ... max(current.x, x)
         case .scrub:
             scrub = time(at: x)
+        case .marker:
+            // A slide from a marker's number moves the playhead, as anywhere else.
+            current.hold?.cancel()
+            heldMarker = nil
+            current.mode = .scrub
+            scrub = time(at: x)
+        case .removed:
+            break
         }
         touch = current
     }
@@ -216,6 +256,7 @@ final class StudioWaveModel {
             movingEnd = nil
             press = nil
             dragged = nil
+            heldMarker = nil
         }
         let recording = studio.state == .recording || studio.state == .preRoll
         switch current.mode {
@@ -242,6 +283,12 @@ final class StudioWaveModel {
             Haptics.tap()
         case .scrub:
             seek(studio, to: time(at: x))
+        case .marker:
+            guard !recording, let marker = current.marker else { return }
+            seek(studio, to: marker.time)
+            Haptics.tick()
+        case .removed:
+            break
         }
     }
 
@@ -410,6 +457,41 @@ struct StudioLoopTab: View {
                 .offset(x: end == .end ? 0 : -width)
         }
         .offset(x: x)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The markers on the dock's waveform: a thin tick down the rows and the marker's number in the strip over them, beside
+/// the loop's tabs. The marker that a finger holds shows larger, until the hold removes it.
+struct StudioMarkerTicks: View {
+    let markers: [StudioMarker]
+    let x: (TimeInterval) -> CGFloat
+    let height: CGFloat
+    let held: UUID?
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(markers.enumerated()), id: \.element.id) { index, marker in
+                let holding = marker.id == held
+                ZStack(alignment: .top) {
+                    Rectangle()
+                        .fill(Color(Theme.muted).opacity(holding ? 0.9 : 0.55))
+                        .frame(width: holding ? 2 : 1, height: height)
+                        .offset(y: StudioLoopTab.tab)
+                    Text("\(index + 1)")
+                        .font(Theme.font(holding ? 12 : 10, .heavy))
+                        .monospacedDigit()
+                        .foregroundStyle(Color(Theme.muted))
+                        .frame(minWidth: 16, minHeight: StudioLoopTab.tab)
+                        .background(Color(Theme.fill), in: Capsule())
+                        .scaleEffect(holding ? 1.15 : 1, anchor: .bottom)
+                }
+                .frame(width: 24, alignment: .top)
+                .offset(x: x(marker.time) - 12)
+            }
+        }
+        .animation(.snappy(duration: 0.15), value: held)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

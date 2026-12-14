@@ -44,6 +44,7 @@ final class MockRecordingStudio: RecordingStudio {
     var tuning = RecordingSensitivity()
     private(set) var hearing: SoundKind?
     private(set) var marks: [SoundKind: Double] = [:]
+    private(set) var markers: [StudioMarker] = []
 
     // The clock: the playhead was at `anchor` when `since` was.
     @ObservationIgnored private var anchor: TimeInterval = 0
@@ -94,6 +95,11 @@ final class MockRecordingStudio: RecordingStudio {
             newRecording()
             clips = scenario == "clip"
             record()
+        case "markers":
+            // Three markers on a paused recording, for the ticks and the long press that removes one.
+            openSample(length: 102)
+            markers = [18, 47.5, 81].map { StudioMarker(id: UUID(), time: $0) }
+            anchor = 30
         default:
             break
         }
@@ -183,6 +189,7 @@ final class MockRecordingStudio: RecordingStudio {
         name = "Recording \(recordings.count + 1)"
         lanes = []
         takes = []
+        markers = []
         loop = nil
         trim = nil
         key = nil
@@ -197,6 +204,7 @@ final class MockRecordingStudio: RecordingStudio {
     func open(_ id: String) async throws {
         guard let recording = recordings.first(where: { $0.id == id }) else { return }
         close()
+        markers = []
         openSample(length: recording.duration)
         recordingID = id
         name = recording.name
@@ -357,6 +365,21 @@ final class MockRecordingStudio: RecordingStudio {
 
     func dismissFailure() { failure = nil }
 
+    @discardableResult
+    func addMarker(at time: TimeInterval) -> StudioMarker? {
+        guard recordingID != nil, time >= 0, !markers.contains(where: { abs($0.time - time) < 0.25 }) else { return nil }
+        let marker = StudioMarker(id: UUID(), time: time)
+        markers = (markers + [marker]).sorted { $0.time < $1.time }
+        unsaved = true
+        return marker
+    }
+
+    func removeMarker(_ id: UUID) {
+        guard markers.contains(where: { $0.id == id }) else { return }
+        markers.removeAll { $0.id == id }
+        unsaved = true
+    }
+
     // MARK: Saving
 
     func autoTrim() -> ClosedRange<TimeInterval>? {
@@ -393,6 +416,7 @@ final class MockRecordingStudio: RecordingStudio {
         recordingID = nil
         lanes = []
         takes = []
+        markers = []
         laneEdits = [:]
         storedDuration = 0
         anchor = 0

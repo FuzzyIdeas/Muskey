@@ -9,6 +9,7 @@ struct MuskeyLiveBundle: WidgetBundle {
             LyricsLiveActivity()
         #endif
         RecordingLiveActivity()
+        RecordControl()
     }
 }
 
@@ -91,8 +92,11 @@ struct RecordingLiveActivity: Widget {
                     RecordingIslandExpandedClock(state: context.state)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    RecordingButton(state: context.state, surface: .island, size: 44)
-                        .padding(.trailing, 4)
+                    HStack(spacing: 10) {
+                        RecordingMarkButton(state: context.state, surface: .island, size: 40)
+                        RecordingButton(state: context.state, surface: .island, size: 44)
+                    }
+                    .padding(.trailing, 4)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     RecordingIslandExpandedDetails(state: context.state)

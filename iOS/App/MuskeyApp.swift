@@ -32,6 +32,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         return true
     }
 
+    /// The app's windows get a scene delegate of their own beside SwiftUI's, for the Home Screen's quick action, and a
+    /// quick action that launched the app is performed once the app is in front. CarPlay's scene stays as the Info.plist
+    /// describes it.
+    func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        guard connectingSceneSession.role == .windowApplication else { return connectingSceneSession.configuration }
+        if let item = options.shortcutItem { QuickActions.perform(item) }
+        let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        configuration.delegateClass = MuskeySceneDelegate.self
+        return configuration
+    }
+
     /// The songs face turns to landscape, and every other screen stays upright.
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         MainActor.assumeIsolated { OrientationLock.mask }

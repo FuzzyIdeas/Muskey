@@ -59,6 +59,8 @@ final class StudioRecorder: @unchecked Sendable {
     /// What arrived for the recording that writes: buffers, frames written, and frames dropped because they came before
     /// the output started or belong to an earlier pass. Logged when it ends.
     private var probe = (buffers: 0, written: 0, early: 0, older: 0)
+    /// The clip's length when its peaks were last shared with the waveform.
+    private var lastShared: Int64 = 0
 
     init(transport: StudioTransport) {
         self.transport = transport
@@ -155,7 +157,7 @@ final class StudioRecorder: @unchecked Sendable {
                 // The marks are a sample apart at most from where the clip goes on: the same run of samples.
             } else if gap > 0, gap < Int64(rate) {
                 // A buffer that the input dropped: silence keeps what follows in time.
-                [Float](repeating: 0, count: Int(gap) * writer.channels).withUnsafeBufferPointer { writer.write($0) }
+                _ = [Float](repeating: 0, count: Int(gap) * writer.channels).withUnsafeBufferPointer { writer.write($0) }
             } else if gap < 0 {
                 let skip = Int(-gap)
                 guard skip < samples.count / channels else { return }
@@ -171,11 +173,21 @@ final class StudioRecorder: @unchecked Sendable {
             if room < samples.count / channels { samples = UnsafeBufferPointer(rebasing: samples[..<(room * channels)]) }
         }
         guard !samples.isEmpty else { return }
+        guard writer.write(samples) else {
+            // A full disk: the clip keeps what reached it, and the recording stops there.
+            log.error("studio: the recording stopped because samples couldn't be written")
+            end()
+            return
+        }
         probe.written += samples.count / channels
-        writer.write(samples)
-        let peaks = writer.peaks, frames = writer.frames
+        // The waveform gets the peaks after every tenth of a second of audio. Sharing them on every buffer would copy
+        // them each time, which costs more as the clip grows (1.4 MB after an hour).
+        let frames = writer.frames
+        let share = frames - lastShared >= Int64(rate / 10)
+        if share { lastShared = frames }
+        let peaks = share ? writer.peaks : nil
         lock.withLock {
-            _live?.peaks = peaks
+            if let peaks { _live?.peaks = peaks }
             _live?.clip.frames = frames
         }
     }
@@ -199,6 +211,7 @@ final class StudioRecorder: @unchecked Sendable {
         classifier?.startClip(url, listener: listener)
         writer = Writer(clip: clip, url: url, handle: handle, binFrames: StudioPeaks.binFrames(rate), classifier: classifier)
         lock.withLock { _live = Live(lane: arm.lane, clip: clip, peaks: []) }
+        lastShared = 0
         deliver(.started(arm: arm.id, clip: clip, lane: arm.lane))
         return true
     }
@@ -237,12 +250,14 @@ final class StudioRecorder: @unchecked Sendable {
 
         var next: Int64 { clip.start + frames }
 
-        /// Interleaved frames of the clip's channels.
-        func write(_ samples: UnsafeBufferPointer<Float>) {
+        /// Interleaved frames of the clip's channels. Returns false when the samples didn't reach the file. They aren't
+        /// counted then, so the clip's length never goes past what the file holds.
+        func write(_ samples: UnsafeBufferPointer<Float>) -> Bool {
             do {
                 try handle.write(contentsOf: UnsafeRawBufferPointer(samples))
             } catch {
                 log.error("studio: samples couldn't be written: \(error.localizedDescription, privacy: .public)")
+                return false
             }
             if channels > 1 {
                 StudioChannels.mono(samples, channels: channels).withUnsafeBufferPointer { heard($0) }
@@ -254,6 +269,7 @@ final class StudioRecorder: @unchecked Sendable {
                 try? handle.synchronize()
                 lastSync = Date()
             }
+            return true
         }
 
         /// One channel of what was written: to the classifier and the peaks.

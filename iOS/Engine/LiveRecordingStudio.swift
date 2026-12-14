@@ -128,6 +128,8 @@ final class LiveRecordingStudio: RecordingStudio {
 
     /// The length of what was recorded, without the pass that is being recorded.
     private(set) var storedDuration: TimeInterval = 0
+    /// The open recording's markers (LiveRecordingStudio+Markers.swift).
+    private(set) var markers: [StudioMarker] = []
 
     // MARK: Machinery
 
@@ -180,6 +182,10 @@ final class LiveRecordingStudio: RecordingStudio {
     /// The screen is up: the microphone stays on.
     @ObservationIgnored private var isOpen = false
     @ObservationIgnored private var pendingRecord = false
+    /// A call paused a recording that records again when the call ends.
+    @ObservationIgnored private var resumeAfterInterruption = false
+    /// The recording and its length the last time that it recorded again by itself.
+    @ObservationIgnored private var lastResume: (id: String, at: TimeInterval)?
     @ObservationIgnored var publishing = false
     @ObservationIgnored private var listGeneration = 0
     @ObservationIgnored private var closeGeneration = 0
@@ -312,6 +318,7 @@ final class LiveRecordingStudio: RecordingStudio {
 
     func record() {
         if state == .recording || state == .preRoll { return }
+        resumeAfterInterruption = false
         if project == nil { newRecording() }
         isOpen = true
         guard ensureEngine() else {
@@ -549,6 +556,7 @@ final class LiveRecordingStudio: RecordingStudio {
         LogExport.write()
         isOpen = false
         pendingRecord = false
+        resumeAfterInterruption = false
         micHeard = nil
         updateHearing()
         closeGeneration += 1
@@ -930,6 +938,7 @@ final class LiveRecordingStudio: RecordingStudio {
             refreshList()
             if state == .recording || state == .preRoll {
                 // The recorder stopped without a pause, because the microphone went away.
+                Logger.recording.error("The recorder stopped without a pause")
                 state = .paused
                 stopTicker()
             }
@@ -1049,6 +1058,8 @@ final class LiveRecordingStudio: RecordingStudio {
         if key != file.state.key { key = file.state.key }
         if bpm != file.state.bpm { bpm = file.state.bpm }
         if unsaved != file.unsaved { unsaved = file.unsaved }
+        let shownMarkers = Self.shownMarkers(file.state)
+        if markers != shownMarkers { markers = shownMarkers }
         let length = Double(file.state.endFrame(live: live.map { ($0.lane, $0.clip) })) / rate
         if storedDuration != length { storedDuration = length }
         if selectedLane != file.state.selectedLane { selectedLane = file.state.selectedLane }
@@ -1069,6 +1080,7 @@ final class LiveRecordingStudio: RecordingStudio {
         if recordingID != nil { recordingID = nil }
         if !lanes.isEmpty { lanes = [] }
         if !takes.isEmpty { takes = [] }
+        if !markers.isEmpty { markers = [] }
         key = nil
         bpm = nil
         unsaved = false
@@ -1293,29 +1305,33 @@ final class LiveRecordingStudio: RecordingStudio {
 
     private func observeSession() {
         let center = NotificationCenter.default
-        // A call or an alarm: the recording pauses and keeps what it has, and the microphone comes back after it.
-        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
-            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
+        // A call or an alarm: the system makes the session inactive, the recording pauses and keeps what it has, and
+        // the microphone comes back after it. A session that the app made inactive itself is left alone.
+        observers.append(center.addObserver(forName: AVAudioSession.didBecomeInactiveNotification, object: nil, queue: .main) { [weak self] note in
+            let context = note.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext
+            let bySystem = context.map { $0.source == .system } ?? true
+            MainActor.assumeIsolated {
+                guard let self, self.graph != nil, bySystem else { return }
+                self.interruptionBegan()
+            }
+        })
+        observers.append(center.addObserver(forName: AVAudioSession.resumptionRecommendationNotification, object: nil, queue: .main) { [weak self] note in
+            let context = note.userInfo?[AVAudioSession.resumptionContextKey] as? AVAudioSession.ResumptionContext
+            let shouldResume = context?.recommendation == .shouldResume
             MainActor.assumeIsolated {
                 guard let self, self.graph != nil else { return }
-                switch type {
-                case .began:
-                    if self.state != .paused { self.pause() }
-                case .ended:
-                    if self.isOpen, self.graph?.isRunning != true {
-                        self.settleNow()
-                        self.ensureEngine()
-                    }
-                default:
-                    break
-                }
+                self.interruptionEnded(shouldResume: shouldResume)
             }
         })
         observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init)
             MainActor.assumeIsolated {
                 guard let self, self.graph != nil else { return }
-                // Headphones unplugged: the playback doesn't go on out of the speaker.
+                if self.state == .recording || self.state == .preRoll {
+                    Logger.recording.info("Route changed while recording, reason \(reason?.rawValue ?? 0, privacy: .public)")
+                }
+                // Headphones unplugged: the playback doesn't go on out of the speaker. A recording goes on from the
+                // built-in microphone, after the engine's configuration change.
                 if reason == .oldDeviceUnavailable, self.state == .playing { self.pause() }
                 self.refreshRoute()
             }
@@ -1323,24 +1339,76 @@ final class LiveRecordingStudio: RecordingStudio {
         observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
                 guard let self, let engine = note.object as? AVAudioEngine, engine === self.graph?.engine else { return }
-                // Another microphone or rate: the engine stopped, the recording keeps what it has, and the engine
-                // starts again with the new input.
                 log.notice("studio: the engine's configuration changed while \(String(describing: self.state), privacy: .public)")
-                if self.state != .paused { self.pause() }
-                self.settleNow()
-                self.stopGraph(restoreSession: !self.isOpen)
-                if self.isOpen { self.ensureEngine() }
+                self.inputChanged(reset: false)
             }
         })
         observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.graph != nil else { return }
-                if self.state != .paused { self.pause() }
-                self.settleNow()
-                self.graph = nil
-                if self.isOpen { self.ensureEngine() }
+                self.inputChanged(reset: true)
             }
         })
+    }
+
+    /// A recording at the end of the open recording, which records again into the same lane after a call or a change
+    /// of microphone. A loop or an overdub stays paused, since the song under it played on.
+    private var resumable: Bool {
+        state == .recording && loop == nil && activeArm?.plan.alongside == false
+    }
+
+    /// A call or an alarm took the microphone: the recording pauses and keeps what it has.
+    func interruptionBegan() {
+        let resume = resumable
+        Logger.recording.info("Interruption began while \(String(describing: self.state), privacy: .public), records again after it: \(resume)")
+        if state != .paused { pause() }
+        resumeAfterInterruption = resume
+    }
+
+    /// The call or the alarm ended. The microphone comes back while the screen is up, and a recording that the
+    /// interruption paused records again into the same lane when iOS allows it to.
+    func interruptionEnded(shouldResume: Bool) {
+        let resume = resumeAfterInterruption && shouldResume
+        resumeAfterInterruption = false
+        Logger.recording.info("Interruption ended, should resume: \(shouldResume), records again: \(resume && self.isOpen)")
+        guard isOpen else { return }
+        if output == .manual || graph?.isRunning != true {
+            settleNow()
+            ensureEngine()
+        }
+        guard resume, state == .paused else { return }
+        recordAgain(after: "the interruption")
+    }
+
+    /// Another microphone or rate, or the media services started again: the engine stopped, the recording keeps what it
+    /// has, the engine starts again with the new input, and a recording at the end goes on into the same lane.
+    func inputChanged(reset: Bool) {
+        let resume = resumable
+        Logger.recording.info("\(reset ? "Media services were reset" : "Audio configuration changed", privacy: .public) while \(String(describing: self.state), privacy: .public)")
+        if state != .paused { pause() }
+        settleNow()
+        if reset { graph = nil } else { stopGraph(restoreSession: !isOpen) }
+        guard isOpen else { return }
+        ensureEngine()
+        guard resume, state == .paused else { return }
+        recordAgain(after: "the input changed")
+    }
+
+    /// Records again into the same lane, unless the recording did so less than a second of audio ago: a change that
+    /// the new engine brings about would otherwise start a new clip again and again.
+    private func recordAgain(after reason: String) {
+        let id = recordingID ?? ""
+        if let lastResume, lastResume.id == id, duration - lastResume.at < 1 {
+            Logger.recording.error("Not recording again after \(reason, privacy: .public), since it recorded again a moment ago")
+            return
+        }
+        lastResume = (id, duration)
+        record()
+        if state == .recording {
+            Logger.recording.info("Recording again after \(reason, privacy: .public)")
+        } else {
+            Logger.recording.error("The recording didn't start again after \(reason, privacy: .public)")
+        }
     }
 
     // MARK: Tests

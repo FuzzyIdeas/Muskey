@@ -325,6 +325,9 @@ private struct WaveArea: View {
                                      showsPlayhead: !studio.lanes.isEmpty || studio.state != .paused)
                         .frame(width: width, height: rowsHeight)
                         .offset(y: DockWave.tabRoom)
+                    if !studio.markers.isEmpty {
+                        StudioMarkerTicks(markers: studio.markers, x: wave.x(of:), height: rowsHeight, held: wave.heldMarker)
+                    }
                     if let loop = studio.loop {
                         StudioLoopTab(end: .start, x: wave.x(of: loop.lowerBound), height: rowsHeight, selected: wave.movingEnd == .start)
                         StudioLoopTab(end: .end, x: wave.x(of: loop.upperBound), height: rowsHeight, selected: wave.movingEnd == .end)
@@ -349,6 +352,11 @@ private struct WaveArea: View {
         .accessibilityActions {
             ForEach(partActions, id: \.lane) { action in
                 Button(action.name) { wave.togglePart(of: action.lane, studio: studio) }
+            }
+            if !state.recording {
+                ForEach(Array(studio.markers.enumerated()), id: \.element.id) { index, marker in
+                    Button("Remove marker \(index + 1)") { state.removeMarker(marker) }
+                }
             }
         }
     }
@@ -386,6 +394,7 @@ private struct WaveArea: View {
         let position = state.wave.position(studio)
         var value = "\(timeText(position)) of \(timeText(studio.duration))"
         if let loop = studio.loop { value += ", loop \(timeText(loop.lowerBound)) to \(timeText(loop.upperBound))" }
+        if !studio.markers.isEmpty { value += studio.markers.count == 1 ? ", 1 marker" : ", \(studio.markers.count) markers" }
         // With one lane, the part at the playhead; with more, each lane's name says its own.
         if studio.lanes.count == 1, let part = studio.analysis(of: studio.lanes[0].id)?.partDescription(at: position) {
             value += ", " + part
@@ -537,7 +546,8 @@ private struct RecordFailurePill: View {
     }
 }
 
-/// Play or Pause on the left, the big red Record in the middle, Done on the right.
+/// Play or Pause and Mark on the left, the big red Record in the middle, Done on the right. Record stays in the middle,
+/// since both sides take the same width.
 private struct DockButtons: View {
     let state: RecordingScreenState
 
@@ -545,13 +555,19 @@ private struct DockButtons: View {
         let studio = state.studio
         let recording = state.recording
         let failed = state.recordFailure != nil
-        HStack {
-            DockRoundButton(systemImage: studio.state == .playing ? "pause.fill" : "play.fill",
-                            label: studio.state == .playing ? "Pause" : "Play", identifier: "rec-play") {
-                state.togglePlay()
+        HStack(spacing: 0) {
+            HStack(spacing: 12) {
+                DockRoundButton(systemImage: studio.state == .playing ? "pause.fill" : "play.fill",
+                                label: studio.state == .playing ? "Pause" : "Play", identifier: "rec-play") {
+                    state.togglePlay()
+                }
+                .disabled(recording || studio.lanes.isEmpty)
+                DockRoundButton(systemImage: "flag.fill", label: "Mark", identifier: "rec-mark") {
+                    state.mark()
+                }
+                .disabled(!state.canMark)
             }
-            .disabled(recording || studio.lanes.isEmpty)
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button { state.record() } label: {
                 ZStack {
                     Circle().fill(Theme.failed)
@@ -578,11 +594,11 @@ private struct DockButtons: View {
             .buttonStyle(PressStyle())
             .accessibilityLabel(recording ? "Pause" : "Record")
             .accessibilityIdentifier("rec-record")
-            Spacer()
             DockRoundButton(systemImage: "checkmark", label: "Done", identifier: "rec-done") {
                 state.openDone()
             }
             .disabled(studio.lanes.isEmpty)
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 8)
     }

@@ -39,12 +39,15 @@ struct RootView: View {
     /// without another update of both faces when the turn starts.
     @State private var settled: Face?
     @State private var settle: Task<Void, Never>?
+    /// The root view has been on screen long enough to present the recording screen. A recording started by a control
+    /// or a quick action before the window existed opens the screen then.
+    @State private var canPresent = false
 
     var body: some View {
         pages
         // Record on the songs face opens the recording screen over both faces, and stays open while an iPad's window
         // changes from one layout to the other.
-        .fullScreenCover(isPresented: Binding(get: { model.recordingScreen && model.studio != nil },
+        .fullScreenCover(isPresented: Binding(get: { canPresent && model.recordingScreen && model.studio != nil },
                                               set: { if !$0 { model.recordingScreen = false } })) {
             if let studio = model.studio {
                 RecordingScreen(studio: studio)
@@ -53,6 +56,12 @@ struct RootView: View {
             }
         }
         .task { await RecordingHooks.apply(model) }
+        .task {
+            // A cover asked for before the root view was on screen didn't show (RecordingHooks waits as long).
+            try? await Task.sleep(for: .milliseconds(300))
+            canPresent = true
+            QuickActions.applyLaunchFlag()
+        }
     }
 
     /// The player and the songs on the two sides of a page that turns.

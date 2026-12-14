@@ -49,6 +49,15 @@ struct StudioTakes: Identifiable, Equatable, Sendable {
     var chosen: Int
 }
 
+/// A point in the recording that the Mark button dropped while it recorded or played: a thin tick with its number on
+/// the waveform. Markers are kept in the project (project.json), in the recording's time, sorted, so that the recording
+/// can later be split into parts at them.
+struct StudioMarker: Identifiable, Equatable, Sendable {
+    let id: UUID
+    /// Seconds from the start of the recording.
+    var time: TimeInterval
+}
+
 /// A saved recording or a draft, for the list on the back of the field.
 struct StudioRecording: Identifiable, Equatable, Sendable {
     /// A project's id, or `file:<file name>` for a recording in Muskey/Recordings that has no project (made before
@@ -191,6 +200,17 @@ protocol RecordingStudio: AnyObject, Observable {
     func undoDeleteLane()
     /// Clears `failure`.
     func dismissFailure()
+
+    // MARK: Markers
+
+    /// The open recording's markers, sorted by time. Marker 1 is the first one.
+    var markers: [StudioMarker] { get }
+    /// Drops a marker at `time`, saved at once, so that it survives a crash as the clips do. It is a change to the
+    /// recording, which Discard takes back. Returns nil without a recording, outside it, or within a quarter of a second
+    /// of another marker.
+    @discardableResult
+    func addMarker(at time: TimeInterval) -> StudioMarker?
+    func removeMarker(_ id: UUID)
 
     // MARK: Saving
 

@@ -83,6 +83,26 @@ final class RecordingScreenState {
         if studio.state != .paused { stateChanged(from: .paused, to: studio.state) }
         // A tap or an edge drag on the waveform is a change to the recording, like a volume change.
         wave.onEdit = { [weak self] in self?.recordingChanged() }
+        wave.onRemoveMarker = { [weak self] marker in self?.removeMarker(marker) }
+    }
+
+    /// Mark works while the recording runs or plays.
+    var canMark: Bool { studio.state != .paused }
+
+    /// Mark: a marker at the playhead.
+    func mark() {
+        guard canMark else { return }
+        Haptics.tick()
+        studio.addMarker(at: studio.position)
+    }
+
+    /// A long press on a marker's number on the waveform: the marker goes, and Undo puts it back.
+    func removeMarker(_ marker: StudioMarker) {
+        Haptics.tap()
+        withAnimation(.snappy(duration: 0.2)) { studio.removeMarker(marker.id) }
+        show(RecordingToast(text: "Marker removed", actionLabel: "Undo") { [weak self] in
+            withAnimation(.snappy(duration: 0.2)) { _ = self?.studio.addMarker(at: marker.time) }
+        })
     }
 
     /// The recording has something that Discard would throw away.
@@ -104,8 +124,13 @@ final class RecordingScreenState {
         return takes.last
     }
 
-    /// Notes how a recording started, whether from the screen or from the Live Activity.
+    /// Notes how a recording started, whether from the screen or from the Live Activity. A recording that a control or
+    /// a quick action started over the list or the Done sheet shows on the field.
     func stateChanged(from old: StudioState, to new: StudioState) {
+        if new == .recording || new == .preRoll {
+            if showDone { withAnimation(.snappy(duration: 0.3)) { showDone = false } }
+            if flipped { withAnimation(.spring(duration: 0.5, bounce: 0)) { flipped = false } }
+        }
         switch new {
         case .preRoll:
             over = studio.mode

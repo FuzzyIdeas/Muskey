@@ -175,7 +175,8 @@ final class ClipSound {
         let windows = scorer.feed(samples)
         frames += Int64(samples.count)
         for window in windows { classified(window) }
-        if let file, Double(frames - savedAt) >= Self.saveEvery * rate {
+        // The analysis grows with the clip, so a long clip is saved less often: every minute after an hour.
+        if let file, Double(frames - savedAt) >= max(Self.saveEvery, Double(frames) / rate / 60) * rate {
             StudioSound.save(analysis, for: file)
             savedAt = frames
         }

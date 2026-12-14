@@ -131,6 +131,39 @@ struct RecordingButton: View {
     }
 }
 
+/// Mark: drops a marker at the playhead while the time runs, with the number of markers beside the flag once there are
+/// any. Faint while paused, when it does nothing.
+struct RecordingMarkButton: View {
+    let state: RecordingActivityAttributes.ContentState
+    var surface = RecordingActivitySurface.card
+    var size: CGFloat = 44
+
+    var body: some View {
+        let palette = surface.palette
+        Button(intent: RecordingMarkIntent()) {
+            HStack(spacing: size * 0.08) {
+                Image(systemName: "flag.fill")
+                    .font(.system(size: size * 0.34, weight: .semibold))
+                if state.marks > 0 {
+                    Text("\(state.marks)")
+                        .font(.system(size: size * 0.34, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+            }
+            .foregroundStyle(palette.ink)
+            .padding(.horizontal, state.marks > 0 ? size * 0.26 : 0)
+            .frame(minWidth: size, minHeight: size)
+            .background(palette.muted.opacity(surface == .island ? 0.35 : 0.16), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .opacity(state.running ? 1 : 0.4)
+        .accessibilityLabel("Mark")
+        .accessibilityValue(state.marks > 0 ? "\(state.marks)" : "")
+    }
+}
+
 /// The name, and the key and tempo under it.
 struct RecordingTitle: View {
     let state: RecordingActivityAttributes.ContentState
@@ -170,6 +203,7 @@ struct RecordingLockScreenView: View {
                 RecordingTitle(state: state)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            RecordingMarkButton(state: state, size: 44)
             RecordingButton(state: state, size: 52)
         }
         .padding(.horizontal, 18)

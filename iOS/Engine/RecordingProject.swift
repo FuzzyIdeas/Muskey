@@ -68,6 +68,14 @@ struct ProjectState: Codable, Equatable, Sendable {
     /// How readily silence, noise and speech are heard in every lane. Nil in projects made before the sound kinds,
     /// which take the last recording's.
     var sensitivity: RecordingSensitivity?
+    /// The markers dropped with Mark, sorted by time. Nil in projects made before markers.
+    var markers: [ProjectMarker]?
+}
+
+/// A marker in project.json: where the Mark button was pressed, in seconds of the recording's time.
+struct ProjectMarker: Codable, Equatable, Sendable {
+    var id: UUID
+    var time: Double
 }
 
 /// A part of a clip that is heard.

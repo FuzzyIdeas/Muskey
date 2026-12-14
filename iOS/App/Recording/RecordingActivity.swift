@@ -4,10 +4,16 @@ import os
 import UIKit
 
 /// Starts, updates and ends the Live Activity of a recording. It starts when a recording starts on the recording
-/// screen, which is in front then, changes with the studio's state, name, key and tempo, and ends as soon as the
-/// screen closes. The level bars are refreshed about once a second, and only while the app is in the background,
-/// where the Lock Screen and the Dynamic Island show them. Updates are local, with no pushes: the app runs in the
-/// background while it records.
+/// screen, which is in front then, or right before a recording that the Record control, a quick action or a shortcut
+/// starts (`begin`). It changes with the studio's state, name, key, tempo and markers, and ends as soon as the screen
+/// closes. The level bars are refreshed about once a second, and only while the app is in the background, where the
+/// Lock Screen and the Dynamic Island show them. Updates are local, with no pushes: the app runs in the background
+/// while it records.
+///
+/// iOS ends a Live Activity after eight hours, and a person can remove it from the Lock Screen. A recording that iOS
+/// ended the activity of gets a new one (which iOS may refuse while the app is in the background, and which is asked
+/// for again when the app becomes active), and one that has run for six hours is replaced whenever the app becomes
+/// active. An activity that the person removed stays away until the next recording.
 @MainActor
 final class RecordingActivity {
     typealias State = RecordingActivityAttributes.ContentState
@@ -21,6 +27,8 @@ final class RecordingActivity {
     /// How far the timer may drift from the playhead before an update moves it. Smaller drifts are left alone, so
     /// the timer doesn't jump on every refresh of the bars.
     nonisolated static let timerSlack: TimeInterval = 0.5
+    /// The age at which an activity is replaced while the app is in front, well before iOS ends it at eight hours.
+    nonisolated static let renewAge: TimeInterval = 6 * 3600
 
     private weak var model: AppModel?
     private(set) var activity: Activity<RecordingActivityAttributes>?
@@ -37,6 +45,11 @@ final class RecordingActivity {
     /// mock studio, which records nothing and so doesn't keep the app running.
     private var forced = false
     private var keepAlive: UIBackgroundTaskIdentifier = .invalid
+    private var startedAt: Date?
+    /// Follows the activity's state, for the end that iOS or the person brings.
+    private var watching: Task<Void, Never>?
+    /// The recording whose activity the person removed from the Lock Screen, which doesn't get another one.
+    private var removedFor: String?
     let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "RecordingActivity")
 
     func attach(_ model: AppModel) {
@@ -53,6 +66,7 @@ final class RecordingActivity {
             _ = studio.name
             _ = studio.key
             _ = studio.bpm
+            _ = studio.markers.count
         }) { [weak self] in self?.reconcile() }
         let center = NotificationCenter.default
         observers = [
@@ -64,7 +78,10 @@ final class RecordingActivity {
             },
             // A request made before the app was in front failed; it's made again once it is.
             center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.reconcile() }
+                MainActor.assumeIsolated {
+                    self?.renewIfOld()
+                    self?.reconcile()
+                }
             },
         ]
         reconcile()
@@ -80,6 +97,7 @@ final class RecordingActivity {
         if activity == nil {
             // Opening the screen without recording, on the recordings, doesn't start it.
             guard Self.recording(studio.state) else { return }
+            if let removedFor, removedFor == studio.recordingID { return }
             start(studio)
         } else {
             send(state(of: studio))
@@ -87,7 +105,17 @@ final class RecordingActivity {
         updateMeter()
     }
 
-    /// Sends the studio's state at once and waits until the activity shows it. Called by the activity's button.
+    /// Starts the activity right before a recording that the Record control, a quick action or a shortcut starts, while
+    /// the studio is still paused, since iOS stops a recording that an `AudioRecordingIntent` started without a Live
+    /// Activity. `reconcile()` fills in the recording's name once it records.
+    func begin(_ studio: RecordingStudio) {
+        guard let model, model.recordingScreen || forced else { return }
+        removedFor = nil
+        guard activity == nil else { return }
+        start(studio, recording: true)
+    }
+
+    /// Sends the studio's state at once and waits until the activity shows it. Called by the activity's buttons.
     func refresh() async {
         guard let activity, let studio = model?.studio else { return }
         let state = state(of: studio)
@@ -106,16 +134,17 @@ final class RecordingActivity {
 
     private func state(of studio: RecordingStudio) -> State {
         Self.state(studio: studio.state, position: studio.position, name: studio.name, key: studio.key, bpm: studio.bpm,
-                   levels: levels, now: Date(), last: lastSent)
+                   levels: levels, now: Date(), last: lastSent, marks: studio.markers.count)
     }
 
     /// The content state for the studio's values. `last` is the state sent before, whose timer stays when it still
     /// shows the playhead within `timerSlack`.
     static func state(studio: StudioState, position: TimeInterval, name: String, key: String?, bpm: Double?,
-                      levels: [Double], now: Date, last: State?) -> State {
+                      levels: [Double], now: Date, last: State?, marks: Int = 0) -> State {
         let recording = recording(studio), playing = studio == .playing
         var state = State(recording: recording, playing: playing, since: now, elapsed: max(0, position), name: name,
-                          details: details(key: key, bpm: bpm, name: name), levels: bars(levels, running: recording || playing))
+                          details: details(key: key, bpm: bpm, name: name), levels: bars(levels, running: recording || playing),
+                          marks: marks)
         if let last, last.running == state.running, abs(last.time(at: now) - state.elapsed) < (state.running ? timerSlack : 0.05) {
             state.since = last.since
             state.elapsed = last.elapsed
@@ -148,22 +177,78 @@ final class RecordingActivity {
 
     // MARK: Lifecycle
 
-    private func start(_ studio: RecordingStudio) {
+    /// Asks iOS for the activity. `recording` shows the time running from 0:00 before the studio records. Returns
+    /// whether it started.
+    @discardableResult
+    private func start(_ studio: RecordingStudio, recording: Bool = false) -> Bool {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             log.info("Live Activities are off in Settings")
-            return
+            return false
         }
         levels = []
-        let state = state(of: studio)
+        var state = state(of: studio)
+        if recording {
+            state = Self.state(studio: .recording, position: 0, name: studio.name, key: nil, bpm: nil, levels: [], now: Date(), last: nil)
+        }
         do {
-            activity = try Activity.request(attributes: RecordingActivityAttributes(name: studio.name), content: Self.content(state), pushType: nil)
+            let started = try Activity.request(attributes: RecordingActivityAttributes(name: studio.name), content: Self.content(state), pushType: nil)
+            activity = started
             lastSent = state
             sentCount = 1
-            log.info("Recording Live Activity started")
+            startedAt = Date()
+            watch(started)
+            log.info("Recording Live Activity started\(UIApplication.shared.applicationState == .background ? " in the background" : "", privacy: .public)")
+            return true
         } catch {
-            // Starting needs the app in front; becoming active calls reconcile again.
+            // Starting needs the app in front, or an intent; becoming active calls reconcile again.
             log.error("Recording Live Activity didn't start: \(error.localizedDescription, privacy: .public)")
+            return false
         }
+    }
+
+    /// Notes an end that iOS brought (the eight hours ran out) or that the person did (removed it from the Lock Screen).
+    private func watch(_ activity: Activity<RecordingActivityAttributes>) {
+        watching?.cancel()
+        watching = Task { @MainActor [weak self] in
+            for await state in activity.activityStateUpdates {
+                guard let self, self.activity?.id == activity.id else { return }
+                switch state {
+                case .ended, .dismissed:
+                    self.endedOutside(removed: state == .dismissed)
+                    return
+                default:
+                    continue
+                }
+            }
+        }
+    }
+
+    private func endedOutside(removed: Bool) {
+        let hours = startedAt.map { Date().timeIntervalSince($0) / 3600 } ?? 0
+        log.info("Recording Live Activity \(removed ? "removed by the person" : "ended by iOS", privacy: .public) after \(String(format: "%.1f", hours), privacy: .public) h")
+        activity = nil
+        lastSent = nil
+        startedAt = nil
+        meter?.cancel()
+        meter = nil
+        if removed { removedFor = model?.studio?.recordingID }
+        reconcile()
+    }
+
+    /// Replaces an activity that has run for `renewAge`, the new one first, so that the recording is never without one.
+    private func renewIfOld() {
+        guard let old = activity, let startedAt, Date().timeIntervalSince(startedAt) >= Self.renewAge, let studio = model?.studio,
+              Self.recording(studio.state) || studio.state == .playing else { return }
+        let previous = (lastSent, startedAt, sentCount)
+        activity = nil
+        guard start(studio) else {
+            activity = old
+            (lastSent, self.startedAt, sentCount) = previous
+            watch(old)
+            return
+        }
+        log.info("Recording Live Activity replaced after \(String(format: "%.1f", Date().timeIntervalSince(startedAt) / 3600), privacy: .public) h")
+        Task { @MainActor in await old.end(nil, dismissalPolicy: .immediate) }
     }
 
     private func send(_ state: State) {
@@ -177,10 +262,14 @@ final class RecordingActivity {
     private func end() {
         meter?.cancel()
         meter = nil
+        removedFor = nil
         guard let activity else { return }
+        watching?.cancel()
+        watching = nil
         let final = lastSent
         self.activity = nil
         lastSent = nil
+        startedAt = nil
         levels = []
         Task { @MainActor in await activity.end(final.map(Self.content), dismissalPolicy: .immediate) }
         log.info("Recording Live Activity ended")
