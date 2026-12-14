@@ -85,6 +85,8 @@ final class TagDraftTests: XCTestCase {
         draft.set("released in spring", row: "b", field: .year)
         XCTAssertEqual(draft.rows[1][.year], "", "text without a year leaves no year")
         XCTAssertNil(TagEdit.year(in: "12019"), "five digits aren't a year")
+        XCTAssertEqual(TagEdit.year(in: "20221027"), "2022", "the day of a video, as yt-dlp writes it")
+        XCTAssertNil(TagEdit.year(in: "20221327"), "eight digits that aren't a day")
         XCTAssertEqual(TagEdit.year(in: "(P) 1997 Label"), "1997")
         XCTAssertEqual(TagEdit.pickableYears().last, "1900")
         XCTAssertEqual(TagEdit.pickableYears(with: "1888").last, "1888", "a year before 1900 stays pickable")

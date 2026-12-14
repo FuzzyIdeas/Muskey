@@ -692,11 +692,12 @@
     const TAG_MIXED = "mixed";
 
     /**
-     * The first four-digit year in a date tag, which holds a year, a whole date like 2019-03-01 or other text, as the
-     * Mac reads it: a run of exactly four digits that starts with 1 or 2. "" when the text has none.
+     * The first four-digit year in a date tag, which holds a year, a whole date like 2019-03-01 or 20190301 (as yt-dlp
+     * writes the day a video was uploaded) or other text, as the Mac reads it: a run of exactly four digits that starts
+     * with 1 or 2, or the first four of eight digits that read as a day. "" when the text has none.
      */
     function tagYear(text) {
-        return /(?:^|\D)([12]\d{3})(?!\d)/.exec(String(text ?? ""))?.[1] ?? "";
+        return /(?:^|\D)([12]\d{3})(?:(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))?(?!\d)/.exec(String(text ?? ""))?.[1] ?? "";
     }
 
     /** This year back to 1900, newest first, with `extra` years among them when they're outside. */

@@ -402,8 +402,8 @@ enum TagEdit {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// The first four-digit year in a date tag, which holds a year, a whole date like 2019-03-01 or other text. The
-    /// tag editors show and pick only this year.
+    /// The first four-digit year in a date tag, which holds a year, a whole date like 2019-03-01 or 20190301 (as yt-dlp
+    /// writes the day a video was uploaded) or other text. The tag editors show and pick only this year.
     static func year(in text: String?) -> String? {
         guard let text else { return nil }
         var digits = ""
@@ -412,10 +412,18 @@ enum TagEdit {
                 digits.append(character)
                 continue
             }
-            if digits.count == 4, digits.first == "1" || digits.first == "2" { return digits }
+            if digits.count == 4 || digits.count == 8 && isDay(digits), digits.first == "1" || digits.first == "2" { return String(digits.prefix(4)) }
             digits = ""
         }
         return nil
+    }
+
+    /// Eight digits that read as a day: a month of 01 to 12 and a day of 01 to 31 after the year.
+    private static func isDay(_ digits: String) -> Bool {
+        let numbers = Array(digits.utf8).map { Int($0) - 48 }
+        let month = numbers[4] * 10 + numbers[5]
+        let day = numbers[6] * 10 + numbers[7]
+        return (1 ... 12).contains(month) && (1 ... 31).contains(day)
     }
 
     /// The years that the tag editors' year pickers offer, newest first, with `current` among them when it's outside.
@@ -643,7 +651,7 @@ enum TagWriter {
         default:
             try await writeMPEG4(change, from: url, to: temporary, tags: tags)
         }
-        try await check(temporary, against: tags, change: change)
+        try await check(temporary, against: tags, change: change, source: url)
         // The folder sync and the caches of keys tell files apart by `ContentHash`, which reads the size and both
         // ends of a file. A change in the middle of a big file would read as the same file, so it grows a little.
         if ContentHash.of(temporary) == ContentHash.of(url) {
@@ -652,11 +660,20 @@ enum TagWriter {
         try commit(temporary, over: url, playing: playing)
     }
 
-    /// The file written as expected: the same length of audio, and the changed tags read back.
-    private static func check(_ url: URL, against old: TagEdit.Tags, change: TagEdit.Change) async throws {
+    /// The file written as expected: the same length of audio, every chapter, and the changed tags read back.
+    private static func check(_ url: URL, against old: TagEdit.Tags, change: TagEdit.Change, source: URL) async throws {
         guard let new = try? await TagEdit.read(url) else { throw TagEdit.Failure.notWritten }
-        if old.duration > 0, abs(new.duration - old.duration) > 0.1 {
-            log.error("written file is \(new.duration) s long instead of \(old.duration) s")
+        // The audio's length, not the file's: chapters that yt-dlp writes from a video's description can end a fraction
+        // of a second after the audio, and a whole new file from the export has no chapter track.
+        let before = await audioLength(source) ?? old.duration
+        let after = await audioLength(url) ?? new.duration
+        if before > 0, abs(after - before) > 0.1 {
+            log.error("written file has \(after) s of audio instead of \(before) s")
+            throw TagEdit.Failure.notWritten
+        }
+        let chapters = await chapterCount(source)
+        if chapters > 0, await chapterCount(url) != chapters {
+            log.error("written file lost its \(chapters) chapters")
             throw TagEdit.Failure.notWritten
         }
         var expected = change.applied(to: old)
@@ -673,8 +690,29 @@ enum TagWriter {
         }
     }
 
+    /// The length of the longest audio track of a file, nil when it has none that AVFoundation reads.
+    private static func audioLength(_ url: URL) async -> Double? {
+        let tracks = (try? await AVURLAsset(url: url).loadTracks(withMediaType: .audio)) ?? []
+        var longest: Double?
+        for track in tracks {
+            guard let range = try? await track.load(.timeRange), range.duration.seconds.isFinite else { continue }
+            longest = max(longest ?? 0, range.duration.seconds)
+        }
+        return longest
+    }
+
+    /// The chapters that AVFoundation reads in a file, which come from its chapter track.
+    static func chapterCount(_ url: URL) async -> Int {
+        let asset = AVURLAsset(url: url)
+        guard let locale = try? await asset.load(.availableChapterLocales).first else { return 0 }
+        return (try? await asset.loadChapterMetadataGroups(withTitleLocale: locale, containingItemsWithCommonKeys: []))?.count ?? 0
+    }
+
     // MARK: M4A and MP4
 
+    /// The export writes the tags into a whole new file, which has no chapter track and moves every chunk of audio.
+    /// So only its tags go into a copy of the song, which keeps the rest byte for byte. The whole new file is kept
+    /// only for a song laid out in a way that `MPEG4Tags` doesn't handle, and then only when it has no chapters.
     private static func writeMPEG4(_ change: TagEdit.Change, from url: URL, to temporary: URL, tags: TagEdit.Tags) async throws {
         let asset = AVURLAsset(url: url)
         guard let items = try? await asset.load(.metadata) else { throw TagEdit.Failure.unreadable }
@@ -682,10 +720,20 @@ enum TagWriter {
         guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else { throw TagEdit.Failure.notWritten }
         export.metadata = merged
         let type: AVFileType = url.pathExtension.lowercased() == "mp4" ? .mp4 : .m4a
+        let exported = temporary.deletingPathExtension().appendingPathExtension("export.\(temporary.pathExtension)")
+        defer { try? FileManager.default.removeItem(at: exported) }
         do {
-            try await export.export(to: temporary, as: type)
+            try await export.export(to: exported, as: type)
         } catch {
             log.error("export failed: \(error.localizedDescription, privacy: .public)")
+            throw TagEdit.Failure.notWritten
+        }
+        if MPEG4Tags.splice(tagsOf: exported, into: url, writing: temporary) { return }
+        log.info("tags of \(url.lastPathComponent, privacy: .public) written as a whole new file")
+        try? FileManager.default.removeItem(at: temporary)
+        do {
+            try FileManager.default.moveItem(at: exported, to: temporary)
+        } catch {
             throw TagEdit.Failure.notWritten
         }
     }
@@ -1020,5 +1068,167 @@ enum TagMover {
             if (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true { files.append(url.path) }
         }
         return files
+    }
+}
+
+// MARK: Tags into a copy of an M4A
+
+/// The tags of one M4A or MP4 put into a copy of another, atom by atom. The `meta` atom inside `moov/udta`, where the
+/// tags of iTunes live, comes from the file that AVFoundation exported with the new tags. Every other atom of the
+/// song stays as it was: its tracks (a chapter track among them), the Nero chapters of `udta/chpl` and the audio.
+///
+/// When the `moov` atom sits before the audio, as in a file made for streaming, a new size of the tags would move the
+/// audio. A smaller `udta` then gets a `free` atom for the difference, and a bigger one moves the offsets of the
+/// chunks in each track's `stco` or `co64` table by the same number of bytes.
+enum MPEG4Tags {
+    struct Atom {
+        let type: String
+        let start: Int
+        let header: Int
+        let end: Int
+        var body: Int { start + header }
+    }
+
+    /// Writes `output`, false when a file is laid out in a way that this doesn't handle: fragmented (`moof`), with
+    /// QuickTime metadata beside `udta`, or with atoms whose sizes don't add up.
+    static func splice(tagsOf exported: URL, into original: URL, writing output: URL) -> Bool {
+        guard let source = try? Data(contentsOf: original, options: .alwaysMapped),
+              let tagged = try? Data(contentsOf: exported, options: .alwaysMapped),
+              let top = atoms(source, 0, source.count), !top.contains(where: { $0.type == "moof" }),
+              let moov = only("moov", in: top), let children = atoms(source, moov.body, moov.end),
+              !children.contains(where: { $0.type == "meta" }),
+              let newTags = tags(in: tagged)
+        else { return false }
+
+        // The new udta: the tags of the export, then the original's atoms that aren't tags, like chpl.
+        let udta = children.first { $0.type == "udta" }
+        var udtaBody = newTags
+        if let udta {
+            guard let parts = atoms(source, udta.body, udta.end) else { return false }
+            for part in parts where !isTags(part.type) { udtaBody.append(source[part.start ..< part.end]) }
+        }
+        let oldSize = moov.end - moov.start
+        let otherSize = children.filter { $0.type != "udta" }.reduce(0) { $0 + $1.end - $1.start }
+        var delta = 8 + otherSize + 8 + udtaBody.count - oldSize
+        let audioAfter = top.contains { $0.type == "mdat" && $0.start > moov.start }
+        if audioAfter, delta <= -8 {
+            udtaBody.append(box("free", Data(count: -delta - 8)))
+            delta = 0
+        }
+        if !audioAfter { delta = 0 }
+
+        var moovBody = Data()
+        for child in children where child.type != "udta" {
+            var bytes = Data(source[child.start ..< child.end])
+            if child.type == "trak", delta != 0 {
+                guard shiftChunks(in: &bytes, by: delta, after: moov.end) else { return false }
+            }
+            moovBody.append(bytes)
+        }
+        moovBody.append(box("udta", udtaBody))
+        let newMoov = box("moov", moovBody)
+
+        guard FileManager.default.createFile(atPath: output.path, contents: nil), let handle = try? FileHandle(forWritingTo: output) else { return false }
+        defer { try? handle.close() }
+        do {
+            try copy(source, 0 ..< moov.start, to: handle)
+            try handle.write(contentsOf: newMoov)
+            try copy(source, moov.end ..< source.count, to: handle)
+        } catch {
+            return false
+        }
+        return true
+    }
+
+    /// The atoms of `udta` that hold tags: the iTunes `meta` and QuickTime's own text atoms, like `©nam`.
+    private static func isTags(_ type: String) -> Bool { type == "meta" || type.hasPrefix("©") }
+
+    /// The tag atoms of the exported file's `moov/udta`, nil when it has none or keeps tags elsewhere.
+    private static func tags(in data: Data) -> Data? {
+        guard let top = atoms(data, 0, data.count), let moov = only("moov", in: top), let children = atoms(data, moov.body, moov.end),
+              !children.contains(where: { $0.type == "meta" }), let udta = only("udta", in: children),
+              let parts = atoms(data, udta.body, udta.end), parts.contains(where: { $0.type == "meta" })
+        else { return nil }
+        var tags = Data()
+        for part in parts where isTags(part.type) { tags.append(data[part.start ..< part.end]) }
+        return tags
+    }
+
+    /// Adds `delta` to the offsets of a track's chunks that point past `after`, in its `stco` or `co64` table.
+    private static func shiftChunks(in trak: inout Data, by delta: Int, after: Int) -> Bool {
+        guard let top = atoms(trak, 0, trak.count), let atom = only("trak", in: top),
+              let mdia = atoms(trak, atom.body, atom.end).flatMap({ only("mdia", in: $0) }),
+              let minf = atoms(trak, mdia.body, mdia.end).flatMap({ only("minf", in: $0) }),
+              let stbl = atoms(trak, minf.body, minf.end).flatMap({ only("stbl", in: $0) }),
+              let tables = atoms(trak, stbl.body, stbl.end)
+        else { return false }
+        for table in tables where table.type == "stco" || table.type == "co64" {
+            let width = table.type == "co64" ? 8 : 4
+            guard table.body + 8 <= table.end else { return false }
+            let count = Int(read(trak, table.body + 4, 4))
+            guard table.body + 8 + count * width <= table.end else { return false }
+            for i in 0 ..< count {
+                let at = table.body + 8 + i * width
+                let old = Int(read(trak, at, width))
+                guard old >= after else { continue }
+                let new = old + delta
+                guard new >= 0, width == 8 || new <= Int(UInt32.max) else { return false }
+                for k in 0 ..< width { trak[trak.startIndex + at + k] = UInt8(truncatingIfNeeded: UInt64(new) >> UInt64(8 * (width - 1 - k))) }
+            }
+        }
+        return true
+    }
+
+    /// The atoms between `from` and `to`, nil when their sizes don't add up to exactly that range.
+    static func atoms(_ data: Data, _ from: Int, _ to: Int) -> [Atom]? {
+        var list: [Atom] = []
+        var offset = from
+        while offset < to {
+            guard to - offset >= 8 else { return nil }
+            var size = Int(read(data, offset, 4))
+            var header = 8
+            if size == 1 {
+                guard to - offset >= 16 else { return nil }
+                size = Int(read(data, offset + 8, 8))
+                header = 16
+            } else if size == 0 {
+                size = to - offset
+            }
+            guard size >= header, size <= to - offset else { return nil }
+            let start = data.startIndex + offset + 4
+            let type = String(bytes: data[start ..< start + 4], encoding: .isoLatin1) ?? ""
+            list.append(Atom(type: type, start: offset, header: header, end: offset + size))
+            offset += size
+        }
+        return list
+    }
+
+    private static func only(_ type: String, in atoms: [Atom]) -> Atom? {
+        let found = atoms.filter { $0.type == type }
+        return found.count == 1 ? found[0] : nil
+    }
+
+    private static func read(_ data: Data, _ offset: Int, _ width: Int) -> UInt64 {
+        var value: UInt64 = 0
+        for k in 0 ..< width { value = value << 8 | UInt64(data[data.startIndex + offset + k]) }
+        return value
+    }
+
+    private static func box(_ type: String, _ body: Data) -> Data {
+        let size = UInt32(8 + body.count)
+        var atom = Data([UInt8(size >> 24), UInt8(size >> 16 & 0xFF), UInt8(size >> 8 & 0xFF), UInt8(size & 0xFF)])
+        atom.append(contentsOf: Array(type.utf8))
+        atom.append(body)
+        return atom
+    }
+
+    /// Copies a range of a mapped file in pieces of 8 MB, so a long song never sits in memory whole.
+    private static func copy(_ data: Data, _ range: Range<Int>, to handle: FileHandle) throws {
+        var at = range.lowerBound
+        while at < range.upperBound {
+            let end = min(at + (8 << 20), range.upperBound)
+            try handle.write(contentsOf: data[data.startIndex + at ..< data.startIndex + end])
+            at = end
+        }
     }
 }

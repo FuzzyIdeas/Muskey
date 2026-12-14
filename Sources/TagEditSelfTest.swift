@@ -286,6 +286,77 @@ enum TagEditSelfTest {
         report.check(try await TagEdit.read(mp3).shelf == .live && mp3Frames.count == 1, "mark: Live replaces Album in an MP3, in one frame")
         result = await TagEdit.apply([TagEdit.Edit(url: mp3, change: TagEdit.Change(shelf: ""))])
         report.check(try await TagEdit.read(mp3).shelf == nil, "mark: an empty one removes it from an MP3")
+
+        try await chapters(plain, root: root, outside: outside, report)
+    }
+
+    // MARK: Chapters
+
+    /// A song with chapters like a video that yt-dlp downloads: tags before the audio, a chapter track and the Nero
+    /// chapters of `udta/chpl`, and a last chapter that ends after the audio. Edits keep the chapters and the audio as
+    /// they were, while the tags grow and shrink. ffmpeg makes the song, so the check needs it installed.
+    private static func chapters(_ plain: URL, root: URL, outside: URL, _ report: Report) async throws {
+        guard let ffmpeg = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"].first(where: FileManager.default.isExecutableFile(atPath:)) else {
+            print("SKIP  chapters: no ffmpeg to make a song with chapters")
+            return
+        }
+        let song = root.appending(path: "Fen Ashby/Live Set/01 Live Set.m4a")
+        try FileManager.default.createDirectory(at: song.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let meta = outside.appending(path: "chapters.txt")
+        try """
+        ;FFMETADATA1
+        title=Live Set
+        artist=Fen Ashby
+        album=Live Set
+        [CHAPTER]
+        TIMEBASE=1/1000
+        START=0
+        END=1500
+        title=Opening
+        [CHAPTER]
+        TIMEBASE=1/1000
+        START=1500
+        END=3300
+        title=Closing
+
+        """.write(to: meta, atomically: true, encoding: .utf8)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: ffmpeg)
+        process.arguments = ["-v", "error", "-y", "-i", plain.path, "-i", meta.path, "-map", "0:a", "-c", "copy", "-map_metadata", "1",
+                             "-map_chapters", "1", "-movflags", "+faststart", "-f", "mp4", song.path]
+        try process.run()
+        process.waitUntilExit()
+        let audio = try decode(song)
+        let made = await TagWriter.chapterCount(song)
+        report.check(process.terminationStatus == 0 && made == 2 && hasNeroChapters(song), "chapters: a song with two chapters, made by ffmpeg")
+
+        func kept(_ line: String) async throws {
+            report.check(await TagWriter.chapterCount(song) == 2 && hasNeroChapters(song), "chapters: \(line), both kinds of chapters kept")
+            report.check(same(try decode(song), audio), "chapters: \(line), the same audio")
+        }
+        var result = await TagEdit.apply([TagEdit.Edit(url: song, change: TagEdit.Change(shelf: "live"))])
+        var read = try await TagEdit.read(song)
+        report.check(result.failed.isEmpty && read.shelf == .live, "chapters: Live written into a song with chapters")
+        try await kept("after Live")
+        let long = String(repeating: "Live Set at the Harbour, ", count: 40) + "the end"
+        result = await TagEdit.apply([TagEdit.Edit(url: song, change: TagEdit.Change(title: long))])
+        read = try await TagEdit.read(song)
+        report.check(result.failed.isEmpty && read.title == long,
+                     "chapters: a longer title moves the audio after the tags")
+        try await kept("after a longer title")
+        result = await TagEdit.apply([TagEdit.Edit(url: song, change: TagEdit.Change(title: "Live Set", shelf: ""))])
+        read = try await TagEdit.read(song)
+        report.check(result.failed.isEmpty && read.shelf == nil, "chapters: shorter tags leave free space before the audio")
+        try await kept("after shorter tags")
+    }
+
+    /// The song has the Nero chapters that ffmpeg and yt-dlp write in `moov/udta/chpl`.
+    private static func hasNeroChapters(_ url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url, options: .alwaysMapped), let top = MPEG4Tags.atoms(data, 0, data.count),
+              let moov = top.first(where: { $0.type == "moov" }), let children = MPEG4Tags.atoms(data, moov.body, moov.end),
+              let udta = children.first(where: { $0.type == "udta" }), let parts = MPEG4Tags.atoms(data, udta.body, udta.end)
+        else { return false }
+        return parts.contains { $0.type == "chpl" }
     }
 
     // MARK: Making songs
