@@ -368,7 +368,18 @@ private struct TranscribeArt: View {
             staff.move(to: CGPoint(x: edge, y: y))
             staff.addLine(to: CGPoint(x: size.width - edge, y: y))
         }
-        context.stroke(staff, with: .color(Theme.ink.opacity(0.12)), lineWidth: 1)
+        // The numbers open gaps in the staff's own layer, so the progress tint and the glows under them stay whole.
+        context.drawLayer { layer in
+            layer.stroke(staff, with: .color(Theme.ink.opacity(0.12)), lineWidth: 1)
+            guard tab else { return }
+            layer.blendMode = .destinationOut
+            for note in Self.notes {
+                let x = edge + 6 + CGFloat(note.x) * (span - 12)
+                let y = top + CGFloat(note.string) * gap
+                let textSize = layer.resolve(Text("\(note.fret)").font(Theme.font(gap * 1.35, .bold))).measure(in: size)
+                layer.fill(Path(CGRect(x: x - textSize.width / 2 - 1.5, y: y - gap * 0.45, width: textSize.width + 3, height: gap * 0.9)), with: .color(.black))
+            }
+        }
 
         let accent = dark ? (l: 0.76, c: 0.18, h: 62.0) : (l: 0.58, c: 0.24, h: 16.0)
         let glow = dark ? (l: 0.78, c: 0.19, h: 60.0) : (l: 0.7, c: 0.2, h: 16.0)
@@ -398,10 +409,6 @@ private struct TranscribeArt: View {
             }
             if tab {
                 let text = context.resolve(Text("\(note.fret)").font(Theme.font(gap * 1.35, .bold)).foregroundStyle(color))
-                let textSize = text.measure(in: size)
-                context.blendMode = .destinationOut
-                context.fill(Path(CGRect(x: x - textSize.width / 2 - 1.5, y: y - gap * 0.45, width: textSize.width + 3, height: gap * 0.9)), with: .color(.black))
-                context.blendMode = .normal
                 context.draw(text, at: CGPoint(x: x, y: y + 0.5))
             } else {
                 var head = Path(ellipseIn: CGRect(x: -gap * 0.62, y: -gap * 0.44, width: gap * 1.24, height: gap * 0.88))

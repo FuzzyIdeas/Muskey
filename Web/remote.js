@@ -5417,17 +5417,6 @@
         const edge = 18;
         const done = working ? edge + art.shown * (width - 2 * edge) : -1;
         const tint = dark ? "oklch(0.66 0.13 74 / 0.2)" : "oklch(0.74 0.13 74 / 0.2)";
-        if (unknown) {
-            const x = edge + sweep * (width - 2 * edge);
-            const band = ctx.createLinearGradient(x - 90, 0, x, 0);
-            band.addColorStop(0, "transparent");
-            band.addColorStop(1, tint);
-            ctx.fillStyle = band;
-            ctx.fillRect(x - 90, 0, 90, height);
-        } else if (working) {
-            ctx.fillStyle = tint;
-            ctx.fillRect(0, 0, done, height);
-        }
         const tab = button.dataset.art === "tab";
         const lines = tab ? 6 : 5;
         const gap = Math.min(tab ? 7 : 8, (height - 14) / (lines - 1));
@@ -5440,11 +5429,38 @@
             ctx.lineTo(width - edge, Math.round(top + line * gap) + 0.5);
             ctx.stroke();
         }
-        const now = performance.now();
-        let flashing = false;
         ctx.font = `700 ${Math.round(gap * 1.35)}px ui-rounded, system-ui, sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
+        // The numbers open gaps in the staff while it is alone on the canvas, and the progress tint goes in under it
+        // afterwards, so the gaps never show through the tint or a glow.
+        if (tab) {
+            ctx.save();
+            ctx.globalCompositeOperation = "destination-out";
+            for (const note of ART_NOTES) {
+                const x = edge + 6 + note.x * (width - 2 * edge - 12);
+                const y = top + note.string * gap;
+                const half = ctx.measureText(String(note.fret)).width / 2 + 1.5;
+                ctx.fillRect(x - half, y - gap * 0.45, half * 2, gap * 0.9);
+            }
+            ctx.restore();
+        }
+        ctx.save();
+        ctx.globalCompositeOperation = "destination-over";
+        if (unknown) {
+            const x = edge + sweep * (width - 2 * edge);
+            const band = ctx.createLinearGradient(x - 90, 0, x, 0);
+            band.addColorStop(0, "transparent");
+            band.addColorStop(1, tint);
+            ctx.fillStyle = band;
+            ctx.fillRect(x - 90, 0, 90, height);
+        } else if (working) {
+            ctx.fillStyle = tint;
+            ctx.fillRect(0, 0, done, height);
+        }
+        ctx.restore();
+        const now = performance.now();
+        let flashing = false;
         /** A glow around a note or number that the transcription passed: strong as it lights, then fading to a faint
          * ember that stays while the button works. */
         const ember = (reached, flash) => {
@@ -5484,11 +5500,6 @@
             }
             if (tab) {
                 const text = String(note.fret);
-                const half = ctx.measureText(text).width / 2 + 1.5;
-                ctx.save();
-                ctx.globalCompositeOperation = "destination-out";
-                ctx.fillRect(x - half, y - gap * 0.45, half * 2, gap * 0.9);
-                ctx.restore();
                 ctx.save();
                 ember(reached, flash);
                 ctx.fillStyle = color;
