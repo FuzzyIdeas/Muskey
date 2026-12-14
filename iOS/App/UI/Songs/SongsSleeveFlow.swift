@@ -736,7 +736,7 @@ private struct SleeveFlowEdges: View {
             ZStack {
                 ForEach(edging, id: \.album.id) { album, placement, d in
                     let wear = SleeveWear.of(album: album.id)
-                    SongsCover(song: album.coverSong, size: side, radius: layout.radius, wear: wear)
+                    SongsCover(song: album.coverSong, size: side, radius: layout.radius, wear: wear, sharp: abs(d) < 0.5)
                         .overlay {
                             if let sheen = wear.sheen {
                                 SleeveSheen(song: album.coverSong, shape: sheen, side: side, radius: layout.radius, offset: d,

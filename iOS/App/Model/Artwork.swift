@@ -21,10 +21,13 @@ final class ArtworkStore {
     private let small = ArtworkStore.cache(megabytes: 24)
     /// Small covers of the riffle with their sleeve's styles drawn in, about as many as the riffle shows at once.
     private let worn = ArtworkStore.cache(megabytes: 24)
+    /// The front sleeve's cover at full size with its styles drawn in: the one before and after it, while it turns.
+    private let wornLarge = ArtworkStore.cache(megabytes: 16)
     private var missing: Set<String> = []
     private var pending: [String: Task<UIImage?, Never>] = [:]
     private var pendingSmall: [String: Task<UIImage?, Never>] = [:]
     private var pendingWorn: [String: Task<UIImage?, Never>] = [:]
+    private var pendingWornLarge: [String: Task<UIImage?, Never>] = [:]
     weak var mac: MacService?
 
     init() {
@@ -134,6 +137,26 @@ final class ArtworkStore {
         let image = await task.value
         pendingWorn[key] = nil
         if let image { worn.setObject(image, forKey: key as NSString, cost: Self.cost(of: image)) }
+        return image
+    }
+
+    /// The cover at `largePixels` with the styles of its album's sleeve drawn in, for the sleeve in front of the riffle,
+    /// which shows larger than the small cover's pixels.
+    func wornImage(for song: Song, wear: SleeveWear) async -> UIImage? {
+        let key = Self.wornKey(song, wear)
+        if let image = wornLarge.object(forKey: key as NSString) { return image }
+        if let task = pendingWornLarge[key] { return await task.value }
+        let task = Task { () -> UIImage? in
+            guard let plain = await self.image(for: song) else { return nil }
+            guard let cover = plain.cgImage else { return plain }
+            return await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                SleeveStyleDrawing.draw(cover, wear: wear, pixels: Self.largePixels).map { UIImage(cgImage: $0) }
+            }.value ?? plain
+        }
+        pendingWornLarge[key] = task
+        let image = await task.value
+        pendingWornLarge[key] = nil
+        if let image { wornLarge.setObject(image, forKey: key as NSString, cost: Self.cost(of: image)) }
         return image
     }
 

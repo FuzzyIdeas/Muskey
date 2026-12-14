@@ -20,8 +20,12 @@ struct SongsCover: View {
     var size: CGFloat = 44
     var radius: CGFloat = 10
     var wear: SleeveWear?
+    /// The sleeve in front of the riffle, which shows larger than the small cover: it loads the cover at full size.
+    var sharp = false
     @Environment(AppModel.self) private var model
+    @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
+    @State private var sharpImage: UIImage?
 
     /// The cover in memory already: the worn one, or until it is drawn, the plain one.
     private var cached: UIImage? {
@@ -31,7 +35,7 @@ struct SongsCover: View {
 
     var body: some View {
         ZStack {
-            if let image = image ?? cached {
+            if let image = sharpImage ?? image ?? cached {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Theme.fill
@@ -49,6 +53,12 @@ struct SongsCover: View {
             } else {
                 image = await model.artwork.thumbnail(for: song)
             }
+        }
+        .task(id: sharp ? model.coverRequest(song) + (wear.map { "|" + $0.id } ?? "") : "") {
+            // A sleeve that moves out of the front lets go of the large cover, which only the front one keeps.
+            guard sharp, let song, size * displayScale > CGFloat(ArtworkStore.smallPixels) * 1.2 else { return sharpImage = nil }
+            sharpImage = nil
+            sharpImage = if let wear { await model.artwork.wornImage(for: song, wear: wear) } else { await model.artwork.image(for: song) }
         }
         .accessibilityHidden(true)
     }
