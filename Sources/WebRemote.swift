@@ -796,6 +796,13 @@ struct WebNotes: Encodable {
                 try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
                 return .text(error.localizedDescription, status: 409)
             }
+        case "api/lyrics" where reads && parts.count == 2:
+            // The iPhone app can ask its Mac for a song's lyrics by its names and length, and the Mac looks them up as it
+            // does for the HUD.
+            guard let title = request.query["title"], !title.isEmpty else { return .text("No title", status: 400) }
+            let answer = await Self.lyricsFinder.lookup(title: title, artist: request.query["artist"] ?? "", album: request.query["album"],
+                                                        duration: request.query["duration"].flatMap(Double.init))
+            return json(WebLyrics(answer))
         case "api/notes", "api/lyrics":
             // The iPhone app has the Mac transcribe an instrument of a song, find the lines of its lyrics in the vocals,
             // or write the lyrics that Whisper hears in the vocals (`"write": true`, for a song that no lyrics source
@@ -1094,6 +1101,36 @@ struct WebNotes: Encodable {
     nonisolated private static func json(_ value: some Encodable) -> WebResponse {
         guard let data = try? JSONEncoder().encode(value) else { return .text("Unencodable", status: 500) }
         return WebResponse(status: 200, headers: [("Content-Type", "application/json"), ("Cache-Control", "no-store")], body: .data(data))
+    }
+
+    /// The lyrics lookups that the iPhone asks for, apart from the HUD's, which keeps its answers for the song that plays.
+    nonisolated private static let lyricsFinder = LyricsFinder()
+
+    /// `GET /api/lyrics`: the lines that the lookup found for a song, and their timing.
+    struct WebLyrics: Encodable {
+        struct Line: Encodable {
+            let time: Double
+            let text: String
+        }
+
+        /// `found`, `instrumental`, `notFound` or `failed`.
+        let kind: String
+        var lines: [Line]? = nil
+        var synced: Bool? = nil
+        var otherVersion: Bool? = nil
+
+        init(_ answer: LyricsAnswer) {
+            switch answer {
+            case let .found(lyrics):
+                kind = "found"
+                lines = lyrics.lines.map { Line(time: $0.time, text: $0.text) }
+                synced = lyrics.timing == .synced
+                otherVersion = lyrics.otherVersion
+            case .instrumental: kind = "instrumental"
+            case .notFound: kind = "notFound"
+            default: kind = "failed"
+            }
+        }
     }
 
     // MARK: Songs
