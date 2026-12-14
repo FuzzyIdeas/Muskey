@@ -17,6 +17,7 @@ extension MockRecordingStudio {
         var analysis = RecordingAnalysis(rate: 48000)
         analysis.sensitivity = tuning
         analysis.edits = laneEdits[id] ?? []
+        analysis.keptKinds = kindsKept
         analysis.levels.reserveCapacity(count)
         analysis.music.reserveCapacity(count)
         analysis.speech.reserveCapacity(count)
@@ -126,6 +127,10 @@ extension MockRecordingStudio {
         case 1: [(.speech, 6), (.silence, 8.5), (.music, 31), (.noise, 34.5), (.music, 57), (.speech, 60), (.music, 87), (.silence, 91.5),
                  (.music, .infinity)]
         case 5: [(.music, 12), (.speech, 15.5), (.music, 36), (.noise, .infinity)]
+        case 7: [(.speech, 45), (.silence, 60), (.music, 200), (.noise, 212), (.music, 420), (.speech, 470), (.silence, 500), (.noise, 515),
+                 (.music, 980), (.silence, 1010), (.speech, 1100), (.music, 1500), (.speech, 1530), (.music, 1800), (.silence, 1900),
+                 (.speech, 1960), (.noise, 1975), (.music, 2500), (.speech, 2560), (.music, 2900), (.silence, 2960), (.speech, 3000),
+                 (.silence, .infinity)]
         default: [(.noise, 2.5), (.music, 16), (.silence, 20.5), (.music, .infinity)]
         }
     }

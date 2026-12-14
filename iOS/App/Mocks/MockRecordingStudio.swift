@@ -45,9 +45,14 @@ final class MockRecordingStudio: RecordingStudio {
     private(set) var hearing: SoundKind?
     private(set) var marks: [SoundKind: Double] = [:]
     private(set) var markers: [StudioMarker] = []
+    /// The kinds kept whole, the Joins and the names of a long recording (MockRecordingStudio+Session.swift).
+    var kindsKept: [SoundKind]?
+    var joins: [ClosedRange<Double>] = []
+    var names: [ProjectName] = []
+    @ObservationIgnored var playRanges: [ClosedRange<Double>]?
 
     // The clock: the playhead was at `anchor` when `since` was.
-    @ObservationIgnored private var anchor: TimeInterval = 0
+    @ObservationIgnored var anchor: TimeInterval = 0
     @ObservationIgnored private var since = Date()
     @ObservationIgnored private var storedDuration: TimeInterval = 0
     /// The lane being recorded and where its recording started.
@@ -95,6 +100,17 @@ final class MockRecordingStudio: RecordingStudio {
             newRecording()
             clips = scenario == "clip"
             record()
+        case "session":
+            // A long session: jams with talk, noise and silence between them, and a marker at three of the jams.
+            recordingID = recordings.first?.id
+            name = "Monday session"
+            key = "Am"
+            bpm = 92
+            storedDuration = 3120
+            addLane("First take", 0 ... 3120, seed: 7, fresh: false)
+            markers = [62, 522, 1102].map { StudioMarker(id: UUID(), time: $0) }
+            anchor = 0
+            unsaved = false
         case "markers":
             // Three markers on a paused recording, for the ticks and the long press that removes one.
             openSample(length: 102)
@@ -302,6 +318,7 @@ final class MockRecordingStudio: RecordingStudio {
 
     func pause() {
         tick?.cancel()
+        playRanges = nil
         let now = position
         finishPass()
         active = nil
@@ -312,13 +329,32 @@ final class MockRecordingStudio: RecordingStudio {
     func play() {
         finishPass()
         active = nil
+        playRanges = nil
         if anchor >= storedDuration - 0.05 { anchor = loop?.lowerBound ?? 0 }
+        startPlaying()
+    }
+
+    /// Runs the clock from the playhead, skipping what `playRanges` leaves out.
+    func startPlaying() {
+        tick?.cancel()
         since = Date()
         state = .playing
         tick = Task { [weak self] in
             while let self, !Task.isCancelled, state == .playing {
                 try? await Task.sleep(for: .milliseconds(50))
-                if let loop, position >= loop.upperBound {
+                if let ranges = playRanges {
+                    let now = position
+                    if let next = ranges.first(where: { now < $0.upperBound }) {
+                        if now < next.lowerBound {
+                            anchor = next.lowerBound
+                            since = Date()
+                        }
+                    } else {
+                        anchor = ranges.last?.upperBound ?? now
+                        playRanges = nil
+                        state = .paused
+                    }
+                } else if let loop, position >= loop.upperBound {
                     anchor = loop.lowerBound
                     since = Date()
                 } else if position >= storedDuration {

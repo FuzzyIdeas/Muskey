@@ -1,0 +1,76 @@
+import Foundation
+
+// The parts and tracks of a long recording in the mock studio, worked out by the shared `RecordingAnalysis` and
+// `StudioSound` as in the engine.
+extension MockRecordingStudio {
+    var keptKinds: Set<SoundKind> { Set(kindsKept ?? [.music]) }
+
+    func setKept(_ kind: SoundKind, _ kept: Bool) {
+        var kinds = keptKinds
+        guard kinds.contains(kind) != kept else { return }
+        if kept { kinds.insert(kind) } else { kinds.remove(kind) }
+        for lane in lanes {
+            guard let analysis = analysis(of: lane.id) else { continue }
+            laneEdits[lane.id] = analysis.edits(clearing: kind)
+        }
+        kindsKept = SoundKind.allCases.filter(kinds.contains)
+        unsaved = true
+    }
+
+    func setPart(of lane: UUID, _ range: ClosedRange<TimeInterval>, kept: Bool) {
+        guard var analysis = analysis(of: lane) else { return }
+        analysis.set(range, included: kept)
+        laneEdits[lane] = analysis.edits
+        unsaved = true
+    }
+
+    var tracks: [StudioTrack] { StudioSound.tracks(kept: kept, joins: joins, names: names) }
+
+    func joinTrack(at time: TimeInterval) {
+        let tracks = tracks
+        guard let i = tracks.firstIndex(where: { $0.range.contains(time) }), i + 1 < tracks.count else { return }
+        joins = StudioSound.merge(joins + [tracks[i].range.lowerBound ... tracks[i + 1].range.upperBound])
+        unsaved = true
+    }
+
+    func splitTrack(at time: TimeInterval) {
+        guard let track = tracks.first(where: { $0.range.contains(time) }), track.joined else { return }
+        joins.removeAll { $0.lowerBound < track.range.upperBound && track.range.lowerBound < $0.upperBound }
+        unsaved = true
+    }
+
+    func setName(_ name: String, at time: TimeInterval, track: Bool) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let range: ClosedRange<Double>?
+        var anchor: Double?
+        if track {
+            // A track's name sits in its first part, which keeps it when Split takes the track apart again.
+            let track = tracks.first { $0.range.contains(time) }
+            range = track?.range
+            anchor = track?.parts.first.map { ($0.lowerBound + $0.upperBound) / 2 }
+        } else {
+            let lane = lanes.first { $0.id == selectedLane } ?? lanes.first
+            range = lane.flatMap { analysis(of: $0.id) }?.parts(merging: StudioSession.merge)
+                .first { $0.range.lowerBound <= time && time < $0.range.upperBound }?.range
+        }
+        guard let range else { return }
+        names.removeAll { $0.track == track && range.contains($0.time) }
+        if !trimmed.isEmpty {
+            names.append(ProjectName(id: UUID(), time: anchor ?? (range.lowerBound + range.upperBound) / 2, name: trimmed, track: track))
+        }
+        unsaved = true
+    }
+
+    func partName(_ range: ClosedRange<TimeInterval>) -> String? { StudioSound.partName(range, names: names) }
+
+    func play(only ranges: [ClosedRange<TimeInterval>], from time: TimeInterval?) {
+        let ranges = ranges.filter { $0.upperBound > $0.lowerBound }.sorted { $0.lowerBound < $1.lowerBound }
+        guard let first = ranges.first else { return }
+        if state == .recording || state == .preRoll { pause() }
+        var start = first.lowerBound
+        if let time, let range = ranges.first(where: { time < $0.upperBound }) { start = max(time, range.lowerBound) }
+        playRanges = ranges
+        anchor = start
+        startPlaying()
+    }
+}

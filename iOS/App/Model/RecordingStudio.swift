@@ -58,6 +58,21 @@ struct StudioMarker: Identifiable, Equatable, Sendable {
     var time: TimeInterval
 }
 
+/// A track of a long recording: a kept part, or the kept parts that Join made into one track, which play and save one
+/// after the other without the time between them.
+struct StudioTrack: Identifiable, Equatable, Sendable {
+    var id: Double { range.lowerBound }
+    let number: Int
+    /// The name given to it, nil for a track that shows as "Track 3".
+    var name: String?
+    let range: ClosedRange<TimeInterval>
+    let parts: [ClosedRange<TimeInterval>]
+
+    var title: String { name ?? "Track \(number)" }
+    var joined: Bool { parts.count > 1 }
+    var length: TimeInterval { parts.reduce(0) { $0 + $1.upperBound - $1.lowerBound } }
+}
+
 /// A saved recording or a draft, for the list on the back of the field.
 struct StudioRecording: Identifiable, Equatable, Sendable {
     /// A project's id, or `file:<file name>` for a recording in Muskey/Recordings that has no project (made before
@@ -178,6 +193,29 @@ protocol RecordingStudio: AnyObject, Observable {
     /// What Save keeps, inside the trim: the time where any lane keeps a part. Empty when no lane keeps a part, and
     /// Save then keeps the whole trim.
     var kept: [ClosedRange<TimeInterval>] { get }
+
+    // MARK: Parts and tracks of a long recording
+
+    /// The kinds kept whole in every lane: music alone at first.
+    var keptKinds: Set<SoundKind> { get }
+    /// Keeps or leaves out every part of a kind. The taps on its parts are dropped, so the kind decides for each of
+    /// them, and a change of sensitivity still moves them.
+    func setKept(_ kind: SoundKind, _ kept: Bool)
+    /// Keeps or leaves out a part of a lane whole, as `RecordingAnalysis.parts(merging:)` gives the parts.
+    func setPart(of lane: UUID, _ range: ClosedRange<TimeInterval>, kept: Bool)
+    /// Each kept part as a track, or the kept parts that Join made into one track. Empty while nothing is kept.
+    var tracks: [StudioTrack] { get }
+    /// Makes the track that holds `time` and the next one a single track, without the parts left out between them.
+    func joinTrack(at time: TimeInterval)
+    /// Takes the track that holds `time` apart again, into a track for each kept part, when Join made it.
+    func splitTrack(at time: TimeInterval)
+    /// Names the track or the part that holds `time`. An empty name takes the name away.
+    func setName(_ name: String, at time: TimeInterval, track: Bool)
+    /// The name given to the part over `range`, nil when it has none.
+    func partName(_ range: ClosedRange<TimeInterval>) -> String?
+    /// Plays only `ranges` (sorted) one after the other, without the time between them, and stops at the end of the
+    /// last one: from `time` when it is inside one of them or before one, from the start of the first one otherwise.
+    func play(only ranges: [ClosedRange<TimeInterval>], from time: TimeInterval?)
 
     // MARK: Transport
 

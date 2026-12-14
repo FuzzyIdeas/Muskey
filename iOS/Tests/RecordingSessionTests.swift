@@ -1,0 +1,251 @@
+@testable import Muskey
+import XCTest
+
+/// The session view's rules: kinds kept whole, parts that short runs merge into, tracks that Join makes, and playback
+/// of only some parts.
+@MainActor
+final class RecordingSessionTests: XCTestCase {
+    private let rate = 48000.0
+    private let block = 480
+    private var root: URL!
+    private var folders: StudioFolders!
+    private var savedDefaults: [String: Any] = [:]
+    private let defaultsKeys = [LiveRecordingStudio.preRollKey, LiveRecordingStudio.gainKey, LiveRecordingStudio.monitorKey,
+                                LiveRecordingStudio.voiceIsolationKey, LiveRecordingStudio.sensitivityKey]
+
+    /// Windows scored by their RMS: music from 0.4, speech from 0.1, then silence.
+    private static let byLoudness: @Sendable (UnsafeBufferPointer<Float>) -> WindowScorer.Scores = { samples in
+        var squares: Float = 0
+        for sample in samples { squares += sample * sample }
+        let rms = (squares / Float(max(1, samples.count))).squareRoot()
+        if rms >= 0.4 { return (0.95, 0.05, 0) }
+        if rms >= 0.1 { return (0.1, 0.9, 0) }
+        return (0, 0, 0.9)
+    }
+
+    override func setUp() async throws {
+        root = FileManager.default.temporaryDirectory.appending(path: "session-tests-\(UUID().uuidString)")
+        folders = StudioFolders(projects: root.appending(path: "Projects"), recordings: root.appending(path: "Recordings"))
+        try FileManager.default.createDirectory(at: folders.recordings, withIntermediateDirectories: true)
+        for key in defaultsKeys { savedDefaults[key] = UserDefaults.standard.object(forKey: key) }
+        for key in defaultsKeys { UserDefaults.standard.removeObject(forKey: key) }
+        WindowScorer.override = .fake(Self.byLoudness)
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: root)
+        for key in defaultsKeys { UserDefaults.standard.set(savedDefaults[key], forKey: key) }
+        WindowScorer.override = nil
+    }
+
+    // MARK: Helpers
+
+    /// A made-up analysis: `runs` of a kind, each `(kind, seconds)`.
+    private func analysis(_ runs: [(SoundKind, Double)]) -> RecordingAnalysis {
+        var analysis = RecordingAnalysis(rate: rate)
+        var i = 0
+        for (kind, seconds) in runs {
+            for _ in 0 ..< Int(seconds / RecordingAnalysis.cell) {
+                analysis.addCell(level: kind == .silence ? -80 : -12)
+                let scores: (Float, Float, Float) = switch kind {
+                case .music: (0.95, 0.05, 0)
+                case .speech: (0.1, 0.9, 0)
+                case .noise: (0.1, 0.1, 0)
+                case .silence: (0, 0, 0.9)
+                }
+                analysis.music[i] = scores.0
+                analysis.speech[i] = scores.1
+                analysis.silence[i] = scores.2
+                i += 1
+            }
+        }
+        return analysis
+    }
+
+    private func assertRanges(_ ranges: [ClosedRange<Double>], _ expected: [ClosedRange<Double>], accuracy: Double = 0.01,
+                              file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(ranges.count, expected.count, "\(ranges)", file: file, line: line)
+        for (range, want) in zip(ranges, expected) {
+            XCTAssertEqual(range.lowerBound, want.lowerBound, accuracy: accuracy, "\(ranges)", file: file, line: line)
+            XCTAssertEqual(range.upperBound, want.upperBound, accuracy: accuracy, "\(ranges)", file: file, line: line)
+        }
+    }
+
+    private func makeStudio() async -> LiveRecordingStudio {
+        let studio = LiveRecordingStudio(output: .manual, folders: folders)
+        await studio.startup?.value
+        studio.preRoll = 0
+        return studio
+    }
+
+    /// Records `parts` one after the other, each `(seconds, amplitude)` of a sine.
+    private func record(_ studio: LiveRecordingStudio, _ parts: [(Double, Float)]) {
+        var bounds: [(end: Int, amplitude: Float)] = []
+        var end = 0
+        for (seconds, amplitude) in parts {
+            end += Int(seconds * rate)
+            bounds.append((end, amplitude))
+        }
+        studio.newRecording()
+        studio.record()
+        var n = 0
+        while n < end {
+            let (host, _) = studio.manualRender(block)
+            let samples = (0 ..< block).map { k -> Float in
+                let amplitude = bounds.first { n + k < $0.end }?.amplitude ?? 0
+                return amplitude * Float(sin(2 * .pi * 440 * Double(n + k) / rate))
+            }
+            studio.manualFeed(samples, host: host)
+            n += block
+        }
+        studio.pause()
+        let (host, _) = studio.manualRender(block)
+        studio.manualFeed([Float](repeating: 0, count: block), host: host + StudioTransport.ticks(0.2))
+    }
+
+    // MARK: Kinds kept whole
+
+    func testKeptKindsDecideWhatIsKept() {
+        var sound = analysis([(.music, 10), (.speech, 10), (.music, 10), (.noise, 10)])
+        assertRanges(sound.regions(), [0 ... 10, 20 ... 30])
+        sound.keptKinds = [.music, .speech]
+        assertRanges(sound.regions(), [0 ... 30])
+        // The key is read from the music alone, whatever else is kept.
+        assertRanges(sound.musicKept.regions(), [0 ... 10, 20 ... 30])
+        sound.keptKinds = []
+        XCTAssertTrue(sound.regions().isEmpty)
+    }
+
+    func testClearingAKindDropsOnlyTheEditsOverIt() {
+        var sound = analysis([(.music, 10), (.speech, 10), (.music, 10)])
+        sound.edits = [.init(start: 5, end: 25, include: false)]
+        let edits = sound.edits(clearing: .speech)
+        XCTAssertEqual(edits.count, 2)
+        XCTAssertEqual(edits.first?.start ?? 0, 5, accuracy: 0.01)
+        XCTAssertEqual(edits.first?.end ?? 0, 10, accuracy: 0.01)
+        XCTAssertEqual(edits.last?.start ?? 0, 20, accuracy: 0.01)
+        XCTAssertEqual(edits.last?.end ?? 0, 25, accuracy: 0.01)
+        XCTAssertTrue(edits.allSatisfy { !$0.include })
+    }
+
+    func testSettingAPartKeepsOrLeavesItOutWhole() {
+        var sound = analysis([(.music, 10), (.speech, 10), (.music, 10)])
+        sound.set(10 ... 20, included: true)
+        assertRanges(sound.regions(), [0 ... 30])
+        sound.set(0 ... 10, included: false)
+        assertRanges(sound.regions(), [10 ... 30])
+    }
+
+    // MARK: Parts
+
+    func testShortRunsMergeIntoThePartsAroundThem() {
+        // Speech, a short silence and speech, all left out, are one part of speech.
+        let talk = analysis([(.speech, 30), (.silence, 10), (.speech, 30), (.music, 60)])
+        let parts = talk.parts(merging: StudioSession.merge)
+        XCTAssertEqual(parts.count, 2, "\(parts)")
+        XCTAssertEqual(parts.first?.kind, .speech)
+        XCTAssertEqual(parts.first?.included, false)
+        assertRanges(parts.map(\.range), [0 ... 70, 70 ... 130])
+
+        // A short run between two kept parts stays a part of its own, since it is left out and they are kept.
+        let song = analysis([(.music, 60), (.noise, 10), (.music, 60)])
+        let songParts = song.parts(merging: StudioSession.merge)
+        XCTAssertEqual(songParts.map(\.included), [true, false, true])
+        assertRanges(songParts.map(\.range), [0 ... 60, 60 ... 70, 70 ... 130])
+    }
+
+    // MARK: Tracks
+
+    func testJoinMakesOneTrackWithoutTheTimeBetween() {
+        let kept: [ClosedRange<Double>] = [0 ... 10, 20 ... 30, 40 ... 50]
+        let alone = StudioSound.tracks(kept: kept, joins: [], names: [])
+        XCTAssertEqual(alone.map(\.number), [1, 2, 3])
+        XCTAssertEqual(alone.map(\.title), ["Track 1", "Track 2", "Track 3"])
+
+        let names = [ProjectName(id: UUID(), time: 45, name: "Solo", track: true),
+                     ProjectName(id: UUID(), time: 25, name: "Count-in", track: false)]
+        let joined = StudioSound.tracks(kept: kept, joins: [5 ... 25], names: names)
+        XCTAssertEqual(joined.count, 2)
+        XCTAssertEqual(joined[0].parts, [0 ... 10, 20 ... 30])
+        XCTAssertEqual(joined[0].range, 0 ... 30)
+        XCTAssertEqual(joined[0].length, 20, accuracy: 0.01)
+        XCTAssertTrue(joined[0].joined)
+        XCTAssertNil(joined[0].name)
+        XCTAssertEqual(joined[1].title, "Solo")
+        XCTAssertEqual(joined[1].number, 2)
+        // A part's name is only a part's name.
+        XCTAssertEqual(StudioSound.partName(20 ... 30, names: names), "Count-in")
+        XCTAssertNil(StudioSound.partName(40 ... 50, names: names))
+    }
+
+    // MARK: Playing some parts
+
+    func testPlayOnlySkipsTheTimeBetweenTheParts() async throws {
+        let studio = await makeStudio()
+        // Loud, quiet, loud: two seconds each.
+        record(studio, [(2, 0.6), (2, 0.2), (2, 0.6)])
+        XCTAssertEqual(studio.duration, 6, accuracy: 0.05)
+
+        studio.play(only: [0 ... 2, 4 ... 6], from: nil)
+        XCTAssertEqual(studio.state, .playing)
+        var peaks: [Float] = []
+        var blocks = 0
+        while studio.state == .playing, blocks < Int(10 * rate) / block {
+            let (_, samples) = studio.manualRender(block)
+            peaks.append(samples.map(abs).max() ?? 0)
+            blocks += 1
+        }
+        XCTAssertEqual(studio.state, .paused, "playback stops after the last part")
+        let played = Double(peaks.count * block) / rate
+        XCTAssertEqual(played, 4, accuracy: 0.1, "only the two loud seconds play")
+        // The quiet part between them never plays: every block is loud, or fades at a cut.
+        let quiet = peaks.dropFirst(2).dropLast(4).filter { $0 > 0.1 && $0 < 0.35 }
+        XCTAssertLessThanOrEqual(quiet.count, 2, "\(quiet)")
+
+        // From a time inside the left-out part, playback starts at the next part.
+        studio.play(only: [0 ... 2, 4 ... 6], from: 3)
+        XCTAssertEqual(studio.position, 4, accuracy: 0.05)
+        studio.pause()
+        // Play goes back to the whole recording.
+        studio.seek(to: 2.5)
+        studio.play()
+        for _ in 0 ..< Int(0.5 * rate) / block { _ = studio.manualRender(block) }
+        let (_, quietSamples) = studio.manualRender(block)
+        XCTAssertEqual(quietSamples.map(abs).max() ?? 0, 0.2, accuracy: 0.05)
+        studio.pause()
+    }
+
+    func testKindsJoinsAndNamesAreSaved() async throws {
+        let studio = await makeStudio()
+        record(studio, [(4, 0.6), (3, 0.2), (4, 0.6)])
+        XCTAssertEqual(studio.tracks.count, 2)
+        let lane = try XCTUnwrap(studio.lanes.first?.id)
+
+        studio.joinTrack(at: 1)
+        XCTAssertEqual(studio.tracks.count, 1)
+        XCTAssertEqual(studio.tracks.first?.parts.count, 2)
+        studio.setName("Warm-up", at: 1, track: true)
+        XCTAssertEqual(studio.tracks.first?.title, "Warm-up")
+        studio.splitTrack(at: 1)
+        XCTAssertEqual(studio.tracks.count, 2)
+        XCTAssertEqual(studio.tracks.first?.title, "Warm-up")
+
+        studio.setKept(.speech, true)
+        XCTAssertTrue(studio.keptKinds.contains(.speech))
+        XCTAssertEqual(studio.tracks.count, 1, "the speech between them is kept too")
+        // A tap on the speech leaves it out again, while speech stays kept elsewhere.
+        studio.setPart(of: lane, 4 ... 7, kept: false)
+        XCTAssertEqual(studio.tracks.count, 2)
+        // Turning a kind on or off drops the taps on its parts.
+        studio.setKept(.speech, false)
+        studio.setKept(.speech, true)
+        XCTAssertEqual(studio.tracks.count, 1)
+
+        let id = try XCTUnwrap(studio.recordingID.flatMap(UUID.init(uuidString:)))
+        studio.persist(force: true)
+        let saved = try XCTUnwrap(RecordingProjectFile.load(folders.project(id)))
+        XCTAssertEqual(saved.state.keptKinds, [.music, .speech])
+        XCTAssertEqual(saved.state.names?.first?.name, "Warm-up")
+        XCTAssertEqual(saved.state.joins ?? [], [])
+    }
+}

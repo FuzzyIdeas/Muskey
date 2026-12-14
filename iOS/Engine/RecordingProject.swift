@@ -70,6 +70,21 @@ struct ProjectState: Codable, Equatable, Sendable {
     var sensitivity: RecordingSensitivity?
     /// The markers dropped with Mark, sorted by time. Nil in projects made before markers.
     var markers: [ProjectMarker]?
+    /// The kinds kept whole in every lane, music alone while nil (`RecordingAnalysis.keptKinds`).
+    var keptKinds: [SoundKind]?
+    /// Spans that Join made into one track: the kept parts inside a span are one track. Nil before the first Join.
+    var joins: [ClosedRange<Double>]?
+    /// The names given to tracks and parts, each at the time in the middle of what it named when it was named.
+    var names: [ProjectName]?
+}
+
+/// A name given to a track or a part of a long recording. Parts and tracks are worked out again after every change, so
+/// the name stays at a time, and the part or track that holds that time shows it.
+struct ProjectName: Codable, Equatable, Sendable {
+    var id: UUID
+    var time: Double
+    var name: String
+    var track: Bool
 }
 
 /// A marker in project.json: where the Mark button was pressed, in seconds of the recording's time.

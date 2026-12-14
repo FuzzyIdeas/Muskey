@@ -6,6 +6,12 @@ import Foundation
 // the recording's sensitivity, and the shared model (Sources/RecordingAnalysis.swift) works out the kinds and the parts
 // that the lane keeps from it, as on the Mac.
 
+/// Long recordings, as the session view shows them.
+enum StudioSession {
+    /// Seconds under which a run of one kind joins the part around it, when both are kept or both are left out.
+    static let merge = 45.0
+}
+
 enum StudioSound {
     /// The fades where Save joins two kept parts, and where it mutes a part that a lane leaves out.
     static let fade = 0.015
@@ -39,10 +45,11 @@ enum StudioSound {
     /// plays at its middle, and is silent where the lane has no audio. A clip that wasn't heard that far yet leaves the
     /// quarter second unscored (a music score of −1). `pieces` are sorted, as `ProjectState.pieces(of:)` gives them.
     static func lane(_ pieces: [LanePiece], rate: Double, cells: Int, sensitivity: RecordingSensitivity, edits: [RecordingAnalysis.Edit],
-                     sound: (String) -> RecordingAnalysis?) -> RecordingAnalysis {
+                     keptKinds: [SoundKind]? = nil, sound: (String) -> RecordingAnalysis?) -> RecordingAnalysis {
         var out = RecordingAnalysis(rate: rate)
         out.sensitivity = sensitivity
         out.edits = edits
+        out.keptKinds = keptKinds
         out.levels.reserveCapacity(cells)
         out.music.reserveCapacity(cells)
         out.speech.reserveCapacity(cells)
@@ -84,6 +91,34 @@ enum StudioSound {
             let lower = max(range.lowerBound, bounds.lowerBound), upper = min(range.upperBound, bounds.upperBound)
             return upper - lower > 1e-9 ? lower ... upper : nil
         }
+    }
+
+    /// The tracks of a long recording: each kept part is a track, and the kept parts inside a span that Join made are
+    /// one track, without the time between them. A name given at a time inside a track names it.
+    static func tracks(kept: [ClosedRange<Double>], joins: [ClosedRange<Double>], names: [ProjectName]) -> [StudioTrack] {
+        let spans = merge(joins)
+        var groups: [[ClosedRange<Double>]] = []
+        var groupSpan: ClosedRange<Double>?
+        for part in kept {
+            let span = spans.first { $0.lowerBound < part.upperBound && part.lowerBound < $0.upperBound }
+            if let span, let current = groupSpan, span == current, !groups.isEmpty {
+                groups[groups.count - 1].append(part)
+            } else {
+                groups.append([part])
+                groupSpan = span
+            }
+        }
+        let trackNames = names.filter(\.track)
+        return groups.enumerated().map { index, parts in
+            let range = parts[0].lowerBound ... parts[parts.count - 1].upperBound
+            let name = trackNames.first { range.contains($0.time) }?.name
+            return StudioTrack(number: index + 1, name: name, range: range, parts: parts)
+        }
+    }
+
+    /// The names given to parts: the first name at a time inside each part.
+    static func partName(_ part: ClosedRange<Double>, names: [ProjectName]) -> String? {
+        names.first { !$0.track && part.lowerBound <= $0.time && $0.time < part.upperBound }?.name
     }
 
     /// Ranges that overlap or touch, as one.

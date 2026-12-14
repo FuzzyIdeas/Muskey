@@ -19,6 +19,7 @@ enum RecordingEntry {
     static var onList = false
     static var opensDone = false
     static var opensInput = false
+    static var opensSession = false
     static var armsDiscard = false
 }
 
@@ -64,6 +65,8 @@ final class RecordingScreenState {
     var flipped: Bool
     var showDone = false
     var showInput = false
+    /// The session view: the recording as lines of waveform, for a long recording.
+    var showSession = false
     /// ✕ turned into the Discard pill, for three seconds.
     var discardArmed = false
     var toast: RecordingToast?
@@ -368,6 +371,7 @@ struct RecordingScreen: View {
             let state = RecordingScreenState(model: model, studio: studio, onList: RecordingEntry.onList)
             if RecordingEntry.opensDone { state.showDone = true }
             if RecordingEntry.opensInput { state.showInput = true }
+            if RecordingEntry.opensSession { state.showSession = true }
             if RecordingEntry.armsDiscard { state.cancel() }
             self.state = state
             if let press = RecordingHooks.frozenPress {
@@ -421,14 +425,17 @@ private struct RecordingContent: View {
         .sheet(isPresented: $state.showInput) {
             RecordingInputSheet(studio: state.studio).testAnimationsOff()
         }
+        .fullScreenCover(isPresented: $state.showSession) {
+            SessionScreen(studio: state.studio).testAnimationsOff()
+        }
         .onChange(of: state.studio.state) { old, new in state.stateChanged(from: old, to: new) }
         .accessibilityAction(.escape) { state.cancel() }
         .tint(Theme.honeyText)
     }
 }
 
-/// ✕ on the left, or the Discard pill in its place for three seconds; the status in the middle; Input and Recordings
-/// on the right.
+/// ✕ on the left, or the Discard pill in its place for three seconds, with Session beside it once something is
+/// recorded; the status in the middle; Input and Recordings on the right.
 private struct RecordingTopRow: View {
     let state: RecordingScreenState
 
@@ -455,6 +462,14 @@ private struct RecordingTopRow: View {
                             .accessibilityIdentifier("rec-cancel")
                             .transition(.opacity)
                     }
+                }
+                if state.studio.duration > 0, state.studio.state == .paused || state.studio.state == .playing {
+                    GlassRoundButton(systemImage: "text.alignleft", label: "Session") {
+                        Haptics.tap()
+                        state.showSession = true
+                    }
+                    .accessibilityIdentifier("rec-session")
+                    .transition(.opacity)
                 }
                 Spacer(minLength: 0)
                 GlassRoundButton(systemImage: "mic", label: "Input") {
@@ -640,11 +655,12 @@ enum RecordingHooks {
     static func apply(_ model: AppModel) async {
         guard mock, model.studio != nil else { return }
         let flags = ["--recording-screen", "--recording-list", "--recording-done", "--recording-input", "--recording-discard",
-                     "--recording-record"]
+                     "--recording-record", "--recording-session"]
         guard arguments.contains(where: flags.contains) || frozenFlip != nil else { return }
         RecordingEntry.onList = arguments.contains("--recording-list")
         RecordingEntry.opensDone = arguments.contains("--recording-done")
         RecordingEntry.opensInput = arguments.contains("--recording-input")
+        RecordingEntry.opensSession = arguments.contains("--recording-session")
         RecordingEntry.armsDiscard = arguments.contains("--recording-discard")
         model.player.pause()
         // Presses Record as the screen opens, which shows a failure pill together with --fail=record or mic-denied.

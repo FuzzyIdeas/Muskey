@@ -170,6 +170,8 @@ final class LiveRecordingStudio: RecordingStudio {
     @ObservationIgnored private var finishing: TimeInterval?
     /// What the transport plays, to rebuild it when a volume or a take changes.
     @ObservationIgnored private var current: (running: Bool, start: Int64, loop: Range<Int64>?, stopAt: Int64?, mute: (lane: UUID, from: Int64)?)?
+    /// The frames that `play(only:from:)` plays, until playback stops or plays everything again.
+    @ObservationIgnored private var playRanges: [Range<Int64>]?
     @ObservationIgnored private var anchor: TimeInterval = 0
     @ObservationIgnored private var clips: [String: ClipData] = [:]
     @ObservationIgnored private var clipPeaks: [String: [Float]] = [:]
@@ -318,6 +320,7 @@ final class LiveRecordingStudio: RecordingStudio {
 
     func record() {
         if state == .recording || state == .preRoll { return }
+        playRanges = nil
         resumeAfterInterruption = false
         if project == nil { newRecording() }
         isOpen = true
@@ -360,6 +363,7 @@ final class LiveRecordingStudio: RecordingStudio {
         guard state != .paused else { return }
         let now = position
         let wasRecording = state == .recording || state == .preRoll
+        playRanges = nil
         stopTransport(at: now)
         if wasRecording {
             anchor = loop.map { min(now, $0.upperBound) } ?? now
@@ -390,8 +394,31 @@ final class LiveRecordingStudio: RecordingStudio {
         isOpen = true
         guard ensureEngine() else { return }
         if anchor >= storedDuration - 0.05 { anchor = loop?.lowerBound ?? 0 }
+        playRanges = nil
         generation += 1
         schedule(running: true, start: frame(anchor), loop: loopFrames, stopAt: loopFrames == nil ? frame(storedDuration) : nil)
+        state = .playing
+        inputMeter?.tunerOn = false
+        outputMeter?.reset()
+        startTicker()
+    }
+
+    func play(only ranges: [ClosedRange<TimeInterval>], from time: TimeInterval?) {
+        if state == .recording || state == .preRoll { pause() }
+        guard project != nil else { return }
+        settleNow()
+        let frames = ranges.map { frame($0.lowerBound) ..< frame(min($0.upperBound, storedDuration)) }
+            .filter { !$0.isEmpty }
+            .sorted { $0.lowerBound < $1.lowerBound }
+        guard let first = frames.first, let last = frames.last, storedDuration > 0 else { return }
+        isOpen = true
+        guard ensureEngine() else { return }
+        var start = first.lowerBound
+        if let time, let range = frames.first(where: { frame(time) < $0.upperBound }) { start = max(frame(time), range.lowerBound) }
+        playRanges = frames
+        anchor = Double(start) / rate
+        generation += 1
+        schedule(running: true, start: start, loop: nil, stopAt: last.upperBound)
         state = .playing
         inputMeter?.tunerOn = false
         outputMeter?.reset()
@@ -403,7 +430,11 @@ final class LiveRecordingStudio: RecordingStudio {
         anchor = max(0, min(storedDuration, time))
         guard state == .playing else { return }
         generation += 1
-        schedule(running: true, start: frame(anchor), loop: loopFrames, stopAt: loopFrames == nil ? frame(storedDuration) : nil)
+        if let playRanges, let last = playRanges.last {
+            schedule(running: true, start: frame(anchor), loop: nil, stopAt: last.upperBound)
+        } else {
+            schedule(running: true, start: frame(anchor), loop: loopFrames, stopAt: loopFrames == nil ? frame(storedDuration) : nil)
+        }
     }
 
     func chooseTake(_ group: UUID, _ index: Int) {
@@ -789,8 +820,10 @@ final class LiveRecordingStudio: RecordingStudio {
         guard let transport, let project else { return }
         current = (running, start, loop, stopAt, mute)
         let (lanes, data) = renderLanes(project.state, mute: mute)
+        // Only the chosen parts play, each piece cut at their edges.
+        let ranges = running && loop == nil && state != .recording && state != .preRoll ? playRanges : nil
         let program = StudioProgram(generation: newGeneration ? generation : nil, running: running, start: start, loop: loop,
-                                    stopAt: stopAt, lanes: lanes, clips: data)
+                                    stopAt: stopAt, ranges: ranges, lanes: ranges.map { r in lanes.map { $0.only(r) } } ?? lanes, clips: data)
         transport.schedule(program)
         retired.append(program)
         if retired.count > 8 { retired.removeFirst(retired.count - 8) }
@@ -799,7 +832,7 @@ final class LiveRecordingStudio: RecordingStudio {
     /// The same playback with the lanes as they are now: a volume, a take or a loop that changed while it plays.
     private func reschedule() {
         guard state != .paused, let current else { return }
-        schedule(running: current.running, start: current.start, loop: state == .playing ? loopFrames : current.loop,
+        schedule(running: current.running, start: current.start, loop: state == .playing ? (playRanges == nil ? loopFrames : nil) : current.loop,
                  stopAt: current.stopAt, mute: current.mute, newGeneration: false)
     }
 
@@ -876,6 +909,7 @@ final class LiveRecordingStudio: RecordingStudio {
         case .playing:
             if at.ended {
                 anchor = Double(at.frame) / transport.rate
+                playRanges = nil
                 state = .paused
                 inputMeter?.tunerOn = true
                 stopTicker()

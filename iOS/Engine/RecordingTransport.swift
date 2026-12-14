@@ -103,18 +103,40 @@ final class StudioProgram: @unchecked Sendable {
     let loop: Range<Int64>?
     /// Playback stops here, at the end of the recording. Nil while recording, which goes on past the end.
     let stopAt: Int64?
+    /// Only these frames play, sorted, and the frames between them are skipped: the parts of a track, or the kept
+    /// parts. Playback stops at the end of the last one. Nil plays everything.
+    let ranges: [Range<Int64>]?
     let lanes: [RenderLane]
     /// The mapped files of the pieces, kept alive while the render thread reads them.
     let clips: [ClipData]
 
-    init(generation: Int?, running: Bool, start: Int64, loop: Range<Int64>?, stopAt: Int64?, lanes: [RenderLane], clips: [ClipData]) {
+    init(generation: Int?, running: Bool, start: Int64, loop: Range<Int64>?, stopAt: Int64?, ranges: [Range<Int64>]? = nil,
+         lanes: [RenderLane], clips: [ClipData]) {
         self.generation = generation
         self.running = running
         self.start = start
         self.loop = loop
         self.stopAt = stopAt
+        self.ranges = ranges
         self.lanes = lanes
         self.clips = clips
+    }
+}
+
+extension RenderLane {
+    /// The lane with only the frames inside `ranges` (sorted), each piece cut at their edges, so the fades at the
+    /// edges of every piece soften the cuts between the parts that play.
+    func only(_ ranges: [Range<Int64>]) -> RenderLane {
+        var lane = self
+        lane.pieces = pieces.flatMap { piece -> [RenderPiece] in
+            ranges.compactMap { range in
+                let lower = max(range.lowerBound, piece.start), upper = min(range.upperBound, piece.start + piece.frames)
+                guard upper > lower else { return nil }
+                let skip = Int(lower - piece.start) * max(1, piece.channels)
+                return RenderPiece(start: lower, frames: upper - lower, samples: piece.samples + skip, channels: piece.channels)
+            }
+        }
+        return lane
     }
 }
 
@@ -208,6 +230,24 @@ final class StudioTransport: @unchecked Sendable {
         mark(host: host)
         var done = 0
         while advancing, done < count {
+            if let ranges = program?.ranges {
+                // The frames between the ranges are skipped, and the ranges end playback.
+                guard let next = ranges.first(where: { frame < $0.upperBound }) else {
+                    advancing = false
+                    ended = true
+                    mark(host: host &+ UInt64(Double(done) * ticksPerFrame))
+                    break
+                }
+                if frame < next.lowerBound {
+                    frame = next.lowerBound
+                    mark(host: host &+ UInt64(Double(done) * ticksPerFrame))
+                }
+                let chunk = min(count - done, Int(next.upperBound - frame))
+                if let out, let program { Self.mix(program.lanes, from: frame, count: chunk, into: out + done, right: right.map { $0 + done }) }
+                frame += Int64(chunk)
+                done += chunk
+                continue
+            }
             if let loop = program?.loop, frame >= loop.upperBound {
                 frame = loop.lowerBound
                 pass += 1

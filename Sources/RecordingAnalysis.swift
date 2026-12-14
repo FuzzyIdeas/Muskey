@@ -45,6 +45,9 @@ struct RecordingAnalysis: Codable, Equatable {
     var silence: [Float] = []
     var sensitivity = RecordingSensitivity()
     var edits: [Edit] = []
+    /// The kinds kept whole before the edits, music alone while nil. Turning a kind on keeps every part of it, and a
+    /// change of sensitivity still moves them.
+    var keptKinds: [SoundKind]?
 
     /// A part that a click or a drag added to the key or left out of it, applied in order over what was heard.
     struct Edit: Codable, Equatable {
@@ -92,10 +95,21 @@ struct RecordingAnalysis: Codable, Equatable {
 
     func kinds() -> [SoundKind] { levels.indices.map(kind(at:)) }
 
-    /// The cells used for the key: music, with its short gaps filled and its short bits left out, then the edits.
+    func keeps(_ kind: SoundKind) -> Bool { keptKinds?.contains(kind) ?? (kind == .music) }
+
+    /// The same analysis with music alone kept whole, which is what the key is read from.
+    var musicKept: RecordingAnalysis {
+        var copy = self
+        copy.keptKinds = nil
+        return copy
+    }
+
+    /// The cells kept: the kinds kept whole (music at first), with their short gaps filled and their short bits left
+    /// out, then the edits.
     func included() -> [Bool] {
         let count = levels.count
-        var keep = kinds().map { $0 == .music }
+        let kept = Set(SoundKind.allCases.filter(keeps))
+        var keep = kinds().map { kept.contains($0) }
         let short = Int(Self.shortest / Self.cell)
         // Gaps first, so two parts of a song with a breath between them stay one part.
         var i = 0
@@ -173,6 +187,65 @@ struct RecordingAnalysis: Codable, Equatable {
     }
 
     func piece(at time: Double) -> Piece? { pieces().first { $0.range.lowerBound <= time && time < $0.range.upperBound } }
+
+    /// The parts of a long recording: runs of one kind that are kept or left out together, where a run shorter than
+    /// `minimum` seconds joins the part before it (the one after it, at the start) when both are kept or both are left
+    /// out. A part takes the kind that most of its cells have.
+    func parts(merging minimum: Double) -> [Piece] {
+        let keep = included(), kinds = kinds()
+        let keys = keep.indices.map { (keep[$0], kinds[$0]) }
+        var runs: [(included: Bool, start: Int, end: Int)] = []
+        var i = 0
+        while i < keys.count {
+            var j = i
+            while j < keys.count, keys[j] == keys[i] { j += 1 }
+            runs.append((keys[i].0, i, j))
+            i = j
+        }
+        let short = Int((minimum / Self.cell).rounded())
+        var merged: [(included: Bool, start: Int, end: Int)] = []
+        for run in runs {
+            if let last = merged.last, last.included == run.included,
+               run.end - run.start < short || last.end - last.start < short {
+                merged[merged.count - 1].end = run.end
+            } else {
+                merged.append(run)
+            }
+        }
+        return merged.map { run in
+            var counts = [SoundKind: Int]()
+            for k in run.start ..< run.end { counts[kinds[k], default: 0] += 1 }
+            let kind = SoundKind.allCases.max { counts[$0, default: 0] < counts[$1, default: 0] } ?? .silence
+            return Piece(range: Double(run.start) * Self.cell ... Double(run.end) * Self.cell, kind: kind, included: run.included)
+        }
+    }
+
+    /// Keeps or leaves out `range` whole, over what was heard there.
+    mutating func set(_ range: ClosedRange<Double>, included: Bool) {
+        add(Edit(start: range.lowerBound, end: range.upperBound, include: included))
+    }
+
+    /// The edits without what they say about the cells of `kind`, for a kind turned on or off whole: the kind's rule
+    /// then decides for each of its parts, and the edits keep what they say about the other kinds.
+    func edits(clearing kind: SoundKind) -> [Edit] {
+        let kinds = kinds()
+        return edits.flatMap { edit -> [Edit] in
+            let first = max(0, Int((edit.start / Self.cell).rounded())), last = min(kinds.count, Int((edit.end / Self.cell).rounded()))
+            guard first < last else { return [] }
+            var out: [Edit] = []
+            var k = first
+            while k < last {
+                guard kinds[k] != kind else { k += 1; continue }
+                var j = k
+                while j < last, kinds[j] != kind { j += 1 }
+                let start = k == first ? edit.start : Double(k) * Self.cell
+                let end = j == last ? edit.end : Double(j) * Self.cell
+                out.append(Edit(start: start, end: end, include: edit.include))
+                k = j
+            }
+            return out
+        }
+    }
 
     /// A click on the line under the waveform, or an Option-click on the waveform: a part used for the key is left
     /// out, and a run of one kind left out of it is added.

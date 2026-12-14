@@ -9,6 +9,7 @@ struct LaneSoundKey: Equatable {
     var pieces: [LanePiece]
     var edits: [RecordingAnalysis.Edit]
     var sensitivity: RecordingSensitivity
+    var keptKinds: [SoundKind]?
     var cells: Int
     var revision: Int
     var heard: Int
@@ -64,11 +65,12 @@ extension LiveRecordingStudio {
         if let liveClip, liveClip.frames > 0, !edits.isEmpty {
             edits = StudioSound.cutting(edits, Double(liveClip.start) / rate ... Double(liveClip.end) / rate)
         }
-        let key = LaneSoundKey(pieces: pieces, edits: edits, sensitivity: sensitivity, cells: StudioSound.cells(duration), revision: soundRevision,
-                               heard: classifier?.version ?? 0)
+        let keptKinds = file.state.keptKinds
+        let key = LaneSoundKey(pieces: pieces, edits: edits, sensitivity: sensitivity, keptKinds: keptKinds, cells: StudioSound.cells(duration),
+                               revision: soundRevision, heard: classifier?.version ?? 0)
         if let cached = soundCache[lane], cached.key == key { return cached.analysis }
         let classifier = classifier, sounds = clipSounds
-        let analysis = StudioSound.lane(pieces, rate: rate, cells: key.cells, sensitivity: sensitivity, edits: edits) { file in
+        let analysis = StudioSound.lane(pieces, rate: rate, cells: key.cells, sensitivity: sensitivity, edits: edits, keptKinds: keptKinds) { file in
             classifier?.analysis(of: file) ?? sounds[file]
         }
         soundCache[lane] = (key, analysis)
@@ -94,6 +96,92 @@ extension LiveRecordingStudio {
 
     func moveEdge(of lane: UUID, part: ClosedRange<TimeInterval>, start: Bool, to time: TimeInterval) {
         edit(lane) { $0.moveEdge(of: part, start: start, to: time) }
+    }
+
+    // MARK: Parts and tracks of a long recording
+
+    var keptKinds: Set<SoundKind> {
+        _ = soundRevision
+        return Set(project?.state.keptKinds ?? [.music])
+    }
+
+    func setKept(_ kind: SoundKind, _ kept: Bool) {
+        guard state == .paused || state == .playing, var file = project else { return }
+        var kinds = Set(file.state.keptKinds ?? [.music])
+        guard kinds.contains(kind) != kept else { return }
+        if kept { kinds.insert(kind) } else { kinds.remove(kind) }
+        for i in file.state.lanes.indices {
+            guard let analysis = analysis(of: file.state.lanes[i].id) else { continue }
+            let edits = analysis.edits(clearing: kind)
+            file.state.lanes[i].edits = edits.isEmpty ? nil : edits
+        }
+        file.state.keptKinds = SoundKind.allCases.filter(kinds.contains)
+        file.unsaved = true
+        project = file
+        soundChanged()
+    }
+
+    func setPart(of lane: UUID, _ range: ClosedRange<TimeInterval>, kept: Bool) {
+        edit(lane) { $0.set(range, included: kept) }
+    }
+
+    var tracks: [StudioTrack] {
+        guard let file = project else { return [] }
+        return StudioSound.tracks(kept: kept, joins: file.state.joins ?? [], names: file.state.names ?? [])
+    }
+
+    func joinTrack(at time: TimeInterval) {
+        let tracks = tracks
+        guard let i = tracks.firstIndex(where: { $0.range.contains(time) }), i + 1 < tracks.count, var file = project else { return }
+        file.state.joins = StudioSound.merge((file.state.joins ?? []) + [tracks[i].range.lowerBound ... tracks[i + 1].range.upperBound])
+        changeParts(file)
+    }
+
+    func splitTrack(at time: TimeInterval) {
+        guard let track = tracks.first(where: { $0.range.contains(time) }), track.joined, var file = project else { return }
+        file.state.joins = (file.state.joins ?? []).filter { !($0.lowerBound < track.range.upperBound && track.range.lowerBound < $0.upperBound) }
+        changeParts(file)
+    }
+
+    func setName(_ name: String, at time: TimeInterval, track: Bool) {
+        guard var file = project else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var names = file.state.names ?? []
+        let range: ClosedRange<Double>?
+        var anchor: Double?
+        if track {
+            // A track's name sits in its first part, which keeps it when Split takes the track apart again.
+            let track = tracks.first { $0.range.contains(time) }
+            range = track?.range
+            anchor = track?.parts.first.map { ($0.lowerBound + $0.upperBound) / 2 }
+        } else {
+            let lane = file.state.lanes.first { $0.id == file.state.selectedLane } ?? file.state.lanes.first
+            range = lane.flatMap { analysis(of: $0.id) }?.parts(merging: StudioSession.merge)
+                .first { $0.range.lowerBound <= time && time < $0.range.upperBound }?.range
+        }
+        guard let range else { return }
+        names.removeAll { $0.track == track && range.contains($0.time) }
+        if !trimmed.isEmpty {
+            names.append(ProjectName(id: UUID(), time: anchor ?? (range.lowerBound + range.upperBound) / 2, name: trimmed, track: track))
+        }
+        file.state.names = names.isEmpty ? nil : names
+        changeParts(file)
+    }
+
+    func partName(_ range: ClosedRange<TimeInterval>) -> String? {
+        _ = soundRevision
+        return StudioSound.partName(range, names: project?.state.names ?? [])
+    }
+
+    /// A Join, a split or a name: saved and shown, without reading the key again, since what is kept stays the same.
+    private func changeParts(_ file: RecordingProjectFile) {
+        var file = file
+        file.unsaved = true
+        project = file
+        deletedLane = nil
+        persist(soon: false)
+        publish()
+        soundRevision += 1
     }
 
     /// A tap or a drag on a lane's waveform, which changes nothing while recording.
@@ -234,9 +322,10 @@ extension LiveRecordingStudio {
 
     /// What Save writes inside `bounds`: the parts that any lane keeps, with the parts that a lane leaves out muted, or
     /// everything when no lane keeps a part.
-    func soundPlan(within bounds: ClosedRange<Double>) -> SoundPlan {
+    func soundPlan(within bounds: ClosedRange<Double>, forKey: Bool = false) -> SoundPlan {
         guard let file = project else { return SoundPlan(source: KeySource(cut: nil, pieces: [], volumes: []), keptSeconds: 0, scored: false) }
-        let analyses = file.state.lanes.map { analysis(of: $0.id) }
+        // The key is read from the music that is kept, also when speech or noise are kept whole for Save.
+        let analyses = file.state.lanes.map { lane in analysis(of: lane.id).map { forKey ? $0.musicKept : $0 } }
         let kept = StudioSound.kept(analyses.compactMap { $0 }, in: bounds)
         let cut = kept.isEmpty ? nil : StudioCut(kept: kept, lanes: analyses.map { $0?.regions() ?? [] }, rate: file.rate)
         let source = KeySource(cut: cut, pieces: file.state.lanes.map { file.state.pieces(of: $0) }, volumes: file.state.lanes.map(\.volume))
@@ -265,7 +354,7 @@ extension LiveRecordingStudio {
         await settleSound()
         guard !Task.isCancelled, state != .recording, state != .preRoll, let file = project, file.rate > 0 else { return }
         let range = Self.trimFrames(file)
-        let plan = soundPlan(within: Double(range.lowerBound) / file.rate ... Double(range.upperBound) / file.rate)
+        let plan = soundPlan(within: Double(range.lowerBound) / file.rate ... Double(range.upperBound) / file.rate, forKey: true)
         guard plan.scored else { return }
         guard plan.readsKey, let cut = plan.source.cut else {
             keyRead = nil
