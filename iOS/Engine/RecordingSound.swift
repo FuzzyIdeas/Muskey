@@ -56,11 +56,13 @@ enum StudioSound {
         out.silence.reserveCapacity(cells)
         let cellFrames = rate * RecordingAnalysis.cell
         var heard: [String: RecordingAnalysis?] = [:]
+        var unrecorded = [Bool](repeating: false, count: cells)
         var p = 0
         for k in 0 ..< cells {
             let middle = Int64(((Double(k) + 0.5) * cellFrames).rounded(.down))
             while p < pieces.count, pieces[p].end <= middle { p += 1 }
             guard p < pieces.count, pieces[p].start <= middle else {
+                unrecorded[k] = true
                 out.levels.append(-100)
                 out.music.append(0)
                 out.speech.append(0)
@@ -82,6 +84,9 @@ enum StudioSound {
                 out.silence.append(-1)
             }
         }
+        // Time with no clip on this lane is silent, but never kept, or a layer recorded over part of a recording
+        // would keep the time around it that the other lanes leave out.
+        if unrecorded.contains(true) { out.unrecorded = unrecorded }
         return out
     }
 

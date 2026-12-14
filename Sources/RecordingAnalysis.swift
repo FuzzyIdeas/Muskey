@@ -48,6 +48,9 @@ struct RecordingAnalysis: Codable, Equatable {
     /// The kinds kept whole before the edits, music alone while nil. Turning a kind on keeps every part of it, and a
     /// change of sensitivity still moves them.
     var keptKinds: [SoundKind]?
+    /// The cells that nothing was recorded in, such as the time before or after a layer recorded over part of a
+    /// recording. They are never kept, whatever kinds are kept or edited. Nil when every cell was recorded.
+    var unrecorded: [Bool]?
 
     /// A part that a click or a drag added to the key or left out of it, applied in order over what was heard.
     struct Edit: Codable, Equatable {
@@ -133,6 +136,9 @@ struct RecordingAnalysis: Codable, Equatable {
             let last = min(count, Int((edit.end / Self.cell).rounded()))
             if first < last { for k in first ..< last { keep[k] = edit.include } }
         }
+        if let unrecorded {
+            for k in keep.indices where k < unrecorded.count && unrecorded[k] { keep[k] = false }
+        }
         return keep
     }
 
@@ -190,10 +196,14 @@ struct RecordingAnalysis: Codable, Equatable {
 
     /// The parts of a long recording: runs of one kind that are kept or left out together, where a run shorter than
     /// `minimum` seconds joins the part before it (the one after it, at the start) when both are kept or both are left
-    /// out. A part takes the kind that most of its cells have.
+    /// out. The parts are cut from what the kinds keep without the taps and drags, so that a second tap on a part undoes
+    /// the first, and then split where a tap or a drag keeps only some of a part. A part takes the kind that most of its
+    /// cells have.
     func parts(merging minimum: Double) -> [Piece] {
-        let keep = included(), kinds = kinds()
-        let keys = keep.indices.map { (keep[$0], kinds[$0]) }
+        var plain = self
+        plain.edits = []
+        let rule = plain.included(), keep = included(), kinds = kinds()
+        let keys = rule.indices.map { (rule[$0], kinds[$0]) }
         var runs: [(included: Bool, start: Int, end: Int)] = []
         var i = 0
         while i < keys.count {
@@ -212,12 +222,20 @@ struct RecordingAnalysis: Codable, Equatable {
                 merged.append(run)
             }
         }
-        return merged.map { run in
-            var counts = [SoundKind: Int]()
-            for k in run.start ..< run.end { counts[kinds[k], default: 0] += 1 }
-            let kind = SoundKind.allCases.max { counts[$0, default: 0] < counts[$1, default: 0] } ?? .silence
-            return Piece(range: Double(run.start) * Self.cell ... Double(run.end) * Self.cell, kind: kind, included: run.included)
+        var pieces: [Piece] = []
+        for run in merged {
+            var a = run.start
+            while a < run.end {
+                var b = a
+                while b < run.end, keep[b] == keep[a] { b += 1 }
+                var counts = [SoundKind: Int]()
+                for k in a ..< b { counts[kinds[k], default: 0] += 1 }
+                let kind = SoundKind.allCases.max { counts[$0, default: 0] < counts[$1, default: 0] } ?? .silence
+                pieces.append(Piece(range: Double(a) * Self.cell ... Double(b) * Self.cell, kind: kind, included: keep[a]))
+                a = b
+            }
         }
+        return pieces
     }
 
     /// Keeps or leaves out `range` whole, over what was heard there.

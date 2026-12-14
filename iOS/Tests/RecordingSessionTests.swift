@@ -154,6 +154,49 @@ final class RecordingSessionTests: XCTestCase {
         assertRanges(songParts.map(\.range), [0 ... 60, 60 ... 70, 70 ... 130])
     }
 
+    func testASecondTapUndoesTheFirst() throws {
+        var song = analysis([(.music, 60), (.noise, 10), (.music, 60)])
+        let before = song.included()
+        let noise = try XCTUnwrap(song.parts(merging: StudioSession.merge).first { !$0.included })
+        song.set(noise.range, included: true)
+        // The noise stays a part of its own while it is kept, so the same tap takes it out again, and only it.
+        let parts = song.parts(merging: StudioSession.merge)
+        XCTAssertEqual(parts.map(\.included), [true, true, true])
+        assertRanges(parts.map(\.range), [0 ... 60, 60 ... 70, 70 ... 130])
+        song.set(parts[1].range, included: false)
+        XCTAssertEqual(song.included(), before)
+
+        // A part kept by a tap is left out by the next one, whole.
+        let talk = analysis([(.speech, 30), (.silence, 10), (.speech, 30), (.music, 60)])
+        var edited = talk
+        edited.set(0 ... 70, included: true)
+        XCTAssertEqual(edited.parts(merging: StudioSession.merge).map(\.range), [0 ... 70, 70 ... 130])
+        edited.set(0 ... 70, included: false)
+        XCTAssertEqual(edited.included(), talk.included())
+
+        // A drag that leaves out the end of a part splits it there.
+        var dragged = song
+        dragged.set(50 ... 60, included: false)
+        let split = dragged.parts(merging: StudioSession.merge)
+        assertRanges(split.map(\.range), [0 ... 50, 50 ... 60, 60 ... 70, 70 ... 130])
+        XCTAssertEqual(split.map(\.included), [true, false, false, true])
+    }
+
+    func testTimeWithNoClipIsNeverKept() {
+        var layer = analysis([(.silence, 30)])
+        layer.keptKinds = [.music, .silence]
+        layer.unrecorded = (0 ..< layer.levels.count).map { $0 < 40 || $0 >= 80 }
+        // Only the 10 seconds that were recorded are kept, even with silence kept and a tap over all of it.
+        assertRanges(layer.regions(), [10 ... 20])
+        layer.set(0 ... 30, included: true)
+        assertRanges(layer.regions(), [10 ... 20])
+        let main = analysis([(.music, 30)])
+        var cut = main
+        cut.set(0 ... 15, included: false)
+        // The layer doesn't bring back the start that the main lane leaves out.
+        assertRanges(StudioSound.kept([cut, layer], in: 0 ... 30), [10 ... 30])
+    }
+
     // MARK: Tracks
 
     func testJoinMakesOneTrackWithoutTheTimeBetween() {
@@ -220,32 +263,37 @@ final class RecordingSessionTests: XCTestCase {
         record(studio, [(4, 0.6), (3, 0.2), (4, 0.6)])
         XCTAssertEqual(studio.tracks.count, 2)
         let lane = try XCTUnwrap(studio.lanes.first?.id)
+        let id = try XCTUnwrap(studio.recordingID.flatMap(UUID.init(uuidString:)))
+        // Each change is written to the project file as it happens, without anything else saving it.
+        func saved() throws -> ProjectState { try XCTUnwrap(RecordingProjectFile.load(folders.project(id))).state }
 
         studio.joinTrack(at: 1)
         XCTAssertEqual(studio.tracks.count, 1)
         XCTAssertEqual(studio.tracks.first?.parts.count, 2)
+        XCTAssertEqual(try saved().joins?.count, 1)
         studio.setName("Warm-up", at: 1, track: true)
         XCTAssertEqual(studio.tracks.first?.title, "Warm-up")
+        XCTAssertEqual(try saved().names?.first?.name, "Warm-up")
         studio.splitTrack(at: 1)
         XCTAssertEqual(studio.tracks.count, 2)
         XCTAssertEqual(studio.tracks.first?.title, "Warm-up")
+        XCTAssertEqual(try saved().joins ?? [], [])
+        XCTAssertEqual(try saved().names?.first?.name, "Warm-up")
 
         studio.setKept(.speech, true)
         XCTAssertTrue(studio.keptKinds.contains(.speech))
         XCTAssertEqual(studio.tracks.count, 1, "the speech between them is kept too")
+        XCTAssertEqual(try saved().keptKinds, [.music, .speech])
         // A tap on the speech leaves it out again, while speech stays kept elsewhere.
         studio.setPart(of: lane, 4 ... 7, kept: false)
         XCTAssertEqual(studio.tracks.count, 2)
         // Turning a kind on or off drops the taps on its parts.
         studio.setKept(.speech, false)
+        XCTAssertEqual(try saved().keptKinds, [.music])
         studio.setKept(.speech, true)
         XCTAssertEqual(studio.tracks.count, 1)
-
-        let id = try XCTUnwrap(studio.recordingID.flatMap(UUID.init(uuidString:)))
-        studio.persist(force: true)
-        let saved = try XCTUnwrap(RecordingProjectFile.load(folders.project(id)))
-        XCTAssertEqual(saved.state.keptKinds, [.music, .speech])
-        XCTAssertEqual(saved.state.names?.first?.name, "Warm-up")
-        XCTAssertEqual(saved.state.joins ?? [], [])
+        let state = try saved()
+        XCTAssertEqual(state.keptKinds, [.music, .speech])
+        XCTAssertEqual(state.lanes.first?.edits ?? [], [])
     }
 }

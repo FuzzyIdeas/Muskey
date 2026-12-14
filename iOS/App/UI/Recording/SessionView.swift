@@ -410,6 +410,8 @@ private struct SessionLines: View {
             .padding(.bottom, 24)
         }
         .scrollPosition($state.scroll)
+        // A handle or the playhead that a hold picked up takes the finger from the lines until it lifts.
+        .scrollDisabled(state.drag != nil || state.scrub != nil)
         .accessibilityIdentifier("session-lines")
         .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y + $0.contentInsets.top }) { _, y in state.offset = y }
         .onScrollPhaseChange { _, phase in
@@ -459,9 +461,14 @@ private struct SessionLine: View {
                 SessionHandle(state: state, region: edge.region, start: edge.start, duration: snapshot.duration)
                     .position(x: state.x(edge.time, line: line), y: SessionState.baseline)
             }
-            ForEach(snapshot.tracks.filter { state.line(of: $0.range.lowerBound) == line }) { track in
-                trackLabel(track)
+            SessionLabelRow {
+                ForEach(snapshot.tracks.filter { state.line(of: $0.range.lowerBound) == line }) { track in
+                    trackLabel(track)
+                        .layoutValue(key: SessionLabelX.self, value: max(SessionState.inset, state.x(track.range.lowerBound, line: line) + 8))
+                }
             }
+            .padding(.trailing, SessionState.inset)
+            .offset(y: SessionState.labelTop)
             ForEach(parts.filter { state.line(of: $0.range.lowerBound) == line && $0.range.lowerBound >= from }, id: \.range) { part in
                 partLabel(part)
             }
@@ -599,13 +606,9 @@ private struct SessionLine: View {
 
     @ViewBuilder
     private func trackLabel(_ track: StudioTrack) -> some View {
-        let x = state.x(track.range.lowerBound, line: line)
-        let room = SessionState.inset + state.lineWidth - x - 8
-        let y = SessionState.labelTop
         if let editing = state.editing, editing.track, abs(editing.time - track.range.lowerBound) < 1e-9 {
             SessionNameField(state: state, placeholder: "Track name")
-                .frame(width: min(220, max(120, room)))
-                .offset(x: min(x, SessionState.inset + state.lineWidth - 120), y: y)
+                .frame(width: min(220, state.lineWidth * 0.6))
         } else {
             let tracks = snapshot.tracks
             let next = tracks.firstIndex(of: track).map { $0 + 1 < tracks.count } ?? false
@@ -646,11 +649,57 @@ private struct SessionLine: View {
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
-            .fixedSize()
-            .frame(maxWidth: max(80, room), alignment: .leading)
-            .offset(x: max(SessionState.inset, min(x + 8, SessionState.inset + state.lineWidth - 80)), y: y)
             .accessibilityLabel("\(track.title), \(timeText(track.length))")
             .accessibilityIdentifier("session-track-\(track.number)")
+        }
+    }
+}
+
+/// A short hold, then a slide: how a handle or the playhead is picked up. UIKit's long press fails as soon as a finger
+/// moves before the hold is long enough, so a swipe that starts on a handle scrolls the lines and never moves it.
+private struct SessionHoldDrag: UIGestureRecognizerRepresentable {
+    enum Phase { case began, changed, ended, cancelled }
+    var action: (Phase, CGPoint) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let recognizer = UILongPressGestureRecognizer()
+        recognizer.minimumPressDuration = 0.15
+        recognizer.allowableMovement = 8
+        return recognizer
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        let location = context.converter.location(in: .named("lines"))
+        switch recognizer.state {
+        case .began: action(.began, location)
+        case .changed: action(.changed, location)
+        case .ended: action(.ended, location)
+        case .cancelled, .failed: action(.cancelled, location)
+        default: break
+        }
+    }
+}
+
+/// Where a track pill would like to sit on its line.
+private struct SessionLabelX: LayoutValueKey {
+    static let defaultValue: CGFloat = 0
+}
+
+/// The track pills of one line, each at the start of its track and pushed right past the pill before it, so that the
+/// pills of two short tracks never overlap. A pill that reaches the end of the line is cut short.
+private struct SessionLabelRow: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: proposal.width ?? 0, height: subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var next = bounds.minX
+        for view in subviews {
+            let ideal = view.sizeThatFits(.unspecified)
+            let x = min(max(bounds.minX + view[SessionLabelX.self], next), bounds.maxX - 44)
+            let width = min(ideal.width, bounds.maxX - x)
+            view.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading, proposal: ProposedViewSize(width: width, height: ideal.height))
+            next = x + width + 4
         }
     }
 }
@@ -723,8 +772,8 @@ private struct SessionHandle: View {
     let region: ClosedRange<Double>
     let start: Bool
     let duration: Double
-    /// True while a finger is down. A pinch can cancel the slide without ending it, and this goes back to false then too.
-    @GestureState private var held = false
+    /// How far right of the edge the finger landed, so that picking up the handle doesn't move it.
+    @State private var grab: CGFloat = 0
 
     var body: some View {
         let active = state.drag?.region == region && state.drag?.start == start
@@ -741,27 +790,29 @@ private struct SessionHandle: View {
         }
         .frame(width: 36, height: 40)
         .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 1, coordinateSpace: .named("lines"))
-                .updating($held) { _, held, _ in held = true }
-                .onChanged { value in
-                    if state.drag == nil { Haptics.tap() }
-                    let time = SessionState.snap(state.time(at: value.location, duration: duration))
-                    if state.drag?.time != time {
-                        if state.drag != nil { Haptics.tick() }
-                        state.drag = SessionDrag(region: region, start: start, time: time)
-                    }
+        .gesture(SessionHoldDrag { phase, location in
+            let edge = start ? region.lowerBound : region.upperBound
+            switch phase {
+            case .began:
+                // Held long enough: the handle is picked up, and a slide moves it from here.
+                Haptics.tap()
+                grab = location.x - state.x(edge, line: state.line(of: edge, end: !start))
+                state.drag = SessionDrag(region: region, start: start, time: edge)
+            case .changed:
+                let time = SessionState.snap(state.time(at: CGPoint(x: location.x - grab, y: location.y), duration: duration))
+                if state.drag?.time != time {
+                    Haptics.tick()
+                    state.drag = SessionDrag(region: region, start: start, time: time)
                 }
-                .onEnded { value in
-                    state.drag = nil
-                    guard let lane = state.lane, !state.pinchedLately else { return }
-                    let time = SessionState.snap(state.time(at: value.location, duration: duration))
-                    state.studio.moveEdge(of: lane, part: region, start: start, to: time)
-                }
-        )
-        .onChange(of: held) { _, now in
-            if !now, active { state.drag = nil }
-        }
+            case .ended:
+                let time = state.drag?.time
+                state.drag = nil
+                guard let time, time != edge, let lane = state.lane, !state.pinchedLately else { return }
+                state.studio.moveEdge(of: lane, part: region, start: start, to: time)
+            case .cancelled:
+                state.drag = nil
+            }
+        })
         .accessibilityLabel(start ? "Start of the enabled part" : "End of the enabled part")
     }
 }
@@ -770,8 +821,8 @@ private struct SessionHandle: View {
 private struct SessionPlayhead: View {
     let state: SessionState
     let duration: Double
-    /// True while a finger is down, so that a slide that a pinch cancelled leaves the playhead where it was.
-    @GestureState private var held = false
+    /// How far right of the playhead the finger landed on the pill.
+    @State private var grab: CGFloat = 0
 
     var body: some View {
         let studio = state.studio
@@ -794,28 +845,28 @@ private struct SessionPlayhead: View {
                     .background(Theme.ink, in: .capsule)
                     .frame(width: 64, height: 32)
                     .contentShape(Rectangle())
-                    .gesture(scrubGesture)
+                    .gesture(SessionHoldDrag { phase, location in scrub(phase, location, x: x) })
                     .position(x: min(max(x, 30), state.width - 30), y: top + 9)
                     .accessibilityLabel("Playhead, \(timeText(time))")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .onChange(of: held) { _, now in
-            if !now { state.scrub = nil }
-        }
     }
 
-    private var scrubGesture: some Gesture {
-        DragGesture(minimumDistance: 1, coordinateSpace: .named("lines"))
-            .updating($held) { _, held, _ in held = true }
-            .onChanged { value in
-                if state.scrub == nil { Haptics.tap() }
-                state.scrub = time(at: value.location)
-            }
-            .onEnded { value in
-                if !state.pinchedLately { state.studio.seek(to: time(at: value.location)) }
-                state.scrub = nil
-            }
+    private func scrub(_ phase: SessionHoldDrag.Phase, _ location: CGPoint, x: CGFloat) {
+        switch phase {
+        case .began:
+            Haptics.tap()
+            grab = location.x - x
+            state.scrub = state.studio.position
+        case .changed:
+            state.scrub = time(at: CGPoint(x: location.x - grab, y: location.y))
+        case .ended:
+            if let time = state.scrub, time != state.studio.position, !state.pinchedLately { state.studio.seek(to: time) }
+            state.scrub = nil
+        case .cancelled:
+            state.scrub = nil
+        }
     }
 
     /// The time under a finger on the pill, which sits above the bars of its line.
