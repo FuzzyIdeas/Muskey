@@ -15,7 +15,7 @@ import Foundation
 struct NewRecordingIntent: AudioRecordingIntent, LiveActivityIntent {
     static let title: LocalizedStringResource = "New Recording"
     static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
-    /// The studio and the microphone are in the app.
+    /// The studio and the microphone are in the app, never in the extension that shows the control.
     static let allowedExecutionTargets: IntentExecutionTargets = [.main]
 
     init() {}
@@ -33,12 +33,14 @@ struct NewRecordingIntent: AudioRecordingIntent, LiveActivityIntent {
                 }
                 Logger.recording.info("New Recording: the microphone isn't allowed yet, opening the app")
                 try await continueInForeground(alwaysConfirm: false)
+                await QuickRecording.waitUntilActive()
                 background = false
             }
-            let outcome = QuickRecording.start(from: background ? "an intent in the background" : "an intent")
+            let outcome = QuickRecording.start(from: background ? "an intent in the background" : "an intent", closeOnFailure: background)
             if outcome == .failed, background, mode.canContinueInForeground {
                 Logger.recording.info("New Recording: the recording didn't start in the background, opening the app")
                 try await continueInForeground(alwaysConfirm: false)
+                await QuickRecording.waitUntilActive()
                 QuickRecording.start(from: "an intent, after opening the app")
             }
         #endif
@@ -51,7 +53,6 @@ struct NewRecordingIntent: AudioRecordingIntent, LiveActivityIntent {
 struct RecordingMarkIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Mark"
     static let isDiscoverable = false
-    static let allowedExecutionTargets: IntentExecutionTargets = [.main]
 
     init() {}
 

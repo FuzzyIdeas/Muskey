@@ -27,8 +27,10 @@ enum QuickRecording {
     /// Opens a new recording and records into it, with the recording screen up, so that it shows the recording when
     /// the app opens. The player pauses first, since the microphone would hear it. The recording's Live Activity starts
     /// before the microphone, because iOS stops a recording that an `AudioRecordingIntent` started without one.
+    /// `closeOnFailure` closes a recording that didn't start, with its activity, for an attempt in the background that
+    /// nobody sees.
     @discardableResult
-    static func start(from source: String) -> Outcome {
+    static func start(from source: String, closeOnFailure: Bool = false) -> Outcome {
         guard let model = AppModel.shared, let studio = model.studio else { return .refused }
         #if APPSTORE
             // The store build closes the recording screen while CarPlay is connected, as Record on the songs face does.
@@ -58,8 +60,7 @@ enum QuickRecording {
         } else {
             Logger.recording.info("New Recording from \(source, privacy: .public) waits for the microphone permission")
         }
-        if UIApplication.shared.applicationState == .background {
-            // Nobody sees the screen in the background, so a recording that didn't start closes again with its activity.
+        if closeOnFailure {
             studio.close()
             model.recordingScreen = false
         } else {
@@ -68,7 +69,16 @@ enum QuickRecording {
         return .failed
     }
 
-    /// The disk space left for the clips, which take about 690 MB an hour.
+    /// Waits until the app is in front, at most `timeout`: `continueInForeground` can return before it is.
+    static func waitUntilActive(timeout: Duration = .seconds(3)) async {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while UIApplication.shared.applicationState != .active, clock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    /// The disk space left for the clips, which take about 690 MB an hour in mono and twice that in stereo.
     private static var freeSpace: String {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let values = try? support.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
@@ -120,10 +130,15 @@ enum QuickActions {
 }
 
 /// The scene delegate of the app's windows, which SwiftUI creates beside its own and tells about a quick action picked
-/// while the app runs. A quick action that launches the app comes with the scene's connection options instead
-/// (`AppDelegate.application(_:configurationForConnecting:options:)`).
+/// while the app runs. A quick action that launches the app comes with the scene's connection options instead, here
+/// and in `AppDelegate.application(_:configurationForConnecting:options:)`, which UIKit calls only for a new scene
+/// session. Both may see the same action, which runs once.
 @MainActor
 final class MuskeySceneDelegate: NSObject, UIWindowSceneDelegate {
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        if let item = connectionOptions.shortcutItem { QuickActions.perform(item) }
+    }
+
     func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem) async -> Bool {
         QuickActions.perform(shortcutItem)
     }

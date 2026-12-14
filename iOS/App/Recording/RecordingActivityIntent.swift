@@ -8,7 +8,6 @@ import Foundation
 struct RecordingToggleIntent: LiveActivityIntent, AudioRecordingIntent {
     static let title: LocalizedStringResource = "Pause or Record"
     static let isDiscoverable = false
-    static let allowedExecutionTargets: IntentExecutionTargets = [.main]
 
     /// What the button showed when it was pressed: Pause, or Record. A button drawn before the latest update still
     /// does what it showed.
