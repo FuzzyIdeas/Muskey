@@ -5,14 +5,14 @@ import UIKit
 
 /// A new recording started away from the recording screen: by the Record control (Control Center, the Lock Screen, the
 /// Action button), the App Shortcut, or the Home Screen's quick action. All of them start it here, so they agree on
-/// what happens when a recording already runs and when the store build has CarPlay connected.
+/// what happens when a recording already runs and while CarPlay is connected.
 @MainActor
 enum QuickRecording {
     enum Outcome: Equatable {
         case recording
         /// A recording ran already and goes on: a new one would have cut it short.
         case alreadyRecording
-        /// Recording isn't possible now (no studio, or CarPlay connected in the store build).
+        /// Recording isn't possible now (no studio, or CarPlay connected).
         case refused
         /// The microphone didn't start, or waits for its permission.
         case failed
@@ -33,7 +33,7 @@ enum QuickRecording {
     static func start(from source: String, closeOnFailure: Bool = false) -> Outcome {
         guard let model = AppModel.shared, let studio = model.studio else { return .refused }
         #if APPSTORE
-            // The store build closes the recording screen while CarPlay is connected, as Record on the songs face does.
+            // The recording screen stays closed while CarPlay is connected, as Record on the songs face does.
             guard !model.carPlayConnected else {
                 Logger.recording.info("New Recording from \(source, privacy: .public) refused: CarPlay is connected")
                 return .refused

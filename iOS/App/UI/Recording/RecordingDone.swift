@@ -164,11 +164,14 @@ private struct SheetButton: View {
                 Image(systemName: icon)
                     .font(.system(size: 18, weight: .semibold))
                     .frame(height: 22)
+                // 12 points keeps Keep recording whole inside a third of the row on a 393 point wide iPhone, with the
+                // padding clear of the rounded corners.
                 Text(title)
-                    .font(Theme.font(13, .heavy))
+                    .font(Theme.font(12, .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
+            .padding(.horizontal, 8)
             .foregroundStyle(ink)
             .opacity(busy ? 0.5 : 1)
             .frame(maxWidth: .infinity)
