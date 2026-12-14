@@ -1149,7 +1149,7 @@ final class SongsPageTests: SongsFaceTestCase {
         XCTAssertTrue(app.buttons["replace-iphone"].appears(within: 3))
         XCTAssertTrue(app.buttons["replace-mac"].exists && app.buttons["backup-replace-iphone"].exists && app.buttons["backup-replace-mac"].exists)
         shot("settings-sync-mac-dialog")
-        app.buttons["Cancel"].firstMatch.tap()
+        app.buttons["replace-cancel"].tap()
         app.buttons["Close"].tap()
         waitForProbe("mac=Laptop|syncmac=Studio Mac")
         openSettings()
@@ -1189,7 +1189,9 @@ final class SongsPageTests: SongsFaceTestCase {
         XCTAssertTrue(albums.appears(within: 3))
         albums.tap()
         XCTAssertTrue(app.buttons["mac-folder.Daft Punk"].appears(within: 3))
-        app.navigationBars.buttons["Music"].tap()
+        // The back button, which iOS may name after the folder above or just Back.
+        let back = app.navigationBars.buttons["Music"]
+        (back.exists ? back : app.navigationBars.buttons.element(boundBy: 0)).tap()
         XCTAssertTrue(albums.appears(within: 3))
         albums.tap()
         XCTAssertTrue(app.buttons["mac-folder.Röyksopp"].appears(within: 3))
