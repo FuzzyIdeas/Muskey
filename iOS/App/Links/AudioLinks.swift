@@ -113,6 +113,7 @@
     /// Library/Caches/store-selftest.log and ended with a `DONE` line:
     /// - `--store-selftest=link --store-link=<url>` reads and downloads a link to an audio file
     /// - `--store-selftest=lyrics --store-lyrics=<path>` reads a saved answer of the Mac's `GET /api/lyrics`
+    /// - `--store-selftest=maclyrics --store-title=<title> --store-artist=<artist>` asks the paired Mac for lyrics
     @MainActor
     enum StoreSelfTest {
         static func startIfAsked() {
@@ -150,6 +151,16 @@
                 guard let path = value("--store-lyrics=") else { return log("FAIL no --store-lyrics") }
                 let data = try Data(contentsOf: URL(fileURLWithPath: path))
                 let answer = try JSONDecoder().decode(MacWire.FoundLyrics.self, from: data).answer
+                switch answer {
+                case let .found(lyrics):
+                    log("found \(lyrics.lines.count) lines, synced \(lyrics.timing == .synced), first \(lyrics.lines.first?.text ?? "")")
+                default: log("answer \(answer)")
+                }
+            case "maclyrics":
+                let title = value("--store-title=") ?? "Yesterday"
+                let artist = value("--store-artist=") ?? "The Beatles"
+                log("paired \(AppModel.shared?.macLink?.current != nil)")
+                let answer = await LiveLyricsService.macLyrics((title: title, artist: artist, album: nil, duration: nil))
                 switch answer {
                 case let .found(lyrics):
                     log("found \(lyrics.lines.count) lines, synced \(lyrics.timing == .synced), first \(lyrics.lines.first?.text ?? "")")
