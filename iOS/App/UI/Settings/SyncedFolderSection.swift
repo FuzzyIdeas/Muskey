@@ -1,0 +1,459 @@
+import SwiftUI
+
+/// Settings > Synced folder: one row, `[folder ▾] on [Mac ▾]`. The folder opens the folders of the Mac from its home
+/// folder, and the Mac is a menu of the paired Macs and None. Another folder or another Mac merges nothing: a sheet
+/// asks which side's files to keep, with a backup of the other side first if picked, and the Replace runs once picked.
+/// A stopped sync and a failed Replace show their reminders under the row. The text follows the List's font.
+struct SyncedFolderSection: View {
+    let state: SongsState
+    @Environment(AppModel.self) private var model
+    @State private var sheet: SyncSheet?
+    /// The folder picked in the folders sheet, which asks which side's files to keep once that sheet is gone.
+    @State private var picked: SyncChoice?
+    @State private var answeringSync = false
+
+    enum SyncSheet: Identifiable {
+        case folders
+        case replace(SyncChoice)
+
+        var id: String {
+            switch self {
+            case .folders: "folders"
+            case let .replace(choice): "replace.\(choice.mac.id).\(choice.folder ?? "")"
+            }
+        }
+    }
+
+    struct SyncChoice: Equatable {
+        var mac: MacInfo
+        /// The picked folder's path on the Mac, or nil when another Mac was picked with its own folder.
+        var folder: String?
+        var folderName: String
+    }
+
+    var body: some View {
+        let _ = state.version
+        Section {
+            // The sheets hang from the row, not the Section, which would hand them to each of its rows. One sheet
+            // modifier shows both, so the question waits until the folders are gone.
+            row
+                .sheet(item: $sheet, onDismiss: {
+                    if let picked {
+                        self.picked = nil
+                        sheet = .replace(picked)
+                    }
+                }) { sheet in
+                    switch sheet {
+                    case .folders: browser
+                    case let .replace(choice): SyncReplaceSheet(choice: choice) { source, backup in run(choice, from: source, backup: backup) }
+                    }
+                }
+                .task { await openForScreenshot() }
+            if let mac = model.mac {
+                replaceReminder(mac)
+                if let stop = mac.syncStop { syncStopRow(stop, replacing: mac.syncReplace != nil) }
+            }
+        } header: {
+            SongsHeader("Synced folder")
+        }
+    }
+
+    @ViewBuilder private var browser: some View {
+        if let mac = model.mac?.syncMac {
+            SyncFolderBrowser(mac: mac) { folder in
+                // The folder that syncs already changes nothing.
+                if folder.path != folder.synced || model.settings.syncedFolder == nil {
+                    picked = SyncChoice(mac: mac, folder: folder.path, folderName: folder.name)
+                }
+            }
+            .environment(model)
+        }
+    }
+
+    /// With mocks, `--synced-open=folders` opens the folders of the Mac and `--synced-open=replace` the question for the
+    /// Albums folder, for a screenshot without a UI test.
+    private func openForScreenshot() async {
+        guard SongsTestProbe.enabled, let open = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--synced-open=") })?.dropFirst(14),
+              let mac = model.mac?.syncMac
+        else { return }
+        try? await Task.sleep(for: .milliseconds(600))
+        if open == "folders" { sheet = .folders }
+        if open == "replace" { sheet = .replace(SyncChoice(mac: mac, folder: "/Users/alex/Music/Albums", folderName: "Albums")) }
+    }
+
+    private func run(_ choice: SyncChoice, from source: SyncSource, backup: Bool) {
+        Haptics.tap()
+        model.mac?.replaceSync(with: choice.mac, folder: choice.folder, from: source, backup: backup)
+        sheet = nil
+        state.version += 1
+    }
+
+    // MARK: The row
+
+    private var row: some View {
+        let mac = model.mac
+        let syncMac = mac?.syncMac
+        return HStack(spacing: 8) {
+            Button {
+                Haptics.tap()
+                sheet = .folders
+            } label: {
+                SyncPickerLabel(symbol: "folder", text: folderName)
+            }
+            .buttonStyle(SongsPressStyle())
+            .disabled(syncMac == nil)
+            .accessibilityLabel("Folder")
+            .accessibilityValue(folderName)
+            .accessibilityIdentifier("sync-folder")
+            Text("on")
+                .foregroundStyle(Theme.muted.opacity(0.7))
+                .accessibilityHidden(true)
+            Menu {
+                if let mac {
+                    Picker("Mac", selection: Binding(get: { syncMac?.id ?? "" }, set: { pick($0, on: mac) })) {
+                        ForEach(mac.macs) { info in
+                            Label(info.name, systemImage: (mac.kind(of: info) ?? .desktop).symbol).tag(info.id)
+                        }
+                        Text("None").tag("")
+                    }
+                    .pickerStyle(.inline)
+                }
+            } label: {
+                SyncPickerLabel(symbol: syncMac.flatMap { mac?.kind(of: $0) }.map(\.symbol), text: syncMac?.name ?? "None")
+            }
+            .disabled(mac?.macs.isEmpty ?? true)
+            .accessibilityLabel("Mac")
+            .accessibilityValue(syncMac?.name ?? "None")
+            .accessibilityIdentifier("sync-mac")
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 40)
+        .listRowBackground(Theme.card)
+    }
+
+    /// Another Mac with a folder asks first. A Mac without a synced folder has nothing to replace, and None stops the
+    /// sync, so neither asks.
+    private func pick(_ id: String, on mac: MacService) {
+        Haptics.tick()
+        guard id != mac.syncMac?.id else { return }
+        if let info = mac.macs.first(where: { $0.id == id }) {
+            if let name = mac.syncFolderName(of: info), !name.isEmpty {
+                sheet = .replace(SyncChoice(mac: info, folder: nil, folderName: name))
+            } else {
+                mac.setSyncMac(info)
+            }
+        } else {
+            mac.setSyncMac(nil)
+        }
+        state.version += 1
+    }
+
+    /// The folder of a Replace that runs or waits, or else the folder of the last sync.
+    private var folderName: String {
+        _ = state.version
+        if let mac = model.mac, let replace = mac.syncReplace {
+            if let folder = replace.folder { return (folder as NSString).lastPathComponent }
+            if let info = mac.syncMac, let name = mac.syncFolderName(of: info), !name.isEmpty { return name }
+        }
+        guard model.mac?.syncMac != nil, let folder = model.settings.syncedFolder, !folder.isEmpty else { return "None" }
+        return (folder as NSString).lastPathComponent
+    }
+
+    // MARK: Reminders
+
+    /// While a Replace runs, a Syncing pill. After it failed, a red pill with Retry and ✕.
+    @ViewBuilder private func replaceReminder(_ mac: MacService) -> some View {
+        if mac.syncReplace != nil, mac.replacing || mac.syncReplaceFailure != nil {
+            HStack(spacing: 8) {
+                if let failure = mac.syncReplaceFailure {
+                    Pill(text: failure == .backup ? "Backup failed" : "Sync failed", tint: Theme.redTint, textColor: Theme.redText)
+                        .accessibilityIdentifier("replace-failed")
+                    SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) {
+                        Haptics.tap()
+                        mac.retrySyncReplace()
+                        state.version += 1
+                    }
+                    .accessibilityIdentifier("replace-retry")
+                    SongsDismissButton {
+                        Haptics.tap()
+                        mac.dismissSyncReplaceFailure()
+                        state.version += 1
+                    }
+                } else {
+                    Pill(text: "Syncing", tint: Theme.honeyTint, textColor: Theme.honeyText)
+                        .accessibilityIdentifier("replace-running")
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 4)
+            .listRowBackground(Theme.card)
+        }
+    }
+
+    /// A sync that would delete many files stopped before doing anything: how many it would delete on each side, and
+    /// the answers that run it again. After a Replace, Keep Files is left out, since keeping the files would copy them
+    /// back and merge the two folders.
+    private func syncStopRow(_ stop: SyncStop, replacing: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Pill(text: "Sync stopped", tint: Theme.redTint, textColor: Theme.redText)
+                .padding(.top, 4)
+            LabeledContent("Files to delete") {
+                HStack(spacing: 6) {
+                    if !stop.onIPhone.isEmpty { Pill(text: "\(spacedCount(stop.onIPhone.count)) on \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")") }
+                    if !stop.onMac.isEmpty { Pill(text: "\(spacedCount(stop.onMac.count)) on \(model.mac?.syncMac?.name ?? "Mac")") }
+                }
+            }
+            HStack(spacing: 8) {
+                SongsCapsuleButton(title: stop.count == 1 ? "Delete 1 File" : "Delete \(spacedCount(stop.count)) Files", tint: Theme.redTint,
+                                   textColor: Theme.redText) { answerSyncStop(remove: true) }
+                    .accessibilityIdentifier("sync-delete")
+                if !replacing {
+                    SongsCapsuleButton(title: "Keep Files") { answerSyncStop(remove: false) }
+                        .accessibilityIdentifier("sync-keep")
+                }
+                SongsDismissButton {
+                    Haptics.tap()
+                    model.mac?.dismissSyncStop()
+                    state.version += 1
+                }
+                Spacer(minLength: 0)
+            }
+            .disabled(answeringSync)
+            .padding(.bottom, 4)
+        }
+        .listRowBackground(Theme.card)
+    }
+
+    private func answerSyncStop(remove: Bool) {
+        guard let mac = model.mac, !answeringSync else { return }
+        Haptics.tap()
+        answeringSync = true
+        Task {
+            try? await mac.answerSyncStop(remove: remove)
+            answeringSync = false
+            state.version += 1
+        }
+    }
+}
+
+/// Which side's files to keep after another folder or another Mac was picked: four choices and Cancel. A
+/// sheet instead of a confirmation dialog, because the dialog cuts each choice to one line and drops the middle of it.
+/// The two choices that replace without a backup first are red, since files go to the Trash on the side they replace.
+private struct SyncReplaceSheet: View {
+    let choice: SyncedFolderSection.SyncChoice
+    let run: (SyncSource, Bool) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var height: CGFloat = 360
+
+    var body: some View {
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+        let folder = "“\(choice.folderName)”", mac = "“\(choice.mac.name)”"
+        VStack(spacing: 10) {
+            Text("Sync \(folder) on \(mac)")
+                .fontWeight(.semibold)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(Theme.ink)
+                .padding(.bottom, 6)
+                .accessibilityAddTraits(.isHeader)
+            option("Replace \(device) files with the contents of \(folder) on \(mac)", red: true, id: "replace-iphone") { run(.mac, false) }
+            option("Replace \(folder)’s contents on \(mac) with the files from this \(device)", red: true, id: "replace-mac") { run(.iPhone, false) }
+            option("Backup this \(device)’s files then replace with the contents of \(folder) on \(mac)", id: "backup-replace-iphone") { run(.mac, true) }
+            option("Backup \(folder)’s contents on \(mac) then replace with the files from this \(device)", id: "backup-replace-mac") { run(.iPhone, true) }
+            Button {
+                Haptics.tick()
+                dismiss()
+            } label: {
+                Text("Cancel")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(SongsPressStyle())
+            .foregroundStyle(Theme.muted)
+            .accessibilityIdentifier("replace-cancel")
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 28)
+        .padding(.bottom, 12)
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .presentationDetents([.height(height)])
+        .presentationSizing(.form.fitted(horizontal: false, vertical: true))
+        .presentationBackground(Theme.background)
+        .presentationDragIndicator(.visible)
+    }
+
+    private func option(_ title: String, red: Bool = false, id: String, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
+            Text(title)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(SongsPressStyle())
+        .foregroundStyle(red ? Theme.redText : Theme.honeyText)
+        .accessibilityIdentifier(id)
+    }
+}
+
+/// A picker's face on the Synced folder row: a muted symbol, the value in the tint, and the up and down chevron that a
+/// menu picker shows.
+private struct SyncPickerLabel: View {
+    let symbol: String?
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .foregroundStyle(Theme.muted.opacity(0.75))
+                    .accessibilityHidden(true)
+            }
+            Text(text)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .foregroundStyle(Theme.honeyText)
+            Image(systemName: "chevron.up.chevron.down")
+                .imageScale(.small)
+                .foregroundStyle(Theme.honeyText.opacity(0.8))
+                .accessibilityHidden(true)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+/// The folders of the Mac, starting at its home folder: a tap goes into a folder, the back button goes up, and Use This
+/// Folder picks the folder that shows. The home folder itself can't be picked.
+struct SyncFolderBrowser: View {
+    let mac: MacInfo
+    let pick: (MacWire.Folders) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var path: [String] = []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            SyncFolderPage(mac: mac, path: nil, pick: use, close: { dismiss() })
+                .navigationDestination(for: String.self) { folder in
+                    SyncFolderPage(mac: mac, path: folder, pick: use, close: { dismiss() })
+                }
+        }
+        .tint(Theme.honeyText)
+        .presentationBackground(Theme.background)
+        .presentationDragIndicator(.visible)
+    }
+
+    private func use(_ folder: MacWire.Folders) {
+        pick(folder)
+        dismiss()
+    }
+}
+
+private struct SyncFolderPage: View {
+    let mac: MacInfo
+    let path: String?
+    let pick: (MacWire.Folders) -> Void
+    let close: () -> Void
+    @Environment(AppModel.self) private var model
+    @State private var listing: MacWire.Folders?
+    @State private var failure: String?
+    @State private var attempt = 0
+
+    var body: some View {
+        List {
+            if let listing {
+                if listing.folders.isEmpty {
+                    Text("No folders")
+                        .foregroundStyle(Theme.muted.opacity(0.8))
+                        .listRowBackground(Theme.card)
+                }
+                ForEach(listing.folders, id: \.path) { folder in
+                    NavigationLink(value: folder.path) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "folder")
+                                .foregroundStyle(Theme.muted.opacity(0.75))
+                                .accessibilityHidden(true)
+                            Text(folder.name)
+                                .lineLimit(1)
+                                .foregroundStyle(Theme.ink)
+                            Spacer(minLength: 6)
+                            if folder.path == listing.synced {
+                                Image(systemName: "checkmark")
+                                    .imageScale(.small)
+                                    .foregroundStyle(Theme.honeyText)
+                                    .accessibilityLabel("Synced")
+                            }
+                        }
+                    }
+                    .listRowBackground(Theme.card)
+                    .accessibilityIdentifier("mac-folder.\(folder.name)")
+                }
+            } else if let failure {
+                HStack(spacing: 8) {
+                    Pill(text: failure, tint: Theme.redTint, textColor: Theme.redText)
+                    SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) {
+                        Haptics.tap()
+                        attempt += 1
+                    }
+                    .accessibilityIdentifier("folders-retry")
+                    Spacer(minLength: 0)
+                }
+                .listRowBackground(Theme.card)
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(Theme.background)
+        .foregroundStyle(Theme.ink)
+        .navigationTitle(listing?.name ?? path.map { ($0 as NSString).lastPathComponent } ?? "")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(role: .close, action: close)
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            Button {
+                guard let listing else { return }
+                Haptics.tap()
+                pick(listing)
+            } label: {
+                Text("Use This Folder")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.glassProminent)
+            .tint(SongsPalette.honey)
+            .foregroundStyle(SongsPalette.honeyInk)
+            .disabled(listing?.usable != true)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 8)
+            .accessibilityIdentifier("use-folder")
+        }
+        .task(id: attempt) { await load() }
+    }
+
+    private func load() async {
+        guard let service = model.mac else { return }
+        failure = nil
+        do {
+            listing = try await service.folders(at: path, on: mac)
+        } catch {
+            if let known = SongsFailure.of(error), known == .notReachable || known == .pairAgain {
+                failure = known.text
+            } else if error.localizedDescription.hasPrefix("No access") {
+                failure = "No access"
+            } else {
+                failure = "Listing failed"
+            }
+        }
+    }
+}

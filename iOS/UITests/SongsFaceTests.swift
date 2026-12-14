@@ -1129,8 +1129,8 @@ final class SongsPageTests: SongsFaceTestCase {
     }
 
     /// The Mac that the folder syncs with is picked apart from the Mac that is browsed: a tap on another Mac in Macs
-    /// leaves the sync where it was. Another Mac in Synced folder > Mac asks first, Cancel keeps the Mac that syncs,
-    /// and None stops the sync without asking.
+    /// leaves the sync where it was. Another Mac in the Synced folder row asks which side's files to keep, Cancel keeps
+    /// the Mac that syncs, a choice moves the sync, and None stops it without asking.
     func testSyncMacIsPickedApartFromTheBrowsedMac() {
         launch("library", ["--synced-folder"])
         openSettings()
@@ -1141,28 +1141,69 @@ final class SongsPageTests: SongsFaceTestCase {
         let picker = app.buttons["sync-mac"]
         if !picker.isHittable { app.swipeUp() }
         XCTAssertTrue(picker.appears(within: 3))
+        shot("settings-sync-row")
         picker.tap()
+        XCTAssertTrue(app.buttons["Laptop"].firstMatch.appears(within: 3))
+        shot("settings-sync-mac-menu")
         app.buttons["Laptop"].firstMatch.tap()
-        let alert = app.alerts["Sync with “Laptop”?"]
-        XCTAssertTrue(alert.appears(within: 3))
-        shot("settings-sync-mac-alert")
-        alert.buttons["Cancel"].tap()
+        XCTAssertTrue(app.buttons["replace-iphone"].appears(within: 3))
+        XCTAssertTrue(app.buttons["replace-mac"].exists && app.buttons["backup-replace-iphone"].exists && app.buttons["backup-replace-mac"].exists)
+        shot("settings-sync-mac-dialog")
+        app.buttons["Cancel"].firstMatch.tap()
         app.buttons["Close"].tap()
         waitForProbe("mac=Laptop|syncmac=Studio Mac")
         openSettings()
         if !app.buttons["sync-mac"].isHittable { app.swipeUp() }
         app.buttons["sync-mac"].tap()
         app.buttons["Laptop"].firstMatch.tap()
-        app.alerts["Sync with “Laptop”?"].buttons["Sync with Laptop"].tap()
+        XCTAssertTrue(app.buttons["replace-iphone"].appears(within: 3))
+        app.buttons["replace-iphone"].tap()
         app.buttons["Close"].tap()
         waitForProbe("mac=Laptop|syncmac=Laptop")
         openSettings()
         if !app.buttons["sync-mac"].isHittable { app.swipeUp() }
         app.buttons["sync-mac"].tap()
         app.buttons["None"].firstMatch.tap()
-        XCTAssertFalse(app.alerts.firstMatch.exists)
+        XCTAssertFalse(app.buttons["replace-iphone"].waitForExistence(timeout: 1))
         app.buttons["Close"].tap()
         waitForProbe("mac=Laptop|syncmac=|")
+    }
+
+    /// The folder of the Synced folder row opens the Mac's folders at its home folder, which can't be picked. A tap goes
+    /// into a folder, the back button goes up, and Use This Folder asks which side's files to keep. A choice shows
+    /// Syncing until the picked folder syncs.
+    func testSyncedFolderIsPickedFromTheMacsFolders() {
+        launch("library", ["--synced-folder"])
+        openSettings()
+        let folder = app.buttons["sync-folder"]
+        if !folder.isHittable { app.swipeUp() }
+        XCTAssertTrue(folder.appears(within: 3))
+        XCTAssertEqual(folder.value as? String, "Music")
+        folder.tap()
+        let music = app.buttons["mac-folder.Music"]
+        XCTAssertTrue(music.appears(within: 3))
+        XCTAssertFalse(app.buttons["use-folder"].isEnabled)
+        shot("settings-sync-folders-home")
+        music.tap()
+        let albums = app.buttons["mac-folder.Albums"]
+        XCTAssertTrue(albums.appears(within: 3))
+        albums.tap()
+        XCTAssertTrue(app.buttons["mac-folder.Daft Punk"].appears(within: 3))
+        app.navigationBars.buttons["Music"].tap()
+        XCTAssertTrue(albums.appears(within: 3))
+        albums.tap()
+        XCTAssertTrue(app.buttons["mac-folder.Röyksopp"].appears(within: 3))
+        XCTAssertTrue(app.buttons["use-folder"].isEnabled)
+        app.buttons["use-folder"].tap()
+        let backup = app.buttons["backup-replace-iphone"]
+        XCTAssertTrue(backup.appears(within: 3))
+        shot("settings-sync-folder-dialog")
+        backup.tap()
+        XCTAssertTrue(app.staticTexts["Syncing"].appears(within: 2))
+        XCTAssertEqual(folder.value as? String, "Albums")
+        let synced = NSPredicate(format: "value == %@", "Albums")
+        XCTAssertTrue(app.staticTexts["Syncing"].waitForNonExistence(timeout: 6))
+        XCTAssertTrue(synced.evaluate(with: folder))
     }
 }
 
