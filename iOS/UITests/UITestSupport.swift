@@ -3,9 +3,12 @@ import XCTest
 extension XCUIApplication {
     /// The app with the mocks and `arguments`. UI tests turn its animations off with `--no-animations`, unless a test
     /// passes `--animations` because it checks an animation itself.
+    /// A mock launch. The tests were written for the grid in A–Z, so Album view starts at Automatic unless a test
+    /// passes its own `--album-view=`; `--album-view=default` keeps the app's default, which no mock value matches.
     static func mock(_ arguments: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--mock"] + arguments + (arguments.contains("--animations") ? [] : ["--no-animations"])
+        let view = arguments.contains { $0.hasPrefix("--album-view=") } ? [] : ["--album-view=automatic"]
+        app.launchArguments = ["--mock"] + arguments + view + (arguments.contains("--animations") ? [] : ["--no-animations"])
         return app
     }
 }

@@ -40,6 +40,21 @@ final class SongsAlbumViewTests: SongsFaceTestCase {
         }
     }
 
+    /// An iPhone that never picked an Album view shows the vinyl cabinet in A–Z, with its tile picked in Settings.
+    func testCabinetIsTheDefault() {
+        launch("library", ["--albums=30", "--album-view=default"])
+        waitForProbe("view=cabinet")
+        XCTAssertTrue(sleeveFlow.appears(within: 4))
+        XCTAssertFalse(gridShows)
+        openControls()
+        XCTAssertEqual(app.buttons["albums-order"].value as? String, "A–Z")
+        closeControls()
+        openSettings()
+        reveal(app.buttons["album-view-tile.cabinet"])
+        XCTAssertTrue(app.buttons["album-view-tile.cabinet"].isSelected)
+        XCTAssertEqual(app.staticTexts["album-view-line"].label, "Vinyl cabinet in every order")
+    }
+
     func testCabinetInEveryOrder() {
         launch("library", ["--albums=30", "--album-view=cabinet"])
         waitForProbe("view=cabinet")

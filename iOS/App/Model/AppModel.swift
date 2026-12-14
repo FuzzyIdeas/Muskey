@@ -76,7 +76,8 @@ final class AppSettings {
     var carPlayAlbums: AlbumOrder { didSet { save("carPlayAlbums", carPlayAlbums.rawValue) } }
     /// The order of the albums on the songs face, set from the albums' heading.
     var songsAlbums: AlbumOrder { didSet { save("songsAlbums", songsAlbums.rawValue) } }
-    /// The grid or the vinyl cabinet on the songs face, or the one that suits the order.
+    /// The grid or the vinyl cabinet on the songs face, or the one that suits the order. The vinyl cabinet when nothing
+    /// was picked, since a value is only stored once the setting changes.
     var albumView: AlbumView { didSet { save("albumView", albumView.rawValue) } }
     /// Songs of a Mac's folders are copied to the iPhone as they play, or only streamed from the Mac.
     var macSongs: MacSongs { didSet { save("macSongs", macSongs.rawValue) } }
@@ -102,7 +103,7 @@ final class AppSettings {
         syncedFolder = defaults.string(forKey: "syncedFolder")
         carPlayAlbums = AlbumOrder(rawValue: defaults.string(forKey: "carPlayAlbums") ?? "") ?? .smart
         songsAlbums = AlbumOrder(rawValue: defaults.string(forKey: "songsAlbums") ?? "") ?? .alphabetical
-        albumView = AlbumView(rawValue: defaults.string(forKey: "albumView") ?? "") ?? .automatic
+        albumView = AlbumView(rawValue: defaults.string(forKey: "albumView") ?? "") ?? .cabinet
         macSongs = MacSongs(rawValue: defaults.string(forKey: "macSongs") ?? "") ?? .download
         setupShown = defaults.bool(forKey: "setupShown")
         transcribeSeen = defaults.integer(forKey: "transcribeSeen")
