@@ -92,6 +92,11 @@ final class BackgroundWork {
         observers.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.cameToFront() }
         })
+        // The app is still in the background state while it hears that it enters the front, and iOS takes a task only
+        // in front: the task for the jobs left is asked for once the app is active.
+        observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.ask() }
+        })
         if Self.testRefusesGPU { ModelCompute.simulateRefusal { SeparationLimits.gpuRefused } }
     }
 
