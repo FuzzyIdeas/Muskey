@@ -450,6 +450,8 @@ final class Library {
             let values = try? file.resourceValues(forKeys: keys)
             guard values?.isRegularFile != false else { continue }
             let rel = String(file.standardizedFileURL.path.dropFirst(rootPath.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            // The backups of a Replace are copies of songs that the library lists already.
+            if rel.hasPrefix(LocalFolder.backupsName + "/") { continue }
             let size = Int64(values?.fileSize ?? 0)
             let modified = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
             created[rel] = values?.creationDate

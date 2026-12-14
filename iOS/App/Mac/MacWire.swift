@@ -15,6 +15,8 @@ enum MacWire {
         var syncFolder: String?
         /// Missing on Macs that can't separate songs for the iPhone.
         var compute: Compute?
+        /// What kind of Mac it is (`MacKind`). Missing from older Macs.
+        var kind: String?
     }
 
     /// How fast the Mac separates a song, and whether it separates one now.
@@ -235,6 +237,32 @@ enum MacWire {
         var stemVolumes: [String: Double]?
         /// How far the Mac separated the song that plays, while it separates it. Missing on older Macs.
         var separating: Double?
+    }
+
+    /// `GET /api/sync/folders`: the folders of a folder of the Mac's home folder, for the folder picker of Settings >
+    /// Synced folder. Paths have their links followed.
+    struct Folders: Codable, Equatable, Sendable {
+        struct Folder: Codable, Hashable, Sendable {
+            var name: String
+            var path: String
+        }
+
+        var path: String
+        var name: String
+        var home: String
+        /// Nil for the home folder.
+        var parent: String?
+        var folders: [Folder]
+        /// The Mac's Synced folder, or nil without one.
+        var synced: String?
+        /// False for the home folder, which can't be the Synced folder.
+        var usable: Bool
+    }
+
+    /// `POST /api/sync/folder`: the folder that became the Synced folder.
+    struct SyncFolderSet: Codable, Sendable {
+        var name: String
+        var path: String
     }
 
     /// `GET /api/sync`: the files of the Mac's Synced folder and the tombstones of the removed ones.

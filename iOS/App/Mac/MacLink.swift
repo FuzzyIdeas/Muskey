@@ -77,6 +77,10 @@ final class MacLink: MacService {
     /// Settings > Synced folder > Mac, after its alert: the next sync runs with this Mac, or no sync runs with nil.
     func setSyncMac(_ mac: MacInfo?) {
         guard mac?.id != syncMacID else { return }
+        // A new choice takes the place of a Replace that didn't finish, which stops at its next file.
+        if syncReplace != nil { syncTask?.cancel() }
+        keepReplace(nil)
+        syncReplaceFailure = nil
         syncMacID = mac?.id
         defaults.set(syncMacID, forKey: "macSync")
         stoppedSync = nil
@@ -157,6 +161,14 @@ final class MacLink: MacService {
     private var syncTask: Task<Void, Error>?
     private var lastSync: Date?
     private var hasSyncedFolder = false
+    /// What each Mac said in its last hello about its kind and the name of its Synced folder (empty for none), by id.
+    private var kinds: [String: String]
+    private var syncFolderNames: [String: String]
+    /// The Replace picked in Settings > Synced folder, kept in the defaults until a run of it finishes. While it is
+    /// there, every sync runs it instead of a two-way sync, so the two folders are never merged.
+    private(set) var syncReplace: SyncReplace?
+    private(set) var syncReplaceFailure: SyncReplaceFailure?
+    var replacing: Bool { syncReplace != nil && syncTask != nil }
     private var ticker: Timer?
     private var refreshing: Task<Void, Never>?
 
@@ -175,6 +187,9 @@ final class MacLink: MacService {
         computes = (UserDefaults.standard.data(forKey: "macComputes")).flatMap { try? JSONDecoder().decode([String: MacWire.Compute].self, from: $0) } ?? [:]
         sentForStems = UserDefaults.standard.stringArray(forKey: "macSentForStems") ?? []
         hasSyncedFolder = UserDefaults.standard.bool(forKey: "macHasSyncedFolder")
+        kinds = UserDefaults.standard.dictionary(forKey: "macKinds") as? [String: String] ?? [:]
+        syncFolderNames = UserDefaults.standard.dictionary(forKey: "macSyncFolders") as? [String: String] ?? [:]
+        syncReplace = UserDefaults.standard.data(forKey: "syncReplace").flatMap { try? JSONDecoder().decode(SyncReplace.self, from: $0) }
         if let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--mac-copy-delay=") }) {
             copyDelay = Double(arg.dropFirst("--mac-copy-delay=".count)) ?? 0
         }
@@ -235,6 +250,7 @@ final class MacLink: MacService {
         var mac = try MacPairing.parse(url)
         switch await Self.probe(candidates(for: mac), key: mac.key, session: session) {
         case let .found(route, hello):
+            remember(hello)
             mac = Self.adopting(hello, into: mac)
             routes[mac.id] = route
             statuses[mac.id] = .connected
@@ -274,6 +290,10 @@ final class MacLink: MacService {
         try? FileManager.default.removeItem(at: Self.listingURL(mac.id))
         saveMacs()
         if current?.id == mac.id { current = macs.first }
+        if syncReplace?.macID == mac.id {
+            keepReplace(nil)
+            syncReplaceFailure = nil
+        }
         if mac.id == syncMacID {
             stoppedSync = nil
             dismissedSync = nil
@@ -416,6 +436,7 @@ final class MacLink: MacService {
     }
 
     private func update(_ mac: MacInfo, with hello: MacWire.Hello) {
+        remember(hello)
         guard let index = macs.firstIndex(where: { $0.id == mac.id }) else { return }
         if computes[hello.id] != hello.compute {
             computes[hello.id] = hello.compute
@@ -1484,6 +1505,7 @@ final class MacLink: MacService {
     }
 
     private func runSync() async throws {
+        if let replace = syncReplace { return try await runReplace(replace) }
         var state = SyncState.load()
         // An iPhone that never synced syncs with the Mac that is browsed, which keeps the sync from then on.
         let first = syncMacID == nil && state.bases.isEmpty ? current : nil
@@ -1521,6 +1543,166 @@ final class MacLink: MacService {
         lastSync = Date()
         if !report.actions.isEmpty { await AppModel.shared?.library.scanLocal() }
         if let failure = report.failures.first { throw failure.error }
+    }
+
+    // MARK: Replace
+
+    private func remember(_ hello: MacWire.Hello) {
+        var changed = false
+        if let kind = hello.kind, kinds[hello.id] != kind {
+            kinds[hello.id] = kind
+            defaults.set(kinds, forKey: "macKinds")
+            changed = true
+        }
+        let folder = hello.syncFolder ?? ""
+        if syncFolderNames[hello.id] != folder {
+            syncFolderNames[hello.id] = folder
+            defaults.set(syncFolderNames, forKey: "macSyncFolders")
+            changed = true
+        }
+        if changed { onChange?() }
+    }
+
+    func kind(of mac: MacInfo) -> MacKind? { kinds[mac.id].flatMap(MacKind.init) }
+
+    func syncFolderName(of mac: MacInfo) -> String? { syncFolderNames[mac.id] }
+
+    /// A person opened a folder in the picker, so a Mac that didn't answer the last probe is asked too.
+    func folders(at path: String?, on mac: MacInfo) async throws -> MacWire.Folders {
+        try await get("/api/sync/folders", query: path.map { [URLQueryItem(name: "path", value: $0)] } ?? [], mac: mac, timeout: 15, asks: true)
+    }
+
+    private func keepReplace(_ replace: SyncReplace?) {
+        syncReplace = replace
+        if let replace {
+            defaults.set(try? JSONEncoder().encode(replace), forKey: "syncReplace")
+        } else {
+            defaults.removeObject(forKey: "syncReplace")
+        }
+    }
+
+    /// One of the Replace choices of Settings > Synced folder, after another folder or another Mac was picked. The
+    /// Replace is kept before anything is asked of the Mac, so a sync that starts meanwhile can't merge the folders.
+    func replaceSync(with mac: MacInfo, folder: String?, from source: SyncSource, backup: Bool) {
+        keepReplace(SyncReplace(macID: mac.id, folder: folder, source: source, backup: backup))
+        syncReplaceFailure = nil
+        // A sync or an earlier Replace that is running stops at its next file.
+        syncTask?.cancel()
+        if syncMacID != mac.id {
+            syncMacID = mac.id
+            defaults.set(mac.id, forKey: "macSync")
+        }
+        stoppedSync = nil
+        dismissedSync = nil
+        syncAnswer = nil
+        setHasSyncedFolder(false)
+        AppModel.shared?.settings.syncedFolder = nil
+        onChange?()
+        let running = syncTask
+        Task {
+            _ = try? await running?.value
+            try? await sync()
+            onChange?()
+        }
+    }
+
+    func retrySyncReplace() {
+        guard syncReplace != nil else { return }
+        syncReplaceFailure = nil
+        onChange?()
+        Task {
+            try? await sync()
+            onChange?()
+        }
+    }
+
+    func dismissSyncReplaceFailure() {
+        syncReplaceFailure = nil
+        onChange?()
+    }
+
+    /// Runs the Replace: the Mac takes the picked folder, the side that gets replaced is backed up when that was
+    /// picked, and then `SyncRun` copies and removes files until both sides match the source. Each step that is done
+    /// is kept, so a Replace that is cut short goes on from there, and the Replace is dropped only once a run of it
+    /// finishes without a failure.
+    private func runReplace(_ picked: SyncReplace) async throws {
+        guard let mac = macs.first(where: { $0.id == picked.macID }) else {
+            keepReplace(nil)
+            throw Failure.noSyncMac
+        }
+        var replace = picked
+        var failure = SyncReplaceFailure.failed
+        // Each step is kept only while no other choice took this one's place, and a run whose choice was replaced
+        // stops before its next step.
+        func advance(_ next: SyncReplace) throws {
+            guard syncReplace == replace else { throw CancellationError() }
+            replace = next
+            keepReplace(next)
+        }
+        do {
+            if let folder = replace.folder, !replace.folderSet {
+                let set: MacWire.SyncFolderSet = try await post("/api/sync/folder", ["path": folder], mac: mac, asks: true)
+                var next = replace
+                next.folderSet = true
+                try advance(next)
+                syncFolderNames[mac.id] = set.name
+                defaults.set(syncFolderNames, forKey: "macSyncFolders")
+            }
+            var state = SyncState.load()
+            if replace.backup, !replace.backedUp {
+                failure = .backup
+                switch replace.source {
+                case .mac:
+                    let root = Library.folder, known = state.lastLocal
+                    try await Task.detached(priority: .userInitiated) {
+                        guard let scan = LocalFolder.scan(root, known: known) else { throw SyncFailure.unreadable }
+                        _ = try LocalFolder.backup(scan.files, from: root)
+                    }.value
+                case .iPhone:
+                    // A copy of a large folder can take a while on a disk that can't clone files.
+                    _ = try await call("/api/sync/backup", method: "POST", json: [:], mac: mac, timeout: 600, asks: true)
+                }
+                var next = replace
+                next.backedUp = true
+                try advance(next)
+                failure = .failed
+            }
+            try advance(replace)
+            let answer = syncAnswer
+            syncAnswer = nil
+            let report = try await SyncRun.run(root: Library.folder, remote: SyncRequests(link: self, mac: mac), state: &state, macID: mac.id,
+                                               macName: mac.name, answer: answer, replacing: replace.source)
+            setHasSyncedFolder(true)
+            if AppModel.shared?.settings.syncedFolder != report.folder { AppModel.shared?.settings.syncedFolder = report.folder }
+            if let stop = report.stop {
+                if stoppedSync != stop {
+                    stoppedSync = stop
+                    onChange?()
+                }
+                throw SyncFailure.stopped
+            }
+            if stoppedSync != nil {
+                stoppedSync = nil
+                dismissedSync = nil
+            }
+            state.save()
+            lastSync = Date()
+            if !report.actions.isEmpty { await AppModel.shared?.library.scanLocal() }
+            if let first = report.failures.first { throw first.error }
+            log.info("sync: replaced the files of the \(replace.source == .mac ? "iPhone" : "Mac", privacy: .public)")
+            if syncReplace == replace { keepReplace(nil) }
+            onChange?()
+        } catch SyncFailure.stopped {
+            throw SyncFailure.stopped
+        } catch {
+            log.error("sync: the replace failed: \(error.localizedDescription, privacy: .public)")
+            // Another choice made while this one ran takes its place, and this one's failure doesn't show on it.
+            if syncReplace == replace, !(error is CancellationError) {
+                syncReplaceFailure = failure
+                onChange?()
+            }
+            throw error
+        }
     }
 
     /// The sync's requests to the Mac's Synced folder.

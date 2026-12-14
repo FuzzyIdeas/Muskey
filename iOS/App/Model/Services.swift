@@ -205,6 +205,41 @@ struct MacInfo: Identifiable, Hashable, Codable, Sendable {
     var https: Bool
 }
 
+/// What kind of Mac a paired Mac is, as the Mac names it, for the symbol beside its name in Settings > Synced folder.
+enum MacKind: String, Codable, Sendable {
+    case laptop, imac, mini, studio, pro, desktop
+
+    var symbol: String {
+        switch self {
+        case .laptop: "macbook"
+        case .imac: "desktopcomputer"
+        case .mini: "macmini"
+        case .studio: "macstudio"
+        case .pro: "macpro.gen3"
+        case .desktop: "display"
+        }
+    }
+}
+
+/// A Replace picked in Settings > Synced folder after another folder or another Mac, kept until a run of it finishes,
+/// so a sync that is cut short runs it again rather than merging the two folders.
+struct SyncReplace: Codable, Equatable, Sendable {
+    var macID: String
+    /// The Mac's folder that becomes its Synced folder, by its path on the Mac, or nil when the Mac keeps its folder
+    /// because another Mac was picked.
+    var folder: String?
+    var source: SyncSource
+    var backup: Bool
+    /// The Mac took the folder.
+    var folderSet = false
+    var backedUp = false
+}
+
+/// Why the last run of a Replace failed: its backup, or anything after it.
+enum SyncReplaceFailure: Equatable, Sendable {
+    case backup, failed
+}
+
 enum MacStatus: Equatable, Sendable {
     case connected
     case connecting
@@ -249,6 +284,26 @@ protocol MacService: AnyObject {
     func answerSyncStop(remove: Bool) async throws
     /// Puts the reminder of a stopped sync away, until a sync stops for other files.
     func dismissSyncStop()
+    /// The kind of a Mac from its last answer, for its symbol, or nil from a Mac that doesn't name it.
+    func kind(of mac: MacInfo) -> MacKind?
+    /// The name of a Mac's Synced folder from its last answer: empty without one, nil when the Mac never said.
+    func syncFolderName(of mac: MacInfo) -> String?
+    /// The folders inside a folder of the Mac's home folder, or inside the home folder for nil, for the folder picker.
+    func folders(at path: String?, on mac: MacInfo) async throws -> MacWire.Folders
+    /// The Replace picked in Settings > Synced folder, until a run of it finishes.
+    var syncReplace: SyncReplace? { get }
+    /// A run of the Replace is going on.
+    var replacing: Bool { get }
+    /// Why the last run of the Replace failed, while its reminder shows.
+    var syncReplaceFailure: SyncReplaceFailure? { get }
+    /// Starts a Replace with `mac`, which becomes the Mac that the folder syncs with. `folder` becomes the Mac's Synced
+    /// folder first (nil keeps the Mac's folder), and with `backup` the side that gets replaced is copied to a dated
+    /// folder before anything changes.
+    func replaceSync(with mac: MacInfo, folder: String?, from source: SyncSource, backup: Bool)
+    /// Runs the Replace again after it failed.
+    func retrySyncReplace()
+    /// Puts the reminder of a failed Replace away. The Replace stays, and runs with the next sync.
+    func dismissSyncReplaceFailure()
     /// Add Album: the Mac downloads every song of an album or a playlist into its synced folder, tagged and with the
     /// album's cover, and the folder sync brings them over. `progress` gets each status until the album is added.
     func addAlbum(link: URL, progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus

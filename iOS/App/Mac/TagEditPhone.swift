@@ -12,7 +12,8 @@ enum TagEditPhone {
             roots: { [Library.folder] },
             skips: { url in
                 let parts = url.pathComponents
-                return parts.contains("Inbox") || parts.contains("Recordings") || parts.contains { $0.hasPrefix(".") }
+                return parts.contains("Inbox") || parts.contains("Recordings") || parts.contains(LocalFolder.backupsName)
+                    || parts.contains { $0.hasPrefix(".") }
             },
             isPlaying: { [weak model] url in
                 guard let model, let song = model.player.song, let file = model.fileOnPhone(of: song) else { return false }

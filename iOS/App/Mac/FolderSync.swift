@@ -54,6 +54,13 @@ enum SyncAction: Hashable, Sendable {
     }
 }
 
+/// The side whose files a Replace keeps, picked in Settings > Synced folder after another folder or another Mac: the
+/// other side ends with the same files. `mac` replaces the iPhone's files with the contents of the Mac's folder, and
+/// `iPhone` replaces the contents of the Mac's folder with the iPhone's files.
+enum SyncSource: String, Codable, Hashable, Sendable {
+    case mac, iPhone
+}
+
 /// A sync that would remove many files, held back until someone answers: the files that it would remove from the
 /// iPhone and from the Mac.
 struct SyncStop: Equatable, Sendable {
@@ -150,6 +157,49 @@ enum SyncPlanner {
 
     /// A name as a case-insensitive disk compares it.
     static func fold(_ path: String) -> String { path.lowercased() }
+
+    // MARK: Replace
+
+    /// Folders that a Replace leaves alone on both sides: the recordings, which are made on one side and live outside
+    /// the Mac's folder when it is in the Music folder, so the syncs after it copy the missing ones both ways.
+    static let replaceHeld = ["Recordings"]
+
+    /// What a Replace does: the side that isn't `source` ends with the files of `source`. A file that the other side
+    /// lacks or has with other content is copied over, replacing that side's copy, and a file that only the other side
+    /// has is removed from it. Tombstones and the last sync don't count. Held paths, and names that differ only by case
+    /// while one side lacks the other's spelling, are left alone, as in `plan`.
+    static func replace(local: [SyncEntry], remote: [SyncEntry], from source: SyncSource, held: [String] = []) -> [SyncAction] {
+        let l = Dictionary(local.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+        let r = Dictionary(remote.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+        let paths = Set(l.keys).union(r.keys)
+        var spellings: [String: Set<String>] = [:]
+        for path in paths { spellings[fold(path), default: []].insert(path) }
+        let holds = SyncHeld(held + replaceHeld)
+        var actions: [SyncAction] = []
+        for path in paths.sorted() {
+            if holds.holds(path) { continue }
+            if (spellings[fold(path)]?.count ?? 0) > 1, l[path] == nil || r[path] == nil { continue }
+            switch (l[path], r[path], source) {
+            case let (mine?, theirs?, _) where mine.hash == theirs.hash: continue
+            case (_, _?, .mac): actions.append(.download(path))
+            case (_?, nil, .mac): actions.append(.deleteLocal(path))
+            case (_?, _, .iPhone): actions.append(.upload(path))
+            case (nil, _?, .iPhone): actions.append(.deleteRemote(path))
+            case (nil, nil, _): continue
+            }
+        }
+        return actions
+    }
+
+    /// A Replace was asked for, so it removes as many files as it needs to without asking again, unless the side that
+    /// it copies from lists no files at all (outside the held folders): that is how a folder that is gone or empty by
+    /// mistake looks, and the Replace would leave the other side empty.
+    static func replaceStop(_ actions: [SyncAction], from source: SyncSource, localCount: Int, remoteCount: Int) -> SyncStop? {
+        guard (source == .mac ? remoteCount : localCount) == 0 else { return nil }
+        let onIPhone = actions.compactMap { if case let .deleteLocal(path) = $0 { path } else { nil } }
+        let onMac = actions.compactMap { if case let .deleteRemote(path) = $0 { path } else { nil } }
+        return onIPhone.isEmpty && onMac.isEmpty ? nil : SyncStop(onIPhone: onIPhone, onMac: onMac)
+    }
 
     // MARK: Moves
 
@@ -339,6 +389,8 @@ enum SyncFailure: LocalizedError {
     case incomplete
     /// The sync would remove many files and waits for an answer.
     case stopped
+    /// The disk lacks the space that a backup before a Replace needs.
+    case noRoomForBackup
 
     var errorDescription: String? {
         switch self {
@@ -346,6 +398,7 @@ enum SyncFailure: LocalizedError {
         case .changed: "The file changed since the listing"
         case .incomplete: "The file didn't arrive whole"
         case .stopped: "The sync would remove many files"
+        case .noRoomForBackup: "Not enough storage for the backup"
         }
     }
 }
@@ -379,6 +432,12 @@ enum LocalFolder {
         var held: [String] = []
         for case let url as URL in walker {
             guard let path = relative(url), !path.isEmpty, path != "Inbox", !path.hasPrefix("Inbox/") else { continue }
+            // The backups that a Replace makes stay on the iPhone, and the Mac's folder of that name stays on the Mac.
+            if path == LocalFolder.backupsName {
+                walker.skipDescendants()
+                held.append(path)
+                continue
+            }
             guard let values = try? url.resourceValues(forKeys: Set(keys)) else {
                 held.append(path)
                 continue
@@ -400,6 +459,55 @@ enum LocalFolder {
         }
         if errors.paths.contains("") { return nil }
         return LocalListing(files: entries.sorted { $0.path < $1.path }, held: held + errors.paths)
+    }
+
+    /// The folder of the iPhone's Muskey folder that holds the backups of a Replace, which the Files app shows. It is
+    /// left out of the sync and of the library.
+    static let backupsName = "Muskey Backups"
+
+    /// The time in the name of a backup folder: `2026-12-14 15.04.22`, the same in every region.
+    static func backupStamp(_ date: Date) -> String {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        return format.string(from: date)
+    }
+
+    /// Copies `files` of the folder `root` into a dated folder of Muskey Backups, before a Replace changes them.
+    /// Recordings are left out, since a Replace never touches them. Each file is cloned, which takes no storage until
+    /// one of the copies changes, or else copied once the disk is known to have room for every file, and checked by
+    /// its size before the backup counts as made. Gives the backup folder.
+    static func backup(_ files: [SyncEntry], from root: URL, now: Date = Date()) throws -> URL {
+        let fm = FileManager.default
+        let kept = files.filter { entry in !SyncHeld(SyncPlanner.replaceHeld).holds(entry.path) }
+        let folder = root.appendingPathComponent(backupsName, isDirectory: true)
+        var target = folder.appendingPathComponent(backupStamp(now), isDirectory: true)
+        var number = 2
+        while fm.fileExists(atPath: target.path) {
+            target = folder.appendingPathComponent("\(backupStamp(now)) \(number)", isDirectory: true)
+            number += 1
+        }
+        try fm.createDirectory(at: target, withIntermediateDirectories: true)
+        let total = kept.reduce(Int64(0)) { $0 + $1.size }
+        var roomChecked = false
+        for entry in kept {
+            guard let source = resolve(entry.path, in: root) else { throw SyncFailure.changed }
+            let copy = target.appendingPathComponent(entry.path)
+            try fm.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if clonefile(source.path, copy.path, 0) != 0 {
+                if !roomChecked {
+                    let free = (try? target.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
+                    if let free, free < total { throw SyncFailure.noRoomForBackup }
+                    roomChecked = true
+                }
+                try fm.copyItem(at: source, to: copy)
+            }
+            let size = (try? copy.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
+            let original = (try? source.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
+            guard size != nil, size == original else { throw SyncFailure.incomplete }
+        }
+        log.info("sync: backed up \(kept.count) files of the Muskey folder")
+        return target
     }
 
     /// The files of the folder, for the self-test's log.
@@ -580,8 +688,12 @@ enum SyncRun {
     ///
     /// Files moved after an edit of their tags are renamed on the other side first: the Mac's moves come with its
     /// listing, and the iPhone's own come from `moves` (`SyncJournal` when nil).
+    ///
+    /// With `source`, the run is a Replace (`SyncPlanner.replace`): the other side ends with the files of `source`,
+    /// and moves, tombstones and the last sync don't count. Its removals stop only when `source` lists no files.
     static func run(root: URL, remote: some SyncRemote, state: inout SyncState, macID: String, macName: String, answer: SyncAnswer? = nil,
-                    now: Date = Date(), moves: [SyncMove]? = nil, recycle: @escaping (URL) throws -> URL? = LocalFolder.recycle) async throws -> SyncReport {
+                    now: Date = Date(), moves: [SyncMove]? = nil, replacing source: SyncSource? = nil,
+                    recycle: @escaping (URL) throws -> URL? = LocalFolder.recycle) async throws -> SyncReport {
         var listing = try await remote.list()
         let known = state.lastLocal
         guard var scan = await Task.detached(priority: .utility, operation: { LocalFolder.scan(root, known: known) }).value else {
@@ -593,12 +705,14 @@ enum SyncRun {
         var base = state.bases[key] ?? (listing.id != nil ? state.bases[oldKey] : nil) ?? [:]
         var moved: [(from: String, to: String)] = []
         var unsent: [String] = []
-        let ownMoves = moves ?? SyncJournal.load(now: now)
+        // A Replace copies whole files from one side, so no move is made on either side first.
+        let ownMoves = source != nil ? [] : moves ?? SyncJournal.load(now: now)
+        let macMoves = source != nil ? [] : listing.moves ?? []
 
         // Moves that went through on both sides before the answer or the state got lost.
         let localBefore = Dictionary(scan.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
         let remoteBefore = Dictionary(listing.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
-        for move in SyncPlanner.settled((listing.moves ?? []) + ownMoves, local: localBefore, remote: remoteBefore, base: base) {
+        for move in SyncPlanner.settled(macMoves + ownMoves, local: localBefore, remote: remoteBefore, base: base) {
             if let hash = base.removeValue(forKey: move.from) { base[move.to] = hash }
             if var entry = state.lastLocal.removeValue(forKey: move.from) {
                 entry.path = move.to
@@ -609,7 +723,7 @@ enum SyncRun {
 
         // The Mac's moves: the iPhone renames its copy, which keeps the path's base and gets no tombstone.
         let localHashes = Dictionary(scan.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
-        for move in SyncPlanner.follow(listing.moves ?? [], local: localHashes, remote: Set(listing.files.map(\.path)), base: base) {
+        for move in SyncPlanner.follow(macMoves, local: localHashes, remote: Set(listing.files.map(\.path)), base: base) {
             guard let from = LocalFolder.resolve(move.from, in: root), let to = LocalFolder.resolve(move.to, in: root),
                   let index = scan.files.firstIndex(where: { $0.path == move.from })
             else { continue }
@@ -656,7 +770,7 @@ enum SyncRun {
         let original = state
         state.tombstones = SyncPlanner.tombstones(previous: state.lastLocal, current: scan.files, held: scan.held + unsent, tombstones: state.tombstones, now: now)
         var remoteTombstones = listing.tombstones
-        if case let .keep(stop) = answer {
+        if source == nil, case let .keep(stop) = answer {
             // The iPhone forgets that it removed these, and takes no removal of these from the Mac, so each file goes
             // back to the side that lacks it.
             for path in stop.onMac { state.tombstones[path] = nil }
@@ -664,11 +778,21 @@ enum SyncRun {
             remoteTombstones.removeAll { ignored.contains($0.path) }
         }
         let heldHere = scan.held + unsent, heldThere = listing.held ?? []
-        let actions = SyncPlanner.plan(local: scan.files, remote: listing.files, localTombstones: Array(state.tombstones.values),
+        let actions: [SyncAction]
+        let stop: SyncStop?
+        if let source {
+            actions = SyncPlanner.replace(local: scan.files, remote: listing.files, from: source, held: heldHere + heldThere)
+            let holds = SyncHeld(heldHere + heldThere + SyncPlanner.replaceHeld)
+            stop = SyncPlanner.replaceStop(actions, from: source, localCount: scan.files.filter { !holds.holds($0.path) }.count,
+                                           remoteCount: listing.files.filter { !holds.holds($0.path) }.count)
+        } else {
+            actions = SyncPlanner.plan(local: scan.files, remote: listing.files, localTombstones: Array(state.tombstones.values),
                                        remoteTombstones: remoteTombstones, base: base, macName: macName, held: heldHere + heldThere)
+            stop = SyncPlanner.stop(actions, localCount: scan.files.count, remoteCount: listing.files.count)
+        }
         var report = SyncReport(folder: listing.name, actions: actions)
         report.moved = moved
-        if let stop = SyncPlanner.stop(actions, localCount: scan.files.count, remoteCount: listing.files.count) {
+        if let stop {
             var answered = false
             if case let .remove(given) = answer { answered = given.covers(stop) }
             if !answered {

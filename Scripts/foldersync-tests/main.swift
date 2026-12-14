@@ -24,7 +24,14 @@ let fm = FileManager.default
         try JSONDecoder().decode(MacWire.SyncListing.self, from: JSONEncoder().encode(try WebSync.list()))
     }
 
+    /// The next this many downloads fail, as a connection that drops does.
+    var failingDownloads = 0
+
     func download(_ path: String, to destination: URL) async throws {
+        if failingDownloads > 0 {
+            failingDownloads -= 1
+            throw URLError(.networkConnectionLost)
+        }
         guard let url = WebSync.resolve(path) else { throw URLError(.fileDoesNotExist) }
         try Data(contentsOf: url).write(to: destination)
     }
@@ -76,11 +83,12 @@ let fm = FileManager.default
         }
     }
 
-    func sync() async throws -> SyncReport {
+    func sync(replacing source: SyncSource? = nil, answer: SyncAnswer? = nil) async throws -> SyncReport {
         let trash = phoneTrash
         var state = state
         defer { self.state = state }
-        return try await SyncRun.run(root: phone, remote: remote, state: &state, macID: "mac", macName: "Studio Mac", moves: moves) { url in
+        return try await SyncRun.run(root: phone, remote: remote, state: &state, macID: "mac", macName: "Studio Mac", answer: answer, moves: moves,
+                                     replacing: source) { url in
             let moved = trash.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent)
             try fm.moveItem(at: url, to: moved)
             return moved
@@ -258,6 +266,137 @@ do {
     check(report.moved.isEmpty, "a copy that changed since isn't moved")
     let everything = Set(world.contents(world.phone).values).union(world.contents(world.mac).values)
     check(everything.contains("edited on the iPhone") && world.contents(world.phone)["b/Song.m4a"] == "two", "nothing is lost: \(world.contents(world.phone))")
+    world.cleanUp()
+}
+
+// MARK: Replace planner
+
+do {
+    func entry(_ path: String, _ hash: String) -> SyncEntry { SyncEntry(path: path, size: 1, modified: 1, hash: hash) }
+    let local = [entry("a.m4a", "1"), entry("b.m4a", "2"), entry("c.m4a", "3"), entry("Recordings/mine.m4a", "r")]
+    let remote = [entry("a.m4a", "1"), entry("b.m4a", "9"), entry("d.m4a", "4"), entry("Recordings/theirs.m4a", "q"), entry("Held/e.m4a", "5")]
+    let fromMac = SyncPlanner.replace(local: local, remote: remote, from: .mac, held: ["Held"])
+    check(Set(fromMac) == [.download("b.m4a"), .download("d.m4a"), .deleteLocal("c.m4a")], "a Replace from the Mac: \(fromMac)")
+    check(!fromMac.contains { if case .upload = $0 { true } else if case .deleteRemote = $0 { true } else { false } }, "and nothing changes on the Mac")
+    let fromPhone = SyncPlanner.replace(local: local, remote: remote, from: .iPhone, held: ["Held"])
+    check(Set(fromPhone) == [.upload("b.m4a"), .upload("c.m4a"), .deleteRemote("d.m4a")], "a Replace from the iPhone: \(fromPhone)")
+    check(!fromPhone.contains { if case .download = $0 { true } else if case .deleteLocal = $0 { true } else { false } }, "and nothing changes on the iPhone")
+    check(SyncPlanner.replaceStop(fromMac, from: .mac, localCount: 3, remoteCount: 3) == nil, "a Replace from a side with files doesn't stop")
+    let emptying = SyncPlanner.replace(local: local, remote: [], from: .mac)
+    check(SyncPlanner.replaceStop(emptying, from: .mac, localCount: 3, remoteCount: 0) == SyncStop(onIPhone: ["a.m4a", "b.m4a", "c.m4a"], onMac: []),
+          "a Replace from a side with no files stops before removing anything")
+    check(SyncPlanner.replaceStop(SyncPlanner.replace(local: [], remote: remote, from: .iPhone), from: .iPhone, localCount: 0, remoteCount: 3) != nil,
+          "also from an empty iPhone")
+}
+
+// MARK: Replace
+
+/// Files on both sides after a sync with the old folder, and a new folder on the Mac with other files.
+@MainActor func replaceWorld() async throws -> World {
+    let world = World()
+    world.write(world.mac, "Old/One.m4a", "one")
+    world.write(world.mac, "Shared.m4a", "shared")
+    _ = try await world.sync()
+    world.write(world.phone, "Phone Only.m4a", "phone")
+    world.write(world.phone, "Recordings/Memo.m4a", "memo")
+    world.write(world.phone, "Muskey Backups/2026-01-01 00.00.00/Old.m4a", "old backup")
+    let folder = world.base.appendingPathComponent("New Mac Folder")
+    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    WebSync.testFolder = folder
+    world.mac = folder
+    world.write(folder, "New/Two.m4a", "two")
+    world.write(folder, "Shared.m4a", "shared, changed on the Mac")
+    world.write(folder, "Recordings/Mac Memo.m4a", "mac memo")
+    return world
+}
+
+do {
+    let world = try await replaceWorld()
+    let macBefore = world.contents(world.mac)
+    let report = try await world.sync(replacing: .mac)
+    check(report.failures.isEmpty && report.stop == nil, "a Replace from the Mac runs: \(report.failures.map { "\($0.0)" })")
+    check(world.contents(world.mac) == macBefore && (try? fm.contentsOfDirectory(atPath: world.macTrash.path))?.isEmpty == true,
+          "the Mac's folder doesn't change")
+    check(world.contents(world.phone) == ["New/Two.m4a": "two", "Shared.m4a": "shared, changed on the Mac", "Recordings/Memo.m4a": "memo",
+                                         "Muskey Backups/2026-01-01 00.00.00/Old.m4a": "old backup"],
+          "the iPhone ends with the Mac's files, its recordings and its backups: \(world.contents(world.phone))")
+    let trashed = Set(world.contents(world.phoneTrash).values)
+    check(trashed == ["one", "shared", "phone"], "every file that the iPhone lost is in its Trash: \(trashed)")
+    let next = try await world.sync()
+    check(Set(next.actions) == [.download("Recordings/Mac Memo.m4a"), .upload("Recordings/Memo.m4a")],
+          "the next sync only copies the recordings that each side lacks: \(next.actions)")
+    let after = try await world.sync()
+    check(after.actions.isEmpty, "and the one after it has nothing to do: \(after.actions)")
+    world.cleanUp()
+}
+
+do {
+    let world = try await replaceWorld()
+    let phoneBefore = world.contents(world.phone)
+    let report = try await world.sync(replacing: .iPhone)
+    check(report.failures.isEmpty && report.stop == nil, "a Replace from the iPhone runs: \(report.failures.map { "\($0.0)" })")
+    check(world.contents(world.phone) == phoneBefore && (try? fm.contentsOfDirectory(atPath: world.phoneTrash.path))?.isEmpty == true,
+          "the iPhone's folder doesn't change")
+    check(world.contents(world.mac) == ["Old/One.m4a": "one", "Shared.m4a": "shared", "Phone Only.m4a": "phone", "Recordings/Mac Memo.m4a": "mac memo"],
+          "the Mac's folder ends with the iPhone's files, its recordings and no backups: \(world.contents(world.mac))")
+    check(Set(world.contents(world.macTrash).values) == ["two", "shared, changed on the Mac"], "every file that the Mac lost is in its Trash")
+    let next = try await world.sync()
+    check(Set(next.actions) == [.download("Recordings/Mac Memo.m4a"), .upload("Recordings/Memo.m4a")],
+          "the next sync only copies the recordings that each side lacks: \(next.actions)")
+    let after = try await world.sync()
+    check(after.actions.isEmpty, "and the one after it has nothing to do: \(after.actions)")
+    world.cleanUp()
+}
+
+do {
+    // A Replace cut short by a dropped connection runs again as a Replace, and never sends the iPhone's files over.
+    let world = try await replaceWorld()
+    world.remote.failingDownloads = 1
+    let first = try await world.sync(replacing: .mac)
+    check(!first.failures.isEmpty, "the first run fails a download")
+    let second = try await world.sync(replacing: .mac)
+    check(second.failures.isEmpty, "the second run finishes: \(second.failures.map { "\($0.0)" })")
+    check(world.contents(world.mac)["Phone Only.m4a"] == nil, "the iPhone's file never reaches the Mac")
+    check(world.contents(world.phone)["New/Two.m4a"] == "two" && world.contents(world.phone)["Phone Only.m4a"] == nil, "the iPhone ends with the Mac's files")
+    world.cleanUp()
+}
+
+do {
+    // An empty folder on the Mac would leave the iPhone empty, so the Replace stops until Delete Files answers it.
+    let world = World()
+    world.write(world.phone, "Song.m4a", "song")
+    world.write(world.phone, "Other.m4a", "other")
+    let report = try await world.sync(replacing: .mac)
+    check(report.stop == SyncStop(onIPhone: ["Other.m4a", "Song.m4a"], onMac: []) && report.actions.isEmpty, "a Replace from an empty folder stops")
+    check(world.contents(world.phone).count == 2, "and removes nothing")
+    let answered = try await world.sync(replacing: .mac, answer: .remove(report.stop!))
+    check(answered.stop == nil && world.contents(world.phone).isEmpty && world.contents(world.phoneTrash).count == 2,
+          "Delete Files moves them to the Trash")
+    world.cleanUp()
+}
+
+// MARK: Backup on the iPhone
+
+do {
+    let world = World()
+    world.write(world.phone, "Artist/Album/1.m4a", "one")
+    world.write(world.phone, "Recordings/Memo.m4a", "memo")
+    world.write(world.phone, "Muskey Backups/2026-01-01 00.00.00/Old.m4a", "old")
+    let scan = LocalFolder.scan(world.phone, known: [:])
+    check(scan?.files.map(\.path) == ["Artist/Album/1.m4a", "Recordings/Memo.m4a"] && scan?.held == ["Muskey Backups"],
+          "the backups are left out of the scan and held: \(scan?.files.map(\.path) ?? []) \(scan?.held ?? [])")
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    do {
+        let backup = try LocalFolder.backup(scan?.files ?? [], from: world.phone, now: now)
+        check(backup.path == world.phone.appendingPathComponent("Muskey Backups/\(LocalFolder.backupStamp(now))").path, "the backup is dated: \(backup.path)")
+        check((try? String(contentsOf: backup.appendingPathComponent("Artist/Album/1.m4a"), encoding: .utf8)) == "one"
+            && !fm.fileExists(atPath: backup.appendingPathComponent("Recordings").path), "it holds the songs without the recordings")
+        check(world.contents(world.phone)["Artist/Album/1.m4a"] == "one", "the songs stay")
+        let again = try LocalFolder.backup(scan?.files ?? [], from: world.phone, now: now)
+        check(again.lastPathComponent == LocalFolder.backupStamp(now) + " 2", "a second backup in the same second gets a number")
+    } catch {
+        check(false, "the backup is made: \(error)")
+    }
     world.cleanUp()
 }
 

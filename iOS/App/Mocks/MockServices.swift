@@ -389,6 +389,8 @@ final class MockMac: MacService {
     init() {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("--no-mac") { macs = [] }
+        // `--long-names` gives the Studio Mac a long name, for screenshots of the rows and dialogs that show it.
+        if args.contains("--long-names"), !macs.isEmpty { macs[0].name = "Studio Mac in the Living Room" }
         current = macs.first
         if !args.contains("--no-sync-mac") { syncMac = macs.first }
         func seconds(_ flag: String) -> Double? { args.first { $0.hasPrefix(flag) }.flatMap { Double($0.dropFirst(flag.count)) } }
@@ -516,6 +518,9 @@ final class MockMac: MacService {
     private(set) var syncMac: MacInfo?
     func setSyncMac(_ mac: MacInfo?) {
         syncMac = mac
+        syncReplace = nil
+        syncReplaceFailure = nil
+        replacing = false
         onChange?()
     }
 
@@ -533,6 +538,82 @@ final class MockMac: MacService {
 
     func dismissSyncStop() {
         syncStop = nil
+        onChange?()
+    }
+
+    /// The Studio Mac is a Mac mini and the Laptop a MacBook, as their hellos would say.
+    func kind(of mac: MacInfo) -> MacKind? { mac.id == "mock" ? .mini : mac.id == "mock-laptop" ? .laptop : nil }
+
+    func syncFolderName(of mac: MacInfo) -> String? { "Music" }
+
+    /// The mock Mac's home folder, by path: each folder with the folders inside it.
+    static let homeFolders: [String: [String]] = [
+        "/Users/alex": ["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures"],
+        "/Users/alex/Music": ["Albums", "Live", "Singles", "Vinyl Rips from the Boxes in the Attic"],
+        "/Users/alex/Music/Albums": ["Daft Punk", "Khruangbin", "Röyksopp"],
+    ]
+    private(set) var folderRequests: [String?] = []
+
+    /// Lists `homeFolders` after a short wait. `--fail=folders` stands for a Mac that doesn't answer.
+    func folders(at path: String?, on mac: MacInfo) async throws -> MacWire.Folders {
+        folderRequests.append(path)
+        try await Task.sleep(for: .milliseconds(300))
+        if MockServices.failing.contains("folders") || status(of: mac) == .unreachable { throw MacLink.Failure.unreachable(mac.name) }
+        let home = "/Users/alex", here = path ?? home
+        let names = Self.homeFolders[here] ?? []
+        return MacWire.Folders(path: here, name: (here as NSString).lastPathComponent, home: home,
+                               parent: here == home ? nil : (here as NSString).deletingLastPathComponent,
+                               folders: names.map { MacWire.Folders.Folder(name: $0, path: here + "/" + $0) }, synced: "/Users/alex/Music",
+                               usable: here != home)
+    }
+
+    /// `--replacing` stands for a Replace that runs until the app quits, and `--replace-failed` for one that failed.
+    private(set) var syncReplace: SyncReplace? = {
+        let args = ProcessInfo.processInfo.arguments
+        guard args.contains("--replacing") || args.contains("--replace-failed") else { return nil }
+        return SyncReplace(macID: "mock", folder: "/Users/alex/Music/Albums", source: .mac, backup: true)
+    }()
+    private(set) var replacing = ProcessInfo.processInfo.arguments.contains("--replacing")
+    private(set) var syncReplaceFailure: SyncReplaceFailure? = ProcessInfo.processInfo.arguments.contains("--replace-failed") ? .failed : nil
+    /// Each Replace picked, for the UI tests.
+    private(set) var replaces: [SyncReplace] = []
+
+    /// Runs for 2.5 seconds and leaves the picked folder synced with the picked Mac. `--fail=replace` fails it.
+    func replaceSync(with mac: MacInfo, folder: String?, from source: SyncSource, backup: Bool) {
+        let replace = SyncReplace(macID: mac.id, folder: folder, source: source, backup: backup)
+        replaces.append(replace)
+        syncReplace = replace
+        syncReplaceFailure = nil
+        syncMac = mac
+        AppModel.shared?.settings.syncedFolder = nil
+        runReplace()
+    }
+
+    private func runReplace() {
+        guard let replace = syncReplace else { return }
+        replacing = true
+        onChange?()
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(2500))
+            guard let self, self.syncReplace == replace else { return }
+            self.replacing = false
+            if MockServices.failing.contains("replace") {
+                self.syncReplaceFailure = .failed
+            } else {
+                AppModel.shared?.settings.syncedFolder = replace.folder.map { ($0 as NSString).lastPathComponent } ?? "Music"
+                self.syncReplace = nil
+            }
+            self.onChange?()
+        }
+    }
+
+    func retrySyncReplace() {
+        syncReplaceFailure = nil
+        runReplace()
+    }
+
+    func dismissSyncReplaceFailure() {
+        syncReplaceFailure = nil
         onChange?()
     }
 
