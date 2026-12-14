@@ -12,13 +12,15 @@
 #                                              whole face (SongsFaceTests, PlayerFaceTests, RecordingTests)
 #
 # Options:
+#   --store           test MuskeyAppStore, the app compiled with APPSTORE, with MuskeyAppStoreTests and
+#                     MuskeyAppStoreUITests
 #   --sim UDID        the simulator that the clones are made from ($MUSKEY_TEST_SIM, or else the first booted iPhone)
 #   --workers N       how many clones run tests at once ($MUSKEY_TEST_WORKERS, or 3)
 #   --no-unit         leave out the unit tests
 #   --no-build        run the last build again
 #   --retry           run a failed test up to twice more, and report the ones that passed on a retry as flaky
 #   --results PATH    where the result bundle goes (a new folder in /tmp by default)
-#   --derived-data P  the build folder ($MUSKEY_DERIVED_DATA, or one in /tmp for this checkout)
+#   --derived-data P  the build folder ($MUSKEY_DERIVED_DATA, or one in /tmp for this checkout and scheme)
 #   --list            print the tests that would run, and stop
 set -euo pipefail
 
@@ -76,11 +78,13 @@ unit=1
 build=1
 retry=()
 results=""
-derived="${MUSKEY_DERIVED_DATA:-/tmp/MuskeyiOSTests-$(printf '%s' "$IOS" | shasum | cut -c1-8)}"
+derived="${MUSKEY_DERIVED_DATA:-}"
 list=0
+store=0
 names=()
 while [ $# -gt 0 ]; do
     case "$1" in
+        --store) store=1; shift ;;
         --sim) sim="$2"; shift 2 ;;
         --workers) workers="$2"; shift 2 ;;
         --no-unit) unit=0; shift ;;
@@ -95,6 +99,23 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ ${#names[@]} -gt 0 ] || { usage; exit 2; }
+
+# The scheme, its two test targets, and the folders of each target's tests. MuskeyAppStore builds the same app with
+# APPSTORE, into a build folder of its own, since both apps have the module Muskey.
+folder_suffix=""
+if [ "$store" = 1 ]; then
+    scheme=MuskeyAppStore
+    unit_target=MuskeyAppStoreTests
+    ui_target=MuskeyAppStoreUITests
+    folders="Tests:$unit_target StoreTests:$unit_target UITests:$ui_target StoreUITests:$ui_target"
+    folder_suffix="-store"
+else
+    scheme=Muskey
+    unit_target=MuskeyTests
+    ui_target=MuskeyUITests
+    folders="Tests:$unit_target UITests:$ui_target"
+fi
+derived="${derived:-/tmp/MuskeyiOSTests-$(printf '%s' "$IOS" | shasum | cut -c1-8)$folder_suffix}"
 
 if [ -z "$sim" ]; then
     sim=$(xcrun simctl list devices booted -j | /usr/bin/python3 -I -c '
@@ -111,16 +132,17 @@ skip_args=()
 for name in "${names[@]}"; do
     if [ "$name" = smoke ]; then
         expanded+=("${SMOKE[@]}")
-        for test in "${SMOKE_SKIP[@]}"; do skip_args+=("-skip-testing:$test"); done
+        for test in "${SMOKE_SKIP[@]}"; do skip_args+=("-skip-testing:$unit_target/${test#MuskeyTests/}"); done
     else
         expanded+=("$name")
     fi
 done
-only=$(/usr/bin/python3 -I - "$IOS" "$unit" "${expanded[@]}" <<'EOF'
+only=$(/usr/bin/python3 -I - "$IOS" "$unit" "$folders" "${expanded[@]}" <<'EOF'
 import re, sys, pathlib
 
-ios, unit, names = pathlib.Path(sys.argv[1]), sys.argv[2] == "1", sys.argv[3:]
-targets = {"Tests": "MuskeyTests", "UITests": "MuskeyUITests"}
+ios, unit, names = pathlib.Path(sys.argv[1]), sys.argv[2] == "1", sys.argv[4:]
+targets = dict(pair.split(":") for pair in sys.argv[3].split())
+unit_target, ui_target = list(dict.fromkeys(targets.values()))
 classes, bases, tests = {}, {}, {}
 for folder, target in targets.items():
     for path in sorted((ios / folder).glob("*.swift")):
@@ -145,13 +167,13 @@ def family(name):
 
 selected, unknown = [], []
 if unit:
-    selected.append("MuskeyTests")
+    selected.append(unit_target)
 for name in names:
     if name == "unit":
         continue
     if name == "full":
-        selected.append("MuskeyUITests")
-    elif name in ("MuskeyTests", "MuskeyUITests"):
+        selected.append(ui_target)
+    elif name in (unit_target, ui_target):
         selected.append(name)
     elif "/" in name:
         cls, method = name.split("/", 1)
@@ -191,14 +213,14 @@ if [ "$build" = 1 ]; then
     xcodegen --use-cache --quiet
     echo "Building for testing in $derived"
     mkdir -p "$derived"
-    if ! xcodebuild -project MuskeyiOS.xcodeproj -scheme Muskey -destination "id=$sim" -derivedDataPath "$derived" \
+    if ! xcodebuild -project MuskeyiOS.xcodeproj -scheme "$scheme" -destination "id=$sim" -derivedDataPath "$derived" \
         build-for-testing -quiet > "$derived/build.log" 2>&1; then
         grep -E 'error:|BUILD FAILED' "$derived/build.log" | head -40
         echo "The build failed: $derived/build.log" >&2
         exit 1
     fi
 fi
-xctestrun=$(ls -t "$derived"/Build/Products/Muskey_*.xctestrun 2>/dev/null | head -1)
+xctestrun=$(ls -t "$derived"/Build/Products/"$scheme"_*.xctestrun 2>/dev/null | head -1)
 [ -n "$xctestrun" ] || { echo "No build in $derived" >&2; exit 1; }
 
 results="${results:-$(mktemp -d /tmp/MuskeyTests.XXXXXX)/Tests.xcresult}"

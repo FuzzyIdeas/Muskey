@@ -473,4 +473,6 @@ The command `make appstore-test` checks how Muskey reads the App Store's answer 
 
 The option `--sim <UDID>` picks the simulator to clone (the first booted iPhone otherwise), `--workers N` sets how many clones run at once, and `--help` lists the others.
 
+The option `--store` runs the tests against MuskeyAppStore, the app compiled with `APPSTORE`. Its test targets compile `iOS/Tests` and `iOS/UITests` with `APPSTORE` too, which leaves out the tests of what that app doesn't have, and add the tests of `iOS/StoreTests` and `iOS/StoreUITests`. It builds into a folder of its own.
+
 The UI tests launch the app with `--mock --no-animations`. The second flag turns off the app's animations, so a page turn or a sheet lands at once and XCTest doesn't wait for it to end. A test that checks an animation passes `--animations` to keep them. The tests wait with `appears(within:)` and `disappears(within:)`, which check at once and then four times a second, instead of `waitForExistence(timeout:)`, which checks once a second. Parallel testing gives each clone a whole class at a time, so the tests of each face are split into classes by the part of the face that they cover.
