@@ -24,7 +24,7 @@ extension EnvironmentValues {
     @Entry var pageCovered = false
 }
 
-/// The one screen: the player face, which turns over to the songs face like a page, in the style that the Page turn
+/// The one screen: the player face, which turns over to the songs face like a page, in the style that the Transitions
 /// setting picks.
 struct RootView: View {
     @Environment(AppModel.self) private var model

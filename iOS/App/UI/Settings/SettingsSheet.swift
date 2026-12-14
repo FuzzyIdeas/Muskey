@@ -63,8 +63,8 @@ struct SettingsSheet: View {
                         .accessibilityIdentifier("album-view-line")
                 }
                 Section {
-                    LabeledContent("Page turn") {
-                        Picker("Page turn", selection: $settings.pageTurn) {
+                    LabeledContent("Transitions") {
+                        Picker("Transitions", selection: $settings.pageTurn) {
                             ForEach(PageTurnStyle.allCases) { style in Text(style.name).tag(style) }
                         }
                         .labelsHidden()

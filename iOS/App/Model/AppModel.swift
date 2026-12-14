@@ -26,7 +26,8 @@ enum SongTitlePlace: String, CaseIterable, Codable, Identifiable {
     }
 }
 
-/// How the page turns between the player and the songs. Every style ends with a fast spring that doesn't bounce.
+/// How the page turns between the player and the songs, the Transitions setting. Every style ends with a fast spring
+/// that doesn't bounce.
 enum PageTurnStyle: String, CaseIterable, Identifiable {
     case slide, tilt, zoom, flip
     var id: String { rawValue }
@@ -95,7 +96,7 @@ final class AppSettings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         songTitle = SongTitlePlace(rawValue: defaults.string(forKey: "songTitle") ?? "") ?? .below
-        pageTurn = PageTurnStyle(rawValue: defaults.string(forKey: "pageTurn") ?? "") ?? .slide
+        pageTurn = PageTurnStyle(rawValue: defaults.string(forKey: "pageTurn") ?? "") ?? .tilt
         skipButtons = SkipButtons(rawValue: defaults.string(forKey: "skipButtons") ?? "") ?? .seconds
         sizeLimitMB = defaults.object(forKey: "sizeLimitMB") as? Int ?? 10
         lyricsScreen = defaults.object(forKey: "lyricsScreen") as? Bool ?? true

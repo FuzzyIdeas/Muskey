@@ -7,7 +7,7 @@ import UIKit
 /// of XCTest read. With `--turn-meter`, it also notes the time of every step that the turn drew on the main thread,
 /// and writes how many there were and the longest gap between two of them to the log, to the console of a launch from
 /// Xcode or `devicectl --console`, and to a probe that the UI tests read. It needs no mocks, so a turn can be timed
-/// on an iPhone with its own library and its own Page turn setting.
+/// on an iPhone with its own library and its own Transitions setting.
 @MainActor
 @Observable
 final class TurnMeter {
