@@ -10,8 +10,8 @@ struct EssentiaAnalyzer: SongAnalyzer {
     static let fileLimit = 600.0
     /// Fewer seconds than this hold too few beats for a tempo.
     static let shortestTempo = 6.0
-    /// Essentia's factory isn't made for two callers at once.
-    private static let lock = NSLock()
+    /// Essentia's factory isn't made for two callers at once. The notes screen's beats and chords take it too.
+    static let lock = NSLock()
 
     func analyze(_ url: URL) async -> (key: String?, bpm: Double?) {
         await Task.detached(priority: .utility) { Self.read(url) }.value

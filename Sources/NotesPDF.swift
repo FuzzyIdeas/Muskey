@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// The notes as A4 pages for printing: each page has the title, the instrument, the key and the tempo at the top and

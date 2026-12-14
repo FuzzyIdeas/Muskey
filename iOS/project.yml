@@ -126,6 +126,22 @@ targets:
         group: Mac
       - path: ../Sources/TestFlags.swift
         group: Mac
+      # The notes screen's score, spelling, exports, page layout and drawing, and the chords, the same as the Mac's
+      # notes window.
+      - path: ../Sources/Notation.swift
+        group: Mac
+      - path: ../Sources/NotesPainter.swift
+        group: Mac
+      - path: ../Sources/DetectedKey.swift
+        group: Mac
+      - path: ../Sources/ChordMarks.swift
+        group: Mac
+      - path: ../Sources/OKLCH.swift
+        group: Mac
+      - path: ../Sources/Palette.swift
+        group: Mac
+      - path: ../Sources/NotesPDF.swift
+        group: Mac
       # The waveform's bars, drawn the same way as on the Mac and in the web remote.
       - path: ../Sources/WaveLevels.swift
         group: Mac

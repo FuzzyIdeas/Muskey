@@ -1,4 +1,4 @@
-import AppKit
+import CoreGraphics
 import Foundation
 
 /// How the notes of a stem are shown in the notes window: tab for bass and guitar, a staff for piano and the other
