@@ -88,6 +88,7 @@ final class AudioLinksTests: XCTestCase {
         XCTAssertEqual(AudioLinks.fileName(for: url("https://songs.example/%20%20Salt%20and%20Cedar%20.wav")), "Salt and Cedar.wav")
         XCTAssertEqual(AudioLinks.fileName(for: url("https://songs.example/%20%20.wav")), "Song.wav", "a name of spaces only")
         XCTAssertEqual(AudioLinks.fileName(for: url("https://songs.example/100%25%20Pure.m4a")), "100% Pure.m4a")
+        XCTAssertEqual(AudioLinks.fileName(for: url("https://songs.example/Side%2541.mp3")), "Side%41.mp3")
     }
 
     func testTitle() {
@@ -95,6 +96,8 @@ final class AudioLinksTests: XCTestCase {
         XCTAssertEqual(AudioLinks.title(of: url("https://songs.example/music/%20Northbound%20.mp3?x=1")), "Northbound")
         XCTAssertEqual(AudioLinks.title(of: url("https://songs.example/%E2%9C%93%20Tick.wav")), "✓ Tick")
         XCTAssertEqual(AudioLinks.title(of: url("https://songs.example/100%25%20Pure.m4a")), "100% Pure")
+        XCTAssertEqual(AudioLinks.title(of: url("https://songs.example/Side%2541.mp3")), "Side%41")
+        XCTAssertEqual(AudioLinks.title(of: URL(fileURLWithPath: "/music/Side%41.mp3")), "Side%41")
     }
 
     func testDetailsNameTheSiteAndTheFile() async throws {

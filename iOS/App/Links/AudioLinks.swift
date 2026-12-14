@@ -34,8 +34,7 @@
 
         /// The file's name without its extension, which the library also shows for a file without a title tag.
         static func title(of url: URL) -> String {
-            let name = (url.deletingPathExtension().lastPathComponent.removingPercentEncoding ?? url.deletingPathExtension().lastPathComponent)
-                .trimmingCharacters(in: .whitespaces)
+            let name = url.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespaces)
             return name.isEmpty ? url.lastPathComponent : name
         }
 
@@ -88,7 +87,8 @@
 
         /// The link's file name, like `Song.mp3`, without characters that a file name can't hold.
         static func fileName(for link: URL) -> String {
-            let base = (link.deletingPathExtension().lastPathComponent.removingPercentEncoding ?? "Song")
+            // The last path component comes decoded already, so a name with a % in it keeps it.
+            let base = link.deletingPathExtension().lastPathComponent
                 .replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
                 .trimmingCharacters(in: .whitespaces)
             return "\(base.isEmpty ? "Song" : base).\(link.pathExtension.lowercased())"
