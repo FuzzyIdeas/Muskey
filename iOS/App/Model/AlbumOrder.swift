@@ -48,7 +48,7 @@ enum AlbumOrder: String, CaseIterable, Sendable {
     static func draw(_ albums: [Album], _ order: AlbumOrder, signals: (Album) -> SmartOrder.Signals) -> [String] {
         if let seed = testSeed {
             var random = SeededGenerator(state: seed)
-            return draw(albums, order, signals: signals, using: &random)
+            return placed(draw(albums, order, signals: signals, using: &random), albums)
         }
         var random = SystemRandomNumberGenerator()
         return draw(albums, order, signals: signals, using: &random)
@@ -66,6 +66,24 @@ enum AlbumOrder: String, CaseIterable, Sendable {
         guard args.contains("--mock") else { return nil }
         return args.first { $0.hasPrefix("--album-seed=") }.flatMap { UInt64($0.dropFirst(13)) }
     }()
+
+    /// With mocks, `--album-at=17:Club Botanica` moves the album of that title to that place of the seeded order, so a
+    /// screenshot shows a chosen sleeve at the front. The flag can be given more than once.
+    private static func placed(_ drawn: [String], _ albums: [Album]) -> [String] {
+        let moves = ProcessInfo.processInfo.arguments.compactMap { arg -> (Int, String)? in
+            guard arg.hasPrefix("--album-at="), let colon = arg.firstIndex(of: ":"), let at = Int(arg[arg.index(arg.startIndex, offsetBy: 11) ..< colon])
+            else { return nil }
+            return (at, String(arg[arg.index(after: colon)...]))
+        }
+        guard !moves.isEmpty else { return drawn }
+        var order = drawn
+        let picked = moves.compactMap { at, title in albums.first { $0.title == title }.map { (at, $0.id) } }
+        order.removeAll { id in picked.contains { $0.1 == id } }
+        for (at, id) in picked.sorted(by: { $0.0 < $1.0 }) {
+            order.insert(id, at: min(max(0, at), order.count))
+        }
+        return order
+    }
 
     /// SplitMix64, which gives the same numbers for the same seed.
     private struct SeededGenerator: RandomNumberGenerator {
