@@ -6110,15 +6110,16 @@
             button.classList.toggle("added", !!done);
             button.disabled = !!done;
             progress(button, running ? (status.total > 0 ? status.progress : undefined) : null);
-            // The count goes before the button once it shows the songs done or Added, where the row has room, and
-            // stays under the artist beside Add Album or Resume, which leave the title no width.
-            if (running || done) button.before(count);
+            // Once an add started, the count goes before the button (the songs done, Added, Retry or Resume) and the
+            // line fills the column under the artist. Beside Add Album it stays under the artist.
+            if (status) button.before(count);
             else pills.prepend(count);
-            button.classList.toggle("beside", !!(running || done));
-            pills.querySelector(".pill.downloads")?.remove();
-            if (status?.total > 0 && !status.synced) pills.append(pill("In Downloads on the Mac", "honey downloads"));
+            button.classList.toggle("beside", !!status);
+            // Under the count and Added, on a line of its own that fills the same width.
+            line.querySelector(".pill.downloads")?.remove();
+            if (status?.total > 0 && !status.synced) line.append(pill("In Downloads on the Mac", "honey downloads"));
             // The Mac adds the album whatever the page does meanwhile.
-            setPlace(place, "Downloading on the Mac · safe to close this page");
+            setPlace(place, "On the Mac · safe to close this page");
             place.hidden = !running;
             rows.forEach((row, index) => {
                 const track = albumTrack(status, row, index);

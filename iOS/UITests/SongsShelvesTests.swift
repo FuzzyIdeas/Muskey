@@ -31,7 +31,7 @@ final class SongsShelvesTests: SongsFaceTestCase {
         // although the Studio Mac answers, since the Mac would download the four songs again.
         let place = app.staticTexts["link-album-place"]
         XCTAssertTrue(place.appears(within: 10))
-        XCTAssertTrue(place.label.hasPrefix("Downloading on this iPhone"), place.label)
+        XCTAssertTrue(place.label.hasPrefix("On this iPhone"), place.label)
         shot("shelves-full-album-found")
         // Once the add ends, the search closes and the songs face shows the added album. The songs that it added
         // have stopped moving the albums by then.

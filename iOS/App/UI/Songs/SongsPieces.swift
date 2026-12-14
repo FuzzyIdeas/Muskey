@@ -238,6 +238,8 @@ struct SongsCapsuleButton: View {
     var tint: Color = Theme.fill
     var textColor: Color = Theme.ink
     var height: CGFloat = 30
+    /// Whether the button widens to its share of the row, with its title centred.
+    var fill = false
     let action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
 
@@ -250,12 +252,13 @@ struct SongsCapsuleButton: View {
             .foregroundStyle(textColor)
             .opacity(isEnabled ? 1 : 0.45)
             .padding(.horizontal, 12)
+            .frame(maxWidth: fill ? .infinity : nil)
             .frame(height: height)
             .background(tint, in: .capsule)
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .fixedSize()
+        .fixedSize(horizontal: !fill, vertical: true)
     }
 }
 
