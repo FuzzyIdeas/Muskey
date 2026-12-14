@@ -134,41 +134,34 @@ final class RecordingStereoTests: XCTestCase {
         XCTAssertEqual(project.state.fileChannels[clip.file], 2)
     }
 
-    func testClipsWithoutChannelsAreMono() throws {
-        let clip = UUID(), lane = UUID(), id = UUID()
-        let json = """
-        {"version":1,"id":"\(id)","rate":48000,"number":3,"created":1765000000,"modified":1765000000,"unsaved":true,
-         "state":{"lanes":[{"id":"\(lane)","name":"First take","volume":1,
-                            "clips":[{"id":"\(clip)","file":"old.pcm","start":0,"offset":0,"frames":48000,"fresh":false,"open":false}]}],
-                  "takes":[],"musicSeconds":0}}
-        """
+    /// A project of one mono clip as Muskey wrote them before stereo: its clip has no channels in the JSON.
+    private func writeOldProject(_ id: UUID, frames: Int64) throws -> URL {
+        let lane = ProjectLane(id: UUID(), name: "First take", clips: [ProjectClip(id: UUID(), file: "old.pcm", start: 0, frames: frames)])
+        var file = RecordingProjectFile(id: id, rate: rate, number: 1)
+        file.state.lanes = [lane]
+        file.state.selectedLane = lane.id
         let folder = folders.project(id)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Data(json.utf8).write(to: folder.appending(path: RecordingProjectFile.fileName))
+        try file.write(to: folder)
+        let json = try String(contentsOf: folder.appending(path: RecordingProjectFile.fileName), encoding: .utf8)
+        XCTAssertFalse(json.contains("channels"))
+        return folder
+    }
+
+    func testClipsWithoutChannelsAreMono() throws {
+        let folder = try writeOldProject(UUID(), frames: 48000)
         let file = try XCTUnwrap(RecordingProjectFile.load(folder))
         let old = try XCTUnwrap(file.state.lanes.first?.clips.first)
         XCTAssertNil(old.channels)
         XCTAssertEqual(old.channelCount, 1)
         XCTAssertEqual(file.state.pieces(of: file.state.lanes[0]).first?.channels, 1)
         XCTAssertEqual(file.state.fileChannels, ["old.pcm": 1])
-        // Written again, a mono clip from before still has no channels in its JSON.
-        let encoded = try XCTUnwrap(String(data: JSONEncoder().encode(old), encoding: .utf8))
-        XCTAssertFalse(encoded.contains("channels"))
     }
 
     func testOldMonoDraftOpensPlaysAndSavesInMono() async throws {
-        let id = UUID(), clip = UUID(), lane = UUID()
-        let folder = folders.project(id)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let id = UUID()
+        let folder = try writeOldProject(id, frames: 48000)
         let samples = [Float](repeating: 0.3, count: 48000)
         try samples.withUnsafeBytes { try Data($0).write(to: folder.appending(path: "old.pcm")) }
-        let json = """
-        {"version":1,"id":"\(id)","rate":48000,"number":1,"created":1765000000,"modified":1765000000,"unsaved":true,
-         "state":{"lanes":[{"id":"\(lane)","name":"First take","volume":1,
-                            "clips":[{"id":"\(clip)","file":"old.pcm","start":0,"offset":0,"frames":48000,"fresh":false,"open":false}]}],
-                  "takes":[],"selectedLane":"\(lane)","musicSeconds":0}}
-        """
-        try Data(json.utf8).write(to: folder.appending(path: RecordingProjectFile.fileName))
 
         let studio = await makeStudio()
         XCTAssertTrue(studio.recordings.contains { $0.id == id.uuidString })
