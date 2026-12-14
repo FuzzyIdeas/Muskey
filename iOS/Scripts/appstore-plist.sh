@@ -12,7 +12,6 @@ if kind == "app":
     info["CFBundleName"] = "Muskey"
     info.pop("NSSupportsLiveActivitiesFrequentUpdates", None)
     info["BGTaskSchedulerPermittedIdentifiers"] = [i for i in info.get("BGTaskSchedulerPermittedIdentifiers", []) if ".album." not in i]
-    # HTTPS and the pairing with the Mac use the encryption of iOS, which is exempt.
     info["ITSAppUsesNonExemptEncryption"] = False
 else:
     info["CFBundleName"] = "MuskeyLive"
