@@ -23,12 +23,10 @@ struct SettingsSheet: View {
                     // Mac songs up to this size are downloaded before they play, bigger ones play from the stream while
                     // they download. Stream directly downloads none.
                     if settings.macSongs == .download {
-                        LabeledContent("Size limit") {
-                            SettingsMenuPicker(title: "Size limit", selection: $settings.sizeLimitMB, value: "\(settings.sizeLimitMB) MB") {
-                                ForEach(sizeChoices, id: \.self) { mb in Text("\(mb) MB").tag(mb) }
-                            }
-                            .accessibilityIdentifier("size-limit")
+                        SettingsMenuPicker(title: "Size limit", selection: $settings.sizeLimitMB, value: "\(settings.sizeLimitMB) MB") {
+                            ForEach(sizeChoices, id: \.self) { mb in Text("\(mb) MB").tag(mb) }
                         }
+                        .accessibilityIdentifier("size-limit")
                         .listRowBackground(Theme.card)
                     }
                 } header: {
@@ -57,19 +55,15 @@ struct SettingsSheet: View {
                         .accessibilityIdentifier("album-view-line")
                 }
                 Section {
-                    LabeledContent("Transitions") {
-                        SettingsMenuPicker(title: "Transitions", selection: $settings.pageTurn, value: settings.pageTurn.name) {
-                            ForEach(PageTurnStyle.allCases) { style in Text(style.name).tag(style) }
-                        }
-                        .accessibilityIdentifier("page-turn")
+                    SettingsMenuPicker(title: "Transitions", selection: $settings.pageTurn, value: settings.pageTurn.name) {
+                        ForEach(PageTurnStyle.allCases) { style in Text(style.name).tag(style) }
                     }
+                    .accessibilityIdentifier("page-turn")
                     .listRowBackground(Theme.card)
-                    LabeledContent("Skip buttons") {
-                        SettingsMenuPicker(title: "Skip buttons", selection: $settings.skipButtons, value: settings.skipButtons.name) {
-                            ForEach(SkipButtons.allCases) { pair in Text(pair.name).tag(pair) }
-                        }
-                        .accessibilityIdentifier("skip-buttons")
+                    SettingsMenuPicker(title: "Skip buttons", selection: $settings.skipButtons, value: settings.skipButtons.name) {
+                        ForEach(SkipButtons.allCases) { pair in Text(pair.name).tag(pair) }
                     }
+                    .accessibilityIdentifier("skip-buttons")
                     .listRowBackground(Theme.card)
                 }
                 modelsSection
@@ -436,8 +430,9 @@ private struct SettingsNoiseblendDetails: View {
     }
 }
 
-/// A menu of choices for a row, with its value in the sheet's text size: a menu-style Picker draws its value at the
-/// system size whatever the font.
+/// A row whose whole width opens a menu of choices: its title on the left, and its value in the sheet's text size on
+/// the right. A menu-style Picker draws its value at the system size whatever the font, and a menu that covers only the
+/// value misses a tap on the title.
 struct SettingsMenuPicker<Value: Hashable, Choices: View>: View {
     let title: String
     @Binding var selection: Value
@@ -451,20 +446,21 @@ struct SettingsMenuPicker<Value: Hashable, Choices: View>: View {
                 .labelsHidden()
         } label: {
             HStack(spacing: 5) {
+                Text(title)
+                    .foregroundStyle(Theme.ink)
+                Spacer(minLength: 12)
                 Text(value)
                     .themeFont(16)
+                    .foregroundStyle(Theme.honeyText)
                 Image(systemName: "chevron.up.chevron.down")
                     .symbolFont(12, .semibold)
+                    .foregroundStyle(Theme.honeyText)
             }
-            .foregroundStyle(Theme.honeyText)
-            .frame(minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: 30)
             .contentShape(.rect)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
-        .fixedSize()
-        // 44 points tall to a finger, without making the row taller than its neighbours.
-        .padding(.vertical, -7)
         .accessibilityLabel(title)
         .accessibilityValue(value)
     }
