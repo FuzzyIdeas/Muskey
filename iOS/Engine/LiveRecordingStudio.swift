@@ -349,6 +349,7 @@ final class LiveRecordingStudio: RecordingStudio {
     }
 
     func pause() {
+        LogExport.write()
         guard state != .paused else { return }
         let now = position
         let wasRecording = state == .recording || state == .preRoll
@@ -545,6 +546,7 @@ final class LiveRecordingStudio: RecordingStudio {
 
     func close() {
         if state != .paused { pause() }
+        LogExport.write()
         isOpen = false
         pendingRecord = false
         micHeard = nil
@@ -1323,6 +1325,7 @@ final class LiveRecordingStudio: RecordingStudio {
                 guard let self, let engine = note.object as? AVAudioEngine, engine === self.graph?.engine else { return }
                 // Another microphone or rate: the engine stopped, the recording keeps what it has, and the engine
                 // starts again with the new input.
+                log.notice("studio: the engine's configuration changed while \(String(describing: self.state), privacy: .public)")
                 if self.state != .paused { self.pause() }
                 self.settleNow()
                 self.stopGraph(restoreSession: !self.isOpen)

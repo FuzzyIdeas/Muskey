@@ -56,6 +56,9 @@ final class StudioRecorder: @unchecked Sendable {
     private var writer: Writer?
     private var pass = 0
     private var nextTake = 0
+    /// What arrived for the recording that writes: buffers, frames written, and frames dropped because they came before
+    /// the output started or belong to an earlier pass. Logged when it ends.
+    private var probe = (buffers: 0, written: 0, early: 0, older: 0)
 
     init(transport: StudioTransport) {
         self.transport = transport
@@ -73,6 +76,7 @@ final class StudioRecorder: @unchecked Sendable {
         self.arm = arm
         pass = 0
         nextTake = 0
+        probe = (0, 0, 0, 0)
         lock.withLock { _armed = arm.id }
     }
 
@@ -82,6 +86,7 @@ final class StudioRecorder: @unchecked Sendable {
         finishWriter()
         self.arm = nil
         lock.withLock { _armed = nil }
+        log.notice("studio: recording \(arm.id) ended after \(self.probe.buffers) buffers, \(self.probe.written) frames written, \(self.probe.early) before the output started, \(self.probe.older) from an earlier pass, \(arm.channels) channels")
         deliver(.ended(arm: arm.id))
     }
 
@@ -102,6 +107,7 @@ final class StudioRecorder: @unchecked Sendable {
             return
         }
         let frameCount = samples.count / channels
+        probe.buffers += 1
         let tpf = transport.ticksPerFrame
         let base = host > arm.latency ? host - arm.latency : 0
         var k = 0
@@ -109,12 +115,14 @@ final class StudioRecorder: @unchecked Sendable {
             let h = base &+ UInt64(Double(k) * tpf)
             guard let (mark, next) = transport.segment(at: h) else {
                 // Older than every mark: from before the output started.
+                probe.early += min(64, frameCount - k)
                 k += 64
                 continue
             }
             var count = frameCount - k
             if let next, next > h { count = min(count, max(1, Int((Double(next - h) / tpf).rounded(.up)))) }
             if mark.generation < arm.generation {
+                probe.older += count
                 k += count
                 continue
             }
@@ -163,6 +171,7 @@ final class StudioRecorder: @unchecked Sendable {
             if room < samples.count / channels { samples = UnsafeBufferPointer(rebasing: samples[..<(room * channels)]) }
         }
         guard !samples.isEmpty else { return }
+        probe.written += samples.count / channels
         writer.write(samples)
         let peaks = writer.peaks, frames = writer.frames
         lock.withLock {
@@ -352,6 +361,10 @@ final class StudioInputPipeline: @unchecked Sendable {
     private var converter: AVAudioConverter?
     private var converterRate = 0.0
     private var converterChannels = 0
+    /// The loudest sample of the first buffers after the microphone starts, logged once they are in.
+    private var probeBuffers = 0
+    private var probePeak: Float = 0
+    private var loggedEmpty = false
 
     init(recorder: StudioRecorder, meter: StudioMeter, clock: StudioClock, queue: DispatchQueue?, classifier: StudioClassifier? = nil) {
         self.recorder = recorder
@@ -381,9 +394,33 @@ final class StudioInputPipeline: @unchecked Sendable {
         run { [self] in process(samples, channels: max(1, channels), inputRate: inputRate, host: host) }
     }
 
+    /// Starts the count of the first buffers again, for a microphone that just started.
+    func resetProbe() {
+        run { [self] in
+            probeBuffers = 0
+            probePeak = 0
+            loggedEmpty = false
+        }
+    }
+
     private func process(_ input: [Float], channels: Int, inputRate: Double, host: UInt64) {
         var samples = inputRate == rate ? input : convert(input, channels: channels, from: inputRate)
-        guard !samples.isEmpty else { return }
+        guard !samples.isEmpty else {
+            if !loggedEmpty, !input.isEmpty {
+                loggedEmpty = true
+                log.error("studio: \(input.count) samples at \(Int(inputRate)) Hz came out of the conversion to \(Int(self.rate)) Hz empty")
+            }
+            return
+        }
+        if probeBuffers < 150 {
+            probeBuffers += 1
+            var peak: Float = 0
+            vDSP_maxmgv(input, 1, &peak, vDSP_Length(input.count))
+            probePeak = max(probePeak, peak)
+            if probeBuffers == 150 {
+                log.notice("studio: microphone peak \(self.probePeak) over 150 buffers of \(input.count / channels) frames, \(channels) channels at \(Int(inputRate)) Hz, recorded at \(Int(self.rate)) Hz")
+            }
+        }
         var gain = gain
         if gain != 1 { vDSP_vsmul(samples, 1, &gain, &samples, 1, vDSP_Length(samples.count)) }
         samples.withUnsafeBufferPointer { buffer in

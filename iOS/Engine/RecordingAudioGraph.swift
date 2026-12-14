@@ -100,7 +100,10 @@ final class StudioAudioGraph {
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else { throw MicError.noInput }
         let channels = stereo && inputFormat.channelCount >= 2 ? 2 : 1
         inputChannels = channels
-        log.info("studio: input \(inputFormat.channelCount) channels at \(Int(inputFormat.sampleRate)) Hz, recording \(channels)")
+        let route = AVAudioSession.sharedInstance().currentRoute.inputs.first
+        let source = route?.selectedDataSource
+        log.notice("studio: input \(inputFormat.channelCount) channels at \(Int(inputFormat.sampleRate)) Hz, recording \(channels); port \(route?.portType.rawValue ?? "none", privacy: .public), source \(source?.dataSourceName ?? "none", privacy: .public), pattern \(source?.selectedPolarPattern?.rawValue ?? "none", privacy: .public), voice processing \(voiceIsolation)")
+        pipeline.resetProbe()
         let monitor = AVAudioMixerNode()
         engine.attach(monitor)
         try engine.connectNode(input, to: monitor, format: inputFormat)
