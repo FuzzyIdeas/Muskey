@@ -331,6 +331,10 @@ final class StemsController: @unchecked Sendable {
         let began = Date()
         var separator: StemWindowSeparator!
         var onCPU = false
+        /// The separator for the GPU while the CPU one runs, and the count of the GPU's returns when it moved.
+        var gpu: StemWindowSeparator?
+        var returns = 0
+        var refusals = 0
         let fake = Self.fakeSeparation
         if fake == nil {
             do {
@@ -379,6 +383,13 @@ final class StemsController: @unchecked Sendable {
                 Thread.sleep(forTimeInterval: 1)
                 continue
             }
+            // Back on the GPU, which is faster, once the app is in front again.
+            if onCPU, let back = gpu, ModelCompute.gpuReturns != returns {
+                log.info("stems: back on the GPU")
+                separator = back
+                gpu = nil
+                onCPU = false
+            }
             let windowStart = Date()
             let w = current.next
             guard let window = read(song, from: w, count: chunk) else { break }
@@ -399,18 +410,29 @@ final class StemsController: @unchecked Sendable {
                     lock.withLock { waitedInBackground = true }
                     continue
                 }
-                guard !onCPU, SeparationLimits.cpuFits, let cpu = try? StemWindowSeparator(cpuFrom: separator) else {
-                    fail(error.localizedDescription)
-                    break
-                }
-                log.info("stems: separating on the CPU after \(error.localizedDescription, privacy: .public)")
-                onCPU = true
-                separator = cpu
-                do { out = try autoreleasepool { try separator.separate(window) } } catch {
+                if !onCPU, SeparationLimits.cpuFits, let cpu = try? StemWindowSeparator(cpuFrom: separator) {
+                    ModelCompute.movedToCPU("stems", after: error)
+                    returns = ModelCompute.gpuReturns
+                    gpu = separator
+                    onCPU = true
+                    separator = cpu
+                    do { out = try autoreleasepool { try separator.separate(window) } } catch {
+                        fail(error.localizedDescription)
+                        break
+                    }
+                } else if !onCPU, refusals < 3 {
+                    // iOS refuses the GPU as soon as the app leaves the front, a moment before the app hears that it
+                    // did: the window runs again a second later, or waits above for the app to come back.
+                    refusals += 1
+                    log.info("stems: the GPU refused a window, trying again: \(error.localizedDescription, privacy: .public)")
+                    Thread.sleep(forTimeInterval: 1)
+                    continue
+                } else {
                     fail(error.localizedDescription)
                     break
                 }
             }
+            refusals = 0
             if stopped.isSet { break }
             // Where this window meets stems that are there already.
             let junction = Int(me_stems_next_ready(pointer, UInt64(max(w, current.start))))

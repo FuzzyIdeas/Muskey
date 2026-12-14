@@ -29,6 +29,38 @@ extension AppModel {
     func stopMacStems() {
         macStemsTask?.cancel()
         macStemsTask = nil
+        stemsMac = nil
+    }
+
+    /// Where the song's instruments are separated now: here, on the Mac that separates them for the iPhone, or on the
+    /// Mac that plays the song. Nil while nothing separates them.
+    var stemsPlace: WorkPlace? {
+        if player.streaming {
+            guard macPlayback?.separating != nil, let current = mac?.current else { return nil }
+            return .mac(current)
+        }
+        if player.separatingHere { return .here }
+        if player.macStems != nil, let stemsMac { return .mac(stemsMac) }
+        return nil
+    }
+
+    /// The separation on this device is a job that a continued processing task keeps going in the background, from
+    /// its first progress to its end.
+    func stemsWork(progress: Double?) {
+        guard let progress, let song = player.song else {
+            if let job = stemsJob {
+                stemsJob = nil
+                background.end(job)
+            }
+            return
+        }
+        if let job = stemsJob, job.key != song.id {
+            stemsJob = nil
+            background.end(job)
+        }
+        let job = stemsJob ?? background.begin(.stems, key: song.id, song: song.title, step: "Instruments")
+        if stemsJob == nil { stemsJob = job }
+        background.update(job, progress: progress)
     }
 
     private func planStems(for song: Song, on player: Player, link: MacLink) async {
@@ -99,6 +131,8 @@ extension AppModel {
         let steps = (upload: estimate?.upload ?? 0, separation: estimate?.separation ?? 1, download: estimate?.download ?? 1)
         let total = max(0.001, steps.upload + steps.separation + steps.download)
         let began = Date()
+        stemsMac = candidate.mac
+        defer { if stemsMac == candidate.mac { stemsMac = nil } }
         do {
             let url = try await link.separateStems(of: song, file: file, with: candidate, to: download) { [weak self] step, value in
                 guard player.song?.id == song.id else { return }

@@ -793,8 +793,33 @@ final class MockRecorder: MicRecorder {
 }
 
 struct MockNotes: NotesTranscriber {
+    /// `--slow-notes=S` spreads the transcription over S seconds in 20 windows, which wait and move to the CPU the way
+    /// Dettato's do: they wait in the background without a task, move to the CPU when the GPU refuses them
+    /// (`--test-background-gpu-refused`), and go back once the app is in front.
+    private static let seconds = ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--slow-notes=") }.flatMap { Double($0.dropFirst(13)) }
+
     func transcribe(_ audio: URL, stem: Stem?, range: ClosedRange<TimeInterval>?, progress: @Sendable @escaping (Double) -> Void) async throws -> [Note] {
-        progress(1)
+        if let seconds = Self.seconds {
+            let windows = 20
+            var onCPU = false
+            var returns = ModelCompute.gpuReturns
+            for window in 0 ..< windows {
+                while ModelCompute.held { try await Task.sleep(for: .milliseconds(250)) }
+                try Task.checkCancellation()
+                if onCPU, ModelCompute.gpuReturns != returns { onCPU = false }
+                if !onCPU {
+                    do { try ModelCompute.checkGPU() } catch {
+                        returns = ModelCompute.gpuReturns
+                        ModelCompute.movedToCPU("notes", after: error)
+                        onCPU = true
+                    }
+                }
+                try await Task.sleep(for: .seconds(seconds / Double(windows)))
+                progress(Double(window + 1) / Double(windows))
+            }
+        } else {
+            progress(1)
+        }
         return (0 ..< 32).map { Note(pitch: 60 + [0, 2, 4, 5, 7, 9, 11, 12][$0 % 8], start: Double($0) * 0.5, duration: 0.45, velocity: 0.8) }
     }
 }

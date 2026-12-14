@@ -81,16 +81,19 @@ enum AlignerModel {
     }
 
     final class Reader: LyricsReading {
-        private let model: MLModel
+        private var model: MLModel
+        private let url: URL
+        /// The model runs on the CPU alone after the GPU refused a window (ModelCompute), until `gpuReturns` moves past
+        /// the count it had then.
+        private var onCPU: Int?
         private let labels: [Character: Int]
         private let input: MLMultiArray
         /// The label that the model writes between words.
         let space: Int?
 
         init(folder: URL) throws {
-            let configuration = MLModelConfiguration()
-            configuration.computeUnits = .cpuAndGPU
-            model = try MLModel(contentsOf: folder.appending(path: "Aligner.mlmodelc"), configuration: configuration)
+            url = folder.appending(path: "Aligner.mlmodelc")
+            model = try MLModel(contentsOf: url, configuration: Self.configuration(cpuOnly: false))
             let names = try JSONDecoder().decode([String].self, from: Data(contentsOf: folder.appending(path: "labels.json")))
             var labels: [Character: Int] = [:]
             // The first four labels are marks of the tokenizer, and the first of them is the blank.
@@ -98,6 +101,32 @@ enum AlignerModel {
             self.labels = labels
             space = labels[" "]
             input = try MLMultiArray(shape: [1, NSNumber(value: AlignerModel.window)], dataType: .float32)
+        }
+
+        private static func configuration(cpuOnly: Bool) -> MLModelConfiguration {
+            let configuration = MLModelConfiguration()
+            configuration.computeUnits = cpuOnly ? .cpuOnly : .cpuAndGPU
+            return configuration
+        }
+
+        /// One window's letters, on the GPU while it can be used, and on the CPU after it refused one. Only one copy of
+        /// the model is loaded at a time, since each takes about a gigabyte.
+        private func predict(_ features: MLFeatureProvider) throws -> MLFeatureProvider {
+            ModelCompute.waitWhileHeld()
+            if let since = onCPU, ModelCompute.gpuReturns != since {
+                model = try MLModel(contentsOf: url, configuration: Self.configuration(cpuOnly: false))
+                onCPU = nil
+            }
+            guard onCPU == nil else { return try model.prediction(from: features) }
+            do {
+                try ModelCompute.checkGPU()
+                return try model.prediction(from: features)
+            } catch {
+                onCPU = ModelCompute.gpuReturns
+                ModelCompute.movedToCPU("lyrics timing", after: error)
+                model = try MLModel(contentsOf: url, configuration: Self.configuration(cpuOnly: true))
+                return try model.prediction(from: features)
+            }
         }
 
         /// The model's label for a character of the lyrics: the character in lowercase, in the other form that
@@ -144,7 +173,7 @@ enum AlignerModel {
                     input.withUnsafeMutableBufferPointer(ofType: Float.self) { target, _ in
                         normalised.withUnsafeBufferPointer { target.baseAddress!.update(from: $0.baseAddress!, count: window) }
                     }
-                    let result = try model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["audio": input]))
+                    let result = try predict(MLDictionaryFeatureProvider(dictionary: ["audio": input]))
                     guard let letters = result.featureValue(for: "letters")?.multiArrayValue, letters.shape.count == 3 else {
                         throw TranscriptionError(message: "The lyrics timing model returned nothing")
                     }

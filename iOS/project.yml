@@ -50,6 +50,8 @@ targets:
         group: Mac
       - path: ../Sources/Dettato.swift
         group: Mac
+      - path: ../Sources/ModelCompute.swift
+        group: Mac
       - path: ../Sources/ForcedAligner.swift
         group: Mac
       - path: ../Sources/StemsPack.swift

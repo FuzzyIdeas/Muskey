@@ -20,7 +20,7 @@ extension AppModel {
     /// transcription. The iPhone transcribes them when no Mac took the job (the planner picked the iPhone, or no Mac
     /// can do it) and when the Mac failed. A song of a Mac's folders without a file on the iPhone (`audio` is nil)
     /// goes to a Mac that has the song, whenever one can do the job.
-    func notesFromMac(_ song: Song, stem: Stem, range: ClosedRange<TimeInterval>?, audio: URL?,
+    func notesFromMac(_ song: Song, stem: Stem, range: ClosedRange<TimeInterval>?, audio: URL?, placed: @MainActor (MacInfo) -> Void = { _ in },
                       progress: @escaping @MainActor (Double) -> Void) async -> MacWork<[Note]> {
         guard let link = macLink, !link.macs.isEmpty, audio != nil || Self.inMacFolders(song) else { return .notTaken }
         let duration = player.duration > 0 ? player.duration : song.duration
@@ -49,15 +49,23 @@ extension AppModel {
             body["to"] = range.upperBound
         }
         let began = Date()
+        placed(candidate.mac)
         do {
             let data = try await link.work("/api/notes", body, with: candidate, file: audio, progress: Self.weighted(plan.estimate(.mac(id)), progress))
             let notes = try JSONDecoder().decode(MacNotes.self, from: data).notes
             log.info("notes: \(notes.count) from \(candidate.mac.name, privacy: .public) in \(Date().timeIntervalSince(began), format: .fixed(precision: 1)) s, \(plan.estimate(.mac(id))?.total ?? 0, format: .fixed(precision: 1)) s expected")
             return .done(notes)
         } catch {
-            if !Task.isCancelled { log.error("notes: \(candidate.mac.name, privacy: .public) didn't transcribe them: \(error.localizedDescription, privacy: .public)") }
-            return .failed
+            if !Task.isCancelled { log.error("notes: \(candidate.mac.name, privacy: .public) didn't transcribe them: \(String(describing: error), privacy: .public)") }
+            return Self.unreachable(error) ? .unreachable : .failed
         }
+    }
+
+    /// The Mac didn't answer, rather than failing the job.
+    static func unreachable(_ error: Error) -> Bool {
+        if error is URLError { return true }
+        if case .unreachable? = error as? MacLink.Failure { return true }
+        return false
     }
 
     /// Times lyrics that wait to be timed by ear on a Mac, when the planner picks one. Nil when the iPhone times them:
@@ -297,10 +305,15 @@ enum MacWork<Result> {
     case notTaken
     /// A Mac took it and failed, or its job stopped moving.
     case failed
+    /// A Mac took it and stopped answering.
+    case unreachable
     case done(Result)
 
     var failed: Bool {
-        if case .failed = self { true } else { false }
+        switch self {
+        case .failed, .unreachable: true
+        case .notTaken, .done: false
+        }
     }
 }
 

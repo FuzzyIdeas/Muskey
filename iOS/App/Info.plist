@@ -62,6 +62,7 @@
 	<array>
 		<string>com.lowtechguys.Muskey.sync</string>
 		<string>com.lowtechguys.Muskey.album.*</string>
+		<string>com.lowtechguys.Muskey.work.*</string>
 	</array>
 	<key>NSBonjourServices</key>
 	<array>

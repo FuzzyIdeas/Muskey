@@ -63,18 +63,26 @@ enum Dettato {
     }
 
     private nonisolated(unsafe) static var loaded: DettatoNetwork?
+    private nonisolated(unsafe) static var loadedOnCPU: DettatoNetwork?
     private static let loading = NSLock()
 
-    static func network() throws -> DettatoNetwork {
+    /// The network for the GPU, or for the CPU alone, which the windows run on after the GPU refused one
+    /// (ModelCompute).
+    static func network(cpuOnly: Bool = false) throws -> DettatoNetwork {
         try loading.withLock {
-            if let loaded { return loaded }
-            let network = try DettatoNetwork(folder: folder)
-            loaded = network
+            if let network = cpuOnly ? loadedOnCPU : loaded { return network }
+            let network = try DettatoNetwork(folder: folder, cpuOnly: cpuOnly)
+            if cpuOnly { loadedOnCPU = network } else { loaded = network }
             return network
         }
     }
 
-    static func unload() { loading.withLock { loaded = nil } }
+    static func unload() {
+        loading.withLock {
+            loaded = nil
+            loadedOnCPU = nil
+        }
+    }
 
     /// Mono samples at `rate` resampled to 16 kHz.
     static func resample(_ samples: [Float], from rate: Double) -> [Float] {
@@ -115,7 +123,9 @@ enum Dettato {
                            partial: (@Sendable ([TranscribedNote], Double) -> Void)? = nil,
                            stop: (@Sendable () -> Bool)? = nil) throws -> [TranscribedNote]
     {
-        let network = try network()
+        var network = try network()
+        var onCPU = false
+        var returns = ModelCompute.gpuReturns
         let front = DettatoFrontEnd()
         let count = samples.count
         let total = Int((Double(count) / rate / frameSeconds).rounded(.up))
@@ -135,7 +145,24 @@ enum Dettato {
             padded.withUnsafeBufferPointer { buffer in
                 front.spectrogram(buffer.baseAddress! + start, into: input.dataPointer.assumingMemoryBound(to: Float.self))
             }
-            let output = try network.maps(input)
+            ModelCompute.waitWhileHeld { stop?() ?? false }
+            try Task.checkCancellation()
+            // Back on the GPU once it can be used again, after the windows that the CPU ran.
+            if onCPU, ModelCompute.gpuReturns != returns {
+                network = try Self.network()
+                onCPU = false
+            }
+            let output: MLMultiArray
+            do {
+                output = try network.maps(input)
+            } catch where !onCPU {
+                // The GPU can be refused, as iOS does in the background: this window and the next run on the CPU.
+                returns = ModelCompute.gpuReturns
+                ModelCompute.movedToCPU("notes", after: error)
+                network = try Self.network(cpuOnly: true)
+                onCPU = true
+                output = try network.maps(input)
+            }
             let first = Int((Double(start) / rate / frameSeconds).rounded()) - framePad
             let from = max(0, first), to = min(total, first + mapFrames)
             guard to > from else { continue }
@@ -398,10 +425,12 @@ final class DettatoNetwork {
     private let parts: [MLModel]
     private let grus: [DettatoGRU]
     private let output: MLMultiArray
+    private let cpuOnly: Bool
 
-    init(folder: URL) throws {
+    init(folder: URL, cpuOnly: Bool = false) throws {
+        self.cpuOnly = cpuOnly
         let configuration = MLModelConfiguration()
-        configuration.computeUnits = .cpuAndGPU
+        configuration.computeUnits = cpuOnly ? .cpuOnly : .cpuAndGPU
         parts = try (1 ... 4).map { try MLModel(contentsOf: folder.appending(path: "Part\($0).mlmodelc"), configuration: configuration) }
         let data = try Data(contentsOf: folder.appending(path: "gru.bin"), options: .mappedIfSafe)
         var offset = 0
@@ -412,7 +441,8 @@ final class DettatoNetwork {
     /// The six maps of logits (1 × 6 × 400 × 88) of a window, from its spectrogram.
     func maps(_ spectrogram: MLMultiArray) throws -> MLMultiArray {
         func run(_ part: Int, _ inputs: [String: MLMultiArray]) throws -> MLFeatureProvider {
-            try parts[part].prediction(from: MLDictionaryFeatureProvider(dictionary: inputs))
+            if !cpuOnly { try ModelCompute.checkGPU() }
+            return try parts[part].prediction(from: MLDictionaryFeatureProvider(dictionary: inputs))
         }
         var result = try run(0, ["spectrogram": spectrogram])
         for (index, gru) in grus.enumerated() {

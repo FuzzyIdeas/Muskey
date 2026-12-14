@@ -192,8 +192,11 @@ final class LiveLyricsService: LyricsService, @unchecked Sendable {
                     return try LyricsFit.fit(texts, vocals: SongAudio.mono(audio, rate: AlignerModel.rate), rate: AlignerModel.rate)
                 }
             }.value
-            tried.append("fit-\(on)")
-            if case .success = fitted { PhoneWorkSpeed.record(.fit, audio: song.duration, seconds: Date().timeIntervalSince(started)) }
+            // A fit that failed, rather than finding too few lines, is tried again on the next play.
+            if case .success = fitted {
+                tried.append("fit-\(on)")
+                PhoneWorkSpeed.record(.fit, audio: song.duration, seconds: Date().timeIntervalSince(started))
+            }
             switch fitted {
             case let .success(outcome?) where outcome.usable:
                 let times = aligner.times(aligner.alignment(fitted: outcome.starts))

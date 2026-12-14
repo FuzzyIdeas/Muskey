@@ -107,15 +107,23 @@ enum StemModelError: LocalizedError {
     }
 }
 
-/// iOS keeps the GPU from apps in the background, and Core ML runs the model on the CPU there instead. On the CPU it
-/// takes several gigabytes, more than iOS lets an app have on most iPhones, which would end the app and the song with
-/// it. There the separation waits until the app is in front again.
+/// iOS keeps the GPU from apps in the background, unless a continued processing task was granted it (only some iPads
+/// have that), and Core ML runs the model on the CPU there instead. On the CPU it takes several gigabytes, more than iOS
+/// lets an app have on most iPhones, which would end the app and the song with it. There the separation waits until the
+/// app is in front again.
 enum SeparationLimits {
     private static let lock = NSLock()
     private nonisolated(unsafe) static var inBackground = false
+    private nonisolated(unsafe) static var gpuGranted = false
     static let cpuMemory: UInt64 = 5_500_000_000
 
     static func setBackground(_ value: Bool) { lock.withLock { inBackground = value } }
+    /// A continued processing task holds the GPU for the app in the background (BackgroundWork).
+    static func setGPUInBackground(_ value: Bool) { lock.withLock { gpuGranted = value } }
+
+    static var background: Bool { lock.withLock { inBackground } }
+    /// The GPU can't be used now: the app is in the background without a task that holds it.
+    static var gpuRefused: Bool { lock.withLock { inBackground && !gpuGranted } }
 
     /// What iOS still lets the app take is enough for the model on the CPU; 0 means that iOS sets no limit, as in
     /// the simulator.
@@ -124,7 +132,7 @@ enum SeparationLimits {
         return available == 0 || available > cpuMemory
     }
 
-    static var mustWait: Bool { lock.withLock { inBackground } && !cpuFits }
+    static var mustWait: Bool { gpuRefused && !cpuFits }
 }
 
 /// One of the Mac's separation models, converted to Core ML, which gives the stems of stereo audio at 44.1 kHz in
@@ -137,6 +145,7 @@ final class StemModelRunner: @unchecked Sendable {
 
     let kind: ModelKind
     let url: URL
+    let cpuOnly: Bool
     private let model: MLModel
     private let spectrogram = StemSpectrogram()
 
@@ -160,6 +169,7 @@ final class StemModelRunner: @unchecked Sendable {
     init(_ kind: ModelKind, url: URL, cpuOnly: Bool = false) throws {
         self.kind = kind
         self.url = url
+        self.cpuOnly = cpuOnly
         let configuration = MLModelConfiguration()
         // The GPU runs it fastest; the Neural Engine is slower and less exact with it, as on the Mac.
         configuration.computeUnits = cpuOnly ? .cpuOnly : .cpuAndGPU
@@ -185,6 +195,7 @@ final class StemModelRunner: @unchecked Sendable {
         // Masks that are all zero or not numbers, which a GPU gives back now and then, would write silence over the
         // window: it is separated once more, and a window that fails again fails the separation.
         for attempt in 0 ..< 2 {
+            if !cpuOnly { try ModelCompute.checkGPU() }
             let output = try model.prediction(from: features)
             masks = output.featureValue(for: "masks")?.multiArrayValue
             if let masks, Self.usable(masks) { break }
@@ -240,6 +251,8 @@ final class StemWindowSeparator {
         self.model = model
         self.winds = winds
     }
+
+    var cpuOnly: Bool { model.cpuOnly }
 
     /// The same models on the CPU only.
     convenience init(cpuFrom other: StemWindowSeparator) throws {

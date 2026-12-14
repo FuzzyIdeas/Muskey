@@ -568,6 +568,8 @@ final class Player {
     @ObservationIgnored private var fromKeep: Set<KeptChange> = []
     enum KeptChange { case key, tempo, instruments }
     private(set) var stemsState: StemsState = .none
+    /// This device separates the song's instruments (a Mac can at the same time, as a backup).
+    private(set) var separatingHere = false
     /// How far a Mac got with separating the song's instruments for the iPhone, from 0 to 1, while the iPhone has no
     /// stems of its own. It shows as `stemsState`'s progress.
     private(set) var macStems: Double?
@@ -1173,6 +1175,9 @@ final class Player {
             duration = engine.duration
         }
         stemsState = engine.stemsState
+        let whole: Double? = if !streaming, case let .separating(progress) = stemsState { progress } else { nil }
+        if (whole != nil) != separatingHere { separatingHere = whole != nil }
+        model?.stemsWork(progress: whole)
         // The stems of the moment that played when the instruments changed are there: instead of a backspin, the song
         // fades out and starts again from that moment, or from its beginning after a long press on Vocals once every
         // stem is separated.
@@ -1272,6 +1277,12 @@ final class AppModel {
     /// The lyrics written by ear for the song that plays (AppModel+Work.swift), and how far along they are.
     @ObservationIgnored var lyricsWrite: (song: String, id: UUID, task: Task<Void, Never>)?
     @ObservationIgnored var lyricsWriteProgress: Double?
+    /// The task that keeps the iPhone's work on a song going in the background, and whether it covers each job.
+    let background = BackgroundWork()
+    /// The Mac that separates the song's instruments for the iPhone, while one does (AppModel+Stems.swift).
+    var stemsMac: MacInfo?
+    /// The separation that runs on this device, as a job of `background`.
+    var stemsJob: BackgroundWork.Job?
     /// How each paired Mac answers, by id, copied from the Mac link whenever it changes, since the link itself isn't
     /// observable. The songs face and CarPlay dim the songs that need a Mac that doesn't answer.
     private(set) var macStatuses: [String: MacStatus] = [:]
@@ -1464,8 +1475,29 @@ final class AppModel {
         }
         // While a Mac times them for another play of the song, the iPhone doesn't. When the Mac failed, the iPhone
         // times them with the copy of a Mac's song that arrived in the meantime.
-        guard !macLyricsTiming.contains(song.id), let audio = audio ?? fileOnPhone(of: song),
-              let timed = await lyricsService.timed(for: song, audio: audio) else { return }
+        guard !macLyricsTiming.contains(song.id), let audio = audio ?? fileOnPhone(of: song) else { return }
+        // The timing is a job that a continued processing task keeps going in the background, with a progress from the
+        // iPhone's usual speed, since the fit reports none and iOS ends a task whose progress stops.
+        var job: BackgroundWork.Job?
+        var ticker: Task<Void, Never>?
+        // Only the lyrics timing model takes long enough for a task: a fit that this song's audio hasn't had yet.
+        let heard = StemsLookup.file(for: audio) == nil ? "fit-song" : "fit-vocals"
+        if AlignerModel.installed, let untimed = lyricsService.untimed(for: song), !untimed.tried.contains(heard) {
+            let started = background.begin(.lyrics, key: song.id, song: song.title, step: "Lyrics")
+            job = started
+            let expected = max(10, (song.duration > 0 ? song.duration : player.duration) / max(0.5, PhoneWorkSpeed.load().fitSpeed))
+            let began = Date()
+            ticker = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    self?.background.update(started, progress: min(0.95, Date().timeIntervalSince(began) / expected))
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+        }
+        let timed = await lyricsService.timed(for: song, audio: audio)
+        ticker?.cancel()
+        background.end(job)
+        guard let timed else { return }
         if player.song?.id == song.id { lyrics = timed }
     }
 

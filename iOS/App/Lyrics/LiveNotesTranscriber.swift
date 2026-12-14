@@ -16,7 +16,7 @@ struct LiveNotesTranscriber: NotesTranscriber {
         if stem == .drums { return [] }
         let heard = range.map { max(0, $0.lowerBound - Self.context) ... $0.upperBound + Self.context }
         let started = Date()
-        let (found, length) = try await Task.detached(priority: .userInitiated) { () throws -> ([TranscribedNote], TimeInterval) in
+        let work = Task.detached(priority: .userInitiated) { () throws -> ([TranscribedNote], TimeInterval) in
             let samples: [Float]
             if let stem {
                 // A loop is heard from the stems as soon as its part of the song is separated.
@@ -28,7 +28,9 @@ struct LiveNotesTranscriber: NotesTranscriber {
             }
             try Task.checkCancellation()
             return try (Dettato.transcribe(samples, program: stem?.program ?? 0, progress: progress), Double(samples.count) / Dettato.rate)
-        }.value
+        }
+        // A stopped Transcribe stops Dettato after the window that runs, which checks for it.
+        let (found, length) = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
         let offset = heard?.lowerBound ?? 0
         let notes = Self.notes(found, offset: offset, in: range)
         let seconds = Date().timeIntervalSince(started)

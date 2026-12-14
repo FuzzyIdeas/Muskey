@@ -1100,9 +1100,19 @@ final class MacLink: MacService {
         progress(job)
         do {
             var moved = (step: job.step, value: job.progress ?? 0, at: Date())
+            var missed = 0
             while !job.done {
                 try await Task.sleep(for: .seconds(StemsPlanner.poll))
-                job = try await get("/api/job/\(id)", mac: mac)
+                do {
+                    job = try await get("/api/job/\(id)", mac: mac)
+                    missed = 0
+                } catch let error as URLError where missed < 3 {
+                    // A question cut off while iOS suspended the app in the background: the job went on on the Mac.
+                    missed += 1
+                    log.info("job \(id, privacy: .public) on \(mac.name, privacy: .public): no answer (\(error.code.rawValue)), asking again")
+                    moved.at = Date()
+                    continue
+                }
                 let value = job.progress ?? 0
                 if job.step != moved.step || value > moved.value + 0.0001 {
                     moved = (job.step, value, Date())
