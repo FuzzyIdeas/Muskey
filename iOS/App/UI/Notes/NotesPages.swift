@@ -207,7 +207,8 @@ final class NotesLayoutCache {
 
     /// The layout of a page of `size` points, and how much larger than the Mac's it is drawn: `scale`, and larger while
     /// the same bars and lines still fit, so the lines fill a tall page instead of leaving its bottom empty. A page too
-    /// short for the two lines that a layout always has is drawn smaller instead, down to 70% of `scale`.
+    /// short for the two lines that a layout always has is drawn smaller instead, down to 60% of `scale`, which fits the
+    /// piano's grand staff on an iPhone held sideways and beside the record on an iPad.
     func layout(score: Score, version: Int, view: NotesView, size: CGSize, scale: CGFloat) -> (NotesLayout, CGFloat) {
         if let key, let last, key.version == version, key.view == view, key.size == size, key.scale == scale { return last }
         func layout(at scale: CGFloat) -> NotesLayout {
@@ -219,7 +220,7 @@ final class NotesLayoutCache {
         }
         var best = (layout(at: scale), scale)
         if !fits(best.0, at: scale) {
-            for step in 1 ... 15 {
+            for step in 1 ... 20 {
                 let smaller = scale * (1 - CGFloat(step) * 0.02)
                 best = (layout(at: smaller), smaller)
                 if fits(best.0, at: smaller) { break }
