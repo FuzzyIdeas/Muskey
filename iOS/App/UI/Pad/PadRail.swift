@@ -196,6 +196,10 @@ struct PadRailTint: View {
 
     var body: some View {
         ZStack {
+            // Over a light cover the clear glass turns mid-grey, and the dimmed lyrics lines fade into it.
+            if scheme == .dark {
+                Color.black.opacity(0.34)
+            }
             if let glow {
                 let tint = Self.complement(of: glow.vivid, dark: scheme == .dark)
                 let strength = scheme == .dark ? 1.3 : 1.0

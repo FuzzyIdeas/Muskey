@@ -43,7 +43,9 @@ struct SleeveFlowLayout: Equatable {
         self.insets = insets
         let side: CGFloat, centre: CGPoint
         if vertical {
-            side = max(40, min(w - 2 * Self.margin, h * 0.52).rounded())
+            // A third of the height or more is left to the stack above and below. On an iPhone the width is the
+            // limit; on an upright iPad the height is, and the sleeves come within a tenth of the sides.
+            side = max(40, min(w - 2 * Self.margin, h * 0.62).rounded())
             // In the iPad's rail the front sleeve sits at the top, as the first row of a list does, and the stack of
             // the albums after it fills the rail under it.
             centre = rail ? CGPoint(x: w / 2, y: (insets.top + Self.margin + side / 2).rounded())
