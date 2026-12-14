@@ -276,7 +276,9 @@ final class RecordingStereoTests: XCTestCase {
     }
 
     func testTapBuffersAsOneOrTwoChannels() throws {
-        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 3, interleaved: false))
+        // More than two channels need a layout.
+        let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 3))
+        let format = AVAudioFormat(standardFormatWithSampleRate: rate, channelLayout: layout)
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4))
         buffer.frameLength = 4
         for i in 0 ..< 4 {

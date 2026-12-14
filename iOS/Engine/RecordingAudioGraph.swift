@@ -54,7 +54,7 @@ final class StudioAudioGraph {
     /// more (the first two are kept), 1 otherwise (all the input's channels mixed).
     private(set) var inputChannels = 1
     private let source: AVAudioSourceNode
-    private var monitorMixer: AVAudioMixerNode?
+    private var monitorsInput = false
     private var feeder: DispatchSourceTimer?
     private let usesMicrophone: Bool
     private var tapCount: StudioTapCount?
@@ -105,12 +105,11 @@ final class StudioAudioGraph {
         let source = route?.selectedDataSource
         log.notice("studio: input \(inputFormat.channelCount) channels at \(Int(inputFormat.sampleRate)) Hz, recording \(channels); port \(route?.portType.rawValue ?? "none", privacy: .public), source \(source?.dataSourceName ?? "none", privacy: .public), pattern \(source?.selectedPolarPattern?.rawValue ?? "none", privacy: .public), voice processing \(voiceIsolation)")
         pipeline.resetProbe()
-        let monitor = AVAudioMixerNode()
-        engine.attach(monitor)
-        try engine.connectNode(input, to: monitor, format: inputFormat)
-        try engine.connectNode(monitor, to: engine.mainMixerNode, format: nil)
-        monitor.outputVolume = 0
-        monitorMixer = monitor
+        // The input goes straight into the main mixer, and its volume there is the headphones' monitor level. Behind a
+        // mixer node of its own, the input's tap got no buffers at all on iOS 27, at any volume.
+        try engine.connectNode(input, to: engine.mainMixerNode, format: inputFormat)
+        input.volume = 0
+        monitorsInput = true
         let inputRate = inputFormat.sampleRate
         let taps = StudioTapCount()
         tapCount = taps
@@ -152,7 +151,8 @@ final class StudioAudioGraph {
 
     /// The microphone in the headphones, 0 to turn it off.
     func setMonitor(_ volume: Float) {
-        monitorMixer?.outputVolume = volume
+        guard monitorsInput else { return }
+        engine.inputNode.volume = volume
     }
 
     /// Plays the debug source into the pipeline as the microphone would, a block every 21 ms.

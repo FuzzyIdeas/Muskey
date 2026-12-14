@@ -46,48 +46,65 @@ enum MicSelfTest {
         }
         session("after activation")
 
-        for variant in Variant.allCases {
+        for variant in variants {
             await run(variant)
             try? await Task.sleep(for: .milliseconds(500))
         }
         await recorder()
         StudioAudioGraph.configureInput(stereo: false, orientation: .portrait)
+        try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.005)
         StudioAudioGraph.restoreSession()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         write("DONE")
         LogExport.write(after: 0.5)
     }
 
-    private enum Variant: String, CaseIterable {
-        /// The input alone, with the tap that every iOS version has.
-        case inputOnlyClassic = "input only, installTap"
-        /// The input alone, with iOS 27's tap.
-        case inputOnlyNew = "input only, installAudioTap"
-        /// The input into the main mixer at volume 0.
-        case mixerClassic = "input to mixer, installTap"
-        case mixerNew = "input to mixer, installAudioTap"
-        /// The recording screen's graph: a source node that plays, and the input through a monitor mixer.
-        case studioNew = "recording graph, installAudioTap"
-        case studioClassic = "recording graph, installTap"
-        /// The recording screen's graph after the built-in microphones are set up for stereo.
-        case studioStereo = "recording graph in stereo, installAudioTap"
-        /// The recording screen's graph with a buffer duration that iOS picks.
-        case studioDefaultBuffer = "recording graph, default buffer duration"
+    /// One engine setup: what the input is connected to, at which volumes, and which node has the tap.
+    private struct Variant {
+        enum Path { case none, main, monitor }
+        enum Tap { case input, monitor }
+        var name: String
+        var path: Path
+        /// A source node that plays silence into the main mixer, as the recording screen's lanes do.
+        var source = false
+        var classic = false
+        var monitorVolume: Float = 0
+        /// The volume of the monitor mixer's bus in the main mixer.
+        var monitorBusVolume: Float?
+        /// The volume of the input's bus in the main mixer, for an input connected to it straight.
+        var inputBusVolume: Float?
+        var mainVolume: Float = 0
+        var tap = Tap.input
+        var stereo = false
+        var bufferDuration = 0.005
     }
 
+    private static let variants: [Variant] = [
+        Variant(name: "input only, installTap", path: .none, classic: true),
+        Variant(name: "input only, installAudioTap", path: .none),
+        Variant(name: "input to mixer, installAudioTap", path: .main),
+        Variant(name: "input to monitor at 0, no source", path: .monitor),
+        Variant(name: "input to monitor at 1, no source", path: .monitor, monitorVolume: 1),
+        Variant(name: "recording graph, installAudioTap", path: .monitor, source: true),
+        Variant(name: "recording graph, installTap", path: .monitor, source: true, classic: true),
+        Variant(name: "recording graph, monitor at 1", path: .monitor, source: true, monitorVolume: 1),
+        Variant(name: "recording graph, monitor at 0.0001", path: .monitor, source: true, monitorVolume: 0.0001),
+        Variant(name: "recording graph, monitor at 1, its bus at 0", path: .monitor, source: true, monitorVolume: 1, monitorBusVolume: 0),
+        Variant(name: "recording graph, tap on the monitor", path: .monitor, source: true, tap: .monitor),
+        Variant(name: "source and input to mixer, input bus at 0", path: .main, source: true, inputBusVolume: 0),
+        Variant(name: "source and input to mixer, input bus at 1", path: .main, source: true, inputBusVolume: 1),
+        Variant(name: "recording graph in stereo", path: .monitor, source: true, stereo: true),
+        Variant(name: "recording graph, buffer duration 0.02", path: .monitor, source: true, bufferDuration: 0.02),
+    ]
+
     private static func run(_ variant: Variant) async {
-        write("---- \(variant.rawValue)")
+        write("---- \(variant.name)")
         let session = AVAudioSession.sharedInstance()
-        if variant == .studioStereo {
-            StudioAudioGraph.configureInput(stereo: true, orientation: .portrait)
-            try? await Task.sleep(for: .milliseconds(400))
+        StudioAudioGraph.configureInput(stereo: variant.stereo, orientation: .portrait)
+        if abs(session.preferredIOBufferDuration - variant.bufferDuration) > 0.0001 {
+            try? session.setPreferredIOBufferDuration(variant.bufferDuration)
         }
-        if variant == .studioDefaultBuffer {
-            StudioAudioGraph.configureInput(stereo: false, orientation: .portrait)
-            try? session.setPreferredIOBufferDuration(0.02)
-            try? await Task.sleep(for: .milliseconds(400))
-        }
-        defer { if variant == .studioDefaultBuffer { try? session.setPreferredIOBufferDuration(0.005) } }
+        try? await Task.sleep(for: .milliseconds(400))
 
         let engine = AVAudioEngine()
         let counts = SelfTestCounts()
@@ -96,6 +113,7 @@ enum MicSelfTest {
             changes.addRender()
         }
         defer { NotificationCenter.default.removeObserver(observer) }
+        var tapped: AVAudioNode?
         do {
             let input = engine.inputNode
             let format = input.outputFormat(forBus: 0)
@@ -105,30 +123,38 @@ enum MicSelfTest {
                 write("FAIL the input has no channels")
                 return
             }
-            let classic = [.inputOnlyClassic, .mixerClassic, .studioClassic].contains(variant)
-            switch variant {
-            case .inputOnlyClassic, .inputOnlyNew:
-                break
-            case .mixerClassic, .mixerNew:
-                try engine.connectNode(input, to: engine.mainMixerNode, format: format)
-                engine.mainMixerNode.outputVolume = 0
-            case .studioNew, .studioClassic, .studioStereo, .studioDefaultBuffer:
+            if variant.source {
                 let stereo = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: session.sampleRate > 0 ? session.sampleRate : 48000,
                                            channels: 2, interleaved: false)!
                 let source = makeSource(stereo, counts: counts)
                 engine.attach(source)
                 try engine.connectNode(source, to: engine.mainMixerNode, format: stereo)
-                let monitor = AVAudioMixerNode()
-                engine.attach(monitor)
-                try engine.connectNode(input, to: monitor, format: format)
-                try engine.connectNode(monitor, to: engine.mainMixerNode, format: nil)
-                monitor.outputVolume = 0
             }
-            if classic {
-                installClassicTap(on: input, format: format, counts: counts)
+            var monitor: AVAudioMixerNode?
+            switch variant.path {
+            case .none:
+                break
+            case .main:
+                try engine.connectNode(input, to: engine.mainMixerNode, format: format)
+                if let volume = variant.inputBusVolume { input.volume = volume }
+            case .monitor:
+                let mixer = AVAudioMixerNode()
+                engine.attach(mixer)
+                try engine.connectNode(input, to: mixer, format: format)
+                try engine.connectNode(mixer, to: engine.mainMixerNode, format: nil)
+                mixer.outputVolume = variant.monitorVolume
+                if let volume = variant.monitorBusVolume { mixer.volume = volume }
+                monitor = mixer
+            }
+            engine.mainMixerNode.outputVolume = variant.mainVolume
+            let node: AVAudioNode = variant.tap == .monitor ? (monitor ?? input) : input
+            let tapFormat = node === input ? format : node.outputFormat(forBus: 0)
+            if variant.classic {
+                installClassicTap(on: node, format: tapFormat, counts: counts)
             } else {
-                try installNewTap(on: input, format: format, counts: counts)
+                try installNewTap(on: node, format: tapFormat, counts: counts)
             }
+            tapped = node
             engine.prepare()
             try engine.start()
             write("started, running \(engine.isRunning)")
@@ -141,7 +167,7 @@ enum MicSelfTest {
         let result = counts.snapshot()
         write("buffers \(result.buffers), frames \(result.frames), peak \(String(format: "%.4f", result.peak)), output renders \(result.renders), first buffer \(result.firstFrames) frames of \(result.firstChannels) channels, running \(engine.isRunning), configuration changes \(changes.snapshot().renders)")
         self.session("after the run")
-        engine.inputNode.removeTap(onBus: 0)
+        tapped?.removeTap(onBus: 0)
         engine.stop()
     }
 

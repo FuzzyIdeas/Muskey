@@ -121,10 +121,11 @@ enum QuickActions {
         }
     }
 
-    /// With mocks, `--quick-action=new-recording` performs the quick action at launch, for the UI tests.
+    /// `--quick-action=new-recording` performs the quick action at launch, for the UI tests and for a recording with the
+    /// real microphone in the simulator.
     static func applyLaunchFlag() {
         let arguments = ProcessInfo.processInfo.arguments
-        guard arguments.contains("--mock"), let flag = arguments.first(where: { $0.hasPrefix("--quick-action=") }) else { return }
+        guard let flag = arguments.first(where: { $0.hasPrefix("--quick-action=") }) else { return }
         perform(type: flag.dropFirst("--quick-action=".count) == "new-recording" ? newRecording : String(flag))
     }
 }
