@@ -25,6 +25,9 @@ enum NoiseblendFeature: CaseIterable, Identifiable {
     /// artist for a year, and the names of the library's artists for genres.
     static let sent = "Song title · Artist · Album · Length"
 
+    /// Noiseblend's site, which the arrow beside the switch opens.
+    static let site = URL(string: "https://noiseblend.com")!
+
     /// The features that the iPhone asks Noiseblend for itself. Keys and tempos come only from a Mac's lookups.
     static let onIPhone: [Self] = [.tags, .years, .genres, .spotify]
 

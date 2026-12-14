@@ -1280,7 +1280,19 @@ private struct ListeningPane: View {
                 MicrophonePicker(prefs: prefs)
             }
             Section {
-                Toggle("Noiseblend integration", isOn: $prefs.onlineKeys)
+                Toggle(isOn: $prefs.onlineKeys) {
+                    HStack(spacing: 6) {
+                        NoiseblendIcon()
+                        Text("Noiseblend integration")
+                        Button { NSWorkspace.shared.open(NoiseblendFeature.site) } label: {
+                            Image(systemName: "arrow.up.right.square")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Open noiseblend.com")
+                        .accessibilityLabel("Open noiseblend.com")
+                    }
+                }
                 NoiseblendDetails(on: prefs.onlineKeys)
             }
             Section("Song keys") {
@@ -1325,6 +1337,20 @@ private struct NoiseblendDetails: View {
         .opacity(on ? 1 : 0.5)
         .animation(.easeOut(duration: 0.15), value: on)
         .padding(.vertical, 2)
+    }
+}
+
+/// Noiseblend's app icon from `Web/noiseblend.svg`, a little taller than the label's capitals.
+private struct NoiseblendIcon: View {
+    private static let image = Bundle.main.url(forResource: "noiseblend", withExtension: "svg", subdirectory: "Web").flatMap(NSImage.init(contentsOf:))
+
+    var body: some View {
+        if let image = Self.image {
+            Image(nsImage: image)
+                .resizable()
+                .frame(width: 14, height: 14)
+                .accessibilityHidden(true)
+        }
     }
 }
 

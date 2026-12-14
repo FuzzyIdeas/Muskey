@@ -399,6 +399,7 @@ struct SettingsSheet: View {
 private struct SettingsOnlineRow: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     /// The iPhone's copy, which the Mac link writes from each listing and from each answer of the Mac.
     @AppStorage(OnlineLinks.allowedKey) private var online = false
     /// The value that the Mac was asked for and hasn't answered yet, which the switch shows meanwhile.
@@ -413,11 +414,28 @@ private struct SettingsOnlineRow: View {
         let status = mac.flatMap { model.mac?.status(of: $0) }
         let away = asked == nil && (status == .unreachable || status == .refused)
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Text("Noiseblend integration")
-                    .font(Theme.font(16, .semibold))
-                    .foregroundStyle(Theme.ink)
-                    .opacity(away ? 0.5 : 1)
+            HStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Image("Noiseblend")
+                        .resizable()
+                        .frame(width: 16, height: 16)
+                        .accessibilityHidden(true)
+                    Text("Noiseblend integration")
+                        .font(Theme.font(16, .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                }
+                .opacity(away ? 0.5 : 1)
+                Button { openURL(NoiseblendFeature.site) } label: {
+                    Image(systemName: "arrow.up.right.square")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.muted.opacity(0.8))
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open noiseblend.com")
+                .accessibilityIdentifier("online-site")
                 Spacer(minLength: 6)
                 Toggle("Noiseblend integration", isOn: Binding(get: { asked ?? online }, set: { change(to: $0) }))
                     .labelsHidden()

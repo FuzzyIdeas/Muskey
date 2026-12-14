@@ -6438,8 +6438,11 @@
         onlineAsking = false;
         drawOnline();
     }
-    // The whole row flips the switch, as a tap on the label of a checkbox does.
-    $("online-row").addEventListener("click", () => setOnline(!onlineKeys));
+    // The whole row flips the switch, as a tap on the label of a checkbox does, except the arrow that opens the site.
+    $("online-row").addEventListener("click", (event) => {
+        if (event.target.closest("#online-site")) return;
+        setOnline(!onlineKeys);
+    });
 
     // MARK: App Store
 

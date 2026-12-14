@@ -487,6 +487,12 @@ struct WebNotes: Encodable {
         case "web/sheet.js", "web/sheet.css", "web/remote.js", "web/remote.css", "web/mic-worklet.js":
             guard reads, parts.count == 2, let url = Bundle.main.url(forResource: parts[1], withExtension: nil, subdirectory: "Web") else { return .notFound }
             return WebLinks.file(url.path, request: request, extra: [("Cache-Control", "no-cache")])
+        case "web/noiseblend.svg" where reads && parts.count == 2:
+            // Its own type here only: `WebLinks.file` serves the music folders too, where an SVG must never open as a
+            // page that runs scripts at the remote's address.
+            guard let url = Bundle.main.url(forResource: "noiseblend", withExtension: "svg", subdirectory: "Web"),
+                  let data = try? Data(contentsOf: url) else { return .notFound }
+            return WebResponse(status: 200, headers: [("Content-Type", "image/svg+xml"), ("Cache-Control", "private, max-age=86400")], body: .data(data))
         case "api/state" where reads && parts.count == 2:
             if request.query["view"] == "song" { await MainActor.run { shared.songShown() } }
             guard var state = await MainActor.run(body: { shared.state() }) else { return .notFound }

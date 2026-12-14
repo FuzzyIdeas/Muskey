@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Noiseblend</title>
+  <defs>
+    <radialGradient id="nb-bloom" cx="50%" cy="46%" r="62%">
+      <stop offset="0" stop-color="#e69751" stop-opacity=".10"/>
+      <stop offset=".55" stop-color="#e69751" stop-opacity=".04"/>
+      <stop offset="1" stop-color="#e69751" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="228" fill="#19171f"/>
+  <rect width="1024" height="1024" rx="228" fill="url(#nb-bloom)"/>
+  <g stroke="#e69751" stroke-width="52" stroke-linecap="round">
+    <line x1="268" y1="180" x2="268" y2="844"/>
+    <line x1="512" y1="348" x2="512" y2="668"/>
+    <line x1="756" y1="180" x2="756" y2="844"/>
+  </g>
+  <polyline points="268,318 512,510 756,702" fill="none" stroke="#0e0d13" stroke-width="104" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="#0e0d13">
+    <circle cx="268" cy="318" r="88"/>
+    <circle cx="512" cy="510" r="88"/>
+    <circle cx="756" cy="702" r="88"/>
+  </g>
+  <g fill="#f7f1e8">
+    <circle cx="268" cy="318" r="27"/>
+    <circle cx="512" cy="510" r="27"/>
+    <circle cx="756" cy="702" r="27"/>
+  </g>
+</svg>
