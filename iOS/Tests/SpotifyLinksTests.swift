@@ -21,6 +21,7 @@ final class SpotifyLinksTests: XCTestCase {
        "album":"Random Access Memories","duration":369.626,"isrc":null,"cover":null,"explicit":false}]}
     """
 
+    #if !APPSTORE
     func testAlbumAnswer() throws {
         let answer = try JSONDecoder().decode(SpotifyLinks.Answer.self, from: Data(album.utf8))
         let details = MacWire.LinkDetails(try XCTUnwrap(SpotifyLinks.details(answer)))
@@ -52,6 +53,7 @@ final class SpotifyLinksTests: XCTestCase {
         XCTAssertEqual(details.song?.uri, "spotify:track:4cOdK2wGLETKBW3PvgPWqT")
         XCTAssertNil(details.entries)
     }
+    #endif
 
     func testArtistShowsTopTracks() throws {
         let answer = SpotifyLinks.Answer(type: "artist", uri: "spotify:artist:x", title: "Daft Punk", tracks: [

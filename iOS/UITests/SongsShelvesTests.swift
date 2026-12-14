@@ -19,6 +19,10 @@ final class SongsShelvesTests: SongsFaceTestCase {
         app.collectionViews.firstMatch.swipeDown(velocity: .fast)
 
         openAlbum("Open Water")
+        #if APPSTORE
+            XCTAssertTrue(reveal(app.buttons["album-queue"]).exists)
+            XCTAssertFalse(app.buttons["album-full"].exists, "no Full Album")
+        #else
         let full = reveal(app.buttons["album-full"])
         XCTAssertTrue(full.exists)
         shot("shelves-full-album")
@@ -39,6 +43,7 @@ final class SongsShelvesTests: SongsFaceTestCase {
         XCTAssertTrue(app.staticTexts["Breakwater"].exists, "Open Water is the album that opened")
         XCTAssertFalse(app.buttons["album-full"].exists)
         shot("shelves-full-album-numbered")
+        #endif
     }
 
     /// The Edit sheet of an album of one song has Single, Live and Album in the menu at the end of its Album field, and
@@ -73,6 +78,7 @@ final class SongsShelvesTests: SongsFaceTestCase {
         XCTAssertTrue(reveal(app.staticTexts["Kept Light"]).exists)
     }
 
+    #if !APPSTORE
     func testFullAlbumThatFindsNothing() {
         launch("songs", ["--shelves", "--album-view=grid", "--fail=phone-search"])
         openAlbum("Open Water")
@@ -83,6 +89,7 @@ final class SongsShelvesTests: SongsFaceTestCase {
         app.buttons["control-dismiss"].tap()
         XCTAssertTrue(app.buttons["album-full"].appears(within: 3))
     }
+    #endif
 
     /// Full Album fits beside Queue and More in the heading of an album whose songs have no keys, since Analyze Keys
     /// waits in the More menu under Edit Album, and the artist's name keeps the width that it has in the heading of
@@ -95,11 +102,18 @@ final class SongsShelvesTests: SongsFaceTestCase {
         let width = artist.frame.width
 
         openAlbum("Open Water")
+        #if APPSTORE
+            let queue = reveal(app.buttons["album-queue"])
+            XCTAssertFalse(app.buttons["album-full"].exists)
+            XCTAssertFalse(app.buttons["analyze"].exists)
+            XCTAssertTrue(queue.isHittable)
+        #else
         let full = reveal(app.buttons["album-full"])
         let queue = app.buttons["album-queue"]
         XCTAssertFalse(app.buttons["analyze"].exists)
         XCTAssertTrue(full.isHittable && queue.isHittable)
         XCTAssertLessThan(full.frame.maxX, queue.frame.minX)
+        #endif
         XCTAssertLessThan(app.buttons["album-more"].frame.maxX, app.windows.firstMatch.frame.maxX)
         XCTAssertEqual(app.buttons["artist-play.Ada Vale"].firstMatch.frame.width, width, accuracy: 1)
         shot("shelves-full-album-analyze")

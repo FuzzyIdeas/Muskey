@@ -310,6 +310,50 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: Muskey
 
+  # The same tests compiled with APPSTORE, run against MuskeyAppStore.
+  MuskeyAppStoreTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+      - path: StoreTests
+      - path: ../Sources/WebSync.swift
+        group: Mac
+      - path: ../Sources/ContentHash.swift
+        group: Mac
+      - path: ../Sources/MusicFolderApps.swift
+        group: Mac
+    dependencies:
+      - target: MuskeyAppStore
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) APPSTORE
+        BUNDLE_LOADER: $(TEST_HOST)
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/MuskeyAppStore.app/MuskeyAppStore
+        EXCLUDED_SOURCE_FILE_NAMES:
+          - YTDLPTests.swift
+          - LiveActivityPushTests.swift
+
+  MuskeyAppStoreUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+      - path: StoreUITests
+    dependencies:
+      - target: MuskeyAppStore
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) APPSTORE
+        TEST_TARGET_NAME: MuskeyAppStore
+        EXCLUDED_SOURCE_FILE_NAMES:
+          - AlbumAddTests.swift
+          - LiveLinkTests.swift
+          - ShareLinkTests.swift
+          - ShareSheetTests.swift
+
 schemes:
   Muskey:
     build:
@@ -325,6 +369,12 @@ schemes:
     build:
       targets:
         MuskeyAppStore: all
+        MuskeyAppStoreTests: [test]
+        MuskeyAppStoreUITests: [test]
+    test:
+      targets:
+        - MuskeyAppStoreTests
+        - MuskeyAppStoreUITests
     run:
       config: Debug
     archive:

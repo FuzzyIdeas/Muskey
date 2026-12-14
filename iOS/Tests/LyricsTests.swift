@@ -84,6 +84,7 @@ final class LyricsTests: XCTestCase {
         XCTAssertLessThan(lyrics.lines.last!.time, 200)
     }
 
+    #if !APPSTORE
     func testParseTTML() throws {
         let ttml = """
         <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>
@@ -96,6 +97,7 @@ final class LyricsTests: XCTestCase {
         XCTAssertEqual(lyrics.lines.map(\.text), ["Paper lanterns", "", "On the water", ""])
         XCTAssertEqual(lyrics.lines.map(\.time), [10.5, 14, 20, 23])
     }
+    #endif
 
     // MARK: The source picker on recorded responses
 
@@ -137,6 +139,7 @@ final class LyricsTests: XCTestCase {
         }
     }
 
+    #if !APPSTORE
     private func lookup(_ replies: @escaping (URL) -> RecordedResponses.Reply?) async -> LyricsAnswer {
         RecordedResponses.reset(replies)
         let finder = LyricsFinder(configuration: RecordedResponses.configuration())
@@ -193,6 +196,7 @@ final class LyricsTests: XCTestCase {
         let failed = await lookup(services(status: 500))
         XCTAssertEqual(failed, .failed)
     }
+    #endif
 
     // MARK: The service and its cache
 
@@ -200,6 +204,7 @@ final class LyricsTests: XCTestCase {
         LiveLyricsService(cache: LyricsCache(url: folder.appending(path: "lyrics.json")), finder: LyricsFinder(configuration: RecordedResponses.configuration()))
     }
 
+    #if !APPSTORE
     func testServiceAsksTheSourcesOnce() async throws {
         RecordedResponses.reset(services(lrclib: record(synced: synced)))
         let service = service()
@@ -245,6 +250,7 @@ final class LyricsTests: XCTestCase {
         XCTAssertEqual(again, .unavailable)
         XCTAssertEqual(RecordedResponses.requests.count, asked)
     }
+    #endif
 
     // MARK: Lyrics written by ear
 
@@ -253,6 +259,7 @@ final class LyricsTests: XCTestCase {
         LyricLine(time: 21, text: "Every light a little promise"),
     ]
 
+    #if !APPSTORE
     func testWritesLyricsOnlyForSongsThatNoSourceHas() async {
         let service = service()
         // A failed lookup waits for Retry, and an instrumental has nothing to write.
@@ -290,6 +297,7 @@ final class LyricsTests: XCTestCase {
         guard case let .ready(_, credit, _) = await relaunched.lyrics(for: song, audio: nil) else { return XCTFail("not found") }
         XCTAssertEqual(credit, "LRCLIB")
     }
+    #endif
 
     func testNothingSungStaysUnavailableAndIsntHeardAgain() async {
         let service = service()
@@ -381,6 +389,7 @@ final class LyricsTests: XCTestCase {
 
     // MARK: Live
 
+    #if !APPSTORE
     /// Asks the real services for a well-known song, as the app does.
     func testLiveLRCLIB() async throws {
         let service = LiveLyricsService(cache: LyricsCache(url: folder.appending(path: "lyrics.json")))
@@ -399,6 +408,7 @@ final class LyricsTests: XCTestCase {
         _ = await service.lyrics(for: song, audio: nil)
         XCTAssertLessThan(Date().timeIntervalSince(cachedStart), 0.1)
     }
+    #endif
 
     // MARK: Models
 

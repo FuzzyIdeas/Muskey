@@ -420,6 +420,20 @@ final class SongsSleeveFlowTests: SongsFaceTestCase {
         XCTAssertTrue(sleeveFlow.exists)
     }
 
+    #if APPSTORE
+    /// A link pasted in Random shows its song in the list, and closing the search bar brings the sleeves back.
+    func testPastedLinkInRandomShowsTheLinkSection() {
+        launch("songs", ["--album-order=random"])
+        XCTAssertTrue(sleeveFlow.appears(within: 4))
+        paste("https://songs.example/music/Lighthouse%20Keeper.mp3")
+        XCTAssertTrue(app.buttons["link-song"].appears(within: 6))
+        XCTAssertFalse(sleeveFlow.exists)
+        shot("link-random")
+        app.buttons["search-close"].tap()
+        XCTAssertTrue(sleeveFlow.appears(within: 3))
+        XCTAssertTrue(controls.appears(within: 3))
+    }
+    #else
     /// A link pasted in Random shows what it holds in the list, Add Album included, and closing the search bar brings
     /// the sleeves back.
     func testPastedLinkInRandomShowsTheLinkSection() {
@@ -434,6 +448,7 @@ final class SongsSleeveFlowTests: SongsFaceTestCase {
         XCTAssertTrue(sleeveFlow.appears(within: 3))
         XCTAssertTrue(controls.appears(within: 3))
     }
+    #endif
 
     /// The songs face turns to landscape, where Smart and Random stand the sleeves in a row with the title under the
     /// front cover. The player stays upright, and a page turn to it stands the screen up again.
@@ -1452,6 +1467,7 @@ extension SongsFaceTestCase {
     }
 }
 
+#if !APPSTORE
 /// Links pasted in the search bar: a song, a playlist, and Add Album.
 final class SongsLinkTests: SongsFaceTestCase {
     func testPastedSongLinkShowsItsDetailsAndPlays() {
@@ -1612,11 +1628,13 @@ final class SongsLinkTests: SongsFaceTestCase {
         XCTAssertFalse(app.buttons["link-add-album"].exists)
     }
 }
+#endif
 
 // MARK: Link rows and their failures
 
 /// A link's rows, and the reminders on them when a read or a download fails or no Mac is paired.
 final class SongsLinkRowTests: SongsFaceTestCase {
+    #if !APPSTORE
     func testPlaylistRowPlaysThatSong() {
         launch("songs")
         paste("https://www.youtube.com/playlist?list=PLmock")
@@ -1627,14 +1645,25 @@ final class SongsLinkRowTests: SongsFaceTestCase {
         backToSongs()
         waitForProbe("song=Motorway Hymn|context=single")
     }
+    #endif
 
+    #if APPSTORE
+    func testLinkInsideTextIsFound() {
+        launch("songs")
+        paste("Listen to this: https://songs.example/music/Lighthouse%20Keeper.mp3 ")
+        XCTAssertTrue(app.buttons["link-song"].appears(within: 6))
+        XCTAssertFalse(app.staticTexts["No songs, albums or artists match"].exists)
+    }
+    #else
     func testLinkInsideTextIsFound() {
         launch("songs")
         paste("Listen to this: youtu.be/abc ")
         XCTAssertTrue(app.buttons["link-song"].appears(within: 6))
         XCTAssertFalse(app.staticTexts["No songs, albums or artists match"].exists)
     }
+    #endif
 
+    #if !APPSTORE
     func testUnreadableLinkShowsRetry() {
         launch("songs", ["--fail=details"])
         paste("https://example.com/page")
@@ -1702,6 +1731,7 @@ final class SongsLinkRowTests: SongsFaceTestCase {
         backToSongs()
         waitForProbe("song=Salt and Cedar|context=single")
     }
+    #endif
 }
 
 // MARK: Links on the iPhone
@@ -1709,6 +1739,7 @@ final class SongsLinkRowTests: SongsFaceTestCase {
 /// Links that yt-dlp reads and downloads on the iPhone, and the face with no songs.
 final class SongsPhoneLinkTests: SongsFaceTestCase {
 
+    #if !APPSTORE
     /// Without a paired Mac, yt-dlp on the iPhone reads the link and downloads its song, with the same rows.
     func testLinkDownloadsOnTheiPhoneWithoutAMac() {
         launch("songs", ["--no-mac"])
@@ -1797,6 +1828,7 @@ final class SongsPhoneLinkTests: SongsFaceTestCase {
         XCTAssertTrue(row.appears(within: 3))
         XCTAssertTrue(row.label.contains("Download on Studio Mac"), row.label)
     }
+    #endif
 
     // MARK: Empty
 
@@ -1816,12 +1848,26 @@ final class SongsSettingsTests: SongsFaceTestCase {
         launch("library")
         openSettings()
         shot("settings-top")
-        for label in ["Macs", "Synced folder", "Mac songs", "Song title", "Models", "Noiseblend integration", "My voice", "Lyrics in the car"] {
+        #if APPSTORE
+            let sections = ["Macs", "Synced folder", "Mac songs", "Song title", "Models", "Noiseblend integration", "My voice"]
+        #else
+            let sections = ["Macs", "Synced folder", "Mac songs", "Song title", "Models", "Noiseblend integration", "My voice", "Lyrics in the car"]
+        #endif
+        for label in sections {
             let header = app.staticTexts[label]
             var n = 0
             while !header.exists, n < 6 { app.swipeUp(velocity: .slow); n += 1 }
             XCTAssertTrue(header.exists, "no \(label) section")
         }
+        #if APPSTORE
+            // Setup follows My voice, with no section between them.
+            let setup = app.descendants(matching: .any)["help-setup-row"]
+            var down = 0
+            while !setup.exists, down < 4 { app.swipeUp(velocity: .slow); down += 1 }
+            XCTAssertTrue(setup.exists)
+            XCTAssertFalse(app.staticTexts["Lyrics in the car"].exists)
+            XCTAssertFalse(app.switches["Lyrics screen"].exists)
+        #endif
         shot("settings-bottom")
         // Settings is longer than one fast swipe, so the Macs section can still be out of sight after one.
         var swipes = 0

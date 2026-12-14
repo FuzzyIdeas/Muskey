@@ -118,6 +118,7 @@ final class AlbumAddTests: XCTestCase {
         XCTAssertEqual(status.remaining, [])
     }
 
+#if !APPSTORE
     func testAnAddStopsOnALostNetworkAFullDiskOrAStop() {
         XCTAssertEqual(PhoneLinks.stopReason(URLError(.notConnectedToInternet)), "the network went away")
         XCTAssertEqual(PhoneLinks.stopReason(URLError(.networkConnectionLost)), "the network went away")
@@ -149,6 +150,7 @@ final class AlbumAddTests: XCTestCase {
         // The share of the song's progress: reading the page is its first tenth.
         XCTAssertEqual(PhoneLinks.keptPart(in: folder) ?? 0, 0.1 + 0.25 * 0.85, accuracy: 0.0001)
     }
+#endif
 
     @MainActor
     func testTheKeptAddSaysWhereItStoppedAndWhereItRuns() throws {

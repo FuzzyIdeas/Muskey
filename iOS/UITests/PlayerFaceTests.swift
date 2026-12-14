@@ -264,6 +264,7 @@ final class PlayerLyricsTests: PlayerFaceTestCase {
         waitFor(timeout: 10) { !shown("lyric-10") && shown("lyric-6") }
     }
 
+    #if !APPSTORE
     /// The lines scroll with a swipe up or down, so a swipe up or down that starts on the credit, or on the title below
     /// it, brings the record back.
     func testSwipeUpOrDownFromTheCreditBringsRecordBack() {
@@ -278,6 +279,7 @@ final class PlayerLyricsTests: PlayerFaceTestCase {
         drag(element("title"), by: CGVector(dx: 0, dy: 160))
         XCTAssertTrue(element("record").appears(within: 3))
     }
+    #endif
 
     func testTapOnFullScreenLyricSeeksToASecondBeforeIt() {
         launch("--scenario=lyrics", "--lyrics-full", "--paused", "--seek=30")

@@ -330,6 +330,7 @@ final class AlbumShelvesTests: XCTestCase {
         XCTAssertFalse(FullAlbums.matches(found("Album - Other", ["Catch A Ride"]), album: album), "one song without the title")
     }
 
+    #if !APPSTORE
     /// YouTube Music's album search with the app's own yt-dlp, over the network, for two well-known albums.
     func testLiveAlbumSearchFindsTheWholeAlbum() async throws {
         guard ProcessInfo.processInfo.environment["MUSKEY_LIVE_LINKS"] == "1" else { throw XCTSkip("set TEST_RUNNER_MUSKEY_LIVE_LINKS=1") }
@@ -373,4 +374,5 @@ final class AlbumShelvesTests: XCTestCase {
         XCTAssertEqual(YTDLPParse.albumLinks(page, limit: 3).map(\.absoluteString),
                        ["https://music.youtube.com/browse/MPREb_K8qWMWVqXGi", "https://music.youtube.com/browse/MPREb_OgeEnoHTsCm"])
     }
+    #endif
 }

@@ -316,6 +316,7 @@ final class CarPlayTests: XCTestCase {
         print(navigation.templates.map(CarPlayDump.describe).joined(separator: "\n"))
     }
 
+    #if !APPSTORE
     /// The Vocals button shows the separation's progress in a ring, and after a failure a tap starts it again.
     func testVocalsButtonShowsProgressAndRetries() async throws {
         // CarPlay runs only from an iPhone, and on an iPad CarPlay's largest button image has another size.
@@ -348,7 +349,47 @@ final class CarPlayTests: XCTestCase {
         try await waitFor("the stems") { vocals() == "Vocals" }
         XCTAssertEqual(model.player.stemsState, .ready)
     }
+    #endif
 
+    #if APPSTORE
+    func testNowPlayingButtons() async throws {
+        await model.player.play(songs[0], context: .album(id: songs[0].albumID))
+        controller.playerChanged()
+        let np = controller.nowPlaying
+        func labels() -> [String] { np.nowPlayingButtons.map { ($0 as? CPNowPlayingImageButton)?.image?.accessibilityLabel ?? "" } }
+        func selected() -> [Bool] { np.nowPlayingButtons.map(\.isSelected) }
+        XCTAssertEqual(labels(), ["Key down", "Key up", "Repeat song", "From the start"])
+        XCTAssertEqual(selected(), [false, false, false, false])
+        XCTAssertTrue(np.allowsMiniPlayer)
+
+        controller.perform(.keyUp)
+        XCTAssertEqual(model.player.semitones, 1)
+        controller.perform(.keyDown)
+        controller.perform(.keyDown)
+        XCTAssertEqual(model.player.semitones, -1)
+
+        controller.perform(.repeatSong)
+        XCTAssertTrue(model.player.repeatSong)
+        XCTAssertEqual(selected(), [false, false, true, false])
+
+        model.player.seek(to: 60)
+        controller.perform(.fromTheStart)
+        // The song fades out for 2 seconds and plays from its start at the third.
+        XCTAssertTrue(model.player.startingOver)
+        XCTAssertGreaterThanOrEqual(model.player.time, 59)
+        try await waitFor("the start over", timeout: 5) { !model.player.startingOver }
+        XCTAssertLessThan(model.player.time, 1)
+        XCTAssertTrue(model.player.isPlaying)
+        XCTAssertEqual((model.player.engine as? MockEngine)?.outputVolume, 1)
+
+        controller.perform(.repeatSong)
+        XCTAssertEqual(selected(), [false, false, false, false])
+
+        model.player.setSemitones(12)
+        controller.playerChanged()
+        XCTAssertEqual(np.nowPlayingButtons.map(\.isEnabled), [true, false, true, true], "Key up stops at +12")
+    }
+    #else
     func testNowPlayingButtons() async throws {
         await model.player.play(songs[0], context: .album(id: songs[0].albumID))
         controller.playerChanged()
@@ -393,7 +434,25 @@ final class CarPlayTests: XCTestCase {
         controller.playerChanged()
         XCTAssertEqual(np.nowPlayingButtons.map(\.isEnabled), [true, false, true, true, true], "Key up stops at +12")
     }
+    #endif
 
+    #if APPSTORE
+    /// Now Playing has no Lyrics button, and nothing opens a Lyrics screen.
+    func testNowPlayingHasNoLyricsScreen() async throws {
+        try await playPaperLanterns(at: 13)
+        let np = controller.nowPlaying
+        XCTAssertFalse(np.isUpNextButtonEnabled)
+        XCTAssertFalse(CarPlayController.showsLyrics)
+
+        controller.showNowPlaying()
+        let depth = navigation.templates.count
+        controller.nowPlayingTemplateUpNextButtonTapped(np)
+        controller.showLyrics()
+        XCTAssertTrue(navigation.topTemplate === np)
+        XCTAssertEqual(navigation.templates.count, depth)
+        XCTAssertFalse(navigation.templates.contains { ($0 as? CPListTemplate)?.title == "Lyrics" })
+    }
+    #else
     func testLyricsScreen() async throws {
         try await playPaperLanterns(at: 13)
         let np = controller.nowPlaying
@@ -438,6 +497,7 @@ final class CarPlayTests: XCTestCase {
         XCTAssertEqual(lyrics.itemCount, 0)
         XCTAssertEqual(lyrics.emptyViewTitleVariants, ["Lyrics unavailable"])
     }
+    #endif
 
     func testRecentsAndQueue() async throws {
         await model.player.play(songs[7], context: .album(id: songs[7].albumID))
@@ -542,9 +602,13 @@ final class CarPlayTests: XCTestCase {
         let album = try XCTUnwrap(navigation.topTemplate as? CPListTemplate)
         let item = try XCTUnwrap(album.sections[0].items.first as? CPListItem)
         item.handler?(item) {}
+        #if APPSTORE
+            XCTAssertEqual(navigation.templates.count, 4, "Home, Albums, Album, Now Playing")
+        #else
         controller.showLyrics()
         XCTAssertEqual(navigation.templates.count, 5, "Home, Albums, Album, Now Playing, Lyrics")
         controller.showLyrics()
+        #endif
         controller.showNowPlaying()
         XCTAssertLessThanOrEqual(navigation.templates.count, 5)
         XCTAssertTrue(navigation.topTemplate === controller.nowPlaying)
@@ -606,6 +670,7 @@ final class CarPlayTests: XCTestCase {
 
     // MARK: Live Activity
 
+    #if !APPSTORE
     func testLiveActivityState() async throws {
         try await playPaperLanterns(at: 13)
         model.player.setSemitones(2)
@@ -638,6 +703,7 @@ final class CarPlayTests: XCTestCase {
         XCTAssertEqual(DashboardActivity.delay(since: now.addingTimeInterval(-0.3), now: now), 0.7, accuracy: 0.001)
         XCTAssertEqual(DashboardActivity.delay(since: now.addingTimeInterval(-2), now: now), 0)
     }
+    #endif
 
     /// Draws the Live Activity's layouts to PNG files, since the CarPlay Dashboard can't be shown in the simulator.
     /// The Vocals button of Now Playing while the instruments are separated and after a failure, tinted white over a
@@ -668,6 +734,7 @@ final class CarPlayTests: XCTestCase {
         print("rendered \(url.path)")
     }
 
+    #if !APPSTORE
     func testRenderLiveActivity() throws {
         let folder = ProcessInfo.processInfo.environment["MUSKEY_RENDER_DIR"].map(URL.init(fileURLWithPath:))
             ?? FileManager.default.temporaryDirectory
@@ -708,6 +775,9 @@ final class CarPlayTests: XCTestCase {
             }
         }
     }
+    #endif
+
+
 }
 
 

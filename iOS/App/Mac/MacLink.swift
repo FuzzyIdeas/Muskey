@@ -127,7 +127,8 @@ final class MacLink: MacService {
     private let onlyNames = ProcessInfo.processInfo.arguments.contains("--mac-only-names")
     /// `--mac-no-sync` leaves the Synced folder alone, for a test against a Mac whose folder is large.
     private let noSync = ProcessInfo.processInfo.arguments.contains("--mac-no-sync")
-    private let session: URLSession
+    /// Sends every request to the Macs. A unit test replaces it with a session that answers the requests itself.
+    var session: URLSession
     private var routes: [String: Route] = [:]
     private var statuses: [String: MacStatus] = [:]
     private var probing: [String: Task<Route?, Never>] = [:]
