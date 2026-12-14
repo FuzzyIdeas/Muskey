@@ -6381,12 +6381,27 @@
 
     // MARK: App Store
 
-    /** Muskey on the App Store shows once the Mac found the iPhone app listed there, and never on Android. */
+    /** Muskey on the App Store shows once the Mac found the iPhone app listed there, and never on Android. On an iPhone
+     * or iPad the row opens the App Store app with an itms-apps link, which also works from the Home Screen web app,
+     * where Safari shows no app banner. iPadOS reports itself as a Mac, so a touch screen tells the two apart. */
     function drawAppStore(link) {
         const shown = typeof link === "string" && link.startsWith("https://apps.apple.com/") && !/Android/i.test(navigator.userAgent);
+        const row = $("app-store-link");
         $("app-store").hidden = !shown;
-        if (shown) $("app-store-link").href = link;
-        else $("app-store-link").removeAttribute("href");
+        if (!shown) {
+            row.removeAttribute("href");
+            return;
+        }
+        const id = link.match(/\/id(\d+)/)?.[1];
+        const ua = navigator.userAgent;
+        const onIOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+        if (onIOS && id) {
+            row.href = `itms-apps://apps.apple.com/app/id${id}`;
+            row.removeAttribute("target");
+        } else {
+            row.href = link;
+            row.target = "_blank";
+        }
     }
 
     // MARK: Jump to
