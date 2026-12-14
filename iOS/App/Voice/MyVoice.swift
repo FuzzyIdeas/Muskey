@@ -98,7 +98,13 @@ final class MyVoice {
         var named = false
         for song in model.library.allSongs {
             if let melody = Self.melody(of: song) {
-                known[song.memoryKey] = Melody(melody, of: song)
+                let current = Melody(melody, of: song)
+                known[song.memoryKey] = current
+                // A Mac song's saved range keeps its title, artist and key for when the Mac is away.
+                if let saved = melodies[song.memoryKey], saved != current {
+                    melodies[song.memoryKey] = current
+                    named = true
+                }
             } else if let saved = melodies[song.memoryKey], saved != Melody(saved.range, of: song) {
                 // A melody range saved before titles were kept, or before the song's tags were edited, gets the song's
                 // title, artist and key.

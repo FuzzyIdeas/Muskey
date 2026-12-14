@@ -147,4 +147,19 @@ final class MyVoiceTests: XCTestCase {
         let relaunched = MyVoice(url: url)
         XCTAssertEqual(relaunched.melodies[song.memoryKey]?.artist, "Ada Vale")
     }
+
+    /// A Mac song carries its melody range, and its saved range from an older file gets its title too, so the row
+    /// keeps its name while the Mac is away.
+    func testSavedMacSongGetsItsTitle() throws {
+        let url = folder.appending(path: "melodies.json")
+        let song = Song(id: "mac:m:Copper Sky.m4a", source: .mac(macID: "m", songID: "Copper Sky.m4a"), title: "Copper Sky", artist: "The Wending",
+                        album: "Field Notes", trackNumber: 1, discNumber: 1, duration: 180, size: 0, key: "G", melodyLow: 55, melodyHigh: 72)
+        try Data(#"{"\#(song.memoryKey)":{"low":55,"high":72}}"#.utf8).write(to: url)
+        let voice = MyVoice(url: url)
+        let model = AppModel(engine: MockEngine(), mac: nil, lyrics: nil, analyzer: nil, settings: AppSettings(defaults: UserDefaults(suiteName: "voice-tests")!),
+                             memory: SongMemoryStore(url: folder.appending(path: "memory.json")), voice: voice)
+        model.library.macSongs = [song]
+        voice.refresh()
+        XCTAssertEqual(MyVoice(url: url).melodies[song.memoryKey]?.title, "Copper Sky")
+    }
 }
