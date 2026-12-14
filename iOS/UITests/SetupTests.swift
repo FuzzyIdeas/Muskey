@@ -109,7 +109,7 @@ final class SongsHelpTests: SongsFaceTestCase {
         let picker = app.segmentedControls["mac-songs-picker"]
         XCTAssertTrue(picker.appears(within: 3))
         XCTAssertTrue(app.buttons["size-limit"].exists || app.descendants(matching: .any)["size-limit"].exists)
-        picker.buttons["Stream"].tap()
+        picker.buttons["Stream directly"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["size-limit"].disappears(within: 2))
         shot("settings-mac-songs-stream")
         app.buttons["Close"].tap()

@@ -47,16 +47,16 @@ enum SkipButtons: String, CaseIterable, Identifiable {
     }
 }
 
-/// How songs of a Mac's folders play on the iPhone, while the Mac's output is the iPhone. Download copies a song before
-/// it plays when it arrives quickly, and otherwise behind the stream, and the copy stays in the cache for a week.
-/// Stream only plays the Mac's sound, and copies nothing. Copies that are on the iPhone already play in both.
+/// How songs of a Mac's folders play on the iPhone, while the Mac's output is the iPhone. Download first copies a song
+/// before it plays when it arrives quickly, and otherwise behind the stream, and the copy stays in the cache for a week.
+/// Stream directly only plays the Mac's sound, and copies nothing. Copies that are on the iPhone already play in both.
 enum MacSongs: String, CaseIterable, Identifiable {
     case download, stream
     var id: String { rawValue }
     var name: String {
         switch self {
-        case .download: "Download"
-        case .stream: "Stream"
+        case .download: "Download first"
+        case .stream: "Stream directly"
         }
     }
 }

@@ -236,7 +236,7 @@ struct TransferSpeeds: Codable, Equatable, Sendable {
 }
 
 /// Decides how a Mac song starts: a copy first when it is small and arrives fast, otherwise the Mac plays it and streams
-/// to the iPhone while the copy downloads behind it. With Mac songs set to Stream, nothing is copied.
+/// to the iPhone while the copy downloads behind it. With Mac songs set to Stream directly, nothing is copied.
 enum MacCopyRule {
     /// The copy has to arrive within this many seconds.
     static let maxSeconds = 3.0

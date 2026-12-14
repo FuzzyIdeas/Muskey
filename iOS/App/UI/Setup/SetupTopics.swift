@@ -266,7 +266,7 @@ struct SetupSyncedTopic: View {
 
 // MARK: Mac songs
 
-/// Download or Stream for the songs of the Mac's Music folders, as two cards with what each one means.
+/// Download first or Stream directly for the songs of the Mac's Music folders, as two cards with what each one means.
 struct SetupMacSongsChoice: View {
     @Environment(AppModel.self) private var model
 
@@ -319,7 +319,7 @@ struct SetupMacSongsChoice: View {
     }
 }
 
-/// The segmented Download or Stream of Settings and Help.
+/// The segmented Download first or Stream directly of Settings and Help.
 struct MacSongsPicker: View {
     @Environment(AppModel.self) private var model
 

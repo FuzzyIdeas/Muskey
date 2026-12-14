@@ -3,7 +3,7 @@ import Foundation
 /// How the player plays songs of a Mac. A song with a copy on the iPhone, or one small enough to arrive within three
 /// seconds, plays from the file. Every other one plays on the Mac: with the output on the iPhone, the Mac's sound
 /// streams to it while the copy arrives behind the stream, and the iPhone takes over from the copy; with the output on
-/// the Mac, the iPhone only sends the changes. With Mac songs set to Stream, only a copy that is on the iPhone already
+/// the Mac, the iPhone only sends the changes. With Mac songs set to Stream directly, only a copy that is on the iPhone already
 /// plays from a file, and nothing new is copied. While the Mac doesn't answer, a song with a copy plays from it whatever
 /// the output, and a song without one fails at once instead of waiting for the Mac.
 extension AppModel {
