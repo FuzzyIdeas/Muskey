@@ -1529,6 +1529,10 @@ final class AppModel {
                     await player.play(song, context: .single)
                 }
             }
+        } else if url.scheme == "muskey", url.host == "mic-selftest" {
+            #if !APPSTORE
+                Task { await MicSelfTest.run() }
+            #endif
         } else if let link = ShareInbox.link(from: url) {
             ShareInbox.clear()
             showShared(link)
