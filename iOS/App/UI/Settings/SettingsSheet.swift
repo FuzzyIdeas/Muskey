@@ -20,10 +20,11 @@ struct SettingsSheet: View {
                 Section {
                     MacSongsPicker()
                         .listRowBackground(Theme.card)
-                    // Mac songs up to this size are downloaded before they play, bigger ones play from the stream while
-                    // they download. Stream directly downloads none.
+                    // The limit is checked for each song: songs up to it are downloaded before they play, bigger ones
+                    // play from the stream while they download. Stream directly downloads none.
                     if settings.macSongs == .download {
-                        SettingsMenuPicker(title: "Size limit", selection: $settings.sizeLimitMB, value: "\(settings.sizeLimitMB) MB") {
+                        SettingsMenuPicker(title: "Maximum download size", selection: $settings.sizeLimitMB, value: "\(settings.sizeLimitMB) MB",
+                                           subtitle: "Each Mac song up to this size downloads before it plays. Bigger songs stream while they download.") {
                             ForEach(sizeChoices, id: \.self) { mb in Text("\(mb) MB").tag(mb) }
                         }
                         .accessibilityIdentifier("size-limit")
@@ -437,6 +438,8 @@ struct SettingsMenuPicker<Value: Hashable, Choices: View>: View {
     let title: String
     @Binding var selection: Value
     let value: String
+    /// What the setting applies to, under the title, where the title alone leaves it unclear.
+    var subtitle: String?
     @ViewBuilder let choices: () -> Choices
 
     var body: some View {
@@ -445,24 +448,34 @@ struct SettingsMenuPicker<Value: Hashable, Choices: View>: View {
                 .pickerStyle(.inline)
                 .labelsHidden()
         } label: {
-            HStack(spacing: 5) {
-                Text(title)
-                    .foregroundStyle(Theme.ink)
-                Spacer(minLength: 12)
-                Text(value)
-                    .themeFont(16)
-                    .foregroundStyle(Theme.honeyText)
-                Image(systemName: "chevron.up.chevron.down")
-                    .symbolFont(12, .semibold)
-                    .foregroundStyle(Theme.honeyText)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Text(title)
+                        .foregroundStyle(Theme.ink)
+                    Spacer(minLength: 12)
+                    Text(value)
+                        .themeFont(16)
+                        .foregroundStyle(Theme.honeyText)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .symbolFont(12, .semibold)
+                        .foregroundStyle(Theme.honeyText)
+                }
+                if let subtitle {
+                    Text(subtitle)
+                        .themeFont(13)
+                        .foregroundStyle(Theme.muted.opacity(0.8))
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            .frame(maxWidth: .infinity, minHeight: 30)
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
             .contentShape(.rect)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .accessibilityLabel(title)
         .accessibilityValue(value)
+        .accessibilityHint(subtitle ?? "")
     }
 }
 
