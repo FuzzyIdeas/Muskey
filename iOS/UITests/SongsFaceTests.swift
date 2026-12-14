@@ -1950,8 +1950,8 @@ final class SongsSettingsTests: SongsFaceTestCase {
     }
     #endif
 
-    /// The switch is the Studio Mac's Noiseblend integration: it starts at the Mac's value, a flip changes it on the Mac and
-    /// stays, and the footer names the Mac.
+    /// The switch is the Studio Mac's Noiseblend integration: it starts at the Mac's value, and a flip changes it on the
+    /// Mac and stays.
     func testOnlineKeyLookupChangesTheMacSetting() {
         launch("songs")
         openSettings()
@@ -1960,7 +1960,6 @@ final class SongsSettingsTests: SongsFaceTestCase {
         let details = app.descendants(matching: .any)["noiseblend-details"]
         XCTAssertTrue(details.staticTexts["Song title · Artist · Album · Length"].exists)
         XCTAssertTrue(details.staticTexts["Song keys"].exists)
-        XCTAssertEqual(app.staticTexts["online-footer"].label, "Same setting as on “Studio Mac”")
         flip(toggle)
         // The Mac answers after a moment, and the switch keeps the value that it answered with.
         XCTAssertFalse(poll(1.5) { toggle.value as? String == "0" })
@@ -2010,7 +2009,7 @@ final class SongsSettingsTests: SongsFaceTestCase {
         shot("online-lookup-change-failed")
     }
 
-    /// Without a Mac, the switch is the iPhone's, with no footer.
+    /// Without a Mac, the switch is the iPhone's.
     func testOnlineKeyLookupWithoutAMacIsTheIPhoneSetting() {
         launch("songs", ["--no-mac"])
         openSettings()
@@ -2019,7 +2018,6 @@ final class SongsSettingsTests: SongsFaceTestCase {
         let details = app.descendants(matching: .any)["noiseblend-details"]
         XCTAssertTrue(details.staticTexts["Tag suggestions"].exists)
         XCTAssertFalse(details.staticTexts["Song keys"].exists)
-        XCTAssertFalse(app.staticTexts["online-footer"].exists)
         flip(toggle)
         XCTAssertEqual(toggle.value as? String, "1")
         shot("online-lookup-no-mac")

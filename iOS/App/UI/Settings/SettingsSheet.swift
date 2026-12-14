@@ -87,14 +87,6 @@ struct SettingsSheet: View {
                     SettingsOnlineRow(state: state)
                         .listRowBackground(Theme.card)
                         .id("online")
-                } footer: {
-                    // With a Mac, the switch is that Mac's Noiseblend integration, which a flip changes there too.
-                    if let name = onlineMacName {
-                        Text("Same setting as on “\(name)”")
-                            .font(Theme.font(13))
-                            .foregroundStyle(Theme.muted.opacity(0.7))
-                            .accessibilityIdentifier("online-footer")
-                    }
                 }
                 Section {
                     LabeledContent("Range") {
@@ -317,11 +309,6 @@ struct SettingsSheet: View {
     private var syncMacID: String {
         _ = state.version
         return model.mac?.syncMac?.id ?? ""
-    }
-
-    private var onlineMacName: String? {
-        _ = state.version
-        return model.mac?.current?.name
     }
 
     /// A sync that would delete many files stopped before doing anything: how many it would delete on each side, and
