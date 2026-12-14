@@ -1939,6 +1939,7 @@ final class SongsSettingsTests: SongsFaceTestCase {
         waitForProbe("skip=songs")
     }
 
+    #if !APPSTORE
     func testSettingsToggles() {
         launch("songs")
         openSettings()
@@ -1947,6 +1948,7 @@ final class SongsSettingsTests: SongsFaceTestCase {
         app.buttons["Close"].tap()
         waitForProbe("lyrics=false|live=false")
     }
+    #endif
 
     /// The switch is the Studio Mac's Noiseblend integration: it starts at the Mac's value, a flip changes it on the Mac and
     /// stays, and the footer names the Mac.

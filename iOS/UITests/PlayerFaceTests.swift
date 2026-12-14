@@ -324,16 +324,29 @@ final class PlayerLyricsTests: PlayerFaceTestCase {
         element("lyrics").pinch(withScale: 2.5, velocity: 2)
         let full = element("lyricsFull")
         XCTAssertTrue(full.appears(within: 3))
-        let first = element("lyric-0")
         let deadline = Date().addingTimeInterval(1.5)
         var looks = 0
         while Date() < deadline {
-            let area = full.frame
-            XCTAssertFalse(first.exists && first.frame.intersects(area), "the first line is on screen")
-            // While the zoom runs, both faces hold the line, so this can be either of them, drawn at another scale.
-            let current = element("lyric-20")
-            let line = current.exists ? current.frame : .null
-            XCTAssertTrue(line.midY > area.minY && line.midY < area.maxY, "the current line is off screen: \(line) in \(area)")
+            // One snapshot for each look, so the area and the lines are read at the same moment. While the zoom runs,
+            // both faces hold the line, drawn at another scale, and every copy of it is checked.
+            guard let snapshot = try? app.snapshot() else { continue }
+            var frames: [String: [CGRect]] = [:]
+            func collect(_ element: XCUIElementSnapshot) {
+                if ["lyricsFull", "lyric-0", "lyric-20"].contains(element.identifier) {
+                    frames[element.identifier, default: []].append(element.frame)
+                }
+                element.children.forEach(collect)
+            }
+            collect(snapshot)
+            guard let area = frames["lyricsFull"]?.first else { XCTFail("the full screen lyrics closed"); break }
+            for line in frames["lyric-0"] ?? [] {
+                XCTAssertFalse(line.intersects(area), "the first line is on screen: \(line) in \(area)")
+            }
+            let current = frames["lyric-20"] ?? []
+            XCTAssertFalse(current.isEmpty, "no face holds the current line")
+            for line in current {
+                XCTAssertTrue(line.midY > area.minY && line.midY < area.maxY, "the current line is off screen: \(line) in \(area)")
+            }
             looks += 1
         }
         XCTAssertGreaterThan(looks, 2)
@@ -357,7 +370,11 @@ final class PlayerLyricsTests: PlayerFaceTestCase {
         XCTAssertTrue(retry.appears(within: 4))
         retry.tap()
         XCTAssertTrue(element("lyric-0").appears(within: 4))
-        XCTAssertTrue(element("lyricsCredit").exists)
+        #if APPSTORE
+            XCTAssertFalse(element("lyricsCredit").exists)
+        #else
+            XCTAssertTrue(element("lyricsCredit").exists)
+        #endif
     }
 
     func testLyricsThatNoSourceHasAreTranscribed() {
