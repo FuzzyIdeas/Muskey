@@ -600,6 +600,9 @@
     let relative = false;
     let speed = 1;
     let muted = new Set();
+    /** The notes transcribed for the song that plays, by instrument and loop, which Transcribe opens instead of
+     * transcribing them again, as on the iPhone. */
+    const transcriptions = new Map();
     /** Lock Key, Lock Tempo and Lock Instruments on the Mac: the next songs get the key, the tempo or the instruments. */
     let keeps = { keepKey: false, keepTempo: false, keepInstruments: false };
     const KEEPS = [["keep-key", "keepKey"], ["keep-tempo", "keepTempo"], ["keep-instruments", "keepInstruments"]];
@@ -5356,10 +5359,23 @@
         return playing.length === 1 && playing[0].name !== "drums" ? playing[0] : null;
     }
 
+    function transcriptionKey(target) {
+        if (!state?.song || !target) return null;
+        const loop = currentLoop();
+        const part = loop?.end != null ? `${Math.round(loop.start * 100)}-${Math.round(loop.end * 100)}` : "song";
+        return `${state.song}|${target.name}|${part}`;
+    }
+
     /** Transcribe names the instrument that plays alone, and the loop once it has an end. */
     function drawTranscribeLabel() {
         const button = $("transcribe");
         const target = notesTarget();
+        const finished = !button.classList.contains("working") && !button.classList.contains("failed") && transcriptions.has(transcriptionKey(target));
+        if (button.classList.contains("done") !== finished) {
+            button.classList.toggle("done", finished);
+            drawTranscribeArt();
+        }
+        $("transcribe-done").hidden = !finished;
         const art = target && (target.name === "guitar" || target.name === "bass") ? "tab" : "staff";
         if (button.dataset.art !== art) {
             button.dataset.art = art;
@@ -5370,14 +5386,25 @@
         const working = button.classList.contains("working");
         button.disabled = !target && !working;
         if (working) {
-            $("transcribe-sub").textContent = "tap to stop";
-            $("transcribe-sub").hidden = false;
+            // The Mac transcribes, and its name shows with its symbol, the way the iPhone app shows the device.
+            const sub = $("transcribe-sub");
+            const line = state?.mac ? `${state.mac} · tap to stop` : "tap to stop";
+            if (sub.dataset.line !== line) {
+                sub.dataset.line = line;
+                sub.replaceChildren(...(state?.mac ? [icon("macbook")] : []), line);
+            }
+            sub.hidden = false;
             return;
         }
-        if (button.classList.contains("failed")) return;
+        delete $("transcribe-sub").dataset.line;
+        // The reason shows in the error line under a failed button, with Retry on it.
+        if (button.classList.contains("failed")) {
+            $("transcribe-sub").hidden = true;
+            return;
+        }
         const looped = currentLoop()?.end != null;
         const what = target ? `Transcribe ${target.label.toLowerCase()}` : "Transcribe";
-        const label = looped ? (target ? `${what} in loop` : "Transcribe loop") : what;
+        const label = finished ? `${target.label} notes${looped ? " in loop" : ""}` : looped ? (target ? `${what} in loop` : "Transcribe loop") : what;
         if ($("transcribe-label").textContent !== label) $("transcribe-label").textContent = label;
         $("transcribe-sub").textContent = "long press an instrument to transcribe";
         $("transcribe-sub").hidden = Boolean(target);
@@ -5448,6 +5475,8 @@
         ctx.clearRect(0, 0, width, height);
         const dark = matchMedia("(prefers-color-scheme: dark)").matches;
         const working = button.classList.contains("working");
+        // Every note lit and still, without the progress tint: the notes are transcribed.
+        const finished = !working && button.classList.contains("done");
         // Without a share of the work done, a light sweeps across the notes again and again.
         const unknown = working && (button.classList.contains("unknown") || !(parseFloat(button.style.getPropertyValue("--done")) > 0));
         const sweep = (performance.now() % 2600) / 2600;
@@ -5524,8 +5553,10 @@
             const x = edge + 6 + note.x * (width - 2 * edge - 12);
             let color = `rgb(${ink} / 0.2)`;
             let flash = 0;
-            const reached = unknown || (working && x <= done);
-            if (reached) {
+            const reached = finished || unknown || (working && x <= done);
+            if (finished) {
+                color = `oklch(${theme.accent.join(" ")})`;
+            } else if (reached) {
                 if (!art.passed.has(index)) art.passed.set(index, now === art.opened ? -Infinity : now);
                 // Like phosphor on the Mac's notes: a flash a little past full brightness when the front touches the
                 // note, and an afterglow over about a second. A sweep lights each note when it passes it, and the note
@@ -5618,6 +5649,8 @@
         if (button.classList.contains("failed")) clearFailures();
         const target = notesTarget();
         if (!state?.song || !target) return;
+        const key = transcriptionKey(target);
+        if (transcriptions.has(key)) return openNotes(transcriptions.get(key));
         button.dataset.label = $("transcribe-label").textContent;
         button.dataset.transcribing = `Transcribing ${target.label.toLowerCase()}`;
         resetArt();
@@ -5639,23 +5672,13 @@
             const data = await fetch(job.file).then((response) => response.json()).catch(() => {
                 throw new Error(UNREACHABLE);
             });
-            closeSheet();
-            $("sheet").hidden = false;
-            showSheet(true);
-            setDock(0);
-            sheet = MuskeySheet.mount($("sheet"), data, {
-                shift,
-                relative,
-                onSeek: (time) => {
-                    if (state?.seekable) transport({ action: "seek", seconds: Math.max(0, time) });
-                },
-                onChange: (next) => {
-                    if (next.shift !== shift || next.relative !== relative) setKey(next.shift, next.relative);
-                },
-            });
-            drawTransport();
+            if (run !== notesRun) return;
+            // Only the song that plays keeps its notes.
+            for (const kept of transcriptions.keys()) if (!kept.startsWith(`${state?.song}|`)) transcriptions.delete(kept);
+            transcriptions.set(key, data);
+            openNotes(data);
         } catch (error) {
-            if (error.message !== "Stopped") fail(button, $("notes-error"), error);
+            if (error.message !== "Stopped") fail(button, $("notes-error"), new Error(notesFailure(error)));
         } finally {
             // A stop already put the button back, and a transcription started after it keeps the button.
             if (run === notesRun) {
@@ -5665,6 +5688,35 @@
                 drawTranscribeArt();
             }
         }
+    }
+
+    /** The notes take the record's place, as when a transcription ends. */
+    function openNotes(data) {
+        closeSheet();
+        $("sheet").hidden = false;
+        showSheet(true);
+        setDock(0);
+        sheet = MuskeySheet.mount($("sheet"), data, {
+            shift,
+            relative,
+            onSeek: (time) => {
+                if (state?.seekable) transport({ action: "seek", seconds: Math.max(0, time) });
+            },
+            onChange: (next) => {
+                if (next.shift !== shift || next.relative !== relative) setKey(next.shift, next.relative);
+            },
+        });
+        drawTransport();
+    }
+
+    /** The short reason under a failed Transcribe, the same as the iPhone app's pills. The Mac's own error, which can
+     * be a framework's sentence, only goes to the log (`report` in `follow`). */
+    function notesFailure(error) {
+        const message = error?.message ?? "";
+        if (message === UNREACHABLE) return "Mac not reachable";
+        if (/model/i.test(message) && /(missing|download|install)/i.test(message)) return "Notes model missing";
+        if (/memory/i.test(message)) return "Not enough memory";
+        return "Transcribe failed";
     }
 
     /** The notes take the record's place, and Back closes them. */
@@ -5706,7 +5758,9 @@
     function drawTranscribePill() {
         const button = $("transcribe");
         const notes = Boolean(state?.song);
-        const wide = !transcribePill || button.classList.contains("working") || button.classList.contains("failed");
+        // Notes transcribed for the song keep the wide button, which opens them.
+        const kept = [...transcriptions.keys()].some((key) => key.startsWith(`${state?.song}|`));
+        const wide = !transcribePill || kept || button.classList.contains("working") || button.classList.contains("failed");
         // The separation's progress needs the header's room while it runs, and Transcribe waits for it anyway.
         const separating = !$("separating").hidden;
         const parts = [button, $("notes-section"), $("transcribe-pill")];

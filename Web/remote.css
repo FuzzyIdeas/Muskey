@@ -1119,6 +1119,9 @@ html[data-song-title="cover"] .record .spindle { display: none; }
 .transcribe-text::before { content: ""; position: absolute; z-index: -1; inset: -4px 0; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--bg) 62%, transparent), color-mix(in srgb, var(--bg) 34%, transparent) 60%, transparent); filter: blur(10px); }
 .transcribe .label-text { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .transcribe-sub { font-size: 12.5px; font-weight: 600; color: color-mix(in srgb, var(--muted) 85%, transparent); }
+.transcribe-title { display: inline-flex; align-items: center; gap: 7px; }
+.transcribe-title .pill[hidden] { display: none; }
+.transcribe-sub .icon { width: 1.05em; height: 1.05em; margin-right: 4px; vertical-align: -0.15em; }
 .transcribe:not(:disabled):active { filter: brightness(0.95); }
 .transcribe.working { margin: 0 calc(-1 * var(--pad)); width: calc(100% + 2 * var(--pad)); border-radius: 0; background: var(--fill); }
 .transcribe:disabled:not(.working) { opacity: 0.5; }
