@@ -67,8 +67,9 @@ final class BackgroundWork {
     @ObservationIgnored private var keepAlive: UIBackgroundTaskIdentifier = .invalid
 
     /// The app has the Background GPU Access entitlement (`com.apple.developer.background-tasks.continued-processing.gpu`).
-    /// Until it does, a task never asks for the GPU, which iOS would refuse or not give.
-    static let gpuEntitled = false
+    /// A task still asks for the GPU only where `BGTaskScheduler.supportedResources` has it, since iOS refuses a request
+    /// for a resource that the device can't give in the background.
+    static let gpuEntitled = true
 
     /// Prefix of the task identifiers, which Info.plist permits as `com.lowtechguys.Muskey.work.*`.
     static let identifierPrefix = "com.lowtechguys.Muskey.work."

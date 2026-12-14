@@ -23,8 +23,7 @@ struct SettingsSheet: View {
                     // The limit is checked for each song: songs up to it are downloaded before they play, bigger ones
                     // play from the stream while they download. Stream directly downloads none.
                     if settings.macSongs == .download {
-                        SettingsMenuPicker(title: "Maximum download size", selection: $settings.sizeLimitMB, value: "\(settings.sizeLimitMB) MB",
-                                           subtitle: "Each Mac song up to this size downloads before it plays. Bigger songs stream while they download.") {
+                        SettingsMenuPicker(title: "Stream if larger than", selection: $settings.sizeLimitMB, value: "\(settings.sizeLimitMB) MB") {
                             ForEach(sizeChoices, id: \.self) { mb in Text("\(mb) MB").tag(mb) }
                         }
                         .accessibilityIdentifier("size-limit")
