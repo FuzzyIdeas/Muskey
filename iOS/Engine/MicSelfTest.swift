@@ -10,6 +10,7 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "MicSelf
 @MainActor
 enum MicSelfTest {
     private static var running = false
+    static let progress = MicSelfTestProgress()
 
     static var reportURL: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("mic-selftest.txt")
@@ -29,8 +30,18 @@ enum MicSelfTest {
         running = true
         defer { running = false }
         try? FileManager.default.removeItem(at: reportURL)
+        progress.reset(total: variants.count + 1)
+        MicSelfTestCard.show(progress)
         write("START mic self-test, iOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
         AppModel.shared?.player.pause()
+        // An open recording screen restarts its own engine at every change of the session, and both engines would
+        // share the microphone. Close keeps what was recorded.
+        if let model = AppModel.shared, model.recordingScreen {
+            model.studio?.close()
+            model.recordingScreen = false
+            write("closed the recording screen")
+            try? await Task.sleep(for: .seconds(1))
+        }
         switch AVAudioApplication.shared.recordPermission {
         case .granted: write("permission granted")
         case .denied: write("permission denied")
@@ -47,15 +58,18 @@ enum MicSelfTest {
         session("after activation")
 
         for variant in variants {
-            await run(variant)
+            progress.begin(variant.name)
+            progress.end(sound: await run(variant))
             try? await Task.sleep(for: .milliseconds(500))
         }
-        await recorder()
+        progress.begin("AVAudioRecorder")
+        progress.end(sound: await recorder())
         StudioAudioGraph.configureInput(stereo: false, orientation: .portrait)
         try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.005)
         StudioAudioGraph.restoreSession()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        write("DONE")
+        write("DONE, sound in \(progress.sound) of \(progress.total)")
+        progress.finish()
         LogExport.write(after: 0.5)
     }
 
@@ -101,7 +115,8 @@ enum MicSelfTest {
         Variant(name: "recording graph, buffer duration 0.02", path: .monitor, source: true, bufferDuration: 0.02),
     ]
 
-    private static func run(_ variant: Variant) async {
+    /// Gives whether the tap heard the microphone.
+    private static func run(_ variant: Variant) async -> Bool {
         write("---- \(variant.name)")
         let session = AVAudioSession.sharedInstance()
         StudioAudioGraph.configureInput(stereo: variant.stereo, orientation: .portrait)
@@ -125,7 +140,7 @@ enum MicSelfTest {
             write("input format \(describe(format)), hardware \(describe(hardware))")
             guard format.sampleRate > 0, format.channelCount > 0 else {
                 write("FAIL the input has no channels")
-                return
+                return false
             }
             if variant.source {
                 let stereo = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: session.sampleRate > 0 ? session.sampleRate : 48000,
@@ -169,7 +184,7 @@ enum MicSelfTest {
         } catch {
             write("FAIL \(describe(error))")
             engine.stop()
-            return
+            return false
         }
         try? await Task.sleep(for: .milliseconds(2500))
         let result = counts.snapshot()
@@ -177,10 +192,12 @@ enum MicSelfTest {
         self.session("after the run")
         tapped?.removeTap(onBus: 0)
         engine.stop()
+        return result.buffers > 0 && result.peak > 0
     }
 
     /// AVAudioRecorder on the same session: whether the microphone gives sound outside AVAudioEngine.
-    private static func recorder() async {
+    /// Gives whether the recorder's meter rose above silence.
+    private static func recorder() async -> Bool {
         write("---- AVAudioRecorder")
         StudioAudioGraph.configureInput(stereo: false, orientation: .portrait)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("mic-selftest.caf")
@@ -202,10 +219,13 @@ enum MicSelfTest {
             recorder.stop()
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? -1
             write("peak \(String(format: "%.1f", peak)) dB, \(String(format: "%.2f", seconds)) s, file \(size) bytes")
+            try? FileManager.default.removeItem(at: url)
+            return peak > -100
         } catch {
             write("FAIL \(describe(error))")
         }
         try? FileManager.default.removeItem(at: url)
+        return false
     }
 
     private nonisolated static func makeSource(_ format: AVAudioFormat, counts: SelfTestCounts) -> AVAudioSourceNode {
