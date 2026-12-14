@@ -33,6 +33,21 @@ final class SongsAlbumAddTests: SongsFaceTestCase {
         XCTAssertTrue(row("Midnight Static").label.contains("Added"), row("Midnight Static").label)
         XCTAssertTrue(row("Empty Lanes").label.contains("Waiting"), row("Empty Lanes").label)
         XCTAssertEqual(app.staticTexts["link-album-place"].label, "Downloading on Studio Mac · safe to close Muskey")
+        // The title keeps its width beside the buttons, and the count, the progress and Stop sit on one line, clear of
+        // the title and of the line that says where the add runs.
+        let title = app.descendants(matching: .any)["link-list"].staticTexts["Night Drive"].frame
+        let count = app.descendants(matching: .any)["link-count"].frame
+        let stop = app.descendants(matching: .any)["link-album-stop"].frame
+        let place = app.staticTexts["link-album-place"].frame
+        XCTAssertGreaterThan(title.width, 60, "\(title)")
+        XCTAssertEqual(count.midY, progress.frame.midY, accuracy: 2)
+        XCTAssertEqual(stop.midY, progress.frame.midY, accuracy: 2)
+        XCTAssertLessThan(count.maxX, progress.frame.minX)
+        XCTAssertLessThan(progress.frame.maxX, stop.minX)
+        for pill in [count, progress.frame, stop] {
+            XCTAssertFalse(pill.intersects(title), "\(pill) over the title \(title)")
+            XCTAssertFalse(pill.intersects(place), "\(pill) over the line \(place)")
+        }
         hideKeyboard()
         shot("album-add-songs")
     }

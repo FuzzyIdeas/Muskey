@@ -336,27 +336,11 @@ private struct SongsLinkListHeader: View {
         let countBeside = album.map { !$0.failed } ?? !state.canAddAlbum(url)
         VStack(alignment: .leading, spacing: 10) {
             // The buttons and the pills stack on the right of the title, where the row has room, and a long name breaks
-            // between words in the width that is left.
-            HStack(alignment: .top, spacing: Self.coverSpacing) {
-                SongsLinkCover(address: details.cover, size: Self.coverSize, radius: 12)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(details.title)
-                        .font(Theme.font(17, .bold))
-                        .foregroundStyle(failed || albumFailed ? Theme.failedText : Theme.ink)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let artist = details.artist, !artist.isEmpty {
-                        Marquee {
-                            Text(artist)
-                                .font(Theme.font(14))
-                                .foregroundStyle(Theme.muted.opacity(0.8))
-                        }
-                    }
-                    if !countBeside { countPill }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: .trailing, spacing: 8) { buttons(job: job, failed: failed, album: album, countBeside: countBeside) }
-                    .fixedSize()
+            // between words in the width that is left. When the album's line (the count, `3 of 12` and Stop) would leave
+            // the title less than its smallest width, the line goes under the head instead, lined up on the right.
+            ViewThatFits(in: .horizontal) {
+                head(job: job, failed: failed, albumFailed: albumFailed, album: album, countBeside: countBeside, albumBeside: true)
+                head(job: job, failed: failed, albumFailed: albumFailed, album: album, countBeside: countBeside, albumBeside: false)
             }
             // What failed goes on its own line under Retry or Resume and the ✕, lined up with them on the right: beside
             // them the pill would break over two lines, and on the left it would sit under the cover, which only takes
@@ -398,6 +382,44 @@ private struct SongsLinkListHeader: View {
 
     private static let coverSize: CGFloat = 64
     private static let coverSpacing: CGFloat = 12
+    /// The width under which the title would break into slivers, as beside `7 songs`, `2 of 6` and Stop on an iPhone.
+    private static let titleWidth: CGFloat = 100
+
+    /// The cover, the title and the artist, and the buttons on the right; the album's line beside them or under them.
+    private func head(job: LinkJob?, failed: Bool, albumFailed: Bool, album: AlbumAdding?, countBeside: Bool, albumBeside: Bool) -> some View {
+        VStack(alignment: .trailing, spacing: 10) {
+            HStack(alignment: .top, spacing: Self.coverSpacing) {
+                SongsLinkCover(address: details.cover, size: Self.coverSize, radius: 12)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(details.title)
+                        .font(Theme.font(17, .bold))
+                        .foregroundStyle(failed || albumFailed ? Theme.failedText : Theme.ink)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let artist = details.artist, !artist.isEmpty {
+                        Marquee {
+                            Text(artist)
+                                .font(Theme.font(14))
+                                .foregroundStyle(Theme.muted.opacity(0.8))
+                        }
+                    }
+                    if !countBeside { countPill }
+                }
+                // The ideal width is what ViewThatFits measures, so the album's line stays beside the title only when the
+                // title keeps at least this much.
+                .frame(minWidth: Self.titleWidth, idealWidth: Self.titleWidth, maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .trailing, spacing: 8) {
+                    playControls(job: job, failed: failed)
+                    if albumBeside { albumLine(album, countBeside: countBeside) }
+                }
+                .fixedSize()
+            }
+            if !albumBeside {
+                albumLine(album, countBeside: countBeside)
+                    .fixedSize()
+            }
+        }
+    }
 
     private func placeText(_ text: String, line: String) -> some View {
         Text(text)
@@ -408,9 +430,8 @@ private struct SongsLinkListHeader: View {
             .accessibilityIdentifier("link-album-place")
     }
 
-    /// Play all, or its progress, or Retry and an ✕ after it failed; then the control for adding the album under it,
-    /// with the count of songs before it when the control is a pill.
-    @ViewBuilder private func buttons(job: LinkJob?, failed: Bool, album: AlbumAdding?, countBeside: Bool) -> some View {
+    /// Play all, or its progress, or Retry and an ✕ after it failed.
+    private func playControls(job: LinkJob?, failed: Bool) -> some View {
         HStack(spacing: 8) {
             if failed {
                 SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { state.playAll(details, from: url) }
@@ -427,6 +448,10 @@ private struct SongsLinkListHeader: View {
                 .accessibilityIdentifier("link-play-all")
             }
         }
+    }
+
+    /// The control for adding the album, with the count of songs before it when the control is a pill.
+    @ViewBuilder private func albumLine(_ album: AlbumAdding?, countBeside: Bool) -> some View {
         if countBeside {
             HStack(spacing: 8) {
                 countPill
