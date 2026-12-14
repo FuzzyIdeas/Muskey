@@ -5,6 +5,13 @@ import UIKit
 enum CarPlayAction: CaseIterable {
     case keyDown, keyUp, vocals, repeatSong, fromTheStart
 
+    /// The buttons that Now Playing shows.
+    #if APPSTORE
+        static let shown: [CarPlayAction] = [.keyDown, .keyUp, .repeatSong, .fromTheStart]
+    #else
+        static let shown: [CarPlayAction] = allCases
+    #endif
+
     /// Accessibility label, from the copy draft.
     var label: String {
         switch self {

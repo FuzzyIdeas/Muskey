@@ -29,7 +29,11 @@ struct HelpSetupPage: View {
                 SetupText("Automatic shows the grid in A–Z and the vinyl cabinet in Smart and Random. Settings > Album view picks one for every order.")
             }
             topic("Links") {
-                SetupText("A YouTube or Spotify link pasted in Search, or shared to Muskey, shows its songs. Add Album saves a whole album with its tags and cover.")
+                #if APPSTORE
+                    SetupText("A link to an audio file pasted in Search downloads the song into the Muskey folder.")
+                #else
+                    SetupText("A YouTube or Spotify link pasted in Search, or shared to Muskey, shows its songs. Add Album saves a whole album with its tags and cover.")
+                #endif
             }
         }
         .listStyle(.insetGrouped)

@@ -242,7 +242,9 @@ final class SongsState {
     @ObservationIgnored private var linkTask: Task<Void, Never>?
     @ObservationIgnored private var playAllTask: Task<Void, Never>?
     /// The task that keeps an album that the iPhone adds going in the background.
-    @ObservationIgnored private var albumBackgrounds: [URL: AlbumBackground] = [:]
+    #if !APPSTORE
+        @ObservationIgnored private var albumBackgrounds: [URL: AlbumBackground] = [:]
+    #endif
     /// When the add was written to its file last, since its percent changes many times a second.
     @ObservationIgnored private var albumKept = Date.distantPast
 
@@ -794,7 +796,13 @@ final class SongsState {
 
     /// A link in the search bar, also with words or spaces around it.
     var linkInQuery: URL? {
-        if foundLink.query != query { foundLink = (query, LinkFinder.find(in: query)) }
+        if foundLink.query != query {
+            #if APPSTORE
+                foundLink = (query, LinkFinder.find(in: query).flatMap { AudioLinks.isAudioFile($0) ? $0 : nil })
+            #else
+                foundLink = (query, LinkFinder.find(in: query))
+            #endif
+        }
         return foundLink.url
     }
 
@@ -812,7 +820,11 @@ final class SongsState {
     /// Noiseblend. A link that was read already is left as it is.
     func readLink(again: Bool = false) async {
         guard let url = linkInQuery else { return }
-        let spotify = LinkFinder.isSpotify(url)
+        #if APPSTORE
+            let spotify = false
+        #else
+            let spotify = LinkFinder.isSpotify(url)
+        #endif
         guard spotify || model.mac?.current != nil || model.links != nil else { return }
         if !again, linkRead?.url == url { return }
         if !again {
@@ -821,7 +833,11 @@ final class SongsState {
         }
         linkRead = LinkRead(url: url, state: .reading)
         do {
-            let details = try await spotify ? readSpotify(url) : readDetails(url)
+            #if APPSTORE
+                let details = try await readDetails(url)
+            #else
+                let details = try await spotify ? readSpotify(url) : readDetails(url)
+            #endif
             guard linkRead?.url == url else { return }
             linkRead?.state = .ready(details)
         } catch {
@@ -843,8 +859,12 @@ final class SongsState {
     /// The Mac that reads and downloads links: the current one while it answers. Without yt-dlp on the iPhone, the
     /// current Mac is asked whether it answers or not, and its failure shows.
     private var linkMac: MacService? {
-        guard let mac = model.mac, let current = mac.current else { return nil }
-        return model.macAnswers(current.id) || model.links == nil ? mac : nil
+        #if APPSTORE
+            return nil
+        #else
+            guard let mac = model.mac, let current = mac.current else { return nil }
+            return model.macAnswers(current.id) || model.links == nil ? mac : nil
+        #endif
     }
 
     /// Who downloads a pasted link now, for the link row: the Mac's name, or iPhone while no Mac answers.
@@ -891,6 +911,7 @@ final class SongsState {
     /// Whether a link's song can be downloaded now, by a Mac or by the iPhone.
     private var canDownload: Bool { model.links != nil || model.mac?.current != nil }
 
+    #if !APPSTORE
     /// A Spotify link through Noiseblend, and through the Mac when Noiseblend can't be reached.
     private func readSpotify(_ url: URL) async throws -> MacWire.LinkDetails {
         do {
@@ -902,6 +923,7 @@ final class SongsState {
             return try await mac.linkDetails(url)
         }
     }
+    #endif
 
     /// The matches of the last link that was read, with what they were found from.
     @ObservationIgnored private var matched: (url: URL, songs: Int, added: Int, matches: [String: Song])?
@@ -1094,7 +1116,9 @@ final class SongsState {
 
     /// The ✕ beside a failed or stopped add: it is forgotten, with the parts of songs that it kept.
     func dismissAlbum() {
-        if let adding = addingAlbum, adding.place.onIPhone { try? FileManager.default.removeItem(at: PhoneLinks.albumWork(for: adding.url)) }
+        #if !APPSTORE
+            if let adding = addingAlbum, adding.place.onIPhone { try? FileManager.default.removeItem(at: PhoneLinks.albumWork(for: adding.url)) }
+        #endif
         addingAlbum = nil
     }
 
@@ -1102,7 +1126,9 @@ final class SongsState {
     private func albumProgress(_ status: AlbumStatus, url: URL) {
         guard addingAlbum?.url == url, addingAlbum?.running == true else { return }
         addingAlbum?.status = status
-        albumBackgrounds[url]?.update(status)
+        #if !APPSTORE
+            albumBackgrounds[url]?.update(status)
+        #endif
         // The choice goes once nothing is left to keep.
         // Keep or Delete, pressed before the Mac answered, is sent once it does.
         if let ending = albumEndings[url], addingAlbum?.place == .mac, !status.id.isEmpty { tellMac(url, id: status.id, ending: ending) }
@@ -1163,7 +1189,9 @@ final class SongsState {
             } else {
                 status.keep(written: Set(written))
             }
-            try? FileManager.default.removeItem(at: PhoneLinks.albumWork(for: url))
+            #if !APPSTORE
+                try? FileManager.default.removeItem(at: PhoneLinks.albumWork(for: url))
+            #endif
             downloadLog.notice("adding an album on the iPhone was stopped: kept \(ending == .kept ? written.count : 0) songs, deleted \(deleted) songs and the parts of the others")
             Task { await library.scanLocal() }
         }
@@ -1207,6 +1235,9 @@ final class SongsState {
                 if taken || Task.isCancelled || model.links == nil || !Self.macAway(error) { return endAlbum(url, failure: error) }
             }
         }
+        #if APPSTORE
+            if status == nil { return endAlbum(url, failure: MacLink.Failure.noMac) }
+        #else
         if status == nil {
             guard let links = model.links else { return endAlbum(url, failure: MacLink.Failure.noMac) }
             let background = AlbumBackground.start(album: AlbumNames.albumTitle(details.title)) { [weak self] in self?.albumTasks[url]?.cancel() }
@@ -1226,6 +1257,7 @@ final class SongsState {
             // The folder sync carries the album to the Mac, except an album that Delete takes back.
             if (status?.added ?? 0) > 0, model.mac?.current != nil, albumEndings[url] != .deleted { try? await model.mac?.sync() }
         }
+        #endif
         guard let status else { return }
         endAlbum(url, status: status)
     }

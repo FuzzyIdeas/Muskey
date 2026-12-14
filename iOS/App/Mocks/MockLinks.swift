@@ -224,7 +224,11 @@ final class MockPhoneLinks: PhoneLinkService {
 
     func details(of link: URL) async throws -> MacWire.LinkDetails {
         try await Task.sleep(for: .milliseconds(MockLinks.holdsReading ? 600_000 : 900))
-        if MockServices.failing.contains("phone-details") { throw YTDLP.Failure.network("The Internet connection appears to be offline.") }
+        #if APPSTORE
+            if MockServices.failing.contains("phone-details") { throw URLError(.notConnectedToInternet) }
+        #else
+            if MockServices.failing.contains("phone-details") { throw YTDLP.Failure.network("The Internet connection appears to be offline.") }
+        #endif
         return MockLinks.details(for: link)
     }
 
@@ -233,7 +237,11 @@ final class MockPhoneLinks: PhoneLinkService {
         // Slow enough for a UI test to see the progress, and for a screenshot of it.
         for i in 1 ... 10 { try await Task.sleep(for: .milliseconds(400)); progress(Double(i) / 10 * 0.95) }
         if MockServices.failing.contains("phone-download") || (MockServices.failing.contains("phone-once") && downloads == 1) {
-            throw LinkFetch.Failure.status(403)
+            #if APPSTORE
+                throw AudioLinks.Failure.status(403)
+            #else
+                throw LinkFetch.Failure.status(403)
+            #endif
         }
         progress(1)
         return URL(fileURLWithPath: "/mock/\(names?.title ?? MockLinks.title(for: link) ?? "link").m4a")

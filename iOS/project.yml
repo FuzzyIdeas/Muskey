@@ -22,7 +22,8 @@ targets:
   Muskey:
     type: application
     platform: iOS
-    sources:
+    # MuskeyAppStore compiles the same sources.
+    sources: &appSources
       - path: App
       - path: Engine
         optional: true
@@ -170,7 +171,7 @@ targets:
   MuskeyLive:
     type: app-extension
     platform: iOS
-    sources:
+    sources: &liveSources
       - path: LiveActivity
         optional: true
       - path: App/Model/LiveLyrics.swift
@@ -184,6 +185,82 @@ targets:
         PRODUCT_NAME: MuskeyLive
         INFOPLIST_FILE: LiveActivity/Info.plist
         SKIP_INSTALL: YES
+
+  # The same app compiled with APPSTORE. Archive it with the MuskeyAppStore scheme.
+  MuskeyAppStore:
+    type: application
+    platform: iOS
+    sources: *appSources
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) APPSTORE
+        PRODUCT_BUNDLE_IDENTIFIER: com.lowtechguys.Muskey
+        # Its own product name keeps it apart from Muskey in the same build folder. The module keeps the app's name,
+        # which the Info.plist and saved data use, and Scripts/appstore-plist.sh names the bundle Muskey.
+        PRODUCT_NAME: MuskeyAppStore
+        PRODUCT_MODULE_NAME: Muskey
+        CODE_SIGN_ENTITLEMENTS: App/Muskey-AppStore.entitlements
+        SWIFT_OBJC_BRIDGING_HEADER: App/Muskey-Bridging-Header.h
+        ASSETCATALOG_COMPILER_APPICON_NAME: Muskey
+        INFOPLIST_FILE: App/Info.plist
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/../vendor/rubberband
+          - $(SRCROOT)/../vendor/essentia-ios/source/src
+          - $(SRCROOT)/../vendor/essentia-ios/source/src/essentia
+          - $(SRCROOT)/../vendor/eigen3
+        EXCLUDED_SOURCE_FILE_NAMES:
+          - PythonBridge.c
+          - PythonRuntime.swift
+          - YTDLP.swift
+          - YTDLPUpdate.swift
+          - YTDLPSelfTest.swift
+          - LinkFetch.swift
+          - AlbumBackground.swift
+          - LyricsSources.swift
+          - DashboardActivity.swift
+          - LiveActivityPush.swift
+          - LiveLyrics.swift
+    preBuildScripts:
+      - name: Vendor
+        script: "\"$SRCROOT/Scripts/vendor.sh\""
+        basedOnDependencyAnalysis: false
+    postBuildScripts:
+      - name: Info.plist of MuskeyAppStore
+        script: "\"$SRCROOT/Scripts/appstore-plist.sh\""
+        basedOnDependencyAnalysis: false
+        # The Info.plist as Xcode wrote it, so that the script runs after it is written.
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+    dependencies:
+      - target: MuskeyLiveAppStore
+        embed: true
+      - framework: ../vendor/Essentia.xcframework
+        embed: false
+      - sdk: Accelerate.framework
+      - sdk: CoreML.framework
+      - sdk: SoundAnalysis.framework
+
+  MuskeyLiveAppStore:
+    type: app-extension
+    platform: iOS
+    sources: *liveSources
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) MUSKEY_LIVE_EXTENSION APPSTORE
+        PRODUCT_BUNDLE_IDENTIFIER: com.lowtechguys.Muskey.Live
+        PRODUCT_NAME: MuskeyLiveAppStore
+        PRODUCT_MODULE_NAME: MuskeyLive
+        INFOPLIST_FILE: LiveActivity/Info.plist
+        SKIP_INSTALL: YES
+        EXCLUDED_SOURCE_FILE_NAMES:
+          - LiveLyrics.swift
+    postBuildScripts:
+      - name: Info.plist of MuskeyAppStore
+        script: "\"$SRCROOT/Scripts/appstore-plist.sh\""
+        basedOnDependencyAnalysis: false
+        # The Info.plist as Xcode wrote it, so that the script runs after it is written.
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
 
   # Muskey in the Share sheet: hands a shared link to the app. Only the small file that finds the link is shared with
   # the app, since a share extension has little memory.
@@ -244,3 +321,11 @@ schemes:
       targets:
         - MuskeyTests
         - MuskeyUITests
+  MuskeyAppStore:
+    build:
+      targets:
+        MuskeyAppStore: all
+    run:
+      config: Debug
+    archive:
+      config: Release

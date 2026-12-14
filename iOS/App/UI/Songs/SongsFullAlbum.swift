@@ -103,7 +103,11 @@ final class FullAlbums {
 
 extension SongsState {
     func canFindFullAlbum(_ album: Album) -> Bool {
-        model.links != nil && FullAlbums.misses(album, hints: library.trackHints[album.id] ?? [:])
+        #if APPSTORE
+            return false
+        #else
+            return model.links != nil && FullAlbums.misses(album, hints: library.trackHints[album.id] ?? [:])
+        #endif
     }
 
     /// Full Album shows in the heading of the album, as the pill or its search or its failure.
@@ -126,6 +130,13 @@ struct SongsFullAlbumButton: View {
     let state: SongsState
 
     var body: some View {
+        #if !APPSTORE
+            content
+        #endif
+    }
+
+    #if !APPSTORE
+    @ViewBuilder private var content: some View {
         let albums = FullAlbums.shared
         if let failure = albums.failures[album.id] {
             SongsControlFailure(failure: SongsRowFailure(pill: failure, retry: { albums.find(album, state: state) })) {
@@ -153,4 +164,5 @@ struct SongsFullAlbumButton: View {
             .accessibilityIdentifier("album-full")
         }
     }
+    #endif
 }

@@ -67,7 +67,9 @@ final class CarPlayController: NSObject {
         home = CPListTemplate(title: nil, sections: homeSections())
         setGridButtons(home)
         navigation.setRootTemplate(home, animated: false, completion: nil)
-        nowPlaying.upNextTitle = "Lyrics"
+        #if !APPSTORE
+            nowPlaying.upNextTitle = "Lyrics"
+        #endif
         nowPlaying.isAlbumArtistButtonEnabled = false
         nowPlaying.allowsMiniPlayer = true
         nowPlaying.add(self)
@@ -101,9 +103,9 @@ final class CarPlayController: NSObject {
         let player = model.player
         let cursor = model.lyricsCursor
         let now = Shown(songID: player.song?.id,
-                        buttons: CarPlayAction.allCases.flatMap { [$0.isEnabled(player), $0.isSelected(player)] } + [player.semitones == 0],
+                        buttons: CarPlayAction.shown.flatMap { [$0.isEnabled(player), $0.isSelected(player)] } + [player.semitones == 0],
                         vocals: Self.vocalsBadge(player.shownStemsState),
-                        upNext: model.settings.lyricsScreen && player.song != nil,
+                        upNext: Self.showsLyrics && model.settings.lyricsScreen && player.song != nil,
                         lyricLine: cursor.lineIndex, cursor: cursor)
         let before = shown
         shown = now
@@ -116,6 +118,13 @@ final class CarPlayController: NSObject {
             updateLyricsLine()
         }
     }
+
+    /// Whether Now Playing has the Lyrics button, which opens the Lyrics screen.
+    #if APPSTORE
+        static let showsLyrics = false
+    #else
+        static let showsLyrics = true
+    #endif
 
     /// What the Vocals button shows besides its glyph: the separation's progress in steps of 5%, or a failure.
     enum VocalsBadge: Equatable {
@@ -135,7 +144,7 @@ final class CarPlayController: NSObject {
     private func updateButtons() {
         let player = model.player
         let badge = Self.vocalsBadge(player.shownStemsState)
-        let buttons = CarPlayAction.allCases.map { action in
+        let buttons = CarPlayAction.shown.map { action in
             var image = CarPlayArt.button(symbol: action.symbol, label: action.label)
             if action == .vocals {
                 switch badge {
@@ -565,7 +574,7 @@ final class CarPlayController: NSObject {
     /// draw its own screen or to scroll a list, so the list is rebuilt from that row at each new line and moves on with
     /// the song. It has no header, which would leave room for only a few rows on a car screen.
     func showLyrics() {
-        guard model.settings.lyricsScreen, model.player.song != nil else { return }
+        guard Self.showsLyrics, model.settings.lyricsScreen, model.player.song != nil else { return }
         if let lyricsTemplate, navigation.templates.contains(where: { $0 === lyricsTemplate }) { return }
         let template = CPListTemplate(title: "Lyrics", sections: [])
         template.emptyViewTitleVariants = ["Lyrics unavailable"]

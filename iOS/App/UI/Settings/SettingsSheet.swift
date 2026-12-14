@@ -106,6 +106,7 @@ struct SettingsSheet: View {
                 } header: {
                     SongsHeader("My voice")
                 }
+                #if !APPSTORE
                 Section {
                     Toggle("Lyrics screen", isOn: $settings.lyricsScreen)
                         .listRowBackground(Theme.card)
@@ -116,6 +117,7 @@ struct SettingsSheet: View {
                 } header: {
                     SongsHeader("Lyrics in the car")
                 }
+                #endif
                 Section {
                     NavigationLink { HelpSetupPage(state: state) } label: { Text("Setup") }
                         .listRowBackground(Theme.card)

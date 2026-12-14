@@ -22,9 +22,11 @@ struct Lyrics: Hashable, Sendable {
 
     var lines: [Line]
     var timing: Timing
-    /// The service that the lyrics came from, for the credit under them. Nil for lyrics added by hand or written by
-    /// Whisper.
-    var source: LyricsSource? = nil
+    #if !APPSTORE
+        /// The service that the lyrics came from, for the credit under them. Nil for lyrics added by hand or written by
+        /// Whisper.
+        var source: LyricsSource? = nil
+    #endif
     /// The times come from a version of the song of another length, like a music video with an intro. The lines keep
     /// their spacing, and the song is heard to find where they start.
     var otherVersion = false
@@ -183,6 +185,7 @@ final class LyricsFinder: @unchecked Sendable {
         }
     #endif
 
+    #if !APPSTORE
     struct Record: Decodable {
         let trackName: String?
         let artistName: String?
@@ -202,6 +205,7 @@ final class LyricsFinder: @unchecked Sendable {
         guard status == 200, data.count <= Self.maxBytes else { throw URLError(.badServerResponse) }
         return try JSONDecoder().decode(T.self, from: data)
     }
+    #endif
 
     /// The title without what streaming and video sites add to it (`Song - Remastered 2011`, `Song (feat. X)`,
     /// `Artist - Song (Official Video)`), and the artist, taken from the title when a video site puts it there.

@@ -49,7 +49,9 @@ struct SongsFace: View {
                 }
             }
             self.state = state
-            state.restoreAlbum()
+            #if !APPSTORE
+                state.restoreAlbum()
+            #endif
             if SongsTestProbe.enabled, let title = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--open-album=") })?.dropFirst(13) {
                 state.expandedAlbumID = model.library.artists.lazy.flatMap(\.albums).first { $0.title == title }?.id
             }

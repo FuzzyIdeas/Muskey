@@ -36,7 +36,11 @@ final class MacLink: MacService {
             case .noSyncMac: "No Mac to sync with"
             case .notAMacSong: "That song isn't on a Mac"
             case .gone: "The Mac doesn't list this song anymore"
-            case .needsDownloader: "The Mac needs yt-dlp to read the link"
+            #if APPSTORE
+                case .needsDownloader: "The Mac couldn't read the link"
+            #else
+                case .needsDownloader: "The Mac needs yt-dlp to read the link"
+            #endif
             case let .mac(text): text
             }
         }
@@ -1321,7 +1325,9 @@ final class MacLink: MacService {
         let (data, _) = try await call("/api/link", method: "POST", json: ["link": link.absoluteString], mac: mac, timeout: 50)
         let answer = try JSONDecoder().decode(MacWire.LinkAnswer.self, from: data)
         if let details = answer.details { return details }
-        if answer.needs == "yt-dlp" { throw Failure.needsDownloader }
+        #if !APPSTORE
+            if answer.needs == "yt-dlp" { throw Failure.needsDownloader }
+        #endif
         throw Failure.mac(answer.error ?? "The Mac couldn't read the link")
     }
 

@@ -4,7 +4,9 @@ import Foundation
 import os
 import UIKit
 
-private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "yt-dlp")
+#if !APPSTORE
+    private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "yt-dlp")
+#endif
 
 /// Reads and downloads pasted links on the iPhone itself, with the yt-dlp inside the app, while no paired Mac answers.
 /// A Mac that answers reads and downloads them instead.
@@ -23,6 +25,7 @@ protocol PhoneLinkService: AnyObject {
                   progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus
 }
 
+#if !APPSTORE
 /// The times and sizes of a download on the iPhone, for the self-test.
 struct PhoneDownload: Sendable {
     var file: URL
@@ -362,3 +365,4 @@ final class PhoneAlbumRun {
 
     func end() { ticker?.cancel() }
 }
+#endif

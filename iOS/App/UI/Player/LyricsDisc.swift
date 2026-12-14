@@ -435,13 +435,17 @@ private struct CreditPill: View {
     @Environment(\.openURL) private var openURL
 
     private var url: URL? {
-        switch credit.lowercased() {
-        case "lrclib": URL(string: "https://lrclib.net")
-        case "lrc.red": URL(string: "https://lrc.red")
-        case "netease": URL(string: "https://music.163.com")
-        case "amll": URL(string: "https://github.com/Steve-xmh/amll-ttml-db")
-        default: nil
-        }
+        #if APPSTORE
+            nil
+        #else
+            switch credit.lowercased() {
+            case "lrclib": URL(string: "https://lrclib.net")
+            case "lrc.red": URL(string: "https://lrc.red")
+            case "netease": URL(string: "https://music.163.com")
+            case "amll": URL(string: "https://github.com/Steve-xmh/amll-ttml-db")
+            default: nil
+            }
+        #endif
     }
 
     var body: some View {

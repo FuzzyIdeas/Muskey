@@ -20,6 +20,7 @@ enum LivePalette {
     }
 }
 
+#if !APPSTORE
 /// The two lines of the activity: the line being sung with the next one dimmed under it, or the song title and its
 /// artist before the first line and for songs without lyrics.
 struct LiveLyricsText {
@@ -157,3 +158,4 @@ struct PlayStateGlyph: View {
             .foregroundStyle(LivePalette.muted)
     }
 }
+#endif

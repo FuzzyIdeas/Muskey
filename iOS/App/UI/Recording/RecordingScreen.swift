@@ -27,6 +27,9 @@ extension AppModel {
     /// opens the screen paused, with the field turned over to the recordings.
     func openRecordingScreen(onList: Bool) {
         guard let studio, !recordingScreen else { return }
+        #if APPSTORE
+            guard !carPlayConnected else { return }
+        #endif
         // The studio leaves the player alone, and the microphone would hear the song.
         player.pause()
         RecordingEntry.onList = onList
@@ -39,6 +42,16 @@ extension AppModel {
         recordingScreen = true
     }
 }
+
+#if APPSTORE
+    extension AppModel {
+        /// CarPlay connected while the recording screen was up: the recording stops and the screen closes, as Close does.
+        func closeRecordingForCarPlay() {
+            studio?.close()
+            recordingScreen = false
+        }
+    }
+#endif
 
 /// What the recording screen shows and does, apart from the studio's own state.
 @MainActor @Observable

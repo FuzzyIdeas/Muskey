@@ -1248,6 +1248,10 @@ final class AppModel {
     var sharedLink: URL?
     /// The recording screen is up (Record on the songs face). The Live Activity of a recording lasts as long.
     var recordingScreen = false
+    #if APPSTORE
+        /// CarPlay's screen is connected.
+        var carPlayConnected = false
+    #endif
     var discFace: DiscFace = .record
     var dockOpen = false
     var lyrics: LyricsState = .none

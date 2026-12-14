@@ -7,6 +7,13 @@ import os
 enum CarPlayDump {
     static let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "CarPlay")
 
+    #if APPSTORE
+        static func log(_ templates: [CPTemplate]) {
+            var text = templates.enumerated().map { "[\($0.offset + 1)] " + describe($0.element) }.joined(separator: "\n")
+            if templates.isEmpty { text = "(CarPlay not connected)" }
+            for line in text.split(separator: "\n") { log.info("\(line, privacy: .public)") }
+        }
+    #else
     static func log(_ templates: [CPTemplate], activity: DashboardActivity) {
         var text = templates.enumerated().map { "[\($0.offset + 1)] " + describe($0.element) }.joined(separator: "\n")
         if templates.isEmpty { text = "(CarPlay not connected)" }
@@ -18,6 +25,7 @@ enum CarPlayDump {
         if let state { text += ", line “\(state.line)”, next “\(state.next)”, shift “\(state.shift)”, \(state.playing ? "playing" : "paused")" }
         for line in text.split(separator: "\n") { log.info("\(line, privacy: .public)") }
     }
+    #endif
 
     static func describe(_ template: CPTemplate) -> String {
         if let template = template as? CPNowPlayingTemplate { return describe(template) }

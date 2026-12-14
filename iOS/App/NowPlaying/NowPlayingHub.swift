@@ -7,12 +7,16 @@ import notify
 enum NowPlayingHub {
     static func start(_ model: AppModel) {
         NowPlayingCenter.shared.attach(model)
-        DashboardActivity.shared.attach(model)
+        #if !APPSTORE
+            DashboardActivity.shared.attach(model)
+        #endif
         RecordingActivity.shared.attach(model)
         model.observers.append { model in
             NowPlayingCenter.shared.update(model)
             CarPlayHub.shared.playerChanged(model)
-            DashboardActivity.shared.playerChanged()
+            #if !APPSTORE
+                DashboardActivity.shared.playerChanged()
+            #endif
         }
         if ProcessInfo.processInfo.arguments.contains("--mock") { CarTestHooks.install() }
     }
@@ -74,6 +78,10 @@ enum CarTestHooks {
             default: break
             }
         }
-        CarPlayDump.log(navigation?.templates ?? [], activity: DashboardActivity.shared)
+        #if APPSTORE
+            CarPlayDump.log(navigation?.templates ?? [])
+        #else
+            CarPlayDump.log(navigation?.templates ?? [], activity: DashboardActivity.shared)
+        #endif
     }
 }

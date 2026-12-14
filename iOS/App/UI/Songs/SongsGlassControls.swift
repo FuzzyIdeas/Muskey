@@ -162,6 +162,10 @@ struct SongsFloatingControls: View {
             model.openRecordingScreen(onList: true)
         }
         .accessibilityIdentifier("songs-record")
+        #if APPSTORE
+            .disabled(model.carPlayConnected)
+            .opacity(model.carPlayConnected ? 0.4 : 1)
+        #endif
     }
 
     private var settingsButton: some View {

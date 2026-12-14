@@ -490,7 +490,9 @@ final class MockMac: MacService {
     func linkDetails(_ link: URL) async throws -> MacWire.LinkDetails {
         try await Task.sleep(for: .milliseconds(MockLinks.holdsReading ? 600_000 : 700))
         if MockServices.failing.contains("details") { throw MacLink.Failure.mac("the link has no song") }
-        if MockServices.failing.contains("yt-dlp") { throw MacLink.Failure.needsDownloader }
+        #if !APPSTORE
+            if MockServices.failing.contains("yt-dlp") { throw MacLink.Failure.needsDownloader }
+        #endif
         return MockLinks.details(for: link)
     }
 
@@ -721,7 +723,11 @@ struct MockLyrics: LyricsService {
         if Self.writes {
             return Self.written.withLock { $0.contains(song.id) } ? await Self.heard() : .unavailable
         }
-        return song.title == "Paper Lanterns" ? await Self.found(credit: "LRCLIB") : .unavailable
+        #if APPSTORE
+            return song.title == "Paper Lanterns" ? await MainActor.run { .ready(lines: MockServices.foundLyrics, credit: nil, estimated: false) } : .unavailable
+        #else
+            return song.title == "Paper Lanterns" ? await Self.found(credit: "LRCLIB") : .unavailable
+        #endif
     }
 
     private static func heard() async -> LyricsState { await found(credit: "Transcribed by Apple speech") }

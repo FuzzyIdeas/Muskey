@@ -36,7 +36,11 @@ enum SongsFailure: Equatable {
         case .notOnMac: "Not on the Mac"
         case .downloadFailed: "Download failed"
         case .didntStart: "Didn't start"
-        case .needsDownloader: "Needs yt-dlp"
+        #if APPSTORE
+            case .needsDownloader: "Download failed"
+        #else
+            case .needsDownloader: "Needs yt-dlp"
+        #endif
         case .noSongs: "No songs found"
         case .siteNotReachable: "Site not reachable"
         case .readFailed: "Reading failed"
@@ -60,14 +64,23 @@ enum SongsFailure: Equatable {
             if case .notFound = failure { return .noSongs }
             return .notReachable
         }
-        if let failure = error as? YTDLP.Failure {
-            switch failure {
-            case .unsupported: return .noSongs
-            case .network: return .siteNotReachable
-            case .failed: return .readFailed
-            case .cancelled: return nil
+        #if APPSTORE
+            if let failure = error as? AudioLinks.Failure {
+                switch failure {
+                case .notAudio: return .noSongs
+                case .status: return .downloadFailed
+                }
             }
-        }
+        #else
+            if let failure = error as? YTDLP.Failure {
+                switch failure {
+                case .unsupported: return .noSongs
+                case .network: return .siteNotReachable
+                case .failed: return .readFailed
+                case .cancelled: return nil
+                }
+            }
+        #endif
         if error is URLError { return .notReachable }
         return nil
     }

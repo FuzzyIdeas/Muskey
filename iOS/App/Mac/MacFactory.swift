@@ -5,6 +5,9 @@ extension LiveServices {
     static func mac() -> MacService? {
         MacLink.registerBackgroundSync()
         MacSelfTest.startIfAsked()
+        #if APPSTORE
+            StoreSelfTest.startIfAsked()
+        #endif
         return MacLink.shared
     }
 }

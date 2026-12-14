@@ -17,7 +17,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     func sceneDidBecomeActive(_ scene: UIScene) {
         // A Live Activity can only start while the app has a scene in front; the car's screen counts.
-        MainActor.assumeIsolated { DashboardActivity.shared.reconcile() }
+        #if !APPSTORE
+            MainActor.assumeIsolated { DashboardActivity.shared.reconcile() }
+        #endif
     }
 }
 
@@ -35,13 +37,22 @@ final class CarPlayHub {
         (navigation as? CPInterfaceController)?.delegate = controller
         self.controller = controller
         controller.start()
-        DashboardActivity.shared.carPlayConnected()
+        #if APPSTORE
+            model.carPlayConnected = true
+            if model.recordingScreen { model.closeRecordingForCarPlay() }
+        #else
+            DashboardActivity.shared.carPlayConnected()
+        #endif
     }
 
     func disconnect() {
         controller?.invalidate()
         controller = nil
-        DashboardActivity.shared.carPlayDisconnected()
+        #if APPSTORE
+            AppModel.shared?.carPlayConnected = false
+        #else
+            DashboardActivity.shared.carPlayDisconnected()
+        #endif
     }
 
     func playerChanged(_ model: AppModel) {

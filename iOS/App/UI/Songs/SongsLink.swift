@@ -497,8 +497,10 @@ private struct SongsLinkListHeader: View {
                 }
             }
         } else if state.canAddAlbum(url) {
-            SongsCapsuleButton(title: "Add Album", systemImage: "plus") { state.addAlbum(details, from: url) }
-                .accessibilityIdentifier("link-add-album")
+            #if !APPSTORE
+                SongsCapsuleButton(title: "Add Album", systemImage: "plus") { state.addAlbum(details, from: url) }
+                    .accessibilityIdentifier("link-add-album")
+            #endif
         }
     }
 

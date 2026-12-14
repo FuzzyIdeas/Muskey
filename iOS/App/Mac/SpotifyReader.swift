@@ -1,5 +1,6 @@
 import Foundation
 
+#if !APPSTORE
 /// Reads a pasted Spotify link on the iPhone through Noiseblend, so its songs show without a Mac. Songs that are in the
 /// library already play from there; the others still need a Mac, which downloads them from YouTube.
 @MainActor
@@ -37,6 +38,7 @@ extension MacWire.LinkDetails {
         }
     }
 }
+#endif
 
 extension Library {
     /// A title in letters and digits only, without case, accents or what streaming sites add to it (`- Remastered

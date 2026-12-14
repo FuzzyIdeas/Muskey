@@ -38,7 +38,11 @@ final class LiveLyricsService: LyricsService, @unchecked Sendable {
         let key = LyricsCache.key(query)
         let earlier = cache[key]
         if let earlier, earlier.isCurrent { return earlier.state }
-        let answer = await finder.lookup(title: query.title, artist: query.artist, album: query.album, duration: query.duration)
+        #if APPSTORE
+            let answer = await Self.macLyrics(query)
+        #else
+            let answer = await finder.lookup(title: query.title, artist: query.artist, album: query.album, duration: query.duration)
+        #endif
         switch answer {
         case let .found(lyrics):
             let entry = LyricsCache.Entry(lyrics)
@@ -64,6 +68,33 @@ final class LiveLyricsService: LyricsService, @unchecked Sendable {
             return earlier?.state ?? .unavailable
         }
     }
+
+    #if APPSTORE
+        /// The lyrics that the paired Mac finds for a song. Without a paired Mac, the song gets lyrics written by ear.
+        static func macLyrics(_ query: (title: String, artist: String, album: String?, duration: Double?)) async -> LyricsAnswer {
+            guard let link = await MainActor.run(body: { AppModel.shared?.macLink }), await MainActor.run(body: { link.current != nil })
+            else { return .notFound }
+            var items = [URLQueryItem(name: "title", value: query.title), URLQueryItem(name: "artist", value: query.artist)]
+            if let album = query.album { items.append(URLQueryItem(name: "album", value: album)) }
+            if let duration = query.duration { items.append(URLQueryItem(name: "duration", value: String(format: "%.3f", duration))) }
+            do {
+                let answer: MacWire.FoundLyrics = try await link.get("/api/lyrics", query: items, timeout: 30)
+                return answer.answer
+            } catch MacLink.Failure.mac(let text) {
+                // A Mac with an older Muskey answers 404, and a Mac that can't look lyrics up answers an error: the song
+                // gets lyrics written by ear, as without a Mac.
+                log.notice("lyrics of \(query.title, privacy: .public): the Mac answered \(text, privacy: .public)")
+                return .notFound
+            } catch is DecodingError {
+                log.notice("lyrics of \(query.title, privacy: .public): the Mac's answer can't be read")
+                return .notFound
+            } catch {
+                // A Mac that can't be reached is asked again on the next play, as a lyrics site that can't be reached is.
+                log.notice("lyrics of \(query.title, privacy: .public): the Mac didn't answer (\(error.localizedDescription, privacy: .public))")
+                return .failed
+            }
+        }
+    #endif
 
     // MARK: Lyrics written by ear
 
@@ -350,7 +381,9 @@ final class LyricsCache: @unchecked Sendable {
             lines = lyrics.lines.map { LyricLine(time: $0.time, text: $0.text) }
             synced = lyrics.timing == .synced
             otherVersion = lyrics.otherVersion
-            credit = lyrics.source?.name
+            #if !APPSTORE
+                credit = lyrics.source?.name
+            #endif
         }
 
         /// Lyrics and instrumentals are kept for good. A song that no service had is asked again after a week, since
@@ -454,3 +487,34 @@ final class LyricsCache: @unchecked Sendable {
         return read
     }
 }
+
+#if APPSTORE
+    extension MacWire {
+        /// `GET /api/lyrics` on the Mac: the lines that it found for a song, and their timing.
+        struct FoundLyrics: Decodable, Sendable {
+            struct Line: Decodable, Sendable {
+                let time: Double
+                let text: String
+            }
+
+            /// `found`, `instrumental`, `notFound` or `failed`.
+            let kind: String
+            let lines: [Line]?
+            let synced: Bool?
+            let otherVersion: Bool?
+
+            var answer: LyricsAnswer {
+                switch kind {
+                case "found":
+                    guard let lines, !lines.isEmpty else { return .notFound }
+                    var lyrics = Lyrics(lines: lines.map { Lyrics.Line(time: $0.time, text: $0.text) }, timing: synced == true ? .synced : .estimated)
+                    lyrics.otherVersion = otherVersion == true
+                    return .found(lyrics)
+                case "instrumental": return .instrumental
+                case "notFound": return .notFound
+                default: return .failed
+                }
+            }
+        }
+    }
+#endif

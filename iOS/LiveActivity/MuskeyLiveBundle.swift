@@ -5,11 +5,14 @@ import WidgetKit
 @main
 struct MuskeyLiveBundle: WidgetBundle {
     var body: some Widget {
-        LyricsLiveActivity()
+        #if !APPSTORE
+            LyricsLiveActivity()
+        #endif
         RecordingLiveActivity()
     }
 }
 
+#if !APPSTORE
 /// The lyrics line in the CarPlay Dashboard (the small family), and on the Lock Screen and in the Dynamic Island
 /// while CarPlay is connected.
 struct LyricsLiveActivity: Widget {
@@ -72,6 +75,7 @@ private struct FamilyView: View {
         }
     }
 }
+#endif
 
 /// A recording on the recording screen, on the Lock Screen and in the Dynamic Island while the app is in the
 /// background: the time, the level and a button that pauses or records.
