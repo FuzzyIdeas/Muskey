@@ -62,7 +62,7 @@ enum MicSelfTest {
     /// One engine setup: what the input is connected to, at which volumes, and which node has the tap.
     private struct Variant {
         enum Path { case none, main, monitor }
-        enum Tap { case input, monitor }
+        enum Tap { case input, monitor, main }
         var name: String
         var path: Path
         /// A source node that plays silence into the main mixer, as the recording screen's lanes do.
@@ -93,6 +93,10 @@ enum MicSelfTest {
         Variant(name: "recording graph, tap on the monitor", path: .monitor, source: true, tap: .monitor),
         Variant(name: "source and input to mixer, input bus at 0", path: .main, source: true, inputBusVolume: 0),
         Variant(name: "source and input to mixer, input bus at 1", path: .main, source: true, inputBusVolume: 1),
+        // What reaches the speaker: the main mixer at full volume, as on the recording screen. At input bus 0 its peak has
+        // to stay 0, and the quiet 0.01 shows that the tap on the main mixer hears the microphone at all.
+        Variant(name: "speaker, input bus at 0", path: .main, inputBusVolume: 0, mainVolume: 1, tap: .main),
+        Variant(name: "speaker, input bus at 0.01", path: .main, inputBusVolume: 0.01, mainVolume: 1, tap: .main),
         Variant(name: "recording graph in stereo", path: .monitor, source: true, stereo: true),
         Variant(name: "recording graph, buffer duration 0.02", path: .monitor, source: true, bufferDuration: 0.02),
     ]
@@ -147,7 +151,11 @@ enum MicSelfTest {
                 monitor = mixer
             }
             engine.mainMixerNode.outputVolume = variant.mainVolume
-            let node: AVAudioNode = variant.tap == .monitor ? (monitor ?? input) : input
+            let node: AVAudioNode = switch variant.tap {
+            case .input: input
+            case .monitor: monitor ?? input
+            case .main: engine.mainMixerNode
+            }
             let tapFormat = node === input ? format : node.outputFormat(forBus: 0)
             if variant.classic {
                 installClassicTap(on: node, format: tapFormat, counts: counts)
@@ -165,7 +173,7 @@ enum MicSelfTest {
         }
         try? await Task.sleep(for: .milliseconds(2500))
         let result = counts.snapshot()
-        write("buffers \(result.buffers), frames \(result.frames), peak \(String(format: "%.4f", result.peak)), output renders \(result.renders), first buffer \(result.firstFrames) frames of \(result.firstChannels) channels, running \(engine.isRunning), configuration changes \(changes.snapshot().renders)")
+        write("buffers \(result.buffers), frames \(result.frames), peak \(String(format: "%.6f", result.peak)), output renders \(result.renders), first buffer \(result.firstFrames) frames of \(result.firstChannels) channels, running \(engine.isRunning), configuration changes \(changes.snapshot().renders)")
         self.session("after the run")
         tapped?.removeTap(onBus: 0)
         engine.stop()
