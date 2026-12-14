@@ -344,7 +344,7 @@ private struct NotesStatusRow: View {
                     .foregroundStyle(speed < 1 ? Theme.slowerText : Theme.fasterText)
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 6)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("notesTempo")
     }
@@ -440,7 +440,7 @@ private struct NotesCapoControl: View {
                 .accessibilityIdentifier("notesCapo")
             step("plus", label: "Capo up", by: 1).disabled(book.capo >= NotesCapoStore.highest)
         }
-        .padding(.horizontal, 8)
+        .padding(.leading, 6)
         .animation(.snappy(duration: 0.2), value: book.capo)
     }
 
