@@ -1257,7 +1257,7 @@ final class AppModel {
     var discFace: DiscFace = .record
     var dockOpen = false
     var lyrics: LyricsState = .none
-    /// The key shift that My voice suggests for the song that plays, if any.
+    /// The key shift that Voice range detection suggests for the song that plays, if any.
     var suggestedShift: Int?
     /// The singer's range, learned from saved shifts, and the suggestion above.
     let voice: MyVoice

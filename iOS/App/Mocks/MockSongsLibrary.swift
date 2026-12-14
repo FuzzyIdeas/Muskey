@@ -36,6 +36,8 @@ extension MockServices {
         mac?.songList = model.library.macSongs
         model.player.memory.save(SongMemory(semitones: 2), for: songs[1])
         model.player.memory.save(SongMemory(semitones: -3), for: songs[4])
+        // `--voice-learned` saves a third shift, on Night Ferry, which gives Voice range detection its range.
+        if ProcessInfo.processInfo.arguments.contains("--voice-learned") { model.player.memory.save(SongMemory(semitones: -1), for: songs[8]) }
         mac?.kept = [songs[5].id]
         mac?.cached = [songs[6].id]
         mac?.nowPlayingSong = Song(id: "stream:mock", source: .macStream(macID: "mock"), title: "Midnight Radio", artist: "Lumen Park",

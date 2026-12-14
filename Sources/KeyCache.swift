@@ -15,7 +15,7 @@ final class KeyCache: ObservableObject {
         /// The tempo that the last full listen found, in beats per minute.
         var bpm: Double?
         /// The lowest and highest sung MIDI notes, read from the vocals of the song's stems without the outer 5%, for the
-        /// iPhone app's My voice.
+        /// iPhone app's Voice range detection.
         var melodyLow: Double?
         var melodyHigh: Double?
 

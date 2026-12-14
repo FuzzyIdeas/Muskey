@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The gear's sheet: Macs, Synced folder, Mac songs, Hidden, Song title, Album view, Models, Noiseblend integration,
-/// My voice, Lyrics in the car, and Help with Setup and Gestures.
+/// Voice range detection, Lyrics in the car, and Help with Setup and Gestures.
 struct SettingsSheet: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
@@ -88,16 +88,7 @@ struct SettingsSheet: View {
                         .listRowBackground(Theme.card)
                         .id("online")
                 }
-                Section {
-                    LabeledContent("Range") {
-                        Pill(text: model.voice.rangeText)
-                            .accessibilityIdentifier("voice-range")
-                    }
-                    .listRowBackground(Theme.card)
-                    .id("voice")
-                } header: {
-                    SongsHeader("My voice")
-                }
+                voiceSection
                 #if !APPSTORE
                 Section {
                     Toggle("Lyrics screen", isOn: $settings.lyricsScreen)
@@ -138,7 +129,9 @@ struct SettingsSheet: View {
                       let id = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--settings-scroll=") })?.dropFirst(18)
                 else { return }
                 try? await Task.sleep(for: .milliseconds(300))
-                proxy.scrollTo(String(id), anchor: .top)
+                // Voice range detection starts with its first song while no range is known.
+                let voice = model.voice
+                proxy.scrollTo(id == "voice" && voice.rangeText == nil ? voice.sampled.first?.id ?? "voice" : String(id), anchor: .top)
             }
             }
             .navigationTitle("Settings")
@@ -379,6 +372,39 @@ struct SettingsSheet: View {
         }
     }
 
+    // MARK: Voice range detection
+
+    /// The range once three songs gave one, and every song that gave one with its own range and the key it is sung in.
+    private var voiceSection: some View {
+        let voice = model.voice
+        return Section {
+            if let range = voice.rangeText {
+                LabeledContent("Range") {
+                    Pill(text: range)
+                        .accessibilityIdentifier("voice-range")
+                }
+                .listRowBackground(Theme.card)
+                .id("voice")
+            }
+            ForEach(voice.sampled) { sample in
+                SettingsVoiceRow(sample: sample)
+                    .listRowBackground(Theme.card)
+                    .id(sample.id)
+            }
+            if voice.sampled.isEmpty {
+                Text("Shift the key of songs you sing")
+                    .font(Theme.font(14))
+                    .foregroundStyle(Theme.muted.opacity(0.8))
+                    .frame(minHeight: 40)
+                    .listRowBackground(Theme.card)
+                    .accessibilityIdentifier("voice-empty")
+                    .id("voice")
+            }
+        } header: {
+            SongsHeader("Voice range detection")
+        }
+    }
+
     // MARK: Models
 
     private var modelsSection: some View {
@@ -539,6 +565,43 @@ private struct SettingsNoiseblendDetails: View {
         Text(text)
             .font(Theme.font(13))
             .foregroundStyle(Theme.muted.opacity(0.8))
+    }
+}
+
+/// A song that gave Voice range detection a sample: its title and artist, the range it is sung in and its key moved by
+/// the saved shift.
+private struct SettingsVoiceRow: View {
+    let sample: MyVoice.Sample
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(sample.title)
+                    .font(Theme.font(16, .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                if let artist = sample.artist, !artist.isEmpty {
+                    Text(artist)
+                        .font(Theme.font(13))
+                        .foregroundStyle(Theme.muted.opacity(0.8))
+                        .lineLimit(1)
+                }
+            }
+            .layoutPriority(-1)
+            Spacer(minLength: 6)
+            Pill(text: MyVoice.text(of: sample.range))
+                .fixedSize()
+            if let key = sample.key {
+                SongsKeyPill(key: key, shift: sample.shift)
+                    .accessibilityLabel(key.transposed(sample.shift).longName)
+            } else {
+                Pill(text: sample.shift > 0 ? "+\(sample.shift)" : "−\(-sample.shift)", tint: SongsPalette.honey, textColor: SongsPalette.honeyInk)
+                    .fixedSize()
+            }
+        }
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("voice-song.\(sample.title)")
     }
 }
 

@@ -83,13 +83,18 @@ final class MyVoiceTests: XCTestCase {
         let a = song("a", melody: 50 ... 62), b = song("b", melody: 52 ... 66), c = song("c", melody: 45 ... 58)
         let d = song("d", melody: 52 ... 63), e = song("e", melody: nil)
         model.library.localSongs = [a, b, c, d, e]
-        XCTAssertEqual(voice.rangeText, "0 of 3 songs")
+        XCTAssertNil(voice.rangeText)
+        XCTAssertEqual(voice.sampleCount, 0)
 
-        memory.save(SongMemory(semitones: -2), for: a)
-        memory.save(SongMemory(semitones: -5), for: b)
+        memory.save(SongMemory(semitones: -2, saved: Date(timeIntervalSince1970: 1)), for: a)
+        memory.save(SongMemory(semitones: -5, saved: Date(timeIntervalSince1970: 2)), for: b)
         voice.refresh()
-        XCTAssertEqual(voice.rangeText, "2 of 3 songs")
+        XCTAssertNil(voice.rangeText)
         XCTAssertNil(voice.range)
+        // The last shift saved first, with the song's title and its range moved by the shift.
+        XCTAssertEqual(voice.sampled.map(\.title), ["b", "a"])
+        XCTAssertEqual(voice.sampled.first?.range, Range(low: 47, high: 61))
+        XCTAssertEqual(voice.sampled.first?.shift, -5)
 
         memory.save(SongMemory(semitones: 2), for: c)
         voice.refresh()
@@ -110,11 +115,36 @@ final class MyVoiceTests: XCTestCase {
         for _ in 0 ..< 50 where voice.sampleCount < 4 { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertEqual(voice.sampleCount, 4)
         // The mock's vocals sing 52–69, wider than the range.
-        XCTAssertEqual(voice.melodies[e.memoryKey], Range(low: 52, high: 69))
+        XCTAssertEqual(voice.melodies[e.memoryKey]?.range, Range(low: 52, high: 69))
+        XCTAssertEqual(voice.melodies[e.memoryKey]?.title, "e")
         XCTAssertNil(model.suggestedShift)
 
         // The melody range of the iPhone song is kept for the next launch.
         let relaunched = MyVoice(url: folder.appending(path: "melodies.json"))
-        XCTAssertEqual(relaunched.melodies[e.memoryKey], Range(low: 52, high: 69))
+        XCTAssertEqual(relaunched.melodies[e.memoryKey]?.range, Range(low: 52, high: 69))
+    }
+
+    /// A file saved before titles were kept holds only the low and high notes: it still decodes, and the song's title,
+    /// artist and key are written into it once the song is listed.
+    func testOldFileDecodesAndGetsTheSongsDetails() throws {
+        let url = folder.appending(path: "melodies.json")
+        let song = Song(id: "local:old.m4a", source: .local(path: "old.m4a"), title: "Old Song", artist: "Ada Vale", album: "Low Tide",
+                        trackNumber: 1, discNumber: 1, duration: 180, size: 0, key: "F#m")
+        try Data(#"{"\#(song.memoryKey)":{"low":50,"high":62}}"#.utf8).write(to: url)
+        let memory = SongMemoryStore(url: folder.appending(path: "memory.json"))
+        let voice = MyVoice(url: url)
+        XCTAssertEqual(voice.melodies[song.memoryKey]?.range, Range(low: 50, high: 62))
+        XCTAssertNil(voice.melodies[song.memoryKey]?.title)
+
+        let model = AppModel(engine: MockEngine(), mac: nil, lyrics: nil, analyzer: nil, settings: AppSettings(defaults: UserDefaults(suiteName: "voice-tests")!),
+                             memory: memory, voice: voice)
+        model.library.localSongs = [song]
+        memory.save(SongMemory(semitones: 2), for: song)
+        voice.refresh()
+        XCTAssertEqual(voice.sampled.first?.title, "Old Song")
+        XCTAssertEqual(voice.sampled.first?.key, MusicKey("F#m"))
+        XCTAssertEqual(voice.sampled.first?.range, Range(low: 52, high: 64))
+        let relaunched = MyVoice(url: url)
+        XCTAssertEqual(relaunched.melodies[song.memoryKey]?.artist, "Ada Vale")
     }
 }

@@ -34,7 +34,7 @@ struct Song: Identifiable, Hashable, Codable, Sendable {
     /// Key that was detected or that the Mac knows, as a Muskey key name like "F#m" or "E".
     var key: String?
     var bpm: Double?
-    /// The lowest and highest MIDI notes sung in the song, from the vocals (used by My voice).
+    /// The lowest and highest MIDI notes sung in the song, from the vocals (used by Voice range detection).
     var melodyLow: Double?
     var melodyHigh: Double?
     /// Stable hash of the audio content, so per-song memory survives a copy from the Mac.

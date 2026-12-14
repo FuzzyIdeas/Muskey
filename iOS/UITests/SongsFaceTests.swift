@@ -1849,9 +1849,10 @@ final class SongsSettingsTests: SongsFaceTestCase {
         openSettings()
         shot("settings-top")
         #if APPSTORE
-            let sections = ["Macs", "Synced folder", "Mac songs", "Song title", "Models", "Noiseblend integration", "My voice"]
+            let sections = ["Macs", "Synced folder", "Mac songs", "Song title", "Models", "Noiseblend integration", "Voice range detection"]
         #else
-            let sections = ["Macs", "Synced folder", "Mac songs", "Song title", "Models", "Noiseblend integration", "My voice", "Lyrics in the car"]
+            let sections = ["Macs", "Synced folder", "Mac songs", "Song title", "Models", "Noiseblend integration", "Voice range detection",
+                            "Lyrics in the car"]
         #endif
         for label in sections {
             let header = app.staticTexts[label]
@@ -1860,7 +1861,7 @@ final class SongsSettingsTests: SongsFaceTestCase {
             XCTAssertTrue(header.exists, "no \(label) section")
         }
         #if APPSTORE
-            // Setup follows My voice, with no section between them.
+            // Setup follows Voice range detection, with no section between them.
             let setup = app.descendants(matching: .any)["help-setup-row"]
             var down = 0
             while !setup.exists, down < 4 { app.swipeUp(velocity: .slow); down += 1 }
@@ -2023,12 +2024,27 @@ final class SongsSettingsTests: SongsFaceTestCase {
         shot("online-lookup-no-mac")
     }
 
-    func testSettingsMyVoiceLearns() {
+    /// The songs with a saved shift and a melody range are listed with the range they are sung in and their key, and
+    /// the Range row shows once there are three.
+    func testSettingsVoiceRangeListsTheSongs() {
         launch("library")
+        openSettings()
+        let salt = app.descendants(matching: .any)["voice-song.Salt and Cedar"]
+        reveal(salt)
+        XCTAssertTrue(salt.exists)
+        // Its melody, MIDI 52 to 69, moved up 2.
+        XCTAssertTrue(salt.label.contains("F#3 to B4"), salt.label)
+        XCTAssertTrue(app.descendants(matching: .any)["voice-song.Copper Sky"].exists)
+        XCTAssertFalse(app.staticTexts["voice-range"].exists)
+        app.terminate()
+
+        launch("library", ["--voice-learned"])
         openSettings()
         let range = app.staticTexts["voice-range"]
         reveal(range)
-        XCTAssertTrue(range.label.hasSuffix("2 of 3 songs"), range.label)
+        // The middle of F#3 to B4, E3 to A4 and C#3 to F4.
+        XCTAssertTrue(range.label.hasSuffix("E3 to A4"), range.label)
+        shot("settings-voice-range")
     }
 
     func testSettingsForgetMac() {

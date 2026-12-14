@@ -86,7 +86,7 @@ protocol AudioEngine: AnyObject {
     func stemsOnDisk() async -> Bool
     /// The loaded song's file, which goes to a Mac that separates it.
     var songFile: URL? { get }
-    /// The lowest and highest sung MIDI notes of the vocals, ignoring the outer 5%, once the stems exist (My voice).
+    /// The lowest and highest sung MIDI notes of the vocals, ignoring the outer 5%, once the stems exist (Voice range detection).
     func melodyRange() async -> (low: Double, high: Double)?
     /// Writes the loaded song with the current key, tempo and instrument volumes to an M4A file (Share).
     func render(to url: URL, progress: @Sendable @escaping (Double) -> Void) async throws

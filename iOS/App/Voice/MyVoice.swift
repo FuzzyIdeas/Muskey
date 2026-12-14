@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// My voice learns the singer's range from the key shifts saved on songs, and suggests a key for each song.
+/// Voice range detection learns the singer's range from the key shifts saved on songs, and suggests a key for each song.
 ///
 /// Each song with a saved shift and a known melody range gives a sample: the melody range moved by the shift. The
 /// range is the middle of those samples (the median of their lowest notes and of their highest notes) once there are
@@ -18,34 +18,65 @@ final class MyVoice {
         var high: Double
     }
 
+    /// A song's melody range as it is saved, with the title, artist and key that Settings lists it by. Those three are
+    /// optional, so a file saved before they were kept still decodes; they are filled in once the song is listed.
+    struct Melody: Codable, Equatable, Sendable {
+        var low: Double
+        var high: Double
+        var title: String?
+        var artist: String?
+        var key: String?
+
+        var range: Range { Range(low: low, high: high) }
+
+        init(_ range: Range, of song: Song? = nil) {
+            low = range.low
+            high = range.high
+            title = song?.title
+            artist = song?.artist
+            key = song?.key
+        }
+    }
+
+    /// A song that gave a sample: its melody range moved by its saved shift, and the key it is sung in.
+    struct Sample: Identifiable, Equatable, Sendable {
+        /// The song's `memoryKey`.
+        let id: String
+        let title: String
+        let artist: String?
+        /// The song's own key, before the shift.
+        let key: MusicKey?
+        let shift: Int
+        let range: Range
+        let saved: Date
+    }
+
     static let samplesNeeded = 3
 
     /// The singer's range, nil while fewer than three songs are known.
     private(set) var range: Range?
-    /// Songs that gave a sample so far.
-    private(set) var sampleCount = 0
+    /// Songs that gave a sample so far, the last shift saved first.
+    private(set) var sampled: [Sample] = []
+    var sampleCount: Int { sampled.count }
 
-    /// "A2 to E4", or "1 of 3 songs" while learning.
-    var rangeText: String {
-        if let range { return "\(Self.noteName(range.low)) to \(Self.noteName(range.high))" }
-        return "\(min(sampleCount, Self.samplesNeeded)) of \(Self.samplesNeeded) songs"
-    }
+    /// "A2 to E4", nil while fewer than three songs are known.
+    var rangeText: String? { range.map(Self.text) }
 
     @ObservationIgnored weak var model: AppModel?
     /// Melody ranges of songs by `Song.memoryKey`, saved so that a Mac song keeps its sample when the Mac is away.
-    @ObservationIgnored private(set) var melodies: [String: Range] = [:]
+    @ObservationIgnored private(set) var melodies: [String: Melody] = [:]
     @ObservationIgnored private let url: URL
 
     init(url: URL = URL.applicationSupportDirectory.appending(path: "melody-ranges.json")) {
         self.url = url
-        if let data = try? Data(contentsOf: url), let saved = try? JSONDecoder().decode([String: Range].self, from: data) { melodies = saved }
+        if let data = try? Data(contentsOf: url), let saved = try? JSONDecoder().decode([String: Melody].self, from: data) { melodies = saved }
     }
 
     // MARK: Hooks
 
     /// A song started: its melody range is kept when the Mac knows it, and its suggestion is worked out.
     func songChanged(_ song: Song?) {
-        if let song, let melody = Self.melody(of: song), melodies[song.memoryKey] != melody { keep(melody, for: song) }
+        if let song, let melody = Self.melody(of: song), melodies[song.memoryKey] != Melody(melody, of: song) { keep(melody, for: song) }
         refresh()
     }
 
@@ -64,11 +95,23 @@ final class MyVoice {
     func refresh() {
         guard let model else { return }
         var known = melodies
-        for song in model.library.allSongs { if let melody = Self.melody(of: song) { known[song.memoryKey] = melody } }
-        let samples = Self.samples(memories: model.player.memory.entries, melodies: known)
-        sampleCount = samples.count
-        range = Self.range(of: samples)
-        let suggestion: Int? = if let song = model.player.song, let range, let melody = known[song.memoryKey] ?? Self.melody(of: song) {
+        var named = false
+        for song in model.library.allSongs {
+            if let melody = Self.melody(of: song) {
+                known[song.memoryKey] = Melody(melody, of: song)
+            } else if let saved = melodies[song.memoryKey], saved != Melody(saved.range, of: song) {
+                // A melody range saved before titles were kept, or before the song's tags were edited, gets the song's
+                // title, artist and key.
+                melodies[song.memoryKey] = Melody(saved.range, of: song)
+                known[song.memoryKey] = melodies[song.memoryKey]
+                named = true
+            }
+        }
+        if named { write() }
+        let sampled = Self.sampled(memories: model.player.memory.entries, melodies: known)
+        if self.sampled != sampled { self.sampled = sampled }
+        range = Self.range(of: sampled.map(\.range))
+        let suggestion: Int? = if let song = model.player.song, let range, let melody = known[song.memoryKey]?.range ?? Self.melody(of: song) {
             Self.suggestion(for: melody, in: range)
         } else {
             nil
@@ -84,7 +127,7 @@ final class MyVoice {
     }
 
     private func keep(_ melody: Range, for song: Song) {
-        melodies[song.memoryKey] = melody
+        melodies[song.memoryKey] = Melody(melody, of: song)
         write()
     }
 
@@ -111,6 +154,18 @@ final class MyVoice {
         }
     }
 
+    /// The samples with the songs that gave them, the last shift saved first. A song whose title isn't known, from a
+    /// Mac that is away since before titles were kept, is listed as "Unknown song".
+    static func sampled(memories: [String: SongMemory], melodies: [String: Melody]) -> [Sample] {
+        memories.compactMap { key, memory -> Sample? in
+            guard memory.semitones != 0, let melody = melodies[key] else { return nil }
+            let shift = Double(memory.semitones)
+            return Sample(id: key, title: melody.title ?? "Unknown song", artist: melody.artist, key: melody.key.flatMap(MusicKey.init),
+                          shift: memory.semitones, range: Range(low: melody.low + shift, high: melody.high + shift), saved: memory.saved)
+        }
+        .sorted { ($0.saved, $1.id) > ($1.saved, $0.id) }
+    }
+
     /// The median of the lowest notes and of the highest notes, once there are enough samples.
     static func range(of samples: [Range]) -> Range? {
         guard samples.count >= samplesNeeded else { return nil }
@@ -127,6 +182,9 @@ final class MyVoice {
         let shift = min(max(0, lowest), highest)
         return (-6 ... 5).contains(shift) ? shift : nil
     }
+
+    /// "A2 to E4".
+    static func text(of range: Range) -> String { "\(noteName(range.low)) to \(noteName(range.high))" }
 
     /// "A2", "C#4": the note nearest to a MIDI pitch, with middle C as C4.
     static func noteName(_ pitch: Double) -> String {

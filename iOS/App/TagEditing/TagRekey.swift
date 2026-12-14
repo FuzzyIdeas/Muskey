@@ -12,7 +12,7 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "tags")
 /// - the play counts of the vinyl cabinet and the track numbers read from an album's page (album ids), when every
 ///   song of the album moved to the new album
 /// - Hidden songs (id and hash) and hidden albums
-/// - the key shifts of each song (`SongMemoryStore`) and the melody ranges of My voice (memory key)
+/// - the key shifts of each song (`SongMemoryStore`) and the melody ranges of Voice range detection (memory key)
 /// - the keys and tempos that Analyze found (id and size)
 /// - lyrics, which are kept by title, artist, album and length
 /// - the stems that the iPhone separated, renamed to the new memory key, and the stems copied from a Mac

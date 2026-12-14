@@ -162,7 +162,7 @@ enum PlayerTestHooks {
             model.lyrics = writing.map { .writing($0 < 0 ? nil : $0) } ?? (flag("lyrics-write-failed") ? .writeFailed : .unavailable)
         }
         if let shift = value("suggest").flatMap(Int.init) {
-            // My voice works out its suggestion again once a changed key is saved, a second after the change.
+            // Voice range detection works out its suggestion again once a changed key is saved, a second after the change.
             try? await Task.sleep(for: .milliseconds(1500))
             model.suggestedShift = shift
         }

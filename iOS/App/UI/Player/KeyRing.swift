@@ -3,7 +3,7 @@ import SwiftUI
 /// The circle of fifths, as the web remote's `.wheel` and the HUD's ring draw it: the song's key at the top with a
 /// dot and a fifth up for each slice clockwise. The selected key is honey, keys a fourth or a fifth from it are red,
 /// keys a whole step from it are sage, and the relative of the selected key is outlined. A song without a key shows
-/// the shifts in semitones. My voice's suggested key gets a honey dot outside its slice.
+/// the shifts in semitones. The suggested key of Voice range detection gets a honey dot outside its slice.
 ///
 /// Two gestures start on the ring, as on the web remote: a tap picks the key under it, and a flick up or down on any
 /// key turns every key over to its relative, which the next tap then picks from. A touch that moves sideways does
