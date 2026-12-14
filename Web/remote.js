@@ -5390,7 +5390,48 @@
         const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
         return Array.from({ length: 30 }, (_, i) => ({ x: (i + 0.5 + (next() - 0.5) * 0.4) / 30, place: Math.floor(next() * 9), string: Math.floor(next() * 6), fret: Math.floor(next() * 13) }));
     })();
-    const art = { shown: 0, passed: new Map(), running: false };
+    const art = { shown: 0, passed: new Map(), running: false, reported: 0, reportedAt: 0, rate: 0, step: 0, lastFrame: 0, opened: 0, waiting: 0 };
+
+    function resetArt() {
+        Object.assign(art, { shown: 0, reported: 0, reportedAt: 0, rate: 0, step: 0, lastFrame: 0, opened: 0, waiting: 0 });
+        art.passed.clear();
+    }
+
+    /** The front of the light, which glides between the job's progress reports at the pace that they came at, instead of
+     * jumping to each one: it runs at most one report ahead, no faster than a few times that pace, and never goes back. */
+    function artFront(target, now) {
+        if (!(target > 0)) {
+            if (art.reportedAt) resetArt();
+            if (!art.waiting) art.waiting = now;
+            return 0;
+        }
+        // A lower report is a new transcription.
+        if (target < art.reported - 0.02) resetArt();
+        if (target > art.reported) {
+            if (!art.reportedAt && art.waiting && now - art.waiting > 500) {
+                art.rate = target / ((now - art.waiting) / 1000);
+                art.step = target;
+            } else if (art.reportedAt && art.reported > 0 && now - art.reportedAt > 50) {
+                const pace = (target - art.reported) / ((now - art.reportedAt) / 1000);
+                art.rate = art.rate ? art.rate * 0.6 + pace * 0.4 : pace;
+                art.step = art.step ? art.step * 0.6 + (target - art.reported) * 0.4 : target - art.reported;
+            }
+            art.reported = target;
+            art.reportedAt = now;
+        }
+        // The button showed with the work under way: start at the report, and the notes behind it don't flash.
+        if (!art.lastFrame) {
+            art.shown = Math.max(art.shown, target);
+            art.opened = now;
+        }
+        const ahead = art.rate > 0 ? Math.min((art.rate * (now - art.reportedAt)) / 1000, Math.max(art.step, 0.01)) : 0;
+        const goal = Math.min(0.995, art.reported + ahead);
+        const elapsed = art.lastFrame ? Math.min(0.1, Math.max(0, (now - art.lastFrame) / 1000)) : 0;
+        art.lastFrame = now;
+        const fastest = Math.max(art.rate * 3, 0.03) * elapsed;
+        art.shown = Math.max(art.shown, art.shown + Math.min(fastest, (goal - art.shown) * (1 - Math.exp(-elapsed / 0.35))));
+        return art.shown;
+    }
 
     function drawTranscribeArt() {
         const canvas = $("transcribe-art");
@@ -5455,11 +5496,20 @@
             ctx.fillStyle = band;
             ctx.fillRect(x - 90, 0, 90, height);
         } else if (working) {
-            ctx.fillStyle = tint;
-            ctx.fillRect(0, 0, done, height);
+            // The fill brightens towards a soft front, like the light of the line on the Mac's notes.
+            const soft = 26;
+            const fill = ctx.createLinearGradient(0, 0, done + soft, 0);
+            const [l, c, h] = dark ? [0.66, 0.13, 74] : [0.74, 0.13, 74];
+            fill.addColorStop(0, `oklch(${l} ${c} ${h} / 0.18)`);
+            fill.addColorStop(Math.max(0, (done - soft * 2) / (done + soft)), `oklch(${l} ${c} ${h} / 0.2)`);
+            fill.addColorStop(Math.max(0.001, done / (done + soft)), `oklch(${l} ${c} ${h} / 0.3)`);
+            fill.addColorStop(1, `oklch(${l} ${c} ${h} / 0)`);
+            ctx.fillStyle = fill;
+            ctx.fillRect(0, 0, done + soft, height);
         }
         ctx.restore();
-        const now = performance.now();
+        // The same moment as the front's, so the notes that it passed on the first frame are known.
+        const now = working && art.lastFrame ? art.lastFrame : performance.now();
         let flashing = false;
         /** A glow around a note or number that the transcription passed: strong as it lights, then fading to a faint
          * ember that stays while the button works. */
@@ -5476,10 +5526,12 @@
             let flash = 0;
             const reached = unknown || (working && x <= done);
             if (reached) {
-                if (!art.passed.has(index)) art.passed.set(index, now);
-                // A sweep lights each note when it passes it, and the note fades until the next sweep.
+                if (!art.passed.has(index)) art.passed.set(index, now === art.opened ? -Infinity : now);
+                // Like phosphor on the Mac's notes: a flash a little past full brightness when the front touches the
+                // note, and an afterglow over about a second. A sweep lights each note when it passes it, and the note
+                // fades until the next sweep.
                 const age = unknown ? ((sweep - (x - edge) / (width - 2 * edge) + 1) % 1) * 2.6 : (now - art.passed.get(index)) / 1000;
-                flash = Math.min(1.35, Math.exp(-age / 0.7) * (1 + 0.45 * Math.exp(-age / 0.09)));
+                flash = age < 5 ? Math.min(1.35, Math.exp(-age / 1.1) * (1 + 0.45 * Math.exp(-age / 0.09))) : 0;
                 if (flash > 0.02) flashing = true;
                 const [l, c, h] = theme.accent.map((value, i) => value + (theme.hot[i] - value) * Math.min(1, flash) * (dark ? 0.75 : 0.5));
                 color = `oklch(${l} ${c} ${h} / ${unknown ? Math.min(1, 0.2 + flash) : 1})`;
@@ -5531,7 +5583,7 @@
         const step = () => {
             const button = $("transcribe");
             const target = parseFloat(button.style.getPropertyValue("--done")) / 100 || 0;
-            art.shown += (target - art.shown) * 0.08;
+            if (button.classList.contains("working")) artFront(target, performance.now());
             if (button.classList.contains("working")) {
                 $("transcribe-label").textContent = target > 0 ? `${Math.round(art.shown * 100)}%` : button.dataset.transcribing;
             }
@@ -5568,8 +5620,7 @@
         if (!state?.song || !target) return;
         button.dataset.label = $("transcribe-label").textContent;
         button.dataset.transcribing = `Transcribing ${target.label.toLowerCase()}`;
-        art.shown = 0;
-        art.passed.clear();
+        resetArt();
         const run = ++notesRun;
         button.classList.add("working");
         drawTranscribeLabel();

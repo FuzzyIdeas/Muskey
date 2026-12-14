@@ -307,6 +307,7 @@ private struct TranscribeArt: View {
     let tab: Bool
     let state: TranscribeState
     let dark: Bool
+    @State private var clock = ArtClock()
 
     private struct ArtNote {
         var x: Double
@@ -349,14 +350,27 @@ private struct TranscribeArt: View {
         if case let .working(value) = state { progress = value }
         let unknown = progress.map { $0 <= 0 } ?? false
         let sweep = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6) / 2.6
-        let front: CGFloat = progress.map { edge + CGFloat($0) * span } ?? -1
-        let tint = Color(dark ? Theme.oklch(0.66, 0.13, 74, 0.2) : Theme.oklch(0.74, 0.13, 74, 0.2))
+        // The transcription reports its progress every few seconds, so the front glides between the reports instead of
+        // jumping to each one.
+        let shown = progress.flatMap { $0 > 0 ? clock.front(reported: $0, at: date) : nil }
+        if progress == nil { clock.reset() } else if unknown { clock.wait(at: date) }
+        let front: CGFloat = shown.map { edge + CGFloat($0) * span } ?? -1
+        let tint = dark ? (l: 0.66, c: 0.13, h: 74.0) : (l: 0.74, c: 0.13, h: 74.0)
         if unknown {
             let x = edge + CGFloat(sweep) * span
             context.fill(Path(CGRect(x: x - 90, y: 0, width: 90, height: size.height)),
-                         with: .linearGradient(Gradient(colors: [.clear, tint]), startPoint: CGPoint(x: x - 90, y: 0), endPoint: CGPoint(x: x, y: 0)))
-        } else if progress != nil {
-            context.fill(Path(CGRect(x: 0, y: 0, width: front, height: size.height)), with: .color(tint))
+                         with: .linearGradient(Gradient(colors: [.clear, Color(Theme.oklch(tint.l, tint.c, tint.h, 0.2))]),
+                                               startPoint: CGPoint(x: x - 90, y: 0), endPoint: CGPoint(x: x, y: 0)))
+        } else if shown != nil {
+            // The fill brightens towards a soft front, like the light of the line on the Mac's notes.
+            let soft: CGFloat = 26
+            context.fill(Path(CGRect(x: 0, y: 0, width: front + soft, height: size.height)),
+                         with: .linearGradient(Gradient(stops: [
+                             .init(color: Color(Theme.oklch(tint.l, tint.c, tint.h, 0.18)), location: 0),
+                             .init(color: Color(Theme.oklch(tint.l, tint.c, tint.h, 0.2)), location: max(0, (front - soft * 2) / (front + soft))),
+                             .init(color: Color(Theme.oklch(tint.l, tint.c, tint.h, 0.3)), location: max(0.001, front / (front + soft))),
+                             .init(color: Color(Theme.oklch(tint.l, tint.c, tint.h, 0)), location: 1),
+                         ]), startPoint: .zero, endPoint: CGPoint(x: front + soft, y: 0)))
         }
 
         let lines = tab ? 6 : 5
@@ -382,31 +396,44 @@ private struct TranscribeArt: View {
         }
 
         let accent = dark ? (l: 0.76, c: 0.18, h: 62.0) : (l: 0.58, c: 0.24, h: 16.0)
+        let hot = dark ? (l: 0.86, c: 0.18, h: 76.0) : (l: 0.6, c: 0.26, h: 20.0)
         let glow = dark ? (l: 0.78, c: 0.19, h: 60.0) : (l: 0.7, c: 0.2, h: 16.0)
-        for note in Self.notes {
+        var halos = context
+        if dark { halos.blendMode = .plusLighter }
+        for (index, note) in Self.notes.enumerated() {
             let x = edge + 6 + CGFloat(note.x) * (span - 12)
             let y = tab ? top + CGFloat(note.string) * gap : top + gap * 4 - CGFloat(note.place) * gap / 2
-            let reached = unknown || (progress != nil && x <= front)
-            // A note lights as the front passes it and fades to a faint ember behind it; with no progress known, a
-            // sweep lights each note in turn.
-            var flash = 0.0
-            if reached {
-                let behind = unknown ? ((sweep - Double((x - edge) / span) + 1).truncatingRemainder(dividingBy: 1)) * 2.6 : Double(front - x) / 60
-                flash = min(1.35, exp(-behind / 0.7) * (1 + 0.45 * exp(-behind / 0.09)))
+            let reached = unknown || (shown != nil && x <= front)
+            // Like phosphor on the Mac's notes: a note barely stirs as the front comes close, flashes a little past full
+            // brightness when the front touches it, and keeps an afterglow that fades over about a second. With no
+            // progress known, a sweep lights each note in turn.
+            var level = 0.0
+            if unknown {
+                let behind = ((sweep - Double((x - edge) / span) + 1).truncatingRemainder(dividingBy: 1)) * 2.6
+                level = Self.phosphor(age: behind)
+            } else if reached {
+                level = Self.phosphor(age: date.timeIntervalSince(clock.touch(index, at: date)))
+            } else if shown != nil, x - front < 30 {
+                level = 0.16 * pow(1 - Double(x - front) / 30, 3)
             }
-            let color: Color = reached
-                ? Color(Theme.oklch(accent.l, accent.c, accent.h, unknown ? min(1, 0.2 + flash) : 1))
-                : Theme.ink.opacity(0.2)
-            if flash > 0.02 {
+            if level > 0.02 {
                 let radius = gap * 2.4
-                let alpha = (dark ? 0.34 : 0.3) * flash
-                context.fill(Path(ellipseIn: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)),
-                             with: .radialGradient(Gradient(stops: [
-                                 .init(color: Color(Theme.oklch(glow.l, glow.c, glow.h, min(1, alpha * 1.8))), location: 0),
-                                 .init(color: Color(Theme.oklch(glow.l, glow.c, glow.h, alpha * 0.7)), location: 0.3),
-                                 .init(color: Color(Theme.oklch(glow.l, glow.c, glow.h, 0)), location: 1),
-                             ]), center: CGPoint(x: x, y: y), startRadius: 0, endRadius: radius))
+                let alpha = (dark ? 0.34 : 0.3) * min(1.35, level)
+                halos.fill(Path(ellipseIn: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)),
+                           with: .radialGradient(Gradient(stops: [
+                               .init(color: Color(Theme.oklch(glow.l, glow.c, glow.h, min(1, alpha * 1.8))), location: 0),
+                               .init(color: Color(Theme.oklch(glow.l, glow.c, glow.h, alpha * 0.9)), location: 0.22),
+                               .init(color: Color(Theme.oklch(glow.l, glow.c, glow.h, alpha * 0.35)), location: 0.55),
+                               .init(color: Color(Theme.oklch(glow.l, glow.c, glow.h, 0)), location: 1),
+                           ]), center: CGPoint(x: x, y: y), startRadius: 0, endRadius: radius))
             }
+            // A passed note stays in the accent, and turns towards the hot colour while it flashes.
+            let heat = min(1, level) * (dark ? 0.6 : 0.4)
+            let lit = Color(Theme.oklch(accent.l + (hot.l - accent.l) * heat, accent.c + (hot.c - accent.c) * heat, accent.h + (hot.h - accent.h) * heat))
+            let color: Color = unknown ? lit.opacity(min(1, 0.2 + level))
+                : reached ? lit
+                : level > 0 ? Theme.ink.opacity(0.2).mix(with: lit, by: min(1, level * 3))
+                : Theme.ink.opacity(0.2)
             if tab {
                 let text = context.resolve(Text("\(note.fret)").font(Theme.font(gap * 1.35, .bold)).foregroundStyle(color))
                 context.draw(text, at: CGPoint(x: x, y: y + 0.5))
@@ -420,5 +447,80 @@ private struct TranscribeArt: View {
                 context.stroke(stem, with: .color(color), lineWidth: 1.2)
             }
         }
+    }
+
+    /// The flash and the afterglow of a note, `age` seconds after the front touched it, as on the Mac's notes.
+    private static func phosphor(age: Double) -> Double {
+        guard age >= 0, age < 5 else { return 0 }
+        return exp(-age / 1.1) * (1 + 0.45 * exp(-age / 0.09))
+    }
+}
+
+/// Moves the front of the Transcribe button's progress smoothly between the reports of the transcription, at the pace
+/// that the reports came at, and remembers when the front passed each note. Drawing reads and updates it on every frame,
+/// so it's a plain class that SwiftUI doesn't observe.
+private final class ArtClock {
+    private var reported = 0.0
+    private var reportedAt: Date?
+    /// The progress per second, from the last reports.
+    private var rate = 0.0
+    /// How far one report usually moves the progress, which the front never runs further ahead than.
+    private var step = 0.0
+    private var shown = 0.0
+    private var lastFrame: Date?
+    /// The first frame, when the button showed with the progress already under way: the notes behind it don't flash.
+    private var opened: Date?
+    private var touched: [Int: Date] = [:]
+    /// When the transcription started, before its first report, which gives the pace until the second report.
+    private var waiting: Date?
+
+    func reset() {
+        guard reportedAt != nil || shown > 0 || waiting != nil else { return }
+        reported = 0; reportedAt = nil; rate = 0; step = 0; shown = 0; lastFrame = nil; opened = nil; touched = [:]; waiting = nil
+    }
+
+    func wait(at date: Date) {
+        if reportedAt != nil { reset() }
+        if waiting == nil { waiting = date }
+    }
+
+    func front(reported value: Double, at date: Date) -> Double {
+        // A lower report is a new transcription.
+        if value < reported - 0.02 { reset() }
+        if value > reported {
+            if reportedAt == nil, let waiting, case let seconds = date.timeIntervalSince(waiting), seconds > 0.5 {
+                rate = value / seconds
+                step = value
+            } else if let at = reportedAt, reported > 0, case let seconds = date.timeIntervalSince(at), seconds > 0.05 {
+                let pace = (value - reported) / seconds
+                rate = rate == 0 ? pace : rate * 0.6 + pace * 0.4
+                step = step == 0 ? value - reported : step * 0.6 + (value - reported) * 0.4
+            }
+            reported = value
+            reportedAt = date
+        } else if reportedAt == nil {
+            reportedAt = date
+        }
+        let ahead = rate > 0 ? min(rate * date.timeIntervalSince(reportedAt ?? date), max(step, 0.01)) : 0
+        let target = min(0.995, reported + ahead)
+        if lastFrame == nil {
+            shown = max(shown, value)
+            opened = date
+        }
+        let elapsed = lastFrame.map { min(0.1, max(0, date.timeIntervalSince($0))) } ?? 0
+        lastFrame = date
+        // Eases towards the target, so a late report doesn't make the front jump either, no faster than a few times the
+        // pace of the reports, and never goes back.
+        let fastest = max(rate * 3, 0.03) * elapsed
+        shown = max(shown, shown + min(fastest, (target - shown) * (1 - exp(-elapsed / 0.35))))
+        return shown
+    }
+
+    /// When the front passed the note, which is now for a note that it passes on this frame.
+    func touch(_ index: Int, at date: Date) -> Date {
+        if let date = touched[index] { return date }
+        let touch = date == opened ? .distantPast : date
+        touched[index] = touch
+        return touch
     }
 }
