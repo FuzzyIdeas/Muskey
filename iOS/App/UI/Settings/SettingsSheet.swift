@@ -28,11 +28,9 @@ struct SettingsSheet: View {
                     // they download. Stream directly downloads none.
                     if settings.macSongs == .download {
                         LabeledContent("Size limit") {
-                            Picker("Size limit", selection: $settings.sizeLimitMB) {
+                            SettingsMenuPicker(title: "Size limit", selection: $settings.sizeLimitMB, value: "\(settings.sizeLimitMB) MB") {
                                 ForEach(sizeChoices, id: \.self) { mb in Text("\(mb) MB").tag(mb) }
                             }
-                            .labelsHidden()
-                            .fixedSize()
                             .accessibilityIdentifier("size-limit")
                         }
                         .listRowBackground(Theme.card)
@@ -58,26 +56,22 @@ struct SettingsSheet: View {
                     SongsHeader("Album view")
                 } footer: {
                     Text(AlbumViewTiles.line(settings.albumView))
-                        .font(Theme.font(13))
+                        .themeFont(13)
                         .foregroundStyle(Theme.muted.opacity(0.7))
                         .accessibilityIdentifier("album-view-line")
                 }
                 Section {
                     LabeledContent("Transitions") {
-                        Picker("Transitions", selection: $settings.pageTurn) {
+                        SettingsMenuPicker(title: "Transitions", selection: $settings.pageTurn, value: settings.pageTurn.name) {
                             ForEach(PageTurnStyle.allCases) { style in Text(style.name).tag(style) }
                         }
-                        .labelsHidden()
-                        .fixedSize()
                         .accessibilityIdentifier("page-turn")
                     }
                     .listRowBackground(Theme.card)
                     LabeledContent("Skip buttons") {
-                        Picker("Skip buttons", selection: $settings.skipButtons) {
+                        SettingsMenuPicker(title: "Skip buttons", selection: $settings.skipButtons, value: settings.skipButtons.name) {
                             ForEach(SkipButtons.allCases) { pair in Text(pair.name).tag(pair) }
                         }
-                        .labelsHidden()
-                        .fixedSize()
                         .accessibilityIdentifier("skip-buttons")
                     }
                     .listRowBackground(Theme.card)
@@ -116,7 +110,7 @@ struct SettingsSheet: View {
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .listSectionSpacing(14)
-            .font(Theme.font(16, .medium))
+            .themeFont(16, .medium)
             .foregroundStyle(Theme.ink)
             .tint(Theme.honeyText)
             .toggleStyle(SwitchToggleStyle(tint: SongsPalette.honey))
@@ -142,6 +136,8 @@ struct SettingsSheet: View {
                 }
             }
         }
+        // A step smaller than the faces, here and on the Help pages, so more rows fit on a screen.
+        .environment(\.compactText, true)
         .sheet(isPresented: $pairing) {
             PairingSheet(state: state).environment(model).testAnimationsOff()
         }
@@ -180,7 +176,7 @@ struct SettingsSheet: View {
             }
             Button { pairing = true } label: {
                 Label("Pair a Mac", systemImage: "plus")
-                    .font(Theme.font(16, .semibold))
+                    .themeFont(16, .semibold)
                     .foregroundStyle(Theme.honeyText)
                     .frame(minHeight: 40)
             }
@@ -375,7 +371,7 @@ struct SettingsSheet: View {
             }
             if voice.sampled.isEmpty {
                 Text("Shift the key of songs you sing")
-                    .font(Theme.font(14))
+                    .themeFont(14)
                     .foregroundStyle(Theme.muted.opacity(0.8))
                     .frame(minHeight: 40)
                     .listRowBackground(Theme.card)
@@ -408,6 +404,7 @@ private struct SettingsOnlineRow: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
+    @Environment(\.compactText) private var compact
     /// The iPhone's copy, which the Mac link writes from each listing and from each answer of the Mac.
     @AppStorage(OnlineLinks.allowedKey) private var online = false
     /// The value that the Mac was asked for and hasn't answered yet, which the switch shows meanwhile.
@@ -424,19 +421,21 @@ private struct SettingsOnlineRow: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 0) {
                 HStack(spacing: 8) {
+                    // A little taller than the title's capitals.
+                    let icon = Theme.size(16, compact: compact)
                     Image("Noiseblend")
                         .resizable()
-                        .frame(width: 16, height: 16)
+                        .frame(width: icon, height: icon)
                         .accessibilityHidden(true)
                     Text("Noiseblend integration")
-                        .font(Theme.font(16, .semibold))
+                        .themeFont(16, .semibold)
                         .foregroundStyle(Theme.ink)
                         .lineLimit(1)
                 }
                 .opacity(away ? 0.5 : 1)
                 Button { openURL(NoiseblendFeature.site) } label: {
                     Image(systemName: "arrow.up.right.square")
-                        .font(.system(size: 15, weight: .medium))
+                        .symbolFont(15, .medium)
                         .foregroundStyle(Theme.muted.opacity(0.8))
                         .frame(width: 44, height: 44)
                         .contentShape(.rect)
@@ -510,7 +509,7 @@ private struct SettingsNoiseblendDetails: View {
             GridRow {
                 label("Data sent")
                 Text(NoiseblendFeature.sent)
-                    .font(Theme.font(13))
+                    .themeFont(13)
                     .foregroundStyle(Theme.ink.opacity(0.85))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -522,10 +521,10 @@ private struct SettingsNoiseblendDetails: View {
                     ForEach(features) { feature in
                         HStack(spacing: 5) {
                             Image(systemName: feature.symbol)
-                                .font(.system(size: 11, weight: .medium))
+                                .symbolFont(11, .medium)
                                 .foregroundStyle(Theme.muted.opacity(0.8))
                             Text(feature.name)
-                                .font(Theme.font(12.5, .medium))
+                                .themeFont(12.5, .medium)
                                 .foregroundStyle(Theme.ink)
                         }
                         .padding(.horizontal, 9)
@@ -545,8 +544,42 @@ private struct SettingsNoiseblendDetails: View {
 
     private func label(_ text: String) -> some View {
         Text(text)
-            .font(Theme.font(13))
+            .themeFont(13)
             .foregroundStyle(Theme.muted.opacity(0.8))
+    }
+}
+
+/// A menu of choices for a row, with its value in the sheet's text size: a menu-style Picker draws its value at the
+/// system size whatever the font.
+struct SettingsMenuPicker<Value: Hashable, Choices: View>: View {
+    let title: String
+    @Binding var selection: Value
+    let value: String
+    @ViewBuilder let choices: () -> Choices
+
+    var body: some View {
+        Menu {
+            Picker(title, selection: $selection, content: choices)
+                .pickerStyle(.inline)
+                .labelsHidden()
+        } label: {
+            HStack(spacing: 5) {
+                Text(value)
+                    .themeFont(16)
+                Image(systemName: "chevron.up.chevron.down")
+                    .symbolFont(12, .semibold)
+            }
+            .foregroundStyle(Theme.honeyText)
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .fixedSize()
+        // 44 points tall to a finger, without making the row taller than its neighbours.
+        .padding(.vertical, -7)
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
     }
 }
 
@@ -559,12 +592,12 @@ private struct SettingsVoiceRow: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(sample.title)
-                    .font(Theme.font(16, .semibold))
+                    .themeFont(16, .semibold)
                     .foregroundStyle(Theme.ink)
                     .lineLimit(1)
                 if let artist = sample.artist, !artist.isEmpty {
                     Text(artist)
-                        .font(Theme.font(13))
+                        .themeFont(13)
                         .foregroundStyle(Theme.muted.opacity(0.8))
                         .lineLimit(1)
                 }
@@ -595,17 +628,17 @@ private struct SettingsHiddenRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
+                .symbolFont(15, .semibold)
                 .foregroundStyle(Theme.muted.opacity(0.7))
                 .frame(width: 24)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.name)
-                    .font(Theme.font(16, .semibold))
+                    .themeFont(16, .semibold)
                     .foregroundStyle(Theme.ink)
                     .lineLimit(1)
                 Text(detail)
-                    .font(Theme.font(13))
+                    .themeFont(13)
                     .foregroundStyle(Theme.muted.opacity(0.8))
                     .lineLimit(1)
             }
@@ -650,7 +683,7 @@ private struct SettingsModelRow: View {
         let _ = state.version
         HStack(spacing: 10) {
             Text(kind.name)
-                .font(Theme.font(16, .semibold))
+                .themeFont(16, .semibold)
                 .foregroundStyle(Theme.ink)
                 .lineLimit(1)
             // The failed Download, Retry and ✕ need the row's width on a small iPhone, so the size steps aside.
@@ -671,7 +704,7 @@ private struct SettingsModelRow: View {
                 // The fill grows from the left edge and only the pill's outline rounds it, so 1% is a sliver and not
                 // a circle. The percentage is honey over the empty part and dark over the filled part.
                 let label = Text("\(Int((progress * 100).rounded()))%")
-                    .font(Theme.font(14, .bold))
+                    .themeFont(14, .bold)
                     .monospacedDigit()
                     .frame(maxWidth: .infinity)
                 GeometryReader { proxy in
@@ -741,12 +774,12 @@ private struct SettingsMacRow<Actions: View>: View {
             Button(action: select) {
                 HStack(spacing: 10) {
                     Text(info.name)
-                        .font(Theme.font(16, .semibold))
+                        .themeFont(16, .semibold)
                         .foregroundStyle(Theme.ink)
                         .lineLimit(1)
                     if current {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 13, weight: .bold))
+                            .symbolFont(13, .bold)
                             .foregroundStyle(Theme.honeyText)
                             .accessibilityHidden(true)
                     }

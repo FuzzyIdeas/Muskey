@@ -31,6 +31,45 @@ struct GlassCircleButton: View {
     }
 }
 
+extension EnvironmentValues {
+    /// Set on the Settings sheet, its Help pages and the pairing sheet, whose text is a step smaller than the faces'.
+    @Entry var compactText = false
+}
+
+extension Theme {
+    /// A text size of the faces, a step smaller with `compactText`: 17 and 16 become 15 and 14, 15 to 13 lose a point,
+    /// and the smaller sizes half a point.
+    static func size(_ size: CGFloat, compact: Bool) -> CGFloat {
+        guard compact else { return size }
+        return size >= 16 ? size - 2 : size >= 13 ? size - 1 : size - 0.5
+    }
+}
+
+/// `Theme.font`, or a symbol's size, read against `compactText`.
+private struct ThemeFont: ViewModifier {
+    @Environment(\.compactText) private var compact
+    let size: CGFloat
+    let weight: Font.Weight
+    let rounded: Bool
+
+    func body(content: Content) -> some View {
+        let size = Theme.size(size, compact: compact)
+        content.font(rounded ? Theme.font(size, weight) : .system(size: size, weight: weight))
+    }
+}
+
+extension View {
+    /// `Theme.font(size, weight)`, a step smaller on the Settings sheet and its pages.
+    func themeFont(_ size: CGFloat, _ weight: Font.Weight = .regular) -> some View {
+        modifier(ThemeFont(size: size, weight: weight, rounded: true))
+    }
+
+    /// A symbol's `.system(size:weight:)`, a step smaller on the Settings sheet and its pages.
+    func symbolFont(_ size: CGFloat, _ weight: Font.Weight = .regular) -> some View {
+        modifier(ThemeFont(size: size, weight: weight, rounded: false))
+    }
+}
+
 /// A small capsule with a value or a state, like the web remote's pills.
 struct Pill: View {
     let text: String
@@ -39,8 +78,8 @@ struct Pill: View {
 
     var body: some View {
         Text(text)
-            .font(Theme.font(13, .semibold))
             .monospacedDigit()
+            .themeFont(13, .semibold)
             .foregroundStyle(textColor)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)

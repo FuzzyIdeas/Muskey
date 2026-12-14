@@ -159,17 +159,17 @@ private struct GestureRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(line.action)
-                    .font(Theme.font(16, .semibold))
+                    .themeFont(16, .semibold)
                     .foregroundStyle(Theme.ink)
                 if let condition = line.condition {
                     Text("(\(condition))")
-                        .font(Theme.font(13))
+                        .themeFont(13)
                         .foregroundStyle(Theme.muted.opacity(0.7))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(line.gesture)
-                .font(Theme.font(14, .medium))
+                .themeFont(14, .medium)
                 .foregroundStyle(Theme.muted.opacity(0.85))
                 .multilineTextAlignment(.trailing)
                 .frame(maxWidth: 170, alignment: .trailing)

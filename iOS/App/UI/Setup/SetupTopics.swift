@@ -12,7 +12,7 @@ struct SetupText: View {
 
     var body: some View {
         Text(text)
-            .font(Theme.font(16))
+            .themeFont(16)
             .foregroundStyle(Theme.muted)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -26,13 +26,13 @@ struct SetupStep: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text("\(number)")
-                .font(Theme.font(13, .bold))
+                .themeFont(13, .bold)
                 .foregroundStyle(Theme.muted)
                 .frame(width: 22, height: 22)
                 .background(Theme.fill, in: .circle)
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
             Text(text)
-                .font(Theme.font(16))
+                .themeFont(16)
                 .foregroundStyle(Theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -48,7 +48,7 @@ struct SetupHeading: View {
 
     var body: some View {
         Text(text)
-            .font(Theme.font(13, .semibold))
+            .themeFont(13, .semibold)
             .foregroundStyle(Theme.muted.opacity(0.8))
             .accessibilityAddTraits(.isHeader)
     }
@@ -217,7 +217,7 @@ struct SetupSyncedTopic: View {
             SetupText("Songs of the Mac's Synced folder are copied both ways. The folder is chosen in Muskey's Settings > Library on the Mac.")
             HStack(spacing: 8) {
                 Text("Folder")
-                    .font(Theme.font(16, .semibold))
+                    .themeFont(16, .semibold)
                     .foregroundStyle(Theme.ink)
                 Pill(text: folder)
                     .lineLimit(1)
@@ -285,22 +285,22 @@ struct SetupMacSongsChoice: View {
         } label: {
             HStack(spacing: 14) {
                 Image(systemName: symbol)
-                    .font(.system(size: 20, weight: .medium))
+                    .symbolFont(20, .medium)
                     .foregroundStyle(Theme.muted.opacity(0.8))
                     .frame(width: 40, height: 40)
                     .background(Theme.fill, in: .rect(cornerRadius: 10, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(mode.name)
-                        .font(Theme.font(17, .semibold))
+                        .themeFont(17, .semibold)
                         .foregroundStyle(Theme.ink)
                     Text(line)
-                        .font(Theme.font(14))
+                        .themeFont(14)
                         .foregroundStyle(Theme.muted.opacity(0.85))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 22))
+                    .symbolFont(22)
                     .foregroundStyle(selected ? Theme.honeyText : Theme.muted.opacity(0.35))
             }
             .padding(14)

@@ -40,7 +40,7 @@ struct HelpSetupPage: View {
         .scrollContentBackground(.hidden)
         .listSectionSpacing(14)
         .background(Theme.background)
-        .font(Theme.font(16, .medium))
+        .themeFont(16, .medium)
         .foregroundStyle(Theme.ink)
         .navigationTitle("Setup")
         .navigationBarTitleDisplayMode(.inline)

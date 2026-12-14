@@ -172,14 +172,14 @@ struct SongsKeyPill: View {
             SongsKeyName(key: key.transposed(shift))
             if shift != 0 {
                 Text(shift > 0 ? "+\(shift)" : "−\(-shift)")
-                    .font(Theme.font(11, .bold))
+                    .themeFont(11, .bold)
                     .foregroundStyle(SongsPalette.honeyInk)
                     .padding(.horizontal, 5)
                     .frame(height: 17)
                     .background(SongsPalette.honey, in: .rect(cornerRadius: 8, style: .continuous))
             }
         }
-        .font(Theme.font(13, .bold))
+        .themeFont(13, .bold)
         .foregroundStyle(Theme.ink)
         .padding(.leading, 9)
         .padding(.trailing, shift != 0 ? 4 : 9)
@@ -202,7 +202,7 @@ struct SongsHeader<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(text)
-                .font(Theme.font(13, .semibold))
+                .themeFont(13, .semibold)
                 .foregroundStyle(Theme.muted.opacity(0.8))
                 .textCase(nil)
                 .lineLimit(1)
@@ -235,7 +235,7 @@ struct SongsCapsuleButton: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 if let systemImage { Image(systemName: systemImage).font(.system(size: height * 0.4, weight: .bold)) }
-                Text(title).font(Theme.font(14, .bold))
+                Text(title).themeFont(14, .bold)
             }
             .foregroundStyle(textColor)
             .opacity(isEnabled ? 1 : 0.45)

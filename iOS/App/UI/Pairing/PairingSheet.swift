@@ -30,7 +30,7 @@ struct PairingSheet: View {
                 VStack(spacing: 14) {
                     scanner
                     Text("Scan the code in the Mac's Settings > Remote")
-                        .font(Theme.font(14, .medium))
+                        .themeFont(14, .medium)
                         .foregroundStyle(Theme.muted.opacity(0.8))
                         .multilineTextAlignment(.center)
                     if case let .failed(.scan, url, failure) = phase {
@@ -67,6 +67,8 @@ struct PairingSheet: View {
                 }
             }
         }
+        // The same text sizes as the Settings sheet, wherever the pairing sheet opens from.
+        .environment(\.compactText, true)
         .presentationBackground(Theme.background)
         .presentationDragIndicator(.visible)
         .task {
@@ -104,7 +106,7 @@ struct PairingSheet: View {
                 Theme.fill
                 VStack(spacing: 10) {
                     Image(systemName: "video.slash")
-                        .font(.system(size: 30, weight: .medium))
+                        .symbolFont(30, .medium)
                         .foregroundStyle(Theme.muted.opacity(0.5))
                     Pill(text: "No camera").accessibilityIdentifier("no-camera")
                 }
@@ -112,7 +114,7 @@ struct PairingSheet: View {
                 Theme.fill
                 VStack(spacing: 10) {
                     Image(systemName: "video.slash")
-                        .font(.system(size: 30, weight: .medium))
+                        .symbolFont(30, .medium)
                         .foregroundStyle(Theme.muted.opacity(0.5))
                     Pill(text: "No camera access", tint: Theme.redTint, textColor: Theme.redText)
                     SongsCapsuleButton(title: "Open Settings") {
@@ -163,7 +165,7 @@ struct PairingSheet: View {
                     linkFocused = true
                 } label: {
                     Text(failure.text)
-                        .font(Theme.font(16, .semibold))
+                        .themeFont(16, .semibold)
                         .foregroundStyle(Theme.redText)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 14)
@@ -182,7 +184,7 @@ struct PairingSheet: View {
 
     @ViewBuilder private var editableLink: some View {
         TextField("Pairing link", text: $link)
-            .font(Theme.font(16))
+            .themeFont(16)
             .foregroundStyle(Theme.ink)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
