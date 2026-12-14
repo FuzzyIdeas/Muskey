@@ -143,6 +143,8 @@ final class ArtworkStore {
     private static func source(of song: Song, mac: MacService?) async -> Data? {
         switch song.source {
         case let .local(path):
+            // Mock songs have no files; with `--mock-covers` their covers come from that folder.
+            if let data = MockCoverShelf.cover(for: song) { return data }
             return await embeddedData(in: Library.folder.appendingPathComponent(path))
         case .mac, .macStream:
             if let file = mac?.cachedFile(for: song), let data = await embeddedData(in: file) { return data }

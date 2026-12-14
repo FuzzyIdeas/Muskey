@@ -24,28 +24,30 @@ enum MockServices {
         model.library.queueIDs = []
         model.library.localSongs = songs.filter(\.isLocal)
         model.library.macSongs = songs.filter { !$0.isLocal }
+        if MockCoverShelf.active { coverShelf(model) }
+        let opening = Self.opening
         switch scenario {
         case "empty":
             model.library.localSongs = []
             model.library.macSongs = []
             (model.mac as? MockMac)?.songList = []
         case "library":
-            library(model)
+            if MockCoverShelf.active { coverShelfLibrary(model) } else { library(model) }
         case "playing", nil:
             // `--albums=N` adds N more Mac albums here too, for the iPad's rail of albums beside Now Playing.
             model.library.macSongs += manyAlbums()
             (model.mac as? MockMac)?.songList = model.library.macSongs
             // `--mac-playing` plays Copper Sky, a song of the Mac, for the Output button.
-            let first = ProcessInfo.processInfo.arguments.contains("--mac-playing") ? songs[4] : songs[0]
+            let first = ProcessInfo.processInfo.arguments.contains("--mac-playing") ? songs[4] : opening
             Task { await model.player.play(first, context: .album(id: first.albumID)) }
         case "songs":
-            Task { await model.player.play(songs[0], context: .album(id: songs[0].albumID)) }
+            Task { await model.player.play(opening, context: .album(id: opening.albumID)) }
             model.face = .songs
         case "lyrics":
-            Task { await model.player.play(songs[0], context: .album(id: songs[0].albumID)) }
+            Task { await model.player.play(opening, context: .album(id: opening.albumID)) }
             model.discFace = .lyrics
         case "dock":
-            Task { await model.player.play(songs[0], context: .album(id: songs[0].albumID)) }
+            Task { await model.player.play(opening, context: .album(id: opening.albumID)) }
             model.dockOpen = true
         default: break
         }
@@ -118,7 +120,7 @@ enum MockServices {
     /// The key that Analyze finds for a mock song, a little later.
     static func foundKey(_ song: Song) async -> (key: String?, bpm: Double?) {
         try? await Task.sleep(for: .milliseconds(800))
-        let found = allSongs.first { $0.id == song.id }
+        let found = (allSongs + MockCoverShelf.songs).first { $0.id == song.id }
         return (found?.key, found?.bpm)
     }
 
@@ -153,11 +155,11 @@ enum MockServices {
         ]
     }()
 
-    static let lyrics: [LyricLine] = [
+    static let lyrics: [LyricLine] = (MockCoverShelf.lyrics ?? [
         "Paper lanterns on the water", "Drifting where the river bends", "Every light a little promise",
         "Every promise someone sends", "Hold the line until the morning", "Hold the line until it ends",
         "Paper lanterns on the water", "Burning down to start again",
-    ].enumerated().map { LyricLine(time: 8 + Double($0.offset) * 4.5, text: $0.element) }
+    ]).enumerated().map { LyricLine(time: 8 + Double($0.offset) * 4.5, text: $0.element) }
 
     /// The lyrics that the mock finds: `--long-lyrics` sings them three times over, for a song whose current line can
     /// be far below the first one.
@@ -185,7 +187,7 @@ final class MockEngine: AudioEngine {
         pause()
         offset = 0
         songFile = url
-        let song = MockServices.songs.first { url.path.hasSuffix(($0.source.path ?? "")) }
+        let song = (MockServices.songs + MockCoverShelf.songs).first { url.path.hasSuffix(($0.source.path ?? "")) }
         duration = song?.duration ?? 200
         bpm = song?.bpm ?? 100
         stemsState = .none
@@ -656,7 +658,9 @@ final class MockMac: MacService {
     var kept: Set<String> = []
     func send(_ command: RemoteCommand) async { sent.append(command) }
     func nowPlaying() async -> Song? { statuses["mock"] == .unreachable ? nil : nowPlayingSong }
-    func cover(for song: Song) async -> Data? { statuses["mock"] == .unreachable ? nil : MockServices.cover(for: song.album) }
+    func cover(for song: Song) async -> Data? {
+        statuses["mock"] == .unreachable ? nil : MockCoverShelf.cover(for: song) ?? MockServices.cover(for: song.album)
+    }
     func stems(for song: Song) async -> URL? { nil }
     func keep(_ song: Song) async throws {
         try await request()
@@ -807,10 +811,15 @@ struct MockLyrics: LyricsService {
             return Self.written.withLock { $0.contains(song.id) } ? await Self.heard() : .unavailable
         }
         #if APPSTORE
-            return song.title == "Paper Lanterns" ? await MainActor.run { .ready(lines: MockServices.foundLyrics, credit: nil, estimated: false) } : .unavailable
+            return Self.hasLyrics(song) ? await MainActor.run { .ready(lines: MockServices.foundLyrics, credit: nil, estimated: false) } : .unavailable
         #else
-            return song.title == "Paper Lanterns" ? await Self.found(credit: "LRCLIB") : .unavailable
+            return Self.hasLyrics(song) ? await Self.found(credit: "LRCLIB") : .unavailable
         #endif
+    }
+
+    /// Only the song that the scenarios play has lyrics: Paper Lanterns, or the song of `--mock-covers`.
+    private static func hasLyrics(_ song: Song) -> Bool {
+        song.title == (MockCoverShelf.playing?.title ?? "Paper Lanterns")
     }
 
     private static func heard() async -> LyricsState { await found(credit: "Transcribed by Apple speech") }
