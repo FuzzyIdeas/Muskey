@@ -366,7 +366,7 @@ download-dsym:
 	done; \
 	echo "Downloaded dSYMs for $(VERSION) to $$out"
 
-.PHONY: all install clean setversion build appcast upload release sentry record-dsyms download-dsym stems-model winds-model dettato-model aligner-model trash-test sync-test appstore-test
+.PHONY: all install clean setversion build appcast upload release sentry record-dsyms download-dsym stems-model winds-model dettato-model aligner-model trash-test sync-test folders-test appstore-test
 
 # The Core ML models behind the stems. Each prints the size and the SHA-256 of its zip, which go into ModelDownload.
 # stems-model: BS-Roformer-SW, from its checkpoint and YAML config.
@@ -423,6 +423,13 @@ sync-test:
 	$(BUILD)/websync-tests
 	swiftc -O -target $(TARGET) Shared/Logging.swift Sources/ContentHash.swift Sources/MusicFolderApps.swift Sources/WebSync.swift iOS/App/Mac/FolderSync.swift Scripts/foldersync-tests/shim.swift Scripts/foldersync-tests/main.swift -o $(BUILD)/foldersync-tests
 	$(BUILD)/foldersync-tests
+
+# Checks the folders of the home folder that the iPhone app lists to pick the Synced folder, on a home folder made in a
+# temporary folder, and the kind of Mac that the iPhone shows.
+folders-test:
+	mkdir -p $(BUILD)
+	swiftc -O -target $(TARGET) Sources/HomeFolders.swift Sources/MacKind.swift Scripts/homefolders-tests/main.swift -o $(BUILD)/homefolders-tests
+	$(BUILD)/homefolders-tests
 
 # Checks the reading and keeping of the App Store's listing of the iPhone app, on made-up answers and without the network.
 appstore-test:

@@ -711,6 +711,8 @@ extension WebRemote {
         let https: Bool
         let syncFolder: String?
         let compute: Compute
+        /// What kind of Mac this is (`MacKind`), for the symbol that the iPhone shows for it.
+        let kind: String
     }
 
     /// How fast the Mac separates a song and whether it separates one now, which the iPhone app weighs against its own
@@ -754,6 +756,7 @@ extension WebRemote {
                                       startup: StemsSpeed.coldStartup, notes: WorkSpeed.learned(.notes), lyrics: WorkSpeed.learned(.lyrics),
                                       writing: WorkSpeed.learned(.write), stemsModel: StemModel.installed, notesModel: Dettato.installed,
                                       lyricsModel: AlignerModel.installed, whisper: PhoneWork.write.installed, working: WorkSpeed.working,
-                                      packedStems: true))
+                                      packedStems: true),
+                     kind: MacKind.current.rawValue)
     }
 }

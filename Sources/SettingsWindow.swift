@@ -682,7 +682,7 @@ private struct RemoteFolders: View {
                     }
                 }
                 SyncButton(on: path == prefs.remoteSyncFolder) {
-                    prefs.remoteSyncFolder = path == prefs.remoteSyncFolder ? nil : path
+                    prefs.setSyncFolder(path == prefs.remoteSyncFolder ? nil : path)
                 }
                 Button {
                     if path == prefs.remoteSyncFolder { prefs.remoteSyncFolder = nil }

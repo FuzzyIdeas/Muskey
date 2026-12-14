@@ -214,6 +214,83 @@ enum WebSync {
         }
     }
 
+    // MARK: Backup
+
+    /// The name of the folder that holds the backups, on the Mac and on the iPhone.
+    static let backupsName = "Muskey Backups"
+
+    /// Where the backups go: Muskey Backups in the Music folder, or else in the home folder, or else in Muskey's
+    /// Application Support folder. A place inside the Synced folder or inside a music folder of Settings > Library
+    /// is skipped, since the backup would sync back to the iPhone or show in the library twice.
+    static func backupsRoot(home: URL, avoiding folders: [String]) -> URL {
+        // A folder that doesn't exist yet is named through the real path of its parent: /var is /private/var.
+        let avoided = folders.map { path in
+            FileManager.default.fileExists(atPath: path) ? realPathOf(path)
+                : realPathOf((path as NSString).deletingLastPathComponent) + "/" + (path as NSString).lastPathComponent
+        }
+        let candidates = [
+            home.appending(path: "Music", directoryHint: .isDirectory),
+            home,
+            FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "Muskey", directoryHint: .isDirectory),
+        ]
+        for parent in candidates {
+            let root = realPathOf(parent.path) + "/" + backupsName
+            if !avoided.contains(where: { root == $0 || root.hasPrefix($0 + "/") }) { return URL(fileURLWithPath: root, isDirectory: true) }
+        }
+        return URL(fileURLWithPath: realPathOf(candidates[2].path) + "/" + backupsName, isDirectory: true)
+    }
+
+    /// The time in the name of a backup folder: `2026-12-14 15.04.22`, the same in every region.
+    static func backupStamp(_ date: Date) -> String {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        return format.string(from: date)
+    }
+
+    /// Copies the files that the listing lists into a dated folder of `backupsRoot`, before the iPhone replaces the
+    /// folder's contents with its own files. Recordings are left out, since a replace never touches them. A file on
+    /// the same APFS disk is cloned, which takes no disk space until one of the copies changes; a full copy happens
+    /// only once the disk is known to have room for every file. Each copy is checked by its size before the backup
+    /// counts as made. Gives the backup folder.
+    static func backup(musicFolders: [String], home: URL = FileManager.default.homeDirectoryForCurrentUser, now: Date = Date()) throws -> URL {
+        let files = try list(now: now).files.filter { $0.path != recordingsName && !$0.path.hasPrefix(recordingsName + "/") }
+        return try lock.withLock {
+            guard let folder else { throw Failure("No synced folder on the Mac") }
+            let fm = FileManager.default
+            var avoided = musicFolders + [folder.path]
+            if let recordingsFolder { avoided.append(recordingsFolder.path) }
+            let root = backupsRoot(home: home, avoiding: avoided)
+            var target = root.appending(path: "\(folder.lastPathComponent) \(backupStamp(now))", directoryHint: .isDirectory)
+            var number = 2
+            while fm.fileExists(atPath: target.path) {
+                target = root.appending(path: "\(folder.lastPathComponent) \(backupStamp(now)) \(number)", directoryHint: .isDirectory)
+                number += 1
+            }
+            try fm.createDirectory(at: target, withIntermediateDirectories: true)
+            let total = files.reduce(Int64(0)) { $0 + $1.size }
+            var roomChecked = false
+            for file in files {
+                guard let source = resolve(file.path) else { throw Failure("That path isn't in the synced folder") }
+                let copy = target.appending(path: file.path)
+                try fm.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if clonefile(source.path, copy.path, 0) != 0 {
+                    if !roomChecked {
+                        let free = (try? target.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
+                        if let free, free < total { throw Failure("Not enough disk space for the backup") }
+                        roomChecked = true
+                    }
+                    try fm.copyItem(at: source, to: copy)
+                }
+                let size = (try? copy.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
+                let original = (try? source.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
+                guard size != nil, size == original else { throw Failure("The backup of a file is incomplete") }
+            }
+            log.info("sync: backed up \(files.count) files of the synced folder")
+            return target
+        }
+    }
+
     /// Finder gives a file this creation date while it copies it (kMagicBusyCreationDate, in seconds since 1904).
     static let busyDate = Date(timeIntervalSince1970: 0x4F3A_FDB0 - 2_082_844_800)
 

@@ -944,6 +944,39 @@ struct WebNotes: Encodable {
                 try? FileManager.default.removeItem(at: upload.deletingLastPathComponent())
                 return .text(error.localizedDescription, status: 409)
             }
+        case "api/sync" where reads && id == "folders":
+            // The folders of the home folder for the iPhone's folder picker, starting at the home folder.
+            let home = FileManager.default.homeDirectoryForCurrentUser.path
+            let synced = UserDefaults.standard.string(forKey: WebSync.folderKey)
+            let path = request.query["path"].flatMap { $0.isEmpty ? nil : $0 }
+            do {
+                return json(try await Self.bounded { try HomeFolders.list(path, home: home, synced: synced) })
+            } catch {
+                return .text(error.localizedDescription, status: 409)
+            }
+        case "api/sync" where request.method == "POST" && id == "folder":
+            // The folder picked on the iPhone becomes the Synced folder, as the Two-way sync button makes it in Settings.
+            guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let path = body["path"] else {
+                return .text("No folder", status: 400)
+            }
+            let home = FileManager.default.homeDirectoryForCurrentUser.path
+            do {
+                let folder = try await Self.bounded { try HomeFolders.checkSyncFolder(path, home: home) }
+                await MainActor.run { Preferences.shared.setSyncFolder(folder.path) }
+                log.info("remote: the iPhone app picked the synced folder \(folder.lastPathComponent, privacy: .public)")
+                return json(["name": folder.lastPathComponent, "path": folder.path])
+            } catch {
+                return .text(error.localizedDescription, status: 409)
+            }
+        case "api/sync" where request.method == "POST" && id == "backup":
+            // A copy of the Synced folder, before the iPhone replaces its contents with its own files.
+            let folders = UserDefaults.standard.stringArray(forKey: "remoteFolders") ?? []
+            do {
+                let backup = try await Task.detached(priority: .userInitiated) { try WebSync.backup(musicFolders: folders) }.value
+                return json(["path": backup.path])
+            } catch {
+                return .text(error.localizedDescription, status: 409)
+            }
         case "api/sync" where request.method == "POST" && id == "delete":
             guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let path = body["path"] else { return .text("No path", status: 400) }
             let hash = body["hash"]
@@ -986,6 +1019,22 @@ struct WebNotes: Encodable {
                     "remote: \(request.method, privacy: .public) /\(parts.joined(separator: "/"), privacy: .public) \(response.status)\(Self.errorText(response), privacy: .public)")
         }
         return response
+    }
+
+    /// Runs `work` on a thread of its own and gives up after `seconds`. Opening a folder like Documents makes macOS ask
+    /// for access on the Mac, and the read waits until someone answers there, so the iPhone gets No access instead of
+    /// waiting with it. The read finishes on its thread once the question is answered.
+    nonisolated private static func bounded<T: Sendable>(_ seconds: Double = 8, _ work: @escaping @Sendable () throws -> T) async throws -> T {
+        let once = BoundedOnce()
+        return try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Result { try work() }
+                if once.claim() { continuation.resume(with: result) }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
+                if once.claim() { continuation.resume(throwing: HomeFolders.Refusal.noAccess) }
+            }
+        }
     }
 
     /// The file to send for `path`: packed stems when the file is a stems file and the request asks for `packed=1`, or
@@ -1889,6 +1938,19 @@ struct WebTransport: Decodable {
         case "play", "pause", "back", "forward", "start", "next", "previous": true
         case "seek": seconds.map { $0.isFinite && $0 >= 0 } ?? false
         default: false
+        }
+    }
+}
+
+/// The first of two answers of `WebRemote.bounded`: the work or the timeout.
+private final class BoundedOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+
+    func claim() -> Bool {
+        lock.withLock {
+            defer { done = true }
+            return !done
         }
     }
 }

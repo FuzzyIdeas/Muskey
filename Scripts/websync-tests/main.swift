@@ -316,6 +316,48 @@ WebSync.testFolder = other
 let otherListing = listing()
 check(otherListing.id != id && otherListing.tombstones.isEmpty, "another folder gets its own id and no tombstones")
 
+// MARK: Backup
+
+do {
+    func real(_ url: URL) -> String { realpath(url.path, nil).map { defer { free($0) }; return String(cString: $0) } ?? url.path }
+    let home = base.appendingPathComponent("Home")
+    let music = home.appendingPathComponent("Music")
+    try! fm.createDirectory(at: music, withIntermediateDirectories: true)
+    check(WebSync.backupsRoot(home: home, avoiding: []).path == real(music) + "/Muskey Backups", "backups go in the Music folder")
+    check(WebSync.backupsRoot(home: home, avoiding: [music.path]).path == real(home) + "/Muskey Backups",
+          "a Music folder that syncs or is listed moves them to the home folder")
+    check(!WebSync.backupsRoot(home: home, avoiding: [home.path]).path.hasPrefix(real(home) + "/"),
+          "a home folder that syncs moves them out of it")
+    check(WebSync.backupsRoot(home: home, avoiding: [music.appendingPathComponent("Muskey Backups").path]).path == real(home) + "/Muskey Backups",
+          "a backups folder that is itself listed is skipped")
+
+    let folder = base.appendingPathComponent("Backed")
+    WebSync.testFolder = folder
+    write("Artist/Album/1.m4a", "one", in: folder)
+    write("2.m4a", "two", in: folder)
+    write("Recordings/memo.m4a", "memo", in: folder)
+    write(".secret", "hidden", in: folder)
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let stamp = WebSync.backupStamp(now)
+    check(stamp.count == 19 && stamp.contains(" ") && !stamp.contains("/") && !stamp.contains(":"), "the stamp is a plain date and time: \(stamp)")
+    do {
+        let backup = try WebSync.backup(musicFolders: [], home: home, now: now)
+        check(backup.path == real(music) + "/Muskey Backups/Backed \(stamp)", "the backup is named after the folder and the time: \(backup.path)")
+        let copied = (try? fm.subpathsOfDirectory(atPath: backup.path))?.filter { !$0.hasSuffix("Artist") && !$0.hasSuffix("Album") }.sorted() ?? []
+        check(copied == ["2.m4a", "Artist/Album/1.m4a"], "every listed file is copied, without recordings or hidden files: \(copied)")
+        check((try? String(contentsOf: backup.appendingPathComponent("Artist/Album/1.m4a"), encoding: .utf8)) == "one", "a copy has the file's content")
+        check(fm.fileExists(atPath: folder.appendingPathComponent("Artist/Album/1.m4a").path)
+            && fm.fileExists(atPath: folder.appendingPathComponent("Recordings/memo.m4a").path), "the folder keeps its files")
+        let again = try WebSync.backup(musicFolders: [], home: home, now: now)
+        check(again.path == backup.path + " 2", "a second backup in the same second gets a number: \(again.lastPathComponent)")
+        let listed = try WebSync.backup(musicFolders: [music.path], home: home, now: now.addingTimeInterval(1))
+        check(listed.path.hasPrefix(real(home) + "/Muskey Backups/"), "with a listed Music folder, the backup goes in the home folder")
+    } catch {
+        check(false, "the backup is made: \(error)")
+    }
+    WebSync.testFolder = other
+}
+
 let left = (try? fm.subpathsOfDirectory(atPath: base.path)) ?? []
 check(!left.contains { $0.contains(".muskey-sync") }, "no hidden file left anywhere")
 

@@ -474,6 +474,20 @@ final class Preferences: ObservableObject {
             }
         }
     }
+    /// Moves the Two-way sync to `path`, or turns it off for nil: the Two-way sync button in Settings > Library, and the
+    /// folder picked in the iPhone app's Settings. A folder that isn't a music folder yet joins the list, as Add Folder
+    /// adds it, since the synced folder is always one of them. A folder of the list named through a link is found by
+    /// its real path and keeps the name that the list gives it.
+    func setSyncFolder(_ path: String?) {
+        guard let path else { return remoteSyncFolder = nil }
+        if let listed = remoteFolders.first(where: { realPath($0) == realPath(path) }) {
+            remoteSyncFolder = listed
+        } else {
+            remoteFolders.append(path)
+            remoteSyncFolder = path
+        }
+    }
+
     /// Settings > General > Send error reports. The key is the one that the other Low Tech Guys apps use.
     @Published var errorReports: Bool {
         didSet { defaults.set(errorReports, forKey: "enableSentry") }
