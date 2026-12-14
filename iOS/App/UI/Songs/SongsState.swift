@@ -105,7 +105,7 @@ struct AlbumAdding: Equatable, Codable {
     /// The line under the buttons while the songs download: whether the add keeps going when Muskey leaves the screen.
     var placeLine: String {
         switch place {
-        case .mac: "On \(mac ?? "the Mac") · safe to close Muskey"
+        case .mac: "Downloading on \(mac ?? "the Mac") · safe to leave"
         case .iPhoneBackground: "On this iPhone · safe to switch apps"
         case .iPhoneOpen: "On this iPhone · keep Muskey open"
         }

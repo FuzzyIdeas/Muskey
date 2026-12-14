@@ -32,7 +32,7 @@ final class SongsAlbumAddTests: SongsFaceTestCase {
         XCTAssertTrue(row("Slow Signal").label.contains("Added"), row("Slow Signal").label)
         XCTAssertTrue(row("Midnight Static").label.contains("Added"), row("Midnight Static").label)
         XCTAssertTrue(row("Empty Lanes").label.contains("Waiting"), row("Empty Lanes").label)
-        XCTAssertEqual(app.staticTexts["link-album-place"].label, "On Studio Mac · safe to close Muskey")
+        XCTAssertEqual(app.staticTexts["link-album-place"].label, "Downloading on Studio Mac · safe to leave")
         // The title keeps its width beside the buttons, and the count, the progress and Stop sit on one line, clear of
         // the title and of the line that says where the add runs.
         let title = app.descendants(matching: .any)["link-list"].staticTexts["Night Drive"].frame
@@ -77,6 +77,26 @@ final class SongsAlbumAddTests: SongsFaceTestCase {
         XCTAssertEqual(place.label, "On this iPhone · safe to switch apps")
         XCTAssertTrue(waitForLabel(app.descendants(matching: .any)["link-album-progress"], "3 of 6", timeout: 8))
         shot("album-add-iphone-background")
+    }
+
+    /// A long count keeps its whole text: the line gives it more of the width, or it goes back under the artist.
+    func testALongCountKeepsItsWholeText() {
+        launch("songs", ["--album-holds"])
+        paste("https://www.youtube.com/playlist?list=PLpartial")
+        let add = app.buttons["link-add-album"]
+        XCTAssertTrue(add.appears(within: 8))
+        add.tap()
+        let progress = app.descendants(matching: .any)["link-album-progress"]
+        XCTAssertTrue(waitForLabel(progress, "3 of 6", timeout: 8), progress.label)
+        shot("album-add-long-count")
+        let count = app.descendants(matching: .any)["link-count"]
+        XCTAssertEqual(count.label, "6 of 150 songs")
+        let stop = app.descendants(matching: .any)["link-album-stop"].frame
+        let title = app.descendants(matching: .any)["link-list"].staticTexts["Night Drive"].frame
+        XCTAssertFalse(count.frame.intersects(progress.frame), "\(count.frame) over \(progress.frame)")
+        XCTAssertFalse(progress.frame.intersects(stop), "\(progress.frame) over \(stop)")
+        XCTAssertEqual(count.frame.minX, title.minX, accuracy: 1)
+        XCTAssertLessThanOrEqual(stop.maxX, app.buttons["link-play-all"].frame.maxX + 1)
     }
 
     func testAStoppedAddGoesOnFromWhereItStopped() {

@@ -6119,7 +6119,7 @@
             line.querySelector(".pill.downloads")?.remove();
             if (status?.total > 0 && !status.synced) line.append(pill("In Downloads on the Mac", "honey downloads"));
             // The Mac adds the album whatever the page does meanwhile.
-            setPlace(place, "On the Mac · safe to close this page");
+            setPlace(place, "Downloading on the Mac · safe to leave");
             place.hidden = !running;
             rows.forEach((row, index) => {
                 const track = albumTrack(status, row, index);
@@ -6224,7 +6224,7 @@
     }
 
     /** The dim line under a pasted album's head: on one line when it fits, or else broken at its dot, rather than in
-     * the middle of `safe to close this page`. */
+     * the middle of `safe to leave`. */
     function setPlace(place, text) {
         if (place.dataset.text === text) return;
         place.dataset.text = text;

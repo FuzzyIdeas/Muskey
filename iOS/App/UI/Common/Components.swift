@@ -77,7 +77,7 @@ struct Pill: View {
     var textColor: Color = Theme.ink
     /// The height of the buttons beside the pill, which it takes so that their tops and bottoms line up.
     var height: CGFloat?
-    /// Whether the pill widens to its share of the row, with its text centred on one line.
+    /// Whether the pill widens to its share of the row, with its whole text centred on one line.
     var fill = false
 
     var body: some View {
@@ -85,8 +85,7 @@ struct Pill: View {
             .monospacedDigit()
             .themeFont(13, .semibold)
             .foregroundStyle(textColor)
-            .lineLimit(fill ? 1 : nil)
-            .minimumScaleFactor(fill ? 0.85 : 1)
+            .fixedSize(horizontal: fill, vertical: false)
             .padding(.horizontal, height == nil ? 10 : 12)
             .padding(.vertical, 5)
             .frame(maxWidth: fill ? .infinity : nil, minHeight: height)

@@ -249,6 +249,7 @@ struct SongsCapsuleButton: View {
                 if let systemImage { Image(systemName: systemImage).font(.system(size: height * 0.4, weight: .bold)) }
                 Text(title).themeFont(14, .bold)
             }
+            .fixedSize()
             .foregroundStyle(textColor)
             .opacity(isEnabled ? 1 : 0.45)
             .padding(.horizontal, 12)

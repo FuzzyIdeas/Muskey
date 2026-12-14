@@ -1585,7 +1585,7 @@ final class SongsLinkTests: SongsFaceTestCase {
         let progress = app.descendants(matching: .any)["link-album-progress"]
         XCTAssertTrue(progress.appears(within: 3))
         XCTAssertTrue(waitForLabel(progress, "2 of 6"), progress.label)
-        XCTAssertEqual(app.staticTexts["link-album-place"].label, "On Studio Mac · safe to close Muskey")
+        XCTAssertEqual(app.staticTexts["link-album-place"].label, "Downloading on Studio Mac · safe to leave")
         shot("link-album-progress")
         // Once it is added, the search bar closes and the album opens in the grid.
         waitForProbe("query=|open=Night Drive", timeout: 10)

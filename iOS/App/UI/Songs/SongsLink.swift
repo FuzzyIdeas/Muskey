@@ -339,9 +339,12 @@ private struct SongsLinkListHeader: View {
             // The buttons and the pills stack on the right of the title, where the row has room, and a long name breaks
             // between words in the width that is left. When the album's line (the count, `3 of 12` and Stop) would leave
             // the title less than its smallest width, the line fills the column under the artist instead.
+            // Each pill keeps its whole text and the line shares out what is left, so a long count like `100 of 150
+            // songs` takes more of it. When even that doesn't fit, the count goes back under the artist.
             ViewThatFits(in: .horizontal) {
                 head(job: job, failed: failed, albumFailed: albumFailed, album: album, countBeside: countBeside, albumBeside: true)
                 head(job: job, failed: failed, albumFailed: albumFailed, album: album, countBeside: countBeside, albumBeside: false)
+                head(job: job, failed: failed, albumFailed: albumFailed, album: album, countBeside: false, albumBeside: false)
             }
             // What failed goes on its own line under the head, filling the column from the title's edge to the buttons'
             // edge, as the album's line does: on the right it would leave an empty space on its left, and under the
@@ -359,7 +362,7 @@ private struct SongsLinkListHeader: View {
             // the title and the artist start, past the cover, and it is dimmer than the artist, since it only says
             // where the work happens.
             // It is written to fit on one line beside the cover; on a narrower screen it breaks at its dot rather than
-            // in the middle of `keep Muskey open`.
+            // in the middle of `keep Muskey open`. With a long Mac name the Mac's line breaks there too.
             if let album, album.running {
                 ViewThatFits(in: .horizontal) {
                     placeText(album.placeLine, line: album.placeLine)
@@ -512,6 +515,7 @@ private struct SongsLinkListHeader: View {
                             Text("Stop").font(Theme.font(14, .bold))
                             Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold))
                         }
+                        .fixedSize()
                         .foregroundStyle(Theme.ink)
                         .padding(.horizontal, 12)
                         .frame(maxWidth: fill ? .infinity : nil)

@@ -555,7 +555,7 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 .link-head:has(#link-add-album.beside) > .link-actions { display: contents; }
 .link-head:has(#link-add-album.beside) #link-play-all { grid-column: 3; grid-row: 1; justify-self: end; }
 .link-head:has(#link-add-album.beside) .link-album-line { grid-column: 2 / 4; grid-row: 2; }
-.link-head:has(#link-add-album.beside) .link-album-line > * { flex: 1 1 0; min-width: 0; height: 34px; border-radius: 17px; justify-content: center; }
+.link-head:has(#link-add-album.beside) .link-album-line > * { flex: 1 1 auto; height: 34px; border-radius: 17px; justify-content: center; }
 .link-head:has(#link-add-album.beside) .link-album-line > .pill.downloads { flex: 1 0 100%; }
 .link-head:has(#link-add-album.beside) #link-add-album.working .label-text { flex: 1; text-align: center; }
 .link-head:has(#link-add-album.beside) .album-choice { grid-column: 2 / 4; }

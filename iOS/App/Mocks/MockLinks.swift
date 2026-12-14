@@ -26,8 +26,10 @@ enum MockLinks {
         }
         // A link with `longtitle` in it gives a list whose name is one long word, for checking how the name wraps.
         let title = text.contains("longtitle") ? "Neverendingsummer" : "Night Drive"
+        // A link with `partial` in it gives a list of 150 songs, of which the site lists only the first ones.
         return MacWire.LinkDetails(kind: .list, site: site, title: title, artist: "Coastal Radio", cover: cover("Night Drive"),
-                                   uri: spotify ? "spotify:playlist:mock" : nil, count: entries.count, entries: entries)
+                                   uri: spotify ? "spotify:playlist:mock" : nil, count: text.contains("partial") ? 150 : entries.count,
+                                   entries: entries)
     }
 
     /// Ada Vale's Open Water as YouTube Music has it, with the four songs that `--shelves` downloaded one at a time.
