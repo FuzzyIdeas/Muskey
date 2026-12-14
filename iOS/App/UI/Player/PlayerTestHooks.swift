@@ -31,8 +31,15 @@ enum PlayerTestHooks {
 
     private static func flag(_ name: String) -> Bool { active && arguments.contains("--\(name)") }
 
-    /// `on the CPU` once a model's window moved to the CPU, for UI tests that refuse the GPU in the background.
-    static var computeValue: String? { active && ModelCompute.cpuMoves > 0 ? "on the CPU" : nil }
+    /// `on the CPU` once a model's window moved to the CPU, and the windows of the slow mock transcription that ended
+    /// in the background, for the UI tests of Transcribe in the background.
+    static var computeValue: String? {
+        guard active else { return nil }
+        let windows = MockNotes.backgroundWindows.withLock { $0 }
+        let parts = [ModelCompute.cpuMoves > 0 ? "on the CPU" : nil, windows > 0 ? "\(windows) in the background" : nil]
+        let value = parts.compactMap(\.self).joined(separator: ", ")
+        return value.isEmpty ? nil : value
+    }
 
     static func apply(model: AppModel, ui: PlayerUI) async {
         guard active else { return }

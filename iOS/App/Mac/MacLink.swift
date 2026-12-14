@@ -602,6 +602,13 @@ final class MacLink: MacService {
         }
     }
 
+    /// A request that got no answer, which `call` reports as the Mac being unreachable.
+    static func dropped(_ error: Error) -> Bool {
+        if error is URLError { return true }
+        if case Failure.unreachable = error { return true }
+        return false
+    }
+
     func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], mac: MacInfo? = nil, timeout: TimeInterval = 20, asks: Bool = false) async throws -> T {
         let (data, _) = try await call(path, query: query, mac: mac, timeout: timeout, asks: asks)
         return try JSONDecoder().decode(T.self, from: data)
@@ -1106,10 +1113,10 @@ final class MacLink: MacService {
                 do {
                     job = try await get("/api/job/\(id)", mac: mac)
                     missed = 0
-                } catch let error as URLError where missed < 3 {
+                } catch where missed < 3 && Self.dropped(error) {
                     // A question cut off while iOS suspended the app in the background: the job went on on the Mac.
                     missed += 1
-                    log.info("job \(id, privacy: .public) on \(mac.name, privacy: .public): no answer (\(error.code.rawValue)), asking again")
+                    log.info("job \(id, privacy: .public) on \(mac.name, privacy: .public): no answer (\(String(describing: error), privacy: .public)), asking again")
                     moved.at = Date()
                     continue
                 }

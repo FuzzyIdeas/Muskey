@@ -166,18 +166,16 @@ private struct SeparatingBar: View {
                         fill.opacity(bright ? 1 : 0.55)
                     } animation: { _ in .easeInOut(duration: 1.4) }
                     .animation(.linear(duration: 0.3), value: progress)
-                HStack(spacing: 4) {
-                    if let place {
-                        Image(systemName: place.symbol)
-                            .font(.system(size: 9.5, weight: .bold))
-                    }
-                    Text(keepOpen ? "Separating · keep Muskey open" : "Separating")
-                        .font(Theme.font(11, .bold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                // The header leaves the bar little room beside Lock instruments on a small iPhone: the words that
+                // fit, from the whole line down to the bare name. The Transcribe button, which waits for the
+                // separation, has the room for the whole line.
+                ViewThatFits(in: .horizontal) {
+                    if keepOpen { words("Separating · keep Muskey open", symbol: true) }
+                    words("Separating", symbol: true)
+                    words("Separating", symbol: false)
                 }
                 .foregroundStyle(Theme.honeyText)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 6)
                 .frame(maxWidth: .infinity)
             }
         }
@@ -187,6 +185,19 @@ private struct SeparatingBar: View {
         .accessibilityLabel(["Separating", place?.name, keepOpen ? "keep Muskey open" : nil].compactMap(\.self).joined(separator: ", "))
         .accessibilityValue("\(Int((progress * 100).rounded()))%")
         .accessibilityIdentifier("separatingBar")
+    }
+
+    private func words(_ text: String, symbol: Bool) -> some View {
+        HStack(spacing: 4) {
+            if symbol, let place {
+                Image(systemName: place.symbol)
+                    .font(.system(size: 9.5, weight: .bold))
+            }
+            Text(text)
+                .font(Theme.font(11, .bold))
+                .lineLimit(1)
+        }
+        .fixedSize()
     }
 }
 

@@ -114,8 +114,9 @@ struct TranscribeButton: View {
     private func place(state: TranscribeState) -> WorkPlace? {
         switch state {
         case .separating: model.stemsPlace ?? ui.transcribePlace
-        case .working, .downloading: ui.transcribePlace
-        case .idle, .failed: nil
+        case .working: ui.transcribePlace
+        // The model downloads to this device wherever the notes are transcribed after.
+        case .downloading, .idle, .failed: nil
         }
     }
 

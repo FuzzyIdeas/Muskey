@@ -66,6 +66,10 @@ final class BackgroundWork {
     @ObservationIgnored private var expiry: Task<Void, Never>?
     @ObservationIgnored private var keepAlive: UIBackgroundTaskIdentifier = .invalid
 
+    /// The app has the Background GPU Access entitlement (`com.apple.developer.background-tasks.continued-processing.gpu`).
+    /// Until it does, a task never asks for the GPU, which iOS would refuse or not give.
+    static let gpuEntitled = false
+
     /// Prefix of the task identifiers, which Info.plist permits as `com.lowtechguys.Muskey.work.*`.
     static let identifierPrefix = "com.lowtechguys.Muskey.work."
 
@@ -130,7 +134,14 @@ final class BackgroundWork {
     /// The job goes on while Muskey is in the background: a task covers it, and the processor that it needs can run
     /// there. The instruments model needs the GPU, or the memory to run on the CPU.
     func continues(_ job: Job?) -> Bool {
-        guard let job, case let .granted(gpu) = grant else { return false }
+        guard let job else { return false }
+        // A task that iOS took starts a moment later, so the button doesn't ask to keep Muskey open in between.
+        let gpu: Bool
+        switch grant {
+        case .none: return false
+        case .asked: gpu = askedGPU
+        case let .granted(granted): gpu = granted
+        }
         return job.kind != .stems || gpu || SeparationLimits.cpuFits
     }
 
@@ -140,6 +151,9 @@ final class BackgroundWork {
 
     private func ask() {
         guard task == nil, grant == .none, !jobs.isEmpty, inFront else { return }
+        // A separation that can only wait in the background gets no task, which would show a progress that stands still.
+        let gpu = Self.testTask?.hasSuffix("=gpu") ?? (Self.gpuEntitled && BGTaskScheduler.supportedResources.contains(.gpu))
+        guard jobs.contains(where: { $0.kind != .stems || gpu || SeparationLimits.cpuFits }) else { return }
         totalUnits = Int64(jobs.count) * 1000
         endedUnits = 0
         shownUnits = 0
@@ -171,13 +185,22 @@ final class BackgroundWork {
         let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: title, subtitle: subtitle)
         // Run now or not at all: a task that waits for its turn would start after the app left the front.
         request.strategy = .fail
-        // Only some iPads can use the GPU in the background, with the Background GPU Access entitlement.
-        askedGPU = BGTaskScheduler.supportedResources.contains(.gpu)
+        // Only some iPads can use the GPU in the background, and only with the Background GPU Access entitlement.
+        askedGPU = Self.gpuEntitled && BGTaskScheduler.supportedResources.contains(.gpu)
         if askedGPU { request.requiredResources = .gpu }
         do {
             try BGTaskScheduler.shared.submit(request)
             askedFor = identifier
             grant = .asked
+            // A task that runs now or not at all starts within a moment; one that never did leaves the work uncovered.
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                guard let self, self.grant == .asked, self.askedFor == identifier else { return }
+                log.notice("iOS never started the task \(identifier, privacy: .public)")
+                self.askedFor = nil
+                self.grant = .none
+                self.updateHold()
+            }
         } catch {
             log.notice("iOS refused the task: \(error.localizedDescription, privacy: .public)")
         }

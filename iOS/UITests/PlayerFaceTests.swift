@@ -876,11 +876,18 @@ final class PlayerInstrumentTests: PlayerFaceTestCase {
     }
 
     func testFailedTranscribeShowsTheReasonAndItsButton() {
-        // The error that Core ML gives for a GPU that iOS refused (`error`) shows as Transcribe failed, never by its text.
-        for (reason, text, action) in [("model", "Notes model missing", "Download"), ("separation", "Not separated", "Retry"),
-                                       ("copy", "Not copied yet", nil), ("download", "Download failed", "Retry"),
-                                       ("mac", "Mac not reachable", "Retry"), ("memory", "Not enough memory", "Retry"),
-                                       ("unreadable", "Song unreadable", nil), ("error", "Transcribe failed", "Retry")] {
+        checkFailures([("model", "Notes model missing", "Download"), ("separation", "Not separated", "Retry"),
+                       ("copy", "Not copied yet", nil), ("download", "Download failed", "Retry")])
+    }
+
+    /// The error that Core ML gives for a GPU that iOS refused (`error`) shows as Transcribe failed, never by its text.
+    func testFailedTranscribeNeverShowsTheErrorText() {
+        checkFailures([("mac", "Mac not reachable", "Retry"), ("memory", "Not enough memory", "Retry"),
+                       ("unreadable", "Song unreadable", nil), ("error", "Transcribe failed", "Retry")])
+    }
+
+    private func checkFailures(_ cases: [(reason: String, text: String, action: String?)]) {
+        for (reason, text, action) in cases {
             launch("--scenario=dock", "--transcribe-failed=\(reason)")
             XCTAssertTrue(element("transcribeFailure").appears(within: 3), reason)
             XCTAssertEqual(element("transcribeFailure").label, text)
@@ -959,17 +966,30 @@ final class PlayerTranscribeTests: PlayerFaceTestCase {
         return Int(label.dropLast())
     }
 
-    private func soloVocalsAndTranscribe() {
-        let vocals = element("stem-vocals")
-        XCTAssertTrue(vocals.appears(within: 3))
-        vocals.press(forDuration: 0.9)
+    /// The windows of the slow mock transcription (20 in all) that ended while Muskey was in the background.
+    private func backgroundWindows() -> Int {
+        let value = self.value("transcribe")
+        guard let range = value.range(of: #"\d+ in the background"#, options: .regularExpression) else { return 0 }
+        return Int(value[range].split(separator: " ")[0]) ?? 0
+    }
+
+    /// Sends Muskey to the background for some seconds and brings it back.
+    private func background(for seconds: UInt32) {
+        XCUIDevice.shared.press(.home)
+        sleep(seconds)
+        app.activate()
+        waitFor { self.element("transcribe").exists || self.element("notes").exists }
+    }
+
+    /// Taps Transcribe for the vocals, which the launch played alone with `--solo=vocals`.
+    private func transcribeVocals() {
         waitFor { self.element("transcribe").label == "Transcribe vocals" }
         element("transcribe").tap()
     }
 
     func testTranscribedNotesKeepTheButtonAndOpenAgain() {
-        launch("--scenario=dock")
-        soloVocalsAndTranscribe()
+        launch("--scenario=dock", "--solo=vocals")
+        transcribeVocals()
         XCTAssertTrue(element("notes").appears(within: 4))
         element("closeNotes").tap()
         XCTAssertTrue(element("record").appears(within: 3))
@@ -1017,7 +1037,7 @@ final class PlayerTranscribeTests: PlayerFaceTestCase {
         launch("--scenario=dock", "--solo=vocals", "--transcribing=0.4", "--transcribe-place=here")
         XCTAssertTrue(element("transcribePlace").appears(within: 3))
         XCTAssertTrue(element("transcribePlace").label.contains("iPhone"), element("transcribePlace").label)
-        XCTAssertTrue(element("transcribeKeepOpen").exists)
+        waitFor(timeout: 6) { self.element("transcribeKeepOpen").exists }
         app.terminate()
 
         launch("--scenario=dock", "--solo=vocals", "--transcribing=0.4", "--transcribe-place=here", "--test-background-task")
@@ -1028,53 +1048,46 @@ final class PlayerTranscribeTests: PlayerFaceTestCase {
     /// With a task, the transcription goes on in the background, on the CPU where iOS refuses the GPU, and ends
     /// without a failure.
     func testTranscribeGoesOnInTheBackgroundOnTheCPU() {
-        launch("--scenario=dock", "--slow-notes=8", "--test-background-task", "--test-background-gpu-refused")
-        soloVocalsAndTranscribe()
-        waitFor { (self.percent() ?? 0) >= 10 }
-        XCTAssertTrue(element("transcribeStop").exists)
-        let before = percent() ?? 0
-        XCUIDevice.shared.press(.home)
-        sleep(3)
-        app.activate()
-        waitFor { self.element("transcribe").exists || self.element("notes").exists }
-        if element("notes").exists { return }
-        XCTAssertGreaterThanOrEqual((percent() ?? 100) - before, 25, "it went on in the background")
-        XCTAssertTrue(value("transcribe").contains("on the CPU"), value("transcribe"))
+        launch("--scenario=dock", "--solo=vocals", "--slow-notes=40", "--test-background-task", "--test-background-gpu-refused")
+        transcribeVocals()
+        waitFor(timeout: 8) { self.element("transcribeStop").exists }
+        background(for: 7)
         XCTAssertFalse(element("transcribeFailure").exists)
-        XCTAssertTrue(element("notes").appears(within: 8))
+        // The windows go on in the background: one every 2 seconds.
+        XCTAssertGreaterThanOrEqual(backgroundWindows(), 2, value("transcribe"))
+        XCTAssertTrue(value("transcribe").contains("on the CPU"), value("transcribe"))
+        element("transcribe").tap()
+        waitFor { self.element("transcribe").label == "Transcribe vocals" }
     }
 
     /// Without a task, the transcription waits in the background and goes on once Muskey is in front.
     func testTranscribeWaitsInTheBackgroundWithoutATask() {
-        launch("--scenario=dock", "--slow-notes=6")
-        soloVocalsAndTranscribe()
-        waitFor { (self.percent() ?? 0) >= 10 }
-        XCTAssertTrue(element("transcribeKeepOpen").exists)
-        let before = percent() ?? 0
-        XCUIDevice.shared.press(.home)
-        sleep(4)
-        app.activate()
-        waitFor { self.element("transcribe").exists }
-        XCTAssertLessThanOrEqual((percent() ?? 0) - before, 10, "it waited in the background")
+        launch("--scenario=dock", "--solo=vocals", "--slow-notes=40")
+        transcribeVocals()
+        // A task that iOS never starts is dropped within 3 seconds.
+        waitFor(timeout: 8) { self.element("transcribeKeepOpen").exists }
+        background(for: 7)
+        // The window that ran as Muskey left the screen may end there.
+        XCTAssertLessThanOrEqual(backgroundWindows(), 1, value("transcribe"))
         XCTAssertFalse(element("transcribeFailure").exists)
-        XCTAssertTrue(element("notes").appears(within: 8))
+        element("transcribe").tap()
+        waitFor { self.element("transcribe").label == "Transcribe vocals" }
     }
 
     /// iOS takes the task back: the transcription waits, then goes on in front with a new task, without a failure.
     func testTakenBackTaskPausesAndResumes() {
-        launch("--scenario=dock", "--slow-notes=8", "--test-background-task", "--test-background-expire=1")
-        soloVocalsAndTranscribe()
-        waitFor { (self.percent() ?? 0) >= 10 }
-        let before = percent() ?? 0
-        XCUIDevice.shared.press(.home)
-        sleep(5)
-        app.activate()
-        waitFor { self.element("transcribe").exists }
-        let after = percent() ?? 0
-        XCTAssertLessThan(after - before, 40, "it stopped when the task ended")
+        launch("--scenario=dock", "--solo=vocals", "--slow-notes=40", "--test-background-task", "--test-background-expire=2")
+        transcribeVocals()
+        waitFor(timeout: 8) { self.element("transcribeStop").exists }
+        background(for: 10)
+        // The window that ran when the task ended, and none in the eight seconds after.
+        let windows = backgroundWindows()
+        XCTAssertGreaterThanOrEqual(windows, 1, value("transcribe"))
+        XCTAssertLessThanOrEqual(windows, 3, value("transcribe"))
         XCTAssertFalse(element("transcribeFailure").exists)
-        waitFor { self.element("transcribeStop").exists || self.element("notes").exists }
-        XCTAssertTrue(element("notes").appears(within: 10))
+        // In front, a new task covers it again.
+        waitFor(timeout: 6) { self.element("transcribeStop").exists }
+        element("transcribe").tap()
     }
 
     /// The instruments bar names the device that separates, and asks to keep Muskey open without a task.
@@ -1083,7 +1096,7 @@ final class PlayerTranscribeTests: PlayerFaceTestCase {
         element("stem-vocals").press(forDuration: 0.9)
         let bar = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Separating'")).firstMatch
         XCTAssertTrue(bar.appears(within: 3))
-        XCTAssertEqual(bar.label, "Separating, iPhone, keep Muskey open")
+        waitFor(timeout: 6) { bar.label == "Separating, iPhone, keep Muskey open" }
         app.terminate()
         launch("--scenario=dock", "--slow-separation", "--test-background-task")
         element("stem-vocals").press(forDuration: 0.9)

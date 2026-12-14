@@ -797,6 +797,8 @@ struct MockNotes: NotesTranscriber {
     /// Dettato's do: they wait in the background without a task, move to the CPU when the GPU refuses them
     /// (`--test-background-gpu-refused`), and go back once the app is in front.
     private static let seconds = ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--slow-notes=") }.flatMap { Double($0.dropFirst(13)) }
+    /// The windows that ended while the app was in the background, which UI tests read from the Transcribe button.
+    static let backgroundWindows = OSAllocatedUnfairLock(initialState: 0)
 
     func transcribe(_ audio: URL, stem: Stem?, range: ClosedRange<TimeInterval>?, progress: @Sendable @escaping (Double) -> Void) async throws -> [Note] {
         if let seconds = Self.seconds {
@@ -815,6 +817,7 @@ struct MockNotes: NotesTranscriber {
                     }
                 }
                 try await Task.sleep(for: .seconds(seconds / Double(windows)))
+                if SeparationLimits.background { Self.backgroundWindows.withLock { $0 += 1 } }
                 progress(Double(window + 1) / Double(windows))
             }
         } else {

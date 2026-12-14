@@ -146,7 +146,10 @@ enum Dettato {
                 front.spectrogram(buffer.baseAddress! + start, into: input.dataPointer.assumingMemoryBound(to: Float.self))
             }
             ModelCompute.waitWhileHeld { stop?() ?? false }
-            try Task.checkCancellation()
+            #if os(iOS)
+                // A stopped Transcribe ends here rather than after the last window.
+                try Task.checkCancellation()
+            #endif
             // Back on the GPU once it can be used again, after the windows that the CPU ran.
             if onCPU, ModelCompute.gpuReturns != returns {
                 network = try Self.network()
