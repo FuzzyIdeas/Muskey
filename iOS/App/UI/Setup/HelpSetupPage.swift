@@ -23,7 +23,7 @@ struct HelpSetupPage: View {
             }
             topic("Mac songs") {
                 MacSongsPicker()
-                SetupText("Output in Settings > Macs picks where Mac songs are heard. With Mac, the iPhone works as a remote.")
+                SetupText("While a Mac song plays, the Output button at the top of Now Playing picks where it is heard. Output is set to this \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone") each time Muskey opens.")
             }
             topic("Album view") {
                 SetupText("Automatic shows the grid in A–Z and the vinyl cabinet in Smart and Random. Settings > Album view picks one for every order.")

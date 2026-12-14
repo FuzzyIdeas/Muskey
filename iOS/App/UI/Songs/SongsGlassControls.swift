@@ -4,8 +4,8 @@ import SwiftUI
 /// Search, Record and Settings out of it, and over the vinyl cabinet the album order (with Shuffle in Smart and Random)
 /// above them, with the glass morphing between the shapes. Search turns into the search bar at the bottom, which rides
 /// over the keyboard.
-/// The Mac, its output and pairing live in Settings, and the button gets a red dot while the Mac doesn't answer or
-/// refuses the pairing key.
+/// The Mac and its pairing live in Settings, and the button gets a red dot while the Mac doesn't answer or refuses the
+/// pairing key.
 struct SongsFloatingControls: View {
     @Bindable var state: SongsState
     /// The vinyl cabinet fills the face with sleeves, and the controls carry the album order and Shuffle.

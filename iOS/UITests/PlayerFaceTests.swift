@@ -909,6 +909,28 @@ final class PlayerInstrumentTests: PlayerFaceTestCase {
         XCTAssertTrue(sheet.appears(within: 6))
     }
 
+    /// A song of the Mac shows Output beside Songs, on the iPhone at launch, and its menu sends the song to the Mac. A
+    /// song of the iPhone leaves the place empty.
+    func testOutputButtonSendsTheSongToTheMac() {
+        launch("--mac-playing")
+        let output = element("output-button")
+        XCTAssertTrue(output.appears(within: 4))
+        XCTAssertEqual(value("output-button"), "iPhone")
+        output.tap()
+        let mac = app.buttons["Studio Mac"]
+        XCTAssertTrue(mac.appears(within: 3))
+        let menu = XCTAttachment(screenshot: app.screenshot())
+        menu.name = "output-menu"
+        menu.lifetime = .keepAlways
+        add(menu)
+        mac.tap()
+        waitFor { self.value("output-button") == "Studio Mac" }
+        app.terminate()
+
+        launch()
+        XCTAssertFalse(element("output-button").exists)
+    }
+
     func testFailedActivityRetries() {
         launch("--activity=failed")
         let retry = element("activityRetry")

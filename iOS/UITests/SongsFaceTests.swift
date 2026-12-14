@@ -1113,20 +1113,17 @@ final class SongsPageTests: SongsFaceTestCase {
 
     // MARK: The Mac, in Settings
 
-    func testSettingsSwitchesMacAndOutput() {
+    func testSettingsSwitchesMac() {
         launch("library")
         openSettings()
         app.buttons["settings-mac.Laptop"].tap()
-        let picker = app.segmentedControls["output-picker"]
-        XCTAssertTrue(picker.appears(within: 3))
-        picker.buttons["Mac"].tap()
+        XCTAssertFalse(app.segmentedControls["output-picker"].exists)
         shot("settings-macs")
         app.buttons["Close"].tap()
-        waitForProbe("output=mac|mac=Laptop")
+        waitForProbe("output=iPhone|mac=Laptop")
         XCTAssertFalse(app.buttons["folder.Music"].exists)
         openSettings()
         app.buttons["settings-mac.Studio Mac"].tap()
-        app.segmentedControls["output-picker"].buttons["iPhone"].tap()
         app.buttons["Close"].tap()
         waitForProbe("output=iPhone|mac=Studio Mac")
     }

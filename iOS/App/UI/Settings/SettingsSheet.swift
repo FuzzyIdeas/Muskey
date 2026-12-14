@@ -177,24 +177,6 @@ struct SettingsSheet: View {
                     }
                     .listRowBackground(Theme.card)
                 }
-                if mac.current != nil {
-                    // Where the songs of the Mac are heard.
-                    LabeledContent("Output") {
-                        Picker("Output", selection: Binding(get: { mac.output }, set: { output in
-                            Haptics.tick()
-                            mac.output = output
-                            state.version += 1
-                        })) {
-                            Text("Mac").tag(MacOutput.mac)
-                            Text("iPhone").tag(MacOutput.iPhone)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .fixedSize()
-                        .accessibilityIdentifier("output-picker")
-                    }
-                    .listRowBackground(Theme.card)
-                }
             }
             Button { pairing = true } label: {
                 Label("Pair a Mac", systemImage: "plus")

@@ -103,10 +103,10 @@ final class MacLink: MacService {
     /// A sync can run: with the picked Mac, or on an iPhone that never synced, with the Mac that is browsed.
     private var canSync: Bool { syncMac != nil || syncMacID == nil && current != nil }
 
-    var output: MacOutput {
+    /// Where the Mac's songs are heard, picked on Now Playing. It is never saved: every launch starts on the iPhone.
+    var output: MacOutput = .iPhone {
         didSet {
             guard oldValue != output else { return }
-            defaults.set(output.rawValue, forKey: "macOutput")
             onChange?()
             AppModel.shared?.macOutputChanged()
         }
@@ -171,7 +171,6 @@ final class MacLink: MacService {
             clientID = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(16).description
             UserDefaults.standard.set(clientID, forKey: "macClientID")
         }
-        output = MacOutput(rawValue: UserDefaults.standard.string(forKey: "macOutput") ?? "") ?? .iPhone
         speeds = (UserDefaults.standard.data(forKey: "macSpeeds")).flatMap { try? JSONDecoder().decode(TransferSpeeds.self, from: $0) } ?? TransferSpeeds()
         computes = (UserDefaults.standard.data(forKey: "macComputes")).flatMap { try? JSONDecoder().decode([String: MacWire.Compute].self, from: $0) } ?? [:]
         sentForStems = UserDefaults.standard.stringArray(forKey: "macSentForStems") ?? []

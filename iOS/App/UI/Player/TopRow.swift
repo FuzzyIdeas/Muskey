@@ -1,8 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// The top row, always reserved: Songs on the left, which turns the page over (or closes the notes), the title when
-/// the Song title setting puts it here or the activity pill, and Open in and Share on the right.
+/// The top row, always reserved: Songs on the left, which turns the page over (or closes the notes), and Output beside
+/// it while a Mac's song plays, the title when the Song title setting puts it here or the activity pill, and Open in
+/// and Share on the right.
 struct TopRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.turnPage) private var turnPage
@@ -28,6 +29,13 @@ struct TopRow: View {
                 GlassRoundButton(systemImage: "music.note.list", label: "Songs") { turnPage(.down) }
                     .accessibilityIdentifier("songsButton")
             }
+            // Its place stays taken while a Mac is paired, so the title doesn't move when a Mac's song starts.
+            if model.mac?.macs.isEmpty == false {
+                ZStack {
+                    if model.player.song?.macID != nil { OutputButton() }
+                }
+                .frame(width: 44, height: 44)
+            }
             // What the app is doing before the song plays takes the middle of the row, over the title when the
             // title sits there, so it never covers the ring.
             ZStack {
@@ -49,6 +57,46 @@ struct TopRow: View {
         }
         .frame(minHeight: 48)
         .padding(.top, 6)
+    }
+}
+
+/// Where a Mac's song is heard: on the Mac, or streamed to this iPhone. It lives only as long as the app runs, since
+/// Muskey plays on the iPhone first: each launch starts on the iPhone.
+struct OutputButton: View {
+    @Environment(AppModel.self) private var model
+    /// The Mac link isn't observable, so the button keeps its own copy of the output, read again at each song.
+    @State private var output = MacOutput.iPhone
+
+    private static let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+    private static let deviceSymbol = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+
+    var body: some View {
+        let macName = model.player.song?.macID.flatMap { model.mac?.mac(id: $0)?.name } ?? model.mac?.current?.name ?? "Mac"
+        Menu {
+            Picker("Output", selection: Binding(get: { output }, set: { picked in
+                Haptics.tick()
+                output = picked
+                model.mac?.output = picked
+            })) {
+                Label(macName, systemImage: "laptopcomputer").tag(MacOutput.mac)
+                Label(Self.device, systemImage: Self.deviceSymbol).tag(MacOutput.iPhone)
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: output == .mac ? "laptopcomputer" : Self.deviceSymbol)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Theme.ink)
+                .frame(width: 44, height: 44)
+                .contentShape(.circle)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .accessibilityLabel("Output")
+        .accessibilityValue(output == .mac ? macName : Self.device)
+        .accessibilityIdentifier("output-button")
+        .onAppear { output = model.mac?.output ?? .iPhone }
+        .onChange(of: model.player.song?.id) { output = model.mac?.output ?? .iPhone }
     }
 }
 
