@@ -198,6 +198,68 @@ final class SessionState {
     @ObservationIgnored var pinchedAt = Date.distantPast
     var pinchedLately: Bool { Date().timeIntervalSince(pinchedAt) < 0.5 }
 
+    // MARK: Dragging the ends of parts and of the range
+
+    /// How far right of the end the finger landed, so that picking it up doesn't move it.
+    @ObservationIgnored private var grab: CGFloat = 0
+
+    /// Picks up an end of an enabled part: the slide moves it from here.
+    func pickUpEdge(_ region: ClosedRange<Double>, start: Bool, at location: CGPoint) {
+        let edge = start ? region.lowerBound : region.upperBound
+        Haptics.tap()
+        grab = location.x - x(edge, line: line(of: edge, end: !start))
+        drag = SessionDrag(region: region, start: start, time: edge)
+        loupe = .part(start: start, time: edge)
+    }
+
+    /// Moves the end that the finger has, in quarter seconds, to a silent quarter second near the finger.
+    func slideEdge(to location: CGPoint, snapshot: SessionSnapshot) {
+        guard let current = drag else { return }
+        let raw = Self.snap(time(at: CGPoint(x: location.x - grab, y: location.y)))
+        let time = snapshot.quietEdge(near: raw, reach: min(2, lineSeconds / 40))
+        guard current.time != time else { return }
+        Haptics.tick()
+        drag = SessionDrag(region: current.region, start: current.start, time: time)
+    }
+
+    func dropEdge() {
+        guard let current = drag else { return }
+        drag = nil
+        let edge = current.start ? current.region.lowerBound : current.region.upperBound
+        guard current.time != edge, let lane, !pinchedLately else { return }
+        studio.moveEdge(of: lane, part: current.region, start: current.start, to: current.time)
+        loupe = .part(start: current.start, time: current.time)
+    }
+
+    /// Picks up an end of the range.
+    func pickUpRangeEnd(start: Bool, at location: CGPoint) {
+        guard let range else { return }
+        let edge = start ? range.lowerBound : range.upperBound
+        Haptics.tap()
+        grab = location.x - x(edge, line: line(of: edge, end: !start))
+        rangeDrag = SessionRangeDrag(start: start, time: edge)
+        loupe = .range(start: start)
+    }
+
+    func slideRangeEnd(to location: CGPoint, snapshot: SessionSnapshot) {
+        guard let current = rangeDrag else { return }
+        let raw = Self.snap(time(at: CGPoint(x: location.x - grab, y: location.y)))
+        let time = snapshot.quietEdge(near: raw, reach: min(2, lineSeconds / 40))
+        guard current.time != time else { return }
+        Haptics.tick()
+        rangeDrag = SessionRangeDrag(start: current.start, time: time)
+    }
+
+    func dropRangeEnd() {
+        if let drag = rangeDrag, let range, !pinchedLately {
+            let moved = Self.moved(range, start: drag.start, to: drag.time)
+            self.range = moved
+            // The ends may have swapped: the loupe stays on the end that the finger moved.
+            loupe = .range(start: abs(moved.lowerBound - drag.time) < 1e-9)
+        }
+        rangeDrag = nil
+    }
+
     /// The shortest and longest line on an upright iPhone; a wider screen holds more on each line.
     static let minSeconds = 10.0
     static let maxSeconds = 480.0
@@ -1048,16 +1110,21 @@ private struct SessionLine: View {
                 }
             }
             ForEach(edges(from: from, to: to), id: \.id) { edge in
-                SessionHandle(state: state, snapshot: snapshot, region: edge.region, start: edge.start)
-                    .position(x: state.x(edge.time, line: line), y: state.baseline)
+                if edge.copy {
+                    SessionHandleShape(color: Color(Theme.honey), active: true, barHeight: state.barHeight, start: edge.start,
+                                       time: timeText(edge.time))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .position(x: state.x(edge.time, line: line), y: state.baseline)
+                } else {
+                    SessionHandle(state: state, snapshot: snapshot, region: edge.region, start: edge.start)
+                        .opacity(edge.away ? 0 : 1)
+                        .position(x: state.x(edge.away ? edge.home : edge.time, line: line), y: state.baseline)
+                }
             }
-            if let range {
+            if let original = state.range {
                 ForEach([true, false], id: \.self) { start in
-                    let time = start ? range.lowerBound : range.upperBound
-                    if state.line(of: time, end: !start) == line {
-                        SessionRangeHandle(state: state, snapshot: snapshot, start: start)
-                            .position(x: state.x(time, line: line), y: state.baseline)
-                    }
+                    rangeHandle(original, start: start)
                 }
             }
             SessionLabelRow {
@@ -1193,22 +1260,10 @@ private struct SessionLine: View {
                 Haptics.tick()
                 state.studio.setPart(of: lane, part.range, kept: !part.included)
             }
-            // A slide to the left or right puts the playhead under the finger and moves it with the finger, and the
-            // recording plays from there once the finger lifts.
-            .gesture(SessionHoldDrag(holds: false) { phase, location in
-                switch phase {
-                case .began:
-                    Haptics.tap()
-                    state.scrub = state.time(at: location)
-                case .changed:
-                    state.scrub = state.time(at: location)
-                case .ended:
-                    if let time = state.scrub, !state.pinchedLately { state.studio.seek(to: time) }
-                    state.scrub = nil
-                case .cancelled:
-                    state.scrub = nil
-                }
-            })
+            // A slide to the left or right that starts on a handle moves the handle. The part lies over the handles at
+            // its ends and takes their touches, so it picks the handle up itself. Anywhere else the slide puts the
+            // playhead under the finger and moves it with the finger, and the recording plays from there.
+            .gesture(SessionHoldDrag(holds: false) { phase, location in slide(phase, location) })
             .contextMenu {
                 Button("Play part", systemImage: "play.fill") { state.play(part: part) }
                 Button("Play from here", systemImage: "forward.end.fill") {
@@ -1235,6 +1290,66 @@ private struct SessionLine: View {
             }
             .accessibilityAction(named: "Play part") { state.play(part: part) }
             .accessibilityAction(named: "Select range") { state.startRange(part) }
+    }
+
+    private func slide(_ phase: SessionHoldDrag.Phase, _ location: CGPoint) {
+        switch phase {
+        case .began:
+            if let end = rangeEnd(near: location) {
+                state.pickUpRangeEnd(start: end, at: location)
+            } else if let edge = edge(near: location) {
+                state.pickUpEdge(edge.region, start: edge.start, at: location)
+            } else {
+                Haptics.tap()
+                state.scrub = state.time(at: location)
+            }
+        case .changed:
+            if state.rangeDrag != nil {
+                state.slideRangeEnd(to: location, snapshot: snapshot)
+            } else if state.drag != nil {
+                state.slideEdge(to: location, snapshot: snapshot)
+            } else {
+                state.scrub = state.time(at: location)
+            }
+        case .ended:
+            if state.rangeDrag != nil {
+                state.dropRangeEnd()
+            } else if state.drag != nil {
+                state.dropEdge()
+            } else {
+                if let time = state.scrub, !state.pinchedLately { state.studio.seek(to: time) }
+                state.scrub = nil
+            }
+        case .cancelled:
+            state.rangeDrag = nil
+            state.drag = nil
+            state.scrub = nil
+        }
+    }
+
+    /// How near a handle a slide has to start to move it: the handle's width.
+    private static let handleReach: CGFloat = 18
+
+    /// The handle of an enabled part on this line nearest to where the finger came down, within reach.
+    private func edge(near location: CGPoint) -> Edge? {
+        let map = snapshot.map
+        let from = Double(line) * state.lineSeconds, to = min(map.duration, from + state.lineSeconds)
+        return edges(from: from, to: to).filter { !$0.copy }
+            .map { ($0, abs(state.x($0.time, line: line) - location.x)) }
+            .filter { $0.1 <= Self.handleReach }
+            .min { $0.1 < $1.1 }?.0
+    }
+
+    /// The end of the range on this line nearest to where the finger came down, within reach: true for its start.
+    private func rangeEnd(near location: CGPoint) -> Bool? {
+        guard let range = state.range else { return nil }
+        return [true, false].compactMap { start -> (Bool, CGFloat)? in
+            let time = start ? range.lowerBound : range.upperBound
+            guard state.line(of: time, end: !start) == line else { return nil }
+            let distance = abs(state.x(time, line: line) - location.x)
+            return distance <= Self.handleReach ? (start, distance) : nil
+        }
+        .min { $0.1 < $1.1 }?.0
     }
 
     @ViewBuilder
@@ -1399,11 +1514,18 @@ private struct SessionLine: View {
 
     // MARK: Handles
 
+    /// The identity leaves out the time, since a handle that SwiftUI made again in the middle of a slide would lose
+    /// the finger.
     private struct Edge: Identifiable {
-        var id: String { "\(time)-\(start)" }
+        var id: String { "\(region.lowerBound)-\(region.upperBound)-\(start)\(copy ? "-copy" : "")" }
         let region: ClosedRange<Double>
         let start: Bool
         let time: Double
+        /// The finger moved it to another line: it stays here, out of sight, so that the slide goes on.
+        var away = false
+        /// The look of the handle that the finger moves, on the line where the finger has it, without a gesture.
+        var copy = false
+        var home: Double { start ? region.lowerBound : region.upperBound }
     }
 
     /// The ends of the enabled parts that show on this line, one of them where the finger has it. None while the
@@ -1412,12 +1534,38 @@ private struct SessionLine: View {
         guard snapshot.map.whole, state.range == nil else { return [] }
         let drag = state.drag
         return snapshot.regions.flatMap { region -> [Edge] in
-            [true, false].compactMap { start in
-                var time = start ? region.lowerBound : region.upperBound
-                if let drag, drag.region == region, drag.start == start { time = drag.time }
-                guard state.line(of: time, end: !start) == line else { return nil }
-                return Edge(region: region, start: start, time: time)
+            [true, false].flatMap { start -> [Edge] in
+                let home = state.line(of: start ? region.lowerBound : region.upperBound, end: !start)
+                guard let drag, drag.region == region, drag.start == start else {
+                    return home == line ? [Edge(region: region, start: start, time: start ? region.lowerBound : region.upperBound)] : []
+                }
+                // The handle that the finger moves stays on the line where it was picked up, and a copy of it shows
+                // on the line where the finger has it.
+                let now = state.line(of: drag.time, end: !start)
+                if home == line { return [Edge(region: region, start: start, time: drag.time, away: now != line)] }
+                return now == line ? [Edge(region: region, start: start, time: drag.time, copy: true)] : []
             }
+        }
+    }
+
+    /// An end of the range. The end that the finger moves stays on the line where it was picked up, out of sight
+    /// once the finger takes it to another line, where a copy of it shows.
+    @ViewBuilder
+    private func rangeHandle(_ original: ClosedRange<Double>, start: Bool) -> some View {
+        let home = start ? original.lowerBound : original.upperBound
+        let homeLine = state.line(of: home, end: !start)
+        let dragged = state.rangeDrag?.start == start ? state.rangeDrag?.time : nil
+        let time = dragged ?? home
+        let now = state.line(of: time, end: !start)
+        if homeLine == line {
+            SessionRangeHandle(state: state, snapshot: snapshot, start: start)
+                .opacity(now == line ? 1 : 0)
+                .position(x: state.x(now == line ? time : home, line: line), y: state.baseline)
+        } else if now == line {
+            SessionHandleShape(color: Theme.ink, active: true, barHeight: state.barHeight, start: start, time: timeText(time))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .position(x: state.x(time, line: line), y: state.baseline)
         }
     }
 
@@ -1625,6 +1773,13 @@ final class SessionPickUp: UIGestureRecognizer {
         !(preventing is UIPanGestureRecognizer && preventing.view is UIScrollView)
     }
 
+    /// A slide inside a part waits for the handle under the finger, so a slide from a handle moves the handle and not
+    /// the playhead.
+    override func shouldRequireFailure(of other: UIGestureRecognizer) -> Bool {
+        guard !holds, let other = other as? SessionPickUp else { return false }
+        return other.holds
+    }
+
     override func reset() {
         super.reset()
         hold?.cancel()
@@ -1745,8 +1900,6 @@ private struct SessionHandle: View {
     let snapshot: SessionSnapshot
     let region: ClosedRange<Double>
     let start: Bool
-    /// How far right of the edge the finger landed, so that picking up the handle doesn't move it.
-    @State private var grab: CGFloat = 0
 
     private var edge: Double { start ? region.lowerBound : region.upperBound }
 
@@ -1757,29 +1910,11 @@ private struct SessionHandle: View {
         SessionHandleShape(color: Color(Theme.honey), active: active, barHeight: state.barHeight, start: start, time: timeText(time),
                            flipped: SessionHandleShape.flips(start: start, x: x, lineWidth: state.lineWidth))
             .gesture(SessionHoldDrag { phase, location in
-                let edge = start ? region.lowerBound : region.upperBound
                 switch phase {
-                case .began:
-                    // Held long enough: the handle is picked up, and a slide moves it from here.
-                    Haptics.tap()
-                    grab = location.x - state.x(edge, line: state.line(of: edge, end: !start))
-                    state.drag = SessionDrag(region: region, start: start, time: edge)
-                    state.loupe = .part(start: start, time: edge)
-                case .changed:
-                    let raw = SessionState.snap(state.time(at: CGPoint(x: location.x - grab, y: location.y)))
-                    let time = snapshot.quietEdge(near: raw, reach: min(2, state.lineSeconds / 40))
-                    if state.drag?.time != time {
-                        Haptics.tick()
-                        state.drag = SessionDrag(region: region, start: start, time: time)
-                    }
-                case .ended:
-                    let time = state.drag?.time
-                    state.drag = nil
-                    guard let time, time != edge, let lane = state.lane, !state.pinchedLately else { return }
-                    state.studio.moveEdge(of: lane, part: region, start: start, to: time)
-                    state.loupe = .part(start: start, time: time)
-                case .cancelled:
-                    state.drag = nil
+                case .began: state.pickUpEdge(region, start: start, at: location)
+                case .changed: state.slideEdge(to: location, snapshot: snapshot)
+                case .ended: state.dropEdge()
+                case .cancelled: state.drag = nil
                 }
             })
             .accessibilityLabel(start ? "Start of the enabled part" : "End of the enabled part")
@@ -1841,7 +1976,6 @@ private struct SessionRangeHandle: View {
     let state: SessionState
     let snapshot: SessionSnapshot
     let start: Bool
-    @State private var grab: CGFloat = 0
 
     var body: some View {
         let edge = start ? state.range?.lowerBound : state.range?.upperBound
@@ -1851,31 +1985,11 @@ private struct SessionRangeHandle: View {
                            time: time.map(timeText) ?? "",
                            flipped: SessionHandleShape.flips(start: start, x: x, lineWidth: state.lineWidth))
             .gesture(SessionHoldDrag { phase, location in
-                guard let range = state.range else { return }
-                let edge = start ? range.lowerBound : range.upperBound
                 switch phase {
-                case .began:
-                    Haptics.tap()
-                    grab = location.x - state.x(edge, line: state.line(of: edge, end: !start))
-                    state.rangeDrag = SessionRangeDrag(start: start, time: edge)
-                    state.loupe = .range(start: start)
-                case .changed:
-                    let raw = SessionState.snap(state.time(at: CGPoint(x: location.x - grab, y: location.y)))
-                    let time = snapshot.quietEdge(near: raw, reach: min(2, state.lineSeconds / 40))
-                    if state.rangeDrag?.time != time {
-                        Haptics.tick()
-                        state.rangeDrag = SessionRangeDrag(start: start, time: time)
-                    }
-                case .ended:
-                    if let drag = state.rangeDrag, !state.pinchedLately {
-                        let moved = SessionState.moved(range, start: start, to: drag.time)
-                        state.range = moved
-                        // The ends may have swapped: the loupe stays on the end that the finger moved.
-                        state.loupe = .range(start: abs(moved.lowerBound - drag.time) < 1e-9)
-                    }
-                    state.rangeDrag = nil
-                case .cancelled:
-                    state.rangeDrag = nil
+                case .began: state.pickUpRangeEnd(start: start, at: location)
+                case .changed: state.slideRangeEnd(to: location, snapshot: snapshot)
+                case .ended: state.dropRangeEnd()
+                case .cancelled: state.rangeDrag = nil
                 }
             })
             .accessibilityLabel(start ? "Start of the range" : "End of the range")

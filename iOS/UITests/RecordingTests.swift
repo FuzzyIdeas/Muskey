@@ -413,6 +413,44 @@ final class RecordingTransportTests: RecordingTestCase {
         XCTAssertEqual(loop.value as? String, "1")
     }
 
+    /// The enabled parts of the session view's lines, as VoiceOver reads them.
+    private func enabledParts() -> [String] {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS ', enabled, '")).allElementsBoundByIndex.map(\.label)
+    }
+
+    func testSlideInsideAPartMovesThePlayhead() {
+        launch(["--studio=paused", "--recording-session"])
+        let playhead = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Playhead, '")).firstMatch
+        XCTAssertTrue(playhead.appears(within: 4))
+        let before = playhead.label
+        // The widest piece of a part on screen, so the slide starts and ends away from the handles at its ends.
+        let pieces = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS ', enabled, '")).allElementsBoundByIndex
+        let window = app.windows.firstMatch.frame
+        guard let part = pieces.filter({ window.contains($0.frame) }).max(by: { $0.frame.width < $1.frame.width }) else {
+            return XCTFail("No enabled part on screen")
+        }
+        // No hold: the finger slides at once.
+        part.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+            .press(forDuration: 0.02, thenDragTo: part.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)),
+                   withVelocity: .default, thenHoldForDuration: 0.05)
+        XCTAssertTrue(poll(3) { playhead.label != before }, "The playhead stayed at \(before)")
+    }
+
+    func testSlideFromAHandleMovesThePartEdge() {
+        launch(["--studio=paused", "--recording-session"])
+        let handle = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Start of the enabled part'")).firstMatch
+        XCTAssertTrue(handle.appears(within: 4))
+        let before = enabledParts()
+        let playhead = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Playhead, '")).firstMatch
+        let time = playhead.label
+        handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.02, thenDragTo: handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 70, dy: 0)),
+                   withVelocity: .slow, thenHoldForDuration: 0.1)
+        shot("session-handle-slide")
+        XCTAssertTrue(poll(3) { self.enabledParts() != before }, "The parts stayed \(before)")
+        XCTAssertEqual(playhead.label, time, "The playhead moved instead of the handle")
+    }
+
     func testOneLayerHasNoLayersButton() {
         launch(["--studio=paused", "--recording-session"])
         showSessionControls()
