@@ -56,6 +56,7 @@ struct SongsFloatingControls: View {
         return VStack(alignment: .trailing, spacing: Self.spacing) {
             if open, riffle, state.path.isEmpty {
                 HStack(spacing: Self.spacing) {
+                    viewSwitch
                     orderMenu
                     if model.settings.songsAlbums != .alphabetical { shuffleButton }
                 }
@@ -188,6 +189,13 @@ struct SongsFloatingControls: View {
         .glassEffectID("settings", in: glass)
         .accessibilityLabel("Settings")
         .accessibilityValue(failure?.text ?? "")
+    }
+
+    /// The vinyl cabinet or the grid, as on the grid's first heading.
+    private var viewSwitch: some View {
+        AlbumViewSwitch(state: state, height: Self.size - 6) { setOpen(false) }
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .glassEffectID("view", in: glass)
     }
 
     /// The album order, as on the first heading of the list in A–Z.

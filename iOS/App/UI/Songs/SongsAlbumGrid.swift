@@ -570,6 +570,7 @@ struct SongsAlbumOrderControls: View {
     var body: some View {
         let order = model.settings.songsAlbums
         HStack(spacing: 6) {
+            AlbumViewSwitch(state: state)
             if order != .alphabetical {
                 // Smart draws familiar and new albums in turns rather than a plain shuffle, so it gets a star.
                 Button {
@@ -613,6 +614,47 @@ struct SongsAlbumOrderControls: View {
             .accessibilityIdentifier("albums-order")
         }
         .textCase(nil)
+    }
+}
+
+/// The vinyl cabinet or the grid, as two glyphs beside the album order, on the grid's first heading and in the glass
+/// controls over the cabinet. A tap sets the Album view setting to the one that it shows, for every order, until
+/// Settings sets it back to Automatic.
+struct AlbumViewSwitch: View {
+    let state: SongsState
+    /// The height of the capsule: 26 on the grid's heading, the glass controls' 48 over the cabinet.
+    var height: CGFloat = 26
+    var onPick: () -> Void = {}
+
+    var body: some View {
+        let cabinet = state.showsCabinet
+        HStack(spacing: 2) {
+            segment(.cabinet, symbol: "square.stack", label: "Vinyl cabinet", on: cabinet)
+            segment(.grid, symbol: "square.grid.2x2", label: "Grid", on: !cabinet)
+        }
+        .padding(3)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Album view")
+    }
+
+    private func segment(_ view: AlbumView, symbol: String, label: String, on: Bool) -> some View {
+        Button {
+            guard !on else { return }
+            Haptics.tick()
+            onPick()
+            withAnimation(.snappy(duration: 0.3)) { state.setAlbumView(view) }
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: height > 30 ? 16 : 12, weight: .bold))
+                .foregroundStyle(on ? Theme.ink : Theme.muted.opacity(0.7))
+                .frame(width: height + 4, height: height - 6)
+                .background(on ? Theme.ink.opacity(0.12) : .clear, in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityIdentifier(view == .cabinet ? "albums-view-cabinet" : "albums-view-grid")
     }
 }
 
