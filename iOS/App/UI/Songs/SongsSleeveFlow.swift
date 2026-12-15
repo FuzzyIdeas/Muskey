@@ -143,12 +143,18 @@ private struct FullScreenFlow: ViewModifier {
 /// The flow's position, moved by the finger and by a display link while it coasts or springs, with a selection tick
 /// for each sleeve that passes the front, and the side of the front sleeve that its title floats on. Kept by the songs
 /// face, so the flow stays where it was while search results show or the page turns.
+///
+/// Positions and indexes count albums from the first one, also when the Recordings box stands before it: the box is at
+/// -1, and the motion, which counts sleeves from the first one, is shifted by `lead`.
 @MainActor @Observable
 final class SleeveFlowModel {
     /// Where the flow stands, which the sleeves and the titles read on every frame.
     private(set) var pos: Double = 0
-    /// The album in front, which VoiceOver reads when it changes.
+    /// The album in front, which VoiceOver reads when it changes, or -1 for the Recordings box.
     private(set) var front = 0
+    /// Sleeves before the first album: 1 while the Recordings box stands there, 0 otherwise. Observed, so the flow
+    /// draws the box as soon as it is there.
+    private(set) var lead = 0
     /// The part of the front sleeve that its title sits on, across from where the last drag was.
     private(set) var textSide: SleeveFlowTextSide = .left
     /// The flow stands as a column, and not as a row. The songs face's probe reports it for UI tests.
@@ -175,12 +181,23 @@ final class SleeveFlowModel {
     /// Ticks at most this often, so a fast riffle doesn't buzz.
     static let tickInterval: CFTimeInterval = 0.04
 
-    var count: Int { motion.count }
+    /// The number of albums.
+    var count: Int { motion.count - lead }
 
     func setCount(_ n: Int) {
-        guard n != motion.count else { return }
-        motion.setCount(n)
+        guard n + lead != motion.count else { return }
+        motion.setCount(n + lead)
         sync(tick: false)
+    }
+
+    /// The Recordings box comes before the first album, or goes. The flow stays on the sleeve that it stood on, or on the
+    /// first album when that was the box, so a launch that lists the recordings late still starts on the first album.
+    func setLead(_ new: Int, count n: Int) {
+        guard new != lead else { return setCount(n) }
+        let at = front
+        lead = new
+        motion.setCount(n + new)
+        jump(to: max(at, -new))
     }
 
     func touchDown(at time: TimeInterval, screenLength: Double, pointsPerAlbum: Double) {
@@ -222,26 +239,27 @@ final class SleeveFlowModel {
     }
 
     func goTo(_ index: Int, omega: Double = 10) {
-        motion.goTo(index, omega: omega)
+        motion.goTo(index + lead, omega: omega)
         run()
     }
 
     func jump(to index: Int) {
         stop()
-        motion.jump(to: index)
+        motion.jump(to: index + lead)
         sync(tick: false)
     }
 
     func stand(at position: Double) {
         stop()
-        motion.stand(at: position)
+        motion.stand(at: position + Double(lead))
         sync(tick: false)
     }
 
-    /// Riffles back to the first album of a new draw, from a few sleeves in when the flow stands near the start.
+    /// Riffles back to the first album of a new draw, from a few sleeves in when the flow stands near the start. The
+    /// Recordings box before it stays one swipe back.
     func riffleToStart(reduceMotion: Bool) {
         guard motion.count > 1, !reduceMotion else { return jump(to: 0) }
-        if motion.pos < 4 { motion.jump(to: min(motion.count - 1, 10)) }
+        if pos < 4 { motion.jump(to: min(motion.count - 1, 10 + lead)) }
         sync(tick: false)
         goTo(0, omega: 7)
     }
@@ -324,8 +342,8 @@ final class SleeveFlowModel {
     }
 
     private func sync(tick: Bool = true) {
-        pos = motion.pos
-        let now = motion.front
+        pos = motion.pos - Double(lead)
+        let now = motion.front - lead
         guard now != front else { return }
         front = now
         guard tick, motion.mode != .idle else { return }
@@ -382,6 +400,9 @@ private final class SleeveFlowTicker: NSObject {
 /// through them, slowly one sleeve at a time and fast to an end in one swipe. A tap on the front sleeve plays its
 /// album, a tap on another sleeve brings it to the front, and a long press on the front sleeve opens its songs in a
 /// sheet. In landscape the sleeves stand in a row, with the title under the front cover.
+///
+/// While there are recordings, the Recordings box stands one swipe back from the first album, and a tap on it opens
+/// Recordings. The flow still starts on the first album, so the box is there to reach but never in the way.
 struct SongsSleeveFlow: View {
     let albums: [Album]
     let state: SongsState
@@ -396,6 +417,9 @@ struct SongsSleeveFlow: View {
     /// The window's safe area, for the blur behind the status bar and the home indicator. The faces lay out under both,
     /// so SwiftUI reports no safe area inside them.
     @State private var screenInsets = EdgeInsets()
+    /// The Recordings box drawn into a picture, made after a change rather than while the body is evaluated.
+    @State private var boxPicture: (key: String, image: UIImage)?
+    @Environment(\.displayScale) private var displayScale
 
     /// The id that playing and opening an album pass for the flow, where a list would pass the row of a sleeve.
     static let rowID = "flow"
@@ -403,6 +427,12 @@ struct SongsSleeveFlow: View {
     private static let forcedRow = SongsTestProbe.enabled && ProcessInfo.processInfo.arguments.contains("--sleeve-flow-row")
 
     private var flow: SleeveFlowModel { rail?.flow ?? state.albumFlow }
+
+    /// The Recordings box, on the songs face while there are recordings. The iPad's rail keeps to the albums.
+    private var box: RecordingsBox? {
+        guard rail == nil else { return nil }
+        return RecordingsBox(model.studio?.recordings ?? [])
+    }
 
     /// With mocks, `--sleeve-flow-at=12.4` holds the flow between two sleeves, as in the middle of a riffle,
     /// `--caption=right` puts the title on the right, as after a drag on the left half, and `--cover-flipped` turns the
@@ -424,7 +454,13 @@ struct SongsSleeveFlow: View {
         let vertical = rail != nil || (!Self.forcedRow && verticalSizeClass != .compact)
         let layout = SleeveFlowLayout(size: size == .zero ? CGSize(width: 402, height: 874) : size, vertical: vertical, insets: insets,
                                       rail: rail != nil)
-        let front = albums.indices.contains(flow.front) ? albums[flow.front] : albums.first
+        let box = box
+        let lead = box == nil ? 0 : 1
+        let boxKey = box.map { RecordingsBoxPicture.key($0, side: layout.side, scale: displayScale) }
+        // Only once the flow has room for the box before the first album, and its picture is drawn.
+        let boxImage = flow.lead > 0 && boxPicture?.key == boxKey ? boxPicture?.image : nil
+        let boxInFront = flow.lead > 0 && flow.front < 0
+        let front = boxInFront ? nil : albums.indices.contains(flow.front) ? albums[flow.front] : albums.first
         let waitingID = front.flatMap { waiting($0) ? $0.id : nil }
         let flippedID = flow.flippedID
         let flipped = flippedID.flatMap { id in albums.firstIndex { $0.id == id } }
@@ -432,12 +468,13 @@ struct SongsSleeveFlow: View {
             ZStack(alignment: .topLeading) {
                 SleeveFlowStage(albums: albums, flow: flow, layout: layout, expandedID: state.expandedAlbumID,
                                 playingID: model.player.song.map(model.library.albumID(of:)), spinning: model.player.isPlaying, waitingID: waitingID,
-                                flippedID: flipped == nil ? nil : flippedID)
+                                flippedID: flipped == nil ? nil : flippedID, boxImage: boxImage)
                     .transaction { $0.animation = nil }
                 // In an overlay of a flexible view, so the layer effect never changes the size that the flow measures.
                 Color.clear
                     .overlay(alignment: .topLeading) {
-                        SleeveFlowEdges(albums: albums, flow: flow, layout: layout, screenInsets: rail == nil ? screenInsets : EdgeInsets())
+                        SleeveFlowEdges(albums: albums, flow: flow, layout: layout, screenInsets: rail == nil ? screenInsets : EdgeInsets(),
+                                        boxImage: boxImage)
                     }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -448,7 +485,8 @@ struct SongsSleeveFlow: View {
                     .animation(.easeOut(duration: 0.2), value: state.searching || flippedID != nil)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .modifier(SleeveFlowVoiceOver(front: front, value: front.map(value) ?? "", flow: flow, state: state, rowID: Self.rowID))
+            .modifier(SleeveFlowVoiceOver(front: front, value: boxInFront ? box?.voiceValue ?? "" : front.map(value) ?? "", flow: flow, state: state,
+                                          rowID: Self.rowID, box: boxInFront, openRecordings: openRecordings))
             .accessibilityIdentifier(rail == nil ? "sleeve-flow" : "rail-flow")
             // Outside the flow's one VoiceOver element, so the back's songs can be reached one by one.
             if let flipped {
@@ -475,7 +513,7 @@ struct SongsSleeveFlow: View {
         }
         .modifier(FullScreenFlow(on: rail == nil))
         .onAppear {
-            flow.setCount(albums.count)
+            flow.setLead(lead, count: albums.count)
             if flow.draw != state.draws {
                 flow.draw = state.draws
                 flow.unflip()
@@ -486,6 +524,13 @@ struct SongsSleeveFlow: View {
         }
         .onChange(of: vertical, initial: true) { _, vertical in flow.vertical = vertical }
         .onChange(of: albums.count) { _, count in flow.setCount(count) }
+        // The first recording made or the last one deleted, or the studio's list read late at launch.
+        .onChange(of: lead) { _, lead in flow.setLead(lead, count: albums.count) }
+        .onChange(of: boxKey, initial: true) { _, key in
+            guard let key, let box else { return boxPicture = nil }
+            guard boxPicture?.key != key, let image = RecordingsBoxPicture.image(box, side: layout.side, scale: displayScale) else { return }
+            boxPicture = (key, image)
+        }
         .onChange(of: state.draws) { _, draws in
             flow.draw = draws
             flow.unflip()
@@ -530,7 +575,8 @@ struct SongsSleeveFlow: View {
         if flow.flippedID != nil {
             return !flow.backReady || point.y - rect.minY < flow.backHeading ? .backHeading : .back
         }
-        return abs(flow.pos - Double(flow.front)) < 0.3 ? .front : .outside
+        // The Recordings box has no back, so a drag across it riffles.
+        return flow.front >= 0 && abs(flow.pos - Double(flow.front)) < 0.3 ? .front : .outside
     }
 
     /// The safe area of the window that shows the app, or none before it has one.
@@ -559,7 +605,8 @@ struct SongsSleeveFlow: View {
             : "\(album.title), \(Self.subtitle(album)), \(place)"
     }
 
-    /// The sleeve under a point of the flow, the nearest to the eye where several overlap.
+    /// The sleeve under a point of the flow, the nearest to the eye where several overlap: an album's index, or -1 for
+    /// the Recordings box.
     private func sleeve(at point: CGPoint, layout: SleeveFlowLayout) -> Int? {
         let count = albums.count
         guard count > 0 else { return nil }
@@ -568,15 +615,15 @@ struct SongsSleeveFlow: View {
         let local = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
         let geometry = layout.geometry
         let pos = flow.pos
-        let lo = max(0, Int((pos - geometry.range).rounded(.up)))
+        let lo = max(-flow.lead, Int((pos - geometry.range).rounded(.up)))
         let hi = min(count - 1, Int((pos + geometry.range).rounded(.down)))
         guard lo <= hi else { return nil }
         let front = flow.front
         var best: (index: Int, z: Double)?
         for i in lo ... hi {
             let placement = geometry.place(Double(i) - pos)
-            // The front sleeve's record is part of it, as in the grid.
-            let reach = i == front && layout.showsRecord ? side * (1 + SongsSleeveLayout.pulledPeek) : side
+            // The front sleeve's record is part of it, as in the grid. The box has no record.
+            let reach = i == front && i >= 0 && layout.showsRecord ? side * (1 + SongsSleeveLayout.pulledPeek) : side
             guard SleeveFlowGeometry.contains(local, placement.transform, width: reach, height: side) else { continue }
             if best == nil || placement.zIndex > best!.z { best = (i, placement.zIndex) }
         }
@@ -594,13 +641,21 @@ struct SongsSleeveFlow: View {
         guard !flow.caught, let index = sleeve(at: point, layout: layout) else { return flow.settle() }
         if index != flow.front { return flow.goTo(index) }
         flow.settle()
-        if abs(flow.pos - Double(index)) < 0.12 { state.playAlbum(albums[index], row: Self.rowID) }
+        guard abs(flow.pos - Double(index)) < 0.12 else { return }
+        if index < 0 { openRecordings() } else { state.playAlbum(albums[index], row: Self.rowID) }
+    }
+
+    /// The recording screen turned over to its list of recordings. The box never starts a recording.
+    private func openRecordings() {
+        Haptics.tap()
+        model.openRecordingScreen(onList: true)
     }
 
     private func longPress(at point: CGPoint, layout: SleeveFlowLayout) {
         if flow.flippedID != nil, layout.front.contains(point) { return }
         flow.settle()
-        guard !state.searching || rail != nil, let index = sleeve(at: point, layout: layout), index == flow.front else { return }
+        // The Recordings box has no songs to open.
+        guard !state.searching || rail != nil, let index = sleeve(at: point, layout: layout), index == flow.front, index >= 0 else { return }
         // The rail opens the album's songs on the songs face.
         if rail != nil {
             state.closeSearch()
@@ -624,6 +679,8 @@ private struct SleeveFlowStage: View {
     let waitingID: String?
     /// The album whose cover turns over to its back, which `SleeveFlowBack` draws.
     let flippedID: String?
+    /// The picture of the Recordings box, which stands before the first album while it is there.
+    let boxImage: UIImage?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -631,12 +688,23 @@ private struct SleeveFlowStage: View {
         let count = albums.count
         let side = layout.side
         let geometry = layout.geometry
-        let lo = max(0, Int((pos - geometry.range).rounded(.up)))
+        let first = Int((pos - geometry.range).rounded(.up))
+        let lo = max(0, first)
         let hi = min(count - 1, Int((pos + geometry.range).rounded(.down)))
         // Read only while a cover turns, so a riffle doesn't redraw for it.
         let turn = flippedID == nil ? 0 : flow.turn
         let radians = turn * .pi / 180
         ZStack {
+            // The box at -1, as a sleeve of its own without a record, a sheen or wear.
+            if let boxImage, first <= -1 {
+                let placement = geometry.place(-1 - pos)
+                SleeveFlowBoxFace(image: boxImage, side: side, radius: layout.radius)
+                    .equatable()
+                    .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade)) }
+                    .projectionEffect(ProjectionTransform(placement.transform))
+                    .opacity(placement.opacity)
+                    .zIndex(placement.zIndex)
+            }
             if lo <= hi {
                 ForEach(Array(albums[lo ... hi].enumerated()), id: \.element.id) { offset, album in
                     let placement = geometry.place(Double(lo + offset) - pos)
@@ -662,7 +730,8 @@ private struct SleeveFlowStage: View {
                         .opacity(placement.opacity * face)
                         .zIndex(placement.zIndex)
                 }
-                if layout.showsRecord {
+                // None while the Recordings box is in front, which holds no record.
+                if layout.showsRecord, pos.rounded() >= 0 {
                     let front = min(max(Int(pos.rounded()), 0), count - 1)
                     let placement = geometry.place(Double(front) - pos)
                     let album = albums[front]
@@ -698,6 +767,8 @@ private struct SleeveFlowEdges: View {
     let flow: SleeveFlowModel
     let layout: SleeveFlowLayout
     let screenInsets: EdgeInsets
+    /// The picture of the Recordings box before the first album, which reaches the edge too once the flow is far from it.
+    let boxImage: UIImage?
     @Environment(\.displayScale) private var scale
 
     /// At the screen's edge: the blur's radius, how much larger and more colourful the sleeves show, how much of the
@@ -732,10 +803,19 @@ private struct SleeveFlowEdges: View {
                 return reaches(placement.transform, bands) ? (albums[i], placement, Double(i) - pos) : nil
             }
             : []
+        let boxPlacement: SleeveFlowGeometry.Placement? = boxImage != nil && Int((pos - geometry.range - 2).rounded(.up)) <= -1
+            ? Optional(geometry.place(-1 - pos)).flatMap { reaches($0.transform, bands) ? $0 : nil }
+            : nil
         ZStack(alignment: .topLeading) {
             // The page under the copy, so the shader blurs the gaps between the stacks into the page's colour.
             Theme.background
             ZStack {
+                if let boxImage, let placement = boxPlacement {
+                    SleeveFlowBoxFace(image: boxImage, side: side, radius: layout.radius, shadow: false)
+                        .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade)) }
+                        .projectionEffect(ProjectionTransform(placement.transform))
+                        .zIndex(placement.zIndex)
+                }
                 ForEach(edging, id: \.album.id) { album, placement, d in
                     let wear = SleeveWear.of(album: album.id)
                     SongsCover(song: album.coverSong, size: side, radius: layout.radius, wear: wear, sharp: abs(d) < 0.5)
@@ -983,15 +1063,23 @@ struct SleeveArtistStyle {
 }
 
 /// The flow as one VoiceOver element: swipes up and down step through the albums, and its actions are the ones that
-/// a tap, a long press and the grid's sleeves give.
+/// a tap, a long press and the grid's sleeves give. A swipe back from the first album reaches the Recordings box, whose
+/// action opens Recordings.
 private struct SleeveFlowVoiceOver: ViewModifier {
     let front: Album?
     let value: String
     let flow: SleeveFlowModel
     let state: SongsState
     let rowID: String
+    /// The Recordings box is in front.
+    let box: Bool
+    let openRecordings: () -> Void
 
     func body(content: Content) -> some View {
+        let songs: LocalizedStringKey = front?.id == state.expandedAlbumID ? "Close songs" : "Songs"
+        let turn: LocalizedStringKey = flow.flippedID == nil ? "Tracks" : "Cover"
+        // One chain of modifiers for the albums and the box, with the actions picked inside it. Two chains would make
+        // SwiftUI build the whole flow again whenever the box comes to the front, and its covers load again.
         content
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Albums")
@@ -1003,20 +1091,24 @@ private struct SleeveFlowVoiceOver: ViewModifier {
                 @unknown default: break
                 }
             }
-            .accessibilityAction { play() }
-            .accessibilityAction(named: "Play") { play() }
-            .accessibilityAction(named: front?.id == state.expandedAlbumID ? "Close songs" : "Songs") {
-                if let front { state.toggleAlbum(front.id, row: rowID) }
+            .accessibilityAction { if box { openRecordings() } else { play() } }
+            .accessibilityActions {
+                if box {
+                    Button("Recordings") { openRecordings() }
+                } else {
+                    Button("Play") { play() }
+                    Button(songs) { if let front { state.toggleAlbum(front.id, row: rowID) } }
+                    // The swipe across the front cover, which turns it over to its songs, and back to the cover. Its
+                    // songs come after the flow while they show.
+                    Button(turn) {
+                        if flow.flippedID == nil { flow.showBack(true, id: front?.id) } else { flow.showBack(false, id: nil) }
+                    }
+                    Button("Queue") { if let front { state.queueAlbum(front) } }
+                    // The same as the grid's sleeves. The album's sheet has them in its More menu too.
+                    Button("Hide album") { if let front { state.hide(.album(front)) } }
+                    Button("Delete album") { deleteAlbum() }
+                }
             }
-            // The swipe across the front cover, which turns it over to its songs, and back to the cover. Its songs come
-            // after the flow while they show.
-            .accessibilityAction(named: flow.flippedID == nil ? "Tracks" : "Cover") {
-                if flow.flippedID == nil { flow.showBack(true, id: front?.id) } else { flow.showBack(false, id: nil) }
-            }
-            .accessibilityAction(named: "Queue") { if let front { state.queueAlbum(front) } }
-            // The same as the grid's sleeves. The album's sheet has them in its More menu too.
-            .accessibilityAction(named: "Hide album") { if let front { state.hide(.album(front)) } }
-            .accessibilityAction(named: "Delete album") { deleteAlbum() }
     }
 
     private func play() {

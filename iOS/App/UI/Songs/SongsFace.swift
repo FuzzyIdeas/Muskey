@@ -552,7 +552,8 @@ struct SongsTestProbe: View {
             }
             let flow = state.albumFlow
             let sleeves = state.showsCabinet ? state.orderedAlbums() : []
-            let front = sleeves.indices.contains(flow.front) ? sleeves[flow.front].title : ""
+            // The Recordings box stands at -1, before the first album.
+            let front = state.showsCabinet && flow.front < 0 ? "Recordings" : sleeves.indices.contains(flow.front) ? sleeves[flow.front].title : ""
             let open = state.expandedAlbumID.flatMap { model.library.album(id: $0)?.title } ?? ""
             let album = "|query=\(state.query)|open=\(open)|front=\(front)"
             let text = "song=\(model.player.song?.title ?? "")|context=\(context)|flow=\(flow.vertical ? "column" : "row")|caption=\(flow.vertical ? flow.textSide.rawValue : "below")|swipe=\(state.openSwipes.isEmpty ? "closed" : "open")|queue=\(model.library.queue.map(\.title).joined(separator: ","))|output=\(model.mac?.output.rawValue ?? "")|mac=\(model.mac?.current?.name ?? "")|syncmac=\(model.mac?.syncMac?.name ?? "")|title=\(model.settings.songTitle.rawValue)|limit=\(model.settings.sizeLimitMB)|skip=\(model.settings.skipButtons.rawValue)|lyrics=\(model.settings.lyricsScreen)|live=\(model.settings.dashboardLiveActivity)|local=\(model.library.localSongs.count)|macsongs=\(model.library.macSongs.count)|hidden=\(model.settings.hidden.count)|view=\(model.settings.albumView.rawValue)|playback=\(model.settings.macSongs.rawValue)|setup=\(model.settings.setupShown)|cover=\(flow.backReady ? "back" : flow.flippedID == nil ? "front" : "turning")" + album

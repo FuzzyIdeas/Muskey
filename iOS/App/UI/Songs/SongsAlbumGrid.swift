@@ -5,7 +5,8 @@ import SwiftUI
 /// folders of songs without tags last. Smart and Random show one Albums section in the order of the last draw. The
 /// first heading picks the order, as in CarPlay. A tap on a sleeve plays the album, and a long press opens its songs
 /// under its row, which the list then scrolls to the top so they start on screen. The Album view setting can show the
-/// vinyl cabinet in place of the grid, in any order.
+/// vinyl cabinet in place of the grid, in any order. While there are recordings, the Recordings box sits on a shelf of
+/// its own above the albums.
 struct SongsAlbumGrid: View {
     let state: SongsState
     /// The width of a row of the list, which the first row measures.
@@ -18,6 +19,10 @@ struct SongsAlbumGrid: View {
             ? SongsAlbumGroup.groups(model.library.artists)
             : SongsAlbumGroup.drawn(state.orderedAlbums())
         let first = groups.first?.id
+        // Above the albums and the Sessions shelf, with the album order staying on the albums' first heading.
+        if let box = RecordingsBox(model.studio?.recordings ?? []) {
+            SongsRecordingsShelf(box: box, layout: layout)
+        }
         ForEach(groups) { group in
             let rows = group.rows(of: layout.columns)
             let open = rows.firstIndex { row in row.albums.contains { $0.id == state.expandedAlbumID } }
