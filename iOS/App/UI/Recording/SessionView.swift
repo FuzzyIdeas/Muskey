@@ -562,7 +562,12 @@ struct SessionScreen: View {
             }
         }
         .background(Theme.background.ignoresSafeArea())
-        .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { sideways = $0 }
+        // The first measurement places the iPad's column without sliding it in.
+        .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { new in
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { sideways = new }
+        }
         .animation(.easeOut(duration: 0.25), value: state.showSensitivity)
         .animation(.snappy(duration: 0.25), value: state.range != nil)
         .animation(.snappy(duration: 0.3), value: columnShown)

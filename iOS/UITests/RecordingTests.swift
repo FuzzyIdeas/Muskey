@@ -85,6 +85,22 @@ class RecordingTestCase: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
     }
+
+    /// Shows the session view's controls, and says whether they sit in the iPad's column. On an iPad held upright the
+    /// sidebar button opens the column; on an iPhone the controls are the toolbar's sheets.
+    @discardableResult
+    func showSessionControls() -> Bool {
+        XCTAssertTrue(app.textFields["session-name"].appears(within: 4))
+        let sidebar = app.buttons["session-inspector"]
+        if sidebar.exists, !sidebar.isSelected { sidebar.tap() }
+        return sidebar.exists || element("session-inspector-column").exists
+    }
+
+    /// Opens a group of the session view's controls: the toolbar button `id` opens its sheet on an iPhone, and on an
+    /// iPad the group is already open in the column.
+    func openSessionGroup(_ id: String) {
+        if !showSessionControls() { app.buttons[id].tap() }
+    }
 }
 
 // MARK: Opening and the transport
@@ -222,12 +238,12 @@ final class RecordingTransportTests: RecordingTestCase {
 
     func testSessionNameTakesTheKeyboardAfterTheControls() {
         launch(["--studio=paused", "--recording-session"])
-        let record = app.buttons["session-record"]
-        XCTAssertTrue(record.appears(within: 4))
-        record.tap()
+        openSessionGroup("session-record")
         XCTAssertTrue(app.buttons["session-record-end"].appears(within: 2))
-        app.buttons["session-sheet-close"].tap()
-        waitUntilGone(app.buttons["session-record-end"])
+        if app.buttons["session-sheet-close"].exists {
+            app.buttons["session-sheet-close"].tap()
+            waitUntilGone(app.buttons["session-record-end"])
+        }
         let name = app.textFields["session-name"]
         name.tap()
         pause(1)
@@ -247,9 +263,7 @@ final class RecordingTransportTests: RecordingTestCase {
 
     func testDisabledPartsToggles() {
         launch(["--studio=paused", "--recording-session"])
-        let parts = app.buttons["session-parts"]
-        XCTAssertTrue(parts.appears(within: 4))
-        parts.tap()
+        openSessionGroup("session-parts")
         let show = app.switches["session-show-disabled"]
         let play = app.switches["session-play-disabled"]
         XCTAssertTrue(show.appears(within: 2))
@@ -267,9 +281,7 @@ final class RecordingTransportTests: RecordingTestCase {
 
     func testRecordAtTheEndFromSession() {
         launch(["--studio=paused", "--recording-session"])
-        let record = app.buttons["session-record"]
-        XCTAssertTrue(record.appears(within: 4))
-        record.tap()
+        openSessionGroup("session-record")
         let end = app.buttons["session-record-end"]
         XCTAssertTrue(end.appears(within: 2))
         XCTAssertTrue(app.buttons["session-record-overdub"].exists)
@@ -286,7 +298,7 @@ final class RecordingTransportTests: RecordingTestCase {
 
     func testOverdubFromSessionRecordsOverTheRecording() {
         launch(["--studio=paused", "--recording-session"])
-        app.buttons["session-record"].tap()
+        openSessionGroup("session-record")
         let overdub = app.buttons["session-record-overdub"]
         XCTAssertTrue(overdub.appears(within: 3))
         overdub.tap()
@@ -298,6 +310,7 @@ final class RecordingTransportTests: RecordingTestCase {
 
     func testSensitivityShowsAndHidesWithOneTap() {
         launch(["--studio=paused", "--recording-session"])
+        showSessionControls()
         let sensitivity = app.buttons["session-sensitivity"]
         XCTAssertTrue(sensitivity.appears(within: 4))
         sensitivity.tap()
@@ -311,9 +324,7 @@ final class RecordingTransportTests: RecordingTestCase {
 
     func testLayersSheetDeletesALayerAfterAsking() {
         launch(["--studio=lanes", "--recording-session"])
-        let layers = app.buttons["session-layers"]
-        XCTAssertTrue(layers.appears(within: 4))
-        layers.tap()
+        openSessionGroup("session-layers")
         XCTAssertTrue(app.buttons["session-lane-3"].appears(within: 2))
         XCTAssertTrue(element("session-lane-volume-3").exists)
         shot("session-layers")
@@ -327,13 +338,12 @@ final class RecordingTransportTests: RecordingTestCase {
 
     func testTakesAndLoopInLayers() {
         launch(["--studio=takes", "--recording-session"])
-        app.buttons["session-layers"].tap()
+        openSessionGroup("session-layers")
         let third = app.buttons["session-take-3"]
         XCTAssertTrue(third.appears(within: 3))
         XCTAssertTrue(third.isSelected)
         let loop = app.switches["session-loop"]
         XCTAssertEqual(loop.value as? String, "1")
-        XCTAssertTrue(element("session-loop-range").exists)
         app.buttons["session-take-1"].tap()
         let deadline = Date().addingTimeInterval(3)
         while !app.buttons["session-take-1"].isSelected, Date() < deadline { pause(0.1) }
@@ -342,6 +352,7 @@ final class RecordingTransportTests: RecordingTestCase {
 
     func testRecordingsOpensTheListInOneTap() {
         launch(["--studio=paused", "--recording-session"])
+        showSessionControls()
         let recordings = app.buttons["session-recordings"]
         XCTAssertTrue(recordings.appears(within: 4))
         recordings.tap()

@@ -255,9 +255,10 @@ final class RecordingScreenState {
         case .overdub: studio.mode = .overdub
         case .replace: studio.mode = .replace
         }
-        // Overdub and Replace record over earlier audio from the playhead. A playhead at the end has nothing after it to
-        // record over, and Record would only continue the recording, so it goes back to the start.
-        if how != .end, studio.position >= studio.duration - 0.05 { studio.seek(to: 0) }
+        // Overdub and Replace record over earlier audio from the playhead. Without a loop, a playhead at the end has
+        // nothing after it to record over, and Record would only continue the selected layer at the end as At the end
+        // does, so the playhead goes back to the start. A loop records its takes from the loop's start anyway.
+        if how != .end, studio.loop == nil, studio.position >= studio.duration - 0.05 { studio.seek(to: 0) }
         wave.seek(studio, to: studio.position)
         record()
     }

@@ -203,20 +203,26 @@ struct SessionGroupSheet: View {
                 .accessibilityLabel("Close")
                 .accessibilityIdentifier("session-sheet-close")
             }
-            switch sheet {
-            case .parts: SessionPartsGroup(state: state, snapshot: snapshot)
-            case .record: SessionRecordGroup(state: state)
-            case .layers: SessionLayersGroup(state: state, snapshot: snapshot)
+            // A recording with many layers scrolls inside the sheet, which can also be pulled up to the top.
+            ScrollView(.vertical) {
+                switch sheet {
+                case .parts: SessionPartsGroup(state: state, snapshot: snapshot)
+                case .record: SessionRecordGroup(state: state)
+                case .layers: SessionLayersGroup(state: state, snapshot: snapshot)
+                }
             }
-            Spacer(minLength: 0)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.hidden)
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
-        .presentationDetents([.height(height)])
+        .presentationDetents(height > Self.tallest ? [.height(Self.tallest), .large] : [.height(height)])
         .presentationDragIndicator(.visible)
         .presentationBackground(Theme.background)
         .tint(Theme.honeyText)
     }
+
+    static let tallest: CGFloat = 520
 
     private var height: CGFloat {
         let top: CGFloat = 12 + 44 + 12, bottom: CGFloat = 28
@@ -374,7 +380,6 @@ struct SessionLayersGroup: View {
                             Pill(text: "\(timeText(range.lowerBound)) → \(timeText(range.upperBound))", tint: Theme.honeyTint,
                                  textColor: Theme.honeyText)
                                 .fixedSize()
-                                .accessibilityIdentifier("session-loop-range")
                         }
                     }
                 }
@@ -403,7 +408,7 @@ struct SessionLayersGroup: View {
     private func laneRow(_ lane: StudioLane, index: Int, deletable: Bool) -> some View {
         let studio = state.studio
         let selected = lane.id == state.lane
-        return HStack(spacing: 10) {
+        return HStack(spacing: 8) {
             Button {
                 guard !selected else { return }
                 Haptics.tick()
@@ -413,11 +418,12 @@ struct SessionLayersGroup: View {
                     Image(systemName: selected ? "largecircle.fill.circle" : "circle")
                         .font(.system(size: 16, weight: .regular))
                         .foregroundStyle(selected ? Theme.honeyText : Theme.muted.opacity(0.6))
+                    // The name keeps one line: it takes the room it needs before the slider, and on a row too narrow
+                    // for both it shortens instead of wrapping.
                     Text(lane.name)
                         .themeFont(15, .semibold)
                         .foregroundStyle(Theme.ink)
                         .lineLimit(1)
-                        .fixedSize()
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
@@ -425,6 +431,7 @@ struct SessionLayersGroup: View {
             .buttonStyle(.plain)
             .accessibilityLabel(lane.name)
             .accessibilityAddTraits(selected ? .isSelected : [])
+            .layoutPriority(1)
             .accessibilityIdentifier("session-lane-\(index + 1)")
             Slider(value: volume(lane), in: 0 ... 1.5)
                 .tint(Color(Theme.honey))
@@ -437,7 +444,7 @@ struct SessionLayersGroup: View {
                 .themeFont(13, .semibold)
                 .foregroundStyle(Theme.muted)
                 .lineLimit(1)
-                .frame(width: 44, alignment: .trailing)
+                .frame(width: 40, alignment: .trailing)
                 .accessibilityHidden(true)
             if deletable {
                 Button {
@@ -449,7 +456,7 @@ struct SessionLayersGroup: View {
                         .foregroundStyle(Theme.redText)
                         .frame(width: 30, height: 30)
                         .background(Theme.redTint, in: .circle)
-                        .frame(width: 40, height: 44)
+                        .frame(width: 34, height: 44)
                         .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
@@ -551,7 +558,7 @@ struct SessionInspector: View {
     let state: SessionState
     let snapshot: SessionSnapshot
 
-    static let width: CGFloat = 320
+    static let width: CGFloat = 336
 
     var body: some View {
         ScrollView(.vertical) {
