@@ -466,7 +466,11 @@ private struct RecordingContent: View {
             RecordingInputSheet(studio: state.studio).testAnimationsOff()
         }
         .fullScreenCover(isPresented: $state.showSession) {
-            SessionScreen(studio: state.studio).testAnimationsOff()
+            SessionScreen(studio: state.studio) {
+                state.showSession = false
+                state.close()
+            }
+            .testAnimationsOff()
         }
         .onChange(of: state.studio.state) { old, new in state.stateChanged(from: old, to: new) }
         .onChange(of: state.studio.stoppedBySilence) { _, stopped in

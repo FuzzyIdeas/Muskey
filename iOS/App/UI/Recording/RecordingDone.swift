@@ -190,10 +190,12 @@ private struct SheetButton: View {
 
 /// The whole recording's waveform with the trim's two handles, in the colours of the kinds heard: the parts outside
 /// the trim are faded, the parts that Save leaves out are dimmed, and a handle slides its end, keeping half a second
-/// between the two.
-private struct TrimWave: View {
+/// between the two. A tap on a part plays it with the playhead over it, and a second tap on the part stops it.
+struct TrimWave: View {
     let studio: RecordingStudio
     @State private var moving: (end: StudioWaveModel.LoopEnd, from: TimeInterval)?
+    /// The part that a tap started, while it plays.
+    @State private var playing: ClosedRange<TimeInterval>?
 
     static let handle: CGFloat = 14
 
@@ -207,11 +209,33 @@ private struct TrimWave: View {
             // The mix: each column in the kind of the loudest lane there, and the parts kept by any lane behind them.
             let analyses = studio.lanes.compactMap { studio.analysis(of: $0.id) }
             let kinds = analyses.isEmpty ? nil : KindRow(analyses, regions: kept)
+            let plays = playing != nil && studio.state == .playing
             ZStack(alignment: .topLeading) {
-                StudioWaveCanvas(studio: studio, rows: [nil], kinds: [kinds], span: duration, position: 0, gap: 0,
-                                 date: .distantPast, trim: trim, kept: kept, edges: false, showsPlayhead: false)
-                    .frame(width: width, height: box.size.height)
-                    .offset(x: Self.handle)
+                if plays, let playing {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Theme.honeyTint)
+                        .frame(width: max(4, x(playing.upperBound) - x(playing.lowerBound)), height: box.size.height)
+                        .offset(x: x(playing.lowerBound))
+                        .allowsHitTesting(false)
+                }
+                TimelineView(.animation(paused: !plays)) { context in
+                    StudioWaveCanvas(studio: studio, rows: [nil], kinds: [kinds], span: duration, position: plays ? studio.position : 0,
+                                     gap: 0, date: context.date, trim: trim, kept: kept, edges: false, showsPlayhead: plays)
+                }
+                .frame(width: width, height: box.size.height)
+                .offset(x: Self.handle)
+                .contentShape(Rectangle())
+                .gesture(SpatialTapGesture().onEnded { tap in
+                    let t = Double(tap.location.x / max(1, width)) * duration
+                    toggle(Self.part(at: t, kept: kept, trim: trim))
+                })
+                .accessibilityElement()
+                .accessibilityLabel("Recording")
+                .accessibilityValue(plays ? "Playing" : "")
+                .accessibilityIdentifier("rec-done-wave")
+                .accessibilityAction(named: plays ? "Stop" : "Play") {
+                    toggle(Self.part(at: kept.first?.lowerBound ?? trim.lowerBound, kept: kept, trim: trim))
+                }
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(Color(Theme.honey), lineWidth: 2)
                     .frame(width: max(4, x(trim.upperBound) - x(trim.lowerBound)) + Self.handle * 2, height: box.size.height)
@@ -257,6 +281,32 @@ private struct TrimWave: View {
                 let step = direction == .increment ? 0.5 : -0.5
                 move(end, to: time + step, trim: trim, duration: duration)
             }
+    }
+
+    /// Plays a part, or stops it when it's the part that plays.
+    private func toggle(_ part: ClosedRange<TimeInterval>) {
+        Haptics.tap()
+        if studio.state == .playing, playing == part {
+            studio.pause()
+            playing = nil
+            return
+        }
+        studio.play(only: [part], from: nil)
+        playing = part
+    }
+
+    /// The part under a time: a part that Save keeps, or the run between two of them, inside the trim. The whole trim
+    /// when nothing is kept.
+    static func part(at time: TimeInterval, kept: [ClosedRange<TimeInterval>], trim: ClosedRange<TimeInterval>) -> ClosedRange<TimeInterval> {
+        let inside = kept.compactMap { part -> ClosedRange<TimeInterval>? in
+            let low = max(part.lowerBound, trim.lowerBound), high = min(part.upperBound, trim.upperBound)
+            return high > low ? low ... high : nil
+        }
+        let t = min(trim.upperBound, max(trim.lowerBound, time))
+        if let hit = inside.first(where: { $0.contains(t) }) { return hit }
+        let before = inside.last { $0.upperBound <= t }?.upperBound ?? trim.lowerBound
+        let after = inside.first { $0.lowerBound >= t }?.lowerBound ?? trim.upperBound
+        return before ... max(after, before + 0.01)
     }
 
     private func move(_ end: StudioWaveModel.LoopEnd, to time: TimeInterval, trim: ClosedRange<TimeInterval>, duration: TimeInterval) {

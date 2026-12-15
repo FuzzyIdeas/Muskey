@@ -9,13 +9,14 @@ extension MockRecordingStudio: SessionAlbumStudio {
 
     private func cells() -> (kinds: [SoundKind], levels: [Float]) {
         guard let lane = selectedLane ?? lanes.first?.id, let analysis = analysis(of: lane) else { return ([], []) }
-        return (analysis.kinds(), analysis.levels.map { max(0, min(1, $0)) })
+        // Levels are in decibels: -60 dB and quieter is 0, a full-scale cell is 1.
+        return (analysis.kinds(), analysis.levels.map { max(0, min(1, ($0 + 60) / 60)) })
     }
 
     func exportRows() -> [SessionExportRow] {
         let cells = cells()
         return SessionExport.rows(tracks, kind: { SessionExport.majority(cells.kinds, cell: RecordingAnalysis.cell, in: $0) },
-                                  partName: { partName($0) }, album: mockAlbum)
+                                  partName: { partName($0) ?? StudioSound.markerName($0, markers: markers) }, album: mockAlbum)
     }
 
     func sleeveSource() -> SessionSleeveSource {

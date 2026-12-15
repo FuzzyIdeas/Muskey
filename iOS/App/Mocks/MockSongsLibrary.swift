@@ -6,6 +6,30 @@ extension MockServices {
     static let failing: Set<String> = Set(ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--fail=") }
         .map { $0.dropFirst(7).split(separator: ",").map(String.init) } ?? [])
 
+    /// Two albums that Export made of sessions: the mock studio's Monday session, whose Edit parts opens it, and an
+    /// older one of a single track.
+    static func sessionSongs() -> [Song] {
+        let monday = Date(timeIntervalSince1970: 1_797_271_200), older = Date(timeIntervalSince1970: 1_796_000_000)
+        let tracks: [(album: String, session: String, title: String, length: Double, key: String?, bpm: Double?, added: Date)] = [
+            ("Monday session", MockRecordingStudio.sessionRow.id, "Warm-up", 185, "Am", 92, monday),
+            ("Monday session", MockRecordingStudio.sessionRow.id, "Slow blues", 412, "Em", 74, monday),
+            ("Monday session", MockRecordingStudio.sessionRow.id, "Track 3", 260, "Am", 96, monday),
+            ("Session 30 November", "mock-session-older", "Track 1", 640, "D", 110, older),
+        ]
+        var numbers: [String: Int] = [:]
+        return tracks.map { track in
+            let number = (numbers[track.album] ?? 0) + 1
+            numbers[track.album] = number
+            let path = "Sessions/\(track.album)/" + SessionExport.fileNames(Array(repeating: track.title, count: number))[number - 1]
+            var song = Song(id: "local:" + path, source: .local(path: path), title: track.title, artist: SessionExport.artist,
+                            album: track.album, trackNumber: number, discNumber: 1, duration: track.length, size: 30_000_000,
+                            key: track.key, bpm: track.bpm)
+            song.session = track.session
+            song.added = track.added
+            return song
+        }
+    }
+
     /// The songs face with everything on it (`--scenario=library`): Recents, a Queue, saved shifts, a kept and a
     /// cached Mac song, the Mac's song from another app, and a folder long enough for letter headings.
     static func library(_ model: AppModel) {
@@ -31,7 +55,7 @@ extension MockServices {
                  album: "Singles", trackNumber: 0, discNumber: 1, duration: 150 + Double(i * 7 % 90), size: 5_000_000,
                  key: keys[i % keys.count], bpm: 90 + Double(i % 40))
         }
-        model.library.localSongs = songs.filter(\.isLocal).map(withMelody) + loose
+        model.library.localSongs = songs.filter(\.isLocal).map(withMelody) + loose + sessionSongs()
         model.library.macSongs = songs.filter { !$0.isLocal }.map(withMelody) + manyAlbums()
         mac?.songList = model.library.macSongs
         model.player.memory.save(SongMemory(semitones: 2), for: songs[1])

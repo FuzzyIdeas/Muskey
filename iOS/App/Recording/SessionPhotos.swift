@@ -36,7 +36,7 @@ enum SessionPhotos {
         }
     }
 
-    /// The town where the first of the photos with a place was taken, like "Cluj-Napoca, Romania". Nil without one.
+    /// The town where the first of the photos with a place was taken, like "Riverton, Avalon". Nil without one.
     static func place(of ids: [String]) async -> String? {
         guard !ids.isEmpty else { return nil }
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)

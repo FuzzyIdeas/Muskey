@@ -4,14 +4,15 @@ import SwiftUI
 /// heard there, played time brighter than the rest, and the playhead on its line. A tap on a line plays from there.
 struct SessionTrackLines: View {
     @Environment(AppModel.self) private var model
-    let size: CGFloat
+    let width: CGFloat
+    let height: CGFloat
     @State private var levels: [Float] = []
     @State private var kinds: [SoundKind] = []
 
     var body: some View {
         let player = model.player
         let duration = max(1, player.duration)
-        let layout = SessionTrackLayout(duration: duration, size: size)
+        let layout = SessionTrackLayout(duration: duration, width: width, height: height)
         TimelineView(.animation(minimumInterval: 1 / 30, paused: !player.isPlaying)) { timeline in
             Canvas { context, _ in
                 // The timeline's date is read so that the canvas draws again on every frame of the timeline.
@@ -20,7 +21,7 @@ struct SessionTrackLines: View {
                 draw(&context, layout: layout, now: now)
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: width, height: height)
         .contentShape(Rectangle())
         .gesture(SpatialTapGesture().onEnded { tap in
             guard let time = layout.time(at: tap.location) else {
@@ -30,7 +31,8 @@ struct SessionTrackLines: View {
             Haptics.tick()
             player.seek(to: time)
         })
-        .task(id: player.song?.id) { await load() }
+        // Loaded again once the song's file is open in the engine, which sets its length.
+        .task(id: "\(player.song?.id ?? "")|\(player.duration > 0)") { await load() }
         .accessibilityElement()
         .accessibilityLabel("Track")
         .accessibilityValue(timeText(player.time) + " of " + timeText(duration))
@@ -78,28 +80,38 @@ struct SessionTrackLines: View {
             RecordingProjectFile.load(folder)?.album?.tracks.first { $0.file == file }?.kinds
         }.value
         kinds = letters.map { $0.compactMap(SessionExport.kind) } ?? []
+        if kinds.isEmpty, ProcessInfo.processInfo.arguments.contains("--mock") {
+            // The mock's session albums have no project: a jam with talk and a pause in it.
+            let pattern = String(repeating: "m", count: 70) + String(repeating: "s", count: 25) + String(repeating: "m", count: 90)
+                + String(repeating: "q", count: 15)
+            kinds = String(repeating: pattern, count: 4).compactMap(SessionExport.kind)
+        }
     }
 }
 
 /// The lines of a session track: as many seconds on each line as keep the track to at most eight lines, in steps of 15
-/// seconds, inside the middle of the disc.
+/// seconds, in the middle of the lyrics' place.
 struct SessionTrackLayout {
     let duration: Double
-    let size: CGFloat
+    let width: CGFloat
+    let height: CGFloat
     let secondsPerLine: Double
     let lines: Int
 
-    init(duration: Double, size: CGFloat) {
+    init(duration: Double, width: CGFloat, height: CGFloat) {
         self.duration = duration
-        self.size = size
+        self.width = width
+        self.height = height
         secondsPerLine = max(15, (duration / 8 / 15).rounded(.up) * 15)
         lines = max(1, Int((duration / secondsPerLine).rounded(.up)))
     }
 
     private var box: CGRect {
-        let inset = size * 0.14
-        let height = min(size - inset * 2, CGFloat(lines) * size * 0.1)
-        return CGRect(x: inset, y: (size - height) / 2, width: size - inset * 2, height: height)
+        let side = min(width, height)
+        let inset = side * 0.14
+        let boxWidth = min(width - inset * 2, 560)
+        let boxHeight = min(height - inset * 2, CGFloat(lines) * side * 0.1)
+        return CGRect(x: (width - boxWidth) / 2, y: (height - boxHeight) / 2, width: boxWidth, height: boxHeight)
     }
 
     func rect(of line: Int) -> CGRect {

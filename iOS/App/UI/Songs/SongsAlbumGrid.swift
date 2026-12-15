@@ -695,12 +695,23 @@ struct SongsAlbumSongs: View {
     let album: Album
     let state: SongsState
     let rowBackground: Color
+    /// The marks of each track of a session album, by file name.
+    @State private var marks: [String: Int] = [:]
 
     var body: some View {
         ForEach(album.songs) { song in
-            SongsRow(song: song, context: .album(id: album.id), leading: .track, state: state, testID: "album")
+            // A track of a session album shows its length, tempo and marks under its name.
+            let file = song.source.path.map { ($0 as NSString).lastPathComponent } ?? ""
+            SongsRow(song: song, context: .album(id: album.id), leading: .track,
+                     subtitle: album.session ? SessionAlbumInfo.trackLine(song, marks: marks[file]) : nil, state: state, testID: "album")
                 .songsSwipes(song, state: state)
                 .listRowBackground(rowBackground)
+                // Only the first row loads the marks of a session album's tracks.
+                .task(id: album.session && song.id == album.songs.first?.id ? album.id : "") {
+                    guard album.session, song.id == album.songs.first?.id else { return }
+                    marks = await SessionAlbumInfo.marks(album)
+                }
         }
+
     }
 }

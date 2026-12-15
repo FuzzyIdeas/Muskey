@@ -87,11 +87,23 @@ final class SessionAlbumTests: XCTestCase {
     }
 
     func testTrackLayoutKeepsEightLines() {
-        let layout = SessionTrackLayout(duration: 1500, size: 300)
+        let layout = SessionTrackLayout(duration: 1500, width: 300, height: 300)
         XCTAssertEqual(layout.secondsPerLine, 195)
         XCTAssertEqual(layout.lines, 8)
-        XCTAssertEqual(SessionTrackLayout(duration: 40, size: 300).lines, 3)
+        XCTAssertEqual(SessionTrackLayout(duration: 40, width: 300, height: 300).lines, 3)
         XCTAssertNil(layout.time(at: CGPoint(x: 2, y: 2)))
+    }
+
+    func testDonePanelPlaysThePartUnderATap() {
+        let kept: [ClosedRange<Double>] = [2 ... 10, 20 ... 30]
+        XCTAssertEqual(TrimWave.part(at: 5, kept: kept, trim: 0 ... 40), 2 ... 10)
+        // The run between two kept parts, and the ends of the trim around them.
+        XCTAssertEqual(TrimWave.part(at: 15, kept: kept, trim: 0 ... 40), 10 ... 20)
+        XCTAssertEqual(TrimWave.part(at: 1, kept: kept, trim: 0 ... 40), 0 ... 2)
+        XCTAssertEqual(TrimWave.part(at: 35, kept: kept, trim: 0 ... 40), 30 ... 40)
+        // A kept part cut by the trim, and nothing kept at all.
+        XCTAssertEqual(TrimWave.part(at: 25, kept: kept, trim: 0 ... 25), 20 ... 25)
+        XCTAssertEqual(TrimWave.part(at: 3, kept: [], trim: 1 ... 9), 1 ... 9)
     }
 
     func testSleeveSourceGathersStretches() {

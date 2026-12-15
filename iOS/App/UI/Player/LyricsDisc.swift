@@ -15,14 +15,7 @@ struct LyricsDisc: View {
 
     var body: some View {
         let zoom = LyricsLayout.zoomPoint(in: CGRect(x: 0, y: 0, width: size, height: size), full: false)
-        Group {
-            // A track of a session album has no lyrics: its waveform shows in lines instead.
-            if model.player.song?.session != nil, !hasLines {
-                SessionTrackLines(size: size)
-            } else {
-                LyricsContent(ui: ui, width: size, height: size)
-            }
-        }
+        LyricsContent(ui: ui, width: size, height: size)
             .frame(width: size, height: size)
             .contentShape(Rectangle())
             .onTapGesture { playPause(model.player) }
@@ -94,11 +87,16 @@ struct LyricsContent: View {
                     }
                 }
             case .unavailable, .none:
-                VStack(spacing: 8) {
-                    StatePill(text: "Lyrics unavailable")
-                    if model.player.song != nil {
-                        RetryButton { model.retryLyrics() }
-                            .accessibilityIdentifier("lyricsRetry")
+                if model.player.song?.session != nil {
+                    // A track of a session album has no lyrics: its waveform shows in lines instead.
+                    SessionTrackLines(width: width, height: height)
+                } else {
+                    VStack(spacing: 8) {
+                        StatePill(text: "Lyrics unavailable")
+                        if model.player.song != nil {
+                            RetryButton { model.retryLyrics() }
+                                .accessibilityIdentifier("lyricsRetry")
+                        }
                     }
                 }
             case let .writing(progress):

@@ -40,7 +40,7 @@ extension LiveRecordingStudio: SessionAlbumStudio {
     func exportRows() -> [SessionExportRow] {
         let cells = heardCells()
         return SessionExport.rows(tracks, kind: { SessionExport.majority(cells.kinds, cell: RecordingAnalysis.cell, in: $0) },
-                                  partName: { partName($0) }, album: project?.album)
+                                  partName: { partName($0) ?? StudioSound.markerName($0, markers: markers) }, album: project?.album)
     }
 
     func sleeveSource() -> SessionSleeveSource {

@@ -396,8 +396,12 @@ struct SessionScreen: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(AppModel.self) private var model
 
-    init(studio: RecordingStudio) {
+    /// Closes the recording screen as its ✕ does, for Show album after an export.
+    let closeRecording: () -> Void
+
+    init(studio: RecordingStudio, closeRecording: @escaping () -> Void) {
         _state = State(initialValue: SessionState(studio: studio))
+        self.closeRecording = closeRecording
     }
 
     /// What the lines draw, with the map that the lines then read from the state.
@@ -463,8 +467,7 @@ struct SessionScreen: View {
     private func showAlbum(_ album: SessionAlbum) {
         let id = state.studio.recordingID
         exporting = false
-        dismiss()
-        model.recordingScreen = false
+        closeRecording()
         Task { @MainActor in
             // The covers close first, so the songs face is on screen when the album opens.
             try? await Task.sleep(for: .milliseconds(500))
