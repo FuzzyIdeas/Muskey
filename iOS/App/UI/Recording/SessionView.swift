@@ -475,6 +475,9 @@ struct SessionScreen: View {
         self.screen = screen
     }
 
+    /// The name that the top row shows: the one typed there, or the recording's name under it.
+    private var shownName: String { name.trimmingCharacters(in: .whitespaces).isEmpty ? state.studio.name : name }
+
     private func openSave() {
         Haptics.tap()
         naming = false
@@ -564,14 +567,13 @@ struct SessionScreen: View {
         .onDisappear { OrientationLock.disallow("session") }
         .tint(Theme.honeyText)
         .sheet(isPresented: $exporting) {
-            SessionExportSheet(studio: studio, initialName: name, saveRecording: { await screen.save(name: $0) },
+            SessionExportSheet(studio: studio, initialName: shownName, saveRecording: { await screen.save(name: $0) },
                                close: { exporting = false }, show: showAlbum)
                 .presentationDragIndicator(.visible)
                 .interactiveDismissDisabled(false)
         }
         .sheet(isPresented: $sharing) {
-            SessionShareSheet(studio: studio, name: name.trimmingCharacters(in: .whitespaces).isEmpty ? studio.name : name,
-                              close: { sharing = false })
+            SessionShareSheet(studio: studio, name: shownName, close: { sharing = false })
                 .presentationDragIndicator(.visible)
         }
     }
