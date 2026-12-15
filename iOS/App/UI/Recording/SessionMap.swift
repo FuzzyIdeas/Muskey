@@ -101,6 +101,12 @@ extension SessionSnapshot {
         return starts.first { $0 > time + 0.05 } ?? starts.first
     }
 
+    /// The next place after `time` where `stem` comes in, or the first one when none comes after it.
+    func nextEntrance(of stem: Stem, after time: Double) -> Double? {
+        let times = entrances.filter { $0.stem == stem }.map(\.time)
+        return times.first { $0 > time + 0.05 } ?? times.first
+    }
+
     /// The nearest start of a silent quarter second within `reach` seconds of `time`, which is where an edge that a
     /// finger moves comes to rest. `time` itself when no quarter second near it is silent.
     func quietEdge(near time: Double, reach: Double = 2) -> Double {

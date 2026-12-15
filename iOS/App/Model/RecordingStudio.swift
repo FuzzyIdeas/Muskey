@@ -188,6 +188,17 @@ protocol RecordingStudio: AnyObject, Observable, SessionAlbumStudio {
     /// lane keeps (`regions()`) and the pieces that a tap changes (`pieces()`). Cells where the lane has no audio are
     /// silent. Nil for a lane with no audio yet. While the recording runs it grows, and it is read on every frame then.
     func analysis(of lane: UUID) -> RecordingAnalysis?
+    /// The instruments that the stems model heard in windows of a lane's music, in the recording's time, once they were
+    /// listened for after Stop (Engine/RecordingInstruments.swift).
+    func instrumentWindows(of lane: UUID) -> [InstrumentWindow]
+    /// How far listening for the instruments got.
+    var instrumentListening: InstrumentListening { get }
+    /// Listens for the instruments of the music that wasn't listened to yet, unless a listening runs or a pass records.
+    func listenForInstruments()
+    /// Listens again after a failure, or once the Instruments model is downloaded.
+    func retryInstruments()
+    /// The ✕ on the red Instruments button: the failure goes until the next listening.
+    func dismissInstruments()
     /// A tap on a lane's waveform: a part that the lane keeps is left out, and a run of one kind that it leaves out is
     /// kept, as `RecordingAnalysis.toggle(at:)` does.
     func togglePart(of lane: UUID, at time: TimeInterval)

@@ -130,6 +130,10 @@ final class LiveRecordingStudio: RecordingStudio {
     @ObservationIgnored var silenceStop = SilenceStop()
     /// Changes whenever what was heard, the edits or the sensitivity change, so the screen draws the kinds again.
     var soundRevision = 0
+    /// Changes with each window whose instruments were heard, so the session view draws them again.
+    var instrumentRevision = 0
+    /// The instruments of the recording, while they are listened for after Stop (LiveRecordingStudio+Instruments.swift).
+    var instrumentListening: InstrumentListening = .idle
 
     /// The length of what was recorded, without the pass that is being recorded.
     private(set) var storedDuration: TimeInterval = 0
@@ -153,6 +157,11 @@ final class LiveRecordingStudio: RecordingStudio {
     @ObservationIgnored var classifier: StudioClassifier?
     /// What was heard in the open recording's clip files that are no longer recording, by file name.
     @ObservationIgnored var clipSounds: [String: RecordingAnalysis] = [:]
+    /// The instruments heard in windows of the open recording's clip files, by file name.
+    @ObservationIgnored var clipInstruments: [String: ClipInstruments] = [:]
+    @ObservationIgnored var instrumentListener: InstrumentListener?
+    /// Windows that the listening which runs has separated, and all it has to, for its progress.
+    @ObservationIgnored var instrumentCounts = (done: 0, total: 0)
     /// Each lane's analysis, and what it was made from.
     @ObservationIgnored var soundCache: [UUID: (key: LaneSoundKey, analysis: RecordingAnalysis)] = [:]
     /// The microphone's newest scored quarter second, while it isn't playback that it hears.
@@ -325,6 +334,7 @@ final class LiveRecordingStudio: RecordingStudio {
 
     func record() {
         if state == .recording || state == .preRoll { return }
+        stopInstruments()
         playRanges = nil
         resumeAfterInterruption = false
         if project == nil { newRecording() }
@@ -1219,9 +1229,11 @@ final class LiveRecordingStudio: RecordingStudio {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
             try? FileManager.default.removeItem(at: StudioPeaks.url(folder.appendingPathComponent(name)))
             try? FileManager.default.removeItem(at: StudioSound.url(folder.appendingPathComponent(name)))
+            try? FileManager.default.removeItem(at: StudioInstruments.url(folder.appendingPathComponent(name)))
             clips[name] = nil
             clipPeaks[name] = nil
             clipSounds[name] = nil
+            clipInstruments[name] = nil
         }
     }
 

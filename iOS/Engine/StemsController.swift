@@ -252,6 +252,10 @@ final class StemsController: @unchecked Sendable {
         startPrefetch()
     }
 
+    private static let runningCount = OSAllocatedUnfairLock(initialState: 0)
+    /// A song is being separated for the player. The instruments of a recording wait for it (InstrumentListener).
+    static var running: Bool { runningCount.withLock { $0 > 0 } }
+
     /// Separates `song` into a new file, with the models at the given places. `asked` is when the stems were asked
     /// for, which times the wait for the first stems.
     init(separating song: SongBuffer, into file: StemsCacheFile, playhead: Playhead, instruments: URL?, winds: URL?, asked: Date = Date()) {
@@ -259,6 +263,8 @@ final class StemsController: @unchecked Sendable {
         self.playhead = playhead
         pointer = me_stems_create(file.planes, UInt64(file.frames), file.scale)
         let thread = Thread { [self] in
+            Self.runningCount.withLock { $0 += 1 }
+            defer { Self.runningCount.withLock { $0 -= 1 } }
             separate(song, instruments: instruments, winds: winds)
             learnSpeed(asked: asked)
         }

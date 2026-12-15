@@ -23,11 +23,17 @@ struct SessionSnapshot: Equatable {
     var totals: [SoundKind: Double] = [:]
     /// Where the recording's time sits on the lines.
     var map = SessionMap()
+    /// The instruments heard in each part, in the order of `parts`.
+    var partInstruments: [[Stem]] = []
+    /// Where an instrument comes in after a long stretch without it.
+    var entrances: [InstrumentEntrance] = []
 
     init() {}
 
-    /// `enabled` is the time that the lines show alone, nil for all of it.
-    init(analysis: RecordingAnalysis?, tracks: [StudioTrack], duration: Double, enabled: [ClosedRange<Double>]? = nil) {
+    /// `enabled` is the time that the lines show alone, nil for all of it. `instruments` are the windows whose
+    /// instruments were heard, in the recording's time.
+    init(analysis: RecordingAnalysis?, tracks: [StudioTrack], duration: Double, enabled: [ClosedRange<Double>]? = nil,
+         instruments: [InstrumentWindow] = []) {
         self.duration = duration
         self.tracks = tracks
         map = enabled.map { SessionMap(enabled: $0, duration: duration) } ?? SessionMap(duration: duration)
@@ -37,6 +43,9 @@ struct SessionSnapshot: Equatable {
         parts = analysis.parts(merging: StudioSession.merge)
         regions = analysis.regions()
         for kind in kinds { totals[kind, default: 0] += RecordingAnalysis.cell }
+        guard !instruments.isEmpty else { return }
+        partInstruments = parts.map { InstrumentHearing.heard(in: $0.range, windows: instruments) }
+        entrances = InstrumentHearing.entrances(instruments, partStarts: parts.map(\.range.lowerBound))
     }
 
     func cell(_ time: Double) -> Int { Int(time / RecordingAnalysis.cell) }
@@ -114,6 +123,11 @@ final class SessionState {
     /// Seconds on each line.
     var lineSeconds: Double
     var showSensitivity = false
+    /// The marks where an instrument comes in, kept for the next session.
+    var instrumentMarks = UserDefaults.standard.object(forKey: SessionState.marksKey) as? Bool ?? true {
+        didSet { UserDefaults.standard.set(instrumentMarks, forKey: Self.marksKey) }
+    }
+    static let marksKey = "sessionInstrumentMarks"
     var scope: SessionScope = .all
     var playing: SessionPlaying?
     var editing: SessionEditing?
@@ -408,7 +422,8 @@ struct SessionScreen: View {
     private func makeSnapshot() -> SessionSnapshot {
         let studio = state.studio
         let snapshot = SessionSnapshot(analysis: state.lane.flatMap { studio.analysis(of: $0) }, tracks: studio.tracks,
-                                       duration: studio.duration, enabled: state.scope == .enabled ? studio.kept : nil)
+                                       duration: studio.duration, enabled: state.scope == .enabled ? studio.kept : nil,
+                                       instruments: state.lane.map { studio.instrumentWindows(of: $0) } ?? [])
         state.map = snapshot.map
         return snapshot
     }
@@ -452,7 +467,11 @@ struct SessionScreen: View {
             state.keepAtTop(state.studio.position)
         }
         .onChange(of: verticalSizeClass, initial: true) { _, new in state.setCompact(new == .compact) }
-        .onAppear { OrientationLock.allow("session") }
+        .onAppear {
+            OrientationLock.allow("session")
+            // A recording made before its instruments were listened for gets them now.
+            studio.listenForInstruments()
+        }
         .onDisappear { OrientationLock.disallow("session") }
         .tint(Theme.honeyText)
         .sheet(isPresented: $exporting) {
@@ -495,7 +514,7 @@ private struct SessionTopRow: View {
             if state.compact {
                 SessionKinds(state: state, snapshot: snapshot)
                     .padding(.leading, 56)
-                    .padding(.trailing, 108)
+                    .padding(.trailing, 160)
             } else {
                 HStack(spacing: 8) {
                     Text(name)
@@ -505,12 +524,13 @@ private struct SessionTopRow: View {
                     Pill(text: timeText(duration))
                 }
                 .padding(.leading, 56)
-                .padding(.trailing, 108)
+                .padding(.trailing, 160)
             }
             HStack(spacing: 8) {
                 GlassRoundButton(systemImage: "xmark", label: "Close", action: close)
                     .accessibilityIdentifier("session-close")
                 Spacer(minLength: 0)
+                SessionInstrumentsButton(state: state, snapshot: snapshot)
                 GlassRoundButton(systemImage: "square.and.arrow.up", label: "Export album", action: export)
                     .disabled(!canExport)
                     .opacity(canExport ? 1 : 0.4)
@@ -832,6 +852,12 @@ private struct SessionLine: View {
             ForEach(markers) { item in
                 markerFlag(item.marker, number: item.number)
             }
+            ForEach(shownEntrances(markers: markers), id: \.entrances.first) { mark in
+                SessionEntranceMark(entrances: mark.entrances) { time in
+                    state.play(from: time, kept: state.studio.kept)
+                }
+                .position(x: mark.x, y: state.barTop - 10)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
@@ -964,15 +990,65 @@ private struct SessionLine: View {
             SessionNameField(state: state, placeholder: "Part name")
                 .frame(width: min(200, state.lineWidth - (x - SessionState.inset)))
                 .offset(x: x, y: -2)
-        } else if let name = state.studio.partName(part.range) ?? StudioSound.markerName(part.range, markers: state.studio.markers) {
-            Text(name)
-                .themeFont(12, .semibold)
-                .foregroundStyle(Theme.muted)
-                .lineLimit(1)
-                .frame(maxWidth: max(40, SessionState.inset + state.lineWidth - x - shift), alignment: .leading)
+        } else {
+            let name = state.studio.partName(part.range) ?? StudioSound.markerName(part.range, markers: state.studio.markers)
+            let stems = snapshot.parts.firstIndex(of: part).flatMap { snapshot.partInstruments.indices.contains($0) ? snapshot.partInstruments[$0] : nil } ?? []
+            if name != nil || !stems.isEmpty {
+                // The label stops before the next mark on the line, and before the line's end.
+                let next = markX(after: x + shift, markers: markers) ?? SessionState.inset + state.lineWidth
+                HStack(spacing: 5) {
+                    if let name {
+                        Text(name)
+                            .themeFont(12, .semibold)
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(1)
+                    }
+                    // Glyphs that don't fit before the next mark are left out whole rather than cut.
+                    if !stems.isEmpty {
+                        ViewThatFits(in: .horizontal) {
+                            ForEach(Array(stride(from: stems.count, through: 1, by: -1)), id: \.self) { count in
+                                SessionPartInstruments(stems: Array(stems.prefix(count)))
+                                    .fixedSize()
+                            }
+                            Color.clear.frame(width: 0, height: 0)
+                        }
+                        .layoutPriority(-1)
+                    }
+                }
+                .frame(maxWidth: max(24, next - x - shift - 6), alignment: .leading)
+                .clipped()
                 .offset(x: x + shift, y: 2)
                 .allowsHitTesting(false)
+            }
         }
+    }
+
+    // MARK: Instruments
+
+    /// The marks where instruments come in on this line, one for those that come in within a mark's width of each
+    /// other, at their first time and moved past a marker's number at the same place. None while the marks are off,
+    /// and none in time that the lines leave out.
+    private func shownEntrances(markers: [MarkerItem]) -> [(entrances: [InstrumentEntrance], x: CGFloat)] {
+        guard state.instrumentMarks else { return [] }
+        let map = snapshot.map
+        var marks: [(entrances: [InstrumentEntrance], x: CGFloat)] = []
+        for entrance in snapshot.entrances where state.line(of: entrance.time) == line && (map.whole || snapshot.enabled(at: entrance.time)) {
+            let x = state.x(entrance.time, line: line)
+            if let last = marks.last, x - last.x < 14 * CGFloat(last.entrances.count) + 20 {
+                marks[marks.count - 1].entrances.append(entrance)
+            } else {
+                let shifted = markers.contains { abs(state.x($0.marker.time, line: line) - x) < 18 } ? x + 20 : x
+                marks.append(([entrance], shifted))
+            }
+        }
+        return marks
+    }
+
+    /// The left edge of the first marker number or instrument mark after `x` on this line.
+    private func markX(after x: CGFloat, markers: [MarkerItem]) -> CGFloat? {
+        let entrances = shownEntrances(markers: markers).map { $0.x - 7 * CGFloat($0.entrances.count) - 4 }
+        let marks = markers.map { state.x($0.marker.time, line: line) - 10 } + entrances
+        return marks.filter { $0 > x + 14 }.min()
     }
 
     // MARK: Markers

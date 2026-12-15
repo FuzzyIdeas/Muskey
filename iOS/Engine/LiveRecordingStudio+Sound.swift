@@ -257,6 +257,8 @@ extension LiveRecordingStudio {
         guard let finished = classifier?.takeFinished(), !finished.isEmpty else { return }
         clipSounds.merge(finished) { _, new in new }
         soundRevision += 1
+        // A clip that stopped recording: its instruments are listened for at the end.
+        if state != .recording, state != .preRoll { listenForInstrumentsSoon() }
     }
 
     /// Waits until the classifier heard everything that was recorded.
@@ -269,6 +271,7 @@ extension LiveRecordingStudio {
     func forgetSound() {
         clipSounds = [:]
         soundCache = [:]
+        forgetInstruments()
         keyTask?.cancel()
         keyTask = nil
         keyRead = nil
@@ -289,6 +292,7 @@ extension LiveRecordingStudio {
         clipSounds = Dictionary(loaded) { first, _ in first }
         soundCache = [:]
         soundRevision += 1
+        await loadInstruments(file)
         let missing = names.filter { clipSounds[$0] == nil }
         guard !missing.isEmpty else { return }
         let source = soundSource, id = file.id

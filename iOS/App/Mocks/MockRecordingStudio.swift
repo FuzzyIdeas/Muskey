@@ -64,6 +64,8 @@ final class MockRecordingStudio: RecordingStudio {
     var kindsKept: [SoundKind]?
     var joins: [ClosedRange<Double>] = []
     var names: [ProjectName] = []
+    /// How far listening for the long session's instruments got (MockRecordingStudio+Instruments.swift).
+    var instrumentListening: InstrumentListening = .idle
     @ObservationIgnored var playRanges: [ClosedRange<Double>]?
 
     // The clock: the playhead was at `anchor` when `since` was.
@@ -244,6 +246,7 @@ final class MockRecordingStudio: RecordingStudio {
         addLane("First take", 0 ... Self.sessionRow.duration, seed: 7, fresh: false)
         let marks: [(TimeInterval, String?)] = [(62, nil), (522, "Slow blues"), (1102, nil)]
         markers = marks.map { StudioMarker(id: UUID(), time: $0.0, name: $0.1) }
+        instrumentListening = Self.instrumentsScenario
         anchor = 0
         unsaved = false
     }
