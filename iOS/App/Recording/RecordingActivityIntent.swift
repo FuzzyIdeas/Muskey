@@ -39,7 +39,10 @@ struct RecordingToggleIntent: LiveActivityIntent, AudioRecordingIntent {
         @MainActor
         static func apply(pause: Bool, to studio: RecordingStudio) {
             if pause {
-                if studio.state != .paused { studio.pause() }
+                if studio.state != .paused {
+                    RecordingActivity.shared.pausedFromButton()
+                    studio.pause()
+                }
             } else if studio.state == .paused {
                 studio.record()
             }

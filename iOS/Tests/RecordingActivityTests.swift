@@ -296,6 +296,23 @@ final class RecordingActivityTests: XCTestCase {
         XCTAssertEqual(playing.state, .paused)
     }
 
+    /// The activity stays only while something records, while a start from a control waits for the studio, and after a
+    /// pause made with its own button or by ten minutes of silence.
+    func testActivityStaysOnlyWhileSomethingRecords() {
+        let keeps = RecordingActivity.keeps
+        XCTAssertTrue(keeps(.recording, false, false, false))
+        XCTAssertTrue(keeps(.preRoll, false, false, false))
+        // A pause on the screen, or a recording that never started, leaves nothing live.
+        XCTAssertFalse(keeps(.paused, false, false, false))
+        XCTAssertFalse(keeps(.playing, false, false, false))
+        XCTAssertTrue(keeps(.paused, false, true, false))
+        XCTAssertTrue(keeps(.paused, false, false, true))
+        // Playback after a pause from the activity ends it.
+        XCTAssertFalse(keeps(.playing, false, true, false))
+        // A start from the Lock Screen control waits for the studio to record.
+        XCTAssertTrue(keeps(.paused, true, false, false))
+    }
+
     func testTimeSampleGrowsAheadOfTheTime() {
         XCTAssertEqual(RecordingTime.sample(time: 52), "0:00")
         XCTAssertEqual(RecordingTime.sample(time: 754), "00:00")

@@ -5,8 +5,9 @@ import UIKit
 
 /// Starts, updates and ends the Live Activity of a recording. It starts when a recording starts on the recording
 /// screen, which is in front then, or right before a recording that the Record control, a quick action or a shortcut
-/// starts (`begin`). It changes with the studio's state, name, key, tempo and markers, and ends as soon as the screen
-/// closes. The level bars, the kind of sound heard now and the strip of the last five minutes are refreshed about once
+/// starts (`begin`). It changes with the studio's state, name, key, tempo and markers. It ends as soon as nothing
+/// records: at a pause on the screen, at playback, and when the screen closes. Only a pause made with the activity's
+/// own button, and a pause after ten minutes of silence, keep it, with Record on it. The level bars, the kind of sound heard now and the strip of the last five minutes are refreshed about once
 /// a second, in the same update, and only while the app is in the background, where the Lock Screen and the Dynamic
 /// Island show them. Updates are local, with no pushes: the app runs in the background while it records.
 ///
@@ -54,6 +55,10 @@ final class RecordingActivity {
     private var watching: Task<Void, Never>?
     /// The recording whose activity the person removed from the Lock Screen, which doesn't get another one.
     private var removedFor: String?
+    /// A start from a control (`begin`) waits for the studio to record, which ends with `began()`.
+    private var starting = false
+    /// The studio was paused with the activity's button, which keeps the activity until it records again.
+    private var pausedByButton = false
     let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "RecordingActivity")
 
     func attach(_ model: AppModel) {
@@ -99,15 +104,40 @@ final class RecordingActivity {
             end()
             return
         }
+        if Self.recording(studio.state) { pausedByButton = false }
         if activity == nil {
             // Opening the screen without recording, on the recordings, doesn't start it.
             guard Self.recording(studio.state) else { return }
             if let removedFor, removedFor == studio.recordingID { return }
             start(studio)
-        } else {
+        } else if Self.keeps(studio.state, starting: starting, pausedByButton: pausedByButton,
+                             stoppedBySilence: studio.stoppedBySilence) {
             send(state(of: studio))
+        } else {
+            // Nothing records, so nothing on the Lock Screen is live. The next recording starts a new one.
+            end(keepingRemoval: true)
+            return
         }
         updateMeter()
+    }
+
+    /// Whether a running activity stays: while the studio records or counts in, while a start from a control waits
+    /// for the studio to record, and while a pause made with the activity's button or a pause after ten minutes of
+    /// silence holds.
+    nonisolated static func keeps(_ state: StudioState, starting: Bool, pausedByButton: Bool, stoppedBySilence: Bool) -> Bool {
+        if recording(state) || starting { return true }
+        return state == .paused && (pausedByButton || stoppedBySilence)
+    }
+
+    /// The activity's button pauses the studio: the activity stays, with Record on it.
+    func pausedFromButton() {
+        pausedByButton = true
+    }
+
+    /// A start from a control has recorded, or failed to: the activity stays only if the studio records.
+    func began() {
+        starting = false
+        reconcile()
     }
 
     /// Starts the activity right before a recording that the Record control, a quick action or a shortcut starts, while
@@ -117,7 +147,7 @@ final class RecordingActivity {
         guard let model, model.recordingScreen || forced else { return }
         removedFor = nil
         guard activity == nil else { return }
-        start(studio, recording: true)
+        starting = start(studio, recording: true)
     }
 
     /// Sends the studio's state at once and waits until the activity shows it. Called by the activity's buttons.
@@ -135,7 +165,7 @@ final class RecordingActivity {
     // MARK: Content
 
     /// Recording, or in the pre-roll that leads into it.
-    static func recording(_ state: StudioState) -> Bool { state == .recording || state == .preRoll }
+    nonisolated static func recording(_ state: StudioState) -> Bool { state == .recording || state == .preRoll }
 
     private func state(of studio: RecordingStudio) -> State {
         let position = studio.position
@@ -287,10 +317,13 @@ final class RecordingActivity {
         Task { @MainActor in await activity.update(Self.content(state)) }
     }
 
-    private func end() {
+    /// `keepingRemoval` keeps a removal from the Lock Screen in force, for an end while the screen stays up.
+    private func end(keepingRemoval: Bool = false) {
         meter?.cancel()
         meter = nil
-        removedFor = nil
+        starting = false
+        pausedByButton = false
+        if !keepingRemoval { removedFor = nil }
         guard let activity else { return }
         watching?.cancel()
         watching = nil

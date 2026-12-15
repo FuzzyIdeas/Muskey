@@ -52,7 +52,7 @@ enum QuickRecording {
         studio.newRecording()
         studio.record()
         if RecordingActivity.recording(studio.state) {
-            RecordingActivity.shared.reconcile()
+            RecordingActivity.shared.began()
             return .recording
         }
         if let failure = studio.failure {
@@ -63,9 +63,10 @@ enum QuickRecording {
         if closeOnFailure {
             studio.close()
             model.recordingScreen = false
-        } else {
-            RecordingActivity.shared.reconcile()
         }
+        // A recording that didn't start leaves no activity at 0:00 behind. One that waits for the microphone permission
+        // gets a new activity once it records.
+        RecordingActivity.shared.began()
         return .failed
     }
 
