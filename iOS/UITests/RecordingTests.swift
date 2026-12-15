@@ -157,7 +157,8 @@ final class RecordingTransportTests: RecordingTestCase {
         XCTAssertTrue(name.appears(within: 4))
         XCTAssertTrue(app.buttons["session-save"].exists)
         shot("stop-session")
-        name.tap()
+        // A tap at the end of the name, so the deletes clear all of it: a tap in its middle puts the cursor there.
+        name.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
         let old = (name.value as? String) ?? ""
         name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count + 2))
         name.typeText("Hallway take")

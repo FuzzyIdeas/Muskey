@@ -107,6 +107,19 @@ class SongsFaceTestCase: XCTestCase {
         return element
     }
 
+    /// Whether a row of the grid's album sleeves shows, after scrolling past the shelves above the albums (Recordings,
+    /// Sessions), which can fill the first screen.
+    func albumRowShows(swipes: Int = 3) -> Bool {
+        let tiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'album-tile.'"))
+        let shows = { tiles.allElementsBoundByIndex.contains { $0.isHittable } }
+        if poll(2, shows) { return true }
+        for _ in 0 ..< swipes {
+            app.collectionViews.firstMatch.swipeUp(velocity: .slow)
+            if poll(1, shows) { return true }
+        }
+        return false
+    }
+
     /// Opens an album's songs under its row with a long press on its sleeve, since a tap plays the album.
     @discardableResult
     func openAlbum(_ title: String, tries: Int = 8) -> XCUIElement {
@@ -297,6 +310,7 @@ final class SongsPlayTests: SongsFaceTestCase {
         XCTAssertTrue(app.buttons["A–Z"].appears(within: 3))
         app.buttons["A–Z"].tap()
         XCTAssertTrue(sleeveFlow.disappears(within: 3))
+        XCTAssertTrue(albumRowShows())
         XCTAssertFalse(shownAlbums().isEmpty)
         XCTAssertEqual(reveal(app.buttons["albums-order"]).value as? String, "A–Z")
         XCTAssertFalse(app.buttons["albums-shuffle"].exists)

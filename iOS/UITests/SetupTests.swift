@@ -21,7 +21,7 @@ final class SongsAlbumViewTests: SongsFaceTestCase {
     func testGridInEveryOrder() {
         launch("library", ["--albums=30", "--album-view=grid"])
         waitForProbe("view=grid")
-        XCTAssertTrue(poll(3) { self.gridShows })
+        XCTAssertTrue(albumRowShows())
         XCTAssertFalse(sleeveFlow.exists)
         XCTAssertFalse(app.buttons["albums-shuffle"].exists)
         shot("album-view-grid-az")
@@ -31,7 +31,7 @@ final class SongsAlbumViewTests: SongsFaceTestCase {
             XCTAssertEqual(reveal(app.buttons["albums-order"], up: false).value as? String, title)
             // One Albums section in the order of the draw, with its shuffle button on the heading.
             XCTAssertFalse(sleeveFlow.exists, "the vinyl cabinet showed in \(title)")
-            XCTAssertTrue(poll(3) { self.gridShows }, "no grid in \(title)")
+            XCTAssertTrue(albumRowShows(), "no grid in \(title)")
             XCTAssertTrue(app.staticTexts["Albums"].exists, "letter headings in \(title)")
             let button = app.buttons["albums-shuffle"]
             XCTAssertTrue(button.exists)
@@ -95,7 +95,7 @@ final class SongsAlbumViewTests: SongsFaceTestCase {
         app.buttons["Close"].tap()
         waitForProbe("view=grid")
         XCTAssertTrue(sleeveFlow.disappears(within: 3))
-        XCTAssertTrue(poll(3) { self.gridShows })
+        XCTAssertTrue(albumRowShows())
         XCTAssertEqual(reveal(app.buttons["albums-order"], up: false).value as? String, "Random")
     }
 }

@@ -451,9 +451,10 @@ final class SessionState {
 
 struct SessionScreen: View {
     @State private var state: SessionState
-    /// The Save sheet: the recording, its sleeve and its album.
-    @State private var exporting = false
-    @State private var sharing = false
+    /// The Save sheet (the recording, its sleeve and its album) and the Share sheet, each with the name it opens with.
+    /// The name is taken when the sheet opens, since a sheet's content reads an older copy of `name`.
+    @State private var exporting: OpenSheet?
+    @State private var sharing: OpenSheet?
     /// The name that Save gives the file.
     @State private var name = ""
     @FocusState private var naming: Bool
@@ -481,7 +482,7 @@ struct SessionScreen: View {
     private func openSave() {
         Haptics.tap()
         naming = false
-        exporting = true
+        exporting = OpenSheet(name: shownName)
     }
 
     /// What the lines draw, with the map that the lines then read from the state.
@@ -504,7 +505,7 @@ struct SessionScreen: View {
                           canShare: !studio.tracks.isEmpty, share: {
                               Haptics.tap()
                               naming = false
-                              sharing = true
+                              sharing = OpenSheet(name: shownName)
                           }) {
                 SessionSaveButton(screen: screen, action: openSave)
             }
@@ -566,14 +567,14 @@ struct SessionScreen: View {
         }
         .onDisappear { OrientationLock.disallow("session") }
         .tint(Theme.honeyText)
-        .sheet(isPresented: $exporting) {
-            SessionExportSheet(studio: studio, initialName: shownName, saveRecording: { await screen.save(name: $0) },
-                               close: { exporting = false }, show: showAlbum)
+        .sheet(item: $exporting) { sheet in
+            SessionExportSheet(studio: studio, initialName: sheet.name, saveRecording: { await screen.save(name: $0) },
+                               close: { exporting = nil }, show: showAlbum)
                 .presentationDragIndicator(.visible)
                 .interactiveDismissDisabled(false)
         }
-        .sheet(isPresented: $sharing) {
-            SessionShareSheet(studio: studio, name: shownName, close: { sharing = false })
+        .sheet(item: $sharing) { sheet in
+            SessionShareSheet(studio: studio, name: sheet.name, close: { sharing = nil })
                 .presentationDragIndicator(.visible)
         }
     }
@@ -591,7 +592,7 @@ struct SessionScreen: View {
     /// lists its tracks.
     private func showAlbum(_ album: SessionAlbum) {
         let id = state.studio.recordingID
-        exporting = false
+        exporting = nil
         screen.showSession = false
         screen.close()
         Task { @MainActor in
@@ -608,6 +609,12 @@ struct SessionScreen: View {
 /// ✕ on the left, which closes the recording screen too; the name that Save gives the file, on a faint fill so it
 /// reads as a field, with the length, key and tempo under it; then Share, and Save on the far right. On an iPhone held
 /// sideways the kind pills take the place of the name, so the lines keep more of the height.
+/// A sheet over the session view, with the name that it opens with.
+private struct OpenSheet: Identifiable {
+    let id = UUID()
+    let name: String
+}
+
 private struct SessionTopRow<Save: View>: View {
     let state: SessionState
     let snapshot: SessionSnapshot

@@ -40,7 +40,7 @@ final class SongsShelvesTests: SongsFaceTestCase {
         // The songs of the album take their track numbers from the album that was found, so Full Album hides.
         openAlbum("Open Water")
         XCTAssertTrue(reveal(app.buttons["album-queue"]).exists)
-        XCTAssertTrue(app.staticTexts["Breakwater"].exists, "Open Water is the album that opened")
+        XCTAssertTrue(reveal(app.staticTexts["Breakwater"]).exists, "Open Water is the album that opened")
         XCTAssertFalse(app.buttons["album-full"].exists)
         shot("shelves-full-album-numbered")
         #endif
