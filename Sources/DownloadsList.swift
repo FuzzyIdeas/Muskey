@@ -195,8 +195,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
         case library
     }
 
-    /// The key codes of the number keys 1 to 4, read by their place on the keyboard as the library reads them.
-    private static let viewDigits: [Int: String] = [18: "1", 19: "2", 20: "3", 21: "4"]
+    /// The key codes of the number keys 1 to 5, read by their place on the keyboard as the library reads them.
+    private static let viewDigits: [Int: String] = [18: "1", 19: "2", 20: "3", 21: "4", 23: "5"]
 
     func handle(_ event: NSEvent, in window: NSWindow) -> KeyResult {
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])

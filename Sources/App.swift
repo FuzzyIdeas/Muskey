@@ -2286,6 +2286,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // are instead of scrolling a grid under the pointer.
             albums.play = { [weak self] album in
                 guard let self else { return }
+                if RecordingShelf.isRecording(album), let url = album.urls.first {
+                    // Played again while Muskey Player still has it from Stop, which doesn't change the file it plays.
+                    log("albums: playing the recording \(url.lastPathComponent)")
+                    RecordingPlays.markPlayed(url)
+                    return open([url], follows: false)
+                }
                 log("albums: playing an album of \(album.songs.count) songs")
                 open(album.urls, follows: false)
             }
@@ -2424,7 +2430,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .recents:
                 guard let id = model.recentsSelection, let song = model.recents.first(where: { $0.id == id }), let url = song.file else { return }
                 editTags([url], title: song.title, album: false)
-            case .downloads:
+            case .downloads, .recordings:
                 break
             }
         }
@@ -2927,15 +2933,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 1, 2 and 3 show Albums, Artists and Recents, and so do Tab and Shift-Tab, one after the other. ← and → step
+    /// 1 to 5 show Albums, Artists, Recents, Downloads and Recordings, and so do Tab and Shift-Tab, one after the other. ← and → step
     /// through the albums, ten at a time with Shift, Home and End go to the first and the last, and Return plays the
     /// album in front. O opens the menu of the orders, and ↑ and ↓ pick an artist in Artists. T turns the riffle's front
     /// cover over to its songs, where ↑ and ↓ move a highlight that Return plays from, and T or Escape turns it back. S switches the style
     /// between the riffle and the grid, as it switches the HUD between Wide and Card, and in the grid ↑ and ↓ step a
     /// row. In the grid of Artists the arrows move between the artists, ⌥↑ and ⌥↓ step the riffle of the picked
     /// artist's albums beside it, and Return plays the album in front. Recents takes ↑, ↓, Return and Delete, as on the
-    /// back of the record. Space, N and P play, pause and skip the song that plays, as in the rest of the HUD. Escape
-    /// closes Albums, and so do ⌘W or ⌘L. Returns false for the other keys.
+    /// back of the record. The list of Recordings, in the grid style, takes ↑, ↓ and Return. Space, N and P play, pause
+    /// and skip the song that plays, as in the rest of the HUD. Escape closes Albums, and so do ⌘W or ⌘L. Returns false
+    /// for the other keys.
     private func handleAlbumsKey(_ code: Int, flags: NSEvent.ModifierFlags, inWindow: Bool = false) -> Bool {
         MainActor.assumeIsolated {
             let albums = model.library
@@ -2950,7 +2957,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     editSelectedTags()
                     return true
                 }
-                // ⌘1 to ⌘4 pick a view as well.
+                // ⌘1 to ⌘5 pick a view as well.
                 if let digit = Self.digitKeys.firstIndex(of: code), let view = LibraryView.allCases.first(where: { $0.key == "\(digit)" }) {
                     albums.view = view
                     return true
@@ -2973,7 +2980,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 switch albums.view {
                 case .artists: albums.step(by)
                 case .albums: albums.stepSong(by)
-                case .recents, .downloads: return false
+                case .recents, .downloads, .recordings: return false
                 }
                 return true
             }
@@ -3012,7 +3019,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 albums.layout = albums.layout.other
                 return true
             }
-            if code == kVK_ANSI_O, flags.isEmpty {
+            // Recordings are always newest first, with no orders to pick.
+            if code == kVK_ANSI_O, flags.isEmpty, albums.view != .recordings {
                 // The frame of the order button is in the window that shows it: the library window, or the HUD.
                 albums.orderMenu(under: albums.orderFrame, in: inWindow ? libraryWindow?.contentView : panel.contentView)
                 return true
@@ -3040,6 +3048,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             let albums = model.library
             let row = CabinetGrid.columns
+            // The list of Recordings has one recording on each row.
+            if albums.view == .recordings {
+                switch code {
+                case kVK_UpArrow: albums.gridStep(flags == .shift ? -10 : -1)
+                case kVK_DownArrow: albums.gridStep(flags == .shift ? 10 : 1)
+                case kVK_Home: albums.gridStep(-albums.shown.count)
+                case kVK_End: albums.gridStep(albums.shown.count)
+                case kVK_Return, kVK_ANSI_KeypadEnter: albums.playFront()
+                default: return false
+                }
+                return true
+            }
             if albums.view == .artists {
                 switch code {
                 case kVK_LeftArrow: albums.stepArtist(-1)
@@ -12287,6 +12307,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return endHeadlessMic()
             }
             log(String(format: "microphone: %.1f s in %@, %d parts of music", analysis.duration, url.lastPathComponent, analysis.regions().count))
+            // Hearing a recording back right after it stops isn't a play of it, so it stays New in the library.
+            MainActor.assumeIsolated {
+                RecordingPlays.justRecorded = url.path
+                NotificationCenter.default.post(name: RecordingShelf.changed, object: nil)
+            }
             if micHeadless {
                 // Played like a song sent from the phone, which keeps the HUD hidden until it plays.
                 micHeadless = false
@@ -12335,6 +12360,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let path = filePlayer.current?.path
         guard path != recordingPath else { return }
         recordingPath = path
+        // Recordings are marked New in the library until Muskey Player plays them.
+        if let path { MainActor.assumeIsolated { RecordingPlays.opened(path) } }
         model.recording = path.flatMap(RecordingStore.analysis(forSong:))
         if model.recording != nil, let path { RecordingStore.touch(forSong: path) }
         model.recordingHeard.ranges = []
@@ -12429,6 +12456,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 log("microphone: recovered \(urls.map(\.lastPathComponent).joined(separator: ", "))", .notice)
+                NotificationCenter.default.post(name: RecordingShelf.changed, object: nil)
                 recoveredURL = newest
                 saveActivity = .recovered(name: newest.deletingPathExtension().lastPathComponent)
             }
