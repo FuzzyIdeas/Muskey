@@ -72,6 +72,8 @@ struct SessionExportRequest: Sendable {
     var cover: Data?
     var place: String?
     var photos: [String]
+    /// The format of the album's tracks. The recording itself stays Apple Lossless.
+    var format: SessionFormat
 }
 
 /// What the sleeves draw of a long recording: its kinds and loudness over the whole length, and its parts.
@@ -149,13 +151,13 @@ enum SessionExport {
         return trimmed.isEmpty ? fallback : String(trimmed.prefix(120))
     }
 
-    /// The file names of the tracks, numbered in order: `01 Name.m4a`. Two tracks with the same name get different
-    /// numbers, so they never write over each other.
-    static func fileNames(_ names: [String]) -> [String] {
+    /// The file names of the tracks, numbered in order: `01 Name.m4a`, or with the extension of another format. Two
+    /// tracks with the same name get different numbers, so they never write over each other.
+    static func fileNames(_ names: [String], extension ext: String = "m4a") -> [String] {
         let width = max(2, String(names.count).count)
         return names.enumerated().map { i, name in
             let number = String(i + 1)
-            return String(repeating: "0", count: max(0, width - number.count)) + number + " " + safeName(name, fallback: "Track \(i + 1)") + ".m4a"
+            return String(repeating: "0", count: max(0, width - number.count)) + number + " " + safeName(name, fallback: "Track \(i + 1)") + "." + ext
         }
     }
 
@@ -247,23 +249,35 @@ protocol SessionAlbumStudio: AnyObject {
     /// in its folder, and its tracks that are no longer on go. `progress` gets the number of tracks written and the
     /// number to write.
     func exportAlbum(_ request: SessionExportRequest, progress: @escaping @MainActor (Int, Int) -> Void) async throws -> SessionAlbum
-    /// Writes the rows that are on as AAC files for the share sheet, in a folder of the app's temporary files that the
-    /// next share empties: one file for each row, or with `joined` one file of all of them named `name`. `progress`
-    /// gets the number of files written and the number to write.
-    func shareFiles(_ rows: [SessionExportRow], joined: Bool, name: String, progress: @escaping @MainActor (Int, Int) -> Void) async throws -> [URL]
+    /// Writes the rows that are on as files of `format` for the share sheet, in a folder of the app's temporary files
+    /// that the next share empties: one file for each row, or with `joined` one file of all of them named `name`.
+    /// `progress` gets the number of files written and the number to write.
+    func shareFiles(_ rows: [SessionExportRow], joined: Bool, name: String, format: SessionFormat,
+                    progress: @escaping @MainActor (Int, Int) -> Void) async throws -> [URL]
+    /// The sample rate and the channels of the open recording, which the sizes of lossless files are estimated from.
+    var recordingShape: (rate: Double, channels: Int) { get }
 }
 
 extension SessionExport {
-    /// The bit rate of the AAC files that Share writes.
-    static let shareBitRate = 160_000
-
     /// The files that Share writes: each row's name, file name and parts, or one file of all of them named `name`.
-    static func sharePieces(_ rows: [SessionExportRow], joined: Bool, name: String) -> [(name: String, file: String, parts: [ClosedRange<Double>])] {
+    static func sharePieces(_ rows: [SessionExportRow], joined: Bool, name: String,
+                            extension ext: String = "m4a") -> [(name: String, file: String, parts: [ClosedRange<Double>])] {
         guard joined || rows.count == 1 else {
-            return zip(rows, fileNames(rows.map(\.name))).map { ($0.name, $1, $0.parts) }
+            return zip(rows, fileNames(rows.map(\.name), extension: ext)).map { ($0.name, $1, $0.parts) }
         }
         let title = joined ? name : rows[0].name
-        return [(title, safeName(title, fallback: "Recording") + ".m4a", rows.flatMap(\.parts).sorted { $0.lowerBound < $1.lowerBound })]
+        return [(title, safeName(title, fallback: "Recording") + "." + ext, rows.flatMap(\.parts).sorted { $0.lowerBound < $1.lowerBound })]
+    }
+
+    /// Writes the tags of a track that Share or Save wrote: into an M4A or an MP3 through `TagWriter`, and into a FLAC as
+    /// Vorbis comments.
+    static func tag(_ change: TagEdit.Change, file url: URL, format: SessionFormat) async throws {
+        if format.codec == .flac {
+            // It copies the whole file, which takes a moment for a long track.
+            try await Task.detached(priority: .userInitiated) { try FLACTags.write(change, to: url) }.value
+        } else {
+            try await TagWriter.write(change, to: url, tags: TagEdit.read(url), playing: false)
+        }
     }
 
     /// The folder that Share writes its files in, emptied each time, since the share sheet copied the earlier ones.

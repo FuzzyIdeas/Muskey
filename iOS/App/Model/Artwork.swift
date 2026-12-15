@@ -181,6 +181,11 @@ final class ArtworkStore {
         for item in items where item.commonKey == .commonKeyArtwork {
             if let data = try? await item.load(.dataValue) { return data }
         }
+        // A FLAC's picture is only among the items of `metadata`, as `vorb/METADATA_BLOCK_PICTURE`, with the image as its data.
+        guard file.pathExtension.lowercased() == "flac" else { return nil }
+        for item in (try? await asset.load(.metadata)) ?? [] where item.commonKey == .commonKeyArtwork {
+            if let data = try? await item.load(.dataValue), !data.isEmpty { return data }
+        }
         return nil
     }
 

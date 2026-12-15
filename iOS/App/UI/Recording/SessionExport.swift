@@ -1,9 +1,10 @@
 import SwiftUI
 
 /// Save: the recording and the album made of it. The sleeve on top, which a tap turns over to its back, the sleeve
-/// styles under it with Shuffle, the name, and the tracks with a switch each, music on and the rest off. Save writes
-/// the recording into Recordings under the name, then the tracks that are on as an album into Muskey/Sessions; a save
-/// after that writes both again. Closing the sheet without Save leaves the recording unsaved, as it was.
+/// styles under it with Shuffle, the name, the tracks with a switch each, music on and the rest off, and the format of
+/// the album's tracks (one setting with Share's). Save writes the recording into Recordings under the name, as Apple
+/// Lossless, then the tracks that are on as an album into Muskey/Sessions; a save after that writes both again.
+/// Closing the sheet without Save leaves the recording unsaved, as it was.
 struct SessionExportSheet: View {
     let studio: RecordingStudio
     /// The name in the Session screen's top row, which the sheet starts with before the recording has an album.
@@ -32,10 +33,12 @@ struct SessionExportSheet: View {
     /// The row whose track a tap started, while it plays.
     @State private var playingRow: Double?
     @FocusState private var editing: Bool
+    @Environment(AppModel.self) private var model
 
     private var onRows: [SessionExportRow] { rows.filter(\.on) }
     private var placeholder: String { SessionExport.defaultName(studio.recordedAt ?? Date()) }
     private var albumName: String { name.trimmingCharacters(in: .whitespaces).isEmpty ? placeholder : name }
+    private var format: SessionFormat { SessionFormat.effective(model.settings.sessionFormat) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,7 +49,14 @@ struct SessionExportSheet: View {
                     styles
                     nameField
                     tracks
+                    if !onRows.isEmpty {
+                        SessionFormatPicker(format: Binding(get: { format }, set: { model.settings.sessionFormat = $0 }), title: "Track format",
+                                            seconds: onRows.reduce(0) { $0 + $1.length }, shape: studio.recordingShape, id: "export")
+                            .disabled(progress != nil || savingRecording)
+                            .transition(.opacity)
+                    }
                 }
+                .animation(.snappy(duration: 0.25), value: onRows.isEmpty)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
             }
@@ -419,7 +429,7 @@ struct SessionExportSheet: View {
             }
             let chosen = sleeve.style == .photo ? sleeve : SessionSleeve(style: sleeve.style, seed: sleeve.seed, photo: nil)
             let cover = SessionSleeveArt.cover(source: source, sleeve: chosen, name: name, photo: chosen.style == .photo ? photo : nil)
-            let request = SessionExportRequest(name: name, rows: rows, sleeve: chosen, cover: cover, place: place, photos: photos)
+            let request = SessionExportRequest(name: name, rows: rows, sleeve: chosen, cover: cover, place: place, photos: photos, format: format)
             progress = (0, onRows.count)
             do {
                 let album = try await studio.exportAlbum(request) { done, total in progress = (done, total) }

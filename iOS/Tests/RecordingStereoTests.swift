@@ -251,13 +251,32 @@ final class RecordingStereoTests: XCTestCase {
         let mono = [Float](repeating: 0.5, count: 48000)
         try constants([(mono, 1)]) { lanes in
             let url = root.appending(path: "share.m4a")
-            try StudioMixdown.write(lanes, cut: StudioCut.whole(0 ..< 48000), rate: rate, to: url, aacBitRate: SessionExport.shareBitRate)
+            try StudioMixdown.write(lanes, cut: StudioCut.whole(0 ..< 48000), rate: rate, to: url, format: .aac)
             let file = try AVAudioFile(forReading: url)
             XCTAssertEqual(file.fileFormat.settings[AVFormatIDKey] as? UInt32, kAudioFormatMPEG4AAC)
             XCTAssertEqual(file.fileFormat.channelCount, 2)
             // A second of audio, give or take the encoder's priming frames.
             XCTAssertEqual(file.fileFormat.sampleRate, rate)
             XCTAssertEqual(Double(file.length), 48000, accuracy: 2200)
+        }
+    }
+
+    func testLosslessShareKeepsTheRecordingsChannels() throws {
+        let mono = [Float](repeating: 0.5, count: 48000)
+        let stereo = (0 ..< 48000).flatMap { _ in [Float(0.2), Float(-0.1)] }
+        try constants([(mono, 1)]) { lanes in
+            let url = root.appending(path: "mono.m4a")
+            try StudioMixdown.write(lanes, cut: StudioCut.whole(0 ..< 48000), rate: rate, to: url, format: SessionFormat(codec: .alac, kbps: 192))
+            XCTAssertEqual(try AVAudioFile(forReading: url).fileFormat.channelCount, 1)
+        }
+        try constants([(stereo, 2)]) { lanes in
+            let url = root.appending(path: "stereo.m4a")
+            try StudioMixdown.write(lanes, cut: StudioCut.whole(0 ..< 48000), rate: rate, to: url, format: SessionFormat(codec: .alac, kbps: 192))
+            XCTAssertEqual(try AVAudioFile(forReading: url).fileFormat.channelCount, 2)
+            // MP3 is always stereo, as AAC is.
+            let mp3 = root.appending(path: "stereo.mp3")
+            try StudioMixdown.write(lanes, cut: StudioCut.whole(0 ..< 48000), rate: rate, to: mp3, format: .mp3)
+            XCTAssertEqual(try AVAudioFile(forReading: mp3).fileFormat.channelCount, 2)
         }
     }
 

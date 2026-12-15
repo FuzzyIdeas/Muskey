@@ -96,6 +96,8 @@ final class AppSettings {
     var sessionPlayDisabled: Bool { didSet { save("sessionPlayDisabled", sessionPlayDisabled) } }
     /// The Session screen marks the everyday sounds that the classifier heard, such as a dog or a doorbell. Off at first.
     var sessionSoundMarks: Bool { didSet { save("sessionSoundMarks", sessionSoundMarks) } }
+    /// The format of the files that Share writes and of the album's tracks that Save writes, kept for both sheets.
+    var sessionFormat: SessionFormat { didSet { save("sessionFormat", sessionFormat.stored) } }
 
     private let defaults: UserDefaults
 
@@ -118,6 +120,7 @@ final class AppSettings {
         sessionShowDisabled = defaults.object(forKey: "sessionShowDisabled") as? Bool ?? true
         sessionPlayDisabled = defaults.bool(forKey: "sessionPlayDisabled")
         sessionSoundMarks = defaults.bool(forKey: "sessionSoundMarks")
+        sessionFormat = defaults.string(forKey: "sessionFormat").flatMap(SessionFormat.init(stored:)) ?? .mp3
     }
 
     private func save(_ key: String, _ value: Any?) { defaults.set(value, forKey: key) }
@@ -514,6 +517,17 @@ final class Library {
         var disc = 1
         var fromMuskey = false
         let all = (try? await asset.load(.metadata)) ?? []
+        // A FLAC's Vorbis comments are only among the items of `metadata`, since its common metadata is empty.
+        for item in all where item.identifier?.rawValue.hasPrefix("vorb/") == true {
+            guard let field = item.identifier?.rawValue.dropFirst(5).uppercased(), let value = try? await item.load(.stringValue),
+                  !value.isEmpty else { continue }
+            switch field {
+            case "TITLE": if title == file.deletingPathExtension().lastPathComponent { title = value }
+            case "ARTIST": if artist.isEmpty { artist = value }
+            case "ALBUM": if album.isEmpty { album = value }
+            default: break
+            }
+        }
         let links = await SourceLinks.read(all)
         let mark = await TagEdit.shelfMark(all)
         let session = await TagEdit.session(all)
@@ -524,8 +538,8 @@ final class Library {
                     fromMuskey = (try? await item.load(.stringValue))?.hasPrefix(AlbumNames.encoder) == true
                     continue
                 }
-                let isTrack = identifier == .iTunesMetadataTrackNumber || identifier == .id3MetadataTrackNumber
-                let isDisc = identifier == .iTunesMetadataDiscNumber || identifier == .id3MetadataPartOfASet
+                let isTrack = identifier == .iTunesMetadataTrackNumber || identifier == .id3MetadataTrackNumber || identifier.rawValue.uppercased() == "VORB/TRACKNUMBER"
+                let isDisc = identifier == .iTunesMetadataDiscNumber || identifier == .id3MetadataPartOfASet || identifier.rawValue.uppercased() == "VORB/DISCNUMBER"
                 guard isTrack || isDisc else { continue }
                 var number = 0
                 if identifier.rawValue.hasPrefix("itsk"), let data = try? await item.load(.dataValue), data.count >= 4 {

@@ -8,11 +8,14 @@ enum StudioMixdown {
     enum Failure: LocalizedError {
         case nothingRecorded
         case unreadable
+        /// The encoder takes no file at the recording's sample rate.
+        case unsupportedRate
 
         var errorDescription: String? {
             switch self {
             case .nothingRecorded: "Nothing was recorded"
             case .unreadable: "The file couldn't be read back"
+            case .unsupportedRate: "The format can't be written at the recording's sample rate"
             }
         }
     }
@@ -22,12 +25,13 @@ enum StudioMixdown {
     /// The lanes mixed as they play over a cut (see `forEachChunk(_:cut:rate:channels:_:)`), into an Apple Lossless file
     /// of 24 bits: in stereo when a lane that is heard has a stereo part, with the mono parts in the middle. A mix that
     /// goes over full scale is turned down as a whole to just under it, so the file doesn't clip where the lanes add up.
-    /// With `aacBitRate`, the file is AAC at that bit rate instead, always in stereo, for a file that is shared.
-    static func write(_ lanes: [RenderLane], cut: StudioCut, rate: Double, to url: URL, aacBitRate: Int? = nil) throws {
+    /// With `format`, the file is in that format instead, for a file that is shared or a track of an album: MP3 and AAC
+    /// always in stereo, Apple Lossless and FLAC in the channels of the recording.
+    static func write(_ lanes: [RenderLane], cut: StudioCut, rate: Double, to url: URL, format: SessionFormat? = nil) throws {
         guard cut.frames > 0 else { throw Failure.nothingRecorded }
-        let channels = aacBitRate == nil ? channels(of: lanes, in: cut) : 2
-        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: AVAudioChannelCount(channels), interleaved: false),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(chunk))
+        let channels = format.map { $0.lossless ? channels(of: lanes, in: cut) : 2 } ?? channels(of: lanes, in: cut)
+        guard let pcm = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: AVAudioChannelCount(channels), interleaved: false),
+              let buffer = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: AVAudioFrameCount(chunk))
         else { throw Failure.unreadable }
         // One gain for both channels, from the louder one, so the balance between them stays as it was recorded.
         var peak: Float = 0
@@ -39,15 +43,22 @@ enum StudioMixdown {
             }
         }
         var gain: Float = peak > 1 ? 0.99 / peak : 1
-        let settings: [String: Any] = if let aacBitRate {
-            [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate, AVNumberOfChannelsKey: channels, AVEncoderBitRateKey: aacBitRate]
-        } else {
-            [AVFormatIDKey: kAudioFormatAppleLossless, AVSampleRateKey: rate, AVNumberOfChannelsKey: channels, AVEncoderBitDepthHintKey: 24]
-        }
         try? FileManager.default.removeItem(at: url)
-        do {
+        var failure: Error?
+        if let format, format.codec == .mp3 {
+            let mp3 = try MP3Writer(url: url, rate: rate, kbps: format.kbps, block: 8192)
+            forEachChunk(lanes, cut: cut, rate: rate, channels: channels) { outs, count in
+                guard failure == nil else { return }
+                for (c, samples) in outs.enumerated() {
+                    vDSP_vsmul(samples, 1, &gain, buffer.floatChannelData![c], 1, vDSP_Length(count))
+                }
+                do { try mp3.write(left: buffer.floatChannelData![0], right: buffer.floatChannelData![1], count: count) } catch { failure = error }
+            }
+            if let failure { throw failure }
+            try mp3.finish()
+        } else {
+            let settings = try (format ?? SessionFormat(codec: .alac, kbps: 0)).fileSettings(rate: rate, channels: channels)
             let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
-            var failure: Error?
             forEachChunk(lanes, cut: cut, rate: rate, channels: channels) { outs, count in
                 guard failure == nil else { return }
                 for (c, samples) in outs.enumerated() {
@@ -58,7 +69,10 @@ enum StudioMixdown {
             }
             if let failure { throw failure }
         }
-        guard let check = try? AVAudioFile(forReading: url), check.length >= cut.frames - 4096 else { throw Failure.unreadable }
+        // The length in seconds, since LAME may write another sample rate than the recording's.
+        guard let check = try? AVAudioFile(forReading: url), check.fileFormat.sampleRate > 0,
+              Double(check.length) / check.fileFormat.sampleRate >= Double(cut.frames - 4096) / rate
+        else { throw Failure.unreadable }
     }
 
     /// 2 when a lane that is heard has a stereo part inside the cut, 1 otherwise.

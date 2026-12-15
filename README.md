@@ -70,6 +70,7 @@ Muskey is free software under the [GNU Affero General Public License v3.0](LICEN
 - [Sparkle](https://github.com/sparkle-project/Sparkle): MIT
 - [Sentry](https://github.com/getsentry/sentry-cocoa): MIT
 - [whisper.cpp](https://github.com/ggml-org/whisper.cpp): MIT, linked statically
+- [LAME](https://lame.sourceforge.io): LGPL-2.0 or later, linked statically, for MP3 files
 - [Dettato](https://github.com/kobimusic/dettato): Apache-2.0, the transcriber of notes, ported to Swift and Core ML. Its notice reads: "Dettato, Copyright 2026 KobiMusic. This product includes software and model weights developed by KobiMusic."
 - [Omnilingual ASR](https://github.com/facebookresearch/omnilingual-asr): Apache-2.0, the model that reads sung words for timing lyrics, converted to Core ML with 8-bit weights. Copyright 2025 Meta Platforms, Inc. and affiliates.
 

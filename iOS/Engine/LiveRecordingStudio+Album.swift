@@ -51,13 +51,20 @@ extension LiveRecordingStudio: SessionAlbumStudio {
                                         date: project?.created ?? Date())
     }
 
-    func shareFiles(_ rows: [SessionExportRow], joined: Bool, name: String, progress: @escaping @MainActor (Int, Int) -> Void) async throws -> [URL] {
+    var recordingShape: (rate: Double, channels: Int) {
+        guard let file = project else { return (48000, 1) }
+        let stereo = file.state.lanes.contains { lane in lane.volume > 0 && lane.clips.contains { $0.channelCount > 1 } }
+        return (file.rate > 0 ? file.rate : 48000, stereo ? 2 : 1)
+    }
+
+    func shareFiles(_ rows: [SessionExportRow], joined: Bool, name: String, format: SessionFormat,
+                    progress: @escaping @MainActor (Int, Int) -> Void) async throws -> [URL] {
         if state != .paused { pause() }
         await settleRecorder()
         await settleSound()
         let rows = rows.filter(\.on)
         guard let file = project, file.rate > 0, !rows.isEmpty else { throw StudioMixdown.Failure.nothingRecorded }
-        let pieces = SessionExport.sharePieces(rows, joined: joined, name: name)
+        let pieces = SessionExport.sharePieces(rows, joined: joined, name: name, extension: format.fileExtension)
         let folder = try SessionExport.shareFolder()
         let (lanes, data) = renderLanes(file.state)
         let laneRegions = file.state.lanes.map { analysis(of: $0.id)?.regions() ?? [] }
@@ -69,13 +76,13 @@ extension LiveRecordingStudio: SessionAlbumStudio {
             let url = folder.appendingPathComponent(piece.file)
             try await Task.detached(priority: .userInitiated) {
                 try withExtendedLifetime(data) {
-                    try StudioMixdown.write(lanes, cut: cut, rate: rate, to: url, aacBitRate: SessionExport.shareBitRate)
+                    try StudioMixdown.write(lanes, cut: cut, rate: rate, to: url, format: format)
                 }
             }.value
             let numbered = pieces.count > 1
             let change = TagEdit.Change(title: piece.name, album: name, track: numbered ? i + 1 : nil, trackCount: numbered ? pieces.count : nil)
             // A file without its tags still plays, so a failed tag write doesn't stop the share.
-            try? await TagWriter.write(change, to: url, tags: TagEdit.read(url), playing: false)
+            try? await SessionExport.tag(change, file: url, format: format)
             urls.append(url)
         }
         progress(pieces.count, pieces.count)
@@ -102,7 +109,8 @@ extension LiveRecordingStudio: SessionAlbumStudio {
             target = root.appendingPathComponent(folderName, isDirectory: true)
             number += 1
         }
-        let names = SessionExport.fileNames(rows.map(\.name))
+        let format = request.format
+        let names = SessionExport.fileNames(rows.map(\.name), extension: format.fileExtension)
         let (lanes, data) = renderLanes(file.state)
         let laneRegions = file.state.lanes.map { analysis(of: $0.id)?.regions() ?? [] }
         let rate = file.rate, id = file.id
@@ -121,13 +129,13 @@ extension LiveRecordingStudio: SessionAlbumStudio {
                 let readsKey = row.kind == .music && row.length >= 20
                 let reading = try await Task.detached(priority: .userInitiated) { () -> (key: String?, bpm: Double?)? in
                     try withExtendedLifetime(data) {
-                        try StudioMixdown.write(lanes, cut: cut, rate: rate, to: temporary)
+                        try StudioMixdown.write(lanes, cut: cut, rate: rate, to: temporary, format: format)
                         return readsKey ? EssentiaAnalyzer.analyze(StudioMixdown.mono(lanes, cut: cut, rate: rate), rate: rate) : nil
                     }
                 }.value
                 let change = TagEdit.Change(title: row.name, artist: SessionExport.artist, albumArtist: SessionExport.artist, album: name,
                                             track: i + 1, trackCount: rows.count, year: year, session: id.uuidString, cover: request.cover)
-                try await TagWriter.write(change, to: temporary, tags: TagEdit.read(temporary), playing: false)
+                try await SessionExport.tag(change, file: temporary, format: format)
                 written.append(SessionAlbumTrack(file: names[i], name: row.name, parts: row.parts, key: reading?.key, bpm: reading?.bpm,
                                                  kinds: SessionExport.letters(heard, cell: RecordingAnalysis.cell, parts: row.parts)))
             }

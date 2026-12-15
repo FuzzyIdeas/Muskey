@@ -86,8 +86,8 @@ enum TagEdit {
         var link: String?
         /// The raw value of an `AlbumShelfMark`, or "" to remove the mark. Written only into M4A and MP4 files.
         var shelf: String?
-        /// The id of the session that the song is a track of (`Tags.session`), or "" to remove it. Written only into M4A
-        /// and MP4 files.
+        /// The id of the session that the song is a track of (`Tags.session`), or "" to remove it. Written into M4A and
+        /// MP4 files, and into MP3 as a TXXX frame named like the M4A's freeform key.
         var session: String?
         var cover: Data?
 
@@ -297,7 +297,9 @@ enum TagEdit {
             case "itlk/\(shelfKey)": tags.shelf = AlbumShelfMark(text: await text(item)) ?? tags.shelf
             case "itlk/\(sessionKey)": tags.session = await text(item) ?? tags.session
             case "id3/TXXX":
-                if await userTextName(item) == shelfKey { tags.shelf = AlbumShelfMark(text: await text(item)) ?? tags.shelf }
+                let name = await userTextName(item)
+                if name == shelfKey { tags.shelf = AlbumShelfMark(text: await text(item)) ?? tags.shelf }
+                if name == sessionKey { tags.session = await text(item) ?? tags.session }
             case "itsk/%A9too", "id3/TSSE": tags.encoder = await text(item) ?? tags.encoder
             default: break
             }
@@ -389,9 +391,14 @@ enum TagEdit {
     /// The freeform key of the session that a song is a track of (`Tags.session`), next to the links.
     static let sessionKey = "com.lowtechguys.Muskey.session"
 
-    /// The session id among a file's metadata items, as the library reads it.
+    /// The session id among a file's metadata items, as the library reads it: the freeform atom of an M4A, the TXXX
+    /// frame of an MP3, or the Vorbis comment of a FLAC (field names in any case).
     static func session(_ items: [AVMetadataItem]) async -> String? {
-        for item in items where item.identifier?.rawValue == "itlk/\(sessionKey)" {
+        for item in items {
+            guard let identifier = item.identifier?.rawValue else { continue }
+            var named = identifier == "itlk/\(sessionKey)" || identifier.lowercased() == "vorb/\(sessionKey.lowercased())"
+            if !named, identifier == "id3/TXXX" { named = await userTextName(item) == sessionKey }
+            guard named else { continue }
             if let text = try? await item.load(.stringValue), !clean(text).isEmpty { return clean(text) }
         }
         return nil
@@ -705,7 +712,6 @@ enum TagWriter {
         if change.genre == nil { expected.genre = new.genre }
         // An MP3 has no place for the shelf's mark, which is left out of its tag.
         if !TagEdit.markable.contains(old.format) { expected.shelf = new.shelf }
-        if old.format == "mp3" { expected.session = new.session }
         guard expected == new else {
             log.error("written tags read back different: \(String(describing: new), privacy: .public) instead of \(String(describing: expected), privacy: .public)")
             throw TagEdit.Failure.notWritten

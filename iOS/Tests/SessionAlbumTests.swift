@@ -77,6 +77,19 @@ final class SessionAlbumTests: XCTestCase {
         XCTAssertEqual(SessionExport.fileNames(["Intro", "Intro", "a/b: c", ".hidden", ""]),
                        ["01 Intro.m4a", "02 Intro.m4a", "03 a b  c.m4a", "04 hidden.m4a", "05 Track 5.m4a"])
         XCTAssertEqual(SessionExport.fileNames(Array(repeating: "x", count: 120)).last, "120 x.m4a")
+        // Another format's extension.
+        XCTAssertEqual(SessionExport.fileNames(["Intro", "Riff"], extension: "mp3"), ["01 Intro.mp3", "02 Riff.mp3"])
+    }
+
+    func testSharePiecesTakeTheFormatsExtension() {
+        let rows = [SessionExportRow(parts: [10 ... 20], name: "Riff", kind: .music, on: true),
+                    SessionExportRow(parts: [0 ... 5, 30 ... 40], name: "Groove", kind: .music, on: true)]
+        let joined = SessionExport.sharePieces(rows, joined: true, name: "Monday session", extension: "flac")
+        XCTAssertEqual(joined.map(\.file), ["Monday session.flac"])
+        // The joined file plays the parts in the order they were played.
+        XCTAssertEqual(joined[0].parts, [0 ... 5, 10 ... 20, 30 ... 40])
+        XCTAssertEqual(SessionExport.sharePieces(rows, joined: false, name: "x", extension: "mp3").map(\.file), ["01 Riff.mp3", "02 Groove.mp3"])
+        XCTAssertEqual(SessionExport.sharePieces([rows[0]], joined: false, name: "x", extension: "m4a").map(\.file), ["Riff.m4a"])
     }
 
     func testLettersFollowTheParts() {
@@ -183,12 +196,12 @@ final class SessionAlbumTests: XCTestCase {
         let rows = studio.exportRows()
         XCTAssertEqual(rows.filter(\.on).count, 2, "\(rows)")
         let request = SessionExportRequest(name: "Monday session", rows: rows, sleeve: SessionSleeve(style: .stripes, seed: 1), cover: nil,
-                                           place: nil, photos: [])
+                                           place: nil, photos: [], format: .mp3)
         var steps: [Int] = []
         let album = try await studio.exportAlbum(request) { done, _ in steps.append(done) }
         XCTAssertEqual(steps.last, 2)
         XCTAssertEqual(album.folder, "Sessions/Monday session")
-        XCTAssertEqual(album.tracks.map(\.file), ["01 Track 1.m4a", "02 Track 2.m4a"])
+        XCTAssertEqual(album.tracks.map(\.file), ["01 Track 1.mp3", "02 Track 2.mp3"])
         let folder = root.appending(path: album.folder)
         let first = folder.appending(path: album.tracks[0].file)
         let tags = try await TagEdit.read(first)
@@ -197,6 +210,10 @@ final class SessionAlbumTests: XCTestCase {
         XCTAssertEqual(tags.track, 1)
         XCTAssertEqual(tags.trackCount, 2)
         XCTAssertEqual(tags.session, studio.recordingID)
+        // The library finds the album by the session id in the MP3's tag.
+        let song = await Library.readTags(first, id: "local:x", source: .local(path: "x"))
+        XCTAssertEqual(song.session, studio.recordingID)
+        XCTAssertEqual(song.trackNumber, 1)
         // The first jam is music for most of its seconds.
         XCTAssertGreaterThan((album.tracks[0].kinds ?? "").filter { $0 == "m" }.count, 20)
         XCTAssertEqual(studio.sessionAlbum, album)
@@ -205,12 +222,18 @@ final class SessionAlbumTests: XCTestCase {
         var fewer = studio.exportRows()
         XCTAssertEqual(fewer.map(\.on), rows.map(\.on))
         fewer[0].on = false
+        // It is written lossless this time (FLAC where the device encodes it), and the MP3 files of the first save go.
+        let lossless = SessionFormat(codec: SessionFormat.codecs.contains(.flac) ? .flac : .alac, kbps: 192)
         let updated = try await studio.exportAlbum(SessionExportRequest(name: "Monday session", rows: fewer, sleeve: album.sleeve, cover: nil,
-                                                                        place: nil, photos: [])) { _, _ in }
+                                                                        place: nil, photos: [], format: lossless)) { _, _ in }
         XCTAssertEqual(updated.folder, album.folder)
-        XCTAssertEqual(updated.tracks.map(\.file), ["01 Track 2.m4a"])
+        let file = "01 Track 2.\(lossless.fileExtension)"
+        XCTAssertEqual(updated.tracks.map(\.file), [file])
         let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { !$0.hasPrefix(".") }.sorted()
-        XCTAssertEqual(files, ["01 Track 2.m4a"])
+        XCTAssertEqual(files, [file])
+        let track = await Library.readTags(folder.appending(path: file), id: "local:y", source: .local(path: "y"))
+        XCTAssertEqual(track.session, studio.recordingID)
+        XCTAssertEqual(track.album, "Monday session")
         // The recording stays as it was, with the album in its project file.
         let saved = try XCTUnwrap(RecordingProjectFile.load(folders.project(try XCTUnwrap(UUID(uuidString: studio.recordingID ?? "")))))
         XCTAssertEqual(saved.album?.tracks.count, 1)

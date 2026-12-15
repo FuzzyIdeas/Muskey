@@ -1,4 +1,3 @@
-import AVFoundation
 import Foundation
 
 /// The mock's album: the rows and sleeves of its lanes, and an export that takes a moment for each track without
@@ -28,24 +27,30 @@ extension MockRecordingStudio: SessionAlbumStudio {
                                         date: recordedAt ?? Date())
     }
 
-    /// A second of silence for each file, so the share sheet has real files to offer.
-    func shareFiles(_ rows: [SessionExportRow], joined: Bool, name: String, progress: @escaping @MainActor (Int, Int) -> Void) async throws -> [URL] {
+    var recordingShape: (rate: Double, channels: Int) { (48000, 1) }
+
+    /// A second of quiet tone for each file, written by the same encoders as the real studio's, so the share sheet has
+    /// real files of the format to offer.
+    func shareFiles(_ rows: [SessionExportRow], joined: Bool, name: String, format: SessionFormat,
+                    progress: @escaping @MainActor (Int, Int) -> Void) async throws -> [URL] {
         let rows = rows.filter(\.on)
         guard !rows.isEmpty else { throw StudioMixdown.Failure.nothingRecorded }
-        let pieces = SessionExport.sharePieces(rows, joined: joined, name: name)
+        let pieces = SessionExport.sharePieces(rows, joined: joined, name: name, extension: format.fileExtension)
         let folder = try SessionExport.shareFolder()
         var urls: [URL] = []
         for (i, piece) in pieces.enumerated() {
             progress(i, pieces.count)
             try? await Task.sleep(for: .milliseconds(300))
             let url = folder.appendingPathComponent(piece.file)
-            let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 2,
-                                           AVEncoderBitRateKey: SessionExport.shareBitRate]
-            let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
-            if let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 44100) {
-                buffer.frameLength = 44100
-                try file.write(from: buffer)
-            }
+            try await Task.detached(priority: .userInitiated) {
+                let rate = 48000.0, frames = 48000
+                let samples = UnsafeMutablePointer<Float>.allocate(capacity: frames)
+                defer { samples.deallocate() }
+                for f in 0 ..< frames { samples[f] = 0.1 * sin(Float(f) * 2 * .pi * 220 / Float(rate)) }
+                let lane = RenderLane(volume: 1, pieces: [RenderPiece(start: 0, frames: Int64(frames), samples: samples)])
+                try StudioMixdown.write([lane], cut: StudioCut.whole(0 ..< Int64(frames)), rate: rate, to: url, format: format)
+            }.value
+            try? await SessionExport.tag(TagEdit.Change(title: piece.name, album: name), file: url, format: format)
             urls.append(url)
         }
         progress(pieces.count, pieces.count)
@@ -55,7 +60,7 @@ extension MockRecordingStudio: SessionAlbumStudio {
     func exportAlbum(_ request: SessionExportRequest, progress: @escaping @MainActor (Int, Int) -> Void) async throws -> SessionAlbum {
         let rows = request.rows.filter(\.on)
         guard !rows.isEmpty else { throw StudioMixdown.Failure.nothingRecorded }
-        let names = SessionExport.fileNames(rows.map(\.name))
+        let names = SessionExport.fileNames(rows.map(\.name), extension: request.format.fileExtension)
         for i in rows.indices {
             progress(i, rows.count)
             try? await Task.sleep(for: .milliseconds(400))

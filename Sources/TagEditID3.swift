@@ -115,6 +115,15 @@ enum ID3Tag {
                 added.append(Frame(id: "TXXX", flags: [0, 0], body: [0] + Array(TagEdit.shelfKey.utf8) + [0] + Array(mark.rawValue.utf8)))
             }
         }
+        // The session that the song is a track of, the same way. Its id is a UUID, so Latin-1 holds it.
+        var dropsSession = false
+        if let session = change.session {
+            dropsSession = true
+            let value = TagEdit.clean(session)
+            if !value.isEmpty, let latin = value.data(using: .isoLatin1) {
+                added.append(Frame(id: "TXXX", flags: [0, 0], body: [0] + Array(TagEdit.sessionKey.utf8) + [0] + [UInt8](latin)))
+            }
+        }
         if let cover = change.cover {
             removed.insert("APIC")
             if !cover.isEmpty {
@@ -124,7 +133,12 @@ enum ID3Tag {
                 added.append(Frame(id: "APIC", flags: [0, 0], body: body))
             }
         }
-        frames = frames.filter { !removed.contains($0.id) && !(dropsMark && $0.id == "TXXX" && userTextName($0) == TagEdit.shelfKey) } + added
+        frames = frames.filter { frame in
+            guard !removed.contains(frame.id) else { return false }
+            guard frame.id == "TXXX" else { return true }
+            let name = userTextName(frame)
+            return !(dropsMark && name == TagEdit.shelfKey) && !(dropsSession && name == TagEdit.sessionKey)
+        } + added
         let tag = build(major: major, frames: frames, room: parsed?.room)
         var out = Data(tag)
         out.append(data[(parsed?.end ?? 0)...])
