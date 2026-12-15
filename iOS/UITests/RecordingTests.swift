@@ -201,7 +201,55 @@ final class RecordingTransportTests: RecordingTestCase {
         let go = app.buttons["share-go"]
         XCTAssertTrue(go.appears(within: 3))
         XCTAssertTrue(element("share-format").exists)
+        // MP3 192 kbps is picked at first, with AAC 160 kbps beside it, and the button shows the length and the size.
+        let mp3 = app.buttons["share-format-mp3"], aac = app.buttons["share-format-aac"]
+        XCTAssertTrue(mp3.exists)
+        XCTAssertTrue(aac.exists)
+        XCTAssertTrue(mp3.isSelected)
+        XCTAssertTrue(element("share-count").label.hasSuffix("MB"), element("share-count").label)
         shot("share-sheet")
+
+        // A tap on a row's name unticks it, and a second tap ticks it again.
+        let row = app.buttons["share-row-0"]
+        XCTAssertTrue(row.exists)
+        let ticked = row.isSelected
+        row.tap()
+        XCTAssertTrue(poll(2) { row.isSelected != ticked })
+        row.tap()
+        XCTAssertTrue(poll(2) { row.isSelected == ticked })
+        // A tap on its waveform plays the track, and a second tap pauses it.
+        let wave = app.buttons["share-wave-0"]
+        wave.tap()
+        XCTAssertTrue(poll(2) { wave.label.hasPrefix("Pause") }, wave.label)
+        wave.tap()
+        XCTAssertTrue(poll(2) { wave.label.hasPrefix("Play") }, wave.label)
+
+        // Two ticked tracks or more offer one joined file or one file per track.
+        if app.buttons["share-joined"].exists {
+            XCTAssertTrue(app.buttons["share-joined"].isSelected)
+            app.buttons["share-separate"].tap()
+            XCTAssertTrue(poll(2) { self.app.buttons["share-separate"].isSelected })
+        }
+
+        aac.tap()
+        XCTAssertTrue(poll(2) { aac.isSelected && !mp3.isSelected })
+        // Other formats opens the codec and the bitrate. A lossless format shows as a third choice and has no bitrate.
+        app.buttons["share-format-more"].tap()
+        let codec = app.segmentedControls["share-codec"]
+        XCTAssertTrue(codec.appears(within: 2))
+        XCTAssertTrue(element("share-bitrate").exists)
+        codec.buttons["ALAC"].tap()
+        let other = app.buttons["share-format-other"]
+        XCTAssertTrue(other.appears(within: 2))
+        XCTAssertTrue(other.isSelected)
+        XCTAssertFalse(aac.isSelected)
+        XCTAssertTrue(element("share-bitrate").disappears(within: 2))
+        shot("share-sheet-other-format")
+        // Back on MP3 at the bitrate it had, the large choice is picked again and the third one goes.
+        codec.buttons["MP3"].tap()
+        XCTAssertTrue(other.disappears(within: 2))
+        XCTAssertTrue(poll(2) { mp3.isSelected })
+
         app.buttons["share-close"].tap()
         waitUntilGone(go)
     }
