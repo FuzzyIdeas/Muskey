@@ -74,6 +74,8 @@ struct ProjectState: Codable, Equatable, Sendable {
     var keptKinds: [SoundKind]?
     /// Spans that Join made into one track: the kept parts inside a span are one track. Nil before the first Join.
     var joins: [ClosedRange<Double>]?
+    /// Times where Split broke a track, between two of its parts. Nil before the first Split.
+    var splits: [Double]?
     /// The names given to tracks and parts, each at the time in the middle of what it named when it was named.
     var names: [ProjectName]?
 }

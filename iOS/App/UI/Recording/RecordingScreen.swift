@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// A pill at the bottom of the recording screen after an action that can't be seen otherwise: Lane deleted and
-/// Recording deleted with Undo, Saved in Recordings.
+/// Recording deleted with Undo.
 struct RecordingToast: Identifiable {
     let id = UUID()
     var text: String
@@ -703,7 +703,7 @@ private struct ClockMarkButton: View {
     }
 }
 
-/// The pill over the top of the dock: Lane deleted and Recording deleted with Undo, Saved in Recordings.
+/// The pill over the top of the dock: Lane deleted and Recording deleted with Undo.
 private struct RecordingToastView: View {
     let state: RecordingScreenState
 

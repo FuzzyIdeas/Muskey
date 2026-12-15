@@ -168,7 +168,9 @@ final class RecordingTransportTests: RecordingTestCase {
         XCTAssertTrue(go.appears(within: 4))
         XCTAssertEqual(app.textFields["export-name"].value as? String, "Hallway take")
         go.tap()
-        wait(for: "Show album", in: "export-go", timeout: 8)
+        // Show album after an album was written, Saved when the short recording has no music track to write.
+        let done = expectation(for: NSPredicate(format: "label == 'Show album' OR label == 'Saved'"), evaluatedWith: go)
+        wait(for: [done], timeout: 8)
         shot("saved")
         app.buttons["export-close"].tap()
         XCTAssertTrue(app.textFields["session-name"].appears(within: 3))

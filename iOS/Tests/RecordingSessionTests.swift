@@ -221,6 +221,79 @@ final class RecordingSessionTests: XCTestCase {
         XCTAssertNil(StudioSound.partName(40 ... 50, names: names))
     }
 
+    // MARK: Tracks found in the playing
+
+    /// Makes the quiet cells in `range` (in seconds) a rest inside the playing: under the silence level, with the
+    /// classifier still hearing music.
+    private func makeRest(_ analysis: inout RecordingAnalysis, _ range: Range<Double>) {
+        for i in Int(range.lowerBound / RecordingAnalysis.cell) ..< Int(range.upperBound / RecordingAnalysis.cell) {
+            analysis.music[i] = 0.8
+            analysis.silence[i] = 0.2
+        }
+    }
+
+    private func tracks(_ sound: RecordingAnalysis, splits: [Double] = []) -> [StudioTrack] {
+        StudioSound.tracks(lanes: [sound], kept: sound.regions(), joins: [], splits: splits, names: [])
+    }
+
+    func testRestsInsideThePlayingStayInThePart() {
+        var sound = analysis([(.music, 10), (.silence, 5), (.music, 10), (.silence, 5), (.music, 10)])
+        assertRanges(sound.regions(), [0 ... 10, 15 ... 25, 30 ... 40])
+        // Notes dying away under the silence level, which the classifier still scores as music.
+        makeRest(&sound, 10 ..< 15)
+        assertRanges(sound.regions(), [0 ... 25, 30 ... 40])
+        // The session view's parts are cut from the same rule, so what it shows is what plays.
+        XCTAssertEqual(sound.parts(merging: StudioSession.merge).filter(\.included).map(\.range), [0 ... 25, 30 ... 40])
+        // Longer than 8 seconds, it is a pause.
+        var long = analysis([(.music, 10), (.silence, 10), (.music, 10)])
+        makeRest(&long, 10 ..< 20)
+        assertRanges(long.regions(), [0 ... 10, 20 ... 30])
+        // Talk in it makes it a pause too.
+        var talk = analysis([(.music, 10), (.speech, 2), (.silence, 3), (.music, 10)])
+        makeRest(&talk, 12 ..< 15)
+        assertRanges(talk.regions(), [0 ... 10, 15 ... 25])
+    }
+
+    func testTracksBreakOnlyAtRealPauses() {
+        // Noodling for 30 seconds, a pause of a few seconds, then a song: two tracks.
+        XCTAssertEqual(tracks(analysis([(.music, 30), (.silence, 6), (.music, 70)])).map(\.parts.count), [1, 1])
+        // Three seconds of quiet between two halves of a song keep it one track, without the quiet.
+        let song = tracks(analysis([(.music, 60), (.silence, 3), (.music, 60)]))
+        XCTAssertEqual(song.map(\.parts.count), [2])
+        XCTAssertEqual(song[0].length, 120, accuracy: 0.01)
+        // Six seconds of handling noise are no pause either.
+        XCTAssertEqual(tracks(analysis([(.music, 40), (.noise, 6), (.music, 40)])).count, 1)
+        // A few words between takes are.
+        XCTAssertEqual(tracks(analysis([(.music, 40), (.speech, 3), (.music, 40)])).count, 2)
+    }
+
+    func testNoTrackIsAFewSecondsLong() {
+        // An 8 second bit between two songs joins one of them.
+        let bit = tracks(analysis([(.music, 40), (.silence, 6), (.music, 8), (.silence, 6), (.music, 40)]))
+        XCTAssertEqual(bit.count, 2)
+        XCTAssertEqual(bit.map(\.parts.count).reduce(0, +), 3)
+        XCTAssertTrue(bit.allSatisfy { $0.length >= StudioSession.shortestTrack }, "\(bit.map(\.length))")
+        // A 20 second take joins the song across the shorter pause.
+        let take = tracks(analysis([(.music, 60), (.silence, 6), (.music, 20), (.silence, 25), (.music, 60)]))
+        XCTAssertEqual(take.map(\.length), [80, 60])
+        // Between long silences, it stays a track of its own.
+        let alone = tracks(analysis([(.music, 60), (.silence, 25), (.music, 20), (.silence, 25), (.music, 60)]))
+        XCTAssertEqual(alone.map(\.length), [60, 20, 60])
+        // Many short bits in a row, with pauses between them, make one track rather than many.
+        var runs: [(SoundKind, Double)] = []
+        for _ in 0 ..< 8 { runs += [(.music, 5), (.silence, 5)] }
+        XCTAssertEqual(tracks(analysis(runs)).count, 1)
+    }
+
+    func testSplitBreaksAtTheLongestPause() throws {
+        let sound = analysis([(.music, 40), (.silence, 3), (.music, 40), (.noise, 2.5), (.music, 40)])
+        let track = try XCTUnwrap(tracks(sound).first)
+        XCTAssertEqual(track.parts.count, 3)
+        let cut = try XCTUnwrap(StudioSound.splitTime(of: track, lanes: [sound]))
+        XCTAssertEqual(cut, 41.5, accuracy: 0.01)
+        XCTAssertEqual(tracks(sound, splits: [cut]).map(\.parts.count), [1, 2])
+    }
+
     // MARK: Playing some parts
 
     func testPlayOnlySkipsTheTimeBetweenTheParts() async throws {
@@ -260,7 +333,7 @@ final class RecordingSessionTests: XCTestCase {
 
     func testKindsJoinsAndNamesAreSaved() async throws {
         let studio = await makeStudio()
-        record(studio, [(4, 0.6), (3, 0.2), (4, 0.6)])
+        record(studio, [(35, 0.6), (12, 0.2), (35, 0.6)])
         XCTAssertEqual(studio.tracks.count, 2)
         let lane = try XCTUnwrap(studio.lanes.first?.id)
         let id = try XCTUnwrap(studio.recordingID.flatMap(UUID.init(uuidString:)))
@@ -278,6 +351,7 @@ final class RecordingSessionTests: XCTestCase {
         XCTAssertEqual(studio.tracks.count, 2)
         XCTAssertEqual(studio.tracks.first?.title, "Warm-up")
         XCTAssertEqual(try saved().joins ?? [], [])
+        XCTAssertEqual(try saved().splits?.count, 1)
         XCTAssertEqual(try saved().names?.first?.name, "Warm-up")
 
         studio.setKept(.speech, true)
@@ -285,7 +359,7 @@ final class RecordingSessionTests: XCTestCase {
         XCTAssertEqual(studio.tracks.count, 1, "the speech between them is kept too")
         XCTAssertEqual(try saved().keptKinds, [.music, .speech])
         // A tap on the speech leaves it out again, while speech stays kept elsewhere.
-        studio.setPart(of: lane, 4 ... 7, kept: false)
+        studio.setPart(of: lane, 35 ... 47, kept: false)
         XCTAssertEqual(studio.tracks.count, 2)
         // Turning a kind on or off drops the taps on its parts.
         studio.setKept(.speech, false)

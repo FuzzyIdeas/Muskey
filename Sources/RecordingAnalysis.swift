@@ -36,6 +36,8 @@ struct RecordingAnalysis: Codable, Equatable {
     static let cell = 0.25
     /// Music shorter than this is left out, and a gap in music shorter than this is filled.
     static let shortest = 2.0
+    /// The longest rest inside the playing (see `isRest`) that a part keeps, in seconds.
+    static let longestRest = 8.0
 
     var rate: Double
     var levels: [Float] = []
@@ -115,15 +117,16 @@ struct RecordingAnalysis: Codable, Equatable {
     func included() -> [Bool] {
         let count = levels.count
         let kept = Set(SoundKind.allCases.filter(keeps))
-        var keep = kinds().map { kept.contains($0) }
+        let kinds = kinds()
+        var keep = kinds.map { kept.contains($0) }
         let short = Int(Self.shortest / Self.cell)
-        // Gaps first, so two parts of a song with a breath between them stay one part.
+        // Gaps first, so two parts of a song with a breath or a rest between them stay one part.
         var i = 0
         while i < count {
             guard !keep[i] else { i += 1; continue }
             var j = i
             while j < count, !keep[j] { j += 1 }
-            if i > 0, j < count, j - i < short { for k in i ..< j { keep[k] = true } }
+            if i > 0, j < count, j - i < short || isRest(i ..< j, kinds: kinds) { for k in i ..< j { keep[k] = true } }
             i = j
         }
         i = 0
@@ -143,6 +146,22 @@ struct RecordingAnalysis: Codable, Equatable {
             for k in keep.indices where k < unrecorded.count && unrecorded[k] { keep[k] = false }
         }
         return keep
+    }
+
+    /// A quiet stretch between kept parts that is a rest inside the playing, such as notes that die away under the
+    /// silence level: at most `longestRest` seconds, with less than a second of talk in it, and scored as music by the
+    /// classifier on average. A part keeps its rests, so a song isn't cut into pieces at its quiet moments.
+    private func isRest(_ cells: Range<Int>, kinds: [SoundKind]) -> Bool {
+        guard cells.count <= Int(Self.longestRest / Self.cell) else { return false }
+        var scored = 0, talk = 0
+        var total: Float = 0
+        for k in cells {
+            if kinds[k] == .speech { talk += 1 }
+            guard music[k] >= 0 else { continue }
+            scored += 1
+            total += music[k]
+        }
+        return talk < Int(1 / Self.cell) && scored > 0 && total / Float(scored) >= sensitivity.musicScore * 0.8
     }
 
     /// The run of cells left out of the key around `time`, nil when that cell is used for the key.

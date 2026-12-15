@@ -63,6 +63,7 @@ final class MockRecordingStudio: RecordingStudio {
     /// The kinds kept whole, the Joins and the names of a long recording (MockRecordingStudio+Session.swift).
     var kindsKept: [SoundKind]?
     var joins: [ClosedRange<Double>] = []
+    var splits: [Double] = []
     var names: [ProjectName] = []
     /// How far listening for the long session's instruments got (MockRecordingStudio+Instruments.swift).
     var instrumentListening: InstrumentListening = .idle

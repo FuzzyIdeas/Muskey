@@ -24,18 +24,24 @@ extension MockRecordingStudio {
         unsaved = true
     }
 
-    var tracks: [StudioTrack] { StudioSound.tracks(kept: kept, joins: joins, names: names) }
+    private var laneAnalyses: [RecordingAnalysis] { lanes.compactMap { analysis(of: $0.id) } }
+
+    var tracks: [StudioTrack] { StudioSound.tracks(lanes: laneAnalyses, kept: kept, joins: joins, splits: splits, names: names) }
 
     func joinTrack(at time: TimeInterval) {
         let tracks = tracks
         guard let i = tracks.firstIndex(where: { $0.range.contains(time) }), i + 1 < tracks.count else { return }
-        joins = StudioSound.merge(joins + [tracks[i].range.lowerBound ... tracks[i + 1].range.upperBound])
+        let span = tracks[i].range.lowerBound ... tracks[i + 1].range.upperBound
+        joins = StudioSound.merge(joins + [span])
+        splits.removeAll { span.contains($0) }
         unsaved = true
     }
 
     func splitTrack(at time: TimeInterval) {
-        guard let track = tracks.first(where: { $0.range.contains(time) }), track.joined else { return }
-        joins.removeAll { $0.lowerBound < track.range.upperBound && track.range.lowerBound < $0.upperBound }
+        guard let track = tracks.first(where: { $0.range.contains(time) }),
+              let cut = StudioSound.splitTime(of: track, lanes: laneAnalyses) else { return }
+        joins.removeAll { $0.lowerBound < cut && cut < $0.upperBound }
+        splits = (splits + [cut]).sorted()
         unsaved = true
     }
 

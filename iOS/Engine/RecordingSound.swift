@@ -10,6 +10,15 @@ import Foundation
 enum StudioSession {
     /// Seconds under which a run of one kind joins the part around it, when both are kept or both are left out.
     static let merge = 45.0
+    /// The pause, in seconds as `StudioSound.pauseWeights` counts them, from which a break between kept parts can
+    /// start a new track.
+    static let pause = 4.0
+    /// A pause this long keeps a short track on its own.
+    static let longPause = 20.0
+    /// A track shorter than this always joins a neighbour.
+    static let shortestTrack = 15.0
+    /// A track shorter than this joins a neighbour unless long pauses surround it.
+    static let track = 30.0
 }
 
 enum StudioSound {
@@ -98,19 +107,27 @@ enum StudioSound {
         }
     }
 
-    /// The tracks of a long recording: each kept part is a track, and the kept parts inside a span that Join made are
-    /// one track, without the time between them. A name given at a time inside a track names it.
-    static func tracks(kept: [ClosedRange<Double>], joins: [ClosedRange<Double>], names: [ProjectName]) -> [StudioTrack] {
+    /// The tracks of a long recording, made of the kept parts without the time between them. Two parts are one track
+    /// unless one of `cuts` falls between them (every break cuts while `cuts` is nil), and the parts inside a span that
+    /// Join made are always one track. A name given at a time inside a track names it.
+    static func tracks(kept: [ClosedRange<Double>], joins: [ClosedRange<Double>], cuts: [Double]? = nil,
+                       names: [ProjectName]) -> [StudioTrack] {
         let spans = merge(joins)
         var groups: [[ClosedRange<Double>]] = []
-        var groupSpan: ClosedRange<Double>?
         for part in kept {
-            let span = spans.first { $0.lowerBound < part.upperBound && part.lowerBound < $0.upperBound }
-            if let span, let current = groupSpan, span == current, !groups.isEmpty {
+            guard let last = groups.last?.last else {
+                groups.append([part])
+                continue
+            }
+            let joined = spans.contains { span in
+                span.lowerBound < last.upperBound && last.lowerBound < span.upperBound
+                    && span.lowerBound < part.upperBound && part.lowerBound < span.upperBound
+            }
+            let cut = cuts?.contains { last.upperBound <= $0 && $0 <= part.lowerBound } ?? true
+            if joined || !cut {
                 groups[groups.count - 1].append(part)
             } else {
                 groups.append([part])
-                groupSpan = span
             }
         }
         let trackNames = names.filter(\.track)
@@ -119,6 +136,90 @@ enum StudioSound {
             let name = trackNames.first { range.contains($0.time) }?.name
             return StudioTrack(number: index + 1, name: name, range: range, parts: parts)
         }
+    }
+
+    /// How much each quarter second counts as a pause between tracks: nothing where a lane plays music, two where
+    /// someone talks (talk between takes is the clearest sign of a new one), one where it is silent and a half where
+    /// it is noise, such as an instrument being handled. A quarter second that no lane recorded counts as silence.
+    static func pauseWeights(_ lanes: [RecordingAnalysis]) -> [Float] {
+        let count = lanes.map(\.levels.count).max() ?? 0
+        var heard = [Set<SoundKind>](repeating: [], count: count)
+        for lane in lanes {
+            for (i, kind) in lane.kinds().enumerated() {
+                if let unrecorded = lane.unrecorded, i < unrecorded.count, unrecorded[i] { continue }
+                heard[i].insert(kind)
+            }
+        }
+        return heard.map { kinds in
+            kinds.contains(.music) ? 0 : kinds.contains(.speech) ? 2 : kinds.contains(.noise) ? 0.5 : 1
+        }
+    }
+
+    /// Where the tracks of a long recording break, at the middle of the time between two kept parts. A break needs a
+    /// real pause of `StudioSession.pause` seconds as `pauseWeights` counts them, so a few seconds of handling or a
+    /// word between phrases never starts a track. Then a track shorter than `StudioSession.shortestTrack` joins its
+    /// neighbour across the shorter pause, and one shorter than `StudioSession.track` does the same unless the
+    /// pauses on both of its sides are `StudioSession.longPause` or longer, as for a short take between long silences.
+    static func trackCuts(kept: [ClosedRange<Double>], weights: [Float]) -> [Double] {
+        guard let first = kept.first else { return [] }
+        func pause(_ from: Double, _ to: Double) -> Double { Self.pause(weights, from: from, to: to) }
+        func length(_ part: ClosedRange<Double>) -> Double { part.upperBound - part.lowerBound }
+        var groups: [(parts: [ClosedRange<Double>], length: Double)] = [([first], length(first))]
+        // breaks[i] is the pause between groups[i] and groups[i + 1].
+        var breaks: [Double] = []
+        for part in kept.dropFirst() {
+            let gap = pause(groups[groups.count - 1].parts.last!.upperBound, part.lowerBound)
+            if gap < StudioSession.pause {
+                groups[groups.count - 1].parts.append(part)
+                groups[groups.count - 1].length += length(part)
+            } else {
+                breaks.append(gap)
+                groups.append(([part], length(part)))
+            }
+        }
+        // Each pass joins the shortest track that is too short, so at most one pass for each break.
+        for _ in 0 ..< breaks.count {
+            var pick: (group: Int, across: Int)?
+            for (i, group) in groups.enumerated() where group.length < StudioSession.track {
+                let sides = [i > 0 ? i - 1 : nil, i < breaks.count ? i : nil].compactMap { $0 }
+                    .filter { group.length < StudioSession.shortestTrack || breaks[$0] < StudioSession.longPause }
+                guard let across = sides.min(by: { breaks[$0] < breaks[$1] }) else { continue }
+                if pick == nil || group.length < groups[pick!.group].length { pick = (i, across) }
+            }
+            guard let pick else { break }
+            groups[pick.across].parts += groups[pick.across + 1].parts
+            groups[pick.across].length += groups[pick.across + 1].length
+            groups.remove(at: pick.across + 1)
+            breaks.remove(at: pick.across)
+        }
+        return zip(groups, groups.dropFirst()).map { ($0.parts.last!.upperBound + $1.parts.first!.lowerBound) / 2 }
+    }
+
+    /// The pause between two times, in seconds as `pauseWeights` counts them.
+    static func pause(_ weights: [Float], from: Double, to: Double) -> Double {
+        let a = max(0, Int((from / RecordingAnalysis.cell).rounded()))
+        let b = min(weights.count, Int((to / RecordingAnalysis.cell).rounded()))
+        return a < b ? Double(weights[a ..< b].reduce(0, +)) * RecordingAnalysis.cell : 0
+    }
+
+    /// The tracks of a recording's lanes: cut where `trackCuts` finds a break in what the lanes heard, and where Split
+    /// broke a track.
+    static func tracks(lanes: [RecordingAnalysis], kept: [ClosedRange<Double>], joins: [ClosedRange<Double>], splits: [Double],
+                       names: [ProjectName]) -> [StudioTrack] {
+        let cuts = trackCuts(kept: kept, weights: pauseWeights(lanes)) + splits
+        return tracks(kept: kept, joins: joins, cuts: cuts, names: names)
+    }
+
+    /// Where Split breaks a track of several parts: in the middle of the longest pause between them, the longest time
+    /// between them when the pauses are equal.
+    static func splitTime(of track: StudioTrack, lanes: [RecordingAnalysis]) -> Double? {
+        let weights = pauseWeights(lanes)
+        let gaps = zip(track.parts, track.parts.dropFirst()).map { ($0.upperBound, $1.lowerBound) }
+        let best = gaps.max { a, b in
+            let pa = pause(weights, from: a.0, to: a.1), pb = pause(weights, from: b.0, to: b.1)
+            return pa != pb ? pa < pb : a.1 - a.0 < b.1 - b.0
+        }
+        return best.map { ($0.0 + $0.1) / 2 }
     }
 
     /// The names given to parts: the first name at a time inside each part.

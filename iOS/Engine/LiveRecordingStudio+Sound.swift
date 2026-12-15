@@ -126,21 +126,28 @@ extension LiveRecordingStudio {
         edit(lane) { $0.set(range, included: kept) }
     }
 
+    private var laneAnalyses: [RecordingAnalysis] { project?.state.lanes.compactMap { analysis(of: $0.id) } ?? [] }
+
     var tracks: [StudioTrack] {
         guard let file = project else { return [] }
-        return StudioSound.tracks(kept: kept, joins: file.state.joins ?? [], names: file.state.names ?? [])
+        return StudioSound.tracks(lanes: laneAnalyses, kept: kept, joins: file.state.joins ?? [], splits: file.state.splits ?? [],
+                                  names: file.state.names ?? [])
     }
 
     func joinTrack(at time: TimeInterval) {
         let tracks = tracks
         guard let i = tracks.firstIndex(where: { $0.range.contains(time) }), i + 1 < tracks.count, var file = project else { return }
-        file.state.joins = StudioSound.merge((file.state.joins ?? []) + [tracks[i].range.lowerBound ... tracks[i + 1].range.upperBound])
+        let span = tracks[i].range.lowerBound ... tracks[i + 1].range.upperBound
+        file.state.joins = StudioSound.merge((file.state.joins ?? []) + [span])
+        file.state.splits = file.state.splits?.filter { !span.contains($0) }
         changeParts(file)
     }
 
     func splitTrack(at time: TimeInterval) {
-        guard let track = tracks.first(where: { $0.range.contains(time) }), track.joined, var file = project else { return }
-        file.state.joins = (file.state.joins ?? []).filter { !($0.lowerBound < track.range.upperBound && track.range.lowerBound < $0.upperBound) }
+        guard let track = tracks.first(where: { $0.range.contains(time) }), var file = project,
+              let cut = StudioSound.splitTime(of: track, lanes: laneAnalyses) else { return }
+        file.state.joins = file.state.joins?.filter { !($0.lowerBound < cut && cut < $0.upperBound) }
+        file.state.splits = ((file.state.splits ?? []) + [cut]).sorted()
         changeParts(file)
     }
 
