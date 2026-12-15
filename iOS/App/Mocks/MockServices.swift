@@ -53,6 +53,14 @@ enum MockServices {
         }
         if ProcessInfo.processInfo.arguments.contains("--synced-folder") { syncedFolder(model) }
         if ProcessInfo.processInfo.arguments.contains("--shelves") { shelves(model) }
+        // `--session-track` (with `--scenario=library`) plays Slow blues of the Monday session album on the lyrics face,
+        // which shows a session track as lines.
+        if ProcessInfo.processInfo.arguments.contains("--session-track"),
+           let song = model.library.localSongs.first(where: { $0.session != nil && $0.trackNumber == 2 }) {
+            Task { await model.player.play(song, context: .album(id: song.albumID)) }
+            model.face = .player
+            model.discFace = .lyrics
+        }
         // `--album-order=smart|random` opens the songs face with the albums in that order, as a column of sleeves.
         if let order = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--album-order=") })
             .flatMap({ AlbumOrder(rawValue: String($0.dropFirst(14))) }) {
