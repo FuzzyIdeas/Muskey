@@ -54,10 +54,17 @@ struct RecordingTime: View {
     var body: some View {
         Group {
             if state.running {
-                // A timer text takes all the width it is offered, so it gets the width of the longest time it can show
-                // before the next update.
-                Text(timerInterval: state.timerRange, pauseTime: nil, countsDown: false, showsHours: true)
-                    .frame(width: Self.width(time: state.time(at: Date()), fontSize: fontSize), alignment: .leading)
+                // A timer text takes all the width it is offered. It gets the width of a hidden sample of the longest
+                // time it can show before the next update, drawn in the same font, since the Lock Screen draws digits a
+                // little wider than UIKit measures them, and wider again with Bold Text.
+                Text(Self.sample(time: state.time(at: Date())))
+                    .fixedSize()
+                    .hidden()
+                    .padding(.trailing, fontSize * 0.08)
+                    .overlay(alignment: .leading) {
+                        Text(timerInterval: state.timerRange, pauseTime: nil, countsDown: false, showsHours: true)
+                            .multilineTextAlignment(.leading)
+                    }
             } else {
                 Text(Self.text(state.elapsed))
                     .fixedSize()
@@ -67,9 +74,8 @@ struct RecordingTime: View {
         .monospacedDigit()
         .foregroundStyle(surface.palette.ink)
         .lineLimit(1)
-        // Never cut short: a time wider than its measured width is drawn smaller.
+        // Drawn smaller rather than cut short, when an update comes too late for a wider time.
         .minimumScaleFactor(0.6)
-        .multilineTextAlignment(.leading)
     }
 
     /// The time as the timer text shows it: "1:14", or "1:02:05" from an hour.
@@ -79,13 +85,10 @@ struct RecordingTime: View {
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
     }
 
-    /// The width of "0:00", "00:00" or "0:00:00", whichever the time needs a few seconds from now, with some room to
-    /// spare: the Lock Screen draws the text a little wider than UIKit measures it, and wider again with Bold Text.
-    static func width(time: TimeInterval, fontSize: CGFloat) -> CGFloat {
-        let sample = time >= 3595 ? "0:00:00" : time >= 595 ? "00:00" : "0:00"
-        var font = UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .heavy)
-        if let rounded = font.fontDescriptor.withDesign(.rounded) { font = UIFont(descriptor: rounded, size: fontSize) }
-        return ceil((sample as NSString).size(withAttributes: [.font: font]).width * 1.08) + 2
+    /// "0:00", "00:00" or "0:00:00": the widest time that the timer can reach in the next 30 seconds, in case iOS
+    /// holds back the next update.
+    static func sample(time: TimeInterval) -> String {
+        time >= 3570 ? "0:00:00" : time >= 570 ? "00:00" : "0:00"
     }
 }
 

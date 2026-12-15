@@ -296,14 +296,14 @@ final class RecordingActivityTests: XCTestCase {
         XCTAssertEqual(playing.state, .paused)
     }
 
-    func testTimeWidthGrowsWithTheTime() {
-        let short = RecordingTime.width(time: 102, fontSize: 15)
-        let minutes = RecordingTime.width(time: 754, fontSize: 15)
-        let hours = RecordingTime.width(time: 3700, fontSize: 15)
-        XCTAssertLessThan(short, minutes)
-        XCTAssertLessThan(minutes, hours)
-        // Ahead of the next update: 9:57 already gets the width of 10:00.
-        XCTAssertEqual(RecordingTime.width(time: 597, fontSize: 15), minutes)
+    func testTimeSampleGrowsAheadOfTheTime() {
+        XCTAssertEqual(RecordingTime.sample(time: 52), "0:00")
+        XCTAssertEqual(RecordingTime.sample(time: 754), "00:00")
+        XCTAssertEqual(RecordingTime.sample(time: 3700), "0:00:00")
+        // Ahead of an update that iOS holds back: 9:35 already gets the width of 10:00.
+        XCTAssertEqual(RecordingTime.sample(time: 575), "00:00")
+        XCTAssertEqual(RecordingTime.text(52), "0:52")
+        XCTAssertEqual(RecordingTime.text(3725), "1:02:05")
     }
 
     // MARK: Renders
