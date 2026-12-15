@@ -69,7 +69,9 @@ class RecordingTestCase: XCTestCase {
             // went away since the last query fails it when its frame is read, so the frame comes from a snapshot. A
             // snapshot of an element that is gone waits two seconds for it first, and `exists` answers at once.
             guard item.exists, let frame = (try? item.snapshot())?.frame else { return }
-            if frame.isEmpty || !app.windows.firstMatch.frame.intersects(frame) || !item.isHittable { return }
+            // XCTest asks for the hit point at the frame's centre, so an element whose centre has left the window
+            // counts as gone before `isHittable` is asked.
+            if frame.isEmpty || !app.windows.firstMatch.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) || !item.isHittable { return }
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
         XCTFail("\(item) is still on screen", file: file, line: line)
@@ -265,7 +267,7 @@ final class RecordingTransportTests: RecordingTestCase {
         let trash = app.buttons["session-discard"]
         XCTAssertTrue(trash.appears(within: 4))
         trash.tap()
-        let confirm = app.alerts.buttons["Delete Recording"]
+        let confirm = app.alerts.buttons["Delete Recording"].firstMatch
         XCTAssertTrue(confirm.appears(within: 2))
         shot("stop-session-delete")
         confirm.tap()
@@ -378,7 +380,7 @@ final class RecordingTransportTests: RecordingTestCase {
         XCTAssertTrue(element("session-lane-volume-3").exists)
         shot("session-layers")
         app.buttons["session-lane-delete-3"].tap()
-        let confirm = app.alerts.buttons["Delete Layer"]
+        let confirm = app.alerts.buttons["Delete Layer"].firstMatch
         XCTAssertTrue(confirm.appears(within: 2))
         confirm.tap()
         waitUntilGone(app.buttons["session-lane-3"])
