@@ -20,6 +20,8 @@ struct SessionExportSheet: View {
     @State private var progress: (done: Int, total: Int)?
     @State private var written: SessionAlbum?
     @State private var failed = false
+    /// The row whose track a tap started, while it plays.
+    @State private var playingRow: Double?
     @FocusState private var editing: Bool
 
     private var onRows: [SessionExportRow] { rows.filter(\.on) }
@@ -47,6 +49,7 @@ struct SessionExportSheet: View {
         }
         .background(Theme.background.ignoresSafeArea())
         .task { await load() }
+        .onDisappear { stopTrack() }
         .onChange(of: sleeve.photo) { _, id in
             Task { await loadPhoto(id) }
         }
@@ -228,12 +231,23 @@ struct SessionExportSheet: View {
 
     private func trackRow(_ index: Int, _ row: SessionExportRow) -> some View {
         let number = row.on ? (rows[..<index].filter(\.on).count + 1) : nil
+        let plays = playingRow == row.id && studio.state == .playing
         return HStack(spacing: 10) {
-            Text(number.map(String.init) ?? "")
-                .font(Theme.font(13, .bold))
-                .monospacedDigit()
-                .foregroundStyle(Theme.muted)
-                .frame(width: 20, alignment: .trailing)
+            Group {
+                // The playing track shows a speaker where its number was.
+                if plays {
+                    Image(systemName: "speaker.wave.2.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color(Theme.honey))
+                        .symbolEffect(.variableColor.iterative, isActive: true)
+                } else {
+                    Text(number.map(String.init) ?? "")
+                        .font(Theme.font(13, .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.muted)
+                }
+            }
+            .frame(width: 20, alignment: .trailing)
             Image(systemName: row.kind.symbol)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(row.kind.color)
@@ -259,7 +273,28 @@ struct SessionExportSheet: View {
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 50)
+        // A tap on the row plays its track, and a second tap stops it. The switch keeps its own taps.
+        .contentShape(Rectangle())
+        .onTapGesture { togglePlay(row) }
+        .accessibilityAction(named: plays ? "Stop" : "Play") { togglePlay(row) }
         .disabled(progress != nil)
+    }
+
+    private func togglePlay(_ row: SessionExportRow) {
+        Haptics.tap()
+        if studio.state == .playing, playingRow == row.id {
+            studio.pause()
+            playingRow = nil
+            return
+        }
+        studio.play(only: row.parts, from: nil)
+        playingRow = row.id
+    }
+
+    private func stopTrack() {
+        guard playingRow != nil else { return }
+        if studio.state == .playing { studio.pause() }
+        playingRow = nil
     }
 
     private var exportButton: some View {
@@ -357,6 +392,7 @@ struct SessionExportSheet: View {
         let chosen = sleeve.style == .photo ? sleeve : SessionSleeve(style: sleeve.style, seed: sleeve.seed, photo: nil)
         let cover = SessionSleeveArt.cover(source: source, sleeve: chosen, name: albumName, photo: chosen.style == .photo ? photo : nil)
         let request = SessionExportRequest(name: albumName, rows: rows, sleeve: chosen, cover: cover, place: place, photos: photos)
+        stopTrack()
         progress = (0, onRows.count)
         Task { @MainActor in
             do {

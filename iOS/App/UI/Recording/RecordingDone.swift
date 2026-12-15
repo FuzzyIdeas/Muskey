@@ -245,6 +245,15 @@ struct TrimWave: View {
                 handle(.end, at: x(trim.upperBound), height: box.size.height, trim: trim, width: width, duration: duration)
             }
         }
+        // A part that a tap started stops when the trim changes under it, and when the panel closes (Keep recording).
+        .onChange(of: studio.trim) { stopPart() }
+        .onDisappear { stopPart() }
+    }
+
+    private func stopPart() {
+        guard playing != nil else { return }
+        if studio.state == .playing { studio.pause() }
+        playing = nil
     }
 
     private func handle(_ end: StudioWaveModel.LoopEnd, at x: CGFloat, height: CGFloat, trim: ClosedRange<TimeInterval>,
