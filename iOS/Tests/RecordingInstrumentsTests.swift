@@ -155,4 +155,13 @@ final class RecordingInstrumentsTests: XCTestCase {
         XCTAssertEqual(file.processingFormat.channelCount, 2)
         XCTAssertEqual(file.length, AVAudioFramePosition(2 * StemModelRunner.chunk))
     }
+
+    /// The names that are plural take "come in", and so does a list of names.
+    @MainActor
+    func testComesInAgreesWithTheNames() {
+        XCTAssertEqual(SessionEntranceMark.comesIn([.guitar]), "Guitar comes in")
+        XCTAssertEqual(SessionEntranceMark.comesIn([.drums]), "Drums come in")
+        XCTAssertEqual(SessionEntranceMark.comesIn([.vocals]), "Vocals come in")
+        XCTAssertEqual(SessionEntranceMark.comesIn([.bass, .piano]), "Bass and Piano come in")
+    }
 }

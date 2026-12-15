@@ -1,36 +1,71 @@
 import SwiftUI
 
-// The instruments of a long recording in the session view: the Instruments button in the top row, whose menu moves
-// the playhead to the next place where an instrument comes in, the glyphs of the instruments heard in each part, and a
-// mark above the bars where an instrument comes in after a long stretch without it (RecordingInstruments.swift).
+// The instruments of a long recording in the session view: the Instruments button among the floating controls, whose
+// menu moves the playhead to the next place where an instrument comes in, the glyphs of the instruments heard in each
+// part, and a mark above the bars where an instrument comes in after a long stretch without it
+// (RecordingInstruments.swift).
 
-/// The Instruments button: a ring fills around it while the instruments are listened for, it turns red when listening
-/// failed, and its menu holds Next for each instrument that comes in somewhere and the switch for the marks.
+/// How far detecting the instruments, or downloading their model, has come, while one of them runs.
+@MainActor
+func sessionInstrumentsProgress(_ state: SessionState) -> Double? {
+    if let download = state.instrumentDownload { return download }
+    if case let .listening(fraction) = state.studio.instrumentListening { return fraction }
+    return nil
+}
+
+/// A ring that fills around a round control, or beside a label, while `progress` runs.
+struct SessionProgressRing: View {
+    let progress: Double?
+    var width: CGFloat = 3
+
+    var body: some View {
+        if let progress {
+            Circle()
+                .trim(from: 0, to: max(0.02, progress))
+                .stroke(Color(Theme.honey), style: StrokeStyle(lineWidth: width, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .padding(width / 2)
+                .animation(.linear(duration: 0.2), value: progress)
+        }
+    }
+}
+
+/// The Instruments button: a ring fills beside its label while the instruments are detected, it turns red when
+/// detecting failed, and its menu holds Go to for each instrument that comes in somewhere and the switch for the marks.
 struct SessionInstrumentsButton: View {
     let state: SessionState
     let snapshot: SessionSnapshot
+    let glass: Namespace.ID
     @Environment(AppModel.self) private var model
-    /// The download of the Instruments model, from 0 to 1, while it runs.
-    @State private var download: Double?
 
     var body: some View {
         let listening = state.studio.instrumentListening
         let failed = listening == .failed
+        let progress = sessionInstrumentsProgress(state)
         ZStack(alignment: .topTrailing) {
             Menu {
                 menu(listening)
             } label: {
-                Image(systemName: "guitars")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(failed ? Theme.redText : Theme.ink)
-                    .frame(width: 44, height: 44)
-                    .overlay { ring(listening) }
-                    .contentShape(.circle)
+                HStack(spacing: 8) {
+                    Image(systemName: "guitars")
+                        .font(.system(size: 16, weight: .semibold))
+                    Text("Instruments")
+                        .themeFont(15, .semibold)
+                    if progress != nil {
+                        SessionProgressRing(progress: progress, width: 2.5)
+                            .frame(width: 18, height: 18)
+                            .background(Theme.muted.opacity(0.15), in: .circle)
+                    }
+                }
+                .foregroundStyle(failed ? Theme.redText : Theme.ink)
+                .padding(.horizontal, 16)
+                .frame(height: SessionControls.size)
+                .contentShape(.capsule)
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
-            .glassEffect(failed ? .regular.tint(Theme.redTint).interactive() : .regular.interactive(), in: .circle)
-            .accessibilityLabel("Instruments")
+            .glassEffect(failed ? .regular.tint(Theme.redTint).interactive() : .regular.interactive(), in: .capsule)
+            .glassEffectID("instruments", in: glass)
             .accessibilityValue(value(listening))
             .accessibilityIdentifier("session-instruments")
 
@@ -56,33 +91,35 @@ struct SessionInstrumentsButton: View {
     private func menu(_ listening: InstrumentListening) -> some View {
         switch listening {
         case .listening:
-            Text("Listening for instruments")
+            Text("Detecting instruments")
         case .failed:
-            Text("Instruments not heard")
+            Text("Could not detect instruments")
             Button("Retry", systemImage: "arrow.clockwise") { state.studio.retryInstruments() }
         case .modelMissing:
-            Text("Instruments model missing")
-            if let download {
+            Text("Instruments separation model missing")
+            if let download = state.instrumentDownload {
                 Text("Downloading \(Int((download * 100).rounded()))%")
             } else {
                 Button("Download", systemImage: "arrow.down") { downloadModel() }
             }
         case .done where snapshot.entrances.isEmpty && !snapshot.partInstruments.contains(where: { !$0.isEmpty }):
-            Text("No instruments heard")
+            Text("No instruments detected")
         case .idle, .done:
             EmptyView()
         }
-        // The time under each Next is the next entrance after the playhead, so this button is drawn again as the playhead
+        // The time under each row is the next entrance after the playhead, so this button is drawn again as the playhead
         // moves. It's one small view, never the lines.
         let coming = InstrumentHearing.shown.filter { stem in snapshot.entrances.contains { $0.stem == stem } }
         if !coming.isEmpty {
-            Section {
+            Section("Go to") {
                 ForEach(coming, id: \.self) { stem in
                     let next = snapshot.nextEntrance(of: stem, after: state.studio.position)
                     Button {
-                        if let next { state.jump(to: next) }
+                        guard let next else { return }
+                        state.jump(to: next)
+                        state.closeControls()
                     } label: {
-                        Text("Next \(stem.name)")
+                        Text(SessionEntranceMark.comesIn([stem]))
                         if let next { Text(timeText(next)) }
                         Image(systemName: stem.symbol)
                     }
@@ -98,50 +135,34 @@ struct SessionInstrumentsButton: View {
         }
     }
 
-    @ViewBuilder
-    private func ring(_ listening: InstrumentListening) -> some View {
-        let progress: Double? = if let download { download } else if case let .listening(fraction) = listening { fraction } else { nil }
-        if let progress {
-            Circle()
-                .trim(from: 0, to: max(0.02, progress))
-                .stroke(Color(Theme.honey), style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .padding(1.5)
-                .animation(.linear(duration: 0.2), value: progress)
-        }
-    }
-
     private func value(_ listening: InstrumentListening) -> String {
-        if let download { return "Downloading \(Int((download * 100).rounded()))%" }
+        if let download = state.instrumentDownload { return "Downloading \(Int((download * 100).rounded()))%" }
         return switch listening {
-        case let .listening(fraction): "\(Int((fraction * 100).rounded()))%"
-        case .failed: "Instruments not heard"
-        case .modelMissing: "Instruments model missing"
+        case let .listening(fraction): "Detecting instruments, \(Int((fraction * 100).rounded()))%"
+        case .failed: "Could not detect instruments"
+        case .modelMissing: "Instruments separation model missing"
         case .idle, .done: ""
         }
     }
 
-    /// Downloads the Instruments model, then listens. The model store reports the progress as it downloads.
+    /// Downloads the instruments separation model, then detects. The model store reports the progress as it downloads,
+    /// and the state keeps it, so it shows on the Controls button while the controls are closed.
     private func downloadModel() {
-        guard let models = model.models, download == nil else { return }
-        download = 0
+        guard let models = model.models, state.instrumentDownload == nil else { return }
+        state.instrumentDownload = 0
         Task { @MainActor in
             let poll = Task { @MainActor in
                 while !Task.isCancelled {
-                    if let fraction = models.downloading[.instruments] { download = fraction }
+                    if let fraction = models.downloading[.instruments] { state.instrumentDownload = fraction }
                     try? await Task.sleep(for: .milliseconds(400))
                 }
             }
             defer {
                 poll.cancel()
-                download = nil
+                state.instrumentDownload = nil
             }
-            do {
-                try await models.download(.instruments)
-                state.studio.retryInstruments()
-            } catch {
-                state.studio.retryInstruments()
-            }
+            _ = try? await models.download(.instruments)
+            state.studio.retryInstruments()
         }
     }
 }
@@ -183,10 +204,14 @@ struct SessionEntranceMark: View {
         return groups
     }
 
-    static func title(_ moment: [InstrumentEntrance]) -> String {
-        let names = moment.map(\.stem.name)
+    static func title(_ moment: [InstrumentEntrance]) -> String { comesIn(moment.map(\.stem)) }
+
+    /// "Guitar comes in", "Drums come in", "Bass and Piano come in".
+    static func comesIn(_ stems: [Stem]) -> String {
+        let names = stems.map(\.name)
         let list = names.count > 1 ? names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1] : names.first ?? ""
-        return "\(list) \(names.count > 1 ? "come" : "comes") in"
+        let plural = stems.count > 1 || stems.first.map { [.drums, .vocals, .winds].contains($0) } == true
+        return "\(list) \(plural ? "come" : "comes") in"
     }
 
     var body: some View {

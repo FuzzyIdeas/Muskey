@@ -128,6 +128,10 @@ final class SessionState {
         didSet { UserDefaults.standard.set(instrumentMarks, forKey: Self.marksKey) }
     }
     static let marksKey = "sessionInstrumentMarks"
+    /// The floating controls at the bottom show All | Enabled, Sensitivity and Instruments.
+    var controlsOpen = false
+    /// The download of the instruments separation model, from 0 to 1, while it runs.
+    var instrumentDownload: Double?
     var scope: SessionScope = .all
     var playing: SessionPlaying?
     var editing: SessionEditing?
@@ -175,6 +179,18 @@ final class SessionState {
         self.studio = studio
         lineSeconds = Self.fit(studio.duration, rows: 9)
     }
+
+    /// The glass of the floating controls morphs between the shapes as they open and close.
+    static var morph: Animation {
+        UIAccessibility.isReduceMotionEnabled ? .easeInOut(duration: 0.2) : .bouncy(duration: 0.42, extraBounce: 0.05)
+    }
+
+    func setControls(open: Bool) {
+        guard controlsOpen != open else { return }
+        withAnimation(Self.morph) { controlsOpen = open }
+    }
+
+    func closeControls() { setControls(open: false) }
 
     /// Line length that shows `duration` in about `rows` lines, inside the limits.
     static func fit(_ duration: Double, rows: Int) -> Double {
@@ -436,7 +452,7 @@ struct SessionScreen: View {
                           canExport: !studio.tracks.isEmpty, export: {
                               Haptics.tap()
                               exporting = true
-                          }, close: { dismiss() })
+                          })
                 .padding(.horizontal, 16)
             if !state.compact {
                 SessionKinds(state: state, snapshot: snapshot)
@@ -451,13 +467,29 @@ struct SessionScreen: View {
             }
             SessionLines(state: state, snapshot: snapshot)
                 .padding(.top, state.compact ? 4 : 8)
-            SessionBottomRow(state: state, snapshot: snapshot)
+            SessionBottomRow(state: state, snapshot: snapshot, close: { dismiss() })
                 .padding(.horizontal, 16)
                 .padding(.bottom, state.compact ? 4 : 8)
         }
         .background(Theme.background.ignoresSafeArea())
+        .overlay { SessionControlsCatcher(state: state) }
+        // The controls sit where the footer keeps room for them, and grow upwards over the lines.
+        .overlayPreferenceValue(SessionControlsSlot.self) { slot in
+            GeometryReader { proxy in
+                if let slot {
+                    let rect = proxy[slot]
+                    SessionControls(state: state, snapshot: snapshot)
+                        .padding(.trailing, proxy.size.width - rect.maxX)
+                        .padding(.bottom, proxy.size.height - rect.maxY)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                }
+            }
+        }
         .animation(.easeOut(duration: 0.25), value: state.showSensitivity)
         .animation(.snappy(duration: 0.25), value: state.range != nil)
+        .onChange(of: state.range != nil) { _, shown in
+            if shown { state.closeControls() }
+        }
         .onChange(of: studio.state) { _, new in
             if new != .playing { state.playing = nil }
         }
@@ -498,8 +530,8 @@ struct SessionScreen: View {
     }
 }
 
-/// ✕, the recording's name and its length, and the button that shows the sensitivity bars. On an iPhone held
-/// sideways the kind pills take the place of the name, so the lines keep more of the height.
+/// The recording's name with its length under it, and Export on the right, where a share button usually sits. On an
+/// iPhone held sideways the kind pills take the place of the name, so the lines keep more of the height.
 private struct SessionTopRow: View {
     let state: SessionState
     let snapshot: SessionSnapshot
@@ -507,52 +539,31 @@ private struct SessionTopRow: View {
     let duration: Double
     let canExport: Bool
     let export: () -> Void
-    let close: () -> Void
 
     var body: some View {
-        ZStack {
+        HStack(spacing: 12) {
             if state.compact {
                 SessionKinds(state: state, snapshot: snapshot)
-                    .padding(.leading, 56)
-                    .padding(.trailing, 160)
             } else {
-                // The bottom bar shows the length too, so the pill gives way to the name on a narrow phone.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        title
-                        Pill(text: timeText(duration))
-                    }
-                    title
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(name)
+                        .font(Theme.font(17, .heavy))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                    Text(timeText(duration))
+                        .monospacedDigit()
+                        .themeFont(13, .semibold)
+                        .foregroundStyle(Theme.muted)
                 }
-                .padding(.leading, 56)
-                .padding(.trailing, 160)
-            }
-            HStack(spacing: 8) {
-                GlassRoundButton(systemImage: "xmark", label: "Close", action: close)
-                    .accessibilityIdentifier("session-close")
+                .accessibilityElement(children: .combine)
                 Spacer(minLength: 0)
-                SessionInstrumentsButton(state: state, snapshot: snapshot)
-                GlassRoundButton(systemImage: "square.and.arrow.up", label: "Export album", action: export)
-                    .disabled(!canExport)
-                    .opacity(canExport ? 1 : 0.4)
-                    .accessibilityIdentifier("session-export")
-                GlassRoundButton(systemImage: "slider.horizontal.3", label: "Sensitivity",
-                                 tint: state.showSensitivity ? Theme.honeyTint : nil) {
-                    Haptics.tap()
-                    state.showSensitivity.toggle()
-                }
-                .accessibilityAddTraits(state.showSensitivity ? .isSelected : [])
-                .accessibilityIdentifier("session-sensitivity")
             }
+            GlassRoundButton(systemImage: "square.and.arrow.up", label: "Export album", action: export)
+                .disabled(!canExport)
+                .opacity(canExport ? 1 : 0.4)
+                .accessibilityIdentifier("session-export")
         }
         .frame(height: 52)
-    }
-
-    private var title: some View {
-        Text(name)
-            .font(Theme.font(17, .heavy))
-            .foregroundStyle(Theme.ink)
-            .lineLimit(1)
     }
 }
 
@@ -639,10 +650,12 @@ private struct NextAction: ViewModifier {
     }
 }
 
-/// All or Enabled, Play, and the playhead's time. While a range shows: the range's ends, Disable, Enable and ✕.
+/// Close session, the playhead's time, room for the floating controls, and Play. While a range shows: the range's ends,
+/// Disable, Enable and ✕.
 private struct SessionBottomRow: View {
     @Bindable var state: SessionState
     let snapshot: SessionSnapshot
+    let close: () -> Void
 
     var body: some View {
         Group {
@@ -657,21 +670,32 @@ private struct SessionBottomRow: View {
 
     private var playRow: some View {
         let studio = state.studio
-        return HStack(spacing: 12) {
-            Picker("Play", selection: $state.scope) {
-                ForEach(SessionScope.allCases) { Text($0.rawValue).tag($0) }
+        return HStack(spacing: SessionControls.spacing) {
+            Button {
+                Haptics.tap()
+                close()
+            } label: {
+                Text("Close session")
+                    .themeFont(15, .semibold)
+                    .foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 18)
+                    .frame(height: SessionControls.size)
+                    .contentShape(.capsule)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            .accessibilityIdentifier("session-scope")
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .accessibilityIdentifier("session-close")
             Spacer(minLength: 0)
             TimelineView(.animation(minimumInterval: 1 / 10, paused: studio.state != .playing)) { _ in
-                Text("\(timeText(state.scrub ?? studio.position)) / \(timeText(snapshot.duration))")
+                Text(timeText(state.scrub ?? studio.position))
                     .monospacedDigit()
                     .themeFont(14, .semibold)
                     .foregroundStyle(Theme.muted)
             }
+            // The screen draws the controls here, so they can grow over the lines.
+            Color.clear
+                .frame(width: SessionControls.size, height: SessionControls.size)
+                .anchorPreference(key: SessionControlsSlot.self, value: .bounds) { $0 }
             Button {
                 state.togglePlay(kept: studio.kept)
             } label: {
