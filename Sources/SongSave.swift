@@ -283,29 +283,29 @@ struct SaveAccessory: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            LabeledContent("Format") {
-                HStack(spacing: 8) {
-                    Picker("Format", selection: quickChoice) {
-                        ForEach(quick, id: \.self) { Text($0.name).tag(Optional($0)) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                    Menu {
-                        ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
-                            Section {
-                                Picker("Other formats", selection: $choice) {
-                                    ForEach(group, id: \.self) { Text($0.name).tag($0) }
-                                }
-                                .pickerStyle(.inline)
-                                .labelsHidden()
-                            }
-                        }
-                    } label: {
-                        Text(quick.contains(choice) ? "Other formats" : choice.name)
-                    }
-                    .fixedSize()
+            // The name and the controls side by side, centred in the panel, so no gap opens between them.
+            HStack(spacing: 8) {
+                Text("Format")
+                Picker("Format", selection: quickChoice) {
+                    ForEach(quick, id: \.self) { Text($0.name).tag(Optional($0)) }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                Menu {
+                    ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+                        Section {
+                            Picker("Other formats", selection: $choice) {
+                                ForEach(group, id: \.self) { Text($0.name).tag($0) }
+                            }
+                            .pickerStyle(.inline)
+                            .labelsHidden()
+                        }
+                    }
+                } label: {
+                    Text(quick.contains(choice) ? "Other formats" : choice.name)
+                }
+                .fixedSize()
             }
             if let caveat {
                 Text(caveat)
