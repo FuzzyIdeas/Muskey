@@ -638,13 +638,13 @@ private struct KindPill: View {
         .buttonStyle(.plain)
         .contextMenu {
             if let next {
-                Button("Next \(kind.title)", systemImage: "arrow.right.to.line", action: next)
+                Button("Next \(kind.title.lowercased()) part", systemImage: "arrow.right.to.line", action: next)
             }
         }
         .accessibilityLabel("\(kind.title), \(timeText(seconds))")
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityIdentifier("session-kind-\(kind.rawValue)")
-        .modifier(NextAction(name: "Next \(kind.title)", action: next))
+        .modifier(NextAction(name: "Next \(kind.title.lowercased()) part", action: next))
     }
 }
 
