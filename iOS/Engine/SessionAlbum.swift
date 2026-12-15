@@ -175,6 +175,14 @@ enum SessionExport {
         return formatter.string(from: date)
     }
 
+    /// The date in short, for a line that has no room for the long one: "14 Dec 2026", or "14 Dec" without the year.
+    static func shortDate(_ date: Date, year: Bool) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_GB")
+        formatter.setLocalizedDateFormatFromTemplate(year ? "d MMM yyyy" : "d MMM")
+        return formatter.string(from: date)
+    }
+
     /// The artist that the tracks of a session are written with, which names their shelf in other players too.
     static let artist = "Sessions"
 

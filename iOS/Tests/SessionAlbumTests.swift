@@ -94,6 +94,13 @@ final class SessionAlbumTests: XCTestCase {
         XCTAssertNil(layout.time(at: CGPoint(x: 2, y: 2)))
     }
 
+    func testAlbumLineHasShorterForms() {
+        let date = Date(timeIntervalSince1970: 1_797_271_200)
+        let info = SessionAlbumInfo(id: nil, date: date, place: "Riverton", marks: 2)
+        XCTAssertEqual(info.lines, ["14 December 2026 · Riverton", "14 Dec 2026 · Riverton", "14 Dec · Riverton", "14 Dec 2026"])
+        XCTAssertEqual(SessionAlbumInfo(id: nil, date: date, marks: 0).lines, ["14 December 2026", "14 Dec 2026"])
+    }
+
     func testDonePanelPlaysThePartUnderATap() {
         let kept: [ClosedRange<Double>] = [2 ... 10, 20 ... 30]
         XCTAssertEqual(TrimWave.part(at: 5, kept: kept, trim: 0 ... 40), 2 ... 10)

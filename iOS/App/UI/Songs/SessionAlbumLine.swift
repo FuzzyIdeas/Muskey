@@ -10,11 +10,18 @@ struct SessionAlbumLine: View {
     var body: some View {
         HStack(spacing: 8) {
             if let info {
-                Text(info.line)
-                    .font(Theme.font(13, .semibold))
-                    .foregroundStyle(Theme.muted)
-                    .lineLimit(1)
-                    .accessibilityIdentifier("session-album-line")
+                // The longest form that fits on one line: the full date, then a shorter date, then the date alone.
+                ViewThatFits(in: .horizontal) {
+                    ForEach(info.lines, id: \.self) { line in
+                        Text(line).fixedSize()
+                    }
+                }
+                .font(Theme.font(13, .semibold))
+                .foregroundStyle(Theme.muted)
+                .lineLimit(1)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(info.lines.first ?? "")
+                .accessibilityIdentifier("session-album-line")
                 if info.marks > 0 {
                     HStack(spacing: 3) {
                         Image(systemName: "flag.fill")
@@ -57,29 +64,37 @@ struct SessionAlbumLine: View {
 struct SessionAlbumInfo: Equatable, Sendable {
     /// The recording's id, nil when its project is gone and Edit parts has nothing to open.
     var id: String?
-    /// "14 December 2026 · Riverton".
-    var line: String
+    var date: Date
+    /// The town of the photos taken during the session, "Riverton".
+    var place: String?
     var marks: Int
+
+    /// The line in its longest form first: "14 December 2026 · Riverton", "14 Dec 2026 · Riverton", "14 Dec · Riverton",
+    /// then "14 Dec 2026" alone.
+    var lines: [String] {
+        let dates = [SessionExport.longDate(date), SessionExport.shortDate(date, year: true), SessionExport.shortDate(date, year: false)]
+        guard let place else { return [dates[0], dates[1]] }
+        return dates.map { "\($0) · \(place)" } + [dates[1]]
+    }
 
     @MainActor
     static func load(_ album: Album) async -> SessionAlbumInfo? {
         guard let session = album.songs.lazy.compactMap(\.session).first else { return nil }
         if ProcessInfo.processInfo.arguments.contains("--mock") {
             // The mock's session albums have no project; the one of the mock studio's session opens in Edit parts.
-            return SessionAlbumInfo(id: session == MockRecordingStudio.sessionRow.id ? session : nil,
-                                    line: SessionExport.longDate(album.sessionDate) + " · Riverton", marks: 3)
+            return SessionAlbumInfo(id: session == MockRecordingStudio.sessionRow.id ? session : nil, date: album.sessionDate,
+                                    place: "Riverton", marks: 3)
         }
         guard let uuid = UUID(uuidString: session) else { return nil }
         let folder = StudioFolders.live.project(uuid)
         let file = await Task.detached(priority: .utility) { RecordingProjectFile.load(folder) }.value
         guard let file else {
             // Without the project, the date that the tracks came to the library.
-            return SessionAlbumInfo(id: nil, line: SessionExport.longDate(album.sessionDate), marks: 0)
+            return SessionAlbumInfo(id: nil, date: album.sessionDate, marks: 0)
         }
         let parts = file.album?.tracks.flatMap(\.parts) ?? []
         let marks = (file.state.markers ?? []).count { mark in parts.contains { $0.contains(mark.time) } }
-        let line = [SessionExport.longDate(file.created), file.album?.place].compactMap { $0 }.joined(separator: " · ")
-        return SessionAlbumInfo(id: session, line: line, marks: marks)
+        return SessionAlbumInfo(id: session, date: file.created, place: file.album?.place, marks: marks)
     }
 
     /// How many marks each track holds, by the track's file name.

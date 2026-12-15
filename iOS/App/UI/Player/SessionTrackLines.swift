@@ -73,6 +73,13 @@ struct SessionTrackLines: View {
         let waveform = await model.player.engine.waveform(bins: 1200)
         let peak = waveform.max() ?? 0
         levels = peak > 0 ? waveform.map { max(0, $0) / peak } : waveform
+        if song.session != nil, ProcessInfo.processInfo.arguments.contains("--mock") {
+            // The mock's session albums have no project: a jam with talk and a pause in it.
+            let pattern = String(repeating: "m", count: 70) + String(repeating: "s", count: 25) + String(repeating: "m", count: 90)
+                + String(repeating: "q", count: 15)
+            kinds = String(repeating: pattern, count: 4).compactMap(SessionExport.kind)
+            return
+        }
         guard let session = song.session, let id = UUID(uuidString: session), let path = song.source.path else { return }
         let folder = StudioFolders.live.project(id)
         let file = (path as NSString).lastPathComponent
@@ -80,12 +87,6 @@ struct SessionTrackLines: View {
             RecordingProjectFile.load(folder)?.album?.tracks.first { $0.file == file }?.kinds
         }.value
         kinds = letters.map { $0.compactMap(SessionExport.kind) } ?? []
-        if kinds.isEmpty, ProcessInfo.processInfo.arguments.contains("--mock") {
-            // The mock's session albums have no project: a jam with talk and a pause in it.
-            let pattern = String(repeating: "m", count: 70) + String(repeating: "s", count: 25) + String(repeating: "m", count: 90)
-                + String(repeating: "q", count: 15)
-            kinds = String(repeating: pattern, count: 4).compactMap(SessionExport.kind)
-        }
     }
 }
 
