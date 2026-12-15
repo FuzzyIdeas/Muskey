@@ -236,6 +236,11 @@ final class LiveRecordingStudio: RecordingStudio {
         voiceIsolation = defaults.bool(forKey: Self.voiceIsolationKey)
         stereo = defaults.object(forKey: Self.stereoKey) as? Bool ?? true
         if output == .device { observeSession() }
+        // A sync with a Mac brings the Mac's recordings into the Recordings folder, which the list reads only on a
+        // refresh.
+        observers.append(NotificationCenter.default.addObserver(forName: SyncRun.recordingsChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { _ = self?.refreshList() }
+        })
         startup = Task { @MainActor [weak self] in
             guard let self else { return }
             let folders = self.folders

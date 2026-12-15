@@ -407,6 +407,37 @@ final class FolderSyncTests: XCTestCase {
         XCTAssertEqual(world.contents(world.macTrash).values.sorted(), ["mac"])
     }
 
+    func testARecordingOfTheMacReachesTheIPhoneWithoutReplacingAFile() async throws {
+        let recording = world.base.appendingPathComponent("Recording 2026-12-15 20.41.03.m4a")
+        try Data("take one".utf8).write(to: recording)
+        // Another file under the recording's name stays, and the copy gets a number after the name.
+        world.write(world.mac, "Recordings/Recording 2026-12-15 20.41.03.m4a", "another take")
+        let copy = try XCTUnwrap(WebSync.addRecording(recording))
+        XCTAssertEqual(copy.lastPathComponent, "Recording 2026-12-15 20.41.03 2.m4a")
+        // The same recording a second time is left as it is.
+        XCTAssertEqual(try WebSync.addRecording(recording)?.lastPathComponent, copy.lastPathComponent)
+        XCTAssertEqual(world.contents(world.mac, hidden: true).count, 2)
+        let changed = expectation(forNotification: SyncRun.recordingsChanged, object: nil)
+        let report = try await world.sync()
+        await fulfillment(of: [changed], timeout: 1)
+        XCTAssertTrue(report.failures.isEmpty)
+        XCTAssertEqual(world.contents(world.phone), ["Recordings/Recording 2026-12-15 20.41.03.m4a": "another take",
+                                                     "Recordings/Recording 2026-12-15 20.41.03 2.m4a": "take one"])
+    }
+
+    func testARecordingOfTheMacReachesTheIPhoneFromTheRecordingsFolderOutsideTheMusicFolder() async throws {
+        let recordings = world.base.appendingPathComponent("Mac/Audio/Recordings")
+        WebSync.testRecordingsFolder = recordings
+        defer { WebSync.testRecordingsFolder = nil }
+        let recording = world.base.appendingPathComponent("Recording 2026-12-15 21.02.44.m4a")
+        try Data("take two".utf8).write(to: recording)
+        let copy = try XCTUnwrap(WebSync.addRecording(recording))
+        XCTAssertEqual(copy.deletingLastPathComponent().standardizedFileURL.path, recordings.standardizedFileURL.path)
+        XCTAssertTrue(world.contents(world.mac).isEmpty)
+        try await world.sync()
+        XCTAssertEqual(world.contents(world.phone), ["Recordings/Recording 2026-12-15 21.02.44.m4a": "take two"])
+    }
+
     func testAnEmptyMacFolderStopsTheSync() async throws {
         for i in 1 ... 10 { world.write(world.mac, "\(i).mp3", "song \(i)") }
         try await world.sync()

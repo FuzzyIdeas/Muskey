@@ -52,6 +52,13 @@ enum SyncAction: Hashable, Sendable {
         default: false
         }
     }
+
+    /// The path that the action is for.
+    var path: String {
+        switch self {
+        case let .upload(path), let .download(path), let .deleteLocal(path), let .deleteRemote(path), let .conflict(path, _): path
+        }
+    }
 }
 
 /// The side whose files a Replace keeps, picked in Settings > Synced folder after another folder or another Mac: the
@@ -677,6 +684,10 @@ struct SyncReport {
 
 @MainActor
 enum SyncRun {
+    /// Posted after a sync changed the Recordings folder of the iPhone's Muskey folder, as when it brought a recording
+    /// of the Mac, for the list of recordings, which reads that folder only when it is asked to.
+    static let recordingsChanged = Notification.Name("MuskeySyncRecordingsChanged")
+
     /// Runs one sync of the iPhone's folder `root` with the Mac's Synced folder, and updates `state`. Throws when it
     /// can't start: a failed listing, or a folder that can't be read. A sync that would remove many files does nothing
     /// and returns the stop, until an `answer` for it is given.
@@ -859,6 +870,10 @@ enum SyncRun {
                 report.failures.append((action, error))
                 log.error("sync: \(String(describing: action), privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             }
+        }
+
+        if actions.contains(where: { $0.path.hasPrefix("Recordings/") }) {
+            NotificationCenter.default.post(name: recordingsChanged, object: nil)
         }
 
         // What both sides hold now is the base of the next sync.
