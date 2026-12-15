@@ -2458,6 +2458,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The library on its Recordings tab, from All recordings in the menu bar's Recordings menu.
+    private func showRecordings() {
+        MainActor.assumeIsolated {
+            showLibrary(showHUD: false)
+            model.library.view = .recordings
+        }
+    }
+
     /// The library on its Downloads tab.
     private func showDownloads() {
         MainActor.assumeIsolated {
@@ -4319,6 +4327,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.onOpenFile = { [weak self] in self?.openFile() }
         statusItem.onOpenLocation = { [weak self] in self?.openLocation() }
         statusItem.onAlbums = { [weak self] in self?.showAlbums() }
+        statusItem.onRecording = { [weak self] url in
+            guard let self else { return }
+            log("menu: playing the recording \(url.lastPathComponent)")
+            MainActor.assumeIsolated { RecordingPlays.markPlayed(url) }
+            open([url])
+        }
+        statusItem.onAllRecordings = { [weak self] in self?.showRecordings() }
         statusItem.onJump = { [weak self] in self?.toggleJump() }
         statusItem.onMic = { [weak self] in self?.toggleMic() }
         statusItem.onShowMic = { [weak self] in self?.showMic() }

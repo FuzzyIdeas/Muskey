@@ -1338,6 +1338,7 @@ final class StatusItem: NSObject {
         menu.addItem(menuItem("Open URL…", #selector(openLocation), key: "u"))
         // ⌘L, the key over the HUD, while there is no vinyl cabinet hotkey.
         menu.addItem(menuItem("Library", #selector(albums), key: cabinetHotkey == nil ? "l" : "", hotkey: cabinetHotkey))
+        menu.addItem(recordingsItem())
         menu.addItem(menuItem("Jump to…", #selector(jump), hotkey: jumpHotkey))
         menu.addItem(menuItem("Record from Microphone", #selector(toggleMic), hotkey: micHotkey))
         // Songs added while Muskey Player plays wait in its queue.
@@ -1399,6 +1400,32 @@ final class StatusItem: NSObject {
     var onMic: () -> Void = {}
     var onCancelMic: () -> Void = {}
     var onShowMic: () -> Void = {}
+    var onRecording: (URL) -> Void = { _ in }
+    var onAllRecordings: () -> Void = {}
+
+    /// The newest recordings that the Recordings menu lists.
+    static let menuRecordings = 6
+    /// The side of a recording's sleeve beside its name, in points.
+    static let menuSleeve: CGFloat = 28
+    private weak var recordingsMenu: NSMenu?
+
+    /// Recordings, under Library: the newest recordings and All recordings, which opens the library on all of them.
+    /// The recordings are listed each time the menu opens, so the ones recorded or synced since the menu was made show.
+    private func recordingsItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Recordings", action: nil, keyEquivalent: "")
+        let submenu = NSMenu(title: "Recordings")
+        submenu.delegate = self
+        recordingsMenu = submenu
+        item.submenu = submenu
+        return item
+    }
+
+    @objc private func playRecording(_ item: NSMenuItem) {
+        guard let url = item.representedObject as? URL else { return }
+        onRecording(url)
+    }
+
+    @objc private func allRecordings() { onAllRecordings() }
 
     /// A red dot, for the icon while the microphone records.
     private static let recordDot: NSImage = {
@@ -1434,5 +1461,33 @@ final class StatusItem: NSObject {
         menu.addItem(menuItem("Settings…", #selector(settings), key: ","))
         menu.addItem(NSMenuItem(title: "Quit Muskey", action: #selector(NSApplication.terminate), keyEquivalent: "q"))
         item.menu = menu
+    }
+}
+
+extension StatusItem: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === recordingsMenu else { return }
+        menu.removeAllItems()
+        let recordings = RecordingShelf.list(durations: false).prefix(Self.menuRecordings)
+        if recordings.isEmpty {
+            menu.addItem(NSMenuItem(title: "No recordings", action: nil, keyEquivalent: ""))
+        }
+        for recording in recordings {
+            let item = NSMenuItem(title: recording.name, action: #selector(playRecording(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = recording.url
+            item.subtitle = RecordingShelf.dateText(recording.date)
+            // An empty image of the sleeve's size keeps the rows from growing when the sleeves are set.
+            item.image = NSImage(size: NSSize(width: Self.menuSleeve, height: Self.menuSleeve))
+            menu.addItem(item)
+            // Drawn after the menu shows, and set on the item while it is open.
+            let album = RecordingShelf.album(recording)
+            Task { @MainActor [weak item] in
+                guard let sleeve = await RecordingSleeves.shared.image(for: album, pixels: 2 * Int(Self.menuSleeve)) else { return }
+                item?.image = NSImage(cgImage: sleeve, size: NSSize(width: Self.menuSleeve, height: Self.menuSleeve))
+            }
+        }
+        menu.addItem(.separator())
+        menu.addItem(menuItem("All recordings", #selector(allRecordings)))
     }
 }
