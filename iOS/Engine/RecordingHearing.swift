@@ -1,6 +1,7 @@
 import Accelerate
 import AVFoundation
 import Foundation
+import os
 import SoundAnalysis
 
 // How the recording screen hears the microphone: Apple's sound classifier on a queue of its own, fed by the input
@@ -50,17 +51,33 @@ final class WindowScorer {
         case let .fake(score):
             fake = score
         case .classifier:
-            guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false),
-                  let request = try? SNClassifySoundRequest(classifierIdentifier: .version1) else { return }
+            // A classifier that can't start leaves every quarter second unscored, which reads as noise, so each way
+            // it can fail is logged.
+            guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false)
+            else { return }
+            let request: SNClassifySoundRequest
+            do {
+                request = try SNClassifySoundRequest(classifierIdentifier: .version1)
+            } catch {
+                Logger.recording.error("Sound classifier didn't start: \(error.localizedDescription, privacy: .public)")
+                return
+            }
             request.windowDuration = CMTime(seconds: RecordingAnalysis.window, preferredTimescale: 1000)
             request.overlapFactor = 0.5
             let stream = SNAudioStreamAnalyzer(format: format)
-            let observer = ClassifierObserver { [weak self] result in
+            let observer = ClassifierObserver({ [weak self] result in
                 let window = Window(start: result.timeRange.start.seconds, length: result.timeRange.duration.seconds,
                                     scores: RecordingAnalysis.scores(result))
                 self?.lock.withLock { self?.results.append(window) }
+            }, failed: { error in
+                Logger.recording.error("Sound classifier stopped: \(error.localizedDescription, privacy: .public)")
+            })
+            do {
+                try stream.add(request, withObserver: observer)
+            } catch {
+                Logger.recording.error("Sound classifier didn't start: \(error.localizedDescription, privacy: .public)")
+                return
             }
-            guard (try? stream.add(request, withObserver: observer)) != nil else { return }
             self.format = format
             analyzer = stream
             self.observer = observer

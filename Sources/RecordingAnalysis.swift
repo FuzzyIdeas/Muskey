@@ -334,11 +334,18 @@ struct RecordingAnalysis: Codable, Equatable {
 /// The classifier's results for a window, handed to a closure on the thread that analyses.
 final class ClassifierObserver: NSObject, SNResultsObserving {
     let handle: (SNClassificationResult) -> Void
-    init(_ handle: @escaping (SNClassificationResult) -> Void) { self.handle = handle }
+    /// A classifier that stops with an error scores nothing more, and its parts read as noise, so it is logged.
+    let failed: ((Error) -> Void)?
+    init(_ handle: @escaping (SNClassificationResult) -> Void, failed: ((Error) -> Void)? = nil) {
+        self.handle = handle
+        self.failed = failed
+    }
 
     func request(_: SNRequest, didProduce result: SNResult) {
         if let result = result as? SNClassificationResult { handle(result) }
     }
+
+    func request(_: SNRequest, didFailWithError error: Error) { failed?(error) }
 }
 
 extension RecordingAnalysis {
