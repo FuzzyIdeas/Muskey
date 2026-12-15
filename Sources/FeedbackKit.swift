@@ -2776,6 +2776,11 @@ enum PermissionsKit {
     /// window opens is read for every check.
     static let locationReader = CLLocationManager()
 
+    // MARK: prompts that macOS doesn't show
+
+    /// The app that shows macOS's prompt for Accessibility.
+    static let accessibilityPrompter = "com.apple.accessibility.universalAccessAuthWarn"
+
     static var osVersion: OperatingSystemVersion {
         ProcessInfo.processInfo.operatingSystemVersion
     }
@@ -3075,8 +3080,8 @@ enum PermissionsKit {
         if let request = row.request {
             await request()
             markAsked(row.kind)
-            if row.kind == .accessibility, atLeast(27, 3) {
-                openSettings(for: row)
+            if row.kind == .accessibility {
+                await openAccessibilitySettingsUnlessPrompted()
             }
             return
         }
@@ -3084,11 +3089,7 @@ enum PermissionsKit {
         case .accessibility:
             markAsked(.accessibility)
             _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
-            // macOS 27.3 shows no prompt: the app is only added to Recently Requested, under the +
-            // of the pane, so the pane is the next step.
-            if atLeast(27, 3) {
-                openSettings(for: row)
-            }
+            await openAccessibilitySettingsUnlessPrompted()
         case .screenRecording:
             markAsked(.screenRecording)
             if !CGRequestScreenCaptureAccess() {
@@ -3157,11 +3158,15 @@ enum PermissionsKit {
     }
 
     static func openSettings(for row: PermissionRow) {
-        let link = if row.kind == .notifications {
+        openSettings(for: row.kind)
+    }
+
+    static func openSettings(for kind: PermissionKind) {
+        let link = if kind == .notifications {
             "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")"
-        } else if row.kind == .launchAtLogin || row.kind == .backgroundTask {
+        } else if kind == .launchAtLogin || kind == .backgroundTask {
             "x-apple.systempreferences:com.apple.LoginItems-Settings.extension"
-        } else if let anchor = row.kind.privacyAnchor {
+        } else if let anchor = kind.privacyAnchor {
             "x-apple.systempreferences:com.apple.preference.security?\(anchor)"
         } else {
             "x-apple.systempreferences:com.apple.preference.security"
@@ -3169,6 +3174,48 @@ enum PermissionsKit {
         if let url = URL(string: link) {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    /// Whether an app with this bundle ID has a window on screen. The owner of a window can be
+    /// read without Screen Recording.
+    static func showsWindow(_ bundleID: String) -> Bool {
+        let pids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).map(\.processIdentifier))
+        guard !pids.isEmpty,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else {
+            return false
+        }
+        return windows.contains { ($0[kCGWindowOwnerPID as String] as? pid_t).map { pids.contains($0) } ?? false }
+    }
+
+    /// After a request for the Accessibility permission, opens its pane in System Settings when
+    /// macOS neither shows its prompt nor gives the permission within `wait` seconds. macOS 27.3
+    /// shows no prompt and only adds the app to Recently Requested under the + of the pane, so a
+    /// button that only asked would do nothing there. macOS 27.2 shows the prompt within about
+    /// 0.2 s, also for an app switched off in the list, and brings it back to the front when
+    /// asked again. Returns true when it opened the pane.
+    @discardableResult
+    @MainActor
+    static func openAccessibilitySettingsUnlessPrompted(wait: TimeInterval = 2) async -> Bool {
+        let granted = { AXIsProcessTrusted() }
+        let prompter = accessibilityPrompter
+        let start = Date()
+        while Date().timeIntervalSince(start) < wait {
+            if granted() {
+                return false
+            }
+            if showsWindow(prompter) {
+                log.info("macOS shows its prompt for Accessibility after \(Int(Date().timeIntervalSince(start) * 1000)) ms")
+                return false
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard !granted(), !showsWindow(prompter) else {
+            return false
+        }
+        log.info("macOS showed no prompt for Accessibility in \(wait) s: opening System Settings")
+        openSettings(for: .accessibility)
+        return true
     }
 
     // MARK: requests
