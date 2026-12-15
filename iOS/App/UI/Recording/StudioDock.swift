@@ -8,16 +8,27 @@ struct StudioDock: View {
     let state: RecordingScreenState
 
     var body: some View {
+        let idle = state.idle
         VStack(spacing: 10) {
-            DockWave(state: state)
-                .frame(height: 108)
-            TimesRow(state: state)
-                .frame(height: 26)
+            ZStack {
+                if !idle {
+                    DockWave(state: state)
+                        .transition(.opacity)
+                }
+            }
+            .frame(height: 108)
+            ZStack {
+                if !idle {
+                    TimesRow(state: state)
+                        .transition(.opacity)
+                }
+            }
+            .frame(height: 26)
             ZStack {
                 if let failure = state.recordFailure {
                     RecordFailurePill(state: state, failure: failure)
                         .transition(.opacity.combined(with: .scale(scale: 0.92)))
-                } else {
+                } else if !idle {
                     ModePicker(studio: state.studio, enabled: !state.recording)
                         .transition(.opacity)
                 }
@@ -30,7 +41,8 @@ struct StudioDock: View {
         .padding(.horizontal, 16)
         .padding(.top, 16)
         .padding(.bottom, 12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 34, style: .continuous))
+        // Without a recording, the Record button floats alone, and the panel forms around it once it records.
+        .glassEffect(idle ? .identity : .regular, in: .rect(cornerRadius: 34, style: .continuous))
     }
 }
 
@@ -556,11 +568,16 @@ private struct DockButtons: View {
         let recording = state.recording
         let failed = state.recordFailure != nil
         HStack(spacing: 0) {
-            DockRoundButton(systemImage: studio.state == .playing ? "pause.fill" : "play.fill",
-                            label: studio.state == .playing ? "Pause" : "Play", identifier: "rec-play") {
-                state.togglePlay()
+            ZStack {
+                if !state.idle {
+                    DockRoundButton(systemImage: studio.state == .playing ? "pause.fill" : "play.fill",
+                                    label: studio.state == .playing ? "Pause" : "Play", identifier: "rec-play") {
+                        state.togglePlay()
+                    }
+                    .disabled(recording || studio.lanes.isEmpty)
+                    .transition(.opacity)
+                }
             }
-            .disabled(recording || studio.lanes.isEmpty)
             .frame(maxWidth: .infinity, alignment: .leading)
             Button { state.record() } label: {
                 ZStack {
@@ -588,11 +605,16 @@ private struct DockButtons: View {
             .buttonStyle(PressStyle())
             .accessibilityLabel(recording ? "Pause" : "Record")
             .accessibilityIdentifier("rec-record")
-            DockRoundButton(systemImage: "stop.fill", label: "Stop", identifier: "rec-stop",
-                            tint: Theme.redTint, ink: Theme.redText) {
-                state.stop()
+            ZStack {
+                if !state.idle {
+                    DockRoundButton(systemImage: "stop.fill", label: "Stop", identifier: "rec-stop",
+                                    tint: Theme.redTint, ink: Theme.redText) {
+                        state.stop()
+                    }
+                    .disabled(studio.lanes.isEmpty)
+                    .transition(.opacity)
+                }
             }
-            .disabled(studio.lanes.isEmpty)
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 8)

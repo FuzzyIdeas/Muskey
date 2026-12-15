@@ -20,7 +20,8 @@ class RecordingTestCase: XCTestCase {
         app = XCUIApplication.mock(["--scenario=songs"] + extra)
         app.launch()
         if extra.contains(where: { $0.hasPrefix("--recording-") }) {
-            XCTAssertTrue(element("rec-clock").appears(within: 8))
+            // The Record button shows on every recording screen, also before anything is recorded.
+            XCTAssertTrue(app.buttons["rec-record"].appears(within: 8))
             return
         }
         let controls = app.buttons["songs-controls"]
@@ -64,6 +65,7 @@ class RecordingTestCase: XCTestCase {
 
     func waitUntilGone(_ item: XCUIElement, timeout: TimeInterval = 4, file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(timeout)
+        var last: CGRect?
         while Date() < deadline {
             // Mid-turn, an element has no point to tap and asking whether it is hittable fails the test. An element that
             // went away since the last query fails it when its frame is read, so the frame comes from a snapshot. A
@@ -71,7 +73,11 @@ class RecordingTestCase: XCTestCase {
             guard item.exists, let frame = (try? item.snapshot())?.frame else { return }
             // XCTest asks for the hit point at the frame's centre, so an element whose centre has left the window
             // counts as gone before `isHittable` is asked.
-            if frame.isEmpty || !app.windows.firstMatch.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) || !item.isHittable { return }
+            if frame.isEmpty || !app.windows.firstMatch.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) { return }
+            // An element that slides away with a closing sheet has no point to tap either, so `isHittable` is asked
+            // only once the element stood still for a tenth of a second.
+            if frame == last, !item.isHittable { return }
+            last = frame
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
         XCTFail("\(item) is still on screen", file: file, line: line)
@@ -472,9 +478,12 @@ final class RecordingListTests: RecordingTestCase {
         launch()
         record.press(forDuration: 0.9)
         XCTAssertTrue(element("rec-list-count").appears(within: 5))
-        wait(for: "Paused", in: "rec-status")
         XCTAssertTrue(element("rec-row-1").exists)
         XCTAssertEqual(app.buttons["rec-record"].label, "Record")
+        // With nothing recorded or open, the Record button shows alone.
+        for hidden in ["rec-status", "rec-clock", "rec-play", "rec-stop", "rec-mark"] {
+            XCTAssertFalse(element(hidden).exists, "\(hidden) shows before anything is recorded")
+        }
     }
 
     // MARK: Lanes and takes
@@ -558,7 +567,9 @@ final class RecordingListTests: RecordingTestCase {
         shot("record-failed")
         app.buttons["rec-dismiss"].tap()
         waitUntilGone(app.buttons["rec-retry"])
-        XCTAssertTrue(app.buttons["rec-mode-overdub"].appears(within: 2))
+        // Nothing was recorded, so the Record button is left alone, without Overdub and Replace.
+        XCTAssertTrue(app.buttons["rec-record"].exists)
+        XCTAssertFalse(app.buttons["rec-mode-overdub"].exists)
     }
 
     func testRefusedMicrophoneShowsOpenSettings() {

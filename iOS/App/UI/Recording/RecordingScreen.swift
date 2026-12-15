@@ -150,6 +150,10 @@ final class RecordingScreenState {
 
     var recording: Bool { studio.state == .recording || studio.state == .preRoll }
 
+    /// Nothing is recorded and no recording is open: the Record button shows alone, without the clock, the status and
+    /// the dock around it. They come in around the button once it records, so it never moves.
+    var idle: Bool { studio.lanes.isEmpty && !recording }
+
     /// A Record that failed: the microphone isn't allowed or didn't start. A failed save shows on Save instead.
     var recordFailure: StudioFailure? {
         guard let failure = studio.failure else { return nil }
@@ -511,8 +515,13 @@ private struct RecordingContent: View {
                 FieldStage(state: state)
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
-                RecordingClock(state: state)
-                    .frame(height: 92)
+                ZStack {
+                    if !state.idle {
+                        RecordingClock(state: state)
+                            .transition(.opacity)
+                    }
+                }
+                .frame(height: 92)
                 StudioDock(state: state)
                     .padding(.horizontal, 10)
                     .padding(.bottom, 12 + safeBottom * 0.6)
@@ -523,6 +532,7 @@ private struct RecordingContent: View {
             }
             .frame(maxHeight: .infinity)
             .ignoresSafeArea(edges: .bottom)
+            .animation(.snappy(duration: 0.3), value: state.idle)
         }
         .sheet(isPresented: $state.showInput) {
             RecordingInputSheet(studio: state.studio).testAnimationsOff()
@@ -547,7 +557,10 @@ private struct RecordingTopRow: View {
 
     var body: some View {
         ZStack {
-            RecordingStatus(state: state.studio.state)
+            if !state.idle {
+                RecordingStatus(state: state.studio.state)
+                    .transition(.opacity)
+            }
             HStack(spacing: 10) {
                 ZStack(alignment: .leading) {
                     if state.discardArmed {
