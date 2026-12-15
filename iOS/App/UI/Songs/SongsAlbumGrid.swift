@@ -681,6 +681,10 @@ struct SongsAlbumTitle: View {
             .frame(minHeight: 28)
             // The artist's name scrolls when it is too long, so its row never decides which of the headings fits.
             .frame(idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+            if album.session {
+                SessionAlbumLine(album: album)
+                    .frame(idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 }

@@ -20,6 +20,8 @@ enum RecordingEntry {
     static var opensDone = false
     static var opensInput = false
     static var opensSession = false
+    /// Edit parts asked for the session view: the next screen opens with it, and later screens open without it.
+    static var sessionNext = false
     static var armsDiscard = false
 }
 
@@ -41,6 +43,26 @@ extension AppModel {
             studio.record()
         }
         recordingScreen = true
+    }
+
+    /// Edit parts under a session album: the recording screen opens on that recording, with the session view over it.
+    /// While another recording is running, the screen opens on that one instead, so nothing recorded stops.
+    func openSession(_ id: String) {
+        guard let studio, !recordingScreen else { return }
+        #if APPSTORE
+            guard !carPlayConnected else { return }
+        #endif
+        player.pause()
+        RecordingEntry.onList = false
+        guard studio.state != .recording else {
+            recordingScreen = true
+            return
+        }
+        Task { @MainActor in
+            if studio.recordingID != id { try? await studio.open(id) }
+            RecordingEntry.sessionNext = true
+            recordingScreen = true
+        }
     }
 }
 
@@ -388,7 +410,8 @@ struct RecordingScreen: View {
             let state = RecordingScreenState(model: model, studio: studio, onList: RecordingEntry.onList)
             if RecordingEntry.opensDone { state.showDone = true }
             if RecordingEntry.opensInput { state.showInput = true }
-            if RecordingEntry.opensSession { state.showSession = true }
+            if RecordingEntry.opensSession || RecordingEntry.sessionNext { state.showSession = true }
+            RecordingEntry.sessionNext = false
             if RecordingEntry.armsDiscard { state.cancel() }
             self.state = state
             if let press = RecordingHooks.frozenPress {

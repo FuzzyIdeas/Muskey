@@ -391,8 +391,10 @@ final class SessionState {
 
 struct SessionScreen: View {
     @State private var state: SessionState
+    @State private var exporting = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(AppModel.self) private var model
 
     init(studio: RecordingStudio) {
         _state = State(initialValue: SessionState(studio: studio))
@@ -411,7 +413,11 @@ struct SessionScreen: View {
         let studio = state.studio
         let snapshot = makeSnapshot()
         VStack(spacing: 0) {
-            SessionTopRow(state: state, snapshot: snapshot, name: studio.name, duration: snapshot.duration) { dismiss() }
+            SessionTopRow(state: state, snapshot: snapshot, name: studio.name, duration: snapshot.duration,
+                          canExport: !studio.tracks.isEmpty, export: {
+                              Haptics.tap()
+                              exporting = true
+                          }, close: { dismiss() })
                 .padding(.horizontal, 16)
             if !state.compact {
                 SessionKinds(state: state, snapshot: snapshot)
@@ -445,6 +451,28 @@ struct SessionScreen: View {
         .onAppear { OrientationLock.allow("session") }
         .onDisappear { OrientationLock.disallow("session") }
         .tint(Theme.honeyText)
+        .sheet(isPresented: $exporting) {
+            SessionExportSheet(studio: studio, close: { exporting = false }, show: showAlbum)
+                .presentationDragIndicator(.visible)
+                .interactiveDismissDisabled(false)
+        }
+    }
+
+    /// Closes the session view and the recording screen, then shows the album on the songs face once the library
+    /// lists its tracks.
+    private func showAlbum(_ album: SessionAlbum) {
+        let id = state.studio.recordingID
+        exporting = false
+        dismiss()
+        model.recordingScreen = false
+        Task { @MainActor in
+            // The covers close first, so the songs face is on screen when the album opens.
+            try? await Task.sleep(for: .milliseconds(500))
+            model.face = .songs
+            guard let id, let found = model.library.artists.lazy.flatMap(\.albums)
+                .first(where: { found in found.songs.contains { $0.session == id } }) else { return }
+            SongsState.shared(model: model).reveal(found)
+        }
     }
 }
 
@@ -455,13 +483,16 @@ private struct SessionTopRow: View {
     let snapshot: SessionSnapshot
     let name: String
     let duration: Double
+    let canExport: Bool
+    let export: () -> Void
     let close: () -> Void
 
     var body: some View {
         ZStack {
             if state.compact {
                 SessionKinds(state: state, snapshot: snapshot)
-                    .padding(.horizontal, 56)
+                    .padding(.leading, 56)
+                    .padding(.trailing, 108)
             } else {
                 HStack(spacing: 8) {
                     Text(name)
@@ -470,12 +501,17 @@ private struct SessionTopRow: View {
                         .lineLimit(1)
                     Pill(text: timeText(duration))
                 }
-                .padding(.horizontal, 56)
+                .padding(.leading, 56)
+                .padding(.trailing, 108)
             }
-            HStack {
+            HStack(spacing: 8) {
                 GlassRoundButton(systemImage: "xmark", label: "Close", action: close)
                     .accessibilityIdentifier("session-close")
                 Spacer(minLength: 0)
+                GlassRoundButton(systemImage: "square.and.arrow.up", label: "Export album", action: export)
+                    .disabled(!canExport)
+                    .opacity(canExport ? 1 : 0.4)
+                    .accessibilityIdentifier("session-export")
                 GlassRoundButton(systemImage: "slider.horizontal.3", label: "Sensitivity",
                                  tint: state.showSensitivity ? Theme.honeyTint : nil) {
                     Haptics.tap()
