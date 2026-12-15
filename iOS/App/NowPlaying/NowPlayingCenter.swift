@@ -1,4 +1,6 @@
+import AVFoundation
 import MediaPlayer
+import os
 import UIKit
 
 /// Keeps MPNowPlayingInfoCenter in step with the player and answers the system's remote commands (Lock Screen,
@@ -33,7 +35,41 @@ final class NowPlayingCenter {
         self.model = model
         registerCommands()
         update(model)
+        guard !ProcessInfo.processInfo.arguments.contains("--mock") else { return }
+        background = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil,
+                                                            queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.releaseIfIdle() }
+        }
+        screenWatcher = ChangeWatcher({ _ = model.recordingScreen }) { [weak self] in
+            guard !model.recordingScreen else { return }
+            // The studio stops its engine a moment after the screen closes, once its files are written.
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                self?.releaseIfIdle()
+            }
+        }
     }
+
+    private var background: NSObjectProtocol?
+    private var screenWatcher: ChangeWatcher?
+
+    /// Leaves the audio session once nothing is loaded in the player and the recording screen is closed. A recording
+    /// that played makes Muskey the Lock Screen's Now Playing app, and an active session with no song keeps an empty
+    /// card there. The player activates the session again when it plays.
+    func releaseIfIdle() {
+        guard let model, model.player.song == nil, !model.player.isPlaying, !model.recordingScreen,
+              model.recorder?.isRecording != true else { return }
+        infoCenter.nowPlayingInfo = nil
+        last = nil
+        do {
+            try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            Self.log.info("Audio session released, so no empty Now Playing card stays on the Lock Screen")
+        } catch {
+            Self.log.error("Audio session not released: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private static let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "NowPlaying")
 
     func update(_ model: AppModel) {
         let player = model.player
@@ -139,6 +175,10 @@ final class NowPlayingCenter {
 
     /// Removes the handlers (tests attach their own model).
     func detach() {
+        if let background { NotificationCenter.default.removeObserver(background) }
+        background = nil
+        screenWatcher?.cancel()
+        screenWatcher = nil
         for (command, target) in commandTargets { command.removeTarget(target) }
         commandTargets = []
         model = nil
