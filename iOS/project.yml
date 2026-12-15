@@ -180,6 +180,9 @@ targets:
         embed: true
       - framework: ../vendor/Essentia.xcframework
         embed: false
+      # MP3 for Share and Save in the Session screen (iOS/Scripts/build-lame.sh).
+      - framework: ../vendor/LAME.xcframework
+        embed: false
       - framework: ../vendor/Python.xcframework
         embed: true
       - sdk: Accelerate.framework
@@ -254,6 +257,9 @@ targets:
       - target: MuskeyLiveAppStore
         embed: true
       - framework: ../vendor/Essentia.xcframework
+        embed: false
+      # MP3 for Share and Save in the Session screen (iOS/Scripts/build-lame.sh).
+      - framework: ../vendor/LAME.xcframework
         embed: false
       - sdk: Accelerate.framework
       - sdk: CoreML.framework
