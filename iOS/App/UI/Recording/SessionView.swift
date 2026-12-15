@@ -516,12 +516,13 @@ private struct SessionTopRow: View {
                     .padding(.leading, 56)
                     .padding(.trailing, 160)
             } else {
-                HStack(spacing: 8) {
-                    Text(name)
-                        .font(Theme.font(17, .heavy))
-                        .foregroundStyle(Theme.ink)
-                        .lineLimit(1)
-                    Pill(text: timeText(duration))
+                // The bottom bar shows the length too, so the pill gives way to the name on a narrow phone.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        title
+                        Pill(text: timeText(duration))
+                    }
+                    title
                 }
                 .padding(.leading, 56)
                 .padding(.trailing, 160)
@@ -545,6 +546,13 @@ private struct SessionTopRow: View {
             }
         }
         .frame(height: 52)
+    }
+
+    private var title: some View {
+        Text(name)
+            .font(Theme.font(17, .heavy))
+            .foregroundStyle(Theme.ink)
+            .lineLimit(1)
     }
 }
 
