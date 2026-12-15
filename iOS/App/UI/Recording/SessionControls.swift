@@ -7,14 +7,13 @@ struct SessionControlsSlot: PreferenceKey {
 }
 
 /// The session view's controls in one Liquid Glass button in the footer, beside Play. A tap grows Discard, Record,
-/// Play, Sensitivity and Instruments above it, with the glass morphing between the shapes, like the controls on the songs
-/// face. While instruments are detected a ring fills around the closed button, and a red dot shows that detecting
-/// failed.
+/// the lanes, the disabled parts toggles and Instruments above it, with the glass morphing between the shapes, like the
+/// controls on the songs face. While instruments are detected a ring fills around the closed button, and a red dot
+/// shows that detecting failed.
 struct SessionControls: View {
     @Bindable var state: SessionState
     let snapshot: SessionSnapshot
     @Namespace private var glass
-    @Namespace private var choice
 
     /// The height of a control, and the space between two of them.
     static let size: CGFloat = 48
@@ -26,8 +25,8 @@ struct SessionControls: View {
                 if state.controlsOpen {
                     if state.canDiscard { discard }
                     record
-                    scope
-                    sensitivity
+                    if state.studio.lanes.count > 1 { lanes }
+                    disabledParts
                     SessionInstrumentsButton(state: state, snapshot: snapshot, glass: glass)
                 }
                 toggle
@@ -74,54 +73,86 @@ struct SessionControls: View {
         .accessibilityIdentifier("session-controls")
     }
 
-    /// What Play plays and the lines show: the whole recording, or only its enabled parts. Two buttons that are as wide
-    /// as their names, because a segmented Picker gives both segments the width of the longer name, and the pair then
-    /// doesn't fit beside the screen's edge on a small phone.
-    private var scope: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Play")
+    /// Whether the lines show the disabled parts, and whether Play plays them. Play disabled parts works only while
+    /// they show, since a part that plays and doesn't show would leave the playhead nowhere on the lines.
+    private var disabledParts: some View {
+        VStack(spacing: 0) {
+            Toggle("Show disabled parts", isOn: animated(\.showDisabled))
+                .accessibilityIdentifier("session-show-disabled")
+            Toggle("Play disabled parts", isOn: animated(\.playDisabled))
+                .disabled(!state.showDisabled)
+                .opacity(state.showDisabled ? 1 : 0.45)
+                .accessibilityIdentifier("session-play-disabled")
+        }
+        .toggleStyle(.switch)
+        .tint(Color(Theme.honey))
+        .themeFont(15, .semibold)
+        .foregroundStyle(Theme.ink)
+        .frame(width: 252)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 4)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .glassEffectID("disabled-parts", in: glass)
+    }
+
+    private func animated(_ key: ReferenceWritableKeyPath<SessionState, Bool>) -> Binding<Bool> {
+        Binding(get: { state[keyPath: key] }, set: { new in
+            Haptics.tick()
+            withAnimation(UIAccessibility.isReduceMotionEnabled ? .easeInOut(duration: 0.15) : .snappy(duration: 0.25)) {
+                state[keyPath: key] = new
+            }
+        })
+    }
+
+    /// The lanes of a recording with an overdub: a tap shows that lane's parts on the lines, and its menu deletes it.
+    private var lanes: some View {
+        let studio = state.studio
+        return VStack(alignment: .leading, spacing: 2) {
+            Text("Lane")
                 .themeFont(11, .semibold)
                 .foregroundStyle(Theme.muted)
                 .padding(.leading, 12)
                 .accessibilityHidden(true)
-            HStack(spacing: 2) {
-                ForEach(SessionScope.allCases) { option in
-                    let on = state.scope == option
-                    Button {
-                        guard !on else { return }
-                        Haptics.tick()
-                        withAnimation(UIAccessibility.isReduceMotionEnabled ? .easeInOut(duration: 0.15) : .snappy(duration: 0.25)) {
-                            state.scope = option
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(Array(studio.lanes.enumerated()), id: \.element.id) { index, lane in
+                        let on = lane.id == state.lane
+                        Button {
+                            guard !on else { return }
+                            Haptics.tick()
+                            studio.selectedLane = lane.id
+                        } label: {
+                            Text(lane.name)
+                                .themeFont(14, .semibold)
+                                .foregroundStyle(on ? Theme.ink : Theme.muted)
+                                .lineLimit(1)
+                                .padding(.horizontal, 12)
+                                .frame(height: 32)
+                                .background(on ? Theme.card : Theme.fill, in: .capsule)
+                                .contentShape(.capsule)
                         }
-                    } label: {
-                        Text(option.label)
-                            .themeFont(14, .semibold)
-                            .foregroundStyle(on ? Theme.ink : Theme.muted)
-                            .padding(.horizontal, 12)
-                            .frame(height: 32)
-                            .background {
-                                if on {
-                                    Capsule()
-                                        .fill(Theme.card)
-                                        .shadow(color: Theme.shadow, radius: 3, y: 1)
-                                        .matchedGeometryEffect(id: "picked", in: choice)
-                                }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("Delete lane", systemImage: "trash", role: .destructive) {
+                                Haptics.tap()
+                                withAnimation(.snappy(duration: 0.25)) { studio.deleteLane(lane.id) }
                             }
-                            .contentShape(.capsule)
+                        }
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                        .accessibilityAction(named: "Delete lane") { studio.deleteLane(lane.id) }
+                        .accessibilityIdentifier("session-lane-\(index + 1)")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(on ? .isSelected : [])
-                    .accessibilityIdentifier("session-scope-\(option.rawValue)")
                 }
             }
+            .frame(maxWidth: 252)
+            .fixedSize(horizontal: true, vertical: false)
         }
         .padding(.top, 6)
         .padding([.horizontal, .bottom], 5)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
-        .glassEffectID("scope", in: glass)
+        .glassEffectID("lanes", in: glass)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Play")
-        .accessibilityIdentifier("session-scope")
+        .accessibilityLabel("Lane")
     }
 
     /// Where to record more: from the end, or from the playhead with Overdub or Replace. Each button closes the session
@@ -190,30 +221,6 @@ struct SessionControls: View {
         .glassEffect(.regular.tint(Theme.redTint).interactive(), in: .capsule)
         .glassEffectID("discard", in: glass)
         .accessibilityIdentifier("session-discard")
-    }
-
-    private var sensitivity: some View {
-        let on = state.showSensitivity
-        return Button {
-            Haptics.tap()
-            state.showSensitivity.toggle()
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 16, weight: .semibold))
-                Text("Sensitivity")
-                    .themeFont(15, .semibold)
-            }
-            .foregroundStyle(Theme.ink)
-            .padding(.horizontal, 16)
-            .frame(height: Self.size)
-            .contentShape(.capsule)
-        }
-        .buttonStyle(.plain)
-        .glassEffect(on ? .regular.tint(Theme.honeyTint).interactive() : .regular.interactive(), in: .capsule)
-        .glassEffectID("sensitivity", in: glass)
-        .accessibilityAddTraits(on ? .isSelected : [])
-        .accessibilityIdentifier("session-sensitivity")
     }
 }
 

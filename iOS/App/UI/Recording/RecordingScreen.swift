@@ -87,19 +87,17 @@ final class RecordingScreenState {
     /// The field is turned over to the recordings.
     var flipped: Bool
     var showInput = false
-    /// The session view: the recording as lines of waveform, where it is named, saved, discarded or recorded on.
+    /// The Session screen: the recording as lines of waveform, where it is named, saved, shared, discarded or recorded
+    /// on. It shows after Stop and for a recording opened from the list, and only a recording started from it (or from
+    /// the Lock Screen) brings the recording screen back.
     var showSession = false {
         didSet {
             guard showSession, !oldValue else { return }
-            positionBeforeSession = studio.position
             // Nothing shows or changes a trim since the Done panel went, so a trim from an older recording would cut
             // Save without a trace. Turned-off parts leave out the quiet start and end instead.
             if studio.trim != nil { studio.trim = nil }
         }
     }
-    /// Where the playhead was when the session view opened, which Close session puts it back to: a tap or a play in
-    /// the session view moves it, and the dock's Record would then record over the song there.
-    @ObservationIgnored private var positionBeforeSession: TimeInterval?
     /// Record in the session view: where the recording screen records once the session view has closed.
     @ObservationIgnored private var recordAfterSession: SessionRecord?
     /// ✕ turned into the Discard pill, for three seconds.
@@ -208,6 +206,7 @@ final class RecordingScreenState {
         Haptics.tap()
         if studio.state != .paused { studio.pause() }
         studio.dismissFailure()
+        RecordingActivity.shared.finishedFromScreen()
         showSession = true
     }
 
@@ -217,19 +216,11 @@ final class RecordingScreenState {
         showSession = false
     }
 
-    /// The session view closed: the screen shows as it was, with the playhead where it was, or records as the session
-    /// view's Record asked. At the end moves the playhead to the end first, since a Record before the end would record
-    /// over the song.
+    /// The session view closed: the screen records as the session view's Record asked. At the end moves the playhead
+    /// to the end first, since a Record before the end would record over the song. Every other way out of the session
+    /// view closes the recording screen too, or comes from a recording that already started.
     func sessionClosed() {
-        let before = positionBeforeSession
-        positionBeforeSession = nil
-        guard let how = recordAfterSession else {
-            if let before, studio.state == .paused, studio.duration > 0, abs(studio.position - before) > 0.01 {
-                studio.seek(to: before)
-                wave.seek(studio, to: before)
-            }
-            return
-        }
+        guard let how = recordAfterSession else { return }
         recordAfterSession = nil
         switch how {
         case .end: studio.seek(to: studio.duration)
@@ -343,9 +334,15 @@ final class RecordingScreenState {
 
     // MARK: The list
 
+    /// A row of the list: a recording with audio opens in the Session screen, where it is named, saved and recorded
+    /// on. An empty one opens on the field, ready to record.
     func open(_ recording: StudioRecording) {
         Haptics.tap()
-        if recording.id == studio.recordingID { return flip(false) }
+        if recording.id == studio.recordingID {
+            flip(false)
+            if studio.duration > 0 { showSession = true }
+            return
+        }
         recordingChanged()
         Task { @MainActor in
             // A recording from before the screen opens as a new project, so `studio.recordingID` and the list's row
@@ -353,6 +350,7 @@ final class RecordingScreenState {
             try? await studio.open(recording.id)
             wave.seek(studio, to: studio.position)
             flip(false)
+            if studio.duration > 0 { showSession = true }
         }
     }
 

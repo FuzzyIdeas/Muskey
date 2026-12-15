@@ -59,6 +59,9 @@ final class RecordingActivity {
     private var starting = false
     /// The studio was paused with the activity's button, which keeps the activity until it records again.
     private var pausedByButton = false
+    /// Stop on the recording screen ended the take, so a pause after ten minutes of silence no longer keeps the
+    /// activity, until the studio records again.
+    private var finishedTake = false
     let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "RecordingActivity")
 
     func attach(_ model: AppModel) {
@@ -104,14 +107,17 @@ final class RecordingActivity {
             end()
             return
         }
-        if Self.recording(studio.state) { pausedByButton = false }
+        if Self.recording(studio.state) {
+            pausedByButton = false
+            finishedTake = false
+        }
         if activity == nil {
             // Opening the screen without recording, on the recordings, doesn't start it.
             guard Self.recording(studio.state) else { return }
             if let removedFor, removedFor == studio.recordingID { return }
             start(studio)
         } else if Self.keeps(studio.state, starting: starting, pausedByButton: pausedByButton,
-                             stoppedBySilence: studio.stoppedBySilence) {
+                             stoppedBySilence: studio.stoppedBySilence && !finishedTake) {
             send(state(of: studio))
         } else {
             // Nothing records, so nothing on the Lock Screen is live. The next recording starts a new one.
@@ -132,6 +138,14 @@ final class RecordingActivity {
     /// The activity's button pauses the studio: the activity stays, with Record on it.
     func pausedFromButton() {
         pausedByButton = true
+    }
+
+    /// Stop on the recording screen: the take is over and the Session screen opens, so the activity ends even after a
+    /// pause from its own button or a silence stop.
+    func finishedFromScreen() {
+        pausedByButton = false
+        finishedTake = true
+        reconcile()
     }
 
     /// A start from a control has recorded, or failed to: the activity stays only if the studio records.

@@ -208,14 +208,33 @@ final class RecordingTransportTests: RecordingTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.exists)
     }
 
-    func testCloseSessionShowsTheScreenAsItWas() {
+    func testCloseLeavesTheRecordingScreenToo() {
         launch(["--studio=paused", "--recording-session"])
         let close = app.buttons["session-close"]
         XCTAssertTrue(close.appears(within: 4))
         close.tap()
+        // The session view never goes back to the recording screen: ✕ closes both, and the recording stays as it is.
         waitUntilGone(app.textFields["session-name"])
-        XCTAssertTrue(app.buttons["rec-record"].isHittable)
-        wait(for: "Paused", in: "rec-status")
+        waitUntilGone(element("rec-clock"))
+    }
+
+    func testDisabledPartsToggles() {
+        launch(["--studio=paused", "--recording-session"])
+        let controls = app.buttons["session-controls"]
+        XCTAssertTrue(controls.appears(within: 4))
+        controls.tap()
+        let show = app.switches["session-show-disabled"]
+        let play = app.switches["session-play-disabled"]
+        XCTAssertTrue(show.appears(within: 2))
+        XCTAssertEqual(show.value as? String, "1")
+        XCTAssertEqual(play.value as? String, "0")
+        shot("session-disabled-parts")
+        // Play disabled parts works only while the disabled parts show.
+        show.switches.firstMatch.tap()
+        XCTAssertEqual(show.value as? String, "0")
+        XCTAssertFalse(play.isEnabled)
+        show.switches.firstMatch.tap()
+        XCTAssertTrue(play.isEnabled)
     }
 
     func testRecordAtTheEndFromSession() {

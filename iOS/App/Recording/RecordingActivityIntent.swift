@@ -44,6 +44,9 @@ struct RecordingToggleIntent: LiveActivityIntent, AudioRecordingIntent {
                     studio.pause()
                 }
             } else if studio.state == .paused {
+                // The Session screen may have left the playhead inside the recording. Record on the Lock Screen
+                // continues the take at its end, and never records over what is there, unless a loop takes it over.
+                if studio.loop == nil, studio.position < studio.duration - 0.05 { studio.seek(to: studio.duration) }
                 studio.record()
             }
         }

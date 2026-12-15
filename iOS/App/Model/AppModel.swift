@@ -90,6 +90,10 @@ final class AppSettings {
     /// Songs, albums, artists and folders left out of the songs face and CarPlay, newest last. AppModel's `hide` and
     /// `unhide` change it, since the library filters with a copy.
     var hidden: [HiddenItem] { didSet { save("hidden", try? JSONEncoder().encode(hidden)) } }
+    /// The Session screen shows the disabled parts of a recording dimmed, or only its enabled time.
+    var sessionShowDisabled: Bool { didSet { save("sessionShowDisabled", sessionShowDisabled) } }
+    /// Play on the Session screen plays the disabled parts too, while they show.
+    var sessionPlayDisabled: Bool { didSet { save("sessionPlayDisabled", sessionPlayDisabled) } }
 
     private let defaults: UserDefaults
 
@@ -109,6 +113,8 @@ final class AppSettings {
         setupShown = defaults.bool(forKey: "setupShown")
         transcribeSeen = defaults.integer(forKey: "transcribeSeen")
         hidden = defaults.data(forKey: "hidden").flatMap { try? JSONDecoder().decode([HiddenItem].self, from: $0) } ?? []
+        sessionShowDisabled = defaults.object(forKey: "sessionShowDisabled") as? Bool ?? true
+        sessionPlayDisabled = defaults.bool(forKey: "sessionPlayDisabled")
     }
 
     private func save(_ key: String, _ value: Any?) { defaults.set(value, forKey: key) }

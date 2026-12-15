@@ -7,9 +7,9 @@ import SwiftUI
 // it. The kind pills turn whole kinds on and off, and their menu moves the playhead to the next part of the kind. The
 // sensitivity bars sort the recording again while the lines show it. Each enabled part is a track, Join makes
 // neighbouring tracks one, and tracks, parts and markers can be named where they show; a part with no name shows the
-// name of its first named marker. Parts and tracks play on their own, and the whole recording plays as it is or with
-// only its enabled parts, which is also what the lines show with Enabled. The strip on the right is the whole
-// recording, and a drag on it scrolls the lines.
+// name of its first named marker. Parts and tracks play on their own, and Play plays the enabled parts, or the whole
+// recording with Play disabled parts. With Show disabled parts off, the lines show only the enabled time. The strip on
+// the right is the whole recording, and a drag on it scrolls the lines.
 
 /// What the lines draw, worked out once each time the recording's sound changes rather than for every line.
 struct SessionSnapshot: Equatable {
@@ -64,19 +64,6 @@ struct SessionSnapshot: Equatable {
 /// What a play button asked for, so the lines can show what plays.
 enum SessionPlaying: Equatable {
     case all, enabled, part(ClosedRange<Double>), track(Double)
-}
-
-enum SessionScope: String, CaseIterable, Identifiable {
-    case all, enabled
-    var id: String { rawValue }
-
-    /// Each option reads on its own, under the control's "Play" label.
-    var label: String {
-        switch self {
-        case .all: "Everything"
-        case .enabled: "Only enabled parts"
-        }
-    }
 }
 
 /// Where Record in the session view records, once the session view has closed: from the end, or from the playhead with
@@ -152,7 +139,8 @@ final class SessionState {
         didSet { UserDefaults.standard.set(instrumentMarks, forKey: Self.marksKey) }
     }
     static let marksKey = "sessionInstrumentMarks"
-    /// The floating controls at the bottom show Discard, Record, Play, Sensitivity and Instruments.
+    /// The floating controls at the bottom show Discard, Record, the lanes, the two disabled parts toggles and
+    /// Instruments.
     var controlsOpen = false
     /// Record and Discard, which close the session view on the recording screen.
     @ObservationIgnored var record: (SessionRecord) -> Void = { _ in }
@@ -161,7 +149,20 @@ final class SessionState {
     var canDiscard: Bool { studio.unsaved && !studio.lanes.isEmpty }
     /// The download of the instruments separation model, from 0 to 1, while it runs.
     var instrumentDownload: Double?
-    var scope: SessionScope = .all
+    let settings: AppSettings
+    /// The disabled parts show dimmed on the lines. Off, the lines show only the enabled time, with a mark where
+    /// disabled time was taken out. Kept for the next session.
+    var showDisabled: Bool {
+        get { settings.sessionShowDisabled }
+        set { settings.sessionShowDisabled = newValue }
+    }
+    /// Play plays the disabled parts too, only while they show. Off, Play skips them, while a part or a track that is
+    /// asked for by name plays whole either way.
+    var playDisabled: Bool {
+        get { settings.sessionPlayDisabled }
+        set { settings.sessionPlayDisabled = newValue }
+    }
+    var playsEverything: Bool { showDisabled && playDisabled }
     var playing: SessionPlaying?
     var editing: SessionEditing?
     var drag: SessionDrag?
@@ -204,8 +205,9 @@ final class SessionState {
     /// Where the track pills sit, inside the line's own height so that a tap on one never reaches the next line.
     var labelTop: CGFloat { baseline + 12 }
 
-    init(studio: RecordingStudio) {
+    init(studio: RecordingStudio, settings: AppSettings) {
         self.studio = studio
+        self.settings = settings
         lineSeconds = Self.fit(studio.duration, rows: 9)
     }
 
@@ -391,11 +393,10 @@ final class SessionState {
             playing = nil
             return
         }
-        switch scope {
-        case .all:
+        if playsEverything {
             studio.play()
             playing = .all
-        case .enabled:
+        } else {
             guard !kept.isEmpty else { return }
             studio.play(only: kept, from: studio.position)
             playing = .enabled
@@ -462,7 +463,7 @@ struct SessionScreen: View {
     let screen: RecordingScreenState
 
     init(screen: RecordingScreenState) {
-        let state = SessionState(studio: screen.studio)
+        let state = SessionState(studio: screen.studio, settings: screen.model.settings)
         state.record = { [weak screen] how in screen?.record(after: how) }
         state.discard = { [weak screen] in
             screen?.showSession = false
@@ -481,7 +482,7 @@ struct SessionScreen: View {
     private func makeSnapshot() -> SessionSnapshot {
         let studio = state.studio
         let snapshot = SessionSnapshot(analysis: state.lane.flatMap { studio.analysis(of: $0) }, tracks: studio.tracks,
-                                       duration: studio.duration, enabled: state.scope == .enabled ? studio.kept : nil,
+                                       duration: studio.duration, enabled: state.showDisabled ? nil : studio.kept,
                                        instruments: state.lane.map { studio.instrumentWindows(of: $0) } ?? [])
         state.map = snapshot.map
         return snapshot
@@ -491,7 +492,7 @@ struct SessionScreen: View {
         let studio = state.studio
         let snapshot = makeSnapshot()
         VStack(spacing: 0) {
-            SessionTopRow(state: state, snapshot: snapshot, name: $name, naming: $naming,
+            SessionTopRow(state: state, snapshot: snapshot, name: $name, naming: $naming, close: closeScreen,
                           info: [timeText(snapshot.duration), RecordingText.key(studio.key), RecordingText.bpm(studio.bpm)]
                               .compactMap { $0 }.joined(separator: " · "),
                           canExport: !studio.tracks.isEmpty, export: {
@@ -514,7 +515,7 @@ struct SessionScreen: View {
             }
             SessionLines(state: state, snapshot: snapshot)
                 .padding(.top, state.compact ? 4 : 8)
-            SessionBottomRow(state: state, snapshot: snapshot, close: { dismiss() })
+            SessionBottomRow(state: state, snapshot: snapshot)
                 .padding(.horizontal, 16)
                 .padding(.bottom, state.compact ? 4 : 8)
         }
@@ -540,7 +541,7 @@ struct SessionScreen: View {
         .onChange(of: studio.state) { _, new in
             if new != .playing { state.playing = nil }
         }
-        .onChange(of: state.scope) {
+        .onChange(of: state.showDisabled) {
             state.loupe = nil
             state.closeRange()
             state.keepAtTop(state.studio.position)
@@ -565,6 +566,15 @@ struct SessionScreen: View {
         }
     }
 
+    /// ✕: closes the session view and the recording screen together. The recording stays in Recordings as it is,
+    /// saved or not, until it is discarded.
+    private func closeScreen() {
+        Haptics.tap()
+        naming = false
+        screen.showSession = false
+        screen.close()
+    }
+
     /// Closes the session view and the recording screen, then shows the album on the songs face once the library
     /// lists its tracks.
     private func showAlbum(_ album: SessionAlbum) {
@@ -583,14 +593,15 @@ struct SessionScreen: View {
     }
 }
 
-/// The name that Save gives the file, on a faint fill so it reads as a field, with the length, key and tempo under it;
-/// then Export, and Save on the far right. On an iPhone held sideways the kind pills take the place of the name, so the
-/// lines keep more of the height.
+/// ✕ on the left, which closes the recording screen too; the name that Save gives the file, on a faint fill so it
+/// reads as a field, with the length, key and tempo under it; then Export, and Save on the far right. On an iPhone held
+/// sideways the kind pills take the place of the name, so the lines keep more of the height.
 private struct SessionTopRow<Save: View>: View {
     let state: SessionState
     let snapshot: SessionSnapshot
     @Binding var name: String
     var naming: FocusState<Bool>.Binding
+    let close: () -> Void
     let info: String
     let canExport: Bool
     let export: () -> Void
@@ -598,6 +609,8 @@ private struct SessionTopRow<Save: View>: View {
 
     var body: some View {
         HStack(spacing: 10) {
+            GlassRoundButton(systemImage: "xmark", label: "Close", action: close)
+                .accessibilityIdentifier("session-close")
             if state.compact {
                 SessionKinds(state: state, snapshot: snapshot)
             } else {
@@ -765,12 +778,11 @@ private struct NextAction: ViewModifier {
     }
 }
 
-/// Close session, the playhead's time, room for the floating controls, and Play. While a range shows: the range's ends,
+/// Sensitivity, the playhead's time, room for the floating controls, and Play. While a range shows: the range's ends,
 /// Disable, Enable and ✕.
 private struct SessionBottomRow: View {
     @Bindable var state: SessionState
     let snapshot: SessionSnapshot
-    let close: () -> Void
 
     var body: some View {
         Group {
@@ -785,21 +797,24 @@ private struct SessionBottomRow: View {
 
     private var playRow: some View {
         let studio = state.studio
+        let sensitivity = state.showSensitivity
         return HStack(spacing: SessionControls.spacing) {
+            // One tap shows or hides the sensitivity bars under the kind pills.
             Button {
                 Haptics.tap()
-                close()
+                state.showSensitivity.toggle()
             } label: {
-                Text("Close session")
-                    .themeFont(15, .semibold)
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Theme.ink)
-                    .padding(.horizontal, 18)
-                    .frame(height: SessionControls.size)
-                    .contentShape(.capsule)
+                    .frame(width: SessionControls.size, height: SessionControls.size)
+                    .contentShape(.circle)
             }
             .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .accessibilityIdentifier("session-close")
+            .glassEffect(sensitivity ? .regular.tint(Theme.honeyTint).interactive() : .regular.interactive(), in: .circle)
+            .accessibilityLabel("Sensitivity")
+            .accessibilityAddTraits(sensitivity ? .isSelected : [])
+            .accessibilityIdentifier("session-sensitivity")
             Spacer(minLength: 0)
             TimelineView(.animation(minimumInterval: 1 / 10, paused: studio.state != .playing)) { _ in
                 Text(timeText(state.scrub ?? studio.position))
