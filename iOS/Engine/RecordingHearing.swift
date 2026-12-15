@@ -3,11 +3,36 @@ import AVFoundation
 import Foundation
 import os
 import SoundAnalysis
+import UIKit
 
 // How the recording screen hears the microphone: Apple's sound classifier on a queue of its own, fed by the input
 // pipeline. It hears the microphone all the time that the screen is up, for the kind heard now, and each clip as it
 // records, for the kinds of the lanes, in quarter seconds as the Mac's microphone recording does (MicRecorder in
 // Sources/MicRecording.swift).
+
+/// Whether the app is in front, read from any thread. iOS stops Apple's sound classifier in the background, so the
+/// classifier is started again only in front.
+enum AppFront {
+    private static let state = OSAllocatedUnfairLock(initialState: true)
+    @MainActor private static var observers: [NSObjectProtocol] = []
+
+    static var isFront: Bool { state.withLock { $0 } }
+
+    /// Once at launch, before any recording starts: a recording that the Lock Screen started begins in the background.
+    @MainActor static func watch() {
+        guard observers.isEmpty else { return }
+        state.withLock { $0 = UIApplication.shared.applicationState != .background }
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { _ in
+                state.withLock { $0 = false }
+            },
+            center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { _ in
+                state.withLock { $0 = true }
+            },
+        ]
+    }
+}
 
 /// Scores a stream of samples in windows of `RecordingAnalysis.window` seconds, half of each new, as the Mac asks
 /// Apple's sound classifier for them. Tests can score the windows themselves.
@@ -33,55 +58,87 @@ final class WindowScorer {
     nonisolated(unsafe) static var override: Source?
 
     let rate: Double
+    private let source: Source
     private var analyzer: SNAudioStreamAnalyzer?
     private var observer: ClassifierObserver?
     private var format: AVAudioFormat?
     private let lock = NSLock()
     private var results: [Window] = []
+    /// The classifier that iOS stopped, by its number. Read and written under the lock.
+    private var stopped = 0
     private var fake: (@Sendable (UnsafeBufferPointer<Float>) -> Scores)?
     private var pending: [Float] = []
     private var pendingStart: Int64 = 0
     private var frames: Int64 = 0
+    /// Counts the classifiers started, so that a classifier that was replaced is never taken as the one that stopped.
+    private var generation = 0
+    /// The frame where the classifier that runs now started, since a classifier that iOS stopped is started again.
+    private var origin: Int64 = 0
+    private var triedAt: Int64 = 0
+    private var scoredAt: Int64 = 0
 
     init(rate: Double, source: Source) {
         self.rate = rate
+        self.source = source
         switch source {
         case .none:
             break
         case let .fake(score):
             fake = score
         case .classifier:
-            // A classifier that can't start leaves every quarter second unscored, which reads as noise, so each way
-            // it can fail is logged.
-            guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false)
-            else { return }
-            let request: SNClassifySoundRequest
-            do {
-                request = try SNClassifySoundRequest(classifierIdentifier: .version1)
-            } catch {
-                Logger.recording.error("Sound classifier didn't start: \(error.localizedDescription, privacy: .public)")
-                return
-            }
-            request.windowDuration = CMTime(seconds: RecordingAnalysis.window, preferredTimescale: 1000)
-            request.overlapFactor = 0.5
-            let stream = SNAudioStreamAnalyzer(format: format)
-            let observer = ClassifierObserver({ [weak self] result in
-                let window = Window(start: result.timeRange.start.seconds, length: result.timeRange.duration.seconds,
-                                    scores: RecordingAnalysis.scores(result))
-                self?.lock.withLock { self?.results.append(window) }
-            }, failed: { error in
-                Logger.recording.error("Sound classifier stopped: \(error.localizedDescription, privacy: .public)")
-            })
-            do {
-                try stream.add(request, withObserver: observer)
-            } catch {
-                Logger.recording.error("Sound classifier didn't start: \(error.localizedDescription, privacy: .public)")
-                return
-            }
-            self.format = format
-            analyzer = stream
-            self.observer = observer
+            start(at: 0)
         }
+    }
+
+    /// Starts Apple's classifier for the samples from `frame` on. A classifier that can't start leaves every quarter
+    /// second unscored, which reads as noise, so each way that it can fail is logged.
+    private func start(at frame: Int64) {
+        analyzer = nil
+        observer = nil
+        generation += 1
+        origin = frame
+        triedAt = frame
+        scoredAt = frame
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false)
+        else { return }
+        let request: SNClassifySoundRequest
+        do {
+            request = try SNClassifySoundRequest(classifierIdentifier: .version1)
+        } catch {
+            Logger.recording.error("Sound classifier didn't start: \(error.localizedDescription, privacy: .public)")
+            return
+        }
+        request.windowDuration = CMTime(seconds: RecordingAnalysis.window, preferredTimescale: 1000)
+        request.overlapFactor = 0.5
+        let stream = SNAudioStreamAnalyzer(format: format)
+        let offset = Double(frame) / rate, number = generation
+        let observer = ClassifierObserver({ [weak self] result in
+            let window = Window(start: offset + result.timeRange.start.seconds, length: result.timeRange.duration.seconds,
+                                scores: RecordingAnalysis.scores(result))
+            self?.lock.withLock { self?.results.append(window) }
+        }, failed: { [weak self] error in
+            Logger.recording.error("Sound classifier stopped: \(error.localizedDescription, privacy: .public)")
+            self?.lock.withLock { self?.stopped = number }
+        })
+        do {
+            try stream.add(request, withObserver: observer)
+        } catch {
+            Logger.recording.error("Sound classifier didn't start: \(error.localizedDescription, privacy: .public)")
+            return
+        }
+        self.format = format
+        analyzer = stream
+        self.observer = observer
+        if frame > 0 { Logger.recording.info("Sound classifier started again at \(String(format: "%.1f", offset), privacy: .public) s") }
+    }
+
+    /// iOS stops Apple's classifier while the app is in the background, since the classifier runs on the GPU. Once the
+    /// app is in front, a classifier that stopped, that never started or that scored nothing for six seconds is started
+    /// again, at most every five seconds of samples.
+    private func shouldRestart(at frame: Int64) -> Bool {
+        guard case .classifier = source, AppFront.isFront, frame - triedAt >= Int64(5 * rate) else { return false }
+        let stopped = lock.withLock { self.stopped } == generation
+        return analyzer == nil || stopped || frame - scoredAt >= Int64(6 * rate)
     }
 
     /// The windows that these samples completed. The classifier answers from inside `analyze`, on this thread; an
@@ -91,12 +148,15 @@ final class WindowScorer {
         let start = frames
         frames += Int64(samples.count)
         if let fake { return windows(samples, fake) }
+        if shouldRestart(at: start) { self.start(at: start) }
         guard let analyzer, let format, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count))
         else { return [] }
         buffer.frameLength = AVAudioFrameCount(samples.count)
         buffer.floatChannelData![0].update(from: base, count: samples.count)
-        analyzer.analyze(buffer, atAudioFramePosition: start)
-        return taken()
+        analyzer.analyze(buffer, atAudioFramePosition: start - origin)
+        let windows = taken()
+        if !windows.isEmpty { scoredAt = frames }
+        return windows
     }
 
     /// The windows that the end of the stream completed.

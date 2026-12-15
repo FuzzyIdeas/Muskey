@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import Observation
 import os
+import UIKit
 
 private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "Studio")
 
@@ -157,6 +158,8 @@ final class LiveRecordingStudio: RecordingStudio {
     @ObservationIgnored var classifier: StudioClassifier?
     /// What was heard in the open recording's clip files that are no longer recording, by file name.
     @ObservationIgnored var clipSounds: [String: RecordingAnalysis] = [:]
+    /// Clip files that are being heard again from their samples.
+    @ObservationIgnored var rehearing: Set<String> = []
     /// The instruments heard in windows of the open recording's clip files, by file name.
     @ObservationIgnored var clipInstruments: [String: ClipInstruments] = [:]
     @ObservationIgnored var instrumentListener: InstrumentListener?
@@ -1424,6 +1427,10 @@ final class LiveRecordingStudio: RecordingStudio {
                 guard let self, self.graph != nil else { return }
                 self.inputChanged(reset: true)
             }
+        })
+        // The parts recorded while the app was in the background have no kinds yet.
+        observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.hearUnscoredClips() }
         })
     }
 

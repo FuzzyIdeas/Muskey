@@ -67,6 +67,9 @@ struct RecordingAnalysis: Codable, Equatable {
 
     var duration: Double { Double(levels.count) * Self.cell }
 
+    /// The quarter seconds that no window of the classifier scored, which read as noise.
+    var unscored: Int { music.reduce(0) { $1 < 0 ? $0 + 1 : $0 } }
+
     mutating func addCell(level: Float) {
         levels.append(level)
         music.append(-1)

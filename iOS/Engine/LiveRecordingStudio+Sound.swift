@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 // The sound kinds of the recording screen: what the classifier heard in each lane, the parts that each lane keeps, the
 // taps and edge drags that change them, the sensitivity, the kind that the microphone hears now, and what Save keeps.
@@ -257,6 +258,7 @@ extension LiveRecordingStudio {
         guard let finished = classifier?.takeFinished(), !finished.isEmpty else { return }
         clipSounds.merge(finished) { _, new in new }
         soundRevision += 1
+        hearUnscoredClips()
         // A clip that stopped recording: its instruments are listened for at the end.
         if state != .recording, state != .preRoll { listenForInstrumentsSoon() }
     }
@@ -294,10 +296,35 @@ extension LiveRecordingStudio {
         soundRevision += 1
         await loadInstruments(file)
         let missing = names.filter { clipSounds[$0] == nil }
-        guard !missing.isEmpty else { return }
+        rehear(missing, imported: imported)
+        hearUnscoredClips()
+    }
+
+    /// Clips of the open recording that the classifier left unscored for more than three seconds, heard again from
+    /// their samples. iOS stops the classifier while the app is in the background, so a recording that the Lock Screen
+    /// started has no kinds for that time until the app is in front.
+    func hearUnscoredClips() {
+        // Nothing scores the manual output of tests, so its clips stay unscored.
+        if case .none = soundSource { return }
+        guard AppFront.isFront, project != nil else { return }
+        let live = recorder?.live?.clip.file
+        let names = clipSounds.filter { $0.key != live && $0.value.unscored > 12 }.map(\.key).sorted()
+        guard !names.isEmpty else { return }
+        Logger.recording.info("Hearing \(names.count) clips again for the parts that weren't scored")
+        rehear(names, imported: nil)
+    }
+
+    /// Hears clip files of the open recording in the background and saves what was heard beside them: from their
+    /// samples, or for a clip made from an older recording, from its file with `RecordingAnalysis.analyze`.
+    private func rehear(_ names: [String], imported: (clip: String, url: URL)?) {
+        guard let file = project else { return }
+        let todo = names.filter { !rehearing.contains($0) }
+        guard !todo.isEmpty else { return }
+        rehearing.formUnion(todo)
+        let folder = folders.project(file.id), rate = file.rate, channels = file.state.fileChannels
         let source = soundSource, id = file.id
         Task { @MainActor [weak self] in
-            for name in missing {
+            for name in todo {
                 let url = folder.appendingPathComponent(name)
                 let analysis = await Task.detached(priority: .utility) { () -> RecordingAnalysis in
                     if case .classifier = source, let imported, imported.clip == name, let heard = RecordingAnalysis.analyze(imported.url, keeping: nil) {
@@ -306,7 +333,9 @@ extension LiveRecordingStudio {
                     }
                     return ClipSound.hear(url, rate: rate, channels: channels[name] ?? 1, source: source)
                 }.value
-                guard let self, self.project?.id == id else { return }
+                guard let self else { return }
+                self.rehearing.remove(name)
+                guard self.project?.id == id else { continue }
                 self.clipSounds[name] = analysis
                 self.soundRevision += 1
             }

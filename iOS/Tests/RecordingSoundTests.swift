@@ -532,6 +532,38 @@ final class RecordingSoundTests: XCTestCase {
         XCTAssertNotNil(StudioSound.saved(for: clipURL, rate: rate))
     }
 
+    func testUnscoredClipIsHeardAgainWhenItOpens() async throws {
+        let studio = await makeStudio()
+        studio.newRecording()
+        studio.record()
+        run(studio, 7, signal: parts([(3, speech), (4, music)]))
+        studio.pause()
+        await studio.settleSound()
+        let file = try project(studio)
+        let clip = try XCTUnwrap(file.state.lanes.first?.clips.first)
+        let clipURL = folders.project(file.id).appending(path: clip.file)
+        // As iOS leaves it when the classifier stopped in the background: the levels, and no scores after a second.
+        var stopped = try XCTUnwrap(StudioSound.load(clipURL))
+        for i in 4 ..< stopped.levels.count {
+            stopped.music[i] = -1
+            stopped.speech[i] = -1
+            stopped.silence[i] = -1
+        }
+        XCTAssertGreaterThan(stopped.unscored, 12)
+        StudioSound.save(stopped, for: clipURL)
+        studio.close()
+
+        let reopened = await makeStudio()
+        try await reopened.open(file.id.uuidString)
+        let lane = try XCTUnwrap(reopened.lanes.first?.id)
+        // Only the quarter seconds at the ends, which no window's middle covers, stay unscored.
+        await wait { (reopened.analysis(of: lane)?.unscored ?? 99) <= 4 }
+        let analysis = try XCTUnwrap(reopened.analysis(of: lane))
+        XCTAssertEqual(kind(analysis, at: 1.5), .speech)
+        XCTAssertEqual(kind(analysis, at: 5.5), .music)
+        XCTAssertLessThanOrEqual(StudioSound.load(clipURL)?.unscored ?? 99, 4)
+    }
+
     // MARK: Apple's classifier
 
     /// Speech to 7.8 s, silence to 11.8 s, music to 41.8 s, speech to 46.7 s, music to 66.6 s, then silence.
