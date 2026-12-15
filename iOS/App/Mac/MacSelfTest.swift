@@ -549,6 +549,31 @@ enum MacSelfTest {
         case "write":
             try await write(model: model, link: link)
 
+        case "instruments":
+            // Windows of `--instruments-pcm=<file in Documents>` (stereo Float32 at the model's rate, the format of a
+            // recording's clips), one every 30 s, written and sent to the Mac the way a long recording sends them.
+            guard let name = value("--instruments-pcm=") else { throw MacLink.Failure.mac("no --instruments-pcm") }
+            let pcm = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent(name)
+            let size = (try? FileManager.default.attributesOfItem(atPath: pcm.path)[.size] as? Int) ?? 0
+            let duration = Double(size / 8) / InstrumentListener.modelRate
+            if let current = link.current { _ = await link.probe(current) }
+            guard let mac = link.instrumentsMac() else { throw MacLink.Failure.mac("no Mac reports instruments") }
+            let starts = InstrumentHearing.plan(duration: duration, length: InstrumentListener.length) { _ in true }
+            let jobs = starts.map { InstrumentListener.Job(file: name, url: pcm, channels: 2, rate: InstrumentListener.modelRate, start: $0) }
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("selftest-windows.m4a")
+            defer { try? FileManager.default.removeItem(at: file) }
+            var start = Date()
+            let written = try InstrumentListener.write(jobs, to: file)
+            log("mac \(mac.name) duration \(Int(duration)) s wrote \(written.count) windows in " + String(format: "%.1f s", Date().timeIntervalSince(start)))
+            start = Date()
+            let levels = try await link.instruments(file, window: InstrumentListener.length, on: mac) { _ in }
+            log("levels \(levels.count) after " + String(format: "%.1f s", Date().timeIntervalSince(start)))
+            for (job, row) in zip(written, levels) {
+                let window = InstrumentWindow(start: job.start, length: InstrumentListener.length, levels: row)
+                let heard = InstrumentHearing.shown.filter { InstrumentHearing.heard($0, in: window) }
+                log(String(format: "%.0f s: ", job.start) + heard.map { "\($0)" }.joined(separator: ","))
+            }
+
         default:
             throw MacLink.Failure.mac("no step named \(step)")
         }
