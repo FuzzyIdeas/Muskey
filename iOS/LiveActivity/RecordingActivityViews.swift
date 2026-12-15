@@ -187,24 +187,126 @@ struct RecordingTitle: View {
     }
 }
 
+/// The session view's colour of a kind: a named colour on the card, which is resolved in the Lock Screen's appearance,
+/// and the dark one in the Dynamic Island, which is black.
+extension RecordingHeard {
+    func color(_ surface: RecordingActivitySurface) -> Color {
+        switch (surface, self) {
+        case (.card, .music): Color("RecordingMusic")
+        case (.card, .speech): Color("RecordingSpeech")
+        case (.card, .noise): Color("RecordingNoise")
+        case (.card, .silence): Color("RecordingSilence")
+        case (.island, .music): LivePalette.honey
+        case (.island, .speech): Color(LivePalette.rgb(158, 224, 77))
+        case (.island, .noise): Color(LivePalette.rgb(255, 107, 97))
+        case (.island, .silence): Color(LivePalette.rgb(128, 179, 242))
+        }
+    }
+}
+
+/// The kind heard now: its glyph in its colour and its name, on a faint wash of the colour.
+struct RecordingKindPill: View {
+    let heard: RecordingHeard
+    var surface = RecordingActivitySurface.card
+    var fontSize: CGFloat = 13
+
+    var body: some View {
+        let colour = heard.color(surface)
+        HStack(spacing: 4) {
+            Image(systemName: heard.symbol)
+                .font(.system(size: fontSize * 0.85, weight: .semibold))
+                .foregroundStyle(colour)
+            Text(heard.title)
+                .font(.system(size: fontSize, weight: .semibold, design: .rounded))
+                .foregroundStyle(surface.palette.ink)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: fontSize + 9)
+        .background(colour.opacity(surface == .island ? 0.24 : 0.18), in: Capsule())
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The last five minutes, the oldest on the left: a bar for every five seconds in the colour of its kind, and a faint
+/// one for time before the recording or not sorted yet.
+struct RecordingKindStrip: View {
+    let state: RecordingActivityAttributes.ContentState
+    var surface = RecordingActivitySurface.card
+    var height: CGFloat = 12
+
+    var body: some View {
+        let faint = surface.palette.muted.opacity(0.22)
+        HStack(spacing: 1) {
+            ForEach(Array(state.history.enumerated()), id: \.offset) { _, letter in
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(RecordingHeard(letter: letter)?.color(surface) ?? faint)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .opacity(state.running ? 1 : 0.6)
+        .accessibilityElement()
+        .accessibilityLabel("Last 5 minutes")
+    }
+}
+
+/// The row under the name: the kind heard now and the strip of the last five minutes, or the line that says the
+/// recording stopped itself. Nothing while playing.
+struct RecordingKindRow: View {
+    let state: RecordingActivityAttributes.ContentState
+    var surface = RecordingActivitySurface.card
+    var fontSize: CGFloat = 13
+
+    var body: some View {
+        if state.stoppedBySilence {
+            HStack(spacing: 6) {
+                Image(systemName: RecordingHeard.silence.symbol)
+                    .font(.system(size: fontSize * 0.85, weight: .semibold))
+                    .foregroundStyle(RecordingHeard.silence.color(surface))
+                Text("Stopped after 10 minutes of silence")
+                    .font(.system(size: fontSize, weight: .semibold, design: .rounded))
+                    .foregroundStyle(surface.palette.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: fontSize + 9)
+            .accessibilityElement(children: .combine)
+        } else if !state.history.isEmpty {
+            HStack(spacing: 8) {
+                if let heard = state.heard {
+                    RecordingKindPill(heard: heard, surface: surface, fontSize: fontSize)
+                }
+                RecordingKindStrip(state: state, surface: surface, height: fontSize - 1)
+            }
+            .frame(height: fontSize + 9)
+        }
+    }
+}
+
 /// The Lock Screen card: the dot, the time and the level on top, the name and the key and tempo under them, and the
-/// button on the right.
+/// buttons on the right, with the kind heard now and the strip of the last five minutes under all of them.
 struct RecordingLockScreenView: View {
     let state: RecordingActivityAttributes.ContentState
 
     var body: some View {
-        HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .center, spacing: 8) {
-                    RecordingDot(state: state, size: 10)
-                    RecordingTime(state: state, fontSize: 22)
-                    RecordingBars(state: state, height: 18)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .center, spacing: 8) {
+                        RecordingDot(state: state, size: 10)
+                        RecordingTime(state: state, fontSize: 22)
+                        RecordingBars(state: state, height: 18)
+                    }
+                    RecordingTitle(state: state)
                 }
-                RecordingTitle(state: state)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                RecordingMarkButton(state: state, size: 44)
+                RecordingButton(state: state, size: 52)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            RecordingMarkButton(state: state, size: 44)
-            RecordingButton(state: state, size: 52)
+            RecordingKindRow(state: state)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 14)
@@ -224,13 +326,21 @@ struct RecordingIslandClock: View {
     }
 }
 
-/// The Dynamic Island's compact trailing side: the level bars.
+/// The Dynamic Island's compact trailing side: the glyph of the kind heard now, in its colour, and the level bars.
 struct RecordingIslandLevel: View {
     let state: RecordingActivityAttributes.ContentState
 
     var body: some View {
-        RecordingBars(state: state, surface: .island, height: 14, barWidth: 3, spacing: 2)
-            .padding(.trailing, 2)
+        HStack(spacing: 5) {
+            if let heard = state.heard {
+                Image(systemName: heard.symbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(heard.color(.island))
+                    .accessibilityLabel(heard.title)
+            }
+            RecordingBars(state: state, surface: .island, height: 14, barWidth: 3, spacing: 2)
+        }
+        .padding(.trailing, 2)
     }
 }
 
@@ -248,15 +358,19 @@ struct RecordingIslandExpandedClock: View {
     }
 }
 
-/// The expanded Dynamic Island's bottom region: the name, the key and tempo, and the level.
+/// The expanded Dynamic Island's bottom region: the name, the key and tempo, and the level, with the kind heard now
+/// and the strip of the last five minutes under them.
 struct RecordingIslandExpandedDetails: View {
     let state: RecordingActivityAttributes.ContentState
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            RecordingTitle(state: state, surface: .island)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            RecordingBars(state: state, surface: .island, height: 20, barWidth: 3.5, spacing: 2.5)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 12) {
+                RecordingTitle(state: state, surface: .island)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                RecordingBars(state: state, surface: .island, height: 20, barWidth: 3.5, spacing: 2.5)
+            }
+            RecordingKindRow(state: state, surface: .island)
         }
         .padding(.horizontal, 6)
     }

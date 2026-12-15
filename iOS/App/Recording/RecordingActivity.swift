@@ -6,9 +6,9 @@ import UIKit
 /// Starts, updates and ends the Live Activity of a recording. It starts when a recording starts on the recording
 /// screen, which is in front then, or right before a recording that the Record control, a quick action or a shortcut
 /// starts (`begin`). It changes with the studio's state, name, key, tempo and markers, and ends as soon as the screen
-/// closes. The level bars are refreshed about once a second, and only while the app is in the background, where the
-/// Lock Screen and the Dynamic Island show them. Updates are local, with no pushes: the app runs in the background
-/// while it records.
+/// closes. The level bars, the kind of sound heard now and the strip of the last five minutes are refreshed about once
+/// a second, in the same update, and only while the app is in the background, where the Lock Screen and the Dynamic
+/// Island show them. Updates are local, with no pushes: the app runs in the background while it records.
 ///
 /// iOS ends a Live Activity after eight hours, and a person can remove it from the Lock Screen. A recording that iOS
 /// ended the activity of gets a new one (which iOS may refuse while the app is in the background, and which is asked
@@ -29,6 +29,10 @@ final class RecordingActivity {
     nonisolated static let timerSlack: TimeInterval = 0.5
     /// The age at which an activity is replaced while the app is in front, well before iOS ends it at eight hours.
     nonisolated static let renewAge: TimeInterval = 6 * 3600
+    /// The strip of kinds: the last five minutes in 60 bars of five seconds, 60 letters in each update, well inside
+    /// the 4 KB that ActivityKit allows.
+    nonisolated static let historySpan: TimeInterval = 300
+    nonisolated static let historyCells = 60
 
     private weak var model: AppModel?
     private(set) var activity: Activity<RecordingActivityAttributes>?
@@ -67,6 +71,7 @@ final class RecordingActivity {
             _ = studio.key
             _ = studio.bpm
             _ = studio.markers.count
+            _ = studio.stoppedBySilence
         }) { [weak self] in self?.reconcile() }
         let center = NotificationCenter.default
         observers = [
@@ -133,8 +138,31 @@ final class RecordingActivity {
     static func recording(_ state: StudioState) -> Bool { state == .recording || state == .preRoll }
 
     private func state(of studio: RecordingStudio) -> State {
-        Self.state(studio: studio.state, position: studio.position, name: studio.name, key: studio.key, bpm: studio.bpm,
-                   levels: levels, now: Date(), last: lastSent, marks: studio.markers.count)
+        let position = studio.position
+        var state = Self.state(studio: studio.state, position: position, name: studio.name, key: studio.key, bpm: studio.bpm,
+                               levels: levels, now: Date(), last: lastSent, marks: studio.markers.count)
+        state.heard = studio.state == .recording ? studio.hearing.map(RecordingHeard.init) : nil
+        state.history = studio.state == .playing ? "" : Self.history(studio.lanes.compactMap { studio.analysis(of: $0.id) }, position: position)
+        state.stoppedBySilence = studio.stoppedBySilence && studio.state == .paused
+        return state
+    }
+
+    /// The kinds of the `historySpan` seconds up to `position`, the oldest first, as `RecordingHeard` letters: for each
+    /// bar, the kind of the loudest quarter second of the loudest lane, as the waveform's strip picks it (`KindRow`).
+    /// A space for time before the recording and for time that the classifier hasn't reached yet.
+    static func history(_ analyses: [RecordingAnalysis], position: TimeInterval) -> String {
+        let step = historySpan / Double(historyCells)
+        let start = position - historySpan
+        // Only the cells inside the window are sorted, so a long recording costs no more than a short one.
+        let first = max(0, Int((start / RecordingAnalysis.cell).rounded(.down)))
+        let last = max(first, Int((position / RecordingAnalysis.cell).rounded(.up)))
+        let row = KindRow(analyses.map { $0.cells(first ..< last) }, regions: [])
+        let offset = Double(first) * RecordingAnalysis.cell
+        return String((0 ..< historyCells).map { i -> Character in
+            let from = start + Double(i) * step, to = min(position, from + step)
+            guard to > 0, to > from else { return " " }
+            return row.kind(from: max(0, from) - offset, to: to - offset).map { RecordingHeard($0).letter } ?? " "
+        })
     }
 
     /// The content state for the studio's values. `last` is the state sent before, whose timer stays when it still
@@ -330,5 +358,31 @@ final class RecordingActivity {
                 self.send(self.state(of: studio))
             }
         }
+    }
+}
+
+extension RecordingHeard {
+    init(_ kind: SoundKind) {
+        switch kind {
+        case .music: self = .music
+        case .speech: self = .speech
+        case .noise: self = .noise
+        case .silence: self = .silence
+        }
+    }
+}
+
+private extension RecordingAnalysis {
+    /// The cells of `range`, with the same sensitivity, so that `kinds()` sorts only them.
+    func cells(_ range: Range<Int>) -> RecordingAnalysis {
+        let count = min(levels.count, music.count, speech.count, silence.count)
+        let range = range.clamped(to: 0 ..< count)
+        var part = RecordingAnalysis(rate: rate)
+        part.sensitivity = sensitivity
+        part.levels = Array(levels[range])
+        part.music = Array(music[range])
+        part.speech = Array(speech[range])
+        part.silence = Array(silence[range])
+        return part
     }
 }

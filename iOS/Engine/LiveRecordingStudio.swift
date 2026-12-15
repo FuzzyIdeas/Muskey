@@ -31,6 +31,8 @@ final class LiveRecordingStudio: RecordingStudio {
             guard state != oldValue else { return }
             // What the microphone hears while playing is the playback, so the kind heard now waits for a new window.
             if state == .playing { micHeard = nil }
+            silenceStop.reset()
+            if state == .recording || state == .preRoll { stoppedBySilence = false }
             updateHearing()
         }
     }
@@ -123,6 +125,9 @@ final class LiveRecordingStudio: RecordingStudio {
 
     var hearing: SoundKind?
     var marks: [SoundKind: Double] = [:]
+    private(set) var stoppedBySilence = false
+    /// Counts the minutes of silence while recording.
+    @ObservationIgnored var silenceStop = SilenceStop()
     /// Changes whenever what was heard, the edits or the sensitivity change, so the screen draws the kinds again.
     var soundRevision = 0
 
@@ -384,6 +389,14 @@ final class LiveRecordingStudio: RecordingStudio {
         updateMonitor()
         stopTicker()
         publish()
+    }
+
+    /// Pauses after `SilenceStop.limit` of silence, as Pause does.
+    func stopForSilence() {
+        let minutes = silenceStop.limit / 60
+        log.info("studio: paused after \(String(format: "%.1f", minutes), privacy: .public) min of silence at \(String(format: "%.1f", self.position), privacy: .public) s")
+        pause()
+        stoppedBySilence = true
     }
 
     func play() {
@@ -1180,10 +1193,20 @@ final class LiveRecordingStudio: RecordingStudio {
         let range = file.state.trim ?? 0 ... max(end, 0.001)
         file.rowPeaks = StudioWaveform.peaks(file.state, rate: max(1, file.rate), clipPeaks: clipPeaks, lane: nil, columns: 48, range: range,
                                              end: end).map { max(0, $0) }
+        // Counted while the recording stands still, since it grows on every frame while recording.
+        if state != .recording, state != .preRoll { file.rowParts = sessionPartCount() ?? file.rowParts }
         project = file
         do { try file.write(to: folder) } catch {
             log.error("studio: project.json couldn't be written: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// How many parts the session view shows: the selected lane's, as `RecordingAnalysis.parts(merging:)` gives them.
+    private func sessionPartCount() -> Int? {
+        guard let file = project, let lane = file.state.lanes.first(where: { $0.id == file.state.selectedLane }) ?? file.state.lanes.first else {
+            return nil
+        }
+        return analysis(of: lane.id)?.parts(merging: StudioSession.merge).count
     }
 
     /// Clip files that neither the recording nor its last save use: takes that weren't chosen and deleted lanes.
@@ -1205,6 +1228,7 @@ final class LiveRecordingStudio: RecordingStudio {
     /// Before another recording opens: the open one stays as a draft, or goes when nothing was recorded.
     private func leaveCurrent() {
         if state != .paused { pause() }
+        stoppedBySilence = false
         settleNow()
         guard let file = project else { return }
         if file.state.lanes.isEmpty, file.savedFile == nil {
@@ -1539,7 +1563,8 @@ enum StudioLibrary {
         let savedURL = saved.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
         return StudioRecording(id: file.id.uuidString, name: file.name ?? file.suggestedName, key: file.state.key, bpm: file.state.bpm,
                                duration: file.state.trim.map { $0.upperBound - $0.lowerBound } ?? end, date: file.modified,
-                               unsaved: file.unsaved || savedURL == nil, file: savedURL, peaks: file.rowPeaks ?? [])
+                               unsaved: file.unsaved || savedURL == nil, file: savedURL, peaks: file.rowPeaks ?? [],
+                               parts: file.rowParts ?? 0, markers: file.state.markers?.count ?? 0)
     }
 
     static func project(savedAs name: String, in projects: URL) -> RecordingProjectFile? {

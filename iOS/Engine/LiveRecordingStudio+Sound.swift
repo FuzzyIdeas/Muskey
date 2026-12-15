@@ -226,6 +226,7 @@ extension LiveRecordingStudio {
         guard state != .playing else { return }
         micHeard = heard
         updateHearing()
+        if state == .recording, silenceStop.heard(hearing, at: ProcessInfo.processInfo.systemUptime) { stopForSilence() }
     }
 
     /// The kind heard now and the marks on the sensitivity bars, worked out as the Mac's MicState does from the last

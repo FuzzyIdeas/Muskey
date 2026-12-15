@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// The back of the field: the saved recordings and the drafts, newest first. A tap opens one in the screen and turns
-/// the field back; a swipe left deletes it with Undo, a swipe right shares it; a long press has the rest. Under the open
-/// recording, once it is saved: Transcribe notes, Stems and Share. A pull down past the top turns the field back.
+/// the field back; a swipe left deletes it with Undo, a swipe right shares it; a long press has the rest. Under a long
+/// recording: Review, which opens it in the session view, with its parts and markers. Under the open recording, once it
+/// is saved: Transcribe notes, Stems and Share. A pull down past the top turns the field back.
 struct RecordingsList: View {
     let state: RecordingScreenState
 
@@ -73,8 +74,9 @@ struct RecordingsList: View {
     }
 }
 
-/// One recording: its small waveform, its name with Unsaved on a draft, the key, tempo and length, and the date. The
-/// open recording is tinted red, with what can be done with it next under it once it is saved.
+/// One recording: its small waveform, its name with Unsaved on a draft, the key, tempo and length, and the date. A long
+/// recording has Review under it, with its parts and markers. The open recording is tinted red, with what can be done
+/// with it next under it once it is saved.
 private struct RecordingRow: View {
     let state: RecordingScreenState
     let recording: StudioRecording
@@ -123,6 +125,18 @@ private struct RecordingRow: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(open ? .isSelected : [])
             .accessibilityIdentifier("rec-row-\(index + 1)")
+            if recording.isSession {
+                HStack(spacing: 8) {
+                    AfterPill(title: "Review", identifier: "rec-review-\(index + 1)") { state.review(recording) }
+                    Text(RecordingText.parts(recording))
+                        .font(Theme.font(12, .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.muted.opacity(0.8))
+                        .lineLimit(1)
+                        .accessibilityIdentifier("rec-parts-\(index + 1)")
+                }
+                .padding(.leading, 50)
+            }
             if open, saved, !recording.unsaved {
                 HStack(spacing: 6) {
                     AfterPill(title: "Transcribe notes", identifier: "rec-after-notes") { state.play(recording, then: .notes) }
@@ -154,6 +168,9 @@ private struct RecordingRow: View {
             }
         }
         .contextMenu {
+            if recording.isSession {
+                Button { state.review(recording) } label: { Label("Review", systemImage: "text.alignleft") }
+            }
             Button { state.play(recording, then: .nothing) } label: { Label("Play in player", systemImage: "play") }
                 .disabled(!saved)
             Button { state.play(recording, then: .notes) } label: { Label("Transcribe notes", systemImage: "music.note") }

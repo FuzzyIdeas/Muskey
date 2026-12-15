@@ -15,7 +15,13 @@ import Observation
 final class MockRecordingStudio: RecordingStudio {
     private(set) var recordingID: String?
     private(set) var name = "Recording 5"
-    private(set) var state: StudioState = .paused
+    private(set) var state: StudioState = .paused {
+        didSet {
+            guard state != oldValue else { return }
+            silenceStop.reset()
+            if state == .recording || state == .preRoll { stoppedBySilence = false }
+        }
+    }
     var mode: StudioMode = .overdub
     private(set) var lanes: [StudioLane] = []
     var selectedLane: UUID?
@@ -44,6 +50,13 @@ final class MockRecordingStudio: RecordingStudio {
     var tuning = RecordingSensitivity()
     private(set) var hearing: SoundKind?
     private(set) var marks: [SoundKind: Double] = [:]
+    private(set) var stoppedBySilence = false
+    @ObservationIgnored private var silenceStop = SilenceStop()
+    /// The seconds of silence that stop a recording, shorter in the tests.
+    var silenceLimit: TimeInterval {
+        get { silenceStop.limit }
+        set { silenceStop.limit = newValue }
+    }
     private(set) var markers: [StudioMarker] = []
     /// The album that the mock's Export made.
     var mockAlbum: SessionAlbum?
@@ -103,17 +116,10 @@ final class MockRecordingStudio: RecordingStudio {
             clips = scenario == "clip"
             record()
         case "session":
-            // A long session: jams with talk, noise and silence between them, and a marker at three of the jams.
-            recordingID = recordings.first?.id
-            name = "Monday session"
-            key = "Am"
-            bpm = 92
-            storedDuration = 3120
-            addLane("First take", 0 ... 3120, seed: 7, fresh: false)
-            let marks: [(TimeInterval, String?)] = [(62, nil), (522, "Slow blues"), (1102, nil)]
-            markers = marks.map { StudioMarker(id: UUID(), time: $0.0, name: $0.1) }
-            anchor = 0
-            unsaved = false
+            // A long session, waiting at the top of the list: jams with talk, noise and silence between them, and a
+            // marker at three of the jams.
+            recordings.insert(Self.sessionRow, at: 0)
+            openSession()
         case "markers":
             // Three markers on a paused recording, for the ticks and the long press that removes one.
             openSample(length: 102)
@@ -134,6 +140,10 @@ final class MockRecordingStudio: RecordingStudio {
                 let heard = heardNow()
                 if heard.kind != hearing { hearing = heard.kind }
                 if heard.marks != marks { marks = heard.marks }
+                if state == .recording, silenceStop.heard(hearing, at: ProcessInfo.processInfo.systemUptime) {
+                    pause()
+                    stoppedBySilence = true
+                }
             }
         }
     }
@@ -204,6 +214,7 @@ final class MockRecordingStudio: RecordingStudio {
 
     func newRecording() {
         close()
+        stoppedBySilence = false
         recordingID = UUID().uuidString
         name = "Recording \(recordings.count + 1)"
         lanes = []
@@ -220,9 +231,35 @@ final class MockRecordingStudio: RecordingStudio {
         unsaved = true
     }
 
+    /// The long session of `--studio=session`, with its lane, its markers and its key.
+    private func openSession() {
+        lanes = []
+        takes = []
+        laneEdits = [:]
+        recordingID = Self.sessionRow.id
+        name = Self.sessionRow.name
+        key = Self.sessionRow.key
+        bpm = Self.sessionRow.bpm
+        storedDuration = Self.sessionRow.duration
+        addLane("First take", 0 ... Self.sessionRow.duration, seed: 7, fresh: false)
+        let marks: [(TimeInterval, String?)] = [(62, nil), (522, "Slow blues"), (1102, nil)]
+        markers = marks.map { StudioMarker(id: UUID(), time: $0.0, name: $0.1) }
+        anchor = 0
+        unsaved = false
+    }
+
+    static let sessionRow = StudioRecording(id: "mock-session", name: "Monday session", key: "Am", bpm: 92, duration: 3120, date: Date(),
+                                            unsaved: true, file: nil, peaks: rowPeaks(seed: 7), parts: 9, markers: 3)
+
     func open(_ id: String) async throws {
         guard let recording = recordings.first(where: { $0.id == id }) else { return }
         close()
+        stoppedBySilence = false
+        if id == Self.sessionRow.id {
+            markers = []
+            openSession()
+            return
+        }
         markers = []
         openSample(length: recording.duration)
         recordingID = id

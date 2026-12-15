@@ -278,6 +278,8 @@ struct RecordingProjectFile: Codable, Equatable, Sendable {
     var rowPeaks: [Float]?
     /// The album that Export made of the recording, nil before its first export.
     var album: SessionAlbum?
+    /// How many parts the session view shows, for the list's row. Nil for a project written before it was counted.
+    var rowParts: Int?
 
     static let fileName = "project.json"
 

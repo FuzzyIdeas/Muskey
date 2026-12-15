@@ -118,6 +118,162 @@ final class RecordingActivityTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(State.self, from: data), state)
     }
 
+    // MARK: Kinds and the last five minutes
+
+    /// A made-up analysis: `runs` of a kind, each `(kind, seconds)`, scored as the classifier scores them.
+    private func analysis(_ runs: [(SoundKind, Double)], unscoredTail: Double = 0) -> RecordingAnalysis {
+        var analysis = RecordingAnalysis(rate: 48000)
+        for (kind, seconds) in runs {
+            for _ in 0 ..< Int(seconds / RecordingAnalysis.cell) {
+                analysis.addCell(level: kind == .silence ? -80 : -12)
+                let i = analysis.levels.count - 1
+                let scores: (Float, Float, Float) = switch kind {
+                case .music: (0.95, 0.05, 0)
+                case .speech: (0.1, 0.9, 0)
+                case .noise: (0.1, 0.1, 0)
+                case .silence: (0, 0, 0.9)
+                }
+                analysis.music[i] = scores.0
+                analysis.speech[i] = scores.1
+                analysis.silence[i] = scores.2
+            }
+        }
+        // Cells that the classifier hasn't reached: a music score of −1.
+        for _ in 0 ..< Int(unscoredTail / RecordingAnalysis.cell) { analysis.addCell(level: -12) }
+        return analysis
+    }
+
+    func testHistoryOfALongRecording() {
+        // 20 minutes of music, then 2 minutes of talk and 3 of silence: the last five minutes are 40% talk.
+        let long = analysis([(.music, 1200), (.speech, 120), (.silence, 180)])
+        let history = RecordingActivity.history([long], position: 1500)
+        XCTAssertEqual(history.count, RecordingActivity.historyCells)
+        XCTAssertEqual(history, String(repeating: "s", count: 24) + String(repeating: "q", count: 36))
+        // A minute back, the music shows at the start.
+        XCTAssertEqual(String(RecordingActivity.history([long], position: 1440).prefix(12)), String(repeating: "m", count: 12))
+    }
+
+    func testHistoryOfAShortRecording() {
+        // 30 seconds in: the first 54 bars are before the recording.
+        let short = analysis([(.speech, 10), (.music, 20)])
+        let history = RecordingActivity.history([short], position: 30)
+        XCTAssertEqual(history, String(repeating: " ", count: 54) + "ss" + String(repeating: "m", count: 4))
+        // Nothing recorded yet: an empty strip.
+        XCTAssertEqual(RecordingActivity.history([], position: 0), String(repeating: " ", count: 60))
+    }
+
+    func testHistoryLeavesTimeNotSortedYetEmpty() {
+        let waiting = analysis([(.music, 290)], unscoredTail: 10)
+        let history = RecordingActivity.history([waiting], position: 300)
+        XCTAssertEqual(history, String(repeating: "m", count: 58) + "  ")
+    }
+
+    func testHistoryTakesTheLoudestLane() {
+        // A silent lane under a lane of music: the bars show the music.
+        let quiet = analysis([(.silence, 300)])
+        let loud = analysis([(.silence, 150), (.music, 150)])
+        XCTAssertEqual(RecordingActivity.history([quiet, loud], position: 300),
+                       String(repeating: "q", count: 30) + String(repeating: "m", count: 30))
+    }
+
+    func testHistoryLetters() {
+        for kind in RecordingHeard.allCases {
+            XCTAssertEqual(RecordingHeard(letter: kind.letter), kind)
+        }
+        XCTAssertNil(RecordingHeard(letter: " "))
+        XCTAssertEqual(SoundKind.allCases.map { RecordingHeard($0).title }, SoundKind.allCases.map(\.title))
+    }
+
+    func testStateWithKindsRoundTripsSmall() throws {
+        var state = state(.recording, at: 1500, name: "Monday session", key: "Am", bpm: 92, levels: [0.4, 0.5, 0.6, 0.7, 0.8, 0.9])
+        state.heard = .speech
+        state.history = RecordingActivity.history([analysis([(.music, 1200), (.speech, 300)])], position: 1500)
+        state.marks = 12
+        let data = try JSONEncoder().encode(state)
+        XCTAssertEqual(try JSONDecoder().decode(State.self, from: data), state)
+        // Far inside the 4 KB that an update may carry.
+        XCTAssertLessThan(data.count, 1024)
+    }
+
+    // MARK: Silence
+
+    func testSilenceStopsAfterTheLimit() {
+        var stop = SilenceStop(limit: 600)
+        XCTAssertFalse(stop.heard(.music, at: 0))
+        XCTAssertFalse(stop.heard(.silence, at: 10))
+        XCTAssertFalse(stop.heard(.silence, at: 609))
+        XCTAssertTrue(stop.heard(.silence, at: 610))
+    }
+
+    func testSoundStartsTheSilenceOver() {
+        var stop = SilenceStop(limit: 600)
+        XCTAssertFalse(stop.heard(.silence, at: 0))
+        XCTAssertFalse(stop.heard(.silence, at: 500))
+        // A cough at 500 s: the ten minutes count from the next silence.
+        XCTAssertFalse(stop.heard(.noise, at: 500.25))
+        XCTAssertFalse(stop.heard(.silence, at: 500.5))
+        XCTAssertFalse(stop.heard(.silence, at: 1000))
+        XCTAssertTrue(stop.heard(.silence, at: 1100.5))
+        // Nothing sorted yet counts as sound.
+        stop.reset()
+        XCTAssertFalse(stop.heard(.silence, at: 2000))
+        XCTAssertFalse(stop.heard(nil, at: 2400))
+        XCTAssertFalse(stop.heard(.silence, at: 2700))
+        XCTAssertNil(SilenceStop(limit: 600).since)
+    }
+
+    func testSilenceLimitIsTenMinutes() {
+        XCTAssertEqual(SilenceStop.standard, 600)
+    }
+
+    func testMockStopsAfterSilence() async throws {
+        let studio = MockRecordingStudio(scenario: "recording")
+        XCTAssertFalse(studio.stoppedBySilence)
+        // The mock hears speech, music and silence in turn; with a limit this short, the first silence stops it.
+        studio.silenceLimit = 0.5
+        let deadline = Date().addingTimeInterval(30)
+        while studio.state == .recording, Date() < deadline { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(studio.state, .paused)
+        XCTAssertTrue(studio.stoppedBySilence)
+        let paused = RecordingActivity.state(studio: studio.state, position: studio.position, name: studio.name, key: nil, bpm: nil,
+                                             levels: [], now: now, last: nil)
+        XCTAssertFalse(paused.running)
+        // Recording again clears it.
+        studio.record()
+        XCTAssertFalse(studio.stoppedBySilence)
+        studio.pause()
+    }
+
+    // MARK: The list
+
+    func testRowOfASession() {
+        var row = StudioRecording(id: "a", name: "Monday session", duration: 3120, date: now, unsaved: true, file: nil, peaks: [],
+                                  parts: 9, markers: 3)
+        XCTAssertTrue(row.isSession)
+        XCTAssertEqual(RecordingText.parts(row), "9 parts · 3 markers")
+        row.parts = 1
+        row.markers = 1
+        XCTAssertEqual(RecordingText.parts(row), "1 part · 1 marker")
+        row.markers = 0
+        XCTAssertEqual(RecordingText.parts(row), "1 part")
+        // A short take, or one whose parts weren't counted, has no Review.
+        row.duration = 102
+        XCTAssertFalse(row.isSession)
+        row.duration = 3120
+        row.parts = 0
+        XCTAssertFalse(row.isSession)
+    }
+
+    func testMockSessionWaitsAtTheTop() {
+        let studio = MockRecordingStudio(scenario: "session")
+        let first = studio.recordings.first
+        XCTAssertEqual(first?.name, "Monday session")
+        XCTAssertEqual(first?.isSession, true)
+        XCTAssertEqual(first?.markers, 3)
+        XCTAssertEqual(studio.recordingID, first?.id)
+        XCTAssertEqual(studio.markers.count, 3)
+    }
+
     // MARK: The button
 
     func testButtonPausesAndRecords() {
@@ -170,6 +326,15 @@ final class RecordingActivityTests: XCTestCase {
             ("long", State(recording: true, since: start, elapsed: 754, name: "Hallway chords for the second verse, slower this time",
                            details: "F♯ minor · 104 BPM", levels: [0.8, 0.95, 0.7, 1, 0.85, 0.9])),
             ("hour", State(recording: false, since: start, elapsed: 3725, name: "Rehearsal", details: "E♭ major · 120 BPM", levels: silent)),
+            ("kinds", State(recording: true, since: start, elapsed: 1514, name: "Monday session", details: "A minor · 92 BPM",
+                            levels: [0.3, 0.5, 0.42, 0.6, 0.38, 0.45], marks: 3, heard: .speech,
+                            history: String(repeating: "m", count: 22) + "nnqqq" + String(repeating: "s", count: 9) + String(repeating: "m", count: 18) + "ssssss")),
+            ("kinds-start", State(recording: true, since: start, elapsed: 42, name: "Recording 6", details: "", levels: [0.6, 0.7, 0.5, 0.8, 0.6, 0.7],
+                                  heard: .music, history: String(repeating: " ", count: 52) + "qsmmmmmm")),
+            ("silence-stop", State(recording: false, since: start, elapsed: 2730, name: "Monday session", details: "A minor · 92 BPM",
+                                   levels: silent, marks: 3, history: "mmmmmm" + String(repeating: "q", count: 54), stoppedBySilence: true)),
+            ("kinds-paused", State(recording: false, since: start, elapsed: 1514, name: "Monday session", details: "A minor · 92 BPM",
+                                   levels: silent, marks: 3, history: String(repeating: "m", count: 40) + String(repeating: "s", count: 20))),
         ]
         for (name, state) in states {
             for scheme in [ColorScheme.dark, .light] {

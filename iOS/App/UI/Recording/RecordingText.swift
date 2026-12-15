@@ -31,6 +31,13 @@ enum RecordingText {
         [key(recording.key), bpm(recording.bpm), timeText(recording.duration)].compactMap { $0 }.joined(separator: " · ")
     }
 
+    /// "6 parts · 3 markers", "1 part", leaving out the markers when there are none.
+    static func parts(_ recording: StudioRecording) -> String {
+        var text = "\(recording.parts) \(recording.parts == 1 ? "part" : "parts")"
+        if recording.markers > 0 { text += " · \(recording.markers) \(recording.markers == 1 ? "marker" : "markers")" }
+        return text
+    }
+
     /// "4 · 7:49": how many recordings, and their length together.
     static func count(_ recordings: [StudioRecording]) -> String {
         "\(spacedCount(recordings.count)) · " + timeText(recordings.reduce(0) { $0 + max(0, $1.duration) })

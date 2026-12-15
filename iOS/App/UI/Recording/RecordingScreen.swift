@@ -291,6 +291,23 @@ final class RecordingScreenState {
         }
     }
 
+    /// Review: opens a long recording in the screen and the session view over it.
+    func review(_ recording: StudioRecording) {
+        Haptics.tap()
+        guard recording.id != studio.recordingID else {
+            flip(false)
+            showSession = true
+            return
+        }
+        recordingChanged()
+        Task { @MainActor in
+            try? await studio.open(recording.id)
+            wave.seek(studio, to: studio.position)
+            flip(false)
+            showSession = true
+        }
+    }
+
     func delete(_ recording: StudioRecording) {
         Haptics.tap()
         // The studio takes the file out of the songs and puts it back on Undo. Its Undo works until the screen closes
@@ -429,6 +446,9 @@ private struct RecordingContent: View {
             SessionScreen(studio: state.studio).testAnimationsOff()
         }
         .onChange(of: state.studio.state) { old, new in state.stateChanged(from: old, to: new) }
+        .onChange(of: state.studio.stoppedBySilence) { _, stopped in
+            if stopped { state.show(RecordingToast(text: "Stopped after 10 minutes of silence")) }
+        }
         .accessibilityAction(.escape) { state.cancel() }
         .tint(Theme.honeyText)
     }

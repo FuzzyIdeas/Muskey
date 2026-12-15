@@ -79,7 +79,8 @@ private struct FamilyView: View {
 #endif
 
 /// A recording on the recording screen, on the Lock Screen and in the Dynamic Island while the app is in the
-/// background: the time, the level and a button that pauses or records.
+/// background: the time, the level, the kind of sound heard now, the last five minutes by kind, Mark and a button that
+/// pauses or records.
 struct RecordingLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: RecordingActivityAttributes.self) { context in

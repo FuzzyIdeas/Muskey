@@ -93,6 +93,15 @@ struct StudioRecording: Identifiable, Equatable, Sendable {
     var file: URL?
     /// 48 levels from 0 to 1 for the row's small waveform.
     var peaks: [Float]
+    /// How many parts the session view shows, 0 when they weren't counted.
+    var parts = 0
+    var markers = 0
+
+    /// The length from which a recording is a session, whose row offers Review.
+    static let sessionLength: TimeInterval = 300
+
+    /// A long recording, which the session view splits into parts.
+    var isSession: Bool { duration >= Self.sessionLength && parts > 0 }
 }
 
 /// A microphone that the recording can use.
@@ -190,6 +199,8 @@ protocol RecordingStudio: AnyObject, Observable, SessionAlbumStudio {
     /// The kind that the microphone hears now, while recording or paused. Nil while playing, and before the
     /// classifier's first window.
     var hearing: SoundKind? { get }
+    /// The recording paused itself after ten minutes of silence (`SilenceStop`), and nothing was recorded since.
+    var stoppedBySilence: Bool { get }
     /// Where the sound heard now sits on each of the three sensitivity bars, 0…1, as the Mac's sensitivity row marks
     /// it: a bar filled past its mark takes that sound as its kind. Empty while `hearing` is nil.
     var marks: [SoundKind: Double] { get }
