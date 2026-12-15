@@ -196,6 +196,7 @@ final class SleeveFlowModel {
         guard new != lead else { return setCount(n) }
         let at = front
         lead = new
+        motion.softStart = new
         motion.setCount(n + new)
         jump(to: max(at, -new))
     }

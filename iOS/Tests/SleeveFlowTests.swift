@@ -198,6 +198,66 @@ final class SleeveFlowTests: XCTestCase {
         XCTAssertEqual(end.pos, 49)
     }
 
+    // MARK: Soft stop before the first album
+
+    /// Fifty albums with one sleeve before them behind the soft stop, as the songs face has with the Recordings box.
+    private func boxed(at index: Int) -> SleeveFlowMotion {
+        var m = motion(51)
+        m.softStart = 1
+        m.jump(to: index)
+        return m
+    }
+
+    func testFlickFromFarStopsAtTheFirstAlbum() {
+        var m = boxed(at: 30)
+        swipe(&m, distance: -400, speed: 3000)
+        settle(&m)
+        XCTAssertEqual(m.pos, 1)
+    }
+
+    func testFastDragFromFarSpringsBackToTheFirstAlbum() {
+        var m = boxed(at: 12)
+        swipe(&m, distance: -700, speed: 2500, rest: 0.2)
+        settle(&m)
+        XCTAssertEqual(m.pos, 1)
+    }
+
+    func testSlowDragFromTheFirstAlbumReachesTheBox() {
+        var m = boxed(at: 1)
+        swipe(&m, distance: -100, speed: 150, rest: 0.2)
+        settle(&m)
+        XCTAssertEqual(m.pos, 0)
+    }
+
+    func testTheBoxTakesMoreTravelThanAnAlbum() {
+        var plain = motion(51)
+        plain.jump(to: 2)
+        var m = boxed(at: 1)
+        for var flow in [plain, m] {
+            _ = flow.touchDown(at: 0)
+            flow.drag(-20, at: 0.5)
+            if flow.softStart == 0 { plain = flow } else { m = flow }
+        }
+        XCTAssertLessThan(2 - plain.pos, 1)
+        XCTAssertLessThan(1 - m.pos, 2 - plain.pos, "the box should move less for the same travel")
+    }
+
+    func testDragBackOverTheStopMovesAsBefore() {
+        var m = boxed(at: 1)
+        _ = m.touchDown(at: 0)
+        m.drag(-30, at: 0.5)
+        m.drag(30, at: 1)
+        XCTAssertEqual(m.pos, 1, accuracy: 1e-9)
+    }
+
+    func testNoSoftStopKeepsTheOldEnd() {
+        var m = motion(50)
+        m.jump(to: 30)
+        swipe(&m, distance: -400, speed: 3000)
+        settle(&m)
+        XCTAssertEqual(m.pos, 0)
+    }
+
     func testShapesRoundTrip() {
         for x in stride(from: -2.0, through: 5, by: 0.13) {
             XCTAssertEqual(SleeveFlowMotion.unshape(SleeveFlowMotion.shape(x)), x, accuracy: 1e-6)

@@ -145,7 +145,7 @@ struct SongsFloatingControls: View {
         } label: {
             Circle()
                 .fill(Theme.failed)
-                .frame(width: 12, height: 12)
+                .frame(width: 22, height: 22)
                 .frame(width: Self.size, height: Self.size)
                 .contentShape(.circle)
         }

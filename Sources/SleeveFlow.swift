@@ -29,12 +29,18 @@ struct SleeveFlowMotion {
     static let momentum: Double = 0.48
     /// How strongly the nearest sleeve holds the front while the finger rests, from 0 to 1.
     static let detent: Double = 0.5
+    /// The share of the finger's travel that moves the flow past the soft stop, where the gain doesn't apply either.
+    static let softResistance: Double = 0.42
 
     private(set) var count: Int
     /// The length of the screen along the flick, which sets the top gain.
     var screenLength: Double = 844
     /// Points of slow travel for each album, from the side of the sleeves.
     var pointsPerAlbum: Double = basePointsPerAlbum
+    /// Sleeves at the start that stand behind a soft stop, like the iPhone's Recordings box before the first album. A
+    /// drag that begins on the first sleeve after them reaches them against resistance. Any other drag or flick meets
+    /// the stop as an end, with the rubber band, and comes back to that first sleeve.
+    var softStart = 0
 
     private(set) var pos: Double = 0
     private(set) var vel: Double = 0
@@ -46,6 +52,12 @@ struct SleeveFlowMotion {
     private var tau = Self.momentum
     private var omega: Double = 13
     private var bounded = false
+    /// The end that a bounded flick stops at: the first sleeve, or the first one after the soft stop.
+    private var low: Double = 0
+    /// The touch began at the soft stop or before it, so the flow may go past it.
+    private var fromStart = false
+    /// Where the rubber band starts on the side of the first sleeve: the soft stop, unless the touch began there.
+    private var edge: Double { fromStart ? 0 : Double(softStart) }
     private var raw: Double = 0
     private var lastTime: Double = 0
     private var pending: Double = 0
@@ -98,13 +110,15 @@ struct SleeveFlowMotion {
     static func unrub(_ y: Double) -> Double { y / max(0.05, 1 - y * 1.8) }
 
     private func fromRaw(_ r: Double) -> Double {
-        if r < 0 { return -Self.rub(-r) }
+        let e = edge
+        if r < e { return e - Self.rub(e - r) }
         if r > last { return last + Self.rub(r - last) }
         return Self.shape(r)
     }
 
     private func toRaw(_ p: Double) -> Double {
-        if p < 0 { return -Self.unrub(-p) }
+        let e = edge
+        if p < e { return e - Self.unrub(e - p) }
         if p > last { return last + Self.unrub(p - last) }
         return Self.unshape(p)
     }
@@ -124,6 +138,7 @@ struct SleeveFlowMotion {
     mutating func touchDown(at time: Double) -> Bool {
         guard count > 0 else { return false }
         let caught = moving && abs(vel) > 0.8
+        fromStart = pos < Double(softStart) + 0.5
         raw = toRaw(pos)
         mode = .drag
         vel = 0
@@ -157,12 +172,32 @@ struct SleeveFlowMotion {
             lastTime = time
         }
         gain = Self.gain(speed: speed, top: topGain)
-        raw += travel * gain / pointsPerAlbum
+        raw = advance(raw, by: travel)
         pos = fromRaw(raw)
         samples.append((time, pos))
         while samples.count > 2, time - samples[0].time > 0.1 {
             samples.removeFirst()
         }
+    }
+
+    /// Moves a raw position by the finger's travel in points. On a drag that began at the soft stop, only a share of the
+    /// travel past the stop counts, at a gain of one, so the sleeves before it take a slow drag.
+    private func advance(_ r: Double, by travel: Double) -> Double {
+        guard softStart > 0, fromStart else { return r + travel * gain / pointsPerAlbum }
+        let stop = Double(softStart)
+        var r = r, rest = travel
+        if r >= stop {
+            let step = travel * gain / pointsPerAlbum
+            guard r + step < stop else { return r + step }
+            // The travel up to the stop has the gain, and the rest of it meets the resistance.
+            rest = travel - (stop - r) * pointsPerAlbum / gain
+            r = stop
+        }
+        let step = rest * Self.softResistance / pointsPerAlbum
+        guard r + step > stop else { return r + step }
+        // Back over the stop: what is left of the travel has the gain again.
+        let used = (stop - r) * pointsPerAlbum / Self.softResistance
+        return stop + (rest - used) * gain / pointsPerAlbum
     }
 
     /// The finger lifts at `time`. A flick carries on with the speed that the gain gave it, in albums.
@@ -182,9 +217,11 @@ struct SleeveFlowMotion {
         }
         let limit = 70 * topGain
         let v = min(max(v, -limit), limit)
-        if pos < 0 || pos > last {
-            target = pos < 0 ? 0 : last
-            vel = v * 0.4
+        low = edge
+        if pos < low || pos > last {
+            target = pos < low ? low : last
+            // Back from the soft stop with a short bounce, so the sleeves before it don't swing into view.
+            vel = low > 0 && pos < low ? min(max(v * 0.4, -3), 3) : v * 0.4
             omega = 12
             mode = .spring
             return
@@ -197,7 +234,7 @@ struct SleeveFlowMotion {
             return
         }
         let end = pos + v * Self.momentum
-        if end < -0.45 || end > last + 0.45 {
+        if end < low - 0.45 || end > last + 0.45 {
             target = end
             tau = Self.momentum
             bounded = true
@@ -206,7 +243,7 @@ struct SleeveFlowMotion {
             return
         }
         bounded = false
-        target = min(max(end.rounded(), 0), last)
+        target = min(max(end.rounded(), low), last)
         let t = (target - pos) / v
         vel = v
         if t < 0.08 {
@@ -226,10 +263,10 @@ struct SleeveFlowMotion {
             let rem = (target - pos) * exp(-dt / tau)
             pos = target - rem
             vel = rem / tau
-            if bounded, pos < 0 || pos > last {
+            if bounded, pos < low || pos > last {
                 // A fast flick can pass an end by several sleeves in one frame, so it stops at the rubber band.
-                pos = pos < 0 ? -Self.rub(-pos) : last + Self.rub(pos - last)
-                target = pos < 0 ? 0 : last
+                pos = pos < low ? low - Self.rub(low - pos) : last + Self.rub(pos - last)
+                target = pos < low ? low : last
                 vel = min(max(vel, -6), 6)
                 omega = 11
                 mode = .spring
