@@ -55,7 +55,10 @@ extension MockServices {
                  album: "Singles", trackNumber: 0, discNumber: 1, duration: 150 + Double(i * 7 % 90), size: 5_000_000,
                  key: keys[i % keys.count], bpm: 90 + Double(i % 40))
         }
-        model.library.localSongs = songs.filter(\.isLocal).map(withMelody) + loose + sessionSongs()
+        // `--session-albums` (or `--session-track`) adds two albums that Export made of sessions, on the Sessions shelf.
+        let arguments = ProcessInfo.processInfo.arguments
+        let sessions = arguments.contains("--session-albums") || arguments.contains("--session-track") ? sessionSongs() : []
+        model.library.localSongs = songs.filter(\.isLocal).map(withMelody) + loose + sessions
         model.library.macSongs = songs.filter { !$0.isLocal }.map(withMelody) + manyAlbums()
         mac?.songList = model.library.macSongs
         model.player.memory.save(SongMemory(semitones: 2), for: songs[1])
