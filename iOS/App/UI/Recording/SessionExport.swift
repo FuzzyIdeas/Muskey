@@ -1,10 +1,15 @@
 import SwiftUI
 
-/// Export: the album made of a long recording. The sleeve on top, which a tap turns over to its back, the sleeve styles
-/// under it with Shuffle, the album's name, and the tracks with a switch each, music on and the rest off. Export album
-/// writes the tracks that are on into Muskey/Sessions; after an export, Update album writes them again.
+/// Save: the recording and the album made of it. The sleeve on top, which a tap turns over to its back, the sleeve
+/// styles under it with Shuffle, the name, and the tracks with a switch each, music on and the rest off. Save writes
+/// the recording into Recordings under the name, then the tracks that are on as an album into Muskey/Sessions; a save
+/// after that writes both again. Closing the sheet without Save leaves the recording unsaved, as it was.
 struct SessionExportSheet: View {
     let studio: RecordingStudio
+    /// The name in the Session screen's top row, which the sheet starts with before the recording has an album.
+    let initialName: String
+    /// Writes the recording into Recordings under a name, and says whether that worked.
+    let saveRecording: (String) async -> Bool
     let close: () -> Void
     /// Closes the recording screen and shows the album on the songs face.
     let show: (SessionAlbum) -> Void
@@ -19,6 +24,10 @@ struct SessionExportSheet: View {
     @State private var turned = false
     @State private var progress: (done: Int, total: Int)?
     @State private var written: SessionAlbum?
+    /// The recording was written, with no album since no track was on.
+    @State private var saved = false
+    /// The recording is being written, before the album's tracks.
+    @State private var savingRecording = false
     @State private var failed = false
     /// The row whose track a tap started, while it plays.
     @State private var playingRow: Double?
@@ -59,7 +68,7 @@ struct SessionExportSheet: View {
 
     private var topBar: some View {
         ZStack {
-            Text("Export")
+            Text("Save")
                 .font(Theme.font(17, .bold))
                 .foregroundStyle(Theme.ink)
             HStack {
@@ -71,7 +80,7 @@ struct SessionExportSheet: View {
                         .background(Theme.fill, in: .circle)
                 }
                 .buttonStyle(PressStyle())
-                .accessibilityLabel("Close export")
+                .accessibilityLabel("Close")
                 .accessibilityIdentifier("export-close")
                 Spacer()
             }
@@ -298,18 +307,22 @@ struct SessionExportSheet: View {
     }
 
     private var exportButton: some View {
-        let busy = progress != nil
+        let busy = progress != nil || savingRecording
         let title: String
-        if let progress {
+        if savingRecording {
+            title = "Saving"
+        } else if let progress {
             title = "Track \(min(progress.total, progress.done + 1)) of \(progress.total)"
         } else if written != nil {
             title = "Show album"
+        } else if saved {
+            title = "Saved"
         } else if failed {
             title = "Retry"
         } else {
-            title = studio.sessionAlbum == nil ? "Export album" : "Update album"
+            title = "Save"
         }
-        let icon = busy ? nil : written != nil ? "square.stack" : failed ? "arrow.clockwise" : "square.and.arrow.down"
+        let icon = busy ? nil : written != nil ? "square.stack" : saved ? "checkmark" : failed ? "arrow.clockwise" : "square.and.arrow.down"
         return Button {
             if let written {
                 show(written)
@@ -337,8 +350,7 @@ struct SessionExportSheet: View {
             .contentShape(.rect(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(PressStyle())
-        .disabled(busy || (onRows.isEmpty && written == nil))
-        .opacity(onRows.isEmpty && written == nil ? 0.5 : 1)
+        .disabled(busy || saved)
         .accessibilityIdentifier("export-go")
     }
 
@@ -348,7 +360,7 @@ struct SessionExportSheet: View {
         rows = studio.exportRows()
         source = studio.sleeveSource()
         let album = studio.sessionAlbum
-        name = album?.name ?? ""
+        name = album?.name ?? initialName
         if let album { sleeve = album.sleeve }
         let start = studio.recordedAt ?? Date()
         // The photos of the whole session, with five minutes after the end for a photo of the room once it stopped.
@@ -386,15 +398,29 @@ struct SessionExportSheet: View {
     }
 
     private func export() {
-        guard let source, !onRows.isEmpty else { return }
         editing = false
         failed = false
-        let chosen = sleeve.style == .photo ? sleeve : SessionSleeve(style: sleeve.style, seed: sleeve.seed, photo: nil)
-        let cover = SessionSleeveArt.cover(source: source, sleeve: chosen, name: albumName, photo: chosen.style == .photo ? photo : nil)
-        let request = SessionExportRequest(name: albumName, rows: rows, sleeve: chosen, cover: cover, place: place, photos: photos)
         stopTrack()
-        progress = (0, onRows.count)
+        let name = albumName
         Task { @MainActor in
+            // The recording first, so Recordings can play it, find its notes and share it, then its album.
+            savingRecording = true
+            let wrote = await saveRecording(name)
+            savingRecording = false
+            guard wrote else {
+                Haptics.tap()
+                failed = true
+                return
+            }
+            guard let source, !onRows.isEmpty else {
+                Haptics.flip()
+                saved = true
+                return
+            }
+            let chosen = sleeve.style == .photo ? sleeve : SessionSleeve(style: sleeve.style, seed: sleeve.seed, photo: nil)
+            let cover = SessionSleeveArt.cover(source: source, sleeve: chosen, name: name, photo: chosen.style == .photo ? photo : nil)
+            let request = SessionExportRequest(name: name, rows: rows, sleeve: chosen, cover: cover, place: place, photos: photos)
+            progress = (0, onRows.count)
             do {
                 let album = try await studio.exportAlbum(request) { done, total in progress = (done, total) }
                 Haptics.flip()

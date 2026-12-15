@@ -247,4 +247,31 @@ protocol SessionAlbumStudio: AnyObject {
     /// in its folder, and its tracks that are no longer on go. `progress` gets the number of tracks written and the
     /// number to write.
     func exportAlbum(_ request: SessionExportRequest, progress: @escaping @MainActor (Int, Int) -> Void) async throws -> SessionAlbum
+    /// Writes the rows that are on as AAC files for the share sheet, in a folder of the app's temporary files that the
+    /// next share empties: one file for each row, or with `joined` one file of all of them named `name`. `progress`
+    /// gets the number of files written and the number to write.
+    func shareFiles(_ rows: [SessionExportRow], joined: Bool, name: String, progress: @escaping @MainActor (Int, Int) -> Void) async throws -> [URL]
+}
+
+extension SessionExport {
+    /// The bit rate of the AAC files that Share writes.
+    static let shareBitRate = 160_000
+
+    /// The files that Share writes: each row's name, file name and parts, or one file of all of them named `name`.
+    static func sharePieces(_ rows: [SessionExportRow], joined: Bool, name: String) -> [(name: String, file: String, parts: [ClosedRange<Double>])] {
+        guard joined || rows.count == 1 else {
+            return zip(rows, fileNames(rows.map(\.name))).map { ($0.name, $1, $0.parts) }
+        }
+        let title = joined ? name : rows[0].name
+        return [(title, safeName(title, fallback: "Recording") + ".m4a", rows.flatMap(\.parts).sorted { $0.lowerBound < $1.lowerBound })]
+    }
+
+    /// The folder that Share writes its files in, emptied each time, since the share sheet copied the earlier ones.
+    static func shareFolder() throws -> URL {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("Share", isDirectory: true)
+        try? fm.removeItem(at: folder)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
 }

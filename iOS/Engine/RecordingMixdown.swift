@@ -22,9 +22,10 @@ enum StudioMixdown {
     /// The lanes mixed as they play over a cut (see `forEachChunk(_:cut:rate:channels:_:)`), into an Apple Lossless file
     /// of 24 bits: in stereo when a lane that is heard has a stereo part, with the mono parts in the middle. A mix that
     /// goes over full scale is turned down as a whole to just under it, so the file doesn't clip where the lanes add up.
-    static func write(_ lanes: [RenderLane], cut: StudioCut, rate: Double, to url: URL) throws {
+    /// With `aacBitRate`, the file is AAC at that bit rate instead, always in stereo, for a file that is shared.
+    static func write(_ lanes: [RenderLane], cut: StudioCut, rate: Double, to url: URL, aacBitRate: Int? = nil) throws {
         guard cut.frames > 0 else { throw Failure.nothingRecorded }
-        let channels = channels(of: lanes, in: cut)
+        let channels = aacBitRate == nil ? channels(of: lanes, in: cut) : 2
         guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: AVAudioChannelCount(channels), interleaved: false),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(chunk))
         else { throw Failure.unreadable }
@@ -38,8 +39,11 @@ enum StudioMixdown {
             }
         }
         var gain: Float = peak > 1 ? 0.99 / peak : 1
-        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatAppleLossless, AVSampleRateKey: rate, AVNumberOfChannelsKey: channels,
-                                       AVEncoderBitDepthHintKey: 24]
+        let settings: [String: Any] = if let aacBitRate {
+            [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate, AVNumberOfChannelsKey: channels, AVEncoderBitRateKey: aacBitRate]
+        } else {
+            [AVFormatIDKey: kAudioFormatAppleLossless, AVSampleRateKey: rate, AVNumberOfChannelsKey: channels, AVEncoderBitDepthHintKey: 24]
+        }
         try? FileManager.default.removeItem(at: url)
         do {
             let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)

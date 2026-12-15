@@ -51,6 +51,38 @@ extension LiveRecordingStudio: SessionAlbumStudio {
                                         date: project?.created ?? Date())
     }
 
+    func shareFiles(_ rows: [SessionExportRow], joined: Bool, name: String, progress: @escaping @MainActor (Int, Int) -> Void) async throws -> [URL] {
+        if state != .paused { pause() }
+        await settleRecorder()
+        await settleSound()
+        let rows = rows.filter(\.on)
+        guard let file = project, file.rate > 0, !rows.isEmpty else { throw StudioMixdown.Failure.nothingRecorded }
+        let pieces = SessionExport.sharePieces(rows, joined: joined, name: name)
+        let folder = try SessionExport.shareFolder()
+        let (lanes, data) = renderLanes(file.state)
+        let laneRegions = file.state.lanes.map { analysis(of: $0.id)?.regions() ?? [] }
+        let rate = file.rate
+        var urls: [URL] = []
+        for (i, piece) in pieces.enumerated() {
+            progress(i, pieces.count)
+            let cut = StudioCut(kept: piece.parts, lanes: laneRegions, rate: rate)
+            let url = folder.appendingPathComponent(piece.file)
+            try await Task.detached(priority: .userInitiated) {
+                try withExtendedLifetime(data) {
+                    try StudioMixdown.write(lanes, cut: cut, rate: rate, to: url, aacBitRate: SessionExport.shareBitRate)
+                }
+            }.value
+            let numbered = pieces.count > 1
+            let change = TagEdit.Change(title: piece.name, album: name, track: numbered ? i + 1 : nil, trackCount: numbered ? pieces.count : nil)
+            // A file without its tags still plays, so a failed tag write doesn't stop the share.
+            try? await TagWriter.write(change, to: url, tags: TagEdit.read(url), playing: false)
+            urls.append(url)
+        }
+        progress(pieces.count, pieces.count)
+        log.info("studio: \(urls.count) files written to share")
+        return urls
+    }
+
     func exportAlbum(_ request: SessionExportRequest, progress: @escaping @MainActor (Int, Int) -> Void) async throws -> SessionAlbum {
         if state != .paused { pause() }
         await settleRecorder()

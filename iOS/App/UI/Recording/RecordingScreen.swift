@@ -312,8 +312,10 @@ final class RecordingScreenState {
 
     // MARK: Saving
 
-    func save(name: String) async {
-        guard !saving else { return }
+    /// Save in the Session screen's sheet: writes the recording into Recordings, and says whether that worked. The
+    /// Session screen stays, since the sheet shows what was saved.
+    func save(name: String) async -> Bool {
+        guard !saving else { return false }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         saving = true
         defer { saving = false }
@@ -323,12 +325,10 @@ final class RecordingScreenState {
             // The studio puts the file in the songs itself, with its key and tempo, and takes out an earlier save
             // under another name. A name that another recording has gets a number, which `studio.name` then shows.
             _ = try await studio.save(name: trimmed.isEmpty ? studio.name : trimmed)
-            Haptics.flip()
-            showSession = false
-            flip(true)
-            show(RecordingToast(text: "Saved in Recordings"))
+            return true
         } catch {
-            // The studio's failure turns Save red, with Retry.
+            // The studio's failure turns Save red, with Retry, once the sheet closes.
+            return false
         }
     }
 

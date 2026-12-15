@@ -451,7 +451,9 @@ final class SessionState {
 
 struct SessionScreen: View {
     @State private var state: SessionState
+    /// The Save sheet: the recording, its sleeve and its album.
     @State private var exporting = false
+    @State private var sharing = false
     /// The name that Save gives the file.
     @State private var name = ""
     @FocusState private var naming: Bool
@@ -473,9 +475,10 @@ struct SessionScreen: View {
         self.screen = screen
     }
 
-    private func save() {
+    private func openSave() {
+        Haptics.tap()
         naming = false
-        Task { @MainActor in await screen.save(name: name) }
+        exporting = true
     }
 
     /// What the lines draw, with the map that the lines then read from the state.
@@ -495,11 +498,12 @@ struct SessionScreen: View {
             SessionTopRow(state: state, snapshot: snapshot, name: $name, naming: $naming, close: closeScreen,
                           info: [timeText(snapshot.duration), RecordingText.key(studio.key), RecordingText.bpm(studio.bpm)]
                               .compactMap { $0 }.joined(separator: " · "),
-                          canExport: !studio.tracks.isEmpty, export: {
+                          canShare: !studio.tracks.isEmpty, share: {
                               Haptics.tap()
-                              exporting = true
+                              naming = false
+                              sharing = true
                           }) {
-                SessionSaveButton(screen: screen, action: save)
+                SessionSaveButton(screen: screen, action: openSave)
             }
             .padding(.horizontal, 16)
             if !state.compact {
@@ -560,9 +564,15 @@ struct SessionScreen: View {
         .onDisappear { OrientationLock.disallow("session") }
         .tint(Theme.honeyText)
         .sheet(isPresented: $exporting) {
-            SessionExportSheet(studio: studio, close: { exporting = false }, show: showAlbum)
+            SessionExportSheet(studio: studio, initialName: name, saveRecording: { await screen.save(name: $0) },
+                               close: { exporting = false }, show: showAlbum)
                 .presentationDragIndicator(.visible)
                 .interactiveDismissDisabled(false)
+        }
+        .sheet(isPresented: $sharing) {
+            SessionShareSheet(studio: studio, name: name.trimmingCharacters(in: .whitespaces).isEmpty ? studio.name : name,
+                              close: { sharing = false })
+                .presentationDragIndicator(.visible)
         }
     }
 
@@ -594,7 +604,7 @@ struct SessionScreen: View {
 }
 
 /// ✕ on the left, which closes the recording screen too; the name that Save gives the file, on a faint fill so it
-/// reads as a field, with the length, key and tempo under it; then Export, and Save on the far right. On an iPhone held
+/// reads as a field, with the length, key and tempo under it; then Share, and Save on the far right. On an iPhone held
 /// sideways the kind pills take the place of the name, so the lines keep more of the height.
 private struct SessionTopRow<Save: View>: View {
     let state: SessionState
@@ -603,8 +613,8 @@ private struct SessionTopRow<Save: View>: View {
     var naming: FocusState<Bool>.Binding
     let close: () -> Void
     let info: String
-    let canExport: Bool
-    let export: () -> Void
+    let canShare: Bool
+    let share: () -> Void
     @ViewBuilder let save: () -> Save
 
     var body: some View {
@@ -639,17 +649,18 @@ private struct SessionTopRow<Save: View>: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            GlassRoundButton(systemImage: "square.and.arrow.up", label: "Export album", action: export)
-                .disabled(!canExport)
-                .opacity(canExport ? 1 : 0.4)
-                .accessibilityIdentifier("session-export")
+            GlassRoundButton(systemImage: "square.and.arrow.up", label: "Share", action: share)
+                .disabled(!canShare)
+                .opacity(canShare ? 1 : 0.4)
+                .accessibilityIdentifier("session-share")
             save()
         }
         .frame(height: 52)
     }
 }
 
-/// Save in a honey capsule, or red with Retry after a save that failed, with an ✕ in its corner to put it back.
+/// Save in a honey capsule, which opens the Save sheet, or red with Retry after a save that failed, with an ✕ in its
+/// corner to put it back.
 private struct SessionSaveButton: View {
     let screen: RecordingScreenState
     let action: () -> Void

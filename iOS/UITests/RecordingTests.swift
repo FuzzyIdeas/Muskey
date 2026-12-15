@@ -146,10 +146,8 @@ final class RecordingTransportTests: RecordingTestCase {
 
     // MARK: Session view after Stop
 
-    func testStopNameSaveListShowsIt() {
-        // Save turns the screen to the list while the keyboard goes away. Without the turn's animation, the list
-        // sometimes turns straight back, which never happens with animations on, so this test keeps them.
-        launch(["--animations"])
+    func testStopNameSaveShowsTheAlbum() {
+        launch()
         record.tap()
         wait(for: "Recording", in: "rec-status")
         pause(1.5)
@@ -163,16 +161,30 @@ final class RecordingTransportTests: RecordingTestCase {
         let old = (name.value as? String) ?? ""
         name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count + 2))
         name.typeText("Hallway take")
+        // Save opens the Save sheet with the name, the sleeves and the tracks; its Save writes the recording and the
+        // album, and the Session screen stays under it.
         app.buttons["session-save"].tap()
-        XCTAssertTrue(app.staticTexts["Saved in Recordings"].appears(within: 4))
-        // Save closes the session view and turns the field over to the list, with the new recording on top and open.
-        let row = element("rec-row-1")
-        XCTAssertTrue(row.appears(within: 3))
-        XCTAssertTrue(row.label.contains("Hallway take"), row.label)
-        XCTAssertTrue(app.buttons["rec-after-notes"].appears(within: 2))
-        XCTAssertTrue(app.buttons["rec-after-stems"].exists)
-        XCTAssertTrue(app.buttons["rec-after-share"].exists)
+        let go = app.buttons["export-go"]
+        XCTAssertTrue(go.appears(within: 4))
+        XCTAssertEqual(app.textFields["export-name"].value as? String, "Hallway take")
+        go.tap()
+        wait(for: "Show album", in: "export-go", timeout: 8)
         shot("saved")
+        app.buttons["export-close"].tap()
+        XCTAssertTrue(app.textFields["session-name"].appears(within: 3))
+    }
+
+    func testShareSheetOpensFromSession() {
+        launch(["--studio=paused", "--recording-session"])
+        let share = app.buttons["session-share"]
+        XCTAssertTrue(share.appears(within: 4))
+        share.tap()
+        let go = app.buttons["share-go"]
+        XCTAssertTrue(go.appears(within: 3))
+        XCTAssertTrue(element("share-format").exists)
+        shot("share-sheet")
+        app.buttons["share-close"].tap()
+        waitUntilGone(go)
     }
 
     func testStopThenDiscardClosesTheScreen() {
@@ -258,6 +270,12 @@ final class RecordingTransportTests: RecordingTestCase {
         let save = app.buttons["session-save"]
         XCTAssertTrue(save.appears(within: 4))
         save.tap()
+        let go = app.buttons["export-go"]
+        XCTAssertTrue(go.appears(within: 4))
+        go.tap()
+        wait(for: "Retry", in: "export-go")
+        app.buttons["export-close"].tap()
+        // Closed, the sheet leaves the failure on the Session screen's Save.
         wait(for: "Retry", in: "session-save")
         XCTAssertTrue(app.buttons["session-save-dismiss"].exists)
         shot("save-failed")
