@@ -76,6 +76,8 @@ struct ProjectState: Codable, Equatable, Sendable {
     var joins: [ClosedRange<Double>]?
     /// Times where Split broke a track, between two of its parts. Nil before the first Split.
     var splits: [Double]?
+    /// Times where Split part cut a part in two, in every lane (`RecordingAnalysis.cuts`). Nil before the first cut.
+    var cuts: [Double]?
     /// The names given to tracks and parts, each at the time in the middle of what it named when it was named.
     var names: [ProjectName]?
 }

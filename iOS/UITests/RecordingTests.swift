@@ -451,6 +451,27 @@ final class RecordingTransportTests: RecordingTestCase {
         XCTAssertEqual(playhead.label, time, "The playhead moved instead of the handle")
     }
 
+    func testHoldOnThePlayheadSplitsThePartAndJoinsItAgain() {
+        launch(["--studio=paused", "--recording-session"])
+        let playhead = app.descendants(matching: .any)["session-playhead"]
+        XCTAssertTrue(playhead.appears(within: 4))
+        XCTAssertEqual(playhead.label, "Playhead, 0:52")
+        XCTAssertTrue(enabledParts().contains("Music, enabled, 0:34 to 0:57"))
+        playhead.press(forDuration: 1)
+        let split = app.buttons["Split part"]
+        XCTAssertTrue(split.appears(within: 3))
+        shot("session-split-menu")
+        split.tap()
+        XCTAssertTrue(poll(3) { self.enabledParts().contains("Music, enabled, 0:34 to 0:52") }, "\(enabledParts())")
+        XCTAssertTrue(enabledParts().contains("Music, enabled, 0:52 to 0:57"))
+        shot("session-split")
+        playhead.press(forDuration: 1)
+        let join = app.buttons["Join parts"]
+        XCTAssertTrue(join.appears(within: 3))
+        join.tap()
+        XCTAssertTrue(poll(3) { self.enabledParts().contains("Music, enabled, 0:34 to 0:57") }, "\(enabledParts())")
+    }
+
     func testOneLayerHasNoLayersButton() {
         launch(["--studio=paused", "--recording-session"])
         showSessionControls()

@@ -239,6 +239,13 @@ protocol RecordingStudio: AnyObject, Observable, SessionAlbumStudio {
     func joinTrack(at time: TimeInterval)
     /// Takes the track that holds `time` apart again, into a track for each kept part, when Join made it.
     func splitTrack(at time: TimeInterval)
+    /// Cuts the part that holds `time` in two there, in every lane, so that each half is enabled, disabled and named
+    /// alone. An enabled part becomes two tracks.
+    func splitPart(at time: TimeInterval)
+    /// Takes away the cut that Split part made at `time`, so the two parts are one again.
+    func joinPart(at time: TimeInterval)
+    /// Where Split part cut parts, sorted.
+    var partCuts: [TimeInterval] { get }
     /// Names the track or the part that holds `time`. An empty name takes the name away.
     func setName(_ name: String, at time: TimeInterval, track: Bool)
     /// The name given to the part over `range`, nil when it has none.

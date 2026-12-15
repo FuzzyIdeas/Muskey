@@ -1103,6 +1103,17 @@ private struct SessionLine: View {
             ForEach(parts, id: \.range) { part in
                 partTarget(part, from: from, to: to)
             }
+            // A split shows as a gap through the bars, where two parts meet that are kept or left out together.
+            if map.whole {
+                ForEach(state.studio.partCuts.filter { $0 > from + 1e-9 && $0 < to - 1e-9 }, id: \.self) { cut in
+                    Rectangle()
+                        .fill(Theme.background)
+                        .frame(width: 2, height: state.barHeight + 2)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .position(x: state.x(cut, line: line), y: state.barTop + state.barHeight / 2)
+                }
+            }
             if !map.whole {
                 ForEach(gaps(from: from, to: to), id: \.at) { gap in
                     SessionGapMark(state: state, snapshot: snapshot, gap: gap)
@@ -1277,6 +1288,12 @@ private struct SessionLine: View {
                     state.studio.setPart(of: lane, part.range, kept: !part.included)
                 }
                 Button("Select range", systemImage: "arrow.left.and.right") { state.startRange(part) }
+                if state.studio.partCuts.contains(where: { abs($0 - part.range.lowerBound) < 1e-6 }) {
+                    Button("Join with previous part", systemImage: "arrow.right.and.line.vertical.and.arrow.left") {
+                        Haptics.tick()
+                        state.studio.joinPart(at: part.range.lowerBound)
+                    }
+                }
             } preview: {
                 SessionPartPreview(part: part, name: name)
             }
@@ -2234,7 +2251,16 @@ private struct SessionPlayhead: View {
                 Rectangle()
                     .fill(Theme.ink)
                     .frame(width: 2, height: state.barHeight + 4)
+                    .allowsHitTesting(false)
                     .position(x: x, y: top + state.barTop + state.barHeight / 2)
+                // The line over the bars takes a finger too: a slide moves the playhead, and a hold opens its menu.
+                Color.clear
+                    .frame(width: 22, height: state.barHeight + 4)
+                    .contentShape(Rectangle())
+                    .gesture(SessionHoldDrag(holds: false) { phase, location in scrub(phase, location, x: x, overBars: true) })
+                    .contextMenu { menu(at: time) } preview: { preview(at: time) }
+                    .position(x: x, y: top + state.barTop + state.barHeight / 2)
+                    .accessibilityHidden(true)
                 Text(timeText(time))
                     .monospacedDigit()
                     .themeFont(11, .heavy)
@@ -2244,22 +2270,75 @@ private struct SessionPlayhead: View {
                     .background(Theme.ink, in: .capsule)
                     .frame(width: 64, height: 32)
                     .contentShape(Rectangle())
-                    .gesture(SessionHoldDrag { phase, location in scrub(phase, location, x: x) })
+                    .gesture(SessionHoldDrag(holds: false) { phase, location in scrub(phase, location, x: x, overBars: false) })
+                    .contextMenu { menu(at: time) } preview: { preview(at: time) }
                     .position(x: min(max(x, 30), state.width - 30 - SessionState.strip), y: top + 9)
                     .accessibilityLabel("Playhead, \(timeText(time))")
+                    .accessibilityIdentifier("session-playhead")
+                    .accessibilityActions { menu(at: time) }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func scrub(_ phase: SessionHoldDrag.Phase, _ location: CGPoint, x: CGFloat) {
+    /// A split within a handle's width of the playhead, on the playhead's line.
+    private func nearCut(to time: Double) -> Double? {
+        let line = state.line(of: time, end: false), x = state.x(time, line: line)
+        return state.studio.partCuts.first { cut in
+            state.line(of: cut, end: false) == line && abs(state.x(cut, line: line) - x) <= 9
+        }
+    }
+
+    /// The part under the playhead, when the playhead can cut it: a quarter second or more from its ends.
+    private func splittable(at time: Double) -> RecordingAnalysis.Piece? {
+        let cut = StudioSound.cutTime(time), cell = RecordingAnalysis.cell
+        return snapshot.parts.first { $0.range.lowerBound + cell <= cut + 1e-9 && cut <= $0.range.upperBound - cell + 1e-9 }
+    }
+
+    /// Split part where the playhead is inside a part, Join parts where the playhead is at a cut that Split part made.
+    @ViewBuilder
+    private func menu(at time: Double) -> some View {
+        let studio = state.studio
+        let cut = StudioSound.cutTime(time)
+        if let near = nearCut(to: time) {
+            Button("Join parts", systemImage: "arrow.right.and.line.vertical.and.arrow.left") {
+                Haptics.tick()
+                studio.joinPart(at: near)
+            }
+        } else if splittable(at: time) != nil {
+            Button("Split part", systemImage: "scissors") {
+                Haptics.tick()
+                studio.splitPart(at: cut)
+            }
+        }
+    }
+
+    /// The part that the menu changes, above the menu.
+    @ViewBuilder
+    private func preview(at time: Double) -> some View {
+        let cut = StudioSound.cutTime(time)
+        if let part = snapshot.parts.first(where: { $0.range.lowerBound <= cut && cut < $0.range.upperBound }) {
+            SessionPartPreview(part: part, name: state.studio.partName(part.range)
+                ?? StudioSound.markerName(part.range, markers: state.studio.markers))
+        } else {
+            Text(timeText(time))
+                .monospacedDigit()
+                .themeFont(15, .heavy)
+                .foregroundStyle(Theme.ink)
+                .padding(14)
+                .background(Theme.card)
+        }
+    }
+
+    private func scrub(_ phase: SessionHoldDrag.Phase, _ location: CGPoint, x: CGFloat, overBars: Bool) {
         switch phase {
         case .began:
             Haptics.tap()
             grab = location.x - x
             state.scrub = state.studio.position
         case .changed:
-            state.scrub = time(at: CGPoint(x: location.x - grab, y: location.y))
+            let point = CGPoint(x: location.x - grab, y: location.y)
+            state.scrub = overBars ? state.time(at: point) : time(at: point)
         case .ended:
             if let time = state.scrub, time != state.studio.position, !state.pinchedLately { state.studio.seek(to: time) }
             state.scrub = nil

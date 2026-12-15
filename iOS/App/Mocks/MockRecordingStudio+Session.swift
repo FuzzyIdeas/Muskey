@@ -26,7 +26,25 @@ extension MockRecordingStudio {
 
     private var laneAnalyses: [RecordingAnalysis] { lanes.compactMap { analysis(of: $0.id) } }
 
-    var tracks: [StudioTrack] { StudioSound.tracks(lanes: laneAnalyses, kept: kept, joins: joins, splits: splits, names: names) }
+    var tracks: [StudioTrack] {
+        StudioSound.tracks(lanes: laneAnalyses, kept: kept, joins: joins, splits: splits, cuts: cuts, names: names)
+    }
+
+    var partCuts: [TimeInterval] { cuts }
+
+    func splitPart(at time: TimeInterval) {
+        let cut = StudioSound.cutTime(time)
+        guard !cuts.contains(where: { abs($0 - cut) < 1e-6 }) else { return }
+        cuts = (cuts + [cut]).sorted()
+        joins.removeAll { $0.lowerBound < cut && cut < $0.upperBound }
+        unsaved = true
+    }
+
+    func joinPart(at time: TimeInterval) {
+        let cut = StudioSound.cutTime(time)
+        cuts.removeAll { abs($0 - cut) < 1e-6 }
+        unsaved = true
+    }
 
     func joinTrack(at time: TimeInterval) {
         let tracks = tracks

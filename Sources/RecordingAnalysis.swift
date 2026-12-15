@@ -57,6 +57,9 @@ struct RecordingAnalysis: Codable, Equatable {
     /// They are read from the same windows as the scores, so they cost no extra listening. Nil when none was heard, and
     /// in files written before the marks existed.
     var sounds: [Sound]?
+    /// Times where a person cut a part in two, so that each half is enabled, disabled and named alone. Nil before the
+    /// first cut.
+    var cuts: [Double]?
 
     /// An everyday sound over a stretch of the recording, from one or more windows of the classifier in a row.
     struct Sound: Codable, Equatable {
@@ -233,9 +236,10 @@ struct RecordingAnalysis: Codable, Equatable {
     /// The parts of a long recording: runs of one kind that are kept or left out together, where a run shorter than
     /// `minimum` seconds joins the part before it (the one after it, at the start) when both are kept or both are left
     /// out. The parts are cut from what the kinds keep without the taps and drags, so that a second tap on a part undoes
-    /// the first, and then split where a tap or a drag keeps only some of a part. A part takes the kind that most of its
-    /// cells have.
+    /// the first, and then split where a tap or a drag keeps only some of a part, and at `cuts`. A part takes the kind
+    /// that most of its cells have.
     func parts(merging minimum: Double) -> [Piece] {
+        let cutCells = Set((cuts ?? []).map { Int(($0 / Self.cell).rounded()) })
         var plain = self
         plain.edits = []
         let rule = plain.included(), keep = included(), kinds = kinds()
@@ -263,7 +267,7 @@ struct RecordingAnalysis: Codable, Equatable {
             var a = run.start
             while a < run.end {
                 var b = a
-                while b < run.end, keep[b] == keep[a] { b += 1 }
+                while b < run.end, keep[b] == keep[a], b == a || !cutCells.contains(b) { b += 1 }
                 var counts = [SoundKind: Int]()
                 for k in a ..< b { counts[kinds[k], default: 0] += 1 }
                 let kind = SoundKind.allCases.max { counts[$0, default: 0] < counts[$1, default: 0] } ?? .silence

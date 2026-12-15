@@ -69,13 +69,20 @@ extension LiveRecordingStudio {
         let keptKinds = file.state.keptKinds
         let key = LaneSoundKey(pieces: pieces, edits: edits, sensitivity: sensitivity, keptKinds: keptKinds, cells: StudioSound.cells(duration),
                                revision: soundRevision, heard: classifier?.version ?? 0)
-        if let cached = soundCache[lane], cached.key == key { return cached.analysis }
+        let cuts = file.state.cuts
+        if let cached = soundCache[lane], cached.key == key {
+            var analysis = cached.analysis
+            analysis.cuts = cuts
+            return analysis
+        }
         let classifier = classifier, sounds = clipSounds
         let analysis = StudioSound.lane(pieces, rate: rate, cells: key.cells, sensitivity: sensitivity, edits: edits, keptKinds: keptKinds) { file in
             classifier?.analysis(of: file) ?? sounds[file]
         }
         soundCache[lane] = (key, analysis)
-        return analysis
+        var cut = analysis
+        cut.cuts = cuts
+        return cut
     }
 
     var kept: [ClosedRange<TimeInterval>] {
@@ -131,7 +138,32 @@ extension LiveRecordingStudio {
     var tracks: [StudioTrack] {
         guard let file = project else { return [] }
         return StudioSound.tracks(lanes: laneAnalyses, kept: kept, joins: file.state.joins ?? [], splits: file.state.splits ?? [],
-                                  names: file.state.names ?? [])
+                                  cuts: file.state.cuts ?? [], names: file.state.names ?? [])
+    }
+
+    var partCuts: [TimeInterval] {
+        _ = soundRevision
+        return project?.state.cuts ?? []
+    }
+
+    func splitPart(at time: TimeInterval) {
+        guard var file = project else { return }
+        let cut = StudioSound.cutTime(time)
+        var cuts = file.state.cuts ?? []
+        guard !cuts.contains(where: { abs($0 - cut) < 1e-6 }) else { return }
+        cuts = (cuts + [cut]).sorted()
+        file.state.cuts = cuts
+        // The halves are two tracks, so a Join over the cut goes.
+        file.state.joins = file.state.joins?.filter { !($0.lowerBound < cut && cut < $0.upperBound) }
+        changeParts(file)
+    }
+
+    func joinPart(at time: TimeInterval) {
+        guard var file = project, var cuts = file.state.cuts else { return }
+        let cut = StudioSound.cutTime(time)
+        cuts.removeAll { abs($0 - cut) < 1e-6 }
+        file.state.cuts = cuts.isEmpty ? nil : cuts
+        changeParts(file)
     }
 
     func joinTrack(at time: TimeInterval) {

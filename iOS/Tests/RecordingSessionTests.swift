@@ -182,6 +182,22 @@ final class RecordingSessionTests: XCTestCase {
         XCTAssertEqual(split.map(\.included), [true, false, false, true])
     }
 
+    func testSplitPartCutsAPartInTwoAndEachHalfChangesAlone() {
+        var song = analysis([(.music, 60), (.noise, 10), (.music, 60)])
+        song.cuts = [StudioSound.cutTime(30.1)]
+        let parts = song.parts(merging: StudioSession.merge)
+        assertRanges(parts.map(\.range), [0 ... 30, 30 ... 60, 60 ... 70, 70 ... 130])
+        XCTAssertEqual(parts.map(\.included), [true, true, false, true])
+        // Disabling one half leaves the other half kept.
+        song.set(parts[1].range, included: false)
+        assertRanges(song.regions(), [0 ... 30, 70 ... 130])
+        // Each half is a track of its own, and a cut away from the parts changes nothing.
+        let halves = StudioSound.tracks(lanes: [song], kept: [0 ... 60, 70 ... 130], joins: [], splits: [], cuts: [30, 65], names: [])
+        XCTAssertEqual(halves.first?.parts, [0 ... 30])
+        XCTAssertEqual(halves.dropFirst().first?.parts.first, 30 ... 60)
+        XCTAssertEqual(StudioSound.split([0 ... 60, 70 ... 130], at: [30, 65]), [0 ... 30, 30 ... 60, 70 ... 130])
+    }
+
     func testTimeWithNoClipIsNeverKept() {
         var layer = analysis([(.silence, 30)])
         layer.keptKinds = [.music, .silence]

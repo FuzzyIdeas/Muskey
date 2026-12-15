@@ -223,9 +223,22 @@ enum StudioSound {
     /// The tracks of a recording's lanes: cut where `trackCuts` finds a break in what the lanes heard, and where Split
     /// broke a track.
     static func tracks(lanes: [RecordingAnalysis], kept: [ClosedRange<Double>], joins: [ClosedRange<Double>], splits: [Double],
-                       names: [ProjectName]) -> [StudioTrack] {
-        let cuts = trackCuts(kept: kept, weights: pauseWeights(lanes)) + splits
-        return tracks(kept: kept, joins: joins, cuts: cuts, names: names)
+                       cuts partCuts: [Double] = [], names: [ProjectName]) -> [StudioTrack] {
+        let cuts = trackCuts(kept: kept, weights: pauseWeights(lanes)) + splits + partCuts
+        return tracks(kept: split(kept, at: partCuts), joins: joins, cuts: cuts, names: names)
+    }
+
+    /// Where Split part cuts for a playhead at `time`: at the nearest quarter second, where the parts' cells end.
+    static func cutTime(_ time: Double) -> Double { (time / RecordingAnalysis.cell).rounded() * RecordingAnalysis.cell }
+
+    /// The ranges cut at each of `cuts` that falls inside one of them, for the tracks after Split part.
+    static func split(_ ranges: [ClosedRange<Double>], at cuts: [Double]) -> [ClosedRange<Double>] {
+        guard !cuts.isEmpty else { return ranges }
+        return ranges.flatMap { range -> [ClosedRange<Double>] in
+            let inside = cuts.filter { range.lowerBound + 1e-9 < $0 && $0 < range.upperBound - 1e-9 }.sorted()
+            let ends = [range.lowerBound] + inside + [range.upperBound]
+            return zip(ends, ends.dropFirst()).map { $0 ... $1 }
+        }
     }
 
     /// Where Split breaks a track of several parts: in the middle of the longest pause between them, the longest time

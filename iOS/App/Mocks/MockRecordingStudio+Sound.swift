@@ -17,6 +17,7 @@ extension MockRecordingStudio {
         var analysis = RecordingAnalysis(rate: 48000)
         analysis.sensitivity = tuning
         analysis.edits = laneEdits[id] ?? []
+        analysis.cuts = cuts.isEmpty ? nil : cuts
         analysis.keptKinds = kindsKept
         analysis.levels.reserveCapacity(count)
         analysis.music.reserveCapacity(count)
