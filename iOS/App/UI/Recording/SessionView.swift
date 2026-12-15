@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit.UIGestureRecognizerSubclass
 
 // The session view: a long recording as lines of waveform that scroll, opened from the recording screen. A pinch changes
 // how much time each line holds and keeps the time under the fingers in place, and turning the iPhone sideways keeps
@@ -1192,6 +1193,22 @@ private struct SessionLine: View {
                 Haptics.tick()
                 state.studio.setPart(of: lane, part.range, kept: !part.included)
             }
+            // A slide to the left or right puts the playhead under the finger and moves it with the finger, and the
+            // recording plays from there once the finger lifts.
+            .gesture(SessionHoldDrag(holds: false) { phase, location in
+                switch phase {
+                case .began:
+                    Haptics.tap()
+                    state.scrub = state.time(at: location)
+                case .changed:
+                    state.scrub = state.time(at: location)
+                case .ended:
+                    if let time = state.scrub, !state.pinchedLately { state.studio.seek(to: time) }
+                    state.scrub = nil
+                case .cancelled:
+                    state.scrub = nil
+                }
+            })
             .contextMenu {
                 Button("Play part", systemImage: "play.fill") { state.play(part: part) }
                 Button("Play from here", systemImage: "forward.end.fill") {
@@ -1510,28 +1527,110 @@ private struct SessionGapMark: View {
     }
 }
 
-/// A short hold, then a slide: how a handle or the playhead is picked up. UIKit's long press fails as soon as a finger
-/// moves before the hold is long enough, so a swipe that starts on a handle scrolls the lines and never moves it.
+/// A short hold, or a slide to the left or right: how a handle or the playhead is picked up, and how a slide inside a
+/// part moves the playhead. A slide up or down fails before it begins, so it scrolls the lines. UIKit's long press
+/// fails as soon as a finger moves before the hold is long enough, so it can't take a slide that starts at once.
 private struct SessionHoldDrag: UIGestureRecognizerRepresentable {
     enum Phase { case began, changed, ended, cancelled }
+    /// A hold picks it up too. Without it, only a slide to the left or right does, and a long press stays free for
+    /// the part's menu.
+    var holds = true
     var action: (Phase, CGPoint) -> Void
 
-    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
-        let recognizer = UILongPressGestureRecognizer()
-        recognizer.minimumPressDuration = 0.15
-        recognizer.allowableMovement = 8
+    func makeUIGestureRecognizer(context: Context) -> SessionPickUp {
+        let recognizer = SessionPickUp()
+        recognizer.holds = holds
         return recognizer
     }
 
-    func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+    func updateUIGestureRecognizer(_ recognizer: SessionPickUp, context: Context) {
+        recognizer.holds = holds
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: SessionPickUp, context: Context) {
         let location = context.converter.location(in: .named("lines"))
         switch recognizer.state {
-        case .began: action(.began, location)
+        case .began:
+            // Where the finger came down, so that a slide moves the handle by all of its travel.
+            action(.began, CGPoint(x: location.x - recognizer.travelled.x, y: location.y - recognizer.travelled.y))
         case .changed: action(.changed, location)
         case .ended: action(.ended, location)
         case .cancelled, .failed: action(.cancelled, location)
         default: break
         }
+    }
+}
+
+/// Begins after a hold of 0.15 s that moved less than 8 points, or once one finger moved 8 points more to the left or
+/// right than up or down. It fails on a slide up or down and when a second finger comes down, as for a pinch.
+final class SessionPickUp: UIGestureRecognizer {
+    var holds = true
+    /// How far the finger had moved when a slide began.
+    private(set) var travelled: CGPoint = .zero
+    private var start: CGPoint?
+    private var hold: DispatchWorkItem?
+
+    static let slack: CGFloat = 8
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        guard start == nil, touches.count == 1 else {
+            state = state == .began || state == .changed ? .cancelled : .failed
+            return
+        }
+        start = location(in: view)
+        guard holds else { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.state == .possible else { return }
+            self.state = .began
+        }
+        hold = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: item)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        guard let start else { return }
+        let point = location(in: view)
+        let dx = point.x - start.x, dy = point.y - start.y
+        switch state {
+        case .possible:
+            if abs(dx) > Self.slack, abs(dx) > abs(dy) * 1.2 {
+                hold?.cancel()
+                travelled = CGPoint(x: dx, y: dy)
+                state = .began
+            } else if hypot(dx, dy) > Self.slack {
+                state = .failed
+            }
+        case .began, .changed:
+            state = .changed
+        default:
+            break
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        state = state == .began || state == .changed ? .ended : .failed
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        state = state == .began || state == .changed ? .cancelled : .failed
+    }
+
+    /// The lines' scroll may begin on the same slide; it stops once the drag begins, as the lines don't scroll while
+    /// something is dragged.
+    override func canBePrevented(by preventing: UIGestureRecognizer) -> Bool {
+        !(preventing is UIPanGestureRecognizer && preventing.view is UIScrollView)
+    }
+
+    override func reset() {
+        super.reset()
+        hold?.cancel()
+        hold = nil
+        start = nil
+        travelled = .zero
     }
 }
 
@@ -1541,19 +1640,33 @@ private struct SessionLabelX: LayoutValueKey {
 }
 
 /// The track pills of one line, each at the start of its track and pushed right past the pill before it, so that the
-/// pills of two short tracks never overlap. A pill that reaches the end of the line is cut short.
+/// pills of two short tracks never overlap. A pill that would pass the end of the line moves left, and pushes the
+/// pills before it left with it. Only a line with more pills than room cuts them short.
 private struct SessionLabelRow: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         CGSize(width: proposal.width ?? 0, height: subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        var xs: [CGFloat] = []
         var next = bounds.minX
-        for view in subviews {
-            let ideal = view.sizeThatFits(.unspecified)
-            let x = min(max(bounds.minX + view[SessionLabelX.self], next), bounds.maxX - 44)
-            let width = min(ideal.width, bounds.maxX - x)
-            view.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading, proposal: ProposedViewSize(width: width, height: ideal.height))
+        for (view, size) in zip(subviews, sizes) {
+            let x = max(bounds.minX + view[SessionLabelX.self], next)
+            xs.append(x)
+            next = x + size.width + 4
+        }
+        // From the end of the line back: each pill ends before the line's end and before the pill after it.
+        var limit = bounds.maxX
+        for index in xs.indices.reversed() {
+            xs[index] = min(xs[index], limit - sizes[index].width)
+            limit = xs[index] - 4
+        }
+        next = bounds.minX
+        for (index, view) in subviews.enumerated() {
+            let x = max(xs[index], next)
+            let width = min(sizes[index].width, bounds.maxX - x)
+            view.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading, proposal: ProposedViewSize(width: width, height: sizes[index].height))
             next = x + width + 4
         }
     }
@@ -1640,7 +1753,9 @@ private struct SessionHandle: View {
     var body: some View {
         let active = state.drag?.region == region && state.drag?.start == start
         let time = active ? state.drag?.time ?? edge : edge
-        SessionHandleShape(color: Color(Theme.honey), active: active, barHeight: state.barHeight, start: start, time: timeText(time))
+        let x = state.x(edge, line: state.line(of: edge, end: !start))
+        SessionHandleShape(color: Color(Theme.honey), active: active, barHeight: state.barHeight, start: start, time: timeText(time),
+                           flipped: SessionHandleShape.flips(start: start, x: x, lineWidth: state.lineWidth))
             .gesture(SessionHoldDrag { phase, location in
                 let edge = start ? region.lowerBound : region.upperBound
                 switch phase {
@@ -1680,6 +1795,16 @@ private struct SessionHandleShape: View {
     /// A handle at the start of a part has its time on the right of the line, and one at the end on the left.
     let start: Bool
     let time: String
+    /// The time sits on the other side, where it would pass the end or the start of the line.
+    var flipped = false
+
+    /// Room for a time like 12:34 beside the line.
+    static let timeRoom: CGFloat = 36
+
+    /// Whether a handle at `x` on its line has its time on the other side, so the time stays inside the line.
+    static func flips(start: Bool, x: CGFloat, lineWidth: CGFloat) -> Bool {
+        start ? x + timeRoom > SessionState.inset + lineWidth : x - timeRoom < SessionState.inset
+    }
 
     var body: some View {
         ZStack {
@@ -1704,8 +1829,8 @@ private struct SessionHandleShape: View {
                 .background(Theme.background.opacity(0.75), in: .capsule)
                 .fixedSize()
                 // A frame of no width on the line, with the text running from it into the part.
-                .frame(width: 0, alignment: start ? .leading : .trailing)
-                .offset(x: start ? 3 : -3, y: -(barHeight + 6) + 6)
+                .frame(width: 0, alignment: start != flipped ? .leading : .trailing)
+                .offset(x: start != flipped ? 3 : -3, y: -(barHeight + 6) + 6)
                 .allowsHitTesting(false)
         }
     }
@@ -1721,8 +1846,10 @@ private struct SessionRangeHandle: View {
     var body: some View {
         let edge = start ? state.range?.lowerBound : state.range?.upperBound
         let time = state.rangeDrag?.start == start ? state.rangeDrag?.time ?? edge : edge
+        let x = edge.map { state.x($0, line: state.line(of: $0, end: !start)) } ?? SessionState.inset
         SessionHandleShape(color: Theme.ink, active: state.rangeDrag?.start == start, barHeight: state.barHeight, start: start,
-                           time: time.map(timeText) ?? "")
+                           time: time.map(timeText) ?? "",
+                           flipped: SessionHandleShape.flips(start: start, x: x, lineWidth: state.lineWidth))
             .gesture(SessionHoldDrag { phase, location in
                 guard let range = state.range else { return }
                 let edge = start ? range.lowerBound : range.upperBound
