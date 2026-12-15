@@ -96,6 +96,9 @@ struct StudioRecording: Identifiable, Equatable, Sendable {
     /// How many parts the session view shows, 0 when they weren't counted.
     var parts = 0
     var markers = 0
+    /// It was never played since it was recorded, so its sleeve on the Recordings box carries a New badge. False for
+    /// recordings made before this was kept, which can't tell.
+    var isNew = false
 
     /// The length from which a recording is a session, whose row offers Review.
     static let sessionLength: TimeInterval = 300

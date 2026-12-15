@@ -80,6 +80,8 @@ final class MockRecordingStudio: RecordingStudio {
     @ObservationIgnored private(set) var origins: [UUID: TimeInterval] = [:]
     @ObservationIgnored private var deletedLane: (lane: StudioLane, index: Int)?
     @ObservationIgnored private var deletedRecording: (recording: StudioRecording, index: Int)?
+    /// The recordings that played since the mock started, which lose their New badge.
+    @ObservationIgnored private var played: Set<String> = []
     @ObservationIgnored private(set) var heldNote = false
     @ObservationIgnored private var clips = false
     @ObservationIgnored private var tick: Task<Void, Never>?
@@ -383,6 +385,7 @@ final class MockRecordingStudio: RecordingStudio {
         tick?.cancel()
         since = Date()
         state = .playing
+        markPlayed()
         tick = Task { [weak self] in
             while let self, !Task.isCancelled, state == .playing {
                 try? await Task.sleep(for: .milliseconds(50))
@@ -490,11 +493,24 @@ final class MockRecordingStudio: RecordingStudio {
         let kept = kept
         let length = kept.isEmpty ? trim.map { $0.upperBound - $0.lowerBound } ?? storedDuration : kept.reduce(0) { $0 + $1.upperBound - $1.lowerBound }
         let saved = StudioRecording(id: id, name: name, key: key, bpm: bpm, duration: length,
-                                    date: Date(), unsaved: false, file: file, peaks: Self.rowPeaks(seed: 1))
+                                    date: Date(), unsaved: false, file: file, peaks: Self.rowPeaks(seed: 1), isNew: isNew(id))
         recordings.removeAll { $0.id == id }
         recordings.insert(saved, at: 0)
         recordingID = id
         return file
+    }
+
+    /// The first playback takes the open recording's New badge away, as in the live studio.
+    private func markPlayed() {
+        guard let id = recordingID else { return }
+        played.insert(id)
+        if let index = recordings.firstIndex(where: { $0.id == id }), recordings[index].isNew { recordings[index].isNew = false }
+    }
+
+    /// A row written again after Save or Close keeps the badge of the row that it replaces, and a new recording has
+    /// one until it plays.
+    private func isNew(_ id: String) -> Bool {
+        !played.contains(id) && (recordings.first { $0.id == id }?.isNew ?? true)
     }
 
     func discard() {
@@ -518,7 +534,7 @@ final class MockRecordingStudio: RecordingStudio {
             recordings[i].unsaved = true
         } else {
             recordings.insert(StudioRecording(id: id, name: name, key: key, bpm: bpm, duration: storedDuration, date: Date(), unsaved: true,
-                                              file: nil, peaks: Self.rowPeaks(seed: 2)), at: 0)
+                                              file: nil, peaks: Self.rowPeaks(seed: 2), isNew: isNew(id)), at: 0)
         }
     }
 
@@ -589,8 +605,9 @@ final class MockRecordingStudio: RecordingStudio {
         let folder = Library.folder.appendingPathComponent("Recordings")
         let day = 86400.0, now = Date()
         return [
+            // The newest one hasn't played yet, for the New badge on the Recordings box.
             StudioRecording(id: "mock-4", name: "Recording 4", key: "Am", bpm: 92, duration: 102, date: now.addingTimeInterval(-3600), unsaved: false,
-                            file: folder.appendingPathComponent("Recording 4.m4a"), peaks: rowPeaks(seed: 1)),
+                            file: folder.appendingPathComponent("Recording 4.m4a"), peaks: rowPeaks(seed: 1), isNew: true),
             StudioRecording(id: "mock-3", name: "Hallway chords", key: "D", bpm: 104, duration: 134, date: now.addingTimeInterval(-3 * 3600), unsaved: false,
                             file: folder.appendingPathComponent("Hallway chords.m4a"), peaks: rowPeaks(seed: 2)),
             StudioRecording(id: "mock-2", name: "Bridge idea", key: "F#m", bpm: 76, duration: 48, date: now.addingTimeInterval(-3 * day), unsaved: true,

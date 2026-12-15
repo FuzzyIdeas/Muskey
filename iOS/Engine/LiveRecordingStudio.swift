@@ -294,6 +294,8 @@ final class LiveRecordingStudio: RecordingStudio {
         let number = nextNumber()
         var file = RecordingProjectFile(id: UUID(), rate: output == .manual ? Self.manualRate : 0, number: number)
         file.unsaved = true
+        // New until it plays once.
+        file.played = false
         // A new recording hears as the last one did.
         file.state.sensitivity = Self.lastSensitivity
         project = file
@@ -433,6 +435,16 @@ final class LiveRecordingStudio: RecordingStudio {
         inputMeter?.tunerOn = false
         outputMeter?.reset()
         startTicker()
+        markPlayed()
+    }
+
+    /// The first playback of a new recording takes its New badge away. The list only reads the projects again on
+    /// `refreshList()`, so its row changes here too.
+    private func markPlayed() {
+        guard project?.played == false, let id = project?.id.uuidString else { return }
+        project?.played = true
+        persist()
+        if let index = recordings.firstIndex(where: { $0.id == id }) { recordings[index].isNew = false }
     }
 
     func play(only ranges: [ClosedRange<TimeInterval>], from time: TimeInterval?) {
@@ -455,6 +467,7 @@ final class LiveRecordingStudio: RecordingStudio {
         inputMeter?.tunerOn = false
         outputMeter?.reset()
         startTicker()
+        markPlayed()
     }
 
     func seek(to time: TimeInterval) {
@@ -1589,7 +1602,7 @@ enum StudioLibrary {
         return StudioRecording(id: file.id.uuidString, name: file.name ?? file.suggestedName, key: file.state.key, bpm: file.state.bpm,
                                duration: file.state.trim.map { $0.upperBound - $0.lowerBound } ?? end, date: file.modified,
                                unsaved: file.unsaved || savedURL == nil, file: savedURL, peaks: file.rowPeaks ?? [],
-                               parts: file.rowParts ?? 0, markers: file.state.markers?.count ?? 0)
+                               parts: file.rowParts ?? 0, markers: file.state.markers?.count ?? 0, isNew: file.played == false)
     }
 
     static func project(savedAs name: String, in projects: URL) -> RecordingProjectFile? {

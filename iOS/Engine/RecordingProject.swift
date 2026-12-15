@@ -280,6 +280,9 @@ struct RecordingProjectFile: Codable, Equatable, Sendable {
     var album: SessionAlbum?
     /// How many parts the session view shows, for the list's row. Nil for a project written before it was counted.
     var rowParts: Int?
+    /// False from a new recording until it plays once, for the New badge on its sleeve. Optional, so that a project.json
+    /// written before still loads, and nil there, since nothing says whether it played.
+    var played: Bool?
 
     static let fileName = "project.json"
 
