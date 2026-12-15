@@ -1,9 +1,8 @@
 import SwiftUI
 
-// The instruments of a long recording in the session view: the Instruments button among the floating controls, whose
-// menu moves the playhead to the next place where an instrument comes in, the glyphs of the instruments heard in each
-// part, and a mark above the bars where an instrument comes in after a long stretch without it
-// (RecordingInstruments.swift).
+// The instruments of a long recording in the session view: the Instruments row of the Parts group, whose menu moves the
+// playhead to the next place where an instrument comes in, the glyphs of the instruments heard in each part, and a mark
+// above the bars where an instrument comes in after a long stretch without it (RecordingInstruments.swift).
 
 /// How far detecting the instruments, or downloading their model, has come, while one of them runs.
 @MainActor
@@ -30,84 +29,140 @@ struct SessionProgressRing: View {
     }
 }
 
-/// The Instruments button: a ring fills beside its label while the instruments are detected, it turns red when
-/// detecting failed, and its menu holds Go to for each instrument that comes in somewhere and the switch for the marks.
-struct SessionInstrumentsButton: View {
+/// The Instruments row of the Parts group: a ring with Detecting while the instruments are detected, a red Retry pill
+/// with ✕ when detecting failed, Download while the separation model is missing, and once detected, the instruments
+/// heard, whose menu holds Go to for each instrument that comes in somewhere and the switch for the marks.
+struct SessionInstrumentsRow: View {
     let state: SessionState
     let snapshot: SessionSnapshot
-    let glass: Namespace.ID
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let listening = state.studio.instrumentListening
-        let failed = listening == .failed
-        let progress = sessionInstrumentsProgress(state)
-        ZStack(alignment: .topTrailing) {
-            Menu {
-                menu(listening)
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "guitars")
-                        .font(.system(size: 16, weight: .semibold))
-                    Text("Instruments")
-                        .themeFont(15, .semibold)
-                    if progress != nil {
-                        SessionProgressRing(progress: progress, width: 2.5)
-                            .frame(width: 18, height: 18)
-                            .background(Theme.muted.opacity(0.15), in: .circle)
-                    }
-                }
-                .foregroundStyle(failed ? Theme.redText : Theme.ink)
-                .padding(.horizontal, 16)
-                .frame(height: SessionControls.size)
-                .contentShape(.capsule)
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .glassEffect(failed ? .regular.tint(Theme.redTint).interactive() : .regular.interactive(), in: .capsule)
-            .glassEffectID("instruments", in: glass)
-            .accessibilityValue(value(listening))
-            .accessibilityIdentifier("session-instruments")
+        HStack(spacing: 10) {
+            Text("Instruments")
+                .themeFont(15, .semibold)
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+                .fixedSize()
+            Spacer(minLength: 8)
+            control(state.studio.instrumentListening)
+        }
+        .frame(minHeight: SessionRows.height)
+    }
 
-            if failed {
-                Button {
-                    state.studio.dismissInstruments()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .heavy))
-                        .foregroundStyle(Theme.redText)
-                        .frame(width: 20, height: 20)
-                        .background(Theme.card, in: .circle)
-                        .shadow(color: Theme.shadow, radius: 2, y: 1)
-                }
-                .buttonStyle(.plain)
-                .offset(x: 6, y: -6)
-                .accessibilityLabel("Dismiss")
-            }
+    /// The instruments heard anywhere in the recording, in the order that the player lists them.
+    private var heard: [Stem] {
+        InstrumentHearing.shown.filter { stem in
+            snapshot.partInstruments.contains { $0.contains(stem) } || snapshot.entrances.contains { $0.stem == stem }
         }
     }
 
     @ViewBuilder
-    private func menu(_ listening: InstrumentListening) -> some View {
-        switch listening {
-        case .listening:
-            Text("Detecting instruments")
-        case .failed:
-            Text("Could not detect instruments")
-            Button("Retry", systemImage: "arrow.clockwise") { state.studio.retryInstruments() }
-        case .modelMissing:
-            Text("Instruments separation model missing")
-            if let download = state.instrumentDownload {
-                Text("Downloading \(Int((download * 100).rounded()))%")
-            } else {
-                Button("Download", systemImage: "arrow.down") { downloadModel() }
+    private func control(_ listening: InstrumentListening) -> some View {
+        if let progress = sessionInstrumentsProgress(state) {
+            let downloading = state.instrumentDownload != nil
+            HStack(spacing: 7) {
+                SessionProgressRing(progress: progress, width: 2.5)
+                    .frame(width: 18, height: 18)
+                    .background(Theme.muted.opacity(0.15), in: .circle)
+                Text(downloading ? "Downloading" : "Detecting")
+                    .themeFont(14, .semibold)
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
             }
-        case .done where snapshot.entrances.isEmpty && !snapshot.partInstruments.contains(where: { !$0.isEmpty }):
-            Text("No instruments detected")
-        case .idle, .done:
-            EmptyView()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Instruments")
+            .accessibilityValue(value(listening))
+            .accessibilityIdentifier("session-instruments")
+        } else {
+            switch listening {
+            case .failed:
+                failure
+            case .modelMissing:
+                capsule("Download", identifier: "session-instruments") { downloadModel() }
+                    .accessibilityLabel("Download instruments separation model")
+            case .idle where heard.isEmpty:
+                capsule("Detect", identifier: "session-instruments") { state.studio.listenForInstruments() }
+                    .accessibilityLabel("Detect instruments")
+            default:
+                found
+            }
         }
-        // The time under each row is the next entrance after the playhead, so this button is drawn again as the playhead
+    }
+
+    /// The instruments heard, or None detected, with the menu.
+    private var found: some View {
+        let heard = heard
+        let names = heard.map(\.name)
+        return Menu {
+            menu
+        } label: {
+            HStack(spacing: 5) {
+                Text(names.isEmpty ? "None detected" : names.joined(separator: " · "))
+                    .themeFont(14, .semibold)
+                    .foregroundStyle(names.isEmpty ? Theme.muted : Theme.ink)
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.muted)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .accessibilityLabel("Instruments")
+        .accessibilityValue(names.isEmpty ? "None detected" : names.joined(separator: ", "))
+        .accessibilityIdentifier("session-instruments")
+    }
+
+    /// Detecting failed: Retry on a red pill, and ✕ to put the row back until the next detecting.
+    private var failure: some View {
+        HStack(spacing: 2) {
+            Button("Retry") { state.studio.retryInstruments() }
+                .accessibilityLabel("Retry detecting instruments")
+                .accessibilityIdentifier("session-instruments")
+            Button {
+                state.studio.dismissInstruments()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .heavy))
+                    .frame(width: 28, height: 28)
+                    .contentShape(.circle)
+            }
+            .accessibilityLabel("Dismiss")
+            .accessibilityIdentifier("session-instruments-dismiss")
+        }
+        .buttonStyle(.plain)
+        .themeFont(14, .semibold)
+        .foregroundStyle(Theme.redText)
+        .padding(.leading, 12)
+        .padding(.trailing, 2)
+        .frame(height: 32)
+        .background(Theme.redTint, in: .capsule)
+    }
+
+    private func capsule(_ title: String, identifier: String, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
+            Text(title)
+                .themeFont(14, .semibold)
+                .foregroundStyle(Theme.honeyText)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(height: 32)
+                .background(Theme.honeyTint, in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+    }
+
+    @ViewBuilder
+    private var menu: some View {
+        // The time under each row is the next entrance after the playhead, so this row is drawn again as the playhead
         // moves. It's one small view, never the lines.
         let coming = InstrumentHearing.shown.filter { stem in snapshot.entrances.contains { $0.stem == stem } }
         if !coming.isEmpty {
@@ -117,7 +172,7 @@ struct SessionInstrumentsButton: View {
                     Button {
                         guard let next else { return }
                         state.jump(to: next)
-                        state.closeControls()
+                        state.sheet = nil
                     } label: {
                         Text(stem.name)
                         if let next { Text(timeText(next)) }
@@ -146,7 +201,7 @@ struct SessionInstrumentsButton: View {
     }
 
     /// Downloads the instruments separation model, then detects. The model store reports the progress as it downloads,
-    /// and the state keeps it, so it shows on the Controls button while the controls are closed.
+    /// and the state keeps it, so it shows on the Parts button while its sheet is closed.
     private func downloadModel() {
         guard let models = model.models, state.instrumentDownload == nil else { return }
         state.instrumentDownload = 0
@@ -178,7 +233,8 @@ struct SessionPartInstruments: View {
                     .font(.system(size: 9, weight: .semibold))
             }
         }
-        .foregroundStyle(Theme.muted.opacity(0.75))
+        // Faint, so that the part's name and the track names read first on a busy line.
+        .foregroundStyle(Theme.muted.opacity(0.45))
         .accessibilityElement()
         .accessibilityLabel(stems.map(\.name).joined(separator: ", "))
     }
@@ -219,13 +275,14 @@ struct SessionEntranceMark: View {
             HStack(spacing: 3) {
                 ForEach(entrances, id: \.self) { entrance in
                     Image(systemName: entrance.stem.symbol)
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: 9, weight: .semibold))
                 }
             }
-            .foregroundStyle(Theme.muted)
+            // As faint as the glyphs in the part labels and the sound marks, so the track names and times stand out.
+            .foregroundStyle(Theme.muted.opacity(0.5))
             .padding(.horizontal, 4)
             .frame(minWidth: 18, minHeight: 16)
-            .background(Theme.muted.opacity(0.14), in: .capsule)
+            .background(Theme.muted.opacity(0.08), in: .capsule)
             .frame(minWidth: 28, minHeight: 28)
             .contentShape(Rectangle())
         }

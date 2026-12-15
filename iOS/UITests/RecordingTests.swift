@@ -196,25 +196,37 @@ final class RecordingTransportTests: RecordingTestCase {
         wait(for: "Recording", in: "rec-status")
         pause(1.5)
         app.buttons["rec-stop"].tap()
-        let controls = app.buttons["session-controls"]
-        XCTAssertTrue(controls.appears(within: 4))
-        // A recording that was never saved can be discarded from the controls, which closes the recording screen.
-        controls.tap()
-        let discard = app.buttons["session-discard"]
-        XCTAssertTrue(discard.appears(within: 2))
-        shot("stop-session-controls")
-        discard.tap()
+        // The trash at the left of the play row asks first, then deletes the recording and closes the recording screen.
+        let trash = app.buttons["session-discard"]
+        XCTAssertTrue(trash.appears(within: 4))
+        trash.tap()
+        let confirm = app.alerts.buttons["Delete Recording"]
+        XCTAssertTrue(confirm.appears(within: 2))
+        shot("stop-session-delete")
+        confirm.tap()
         waitUntilGone(app.textFields["session-name"])
         waitUntilGone(element("rec-clock"))
     }
 
+    func testTrashAsksBeforeDeleting() {
+        launch(["--studio=paused", "--recording-session"])
+        let trash = app.buttons["session-discard"]
+        XCTAssertTrue(trash.appears(within: 4))
+        trash.tap()
+        let cancel = app.alerts.buttons["Cancel"]
+        XCTAssertTrue(cancel.appears(within: 2))
+        cancel.tap()
+        waitUntilGone(cancel)
+        XCTAssertTrue(app.textFields["session-name"].exists)
+    }
+
     func testSessionNameTakesTheKeyboardAfterTheControls() {
         launch(["--studio=paused", "--recording-session"])
-        let controls = app.buttons["session-controls"]
-        XCTAssertTrue(controls.appears(within: 4))
-        controls.tap()
+        let record = app.buttons["session-record"]
+        XCTAssertTrue(record.appears(within: 4))
+        record.tap()
         XCTAssertTrue(app.buttons["session-record-end"].appears(within: 2))
-        controls.tap()
+        app.buttons["session-sheet-close"].tap()
         waitUntilGone(app.buttons["session-record-end"])
         let name = app.textFields["session-name"]
         name.tap()
@@ -235,9 +247,9 @@ final class RecordingTransportTests: RecordingTestCase {
 
     func testDisabledPartsToggles() {
         launch(["--studio=paused", "--recording-session"])
-        let controls = app.buttons["session-controls"]
-        XCTAssertTrue(controls.appears(within: 4))
-        controls.tap()
+        let parts = app.buttons["session-parts"]
+        XCTAssertTrue(parts.appears(within: 4))
+        parts.tap()
         let show = app.switches["session-show-disabled"]
         let play = app.switches["session-play-disabled"]
         XCTAssertTrue(show.appears(within: 2))
@@ -250,22 +262,91 @@ final class RecordingTransportTests: RecordingTestCase {
         XCTAssertFalse(play.isEnabled)
         show.switches.firstMatch.tap()
         XCTAssertTrue(play.isEnabled)
+        XCTAssertTrue(element("session-instruments").exists)
     }
 
     func testRecordAtTheEndFromSession() {
         launch(["--studio=paused", "--recording-session"])
-        let controls = app.buttons["session-controls"]
-        XCTAssertTrue(controls.appears(within: 4))
-        controls.tap()
+        let record = app.buttons["session-record"]
+        XCTAssertTrue(record.appears(within: 4))
+        record.tap()
         let end = app.buttons["session-record-end"]
         XCTAssertTrue(end.appears(within: 2))
         XCTAssertTrue(app.buttons["session-record-overdub"].exists)
         XCTAssertTrue(app.buttons["session-record-replace"].exists)
+        XCTAssertTrue(app.buttons["session-input"].exists)
         shot("session-record")
         end.tap()
         waitUntilGone(app.textFields["session-name"])
         wait(for: "Recording", in: "rec-status")
-        XCTAssertTrue(app.buttons["rec-stop"].exists)
+        // Stop opens the session view again.
+        app.buttons["rec-stop"].tap()
+        XCTAssertTrue(app.textFields["session-name"].appears(within: 4))
+    }
+
+    func testOverdubFromSessionRecordsOverTheRecording() {
+        launch(["--studio=paused", "--recording-session"])
+        app.buttons["session-record"].tap()
+        let overdub = app.buttons["session-record-overdub"]
+        XCTAssertTrue(overdub.appears(within: 3))
+        overdub.tap()
+        waitUntilGone(app.textFields["session-name"])
+        wait(for: "Overdub", in: "rec-over", timeout: 6)
+        app.buttons["rec-stop"].tap()
+        XCTAssertTrue(app.textFields["session-name"].appears(within: 4))
+    }
+
+    func testSensitivityShowsAndHidesWithOneTap() {
+        launch(["--studio=paused", "--recording-session"])
+        let sensitivity = app.buttons["session-sensitivity"]
+        XCTAssertTrue(sensitivity.appears(within: 4))
+        sensitivity.tap()
+        XCTAssertTrue(element("rec-sensitivity-silence").appears(within: 2))
+        let marks = app.switches["session-sound-marks"]
+        XCTAssertTrue(marks.exists)
+        shot("session-sensitivity")
+        sensitivity.tap()
+        waitUntilGone(element("rec-sensitivity-silence"))
+    }
+
+    func testLayersSheetDeletesALayerAfterAsking() {
+        launch(["--studio=lanes", "--recording-session"])
+        let layers = app.buttons["session-layers"]
+        XCTAssertTrue(layers.appears(within: 4))
+        layers.tap()
+        XCTAssertTrue(app.buttons["session-lane-3"].appears(within: 2))
+        XCTAssertTrue(element("session-lane-volume-3").exists)
+        shot("session-layers")
+        app.buttons["session-lane-delete-3"].tap()
+        let confirm = app.alerts.buttons["Delete Layer"]
+        XCTAssertTrue(confirm.appears(within: 2))
+        confirm.tap()
+        waitUntilGone(app.buttons["session-lane-3"])
+        XCTAssertTrue(app.buttons["session-lane-2"].exists)
+    }
+
+    func testTakesAndLoopInLayers() {
+        launch(["--studio=takes", "--recording-session"])
+        app.buttons["session-layers"].tap()
+        let third = app.buttons["session-take-3"]
+        XCTAssertTrue(third.appears(within: 3))
+        XCTAssertTrue(third.isSelected)
+        let loop = app.switches["session-loop"]
+        XCTAssertEqual(loop.value as? String, "1")
+        XCTAssertTrue(element("session-loop-range").exists)
+        app.buttons["session-take-1"].tap()
+        let deadline = Date().addingTimeInterval(3)
+        while !app.buttons["session-take-1"].isSelected, Date() < deadline { pause(0.1) }
+        XCTAssertTrue(app.buttons["session-take-1"].isSelected)
+    }
+
+    func testRecordingsOpensTheListInOneTap() {
+        launch(["--studio=paused", "--recording-session"])
+        let recordings = app.buttons["session-recordings"]
+        XCTAssertTrue(recordings.appears(within: 4))
+        recordings.tap()
+        waitUntilGone(app.textFields["session-name"])
+        XCTAssertTrue(element("rec-list-count").appears(within: 3))
     }
 
     func testFailedSaveShowsRetry() {
@@ -358,7 +439,7 @@ final class RecordingListTests: RecordingTestCase {
         launch(["--studio=lanes", "--recording-screen"])
         XCTAssertTrue(app.buttons["rec-lane-3"].appears(within: 3))
         app.buttons["rec-lane-delete"].tap()
-        XCTAssertTrue(app.staticTexts["Lane deleted"].appears(within: 3))
+        XCTAssertTrue(app.staticTexts["Layer deleted"].appears(within: 3))
         waitUntilGone(app.buttons["rec-lane-3"])
         app.buttons["rec-undo"].tap()
         XCTAssertTrue(app.buttons["rec-lane-3"].appears(within: 3))

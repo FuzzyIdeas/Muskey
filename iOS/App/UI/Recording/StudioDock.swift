@@ -141,7 +141,7 @@ private struct LaneNames: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Delete lane")
+                        .accessibilityLabel("Delete Layer")
                         .accessibilityIdentifier("rec-lane-delete")
                         .transition(.scale.combined(with: .opacity))
                     }

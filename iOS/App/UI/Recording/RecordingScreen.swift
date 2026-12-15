@@ -1,13 +1,13 @@
 import SwiftUI
 import UIKit
 
-/// A pill at the bottom of the recording screen after an action that can't be seen otherwise: Lane deleted and
+/// A pill at the bottom of the recording screen after an action that can't be seen otherwise: Layer deleted and
 /// Recording deleted with Undo.
 struct RecordingToast: Identifiable {
     let id = UUID()
     var text: String
     var actionLabel: String?
-    /// Lane deleted: the studio can undo it only until the next change to the recording, so the pill goes then.
+    /// Layer deleted: the studio can undo it only until the next change to the recording, so the pill goes then.
     var endsWithChange = false
     var action: (@MainActor () -> Void)?
 }
@@ -18,8 +18,12 @@ struct RecordingToast: Identifiable {
 enum RecordingEntry {
     static var onList = false
     static var opensInput = false
-    /// The session view opens with its floating controls grown (`--session-controls`, for screenshots).
-    static var opensControls = false
+    /// The session view opens with a group's sheet (`--session-sheet=parts`, `record` or `layers`), with the sensitivity
+    /// bars (`--session-sensitivity`), or on an iPad held upright with its column open (`--session-inspector`), for
+    /// screenshots.
+    static var opensSessionSheet: SessionSheet?
+    static var opensSensitivity = false
+    static var opensInspector = false
     static var opensSession = false
     /// Edit parts asked for the session view: the next screen opens with it, and later screens open without it.
     static var sessionNext = false
@@ -154,7 +158,10 @@ final class RecordingScreenState {
     }
 
     /// The takes that the chips pick from: those over the loop, or the newest.
-    var takes: StudioTakes? {
+    var takes: StudioTakes? { Self.shownTakes(studio) }
+
+    /// The takes that the chips of the recording screen and of the session view pick from.
+    static func shownTakes(_ studio: RecordingStudio) -> StudioTakes? {
         let takes = studio.takes
         if let loop = studio.loop, let group = takes.last(where: { $0.range == loop }) { return group }
         return takes.last
@@ -216,6 +223,27 @@ final class RecordingScreenState {
         showSession = false
     }
 
+    /// Recordings in the session view: the session view closes on the field turned over to the recordings.
+    func openRecordingsFromSession() {
+        flipped = true
+        showSession = false
+    }
+
+    /// The trash in the session view, once its alert was confirmed: the recording is deleted (a saved one with its file,
+    /// as a swipe in the list deletes it) and the screen closes. A recording that isn't listed yet is discarded, which
+    /// deletes a recording that was never saved.
+    func deleteFromSession() {
+        Haptics.flip()
+        discardTask?.cancel()
+        showSession = false
+        if let id = studio.recordingID, studio.recordings.contains(where: { $0.id == id }) {
+            studio.delete(id)
+        } else {
+            studio.discard()
+        }
+        close()
+    }
+
     /// The session view closed: the screen records as the session view's Record asked. At the end moves the playhead
     /// to the end first, since a Record before the end would record over the song. Every other way out of the session
     /// view closes the recording screen too, or comes from a recording that already started.
@@ -227,6 +255,9 @@ final class RecordingScreenState {
         case .overdub: studio.mode = .overdub
         case .replace: studio.mode = .replace
         }
+        // Overdub and Replace record over earlier audio from the playhead. A playhead at the end has nothing after it to
+        // record over, and Record would only continue the recording, so it goes back to the start.
+        if how != .end, studio.position >= studio.duration - 0.05 { studio.seek(to: 0) }
         wave.seek(studio, to: studio.position)
         record()
     }
@@ -244,7 +275,7 @@ final class RecordingScreenState {
     func deleteLane(_ lane: UUID) {
         Haptics.tap()
         withAnimation(.snappy(duration: 0.25)) { studio.deleteLane(lane) }
-        show(RecordingToast(text: "Lane deleted", actionLabel: "Undo", endsWithChange: true) { [weak self] in
+        show(RecordingToast(text: "Layer deleted", actionLabel: "Undo", endsWithChange: true) { [weak self] in
             withAnimation(.snappy(duration: 0.25)) { self?.studio.undoDeleteLane() }
         })
     }
@@ -259,7 +290,7 @@ final class RecordingScreenState {
         studio.setVolume(volume, of: lane)
     }
 
-    /// Takes away the Lane deleted pill once its Undo can't work any more: the studio forgets the deleted lane at the
+    /// Takes away the Layer deleted pill once its Undo can't work any more: the studio forgets the deleted lane at the
     /// next recording, take, volume change, Save, or when another recording opens. A tap or an edge drag on the
     /// waveform counts as a change too, since the engine may forget it then.
     func recordingChanged() {
@@ -703,7 +734,7 @@ private struct ClockMarkButton: View {
     }
 }
 
-/// The pill over the top of the dock: Lane deleted and Recording deleted with Undo.
+/// The pill over the top of the dock: Layer deleted and Recording deleted with Undo.
 private struct RecordingToastView: View {
     let state: RecordingScreenState
 
@@ -763,7 +794,10 @@ enum RecordingHooks {
         RecordingEntry.onList = arguments.contains("--recording-list")
         RecordingEntry.opensInput = arguments.contains("--recording-input")
         RecordingEntry.opensSession = arguments.contains("--recording-session")
-        RecordingEntry.opensControls = arguments.contains("--session-controls")
+        RecordingEntry.opensSessionSheet = arguments.first { $0.hasPrefix("--session-sheet=") }
+            .flatMap { SessionSheet(rawValue: String($0.dropFirst(16))) }
+        RecordingEntry.opensSensitivity = arguments.contains("--session-sensitivity")
+        RecordingEntry.opensInspector = arguments.contains("--session-inspector")
         RecordingEntry.armsDiscard = arguments.contains("--recording-discard")
         model.player.pause()
         // Presses Record as the screen opens, which shows a failure pill together with --fail=record or mic-denied.

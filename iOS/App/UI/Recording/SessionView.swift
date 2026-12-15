@@ -27,6 +27,8 @@ struct SessionSnapshot: Equatable {
     var partInstruments: [[Stem]] = []
     /// Where an instrument comes in after a long stretch without it.
     var entrances: [InstrumentEntrance] = []
+    /// The everyday sounds that the classifier heard, such as a dog or a doorbell.
+    var sounds: [RecordingAnalysis.Sound] = []
 
     init() {}
 
@@ -42,6 +44,7 @@ struct SessionSnapshot: Equatable {
         included = analysis.included()
         parts = analysis.parts(merging: StudioSession.merge)
         regions = analysis.regions()
+        sounds = analysis.sounds ?? []
         for kind in kinds { totals[kind, default: 0] += RecordingAnalysis.cell }
         guard !instruments.isEmpty else { return }
         partInstruments = parts.map { InstrumentHearing.heard(in: $0.range, windows: instruments) }
@@ -139,14 +142,14 @@ final class SessionState {
         didSet { UserDefaults.standard.set(instrumentMarks, forKey: Self.marksKey) }
     }
     static let marksKey = "sessionInstrumentMarks"
-    /// The floating controls at the bottom show Discard, Record, the lanes, the two disabled parts toggles and
-    /// Instruments.
-    var controlsOpen = false
-    /// Record and Discard, which close the session view on the recording screen.
+    /// The group that shows in a short sheet over the lines, on an iPhone.
+    var sheet: SessionSheet?
+    /// The column of controls on an iPad held upright, closed at first. Held sideways, the column is always open.
+    var inspectorOpen = false
+    /// Record, the trash and Recordings, which close the session view on the recording screen.
     @ObservationIgnored var record: (SessionRecord) -> Void = { _ in }
-    @ObservationIgnored var discard: () -> Void = {}
-    /// Discard shows while the recording has something that it would throw away.
-    var canDiscard: Bool { studio.unsaved && !studio.lanes.isEmpty }
+    @ObservationIgnored var deleteRecording: () -> Void = {}
+    @ObservationIgnored var openRecordings: () -> Void = {}
     /// The download of the instruments separation model, from 0 to 1, while it runs.
     var instrumentDownload: Double?
     let settings: AppSettings
@@ -163,6 +166,11 @@ final class SessionState {
         set { settings.sessionPlayDisabled = newValue }
     }
     var playsEverything: Bool { showDisabled && playDisabled }
+    /// The marks of everyday sounds on the lines, off at first and kept for the next session.
+    var soundMarks: Bool {
+        get { settings.sessionSoundMarks }
+        set { settings.sessionSoundMarks = newValue }
+    }
     var playing: SessionPlaying?
     var editing: SessionEditing?
     var drag: SessionDrag?
@@ -211,17 +219,17 @@ final class SessionState {
         lineSeconds = Self.fit(studio.duration, rows: 9)
     }
 
-    /// The glass of the floating controls morphs between the shapes as they open and close.
-    static var morph: Animation {
-        UIAccessibility.isReduceMotionEnabled ? .easeInOut(duration: 0.2) : .bouncy(duration: 0.42, extraBounce: 0.05)
+    /// At the end, Overdub or Replace: the session view closes and the recording screen records. From a sheet, the
+    /// sheet closes first, since the session view can't close under a sheet that is still on screen.
+    func continueRecording(_ how: SessionRecord) {
+        Haptics.tap()
+        guard sheet != nil else { return record(how) }
+        sheet = nil
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            self.record(how)
+        }
     }
-
-    func setControls(open: Bool) {
-        guard controlsOpen != open else { return }
-        withAnimation(Self.morph) { controlsOpen = open }
-    }
-
-    func closeControls() { setControls(open: false) }
 
     /// Line length that shows `duration` in about `rows` lines, inside the limits.
     static func fit(_ duration: Double, rows: Int) -> Double {
@@ -460,24 +468,29 @@ struct SessionScreen: View {
     @FocusState private var naming: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(AppModel.self) private var model
+    /// The screen is wider than it is tall.
+    @State private var sideways = false
 
-    /// The recording screen under the session view, which saves, records and discards.
+    /// The recording screen under the session view, which saves, records and deletes.
     let screen: RecordingScreenState
 
     init(screen: RecordingScreenState) {
         let state = SessionState(studio: screen.studio, settings: screen.model.settings)
         state.record = { [weak screen] how in screen?.record(after: how) }
-        state.discard = { [weak screen] in
-            screen?.showSession = false
-            screen?.discard()
-        }
+        state.deleteRecording = { [weak screen] in screen?.deleteFromSession() }
+        state.openRecordings = { [weak screen] in screen?.openRecordingsFromSession() }
         _state = State(initialValue: state)
         self.screen = screen
     }
 
     /// The name that the top row shows: the one typed there, or the recording's name under it.
     private var shownName: String { name.trimmingCharacters(in: .whitespaces).isEmpty ? state.studio.name : name }
+
+    /// The controls sit in a column on the right of a full-width iPad, and in the toolbar everywhere else, also on an
+    /// iPad that shares its screen with another app.
+    private var usesColumn: Bool { UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular }
 
     private func openSave() {
         Haptics.tap()
@@ -498,53 +511,63 @@ struct SessionScreen: View {
     var body: some View {
         let studio = state.studio
         let snapshot = makeSnapshot()
-        VStack(spacing: 0) {
-            SessionTopRow(state: state, snapshot: snapshot, name: $name, naming: $naming, close: closeScreen,
-                          info: [timeText(snapshot.duration), RecordingText.key(studio.key), RecordingText.bpm(studio.bpm)]
-                              .compactMap { $0 }.joined(separator: " · "),
-                          canShare: !studio.tracks.isEmpty, share: {
-                              Haptics.tap()
-                              naming = false
-                              sharing = OpenSheet(name: shownName)
-                          }) {
-                SessionSaveButton(screen: screen, action: openSave)
-            }
-            .padding(.horizontal, 16)
-            if !state.compact {
-                SessionKinds(state: state, snapshot: snapshot)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 6)
-            }
-            if state.showSensitivity {
-                SensitivityBars(studio: studio)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 10)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-            SessionLines(state: state, snapshot: snapshot)
-                .padding(.top, state.compact ? 4 : 8)
-            SessionBottomRow(state: state, snapshot: snapshot)
+        let column = usesColumn
+        // Held sideways, the iPad keeps its column open; held upright, the sidebar button in the top row opens it.
+        let columnShown = column && (sideways || state.inspectorOpen)
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                SessionTopRow(state: state, snapshot: snapshot, name: $name, naming: $naming, close: closeScreen,
+                              info: [timeText(snapshot.duration), RecordingText.key(studio.key), RecordingText.bpm(studio.bpm)]
+                                  .compactMap { $0 }.joined(separator: " · "),
+                              canShare: !studio.tracks.isEmpty, share: {
+                                  Haptics.tap()
+                                  naming = false
+                                  sharing = OpenSheet(name: shownName)
+                              }, sidebar: column && !sideways) {
+                    SessionSaveButton(screen: screen, action: openSave)
+                }
                 .padding(.horizontal, 16)
-                .padding(.bottom, state.compact ? 4 : 8)
-        }
-        .background(Theme.background.ignoresSafeArea())
-        .overlay { SessionControlsCatcher(state: state) }
-        // The controls sit where the footer keeps room for them, and grow upwards over the lines.
-        .overlayPreferenceValue(SessionControlsSlot.self) { slot in
-            GeometryReader { proxy in
-                if let slot {
-                    let rect = proxy[slot]
-                    SessionControls(state: state, snapshot: snapshot)
-                        .padding(.trailing, proxy.size.width - rect.maxX)
-                        .padding(.bottom, proxy.size.height - rect.maxY)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                if !state.compact {
+                    SessionKinds(state: state, snapshot: snapshot)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 6)
+                }
+                SessionLines(state: state, snapshot: snapshot)
+                    .padding(.top, state.compact ? 4 : 8)
+                if state.showSensitivity, !column {
+                    SessionSensitivityPanel(state: state)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                SessionBottomRow(state: state, snapshot: snapshot, inlineToolbar: !column && state.compact)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, state.compact || !column ? 2 : 8)
+                if !column, !state.compact {
+                    SessionToolbar(state: state)
+                        .padding(.horizontal, 8)
+                        .overlay(alignment: .top) { SessionRowDivider() }
                 }
             }
+            // The groups of the toolbar open here, under the lines, so a sheet stays up while the play row turns into
+            // the range's row.
+            .sheet(item: $state.sheet) { sheet in
+                SessionGroupSheet(state: state, snapshot: snapshot, sheet: sheet)
+                    .testAnimationsOff()
+            }
+            if columnShown {
+                SessionInspector(state: state, snapshot: snapshot)
+                    .frame(width: SessionInspector.width)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
         }
+        .background(Theme.background.ignoresSafeArea())
+        .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { sideways = $0 }
         .animation(.easeOut(duration: 0.25), value: state.showSensitivity)
         .animation(.snappy(duration: 0.25), value: state.range != nil)
+        .animation(.snappy(duration: 0.3), value: columnShown)
         .onChange(of: state.range != nil) { _, shown in
-            if shown { state.closeControls() }
+            if shown { state.sheet = nil }
         }
         .onChange(of: studio.state) { _, new in
             if new != .playing { state.playing = nil }
@@ -558,9 +581,17 @@ struct SessionScreen: View {
         .onChange(of: studio.name, initial: true) { _, new in name = new }
         .onAppear {
             OrientationLock.allow("session")
-            if RecordingEntry.opensControls {
-                RecordingEntry.opensControls = false
-                state.controlsOpen = true
+            if let sheet = RecordingEntry.opensSessionSheet {
+                RecordingEntry.opensSessionSheet = nil
+                state.sheet = sheet
+            }
+            if RecordingEntry.opensSensitivity {
+                RecordingEntry.opensSensitivity = false
+                state.showSensitivity = true
+            }
+            if RecordingEntry.opensInspector {
+                RecordingEntry.opensInspector = false
+                state.inspectorOpen = true
             }
             // A recording made before its instruments were listened for gets them now.
             studio.listenForInstruments()
@@ -606,15 +637,16 @@ struct SessionScreen: View {
     }
 }
 
-/// ✕ on the left, which closes the recording screen too; the name that Save gives the file, on a faint fill so it
-/// reads as a field, with the length, key and tempo under it; then Share, and Save on the far right. On an iPhone held
-/// sideways the kind pills take the place of the name, so the lines keep more of the height.
 /// A sheet over the session view, with the name that it opens with.
 private struct OpenSheet: Identifiable {
     let id = UUID()
     let name: String
 }
 
+/// ✕ on the left, which closes the recording screen too; the name that Save gives the file, on a faint fill so it
+/// reads as a field, with the length, key and tempo under it; then the sidebar button on an iPad held upright, Share,
+/// and Save on the far right. On an iPhone held sideways the kind pills take the place of the name, so the lines keep
+/// more of the height.
 private struct SessionTopRow<Save: View>: View {
     let state: SessionState
     let snapshot: SessionSnapshot
@@ -624,6 +656,8 @@ private struct SessionTopRow<Save: View>: View {
     let info: String
     let canShare: Bool
     let share: () -> Void
+    /// The sidebar button that opens and closes the column of controls, on an iPad held upright.
+    let sidebar: Bool
     @ViewBuilder let save: () -> Save
 
     var body: some View {
@@ -657,6 +691,15 @@ private struct SessionTopRow<Save: View>: View {
                         .accessibilityIdentifier("session-info")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if sidebar {
+                let open = state.inspectorOpen
+                GlassRoundButton(systemImage: "sidebar.right", label: "Controls", tint: open ? Theme.honeyTint : nil) {
+                    Haptics.tap()
+                    state.inspectorOpen.toggle()
+                }
+                .accessibilityAddTraits(open ? .isSelected : [])
+                .accessibilityIdentifier("session-inspector")
             }
             GlassRoundButton(systemImage: "square.and.arrow.up", label: "Share", action: share)
                 .disabled(!canShare)
@@ -798,11 +841,13 @@ private struct NextAction: ViewModifier {
     }
 }
 
-/// Sensitivity, the playhead's time, room for the floating controls, and Play. While a range shows: the range's ends,
-/// Disable, Enable and ✕.
+/// The trash at the left edge, the playhead's time beside Play, and Play; on an iPhone held sideways, the toolbar's
+/// buttons between them. While a range shows: the range's ends, Disable, Enable and ✕.
 private struct SessionBottomRow: View {
     @Bindable var state: SessionState
     let snapshot: SessionSnapshot
+    /// The toolbar's buttons sit in this row, without their names.
+    let inlineToolbar: Bool
 
     var body: some View {
         Group {
@@ -817,35 +862,23 @@ private struct SessionBottomRow: View {
 
     private var playRow: some View {
         let studio = state.studio
-        let sensitivity = state.showSensitivity
-        return HStack(spacing: SessionControls.spacing) {
-            // One tap shows or hides the sensitivity bars under the kind pills.
-            Button {
-                Haptics.tap()
-                state.showSensitivity.toggle()
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Theme.ink)
-                    .frame(width: SessionControls.size, height: SessionControls.size)
-                    .contentShape(.circle)
+        return HStack(spacing: 10) {
+            SessionTrashButton(state: state)
+                .padding(.leading, -5)
+            if inlineToolbar {
+                SessionToolbar(state: state, compact: true)
+                    .padding(.leading, 6)
             }
-            .buttonStyle(.plain)
-            .glassEffect(sensitivity ? .regular.tint(Theme.honeyTint).interactive() : .regular.interactive(), in: .circle)
-            .accessibilityLabel("Sensitivity")
-            .accessibilityAddTraits(sensitivity ? .isSelected : [])
-            .accessibilityIdentifier("session-sensitivity")
             Spacer(minLength: 0)
             TimelineView(.animation(minimumInterval: 1 / 10, paused: studio.state != .playing)) { _ in
                 Text(timeText(state.scrub ?? studio.position))
                     .monospacedDigit()
-                    .themeFont(14, .semibold)
+                    .themeFont(15, .semibold)
                     .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                    .fixedSize()
             }
-            // The screen draws the controls here, so they can grow over the lines.
-            Color.clear
-                .frame(width: SessionControls.size, height: SessionControls.size)
-                .anchorPreference(key: SessionControlsSlot.self, value: .bounds) { $0 }
+            .accessibilityIdentifier("session-time")
             Button {
                 state.togglePlay(kept: studio.kept)
             } label: {
@@ -1035,11 +1068,16 @@ private struct SessionLine: View {
             ForEach(markers) { item in
                 markerFlag(item.marker, number: item.number)
             }
-            ForEach(shownEntrances(markers: markers), id: \.entrances.first) { mark in
+            let entrances = shownEntrances(markers: markers)
+            ForEach(entrances, id: \.entrances.first) { mark in
                 SessionEntranceMark(entrances: mark.entrances) { time in
                     state.play(from: time, kept: state.studio.kept)
                 }
                 .position(x: mark.x, y: state.barTop - 10)
+            }
+            ForEach(shownSounds(markers: markers, entrances: entrances), id: \.sound.start) { mark in
+                SessionSoundMark(sound: mark.sound)
+                    .position(x: mark.x, y: state.barTop - 10)
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -1240,11 +1278,40 @@ private struct SessionLine: View {
         return marks
     }
 
-    /// The left edge of the first marker number or instrument mark after `x` on this line.
+    /// The left edge of the first marker number, instrument mark or sound mark after `x` on this line.
     private func markX(after x: CGFloat, markers: [MarkerItem]) -> CGFloat? {
-        let entrances = shownEntrances(markers: markers).map { $0.x - 7 * CGFloat($0.entrances.count) - 4 }
-        let marks = markers.map { state.x($0.marker.time, line: line) - 10 } + entrances
+        let shown = shownEntrances(markers: markers)
+        let entrances = shown.map { $0.x - Self.entranceHalf($0.entrances.count) }
+        let sounds = shownSounds(markers: markers, entrances: shown).map { $0.x - SessionSoundMark.half - 2 }
+        let marks = markers.map { state.x($0.marker.time, line: line) - 10 } + entrances + sounds
         return marks.filter { $0 > x + 14 }.min()
+    }
+
+    /// Half the width of an instrument mark with `count` glyphs.
+    private static func entranceHalf(_ count: Int) -> CGFloat { 7 * CGFloat(count) + 4 }
+
+    // MARK: Sounds
+
+    /// The everyday sounds on this line while Sound marks is on, each at its start and moved right past a marker's
+    /// number, an instrument mark or the sound mark before it at the same place. None in time that the lines leave
+    /// out.
+    private func shownSounds(markers: [MarkerItem], entrances: [(entrances: [InstrumentEntrance], x: CGFloat)])
+        -> [(sound: RecordingAnalysis.Sound, x: CGFloat)] {
+        guard state.soundMarks, !snapshot.sounds.isEmpty else { return [] }
+        let map = snapshot.map
+        let gap: CGFloat = 2
+        var marks: [(sound: RecordingAnalysis.Sound, x: CGFloat)] = []
+        for sound in snapshot.sounds where state.line(of: sound.start) == line && (map.whole || snapshot.enabled(at: sound.start)) {
+            var x = state.x(sound.start, line: line)
+            if markers.contains(where: { abs(state.x($0.marker.time, line: line) - x) < 18 }) { x += 20 }
+            for entrance in entrances {
+                let reach = Self.entranceHalf(entrance.entrances.count) + SessionSoundMark.half + gap
+                if abs(entrance.x - x) < reach { x = entrance.x + reach }
+            }
+            if let last = marks.last, x - last.x < 2 * SessionSoundMark.half + gap { x = last.x + 2 * SessionSoundMark.half + gap }
+            marks.append((sound, x))
+        }
+        return marks
     }
 
     // MARK: Markers

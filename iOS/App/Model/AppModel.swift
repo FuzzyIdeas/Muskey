@@ -94,6 +94,8 @@ final class AppSettings {
     var sessionShowDisabled: Bool { didSet { save("sessionShowDisabled", sessionShowDisabled) } }
     /// Play on the Session screen plays the disabled parts too, while they show.
     var sessionPlayDisabled: Bool { didSet { save("sessionPlayDisabled", sessionPlayDisabled) } }
+    /// The Session screen marks the everyday sounds that the classifier heard, such as a dog or a doorbell. Off at first.
+    var sessionSoundMarks: Bool { didSet { save("sessionSoundMarks", sessionSoundMarks) } }
 
     private let defaults: UserDefaults
 
@@ -115,6 +117,7 @@ final class AppSettings {
         hidden = defaults.data(forKey: "hidden").flatMap { try? JSONDecoder().decode([HiddenItem].self, from: $0) } ?? []
         sessionShowDisabled = defaults.object(forKey: "sessionShowDisabled") as? Bool ?? true
         sessionPlayDisabled = defaults.bool(forKey: "sessionPlayDisabled")
+        sessionSoundMarks = defaults.bool(forKey: "sessionSoundMarks")
     }
 
     private func save(_ key: String, _ value: Any?) { defaults.set(value, forKey: key) }
