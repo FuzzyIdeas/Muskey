@@ -115,7 +115,7 @@ final class RecordingTransportTests: RecordingTestCase {
         pause(0.8)
         XCTAssertEqual(element("rec-clock").label, paused, "the clock moved while paused")
         XCTAssertTrue(app.buttons["rec-play"].isEnabled)
-        XCTAssertTrue(app.buttons["rec-done"].isEnabled)
+        XCTAssertTrue(app.buttons["rec-stop"].isEnabled)
         app.buttons["rec-record"].tap()
         wait(for: "Recording", in: "rec-status")
         pause(0.8)
@@ -153,7 +153,12 @@ final class RecordingTransportTests: RecordingTestCase {
         record.tap()
         wait(for: "Recording", in: "rec-status")
         pause(1.5)
-        app.buttons["rec-done"].tap()
+        // Stop opens the session view, and Close session brings up Done.
+        app.buttons["rec-stop"].tap()
+        let close = app.buttons["session-close"]
+        XCTAssertTrue(close.appears(within: 4))
+        shot("stop-session")
+        close.tap()
         let name = app.textFields["rec-name"]
         XCTAssertTrue(name.appears(within: 3))
         wait(for: "Paused", in: "rec-status")

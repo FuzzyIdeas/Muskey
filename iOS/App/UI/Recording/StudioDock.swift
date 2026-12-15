@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The dock of the recording screen, a glass card at the bottom like the player's: the take chips and the waveform of
-/// the recording (one row per lane once there are two), the times, Overdub or Replace, and Play, Record and Done. Its
+/// the recording (one row per lane once there are two), the times, Overdub or Replace, and Play, Record and Stop. Its
 /// height never changes: the chips take their room from the waveform, and a failed Record shows its pill in place of
 /// Overdub and Replace.
 struct StudioDock: View {
@@ -546,8 +546,8 @@ private struct RecordFailurePill: View {
     }
 }
 
-/// Play or Pause and Mark on the left, the big red Record in the middle, Done on the right. Record stays in the middle,
-/// since both sides take the same width.
+/// Play or Pause on the left, the big red Record in the middle, Stop on the right. Record stays in the middle, since
+/// both sides take the same width. Mark sits beside the clock.
 private struct DockButtons: View {
     let state: RecordingScreenState
 
@@ -556,17 +556,11 @@ private struct DockButtons: View {
         let recording = state.recording
         let failed = state.recordFailure != nil
         HStack(spacing: 0) {
-            HStack(spacing: 12) {
-                DockRoundButton(systemImage: studio.state == .playing ? "pause.fill" : "play.fill",
-                                label: studio.state == .playing ? "Pause" : "Play", identifier: "rec-play") {
-                    state.togglePlay()
-                }
-                .disabled(recording || studio.lanes.isEmpty)
-                DockRoundButton(systemImage: "flag.fill", label: "Mark", identifier: "rec-mark") {
-                    state.mark()
-                }
-                .disabled(!state.canMark)
+            DockRoundButton(systemImage: studio.state == .playing ? "pause.fill" : "play.fill",
+                            label: studio.state == .playing ? "Pause" : "Play", identifier: "rec-play") {
+                state.togglePlay()
             }
+            .disabled(recording || studio.lanes.isEmpty)
             .frame(maxWidth: .infinity, alignment: .leading)
             Button { state.record() } label: {
                 ZStack {
@@ -594,8 +588,9 @@ private struct DockButtons: View {
             .buttonStyle(PressStyle())
             .accessibilityLabel(recording ? "Pause" : "Record")
             .accessibilityIdentifier("rec-record")
-            DockRoundButton(systemImage: "checkmark", label: "Done", identifier: "rec-done") {
-                state.openDone()
+            DockRoundButton(systemImage: "stop.fill", label: "Stop", identifier: "rec-stop",
+                            tint: Theme.redTint, ink: Theme.redText) {
+                state.stop()
             }
             .disabled(studio.lanes.isEmpty)
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -604,11 +599,13 @@ private struct DockButtons: View {
     }
 }
 
-/// A 48-point round button of the dock, on a faint fill.
+/// A 48-point round button of the dock, on a faint fill, or on red for Stop.
 private struct DockRoundButton: View {
     let systemImage: String
     let label: String
     let identifier: String
+    var tint = Theme.fill
+    var ink = Theme.ink
     let action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
 
@@ -616,10 +613,10 @@ private struct DockRoundButton: View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: 19, weight: .bold))
-                .foregroundStyle(Theme.ink)
+                .foregroundStyle(ink)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 48, height: 48)
-                .background(Theme.fill, in: .circle)
+                .background(tint, in: .circle)
                 .opacity(isEnabled ? 1 : 0.4)
                 .contentShape(.circle)
         }

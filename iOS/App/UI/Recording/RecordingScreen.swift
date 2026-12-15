@@ -91,6 +91,8 @@ final class RecordingScreenState {
     var showInput = false
     /// The session view: the recording as lines of waveform, for a long recording.
     var showSession = false
+    /// Stop opened the session view, so closing it brings up Done.
+    var doneAfterSession = false
     /// ✕ turned into the Discard pill, for three seconds.
     var discardArmed = false
     var toast: RecordingToast?
@@ -192,10 +194,21 @@ final class RecordingScreenState {
         studio.state == .playing ? studio.pause() : studio.play()
     }
 
-    func openDone() {
+    /// Stop: pauses and opens the session view, whatever the length. Close session then brings up Done, with the
+    /// name, Save and Discard.
+    func stop() {
         Haptics.tap()
         if studio.state != .paused { studio.pause() }
         studio.dismissFailure()
+        doneAfterSession = true
+        showSession = true
+    }
+
+    /// The session view closed. After Stop, Done comes up over the screen; after Session or Review, the screen shows
+    /// as it was.
+    func sessionClosed() {
+        guard doneAfterSession else { return }
+        doneAfterSession = false
         withAnimation(.snappy(duration: 0.3)) { showDone = true }
     }
 
@@ -467,8 +480,10 @@ private struct RecordingContent: View {
         .sheet(isPresented: $state.showInput) {
             RecordingInputSheet(studio: state.studio).testAnimationsOff()
         }
-        .fullScreenCover(isPresented: $state.showSession) {
+        .fullScreenCover(isPresented: $state.showSession, onDismiss: state.sessionClosed) {
             SessionScreen(studio: state.studio) {
+                // Show album closes the recording screen, so Done never comes up behind it.
+                state.doneAfterSession = false
                 state.showSession = false
                 state.close()
             }
@@ -621,6 +636,13 @@ private struct RecordingClock: View {
                 .accessibilityLabel(clock.main + clock.tenths)
                 .accessibilityIdentifier("rec-clock")
             }
+            // Mark sits at the right end of the row and leaves the time centred. The line's middle is within a point
+            // of the digits' middle at this size, so the centre alignment lines the flag up with them.
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .trailing) {
+                ClockMarkButton(state: state)
+                    .padding(.trailing, 16)
+            }
             ZStack {
                 if let text = pill {
                     Text(text)
@@ -646,6 +668,28 @@ private struct RecordingClock: View {
         case .replace: "Replace"
         case nil: nil
         }
+    }
+}
+
+/// Mark at the right end of the clock row: a bare flag, its right edge in line with the field above, in a 44-point
+/// tap target.
+private struct ClockMarkButton: View {
+    let state: RecordingScreenState
+
+    var body: some View {
+        let enabled = state.canMark
+        Button { state.mark() } label: {
+            Image(systemName: "flag.fill")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(Theme.ink)
+                .opacity(enabled ? 1 : 0.4)
+                .frame(width: 44, height: 44, alignment: .trailing)
+                .contentShape(.rect)
+        }
+        .buttonStyle(PressStyle())
+        .disabled(!enabled)
+        .accessibilityLabel("Mark")
+        .accessibilityIdentifier("rec-mark")
     }
 }
 
