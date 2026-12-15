@@ -88,7 +88,18 @@ final class RecordingScreenState {
     var flipped: Bool
     var showInput = false
     /// The session view: the recording as lines of waveform, where it is named, saved, discarded or recorded on.
-    var showSession = false
+    var showSession = false {
+        didSet {
+            guard showSession, !oldValue else { return }
+            positionBeforeSession = studio.position
+            // Nothing shows or changes a trim since the Done panel went, so a trim from an older recording would cut
+            // Save without a trace. Turned-off parts leave out the quiet start and end instead.
+            if studio.trim != nil { studio.trim = nil }
+        }
+    }
+    /// Where the playhead was when the session view opened, which Close session puts it back to: a tap or a play in
+    /// the session view moves it, and the dock's Record would then record over the song there.
+    @ObservationIgnored private var positionBeforeSession: TimeInterval?
     /// Record in the session view: where the recording screen records once the session view has closed.
     @ObservationIgnored private var recordAfterSession: SessionRecord?
     /// ✕ turned into the Discard pill, for three seconds.
@@ -206,11 +217,19 @@ final class RecordingScreenState {
         showSession = false
     }
 
-    /// The session view closed: the screen shows as it was, or records as the session view's Record asked. At the end
-    /// moves the playhead to the end first, since a tap in the session view moves it, and a Record before the end would
-    /// record over the song.
+    /// The session view closed: the screen shows as it was, with the playhead where it was, or records as the session
+    /// view's Record asked. At the end moves the playhead to the end first, since a Record before the end would record
+    /// over the song.
     func sessionClosed() {
-        guard let how = recordAfterSession else { return }
+        let before = positionBeforeSession
+        positionBeforeSession = nil
+        guard let how = recordAfterSession else {
+            if let before, studio.state == .paused, studio.duration > 0, abs(studio.position - before) > 0.01 {
+                studio.seek(to: before)
+                wave.seek(studio, to: before)
+            }
+            return
+        }
         recordAfterSession = nil
         switch how {
         case .end: studio.seek(to: studio.duration)
