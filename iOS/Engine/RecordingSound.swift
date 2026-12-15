@@ -96,7 +96,25 @@ enum StudioSound {
         // Time with no clip on this lane is silent, but never kept, or a layer recorded over part of a recording
         // would keep the time around it that the other lanes leave out.
         if unrecorded.contains(true) { out.unrecorded = unrecorded }
+        let marks = pieces.flatMap { piece -> [RecordingAnalysis.Sound] in
+            if heard[piece.file] == nil { heard[piece.file] = .some(sound(piece.file)) }
+            guard let analysis = heard[piece.file] ?? nil, let clipSounds = analysis.sounds else { return [] }
+            return Self.sounds(clipSounds, in: piece, rate: rate, until: Double(cells) * RecordingAnalysis.cell)
+        }
+        if !marks.isEmpty { out.sounds = RecordingAnalysis.merged(marks) }
         return out
+    }
+
+    /// The everyday sounds of a clip that fall inside one piece of a lane, moved from the clip file's time into the
+    /// recording's time and cut at the piece's ends and at `until`.
+    static func sounds(_ marks: [RecordingAnalysis.Sound], in piece: LanePiece, rate: Double, until: Double) -> [RecordingAnalysis.Sound] {
+        let from = Double(piece.offset) / rate, to = Double(piece.offset + piece.frames) / rate
+        let shift = Double(piece.start - piece.offset) / rate
+        return marks.compactMap { mark in
+            let start = max(mark.start, from) + shift, end = min(mark.end, to, until - shift) + shift
+            guard end > start else { return nil }
+            return RecordingAnalysis.Sound(sound: mark.sound, start: start, end: end, confidence: mark.confidence)
+        }
     }
 
     /// What Save keeps: the time where any lane keeps a part, inside `bounds`, sorted and merged.

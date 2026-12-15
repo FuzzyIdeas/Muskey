@@ -44,6 +44,8 @@ final class WindowScorer {
         var start: Double
         var length: Double
         var scores: Scores
+        /// The surest everyday sound of the window, such as a dog barking, when the classifier was sure of one.
+        var sound: (sound: String, confidence: Float)? = nil
     }
 
     enum Source {
@@ -114,7 +116,7 @@ final class WindowScorer {
         let offset = Double(frame) / rate, number = generation
         let observer = ClassifierObserver({ [weak self] result in
             let window = Window(start: offset + result.timeRange.start.seconds, length: result.timeRange.duration.seconds,
-                                scores: RecordingAnalysis.scores(result))
+                                scores: RecordingAnalysis.scores(result), sound: RecordingAnalysis.sound(result))
             self?.lock.withLock { self?.results.append(window) }
         }, failed: { [weak self] error in
             Logger.recording.error("Sound classifier stopped: \(error.localizedDescription, privacy: .public)")
@@ -301,6 +303,7 @@ final class ClipSound {
         // The middle half of each window, since the next window starts halfway through it.
         let from = window.start + window.length / 4, to = window.start + window.length * 3 / 4
         analysis.score(from: from, to: to, music: window.scores.music, speech: window.scores.speech, silence: window.scores.silence)
+        if let heard = window.sound { analysis.hear(heard.sound, confidence: heard.confidence, from: from, to: to) }
         guard let listener else { return }
         let first = max(0, Int((from / RecordingAnalysis.cell).rounded(.down)))
         guard first < analysis.levels.count, analysis.kind(at: first) == .music else { return }

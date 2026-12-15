@@ -32,12 +32,19 @@ extension MockRecordingStudio {
                 analysis.silence.append(1)
                 continue
             }
-            let heard = Self.heard(Self.kind(t - origin, seed: seed), at: t, seed: seed)
+            let kind = Self.kind(t - origin, seed: seed)
+            let heard = Self.heard(kind, at: t, seed: seed)
             let scored = t < scoredUntil
             analysis.levels.append(heard.level)
             analysis.music.append(scored ? heard.music : -1)
             analysis.speech.append(scored ? heard.speech : -1)
             analysis.silence.append(scored ? heard.silence : -1)
+            // An everyday sound a second into each stretch of noise, as the classifier would mark a dog or a door there.
+            if scored, kind == .noise, i > 0, Self.kind(t - RecordingAnalysis.cell - origin, seed: seed) != .noise {
+                let sounds = ["dog", "door", "phone", "cough"]
+                let count = analysis.sounds?.count ?? 0
+                analysis.hear(sounds[count % sounds.count], confidence: 0.9, from: t + 1, to: t + 2.5)
+            }
         }
         return analysis
     }

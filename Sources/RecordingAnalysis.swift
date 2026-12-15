@@ -53,6 +53,20 @@ struct RecordingAnalysis: Codable, Equatable {
     /// The cells that nothing was recorded in, such as the time before or after a layer recorded over part of a
     /// recording. They are never kept, whatever kinds are kept or edited. Nil when every cell was recorded.
     var unrecorded: [Bool]?
+    /// The everyday sounds that the classifier was sure of, such as a dog barking or a doorbell, sorted by their start.
+    /// They are read from the same windows as the scores, so they cost no extra listening. Nil when none was heard, and
+    /// in files written before the marks existed.
+    var sounds: [Sound]?
+
+    /// An everyday sound over a stretch of the recording, from one or more windows of the classifier in a row.
+    struct Sound: Codable, Equatable {
+        /// The group that the classifier's label belongs to (`soundGroups`), such as "dog" for any of its dog labels.
+        var sound: String
+        var start: Double
+        var end: Double
+        /// The surest window's confidence.
+        var confidence: Float
+    }
 
     /// A part that a click or a drag added to the key or left out of it, applied in order over what was heard.
     struct Edit: Codable, Equatable {
@@ -347,6 +361,87 @@ struct RecordingAnalysis: Codable, Equatable {
         return (music, speech, silence)
     }
 
+    // MARK: Everyday sounds
+
+    /// The confidence from which an everyday sound is marked. Lower ones mark too much of what a room sounds like.
+    static let soundConfidence: Float = 0.8
+    /// Two windows of the same sound with at most this many seconds between them are one mark, so a dog that barks a
+    /// few times in a row gets one mark.
+    static let soundGap = 1.0
+
+    /// The classifier's labels of everyday sounds that can interrupt practice, by the group that a mark shows. None of
+    /// them counts as music or speech.
+    static let soundGroups: [String: String] = [
+        "dog": "dog", "dog_bark": "dog", "dog_bow_wow": "dog", "dog_growl": "dog", "dog_howl": "dog", "dog_whimper": "dog",
+        "cat": "cat", "cat_meow": "cat", "cat_purr": "cat",
+        "bird": "bird", "bird_chirp_tweet": "bird", "bird_squawk": "bird", "bird_vocalization": "bird", "crow_caw": "bird",
+        "owl_hoot": "bird", "pigeon_dove_coo": "bird",
+        "applause": "applause", "clapping": "applause", "cheering": "applause",
+        "door": "door", "knock": "door", "door_slam": "door", "door_sliding": "door",
+        "door_bell": "doorbell",
+        "telephone": "phone", "telephone_bell_ringing": "phone", "ringtone": "phone",
+        "alarm_clock": "alarm", "smoke_detector": "alarm",
+        "baby_crying": "baby", "baby_laughter": "baby",
+        "cough": "cough",
+        "sneeze": "sneeze", "nose_blowing": "sneeze",
+        "siren": "siren", "ambulance_siren": "siren", "police_siren": "siren", "fire_engine_siren": "siren",
+        "civil_defense_siren": "siren", "emergency_vehicle": "siren",
+        "car_horn": "car_horn", "air_horn": "car_horn",
+        "glass_breaking": "glass",
+        "thunder": "thunder", "thunderstorm": "thunder",
+        "keys_jangling": "keys",
+        "microwave_oven": "microwave",
+    ]
+
+    /// The surest everyday sound of one window, as its group, nil when none is sure enough. A sound has to be surer
+    /// than any music label too, since a drum hit or a clap in time can score as a knock or as applause.
+    static func sound(_ classifications: [(identifier: String, confidence: Double)]) -> (sound: String, confidence: Float)? {
+        var best: (sound: String, confidence: Float)?
+        var music: Float = 0
+        for item in classifications {
+            let confidence = Float(item.confidence)
+            if musicLabels.contains(item.identifier) {
+                music = max(music, confidence)
+            } else if let group = soundGroups[item.identifier], confidence >= soundConfidence, confidence > best?.confidence ?? 0 {
+                best = (group, confidence)
+            }
+        }
+        guard let best, best.confidence > music else { return nil }
+        return best
+    }
+
+    static func sound(_ result: SNClassificationResult) -> (sound: String, confidence: Float)? {
+        sound(result.classifications.map { (identifier: $0.identifier, confidence: $0.confidence) })
+    }
+
+    /// A sound heard over the middle half of a window, merged into the latest mark of the same sound when it is close.
+    mutating func hear(_ sound: String, confidence: Float, from start: Double, to end: Double) {
+        var marks = sounds ?? []
+        Self.add(Sound(sound: sound, start: start, end: end, confidence: confidence), to: &marks)
+        sounds = marks
+    }
+
+    /// Adds a mark to marks sorted by their start, merged into the latest mark of the same sound that it touches or
+    /// comes within `soundGap` of.
+    static func add(_ mark: Sound, to marks: inout [Sound]) {
+        if let i = marks.lastIndex(where: { $0.sound == mark.sound }),
+           mark.start <= marks[i].end + soundGap, mark.end >= marks[i].start - soundGap {
+            marks[i].start = min(marks[i].start, mark.start)
+            marks[i].end = max(marks[i].end, mark.end)
+            marks[i].confidence = max(marks[i].confidence, mark.confidence)
+            return
+        }
+        let at = marks.firstIndex { $0.start > mark.start } ?? marks.count
+        marks.insert(mark, at: at)
+    }
+
+    /// Marks from several places, such as the clips of a lane, sorted and with close marks of one sound merged.
+    static func merged(_ marks: [Sound]) -> [Sound] {
+        var out: [Sound] = []
+        for mark in marks.sorted(by: { $0.start < $1.start }) { add(mark, to: &out) }
+        return out
+    }
+
     static func level(_ squares: Float, count: Int) -> Float {
         guard count > 0 else { return -100 }
         return max(-100, 10 * log10(max(squares / Float(count), 1e-10)))
@@ -397,6 +492,9 @@ extension RecordingAnalysis {
             let scores = RecordingAnalysis.scores(result)
             let start = result.timeRange.start.seconds, length = result.timeRange.duration.seconds
             analysis.score(from: start + length / 4, to: start + length * 3 / 4, music: scores.music, speech: scores.speech, silence: scores.silence)
+            if let heard = RecordingAnalysis.sound(result) {
+                analysis.hear(heard.sound, confidence: heard.confidence, from: start + length / 4, to: start + length * 3 / 4)
+            }
         }
         guard (try? analyzer.add(request, withObserver: observer)) != nil else { return analysis }
         analyzer.analyze()
