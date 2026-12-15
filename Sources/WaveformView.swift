@@ -415,7 +415,7 @@ struct WaveformView: View {
                 }
                 .buttonStyle(.plain)
                 .focusable(false)
-                .help(on ? "Hide the \(stem.name.lowercased()) lane" : "Show the \(stem.name.lowercased()) lane")
+                .help(on ? "Hide the \(stem.name.lowercased()) waveform" : "Show the \(stem.name.lowercased()) waveform")
             }
         }
     }
