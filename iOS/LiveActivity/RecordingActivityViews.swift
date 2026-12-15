@@ -45,35 +45,51 @@ struct RecordingDot: View {
     }
 }
 
-/// The playhead's time, as a timer text that iOS moves while the time runs and that stands still while paused.
+/// The playhead's time: a timer text that iOS moves while the time runs, and a plain text while paused.
 struct RecordingTime: View {
     let state: RecordingActivityAttributes.ContentState
     var surface = RecordingActivitySurface.card
     var fontSize: CGFloat = 15
 
     var body: some View {
-        // A timer text takes all the width it is offered, so it gets the width of the longest time it can show
-        // before the next update.
-        Text(timerInterval: state.timerRange, pauseTime: state.pauseTime, countsDown: false, showsHours: true)
-            .font(.system(size: fontSize, weight: .bold, design: .rounded))
-            .monospacedDigit()
-            .foregroundStyle(surface.palette.ink)
-            .lineLimit(1)
-            .multilineTextAlignment(.leading)
-            .frame(width: Self.width(time: state.time(at: Date()), fontSize: fontSize), alignment: .leading)
+        Group {
+            if state.running {
+                // A timer text takes all the width it is offered, so it gets the width of the longest time it can show
+                // before the next update.
+                Text(timerInterval: state.timerRange, pauseTime: nil, countsDown: false, showsHours: true)
+                    .frame(width: Self.width(time: state.time(at: Date()), fontSize: fontSize), alignment: .leading)
+            } else {
+                Text(Self.text(state.elapsed))
+                    .fixedSize()
+            }
+        }
+        .font(.system(size: fontSize, weight: .bold, design: .rounded))
+        .monospacedDigit()
+        .foregroundStyle(surface.palette.ink)
+        .lineLimit(1)
+        // Never cut short: a time wider than its measured width is drawn smaller.
+        .minimumScaleFactor(0.6)
+        .multilineTextAlignment(.leading)
     }
 
-    /// The width of "0:00", "00:00" or "0:00:00", whichever the time needs a few seconds from now.
+    /// The time as the timer text shows it: "1:14", or "1:02:05" from an hour.
+    static func text(_ time: TimeInterval) -> String {
+        let seconds = max(0, Int(time))
+        let h = seconds / 3600, m = seconds / 60 % 60, s = seconds % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+
+    /// The width of "0:00", "00:00" or "0:00:00", whichever the time needs a few seconds from now, with some room to
+    /// spare: the Lock Screen draws the text a little wider than UIKit measures it, and wider again with Bold Text.
     static func width(time: TimeInterval, fontSize: CGFloat) -> CGFloat {
         let sample = time >= 3595 ? "0:00:00" : time >= 595 ? "00:00" : "0:00"
-        var font = UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .bold)
+        var font = UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .heavy)
         if let rounded = font.fontDescriptor.withDesign(.rounded) { font = UIFont(descriptor: rounded, size: fontSize) }
-        return ceil((sample as NSString).size(withAttributes: [.font: font]).width) + 1
+        return ceil((sample as NSString).size(withAttributes: [.font: font]).width * 1.08) + 2
     }
 }
 
-/// Six level bars, the oldest on the left: red while recording, honey while playing back, short and faint while
-/// paused.
+/// Six level bars, the oldest on the left: red while recording, honey while playing back, and none while paused.
 struct RecordingBars: View {
     let state: RecordingActivityAttributes.ContentState
     var surface = RecordingActivitySurface.card
@@ -82,15 +98,16 @@ struct RecordingBars: View {
     var spacing: CGFloat = 2.5
 
     var body: some View {
-        let palette = surface.palette
-        let colour = !state.running ? palette.muted.opacity(0.6) : state.playing ? LivePalette.honey : palette.red
+        let colour = state.playing ? LivePalette.honey : surface.palette.red
         HStack(alignment: .center, spacing: spacing) {
-            ForEach(0 ..< 6, id: \.self) { i in
-                let level = i < state.levels.count ? state.levels[i] : 0
-                // A bar grows from a dot, so a quiet level still shows.
-                Capsule()
-                    .fill(colour)
-                    .frame(width: barWidth, height: barWidth + (height - barWidth) * CGFloat(min(1, max(0, level))))
+            if state.running {
+                ForEach(0 ..< 6, id: \.self) { i in
+                    let level = i < state.levels.count ? state.levels[i] : 0
+                    // A bar grows from a dot, so a quiet level still shows.
+                    Capsule()
+                        .fill(colour)
+                        .frame(width: barWidth, height: barWidth + (height - barWidth) * CGFloat(min(1, max(0, level))))
+                }
             }
         }
         .frame(height: height)
