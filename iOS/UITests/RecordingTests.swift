@@ -206,7 +206,8 @@ final class RecordingTransportTests: RecordingTestCase {
         XCTAssertTrue(mp3.exists)
         XCTAssertTrue(aac.exists)
         XCTAssertTrue(mp3.isSelected)
-        XCTAssertTrue(element("share-count").label.hasSuffix("MB"), element("share-count").label)
+        // The length and the size are in a pill inside the button, which reads them as part of its label.
+        XCTAssertTrue(go.label.contains(" MB"), go.label)
         shot("share-sheet")
 
         // A tap on a row's name unticks it, and a second tap ticks it again.

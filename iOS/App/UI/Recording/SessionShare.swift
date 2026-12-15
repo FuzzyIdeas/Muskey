@@ -225,7 +225,6 @@ struct SessionShareSheet: View {
                     .monospacedDigit()
                 if !busy, !failed, count > 0 {
                     Pill(text: "\(timeText(seconds)) · \(size)", tint: Theme.card, textColor: Theme.muted)
-                        .accessibilityIdentifier("share-count")
                 }
             }
             .foregroundStyle(failed ? Theme.redText : Color(Theme.honeyInk))
