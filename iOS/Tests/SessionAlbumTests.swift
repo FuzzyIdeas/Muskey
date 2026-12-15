@@ -101,18 +101,6 @@ final class SessionAlbumTests: XCTestCase {
         XCTAssertEqual(SessionAlbumInfo(id: nil, date: date, marks: 0).lines, ["14 December 2026", "14 Dec 2026"])
     }
 
-    func testDonePanelPlaysThePartUnderATap() {
-        let kept: [ClosedRange<Double>] = [2 ... 10, 20 ... 30]
-        XCTAssertEqual(TrimWave.part(at: 5, kept: kept, trim: 0 ... 40), 2 ... 10)
-        // The run between two kept parts, and the ends of the trim around them.
-        XCTAssertEqual(TrimWave.part(at: 15, kept: kept, trim: 0 ... 40), 10 ... 20)
-        XCTAssertEqual(TrimWave.part(at: 1, kept: kept, trim: 0 ... 40), 0 ... 2)
-        XCTAssertEqual(TrimWave.part(at: 35, kept: kept, trim: 0 ... 40), 30 ... 40)
-        // A kept part cut by the trim, and nothing kept at all.
-        XCTAssertEqual(TrimWave.part(at: 25, kept: kept, trim: 0 ... 25), 20 ... 25)
-        XCTAssertEqual(TrimWave.part(at: 3, kept: [], trim: 1 ... 9), 1 ... 9)
-    }
-
     func testSleeveSourceGathersStretches() {
         let kinds: [SoundKind] = Array(repeating: .music, count: 480) + Array(repeating: .silence, count: 480)
         let levels: [Float] = Array(repeating: 0.8, count: 480) + Array(repeating: 0, count: 480)

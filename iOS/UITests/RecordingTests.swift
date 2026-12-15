@@ -144,35 +144,28 @@ final class RecordingTransportTests: RecordingTestCase {
         XCTAssertFalse(app.buttons["rec-discard"].exists)
     }
 
-    // MARK: Done
+    // MARK: Session view after Stop
 
-    func testDoneNameSaveListShowsIt() {
+    func testStopNameSaveListShowsIt() {
         // Save turns the screen to the list while the keyboard goes away. Without the turn's animation, the list
         // sometimes turns straight back, which never happens with animations on, so this test keeps them.
         launch(["--animations"])
         record.tap()
         wait(for: "Recording", in: "rec-status")
         pause(1.5)
-        // Stop opens the session view, and Close session brings up Done.
+        // Stop opens the session view, where the recording is named and saved.
         app.buttons["rec-stop"].tap()
-        let close = app.buttons["session-close"]
-        XCTAssertTrue(close.appears(within: 4))
+        let name = app.textFields["session-name"]
+        XCTAssertTrue(name.appears(within: 4))
+        XCTAssertTrue(app.buttons["session-save"].exists)
         shot("stop-session")
-        close.tap()
-        let name = app.textFields["rec-name"]
-        XCTAssertTrue(name.appears(within: 3))
-        wait(for: "Paused", in: "rec-status")
-        XCTAssertTrue(app.buttons["rec-autotrim"].exists)
-        XCTAssertTrue(element("rec-trim-start").exists)
-        XCTAssertTrue(element("rec-trim-end").exists)
-        shot("done")
         name.tap()
         let old = (name.value as? String) ?? ""
         name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count + 2))
         name.typeText("Hallway take")
-        app.buttons["rec-save"].tap()
+        app.buttons["session-save"].tap()
         XCTAssertTrue(app.staticTexts["Saved in Recordings"].appears(within: 4))
-        // Save turns the field over to the list, with the new recording on top and open.
+        // Save closes the session view and turns the field over to the list, with the new recording on top and open.
         let row = element("rec-row-1")
         XCTAssertTrue(row.appears(within: 3))
         XCTAssertTrue(row.label.contains("Hallway take"), row.label)
@@ -182,25 +175,75 @@ final class RecordingTransportTests: RecordingTestCase {
         shot("saved")
     }
 
-    func testKeepRecordingClosesDone() {
-        launch(["--studio=paused", "--recording-done"])
-        let keep = app.buttons["rec-keep"]
-        XCTAssertTrue(keep.appears(within: 3))
-        keep.tap()
-        waitUntilGone(app.textFields["rec-name"])
+    func testStopThenDiscardClosesTheScreen() {
+        launch()
+        record.tap()
+        wait(for: "Recording", in: "rec-status")
+        pause(1.5)
+        app.buttons["rec-stop"].tap()
+        let controls = app.buttons["session-controls"]
+        XCTAssertTrue(controls.appears(within: 4))
+        // A recording that was never saved can be discarded from the controls, which closes the recording screen.
+        controls.tap()
+        let discard = app.buttons["session-discard"]
+        XCTAssertTrue(discard.appears(within: 2))
+        shot("stop-session-controls")
+        discard.tap()
+        waitUntilGone(app.textFields["session-name"])
+        waitUntilGone(element("rec-clock"))
+    }
+
+    func testSessionNameTakesTheKeyboardAfterTheControls() {
+        launch(["--studio=paused", "--recording-session"])
+        let controls = app.buttons["session-controls"]
+        XCTAssertTrue(controls.appears(within: 4))
+        controls.tap()
+        XCTAssertTrue(app.buttons["session-record-end"].appears(within: 2))
+        controls.tap()
+        waitUntilGone(app.buttons["session-record-end"])
+        let name = app.textFields["session-name"]
+        name.tap()
+        pause(1)
+        shot("session-name-after-controls")
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+    }
+
+    func testCloseSessionShowsTheScreenAsItWas() {
+        launch(["--studio=paused", "--recording-session"])
+        let close = app.buttons["session-close"]
+        XCTAssertTrue(close.appears(within: 4))
+        close.tap()
+        waitUntilGone(app.textFields["session-name"])
         XCTAssertTrue(app.buttons["rec-record"].isHittable)
+        wait(for: "Paused", in: "rec-status")
+    }
+
+    func testRecordAtTheEndFromSession() {
+        launch(["--studio=paused", "--recording-session"])
+        let controls = app.buttons["session-controls"]
+        XCTAssertTrue(controls.appears(within: 4))
+        controls.tap()
+        let end = app.buttons["session-record-end"]
+        XCTAssertTrue(end.appears(within: 2))
+        XCTAssertTrue(app.buttons["session-record-overdub"].exists)
+        XCTAssertTrue(app.buttons["session-record-replace"].exists)
+        shot("session-record")
+        end.tap()
+        waitUntilGone(app.textFields["session-name"])
+        wait(for: "Recording", in: "rec-status")
+        XCTAssertTrue(app.buttons["rec-stop"].exists)
     }
 
     func testFailedSaveShowsRetry() {
-        launch(["--studio=paused", "--recording-done", "--fail=save"])
-        let save = app.buttons["rec-save"]
-        XCTAssertTrue(save.appears(within: 3))
+        launch(["--studio=paused", "--recording-session", "--fail=save"])
+        let save = app.buttons["session-save"]
+        XCTAssertTrue(save.appears(within: 4))
         save.tap()
-        wait(for: "Retry", in: "rec-save")
-        XCTAssertTrue(app.buttons["rec-save-dismiss"].exists)
+        wait(for: "Retry", in: "session-save")
+        XCTAssertTrue(app.buttons["session-save-dismiss"].exists)
         shot("save-failed")
-        app.buttons["rec-save-dismiss"].tap()
-        wait(for: "Save", in: "rec-save")
+        app.buttons["session-save-dismiss"].tap()
+        wait(for: "Save", in: "session-save")
     }
 }
 
@@ -484,13 +527,5 @@ final class RecordingSoundKindsTests: RecordingTestCase {
         app.buttons["rec-play"].tap()
         wait(for: "Playing", in: "rec-status")
         waitUntilGone(pill, timeout: 2)
-    }
-
-    func testDoneLengthCountsKeptParts() {
-        launch(["--studio=kinds", "--recording-done"])
-        // 0:08.5 to 0:31 and 0:34.5 to 1:27 are kept, with the speech between two parts of the song: 1:15 of 1:42.
-        XCTAssertTrue(element("rec-done-length").appears(within: 3))
-        XCTAssertEqual(element("rec-done-length").label, "1:15")
-        XCTAssertTrue(app.buttons["rec-keep"].label == "Keep recording")
     }
 }

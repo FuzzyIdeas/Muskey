@@ -13,11 +13,10 @@ struct RecordingToast: Identifiable {
 }
 
 /// How the recording screen opens next: on the field, or turned over to the recordings after a long press on Record.
-/// Mock launches can also open the Done sheet or the Input sheet with it (`RecordingHooks`).
+/// Mock launches can also open the Input sheet or the session view with it (`RecordingHooks`).
 @MainActor
 enum RecordingEntry {
     static var onList = false
-    static var opensDone = false
     static var opensInput = false
     /// The session view opens with its floating controls grown (`--session-controls`, for screenshots).
     static var opensControls = false
@@ -87,12 +86,11 @@ final class RecordingScreenState {
 
     /// The field is turned over to the recordings.
     var flipped: Bool
-    var showDone = false
     var showInput = false
-    /// The session view: the recording as lines of waveform, for a long recording.
+    /// The session view: the recording as lines of waveform, where it is named, saved, discarded or recorded on.
     var showSession = false
-    /// Stop opened the session view, so closing it brings up Done.
-    var doneAfterSession = false
+    /// Record in the session view: where the recording screen records once the session view has closed.
+    @ObservationIgnored private var recordAfterSession: SessionRecord?
     /// ✕ turned into the Discard pill, for three seconds.
     var discardArmed = false
     var toast: RecordingToast?
@@ -154,10 +152,10 @@ final class RecordingScreenState {
     }
 
     /// Notes how a recording started, whether from the screen or from the Live Activity. A recording that a control or
-    /// a quick action started over the list or the Done sheet shows on the field.
+    /// a quick action started over the list or the session view shows on the field.
     func stateChanged(from old: StudioState, to new: StudioState) {
         if new == .recording || new == .preRoll {
-            if showDone { withAnimation(.snappy(duration: 0.3)) { showDone = false } }
+            if showSession { showSession = false }
             if flipped { withAnimation(.spring(duration: 0.5, bounce: 0)) { flipped = false } }
         }
         switch new {
@@ -194,22 +192,33 @@ final class RecordingScreenState {
         studio.state == .playing ? studio.pause() : studio.play()
     }
 
-    /// Stop: pauses and opens the session view, whatever the length. Close session then brings up Done, with the
-    /// name, Save and Discard.
+    /// Stop: pauses and opens the session view, whatever the length, where the recording is named and saved.
     func stop() {
         Haptics.tap()
         if studio.state != .paused { studio.pause() }
         studio.dismissFailure()
-        doneAfterSession = true
         showSession = true
     }
 
-    /// The session view closed. After Stop, Done comes up over the screen; after Session or Review, the screen shows
-    /// as it was.
+    /// Record in the session view: closes it, and records once it has gone.
+    func record(after how: SessionRecord) {
+        recordAfterSession = how
+        showSession = false
+    }
+
+    /// The session view closed: the screen shows as it was, or records as the session view's Record asked. At the end
+    /// moves the playhead to the end first, since a tap in the session view moves it, and a Record before the end would
+    /// record over the song.
     func sessionClosed() {
-        guard doneAfterSession else { return }
-        doneAfterSession = false
-        withAnimation(.snappy(duration: 0.3)) { showDone = true }
+        guard let how = recordAfterSession else { return }
+        recordAfterSession = nil
+        switch how {
+        case .end: studio.seek(to: studio.duration)
+        case .overdub: studio.mode = .overdub
+        case .replace: studio.mode = .replace
+        }
+        wave.seek(studio, to: studio.position)
+        record()
     }
 
     func retry() {
@@ -305,7 +314,7 @@ final class RecordingScreenState {
             // under another name. A name that another recording has gets a number, which `studio.name` then shows.
             _ = try await studio.save(name: trimmed.isEmpty ? studio.name : trimmed)
             Haptics.flip()
-            withAnimation(.snappy(duration: 0.3)) { showDone = false }
+            showSession = false
             flip(true)
             show(RecordingToast(text: "Saved in Recordings"))
         } catch {
@@ -423,7 +432,6 @@ struct RecordingScreen: View {
         .onAppear {
             guard state == nil else { return }
             let state = RecordingScreenState(model: model, studio: studio, onList: RecordingEntry.onList)
-            if RecordingEntry.opensDone { state.showDone = true }
             if RecordingEntry.opensInput { state.showInput = true }
             if RecordingEntry.opensSession || RecordingEntry.sessionNext { state.showSession = true }
             RecordingEntry.sessionNext = false
@@ -467,27 +475,12 @@ private struct RecordingContent: View {
             .frame(maxHeight: .infinity)
             .ignoresSafeArea(edges: .bottom)
         }
-        // Done keeps the screen in view behind its card, blurred, so the take that is about to be saved stays visible.
-        .blur(radius: state.showDone ? 10 : 0)
-        .allowsHitTesting(!state.showDone)
-        .accessibilityHidden(state.showDone)
-        .overlay {
-            if state.showDone {
-                RecordingDoneSheet(state: state)
-                    .transition(.opacity)
-            }
-        }
         .sheet(isPresented: $state.showInput) {
             RecordingInputSheet(studio: state.studio).testAnimationsOff()
         }
         .fullScreenCover(isPresented: $state.showSession, onDismiss: state.sessionClosed) {
-            SessionScreen(studio: state.studio) {
-                // Show album closes the recording screen, so Done never comes up behind it.
-                state.doneAfterSession = false
-                state.showSession = false
-                state.close()
-            }
-            .testAnimationsOff()
+            SessionScreen(screen: state)
+                .testAnimationsOff()
         }
         .onChange(of: state.studio.state) { old, new in state.stateChanged(from: old, to: new) }
         .onChange(of: state.studio.stoppedBySilence) { _, stopped in
@@ -727,8 +720,8 @@ private struct RecordingToastView: View {
 }
 
 /// With mocks, `--recording-screen` opens the recording screen at launch, on the studio's `--studio=` state, and
-/// `--recording-list`, `--recording-done`, `--recording-input` and `--recording-discard` open it turned over to the
-/// recordings, with the Done sheet, with the Input sheet, or with the Discard pill up. `--recording-record` presses
+/// `--recording-list`, `--recording-input` and `--recording-discard` open it turned over to the recordings, with the
+/// Input sheet, or with the Discard pill up. `--recording-record` presses
 /// Record as it opens. `--recording-flip=0.4` holds the field's turn there for a screenshot, and
 /// `--recording-press=45:2` holds a still finger at 0:45 on the second lane, which outlines what a tap would change.
 @MainActor
@@ -747,11 +740,10 @@ enum RecordingHooks {
 
     static func apply(_ model: AppModel) async {
         guard mock, model.studio != nil else { return }
-        let flags = ["--recording-screen", "--recording-list", "--recording-done", "--recording-input", "--recording-discard",
-                     "--recording-record", "--recording-session"]
+        let flags = ["--recording-screen", "--recording-list", "--recording-input", "--recording-discard", "--recording-record",
+                     "--recording-session"]
         guard arguments.contains(where: flags.contains) || frozenFlip != nil else { return }
         RecordingEntry.onList = arguments.contains("--recording-list")
-        RecordingEntry.opensDone = arguments.contains("--recording-done")
         RecordingEntry.opensInput = arguments.contains("--recording-input")
         RecordingEntry.opensSession = arguments.contains("--recording-session")
         RecordingEntry.opensControls = arguments.contains("--session-controls")

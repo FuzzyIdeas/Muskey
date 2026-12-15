@@ -79,6 +79,22 @@ enum SessionScope: String, CaseIterable, Identifiable {
     }
 }
 
+/// Where Record in the session view records, once the session view has closed: from the end, or from the playhead with
+/// Overdub or Replace.
+enum SessionRecord: String, CaseIterable, Identifiable {
+    case end, overdub, replace
+    var id: String { rawValue }
+
+    /// Each option reads on its own, under the control's "Record" label.
+    var label: String {
+        switch self {
+        case .end: "At the end"
+        case .overdub: "Overdub"
+        case .replace: "Replace"
+        }
+    }
+}
+
 /// A name being typed where its track, part or marker shows.
 struct SessionEditing: Equatable {
     var track: Bool
@@ -136,8 +152,13 @@ final class SessionState {
         didSet { UserDefaults.standard.set(instrumentMarks, forKey: Self.marksKey) }
     }
     static let marksKey = "sessionInstrumentMarks"
-    /// The floating controls at the bottom show All | Enabled, Sensitivity and Instruments.
+    /// The floating controls at the bottom show Discard, Record, Play, Sensitivity and Instruments.
     var controlsOpen = false
+    /// Record and Discard, which close the session view on the recording screen.
+    @ObservationIgnored var record: (SessionRecord) -> Void = { _ in }
+    @ObservationIgnored var discard: () -> Void = {}
+    /// Discard shows while the recording has something that it would throw away.
+    var canDiscard: Bool { studio.unsaved && !studio.lanes.isEmpty }
     /// The download of the instruments separation model, from 0 to 1, while it runs.
     var instrumentDownload: Double?
     var scope: SessionScope = .all
@@ -430,16 +451,30 @@ final class SessionState {
 struct SessionScreen: View {
     @State private var state: SessionState
     @State private var exporting = false
+    /// The name that Save gives the file.
+    @State private var name = ""
+    @FocusState private var naming: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(AppModel.self) private var model
 
-    /// Closes the recording screen as its ✕ does, for Show album after an export.
-    let closeRecording: () -> Void
+    /// The recording screen under the session view, which saves, records and discards.
+    let screen: RecordingScreenState
 
-    init(studio: RecordingStudio, closeRecording: @escaping () -> Void) {
-        _state = State(initialValue: SessionState(studio: studio))
-        self.closeRecording = closeRecording
+    init(screen: RecordingScreenState) {
+        let state = SessionState(studio: screen.studio)
+        state.record = { [weak screen] how in screen?.record(after: how) }
+        state.discard = { [weak screen] in
+            screen?.showSession = false
+            screen?.discard()
+        }
+        _state = State(initialValue: state)
+        self.screen = screen
+    }
+
+    private func save() {
+        naming = false
+        Task { @MainActor in await screen.save(name: name) }
     }
 
     /// What the lines draw, with the map that the lines then read from the state.
@@ -456,12 +491,16 @@ struct SessionScreen: View {
         let studio = state.studio
         let snapshot = makeSnapshot()
         VStack(spacing: 0) {
-            SessionTopRow(state: state, snapshot: snapshot, name: studio.name, duration: snapshot.duration,
+            SessionTopRow(state: state, snapshot: snapshot, name: $name, naming: $naming,
+                          info: [timeText(snapshot.duration), RecordingText.key(studio.key), RecordingText.bpm(studio.bpm)]
+                              .compactMap { $0 }.joined(separator: " · "),
                           canExport: !studio.tracks.isEmpty, export: {
                               Haptics.tap()
                               exporting = true
-                          })
-                .padding(.horizontal, 16)
+                          }) {
+                SessionSaveButton(screen: screen, action: save)
+            }
+            .padding(.horizontal, 16)
             if !state.compact {
                 SessionKinds(state: state, snapshot: snapshot)
                     .padding(.horizontal, 16)
@@ -507,6 +546,7 @@ struct SessionScreen: View {
             state.keepAtTop(state.studio.position)
         }
         .onChange(of: verticalSizeClass, initial: true) { _, new in state.setCompact(new == .compact) }
+        .onChange(of: studio.name, initial: true) { _, new in name = new }
         .onAppear {
             OrientationLock.allow("session")
             if RecordingEntry.opensControls {
@@ -530,7 +570,8 @@ struct SessionScreen: View {
     private func showAlbum(_ album: SessionAlbum) {
         let id = state.studio.recordingID
         exporting = false
-        closeRecording()
+        screen.showSession = false
+        screen.close()
         Task { @MainActor in
             // The covers close first, so the songs face is on screen when the album opens.
             try? await Task.sleep(for: .milliseconds(500))
@@ -542,40 +583,102 @@ struct SessionScreen: View {
     }
 }
 
-/// The recording's name with its length under it, and Export on the right, where a share button usually sits. On an
-/// iPhone held sideways the kind pills take the place of the name, so the lines keep more of the height.
-private struct SessionTopRow: View {
+/// The name that Save gives the file, on a faint fill so it reads as a field, with the length, key and tempo under it;
+/// then Export, and Save on the far right. On an iPhone held sideways the kind pills take the place of the name, so the
+/// lines keep more of the height.
+private struct SessionTopRow<Save: View>: View {
     let state: SessionState
     let snapshot: SessionSnapshot
-    let name: String
-    let duration: Double
+    @Binding var name: String
+    var naming: FocusState<Bool>.Binding
+    let info: String
     let canExport: Bool
     let export: () -> Void
+    @ViewBuilder let save: () -> Save
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             if state.compact {
                 SessionKinds(state: state, snapshot: snapshot)
             } else {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(name)
+                VStack(alignment: .leading, spacing: 2) {
+                    TextField(state.studio.name, text: $name)
                         .font(Theme.font(17, .heavy))
                         .foregroundStyle(Theme.ink)
                         .lineLimit(1)
-                    Text(timeText(duration))
+                        .submitLabel(.done)
+                        .focused(naming)
+                        .padding(.horizontal, 8)
+                        .frame(height: 30)
+                        .background(Theme.fill, in: .rect(cornerRadius: 10, style: .continuous))
+                        // A tap anywhere on the fill types the name, not only a tap on its letters.
+                        .contentShape(.rect(cornerRadius: 10))
+                        .onTapGesture { naming.wrappedValue = true }
+                        .accessibilityLabel("Name")
+                        .accessibilityIdentifier("session-name")
+                    Text(info)
                         .monospacedDigit()
                         .themeFont(13, .semibold)
                         .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
+                        .padding(.leading, 8)
+                        .accessibilityIdentifier("session-info")
                 }
-                .accessibilityElement(children: .combine)
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             GlassRoundButton(systemImage: "square.and.arrow.up", label: "Export album", action: export)
                 .disabled(!canExport)
                 .opacity(canExport ? 1 : 0.4)
                 .accessibilityIdentifier("session-export")
+            save()
         }
         .frame(height: 52)
+    }
+}
+
+/// Save in a honey capsule, or red with Retry after a save that failed, with an ✕ in its corner to put it back.
+private struct SessionSaveButton: View {
+    let screen: RecordingScreenState
+    let action: () -> Void
+
+    var body: some View {
+        let studio = screen.studio
+        let failed: Bool = if case .saveFailed = studio.failure { true } else { false }
+        Button(action: action) {
+            Text(failed ? "Retry" : "Save")
+                .font(Theme.font(15, .heavy))
+                .foregroundStyle(failed ? Theme.redText : Theme.honeyText)
+                .padding(.horizontal, 18)
+                .frame(height: 44)
+                .background(failed ? Theme.redTint : Theme.honeyTint, in: .capsule)
+                .opacity(screen.saving ? 0.5 : 1)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .disabled(screen.saving)
+        .accessibilityIdentifier("session-save")
+        .overlay(alignment: .topTrailing) {
+            if failed {
+                Button {
+                    studio.dismissFailure()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .heavy))
+                        .foregroundStyle(Theme.redText)
+                        .frame(width: 20, height: 20)
+                        .background(Theme.card, in: .circle)
+                        .overlay { Circle().strokeBorder(Theme.redTint, lineWidth: 1) }
+                        .frame(width: 44, height: 44)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .offset(x: 14, y: -14)
+                .accessibilityLabel("Dismiss")
+                .accessibilityIdentifier("session-save-dismiss")
+                .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .animation(.snappy(duration: 0.2), value: failed)
     }
 }
 

@@ -6,8 +6,8 @@ struct SessionControlsSlot: PreferenceKey {
     static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = nextValue() ?? value }
 }
 
-/// The session view's controls in one Liquid Glass button in the footer, beside Play. A tap grows All | Enabled,
-/// Sensitivity and Instruments above it, with the glass morphing between the shapes, like the controls on the songs
+/// The session view's controls in one Liquid Glass button in the footer, beside Play. A tap grows Discard, Record,
+/// Play, Sensitivity and Instruments above it, with the glass morphing between the shapes, like the controls on the songs
 /// face. While instruments are detected a ring fills around the closed button, and a red dot shows that detecting
 /// failed.
 struct SessionControls: View {
@@ -24,6 +24,8 @@ struct SessionControls: View {
         GlassEffectContainer(spacing: Self.spacing) {
             VStack(alignment: .trailing, spacing: Self.spacing) {
                 if state.controlsOpen {
+                    if state.canDiscard { discard }
+                    record
                     scope
                     sensitivity
                     SessionInstrumentsButton(state: state, snapshot: snapshot, glass: glass)
@@ -120,6 +122,74 @@ struct SessionControls: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Play")
         .accessibilityIdentifier("session-scope")
+    }
+
+    /// Where to record more: from the end, or from the playhead with Overdub or Replace. Each button closes the session
+    /// view and records on the recording screen.
+    private var record: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(Theme.failed)
+                    .frame(width: 6, height: 6)
+                Text("Record")
+                    .themeFont(11, .semibold)
+                    .foregroundStyle(Theme.muted)
+            }
+            .padding(.leading, 12)
+            .accessibilityHidden(true)
+            HStack(spacing: 4) {
+                ForEach(SessionRecord.allCases) { how in
+                    Button {
+                        Haptics.tap()
+                        state.closeControls()
+                        state.record(how)
+                    } label: {
+                        Text(how.label)
+                            .themeFont(14, .semibold)
+                            .foregroundStyle(Theme.ink)
+                            .padding(.horizontal, 12)
+                            .frame(height: 32)
+                            .background(Theme.fill, in: .capsule)
+                            .contentShape(.capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(how == .end ? "Record at the end" : how.label)
+                    .accessibilityIdentifier("session-record-\(how.rawValue)")
+                }
+            }
+        }
+        .padding(.top, 6)
+        .padding([.horizontal, .bottom], 5)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .glassEffectID("record", in: glass)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Record")
+        .accessibilityIdentifier("session-record")
+    }
+
+    /// Drops the changes since the last Save, or the whole recording when it was never saved, and closes the screen.
+    private var discard: some View {
+        Button {
+            Haptics.tap()
+            state.closeControls()
+            state.discard()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "trash")
+                    .font(.system(size: 16, weight: .semibold))
+                Text("Discard")
+                    .themeFont(15, .semibold)
+            }
+            .foregroundStyle(Theme.redText)
+            .padding(.horizontal, 16)
+            .frame(height: Self.size)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.tint(Theme.redTint).interactive(), in: .capsule)
+        .glassEffectID("discard", in: glass)
+        .accessibilityIdentifier("session-discard")
     }
 
     private var sensitivity: some View {
