@@ -633,14 +633,17 @@ private struct RecordingSleevePainter {
 /// The mark of a recording that wasn't played yet, in the corner of its sleeve and beside its name in the list.
 struct NewMark: View {
     var size: CGFloat = 10.5
+    @Environment(\.colorScheme) private var scheme
 
+    /// In honey, like the iPhone's mark, since red marks what failed.
     var body: some View {
+        let honey = StripColors.solid(.honey, scheme)
         Text("New")
             .font(.system(size: size, weight: .heavy, design: .rounded))
-            .foregroundStyle(.white)
+            .foregroundStyle(honey.text)
             .padding(.horizontal, (size * 0.7).rounded())
             .padding(.vertical, (size * 0.2).rounded())
-            .background(Capsule().fill(Color(red: 0.88, green: 0.28, blue: 0.24)))
+            .background(Capsule().fill(honey.fill))
             .fixedSize()
     }
 }
