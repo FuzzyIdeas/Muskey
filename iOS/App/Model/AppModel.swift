@@ -261,7 +261,8 @@ final class Library {
         byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         // The copies are matched against every iPhone song, hidden ones too, so hiding the iPhone's copy of a synced
         // song hides the Mac's copy with it.
-        let shown = localSongs + Self.withoutCopies(macSongs, of: localSongs)
+        // The songs of the Recordings folder show in the Recordings box, so no album lists them too.
+        let shown = (localSongs + Self.withoutCopies(macSongs, of: localSongs)).filter { !Self.inRecordings($0) }
         // Shelves are found among all the songs, hidden ones too, so hiding one song of an album doesn't move the
         // others of it to Singles.
         let shelves = AlbumShelves.shelves(of: shown)
@@ -274,6 +275,13 @@ final class Library {
         // The genres of new artists, for the Smart order's albums like the music played lately.
         let names = artists.flatMap(\.albums).filter { !$0.untagged }.map(\.artist)
         Task { await ArtistGenres.shared.fill(names) }
+    }
+
+    /// A file of the Recordings folder in the iPhone's Muskey folder: a saved recording, or one that a sync brought
+    /// from the Mac.
+    nonisolated static func inRecordings(_ song: Song) -> Bool {
+        guard case let .local(path) = song.source else { return false }
+        return path.hasPrefix("Recordings/")
     }
 
     /// The Mac songs that have no copy in the iPhone's Muskey folder. A sync copies the Mac's Synced folder to the
