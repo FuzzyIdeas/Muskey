@@ -79,6 +79,21 @@ final class SessionAlbumTests: XCTestCase {
         XCTAssertEqual(SessionExport.fileNames(Array(repeating: "x", count: 120)).last, "120 x.m4a")
     }
 
+    func testLettersFollowTheParts() {
+        let kinds = Array(repeating: SoundKind.speech, count: 8) + Array(repeating: SoundKind.music, count: 8)
+        XCTAssertEqual(SessionExport.letters(kinds, cell: 0.25, parts: [0 ... 1, 2 ... 4]), "smm")
+        XCTAssertEqual(SessionExport.letters(kinds, cell: 0.25, parts: [0 ... 1.5]), "ss")
+        XCTAssertEqual(SessionExport.kind("q"), .silence)
+    }
+
+    func testTrackLayoutKeepsEightLines() {
+        let layout = SessionTrackLayout(duration: 1500, size: 300)
+        XCTAssertEqual(layout.secondsPerLine, 195)
+        XCTAssertEqual(layout.lines, 8)
+        XCTAssertEqual(SessionTrackLayout(duration: 40, size: 300).lines, 3)
+        XCTAssertNil(layout.time(at: CGPoint(x: 2, y: 2)))
+    }
+
     func testSleeveSourceGathersStretches() {
         let kinds: [SoundKind] = Array(repeating: .music, count: 480) + Array(repeating: .silence, count: 480)
         let levels: [Float] = Array(repeating: 0.8, count: 480) + Array(repeating: 0, count: 480)
@@ -175,6 +190,8 @@ final class SessionAlbumTests: XCTestCase {
         XCTAssertEqual(tags.track, 1)
         XCTAssertEqual(tags.trackCount, 2)
         XCTAssertEqual(tags.session, studio.recordingID)
+        // The first jam is music for most of its seconds.
+        XCTAssertGreaterThan((album.tracks[0].kinds ?? "").filter { $0 == "m" }.count, 20)
         XCTAssertEqual(studio.sessionAlbum, album)
 
         // Update album with only the second jam: the first file goes, and the album keeps its folder.

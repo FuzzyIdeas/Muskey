@@ -30,6 +30,9 @@ struct SessionAlbumTrack: Codable, Equatable, Sendable {
     var parts: [ClosedRange<Double>]
     var key: String?
     var bpm: Double?
+    /// The kind heard in each second of the track, one letter each (`SessionExport.letter`), for the lines that show
+    /// while it plays. Nil for a track written before the kinds were kept.
+    var kinds: String?
 
     var length: Double { parts.reduce(0) { $0 + $1.upperBound - $1.lowerBound } }
 }
@@ -174,6 +177,34 @@ enum SessionExport {
 
     /// The artist that the tracks of a session are written with, which names their shelf in other players too.
     static let artist = "Sessions"
+
+    /// The letter that stands for a kind in `SessionAlbumTrack.kinds`.
+    static func letter(_ kind: SoundKind) -> Character {
+        switch kind {
+        case .music: "m"
+        case .speech: "s"
+        case .noise: "n"
+        case .silence: "q"
+        }
+    }
+
+    static func kind(_ letter: Character) -> SoundKind? {
+        SoundKind.allCases.first { Self.letter($0) == letter }
+    }
+
+    /// The kind heard longest in each second of a track, which plays `parts` of the recording one after the other.
+    static func letters(_ kinds: [SoundKind], cell: Double, parts: [ClosedRange<Double>]) -> String {
+        var out = ""
+        for part in parts {
+            var start = part.lowerBound
+            while start < part.upperBound - 0.001 {
+                let end = min(part.upperBound, start + 1)
+                out.append(letter(majority(kinds, cell: cell, in: start ... end)))
+                start = end
+            }
+        }
+        return out
+    }
 }
 
 extension SessionSleeveSource {

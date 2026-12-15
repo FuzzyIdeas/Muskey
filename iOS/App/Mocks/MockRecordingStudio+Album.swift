@@ -37,7 +37,7 @@ extension MockRecordingStudio: SessionAlbumStudio {
         progress(rows.count, rows.count)
         let name = SessionExport.safeName(request.name, fallback: SessionExport.defaultName(recordedAt ?? Date()))
         let album = SessionAlbum(name: name, folder: "Sessions/\(name)", sleeve: request.sleeve,
-                                 tracks: zip(rows, names).map { SessionAlbumTrack(file: $1, name: $0.name, parts: $0.parts, key: $0.kind == .music ? "Am" : nil, bpm: $0.kind == .music ? 92 : nil) },
+                                 tracks: zip(rows, names).map { SessionAlbumTrack(file: $1, name: $0.name, parts: $0.parts, key: $0.kind == .music ? "Am" : nil, bpm: $0.kind == .music ? 92 : nil, kinds: String(repeating: SessionExport.letter($0.kind), count: Int($0.length))) },
                                  exported: Date(), place: request.place, photos: request.photos.isEmpty ? nil : request.photos)
         mockAlbum = album
         return album

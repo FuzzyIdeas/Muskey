@@ -22,7 +22,8 @@ extension LiveRecordingStudio: SessionAlbumStudio {
         let analyses = file.state.lanes.compactMap { analysis(of: $0.id) }
         let count = analyses.map(\.levels.count).max() ?? 0
         var kinds = [SoundKind](repeating: .silence, count: count)
-        var levels = [Float](repeating: -1, count: count)
+        // Levels are in decibels, so a cell that no lane recorded starts below every level that a lane can have.
+        var levels = [Float](repeating: -.infinity, count: count)
         for analysis in analyses {
             let laneKinds = analysis.kinds()
             for i in analysis.levels.indices where analysis.unrecorded.map({ i >= $0.count || !$0[i] }) ?? true {
@@ -32,7 +33,8 @@ extension LiveRecordingStudio: SessionAlbumStudio {
                 }
             }
         }
-        return (kinds, levels.map { max(0, min(1, $0)) })
+        // From decibels to 0…1 for the sleeves: -60 dB and quieter is 0, a full-scale cell is 1.
+        return (kinds, levels.map { $0.isFinite ? max(0, min(1, ($0 + 60) / 60)) : 0 })
     }
 
     func exportRows() -> [SessionExportRow] {
@@ -75,6 +77,7 @@ extension LiveRecordingStudio: SessionAlbumStudio {
         let work = folders.project(id).appendingPathComponent("export", isDirectory: true)
         let year = String(Calendar(identifier: .gregorian).component(.year, from: file.created))
         var written: [SessionAlbumTrack] = []
+        let heard = heardCells().kinds
         do {
             try? fm.removeItem(at: work)
             try fm.createDirectory(at: work, withIntermediateDirectories: true)
@@ -93,7 +96,8 @@ extension LiveRecordingStudio: SessionAlbumStudio {
                 let change = TagEdit.Change(title: row.name, artist: SessionExport.artist, albumArtist: SessionExport.artist, album: name,
                                             track: i + 1, trackCount: rows.count, year: year, session: id.uuidString, cover: request.cover)
                 try await TagWriter.write(change, to: temporary, tags: TagEdit.read(temporary), playing: false)
-                written.append(SessionAlbumTrack(file: names[i], name: row.name, parts: row.parts, key: reading?.key, bpm: reading?.bpm))
+                written.append(SessionAlbumTrack(file: names[i], name: row.name, parts: row.parts, key: reading?.key, bpm: reading?.bpm,
+                                                 kinds: SessionExport.letters(heard, cell: RecordingAnalysis.cell, parts: row.parts)))
             }
             progress(rows.count, rows.count)
             try fm.createDirectory(at: target, withIntermediateDirectories: true)

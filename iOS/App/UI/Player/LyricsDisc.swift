@@ -15,7 +15,14 @@ struct LyricsDisc: View {
 
     var body: some View {
         let zoom = LyricsLayout.zoomPoint(in: CGRect(x: 0, y: 0, width: size, height: size), full: false)
-        LyricsContent(ui: ui, width: size, height: size)
+        Group {
+            // A track of a session album has no lyrics: its waveform shows in lines instead.
+            if model.player.song?.session != nil, !hasLines {
+                SessionTrackLines(size: size)
+            } else {
+                LyricsContent(ui: ui, width: size, height: size)
+            }
+        }
             .frame(width: size, height: size)
             .contentShape(Rectangle())
             .onTapGesture { playPause(model.player) }

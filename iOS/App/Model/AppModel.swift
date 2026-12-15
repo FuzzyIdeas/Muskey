@@ -1422,6 +1422,8 @@ final class AppModel {
     }
 
     func fetchLyrics(_ song: Song, audio: URL?) {
+        // A track of a session album has no lyrics to find or write: the lyrics face shows its waveform instead.
+        guard song.session == nil else { lyrics = .none; return }
         guard let lyricsService else { lyrics = .unavailable; return }
         // Lyrics written by ear for a song that stopped playing aren't needed now.
         if let write = lyricsWrite, write.song != song.id {
