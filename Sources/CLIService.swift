@@ -211,6 +211,22 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "CLIService")
             log.info("cli: the notes of the \(stem.name.lowercased(), privacy: .public) were kept")
             return try write(notes, to: folder)
         }
+        if case let .instruments(window) = work {
+            job.step = work.step
+            job.progress = 0
+            let started = Date()
+            let url = URL(fileURLWithPath: path)
+            defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+            let levels = try await Task.detached(priority: .userInitiated) {
+                try PhoneInstruments.levels(of: url, window: window, progress: { fraction in
+                    Task { @MainActor in job.progress = fraction }
+                }, stop: { stop.isSet })
+            }.value
+            log.info("cli: the instruments of \(levels.count) windows in \(String(format: "%.1f", Date().timeIntervalSince(started)), privacy: .public) s")
+            let out = folder.appending(path: "instruments.json")
+            try JSONEncoder().encode(PhoneInstruments(levels: levels)).write(to: out)
+            return out
+        }
         let cache = try await stems(forWork: path, job: job)
         try Task.checkCancellation()
         job.step = work.step
@@ -264,6 +280,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "CLIService")
             let out = folder.appending(path: "written.json")
             try JSONEncoder().encode(written).write(to: out)
             return out
+        case .instruments:
+            throw WorkFailure("The instruments of windows need no stems of the whole file")
         }
     }
 

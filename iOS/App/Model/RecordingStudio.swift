@@ -199,6 +199,8 @@ protocol RecordingStudio: AnyObject, Observable, SessionAlbumStudio {
     func retryInstruments()
     /// The ✕ on the red Instruments button: the failure goes until the next listening.
     func dismissInstruments()
+    /// The paired Macs: one that answers separates the windows in place of this device (AppModel sets it).
+    var macs: MacService? { get set }
     /// A tap on a lane's waveform: a part that the lane keeps is left out, and a run of one kind that it leaves out is
     /// kept, as `RecordingAnalysis.toggle(at:)` does.
     func togglePart(of lane: UUID, at time: TimeInterval)

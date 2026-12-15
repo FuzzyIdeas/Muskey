@@ -743,6 +743,9 @@ extension WebRemote {
         let working: Bool
         /// The Mac encodes the stems that it sends as AAC when they are asked for with `packed=aac` (`StemsPack`).
         let packedStems: Bool
+        /// The Mac gives the level of each instrument in each window of a file of windows (`api/instruments`), and
+        /// has the models for it.
+        let instruments: Bool
     }
 
     nonisolated static func hello() -> Hello {
@@ -756,7 +759,7 @@ extension WebRemote {
                                       startup: StemsSpeed.coldStartup, notes: WorkSpeed.learned(.notes), lyrics: WorkSpeed.learned(.lyrics),
                                       writing: WorkSpeed.learned(.write), stemsModel: StemModel.installed, notesModel: Dettato.installed,
                                       lyricsModel: AlignerModel.installed, whisper: PhoneWork.write.installed, working: WorkSpeed.working,
-                                      packedStems: true),
+                                      packedStems: true, instruments: PhoneWork.instruments(window: 0).installed),
                      kind: MacKind.current.rawValue)
     }
 }

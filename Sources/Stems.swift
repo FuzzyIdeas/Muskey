@@ -361,6 +361,11 @@ final class StemStream {
     /// because it finds the winds better in the song than in the Other stem, and its woodwinds and brass play as one
     /// stem. The winds are taken out of the Other stem, so the stems still add up to the song.
     private func separate(_ window: [[Float]]) throws -> [[[Float]]] {
+        try Self.separate(window, model: model, winds: winds)
+    }
+
+    /// Every stem of one window of `StemModel.chunk` frames, in the order of `Stem`, the winds silent without `winds`.
+    static func separate(_ window: [[Float]], model: StemModel, winds: StemModel?) throws -> [[[Float]]] {
         var stems = try model.separate(window)
         guard let winds else { return stems + [Self.silence] }
         let heads = try winds.separate(window)

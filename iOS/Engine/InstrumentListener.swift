@@ -1,4 +1,5 @@
 import Accelerate
+import AVFoundation
 import Foundation
 import os
 
@@ -118,6 +119,35 @@ final class InstrumentListener: @unchecked Sendable {
             log.info("instruments: \(jobs.count) windows in \(Date().timeIntervalSince(began), format: .fixed(precision: 1)) s")
         }
         return .finished
+    }
+
+    struct NoBuffer: Error {}
+
+    /// Writes the windows of `jobs` one after the other to an AAC file at `modelRate`, which a Mac separates one window
+    /// at a time, and gives the jobs that it wrote: a job whose clip can't be read is left out.
+    static func write(_ jobs: [Job], to url: URL) throws -> [Job] {
+        let chunk = StemModelRunner.chunk
+        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: modelRate, AVNumberOfChannelsKey: 2,
+                                       AVEncoderBitRateKey: 192_000]
+        let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(chunk)),
+              let channels = buffer.floatChannelData
+        else { throw NoBuffer() }
+        var clips: [String: ClipData] = [:]
+        var written: [Job] = []
+        for job in jobs {
+            if clips[job.file] == nil { clips[job.file] = ClipData(url: job.url, channels: job.channels) }
+            guard let data = clips[job.file] else { continue }
+            let window = Self.window(data, rate: job.rate, start: job.start)
+            buffer.frameLength = AVAudioFrameCount(chunk)
+            for c in 0 ..< 2 {
+                window[c].withUnsafeBufferPointer { channels[c].update(from: $0.baseAddress!, count: chunk) }
+            }
+            try file.write(from: buffer)
+            written.append(job)
+        }
+        file.close()
+        return written
     }
 
     /// The window of a clip at `start` seconds as the model takes it: stereo at `modelRate`, `StemModelRunner.chunk`

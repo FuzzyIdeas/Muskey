@@ -797,6 +797,8 @@ struct WebNotes: Encodable {
             log.info("\(String(format: "remote: received a song to separate from a phone (%.1f MB)", Double(size) / 1_000_000), privacy: .public)")
             do {
                 let kept = try await Task.detached(priority: .userInitiated) { try Self.keepSeparationUpload(file, hash: hash, name: name) }.value
+                // A file of windows for `api/instruments` is separated window by window by that job, never whole.
+                if request.headers["x-muskey-keep"] == "instruments" { return json(["kept": true]) }
                 return json(WebJob(await MainActor.run { CLIService.shared.separate(kept.path) }))
             } catch {
                 try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
@@ -809,14 +811,19 @@ struct WebNotes: Encodable {
             let answer = await Self.lyricsFinder.lookup(title: title, artist: request.query["artist"] ?? "", album: request.query["album"],
                                                         duration: request.query["duration"].flatMap(Double.init))
             return json(WebLyrics(answer))
-        case "api/notes", "api/lyrics":
+        case "api/notes", "api/lyrics", "api/instruments":
             // The iPhone app has the Mac transcribe an instrument of a song, find the lines of its lyrics in the vocals,
             // or write the lyrics that Whisper hears in the vocals (`"write": true`, for a song that no lyrics source
-            // has), for a song of the folders or one that the iPhone sent before. The result is the job's file.
+            // has), for a song of the folders or one that the iPhone sent before. The result is the job's file. For
+            // instruments, the iPhone sent a file of windows of a recording, each `window` seconds long, and the result
+            // is the level of each instrument in each window.
             guard request.method == "POST", parts.count == 2 else { return .notFound }
             guard let body = try? JSONDecoder().decode(WebWork.self, from: request.body) else { return .text("Unreadable request", status: 400) }
             let work: PhoneWork
-            if parts[1] == "notes" {
+            if parts[1] == "instruments" {
+                guard let window = body.window, window.isFinite, window >= 1, window <= 60 else { return .text("No window", status: 400) }
+                work = .instruments(window: window)
+            } else if parts[1] == "notes" {
                 guard let stem = Stem.allCases.first(where: { $0.name.lowercased() == body.stem }) else { return .text("No instrument", status: 400) }
                 if let from = body.from, let to = body.to, !(from.isFinite && to.isFinite && from >= 0 && to > from) { return .text("No part", status: 400) }
                 work = .notes(stem, body.from.flatMap { from in body.to.map { from ... $0 } })
@@ -1264,8 +1271,9 @@ struct WebNotes: Encodable {
     }
 
     /// A job as the page reads it: the file is named by the job, never by its path.
-    /// `POST /api/notes` and `/api/lyrics`: the song by its id or by the hash of a song that the iPhone sent, and the
-    /// instrument and part, the lines of lyrics, or `write` for lyrics written by Whisper.
+    /// `POST /api/notes`, `/api/lyrics` and `/api/instruments`: the song by its id or by the hash of a song that the
+    /// iPhone sent, and the instrument and part, the lines of lyrics, `write` for lyrics written by Whisper, or the
+    /// length of each window for instruments.
     struct WebWork: Decodable {
         let song: String?
         let hash: String?
@@ -1274,6 +1282,7 @@ struct WebNotes: Encodable {
         let to: Double?
         let lines: [String]?
         let write: Bool?
+        let window: Double?
     }
 
     /// `POST /api/key`: the key and tempo of a song, nil when a listen found none.

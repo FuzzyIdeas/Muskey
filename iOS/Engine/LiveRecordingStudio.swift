@@ -162,6 +162,12 @@ final class LiveRecordingStudio: RecordingStudio {
     @ObservationIgnored var instrumentListener: InstrumentListener?
     /// Windows that the listening which runs has separated, and all it has to, for its progress.
     @ObservationIgnored var instrumentCounts = (done: 0, total: 0)
+    @ObservationIgnored weak var macs: MacService?
+    /// The windows that a Mac separates now, and the run it belongs to, which a stop ends.
+    @ObservationIgnored var instrumentMacTask: Task<Void, Never>?
+    @ObservationIgnored var instrumentMacRun: UUID?
+    /// A Mac failed with this recording's windows, so the rest are separated on this device.
+    @ObservationIgnored var instrumentsHere = false
     /// Each lane's analysis, and what it was made from.
     @ObservationIgnored var soundCache: [UUID: (key: LaneSoundKey, analysis: RecordingAnalysis)] = [:]
     /// The microphone's newest scored quarter second, while it isn't playback that it hears.

@@ -343,10 +343,22 @@ protocol MacService: AnyObject {
     /// The switch in Settings: turns the current Mac's Noiseblend integration on or off, and the iPhone's copy takes the
     /// Mac's answer. Without a Mac, only the iPhone's copy changes.
     func setOnlineLookup(_ on: Bool) async throws
+    /// The paired Mac that measures the instruments of a recording's windows now (it answers and has the models), the
+    /// fastest of them. Nil without one.
+    func instrumentsMac() -> MacInfo?
+    /// The level of each instrument in each window of a file of windows, each `window` seconds long, which `mac`
+    /// separates one window at a time. `progress` goes from 0 to 1 over the upload and the separation.
+    func instruments(_ file: URL, window: Double, on mac: MacInfo, progress: @escaping @MainActor (Double) -> Void) async throws -> [[Float]]
     var onChange: (() -> Void)? { get set }
 }
 
 extension MacService {
+    func instrumentsMac() -> MacInfo? { nil }
+
+    func instruments(_ file: URL, window: Double, on mac: MacInfo, progress: @escaping @MainActor (Double) -> Void) async throws -> [[Float]] {
+        throw MacLink.Failure.noMac
+    }
+
     func download(link: URL, progress: @Sendable @escaping (Double) -> Void) async throws -> URL {
         try await download(link: link, names: nil, progress: progress)
     }

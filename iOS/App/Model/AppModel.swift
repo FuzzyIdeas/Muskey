@@ -1308,6 +1308,7 @@ final class AppModel {
         self.models = models
         self.recorder = recorder
         self.studio = studio
+        studio?.macs = mac
         self.notes = notes
         artwork.mac = mac
         player.model = self

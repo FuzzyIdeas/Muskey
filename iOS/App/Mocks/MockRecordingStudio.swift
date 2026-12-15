@@ -66,6 +66,7 @@ final class MockRecordingStudio: RecordingStudio {
     var names: [ProjectName] = []
     /// How far listening for the long session's instruments got (MockRecordingStudio+Instruments.swift).
     var instrumentListening: InstrumentListening = .idle
+    @ObservationIgnored weak var macs: MacService?
     @ObservationIgnored var playRanges: [ClosedRange<Double>]?
 
     // The clock: the playhead was at `anchor` when `since` was.

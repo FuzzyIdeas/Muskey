@@ -45,6 +45,14 @@ enum MacWire {
         var working: Bool?
         /// The Mac encodes the stems that it sends as AAC when they are asked for with `packed=aac`. Nil from a Mac that doesn't.
         var packedStems: Bool?
+        /// The Mac gives the level of each instrument in each window of a file of windows (`api/instruments`), and has
+        /// the models for it. Nil from a Mac that can't.
+        var instruments: Bool?
+    }
+
+    /// `POST /api/instruments`: the level of each instrument in each window, in dBFS, in the order of `Stem`.
+    struct InstrumentLevels: Codable, Equatable, Sendable {
+        var levels: [[Float]]
     }
 
     /// `POST /api/lyrics` with `"write": true`: the lines that Whisper heard in the vocals, with the second at which each

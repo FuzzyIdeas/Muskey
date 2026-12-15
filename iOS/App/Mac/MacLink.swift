@@ -1152,6 +1152,42 @@ final class MacLink: MacService {
         return try JSONDecoder().decode(MacWire.Job.self, from: result.body)
     }
 
+    // MARK: Instruments of a recording
+
+    func instrumentsMac() -> MacInfo? {
+        let ready = macs.filter { answers($0) != nil && computes[$0.id]?.instruments == true }
+        // A Mac that separates for another device now is the last choice.
+        return ready.min { a, b in
+            let (ca, cb) = (computes[a.id], computes[b.id])
+            if ca?.busy != cb?.busy { return cb?.busy == true }
+            return (ca?.stems ?? 0) > (cb?.stems ?? 0)
+        }
+    }
+
+    func instruments(_ file: URL, window: Double, on mac: MacInfo, progress: @escaping @MainActor (Double) -> Void) async throws -> [[Float]] {
+        guard let hash = await Task.detached(priority: .userInitiated, operation: { ContentHash.of(file) }).value else {
+            throw Failure.mac("The windows couldn't be read")
+        }
+        // The Mac keeps the file without separating it whole, and the job separates it window by window.
+        let (result, route) = try await transfer(mac) { [self] route in
+            var request = makeRequest("/api/separate/upload", method: "PUT", mac: mac, route: route)
+            request.setValue(hash, forHTTPHeaderField: "X-Content-Hash")
+            request.setValue("windows.m4a", forHTTPHeaderField: "X-File-Name")
+            request.setValue("instruments", forHTTPHeaderField: "X-Muskey-Keep")
+            return try await MacTransfer.upload(request, from: file) { fraction in
+                Task { @MainActor in progress(fraction * 0.2) }
+            }
+        }
+        speeds.addUpload(bytes: result.bytes, seconds: result.seconds, local: route.local)
+        defaults.set(try? JSONEncoder().encode(speeds), forKey: "macSpeeds")
+        let started: MacWire.Job = try await post("/api/instruments", ["hash": hash, "window": window], mac: mac)
+        // The first window waits for the models to load.
+        let job = try await watch(started, mac: mac, stall: 60, quiet: 120) { job in progress(0.2 + 0.8 * (job.progress ?? 0)) }
+        guard let output = job.file else { throw Failure.mac("The Mac has no result") }
+        let (data, _) = try await call(output, mac: mac, timeout: 30)
+        return try JSONDecoder().decode(MacWire.InstrumentLevels.self, from: data).levels
+    }
+
     func keep(_ song: Song) async throws {
         if cache.file(for: song, touch: false) == nil { _ = try await copy(song) { _ in } }
         try cache.keep(song)

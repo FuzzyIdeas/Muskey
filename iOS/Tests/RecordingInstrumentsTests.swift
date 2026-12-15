@@ -1,3 +1,4 @@
+import AVFoundation
 @testable import Muskey
 import XCTest
 
@@ -132,5 +133,26 @@ final class RecordingInstrumentsTests: XCTestCase {
         XCTAssertEqual(StudioInstruments.load(clip), saved)
         XCTAssertTrue(saved.has(20.2))
         XCTAssertFalse(saved.has(10))
+    }
+
+    /// The file of windows that a Mac separates holds each window whole, at the model's rate, so the Mac finds them by
+    /// their length.
+    func testWindowsFileHoldsEachWindowWhole() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let rate = 48000.0
+        let samples = (0 ..< Int(rate * 20)).map { Float(sin(Double($0) * 2 * .pi * 440 / rate) * 0.5) }
+        let clip = folder.appendingPathComponent("clip.pcm")
+        try samples.withUnsafeBufferPointer { Data(buffer: $0) }.write(to: clip)
+        let jobs = [0.0, 10.0].map { InstrumentListener.Job(file: "clip.pcm", url: clip, channels: 1, rate: rate, start: $0) }
+        let missing = InstrumentListener.Job(file: "gone.pcm", url: folder.appendingPathComponent("gone.pcm"), channels: 1, rate: rate, start: 0)
+        let out = folder.appendingPathComponent("windows.m4a")
+        let written = try InstrumentListener.write(jobs + [missing], to: out)
+        XCTAssertEqual(written, jobs)
+        let file = try AVAudioFile(forReading: out, commonFormat: .pcmFormatFloat32, interleaved: false)
+        XCTAssertEqual(file.processingFormat.sampleRate, InstrumentListener.modelRate)
+        XCTAssertEqual(file.processingFormat.channelCount, 2)
+        XCTAssertEqual(file.length, AVAudioFramePosition(2 * StemModelRunner.chunk))
     }
 }

@@ -1,3 +1,5 @@
+import Accelerate
+import AVFoundation
 import Foundation
 import NaturalLanguage
 
@@ -11,6 +13,9 @@ enum PhoneWork: Sendable {
     case lyrics([String])
     /// The lyrics that Whisper hears in the vocals, for a song that no lyrics source has.
     case write
+    /// The level of each instrument in each window of a file of windows that follow each other, each `window` seconds
+    /// long: the instruments of an iPhone recording, which sends only the windows that it needs heard.
+    case instruments(window: Double)
 
     /// What the job does, to tell a second ask for the same work from another one.
     var key: String {
@@ -18,6 +23,7 @@ enum PhoneWork: Sendable {
         case let .notes(stem, range): "notes \(stem.name) \(range.map { "\($0.lowerBound)-\($0.upperBound)" } ?? "song")"
         case let .lyrics(lines): "lyrics \(lines.count) \(lines.joined(separator: "\n").hashValue)"
         case .write: "write"
+        case let .instruments(window): "instruments \(window)"
         }
     }
 
@@ -27,6 +33,7 @@ enum PhoneWork: Sendable {
         case let .notes(stem, _): "Transcribing the \(stem.name.lowercased())"
         case .lyrics: "Timing the lyrics"
         case .write: "Transcribing the lyrics"
+        case .instruments: "Measuring the instruments"
         }
     }
 
@@ -36,6 +43,7 @@ enum PhoneWork: Sendable {
         case .notes: StemModel.installed && Dettato.installed
         case .lyrics: StemModel.installed && AlignerModel.installed
         case .write: StemModel.installed && Self.whisper() != nil
+        case .instruments: StemModel.installed
         }
     }
 
@@ -138,6 +146,63 @@ struct PhoneLyricsFit: Encodable {
     let sung: Int
     /// Enough lines were found to time the others by.
     let usable: Bool
+}
+
+/// The level of each instrument in each window of a file of windows that an iPhone sent, in dBFS, in the order of
+/// `Stem`. Each window is separated alone, so that no window is heard with the audio of the one next to it, and the
+/// stems are never kept. A level is the mean square of both channels over the middle 80% of the window, as the iPhone
+/// works it out for the windows that it separates.
+struct PhoneInstruments: Encodable {
+    let levels: [[Float]]
+
+    struct Unreadable: LocalizedError {
+        let errorDescription: String?
+    }
+
+    static func levels(of url: URL, window: Double, progress: @escaping @Sendable (Double) -> Void, stop: () -> Bool) throws -> [[Float]] {
+        let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
+        let format = file.processingFormat
+        let chunk = StemModel.chunk
+        // The iPhone writes the file at the model's rate, with windows of the model's length.
+        guard abs(format.sampleRate - StemsCache.rate) < 1 else {
+            throw Unreadable(errorDescription: "The windows are at \(Int(format.sampleRate)) Hz, not \(Int(StemsCache.rate)) Hz")
+        }
+        guard abs(window * StemsCache.rate - Double(chunk)) < 2 else {
+            throw Unreadable(errorDescription: "A window is \(Int(window * StemsCache.rate)) frames, not \(chunk)")
+        }
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(chunk)) else {
+            throw Unreadable(errorDescription: "No buffer for \(format)")
+        }
+        let count = Int(file.length) / chunk
+        let model = try StemModel.shared()
+        let winds = StemModel.sharedWinds()
+        var levels: [[Float]] = []
+        for index in 0 ..< count {
+            if stop() { throw CancellationError() }
+            file.framePosition = AVAudioFramePosition(index * chunk)
+            buffer.frameLength = 0
+            try file.read(into: buffer, frameCount: AVAudioFrameCount(chunk))
+            let frames = Int(buffer.frameLength)
+            guard frames > 0, let data = buffer.floatChannelData else { break }
+            let channels = (0 ..< 2).map { c in
+                var samples = [Float](repeating: 0, count: chunk)
+                let source = data[min(c, Int(format.channelCount) - 1)]
+                for i in 0 ..< min(frames, chunk) { samples[i] = source[i] }
+                return samples
+            }
+            let stems = try StemStream.separate(channels, model: model, winds: winds)
+            levels.append(Stem.allCases.map { stem in
+                guard stems.indices.contains(stem.rawValue) else { return -120 }
+                let mean = stems[stem.rawValue].reduce(Float(0)) { sum, samples in
+                    let from = samples.count / 10
+                    return sum + vDSP.meanSquare(samples[from ..< samples.count - from])
+                } / Float(max(1, stems[stem.rawValue].count))
+                return mean > 0 ? max(-120, 10 * log10(mean)) : -120
+            })
+            progress(Double(index + 1) / Double(max(1, count)))
+        }
+        return levels
+    }
 }
 
 /// How fast the Mac transcribes notes, fits lyrics and writes lyrics for the iPhone, learned from its last jobs: seconds
