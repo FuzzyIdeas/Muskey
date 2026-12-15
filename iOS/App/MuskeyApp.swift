@@ -65,7 +65,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 enum Services {
     static func start() {
         guard AppModel.shared == nil else { return }
-        defer { if let model = AppModel.shared { NowPlayingHub.start(model) } }
+        defer {
+            if let model = AppModel.shared {
+                NowPlayingHub.start(model)
+                ScreenAwake.attach(model)
+            }
+        }
         let args = ProcessInfo.processInfo.arguments
         if args.contains("--mock") {
             // A link that an earlier share left behind would show up in the search bar of every test.
