@@ -1005,14 +1005,20 @@ enum PitchSelfTest {
                String(format: "save limiter     peak %.3f (want at most 0.891), %d frames", savedPeak, limited?.frames ?? 0))
         let folder = FileManager.default.temporaryDirectory.appending(path: "muskey-selftest-\(getpid())")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for format in SaveFormat.allCases {
-            let url = folder.appending(path: "tone.\(format.rawValue)")
+        // Every format at every bit rate, with tags, which FLAC writes into blocks of its own. The length read back from
+        // an MP3 of variable bit rate comes from the frame count of its Xing tag.
+        let choices = SaveFormat.allCases.flatMap { format in
+            format.lossy ? SaveChoice.bitRates.map { SaveChoice(format: format, kbps: $0) } : [SaveChoice(format: format)]
+        }
+        let toneTags = SongTags(title: "Tone", artist: "Muskey", album: "Self-test")
+        for (index, choice) in choices.enumerated() {
+            let url = folder.appending(path: "tone \(index).\(choice.format.fileExtension)")
             guard let rendered else { break }
-            let back = (try? SongRender.write(rendered, as: format, to: url)).flatMap { try? SongRender.read(url) }
+            let back = (try? SongRender.write(rendered, as: choice, to: url, tags: toneTags)).flatMap { try? SongRender.read(url) }
             let seconds = back?.seconds ?? 0, heard = back.map { pitch($0.left, from: 0.5, to: seconds - 0.5) } ?? 0
             // An MP3 decoder may keep part of the encoder's padding at the ends: a frame is 24 ms at 48 kHz.
-            report(abs(seconds - rendered.seconds) < (format == .mp3 ? 0.1 : 0.05) && abs(heard / hz(2) - 1) < 0.01,
-                   String(format: "save %@          %.2f s (want %.2f), %.1f Hz", format.name, seconds, rendered.seconds, heard))
+            report(abs(seconds - rendered.seconds) < (choice.format == .mp3 ? 0.1 : 0.05) && abs(heard / hz(2) - 1) < 0.01,
+                   String(format: "save %@  %.2f s (want %.2f), %.1f Hz", choice.name, seconds, rendered.seconds, heard))
         }
         try? FileManager.default.removeItem(at: folder)
 

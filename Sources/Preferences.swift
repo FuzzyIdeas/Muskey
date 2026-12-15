@@ -338,6 +338,18 @@ final class Preferences: ObservableObject {
     @Published var saveFormat: SaveFormat {
         didSet { defaults.set(saveFormat.rawValue, forKey: "saveFormat") }
     }
+    /// The bit rate of the last MP3 or AAC that Save Song wrote, in kbit/s, 0 before one was written.
+    @Published var saveBitRate: Int {
+        didSet { defaults.set(saveBitRate, forKey: "saveBitRate") }
+    }
+    /// The format and the bit rate that Save Song picks first.
+    var saveChoice: SaveChoice {
+        get { SaveChoice(format: saveFormat, kbps: saveBitRate > 0 ? saveBitRate : nil) }
+        set {
+            saveFormat = newValue.format
+            if let kbps = newValue.kbps { saveBitRate = kbps }
+        }
+    }
     /// The pitch change, the tempo change and the stems stop once the song has been paused for `pauseStopSeconds` with
     /// the HUD hidden (Settings > General > Pause timeout).
     @Published var pauseStop: Bool {
@@ -598,7 +610,8 @@ final class Preferences: ObservableObject {
         wornSleeves = defaults.object(forKey: "wornSleeves") as? Bool ?? true
         remoteSyncFolder = defaults.string(forKey: WebSync.folderKey)
         remoteHeadless = defaults.bool(forKey: "remoteHeadless")
-        saveFormat = defaults.string(forKey: "saveFormat").flatMap(SaveFormat.init).flatMap { SaveFormat.available.contains($0) ? $0 : nil } ?? .m4a
+        saveFormat = defaults.string(forKey: "saveFormat").flatMap { SaveFormat(rawValue: $0) }.flatMap { SaveFormat.available.contains($0) ? $0 : nil } ?? .m4a
+        saveBitRate = defaults.integer(forKey: "saveBitRate")
     }
 }
 

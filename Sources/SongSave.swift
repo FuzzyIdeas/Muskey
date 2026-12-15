@@ -1,6 +1,7 @@
 import AVFoundation
 import Accelerate
 import Foundation
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -23,7 +24,7 @@ struct SongChanges: Equatable {
     var isEmpty: Bool { semitones == 0 && abs(speed - 1) < 0.001 && stemGains == nil }
 }
 
-/// The title, artist, album and cover that a saved M4A or MP3 carries. WAV keeps only the audio.
+/// The title, artist, album and cover that a saved M4A, MP3 or FLAC carries. WAV keeps only the audio.
 struct SongTags: Equatable {
     var title: String?
     var artist: String?
@@ -62,6 +63,28 @@ struct SongTags: Equatable {
         return Array("ID3".utf8) + [3, 0, 0] + [UInt8(n >> 21 & 0x7F), UInt8(n >> 14 & 0x7F), UInt8(n >> 7 & 0x7F), UInt8(n & 0x7F)] + frames
     }
 
+    /// The tags as the Vorbis comment block of a FLAC file: lengths in little-endian, each field as `NAME=value`.
+    var vorbisComment: [UInt8] {
+        func le32(_ n: Int) -> [UInt8] { [UInt8(n & 0xFF), UInt8(n >> 8 & 0xFF), UInt8(n >> 16 & 0xFF), UInt8(n >> 24 & 0xFF)] }
+        let vendor = Array("Muskey".utf8)
+        let fields = [("TITLE", title), ("ARTIST", artist), ("ALBUM", album)].compactMap { name, value -> [UInt8]? in
+            guard let value, !value.isEmpty else { return nil }
+            return Array("\(name)=\(value)".utf8)
+        }
+        return le32(vendor.count) + vendor + le32(fields.count) + fields.flatMap { le32($0.count) + $0 }
+    }
+
+    /// The cover as the picture block of a FLAC file, as the front cover, with numbers in big-endian.
+    var flacPicture: [UInt8]? {
+        guard let cover else { return nil }
+        func be32(_ n: Int) -> [UInt8] { [UInt8(n >> 24 & 0xFF), UInt8(n >> 16 & 0xFF), UInt8(n >> 8 & 0xFF), UInt8(n & 0xFF)] }
+        let properties = CGImageSourceCreateWithData(cover as CFData, nil).flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
+        let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 0, height = properties?[kCGImagePropertyPixelHeight] as? Int ?? 0
+        let mime = Array("image/jpeg".utf8)
+        // Front cover, the type, no description, the size, 24 bits of colour, no palette, then the JPEG.
+        return be32(3) + be32(mime.count) + mime + be32(0) + be32(width) + be32(height) + be32(24) + be32(0) + be32(cover.count) + [UInt8](cover)
+    }
+
     /// The tags as AVFoundation writes them into an M4A.
     var metadata: [AVMetadataItem] {
         func item(_ identifier: AVMetadataIdentifier, _ value: (any NSCopying & NSObjectProtocol)?) -> AVMetadataItem? {
@@ -81,28 +104,146 @@ struct SongTags: Equatable {
     }
 }
 
-/// The formats a song is saved in.
+/// The formats a song is saved in. The raw value is what the preferences keep, and `m4a` stays AAC, as it was before
+/// Apple Lossless came in the same kind of file.
 enum SaveFormat: String, CaseIterable {
-    case m4a, mp3, wav
+    case m4a, mp3, alac, flac, wav
 
     /// The formats that Muskey can write.
-    static let available: [SaveFormat] = [.m4a, .mp3, .wav]
+    static let available: [SaveFormat] = [.mp3, .m4a, .alac, .flac, .wav]
 
     var name: String {
         switch self {
-        case .m4a: "M4A"
+        case .m4a: "AAC"
         case .mp3: "MP3"
+        case .alac: "Apple Lossless"
+        case .flac: "FLAC"
         case .wav: "WAV"
         }
     }
 
+    /// AAC and Apple Lossless are both M4A files.
+    var fileExtension: String {
+        switch self {
+        case .m4a, .alac: "m4a"
+        case .mp3: "mp3"
+        case .flac: "flac"
+        case .wav: "wav"
+        }
+    }
+
+    /// The format of a file named with `fileExtension`, for `--render-out`: an M4A file is AAC.
+    init?(fileExtension: String) {
+        switch fileExtension.lowercased() {
+        case "m4a": self = .m4a
+        case "mp3": self = .mp3
+        case "flac": self = .flac
+        case "wav": self = .wav
+        default: return nil
+        }
+    }
+
+    /// MP3 and AAC, which are written at a bit rate.
+    var lossy: Bool { self == .mp3 || self == .m4a }
+
     var type: UTType {
         switch self {
         // MPEG-4 audio's extension is mp4, so the save panel gave a typed name .mp4.
-        case .m4a: UTType("com.apple.m4a-audio") ?? UTType(filenameExtension: "m4a", conformingTo: .audio) ?? .mpeg4Audio
+        case .m4a, .alac: UTType("com.apple.m4a-audio") ?? UTType(filenameExtension: "m4a", conformingTo: .audio) ?? .mpeg4Audio
         case .mp3: .mp3
+        case .flac: UTType("org.xiph.flac") ?? UTType(filenameExtension: "flac", conformingTo: .audio) ?? .audio
         case .wav: .wav
         }
+    }
+}
+
+/// A format with its bit rate, as Save Song offers it.
+struct SaveChoice: Hashable {
+    var format: SaveFormat
+    /// In kbit/s for MP3 and AAC, nil for the lossless formats.
+    var kbps: Int?
+
+    /// The bit rates offered for MP3 and AAC.
+    static let bitRates = [128, 160, 192, 256, 320]
+    /// The two choices that stay one click away in the save panel.
+    static let mp3 = SaveChoice(format: .mp3, kbps: 192)
+    static let aac = SaveChoice(format: .m4a, kbps: 160)
+
+    init(format: SaveFormat, kbps: Int? = nil) {
+        self.format = format
+        self.kbps = format.lossy ? kbps ?? (format == .mp3 ? 192 : 160) : nil
+    }
+
+    /// `MP3 192 kbps`, `Apple Lossless`.
+    var name: String { kbps.map { "\(format.name) \($0) kbps" } ?? format.name }
+
+    /// The choice named on the command line by `--save-pick`: a format alone (`mp3`, `flac`) or with its bit rate
+    /// (`mp3-320`, `m4a-256`).
+    init?(argument: String) {
+        let parts = argument.lowercased().split(separator: "-")
+        guard let first = parts.first, let format = SaveFormat(rawValue: String(first)) else { return nil }
+        self.init(format: format, kbps: parts.count > 1 ? Int(parts[1]) : nil)
+    }
+
+    /// The bit rates offered for a song whose file is lossy at `source` kbit/s: those up to a tenth above it, since a
+    /// file of variable bit rate averages a little below its level, and 128 kbit/s at least. A lossless song, and one
+    /// whose bit rate isn't known, gets every bit rate.
+    static func bitRates(upTo source: Int?) -> [Int] {
+        guard let source, source > 0 else { return bitRates }
+        let kept = bitRates.filter { Double($0) <= Double(source) * 1.1 }
+        return kept.isEmpty ? [bitRates[0]] : kept
+    }
+
+    /// The choice with its bit rate lowered to the highest one of `rates` that isn't above it.
+    func capped(_ rates: [Int]) -> SaveChoice {
+        guard let kbps, !rates.isEmpty, !rates.contains(kbps) else { return self }
+        return SaveChoice(format: format, kbps: rates.last { $0 <= kbps } ?? rates[0])
+    }
+
+    /// LAME's quality level for variable bit rates, from the averages that LAME gives for music: V5 is about 130
+    /// kbit/s, V4 165, V2 190 and V0 245. Nil for 320 kbit/s, which no level averages, and which is written at a
+    /// constant bit rate.
+    var lameQuality: Int? {
+        switch kbps ?? 320 {
+        case ..<145: 5
+        case ..<176: 4
+        case ..<224: 2
+        case ..<288: 0
+        default: nil
+        }
+    }
+}
+
+/// What Save Song knows of the audio in a song's file: whether it is lossy, its bit rate, and how many bits a lossless
+/// file keeps of each sample.
+struct SaveSourceAudio: Equatable {
+    var lossy: Bool
+    /// In kbit/s, for a lossy file whose bit rate the file tells. A file of variable bit rate tells its average.
+    var kbps: Int?
+    var bits: Int
+
+    /// 24 for a lossless file of more than 16 bits, like a recording of the microphone, and 16 otherwise.
+    var losslessBits: Int { !lossy && bits > 16 ? 24 : 16 }
+
+    static func read(_ url: URL) -> SaveSourceAudio? {
+        var file: AudioFileID?
+        guard AudioFileOpenURL(url as CFURL, .readPermission, 0, &file) == noErr, let file else { return nil }
+        defer { AudioFileClose(file) }
+        var format = AudioStreamBasicDescription()
+        var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        guard AudioFileGetProperty(file, kAudioFilePropertyDataFormat, &size, &format) == noErr else { return nil }
+        let lossless: Set<AudioFormatID> = [kAudioFormatLinearPCM, kAudioFormatAppleLossless, kAudioFormatFLAC]
+        let lossy = !lossless.contains(format.mFormatID)
+        var bitRate: UInt32 = 0
+        size = UInt32(MemoryLayout<UInt32>.size)
+        let kbps = AudioFileGetProperty(file, kAudioFilePropertyBitRate, &size, &bitRate) == noErr && bitRate > 0 ? Int(bitRate) / 1000 : nil
+        // Apple Lossless and FLAC tell the bits of the samples they were made from in their flags.
+        let bits = switch format.mFormatID {
+        case kAudioFormatLinearPCM: Int(format.mBitsPerChannel)
+        case kAudioFormatAppleLossless, kAudioFormatFLAC: [1: 16, 2: 20, 3: 24, 4: 32][format.mFormatFlags] ?? 16
+        default: 16
+        }
+        return SaveSourceAudio(lossy: lossy, kbps: lossy ? kbps : nil, bits: bits)
     }
 }
 
@@ -112,20 +253,59 @@ enum SaveCaveat {
     static let recordedWithOthers = recorded + " Other sounds playing at the same time are recorded too."
 }
 
-/// The Format row under the save panel, and what saving takes for a song from another player.
+/// The Format row under the save panel: MP3 192 kbps and AAC 160 kbps one click away, and the other bit rates and the
+/// lossless formats in the menu beside them, then what saving takes for a song from another player. The panel sizes
+/// the row once, so nothing in it opens or grows.
 struct SaveAccessory: View {
-    @State var format: SaveFormat
+    @State var choice: SaveChoice
+    /// The bit rates that the song's file allows, from `SaveChoice.bitRates(upTo:)`.
+    let bitRates: [Int]
     let caveat: String?
-    let picked: (SaveFormat) -> Void
+    let picked: (SaveChoice) -> Void
+
+    /// The two usual choices, at the highest bit rate that the song allows when it allows less.
+    private var quick: [SaveChoice] { [SaveChoice.mp3.capped(bitRates), SaveChoice.aac.capped(bitRates)] }
+
+    /// The menu's groups: the other MP3 bit rates, the other AAC bit rates, and the lossless formats.
+    private var groups: [[SaveChoice]] {
+        let quick = quick
+        return [
+            bitRates.map { SaveChoice(format: .mp3, kbps: $0) }.filter { !quick.contains($0) },
+            bitRates.map { SaveChoice(format: .m4a, kbps: $0) }.filter { !quick.contains($0) },
+            [SaveFormat.alac, .flac, .wav].map { SaveChoice(format: $0) },
+        ].filter { !$0.isEmpty }
+    }
+
+    /// The segmented control shows no choice while the choice comes from the menu.
+    private var quickChoice: Binding<SaveChoice?> {
+        Binding(get: { quick.contains(choice) ? choice : nil }, set: { if let picked = $0 { choice = picked } })
+    }
 
     var body: some View {
         VStack(spacing: 10) {
             LabeledContent("Format") {
-                Picker("Format", selection: $format) {
-                    ForEach(SaveFormat.available, id: \.self) { Text($0.name).tag($0) }
+                HStack(spacing: 8) {
+                    Picker("Format", selection: quickChoice) {
+                        ForEach(quick, id: \.self) { Text($0.name).tag(Optional($0)) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    Menu {
+                        ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+                            Section {
+                                Picker("Other formats", selection: $choice) {
+                                    ForEach(group, id: \.self) { Text($0.name).tag($0) }
+                                }
+                                .pickerStyle(.inline)
+                                .labelsHidden()
+                            }
+                        }
+                    } label: {
+                        Text(quick.contains(choice) ? "Other formats" : choice.name)
+                    }
+                    .fixedSize()
                 }
-                .labelsHidden()
-                .fixedSize()
             }
             if let caveat {
                 Text(caveat)
@@ -136,9 +316,11 @@ struct SaveAccessory: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        // Room for the menu's widest name, since the panel keeps the width that the row had when it opened.
+        .frame(minWidth: 420)
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
-        .onChange(of: format) { picked(format) }
+        .onChange(of: choice) { picked(choice) }
     }
 }
 
@@ -343,37 +525,62 @@ enum SongRender {
         }
     }
 
-    /// Writes the song in `format`. WAV is 16-bit, M4A is AAC at up to 256 kbit/s, and MP3 is 320 kbit/s. M4A and MP3 carry
-    /// the tags and the cover.
+    /// Writes the song in `format`, at the format's usual bit rate: MP3 at 192 kbit/s and AAC at 160 kbit/s.
     static func write(_ audio: StereoAudio, as format: SaveFormat, to url: URL, tags: SongTags = SongTags(),
                       progress: @escaping (Double) -> Bool = { _ in true }) throws {
+        try write(audio, as: SaveChoice(format: format), to: url, tags: tags, progress: progress)
+    }
+
+    /// Writes the song as `choice` says. MP3 and AAC use a variable bit rate around the choice's (MP3 at 320 kbit/s
+    /// stays constant), and the lossless formats keep `bits` of each sample, 16 or 24. Every format but WAV carries the
+    /// tags and the cover.
+    static func write(_ audio: StereoAudio, as choice: SaveChoice, bits: Int = 16, to url: URL, tags: SongTags = SongTags(),
+                      progress: @escaping (Double) -> Bool = { _ in true }) throws {
         try? FileManager.default.removeItem(at: url)
-        switch format {
+        let depth = bits > 16 ? 24 : 16
+        switch choice.format {
         case .wav:
             try writeAV(audio, to: url, settings: [
                 AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: audio.rate, AVNumberOfChannelsKey: 2,
-                AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
+                AVLinearPCMBitDepthKey: depth, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
             ], progress: progress)
         case .m4a:
-            // AVAudioFile writes no tags, so the tagged file is a copy of its audio that a passthrough export makes.
-            let plain = tags.isEmpty ? url : url.deletingLastPathComponent().appending(path: "untagged \(UUID().uuidString).m4a")
-            defer { if plain != url { try? FileManager.default.removeItem(at: plain) } }
-            guard let bitRate = aacBitRate(rate: audio.rate) else {
-                throw SaveError(message: "M4A can't be saved at \(String(format: "%g", audio.rate / 1000)) kHz, use WAV or MP3")
+            guard let bitRate = aacBitRate(rate: audio.rate, target: (choice.kbps ?? 160) * 1000) else {
+                throw SaveError(message: "AAC can't be saved at \(String(format: "%g", audio.rate / 1000)) kHz, use MP3 or a lossless format")
             }
-            try writeAV(audio, to: plain, settings: [
+            // Constrained VBR spends fewer bits on quiet and simple parts and never goes far above the bit rate.
+            try writeM4A(audio, to: url, tags: tags, settings: [
                 AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: audio.rate, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: bitRate,
+                AVEncoderBitRateStrategyKey: AVAudioBitRateStrategy_VariableConstrained,
             ], progress: progress)
-            if plain != url { try tagM4A(plain, to: url, tags: tags) }
+        case .alac:
+            try writeM4A(audio, to: url, tags: tags, settings: [
+                AVFormatIDKey: kAudioFormatAppleLossless, AVSampleRateKey: audio.rate, AVNumberOfChannelsKey: 2, AVEncoderBitDepthHintKey: depth,
+            ], progress: progress)
+        case .flac:
+            let plain = tags.isEmpty ? url : url.deletingLastPathComponent().appending(path: "untagged \(UUID().uuidString).flac")
+            defer { if plain != url { try? FileManager.default.removeItem(at: plain) } }
+            try writeFLAC(audio, to: plain, bits: depth, progress: progress)
+            if plain != url { try tagFLAC(plain, to: url, tags: tags) }
         case .mp3:
-            try writeMP3(audio, to: url, tags: tags, progress: progress)
+            try writeMP3(audio, to: url, choice: choice, tags: tags, progress: progress)
         }
     }
 
-    /// The highest stereo AAC bit rate up to 256 kbit/s that the encoder takes at `rate`, or nil when no AAC encoder
-    /// takes that rate. The encoder's ceiling falls with the sample rate and it refuses any bit rate above it, which made
-    /// a fixed 256 kbit/s fail for songs at low sample rates.
-    static func aacBitRate(rate: Double) -> Int? {
+    /// An M4A file of AAC or Apple Lossless. AVAudioFile writes no tags, so the tagged file is a copy of its audio that
+    /// a passthrough export makes.
+    private static func writeM4A(_ audio: StereoAudio, to url: URL, tags: SongTags, settings: [String: Any], progress: (Double) -> Bool) throws {
+        let plain = tags.isEmpty ? url : url.deletingLastPathComponent().appending(path: "untagged \(UUID().uuidString).m4a")
+        defer { if plain != url { try? FileManager.default.removeItem(at: plain) } }
+        try writeAV(audio, to: plain, settings: settings, progress: progress)
+        if plain != url { try tagM4A(plain, to: url, tags: tags) }
+    }
+
+    /// The stereo AAC bit rate that the encoder takes at `rate` closest to `target` without going above it, its lowest
+    /// one when even that is above `target`, or nil when no AAC encoder takes that rate. The encoder's ceiling falls
+    /// with the sample rate and it refuses any bit rate above it, which made a fixed 256 kbit/s fail for songs at low
+    /// sample rates.
+    static func aacBitRate(rate: Double, target: Int) -> Int? {
         var input = AudioStreamBasicDescription(
             mSampleRate: rate, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
             mBytesPerPacket: 8, mFramesPerPacket: 1, mBytesPerFrame: 8, mChannelsPerFrame: 2, mBitsPerChannel: 32, mReserved: 0
@@ -391,7 +598,45 @@ enum SongRender {
         else { return nil }
         var ranges = [AudioValueRange](repeating: AudioValueRange(), count: Int(size) / MemoryLayout<AudioValueRange>.size)
         guard AudioConverterGetProperty(converter, kAudioConverterApplicableEncodeBitRates, &size, &ranges) == noErr else { return nil }
-        return ranges.map { Int($0.mMaximum) }.filter { $0 > 0 && $0 <= 256_000 }.max()
+        let rates = Set(ranges.flatMap { [Int($0.mMinimum), Int($0.mMaximum)] }.filter { $0 > 0 })
+        return rates.filter { $0 <= target }.max() ?? rates.min()
+    }
+
+    /// The tags as a Vorbis comment and the cover as a picture block, after the stream info of a FLAC file, which
+    /// AVFoundation can't write. `source` is the FLAC that Core Audio wrote, and `url` gets the tagged copy, with the
+    /// audio frames as they were. A seek table counts from the first frame, so it holds after the blocks before it grow.
+    static func tagFLAC(_ source: URL, to url: URL, tags: SongTags) throws {
+        let failed = SaveError(message: "The tags can't be written")
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        guard try input.read(upToCount: 4) == Data("fLaC".utf8) else { throw failed }
+        var blocks: [(type: UInt8, body: [UInt8])] = []
+        var last = false
+        while !last {
+            guard let header = try input.read(upToCount: 4).map(Array.init), header.count == 4 else { throw failed }
+            last = header[0] & 0x80 != 0
+            let type = header[0] & 0x7F, length = Int(header[1]) << 16 | Int(header[2]) << 8 | Int(header[3])
+            let body = length == 0 ? [] : try input.read(upToCount: length).map(Array.init) ?? []
+            guard body.count == length else { throw failed }
+            // The padding, comment and picture that the encoder wrote make way for the tags.
+            if ![1, 4, 6].contains(type) { blocks.append((type, body)) }
+        }
+        guard blocks.first?.type == 0 else { throw failed }
+        blocks.append((4, tags.vorbisComment))
+        if let picture = tags.flacPicture, picture.count < 1 << 24 { blocks.append((6, picture)) }
+
+        guard FileManager.default.createFile(atPath: url.path, contents: nil) else { throw SaveError(message: "The file can't be written") }
+        let output = try FileHandle(forWritingTo: url)
+        defer { try? output.close() }
+        var head = Array("fLaC".utf8)
+        for (index, block) in blocks.enumerated() {
+            let n = block.body.count
+            head += [(index == blocks.count - 1 ? 0x80 : 0) | block.type, UInt8(n >> 16 & 0xFF), UInt8(n >> 8 & 0xFF), UInt8(n & 0xFF)] + block.body
+        }
+        try output.write(contentsOf: head)
+        while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty {
+            try output.write(contentsOf: chunk)
+        }
     }
 
     private static func tagM4A(_ source: URL, to url: URL, tags: SongTags) throws {
@@ -409,15 +654,23 @@ enum SongRender {
         if let error = outcome.error { throw SaveError(message: "The tags can't be written: \(error.localizedDescription)") }
     }
 
-    /// MP3 through LAME, at a constant 320 kbit/s, with the LAME tag that tells players how much padding the encoder
-    /// added at the ends.
-    private static func writeMP3(_ audio: StereoAudio, to url: URL, tags: SongTags, progress: (Double) -> Bool) throws {
+    /// MP3 through LAME, at the variable bit rate of the choice's quality level, or at a constant 320 kbit/s. The first
+    /// frame is the Xing and LAME tag, which gives players the number of frames, so they show the right length and seek
+    /// to the right place in a variable bit rate, and how much padding the encoder added at the ends.
+    private static func writeMP3(_ audio: StereoAudio, to url: URL, choice: SaveChoice, tags: SongTags, progress: (Double) -> Bool) throws {
         guard let lame = lame_init() else { throw SaveError(message: "The MP3 encoder didn't start") }
         defer { lame_close(lame) }
         lame_set_in_samplerate(lame, Int32(audio.rate))
+        // The song keeps its sample rate when MP3 has it, rather than one that LAME picks from the quality level.
+        if [32000, 44100, 48000].contains(Int(audio.rate)) { lame_set_out_samplerate(lame, Int32(audio.rate)) }
         lame_set_num_channels(lame, 2)
-        lame_set_VBR(lame, vbr_off)
-        lame_set_brate(lame, 320)
+        if let level = choice.lameQuality {
+            lame_set_VBR(lame, vbr_mtrh)
+            lame_set_VBR_quality(lame, Float(level))
+        } else {
+            lame_set_VBR(lame, vbr_off)
+            lame_set_brate(lame, Int32(min(320, choice.kbps ?? 320)))
+        }
         lame_set_quality(lame, 2)
         lame_set_bWriteVbrTag(lame, 1)
         lame_set_write_id3tag_automatic(lame, 0)
@@ -454,6 +707,39 @@ enum SongRender {
         }
     }
 
+    /// FLAC through Extended Audio File Services, which takes the bits of the samples in the format's flags: AVAudioFile
+    /// writes every FLAC at 24 bits, whatever its settings ask for.
+    private static func writeFLAC(_ audio: StereoAudio, to url: URL, bits: Int, progress: (Double) -> Bool) throws {
+        var format = AudioStreamBasicDescription(
+            mSampleRate: audio.rate, mFormatID: kAudioFormatFLAC, mFormatFlags: bits > 16 ? kAppleLosslessFormatFlag_24BitSourceData : kAppleLosslessFormatFlag_16BitSourceData,
+            mBytesPerPacket: 0, mFramesPerPacket: 0, mBytesPerFrame: 0, mChannelsPerFrame: 2, mBitsPerChannel: 0, mReserved: 0
+        )
+        var file: ExtAudioFileRef?
+        guard ExtAudioFileCreateWithURL(url as CFURL, kAudioFileFLACType, &format, nil, AudioFileFlags.eraseFile.rawValue, &file) == noErr, let file else {
+            throw SaveError(message: "The file can't be written")
+        }
+        defer { ExtAudioFileDispose(file) }
+        guard let client = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: audio.rate, channels: 2, interleaved: false) else {
+            throw SaveError(message: "The file can't be written")
+        }
+        var clientFormat = client.streamDescription.pointee
+        guard ExtAudioFileSetProperty(file, kExtAudioFileProperty_ClientDataFormat, UInt32(MemoryLayout<AudioStreamBasicDescription>.size), &clientFormat) == noErr
+        else { throw SaveError(message: "The file can't be written") }
+        let block = 65536
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: client, frameCapacity: AVAudioFrameCount(block)), let channels = buffer.floatChannelData else {
+            throw SaveError(message: "The file can't be written")
+        }
+        for start in stride(from: 0, to: audio.frames, by: block) {
+            let n = min(block, audio.frames - start)
+            audio.left.withUnsafeBufferPointer { channels[0].update(from: $0.baseAddress! + start, count: n) }
+            audio.right.withUnsafeBufferPointer { channels[1].update(from: $0.baseAddress! + start, count: n) }
+            buffer.frameLength = AVAudioFrameCount(n)
+            let status = ExtAudioFileWrite(file, buffer.frameLength, buffer.audioBufferList)
+            guard status == noErr else { throw SaveError(message: "The FLAC encoder failed (\(status))") }
+            guard progress(Double(start + n) / Double(audio.frames)) else { throw CancellationError() }
+        }
+    }
+
     private static func writeAV(_ audio: StereoAudio, to url: URL, settings: [String: Any], progress: (Double) -> Bool) throws {
         let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
         let block = 65536
@@ -472,14 +758,14 @@ enum SongRender {
 }
 
 /// `--render-song PATH` renders a song the way Save Song does, with `--render-semitones N`, `--render-speed S` and
-/// `--render-mute vocals,drums`, writes it to `--render-out` (M4A, WAV or MP3 by its extension), prints how long each
-/// part took, and quits.
+/// `--render-mute vocals,drums`, writes it to `--render-out` (AAC, FLAC, WAV or MP3 by its extension, or as
+/// `--render-format` names it, like `mp3-320` or `alac`), prints how long each part took, and quits.
 enum SaveTest {
     static func run(_ path: String, to out: String, semitones: Int, speed: Double, mute: [String], range: ClosedRange<Double>? = nil,
-                    tags: SongTags = SongTags()) {
+                    tags: SongTags = SongTags(), choice: SaveChoice? = nil) {
         DispatchQueue.global().async {
             do {
-                let format = SaveFormat(rawValue: (out as NSString).pathExtension.lowercased()) ?? .m4a
+                let format = choice ?? SaveChoice(format: SaveFormat(fileExtension: (out as NSString).pathExtension) ?? .m4a)
                 var changes = SongChanges(semitones: semitones, speed: speed, range: range)
                 if !mute.isEmpty {
                     changes.stemGains = Stem.allCases.map { mute.contains($0.name.lowercased()) ? 0 : 1 }
@@ -499,8 +785,9 @@ enum SaveTest {
                 }
                 print(String(format: "rendered %.1f s at %.0f Hz in %.1f s", rendered.seconds, rendered.rate, Date().timeIntervalSince(started)))
                 started = Date()
-                try SongRender.write(rendered, as: format, to: URL(fileURLWithPath: out), tags: tags)
-                print(String(format: "wrote %@ in %.1f s", out, Date().timeIntervalSince(started)))
+                let bits = SaveSourceAudio.read(URL(fileURLWithPath: path))?.losslessBits ?? 16
+                try SongRender.write(rendered, as: format, bits: bits, to: URL(fileURLWithPath: out), tags: tags)
+                print(String(format: "wrote %@ as %@ in %.1f s", out, format.name, Date().timeIntervalSince(started)))
                 exit(0)
             } catch {
                 print("render failed: \(error)")

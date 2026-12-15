@@ -4047,7 +4047,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                     return ends.count == 2 && ends[0] < ends[1] ? ends[0] ... ends[1] : nil
                                 },
                                 tags: SongTags(title: Self.stringOption("--render-title"), artist: Self.stringOption("--render-artist"),
-                                               cover: Self.stringOption("--render-cover").flatMap { SongTags.jpeg(NSImage(contentsOfFile: $0)) }))
+                                               cover: Self.stringOption("--render-cover").flatMap { SongTags.jpeg(NSImage(contentsOfFile: $0)) }),
+                                choice: Self.stringOption("--render-format").flatMap(SaveChoice.init(argument:)))
         }
 
         // Error reports start before anything else of a normal launch, so a crash while Muskey sets up is reported too.
@@ -9034,7 +9035,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let source: SaveSource
         let changes: SongChanges
         let url: URL
-        let format: SaveFormat
+        let choice: SaveChoice
+        /// The bits of each sample that a lossless format keeps: 24 for a song of more than 16 bits, 16 otherwise.
+        var bits = 16
         var tags = SongTags()
     }
 
@@ -9197,11 +9200,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let track = nowPlaying.track
         let tags = SongTags(title: track?.title ?? filePlayer.current?.title, artist: track?.artist, album: track?.album,
                             cover: SongTags.jpeg(nowPlaying.artwork))
-        askWhereToSave(fileName(name, changes), caveat: caveat) { [weak self] url, format in
+        // A lossy file isn't offered bit rates above its own, and a lossless file of 24 bits stays 24 bits.
+        var audio: SaveSourceAudio?
+        if case let .file(path) = source { audio = SaveSourceAudio.read(URL(fileURLWithPath: path)) }
+        let bitRates = SaveChoice.bitRates(upTo: audio?.kbps)
+        let bits = audio?.losslessBits ?? 16
+        askWhereToSave(fileName(name, changes), caveat: caveat, bitRates: bitRates) { [weak self] url, choice in
             guard let self else { return }
-            guard let url, let format else { return log("save: cancelled") }
+            guard let url, let choice else { return log("save: cancelled") }
             guard saveJob == nil else { return log("save: a song is being saved already") }
-            startSave(SaveJob(name: name, source: source, changes: changes, url: url, format: format, tags: tags))
+            startSave(SaveJob(name: name, source: source, changes: changes, url: url, choice: choice, bits: bits, tags: tags))
         }
     }
 
@@ -9232,35 +9240,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return parts.isEmpty ? name : "\(name) (\(parts.joined(separator: ", ")))"
     }
 
-    private func askWhereToSave(_ name: String, caveat: String?, then done: @escaping (URL?, SaveFormat?) -> Void) {
+    /// The panel opens on the last format and bit rate, lowered to the highest of `bitRates` when the song allows less,
+    /// and only a choice made in the panel is kept for the next save.
+    private func askWhereToSave(_ name: String, caveat: String?, bitRates: [Int], then done: @escaping (URL?, SaveChoice?) -> Void) {
         let panel = NSSavePanel()
         panel.title = "Save Song"
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
-        var format = prefs.saveFormat
-        panel.allowedContentTypes = [format.type]
-        panel.nameFieldStringValue = "\(name).\(format.rawValue)"
-        let pick = { (picked: SaveFormat) in
-            format = picked
-            panel.allowedContentTypes = [picked.type]
-            panel.nameFieldStringValue = ((panel.nameFieldStringValue as NSString).deletingPathExtension as NSString).appendingPathExtension(picked.rawValue) ?? name
+        var choice = prefs.saveChoice.capped(bitRates)
+        var picked = false
+        panel.allowedContentTypes = [choice.format.type]
+        panel.nameFieldStringValue = "\(name).\(choice.format.fileExtension)"
+        let pick = { (new: SaveChoice) in
+            choice = new
+            picked = true
+            panel.allowedContentTypes = [new.format.type]
+            panel.nameFieldStringValue = ((panel.nameFieldStringValue as NSString).deletingPathExtension as NSString)
+                .appendingPathExtension(new.format.fileExtension) ?? name
         }
-        let accessory = NSHostingView(rootView: SaveAccessory(format: format, caveat: caveat, picked: pick))
+        let accessory = NSHostingView(rootView: SaveAccessory(choice: choice, bitRates: bitRates, caveat: caveat, picked: pick))
         accessory.frame.size = accessory.fittingSize
         panel.accessoryView = accessory
-        // `--save-pick wav` picks a format a second after the panel opens, as the Format picker does: macOS draws the
-        // panel in a service process, which takes neither posted clicks nor accessibility.
-        if let test = Self.stringOption("--save-pick").flatMap(SaveFormat.init(rawValue:)) {
+        // `--save-pick wav` or `--save-pick mp3-320` picks a format a second after the panel opens, as the Format row
+        // does: macOS draws the panel in a service process, which takes neither posted clicks nor accessibility.
+        if let test = Self.stringOption("--save-pick").flatMap(SaveChoice.init(argument:)) {
             let timer = Timer(timeInterval: 1, repeats: false) { [weak self] _ in
-                pick(test)
-                self?.log("save: picked \(test.name) for the test, the name reads \(panel.nameFieldStringValue)", .debug)
+                pick(test.capped(bitRates))
+                self?.log("save: picked \(choice.name) for the test, the name reads \(panel.nameFieldStringValue)", .debug)
             }
             RunLoop.main.add(timer, forMode: .common)
         }
         showInFront(panel) { [weak self] saved in
             guard saved, let url = panel.url else { return done(nil, nil) }
-            self?.prefs.saveFormat = format
-            done(url, format)
+            if picked { self?.prefs.saveChoice = choice }
+            done(url, choice)
         }
     }
 
@@ -9279,7 +9292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if case .player = job.source, recorded == nil { return startRecording(job) }
         saveActivity = .saving(name: job.name, progress: 0)
         let changes = job.changes
-        log(String(format: "save: %@ as %@, %+d semitones, %.0f%% tempo%@%@%@%@", job.name, job.format.name, changes.semitones, changes.speed * 100,
+        log(String(format: "save: %@ as %@, %+d semitones, %.0f%% tempo%@%@%@%@", job.name, job.choice.name, changes.semitones, changes.speed * 100,
                    changes.stemGains == nil ? "" : ", stems \(changes.stemGains!.map { String(format: "%.2f", $0) }.joined(separator: " "))",
                    changes.range.map { String(format: ", from %.2f s to %.2f s", $0.lowerBound, $0.upperBound) } ?? "",
                    changes.parts.map { parts in String(format: ", %d parts of %.1f s", parts.count, parts.reduce(0) { $0 + $1.upperBound - $1.lowerBound }) } ?? "",
@@ -9300,7 +9313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return !cancelled.withLock { $0 }
             }
-            let temporary = FileManager.default.temporaryDirectory.appending(path: "Muskey save \(UUID().uuidString).\(job.format.rawValue)")
+            let temporary = FileManager.default.temporaryDirectory.appending(path: "Muskey save \(UUID().uuidString).\(job.choice.format.fileExtension)")
             defer { try? FileManager.default.removeItem(at: temporary) }
             do {
                 let audio: StereoAudio
@@ -9317,7 +9330,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     throw SaveError(message: "The song has no file")
                 }
                 let rendered = try SongRender.render(audio, changes: changes, path: path, live: { live }) { report($0 * 0.95) }
-                try SongRender.write(rendered, as: job.format, to: temporary, tags: job.tags) { report(0.95 + $0 * 0.05) }
+                try SongRender.write(rendered, as: job.choice, bits: job.bits, to: temporary, tags: job.tags) { report(0.95 + $0 * 0.05) }
                 // Cancel in the last moment of the write leaves no file either.
                 if cancelled.withLock({ $0 }) { throw CancellationError() }
                 if FileManager.default.fileExists(atPath: job.url.path) { try FileManager.default.removeItem(at: job.url) }
