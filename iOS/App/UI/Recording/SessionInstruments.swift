@@ -187,6 +187,8 @@ struct SessionInstrumentsRow: View {
                 Haptics.tick()
                 state.instrumentMarks = on
             }))
+            // A menu draws a toggle as a checked item only in the automatic style.
+            .toggleStyle(.automatic)
         }
     }
 

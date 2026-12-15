@@ -536,7 +536,7 @@ struct SessionScreen: View {
                 SessionLines(state: state, snapshot: snapshot)
                     .padding(.top, state.compact ? 4 : 8)
                 if state.showSensitivity, !column {
-                    SessionSensitivityPanel(state: state)
+                    SessionSensitivityPanel(state: state, snapshot: snapshot)
                         .padding(.horizontal, 16)
                         .padding(.top, 8)
                         .transition(.move(edge: .bottom).combined(with: .opacity))

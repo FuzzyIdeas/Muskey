@@ -116,10 +116,12 @@ struct SessionToolbar: View {
                 }
                 .frame(width: 19, height: 19)
             }
-            SessionToolbarItem(title: "Layers", on: state.sheet == .layers, compact: compact, identifier: "session-layers") {
-                open(.layers)
-            } glyph: {
-                Image(systemName: "square.3.layers.3d")
+            if SessionLayersGroup.shown(state.studio) {
+                SessionToolbarItem(title: "Layers", on: state.sheet == .layers, compact: compact, identifier: "session-layers") {
+                    open(.layers)
+                } glyph: {
+                    Image(systemName: "square.3.layers.3d")
+                }
             }
             SessionToolbarItem(title: "Recordings", on: false, compact: compact, identifier: "session-recordings") {
                 Haptics.tap()
@@ -127,6 +129,10 @@ struct SessionToolbar: View {
             } glyph: {
                 Image(systemName: "list.bullet")
             }
+        }
+        // Deleting the second layer leaves nothing to do in Layers, so its sheet closes.
+        .onChange(of: SessionLayersGroup.shown(state.studio)) { _, shown in
+            if !shown, state.sheet == .layers { state.sheet = nil }
         }
     }
 
@@ -207,7 +213,7 @@ struct SessionGroupSheet: View {
             ScrollView(.vertical) {
                 switch sheet {
                 case .parts: SessionPartsGroup(state: state, snapshot: snapshot)
-                case .record: SessionRecordGroup(state: state)
+                case .record: SessionRecordGroup(state: state, snapshot: snapshot)
                 case .layers: SessionLayersGroup(state: state, snapshot: snapshot)
                 }
             }
@@ -230,11 +236,11 @@ struct SessionGroupSheet: View {
         case .parts:
             return top + 3 * SessionRows.height + bottom
         case .record:
-            return top + SessionRecordGroup.buttonsHeight + SessionRows.height + bottom
+            return top + SessionRecordGroup.buttonsHeight + 2 * SessionRows.height + bottom
         case .layers:
             let lanes = CGFloat(max(1, state.studio.lanes.count))
             let takes: CGFloat = SessionLayersGroup.showsTakes(state.studio) ? 12 + 18 + 8 + 32 : 0
-            return top + lanes * SessionLayersGroup.rowHeight + takes + 12 + SessionRows.height + bottom
+            return top + lanes * SessionLayersGroup.rowHeight + takes + bottom
         }
     }
 }
@@ -250,18 +256,20 @@ struct SessionPartsGroup: View {
     var body: some View {
         SessionCard {
             Toggle("Show disabled parts", isOn: sessionToggle(state, \.showDisabled))
+                .toggleStyle(.switch)
                 .frame(minHeight: SessionRows.height)
                 .accessibilityIdentifier("session-show-disabled")
             SessionRowDivider()
             Toggle("Play disabled parts", isOn: sessionToggle(state, \.playDisabled))
+                .toggleStyle(.switch)
                 .frame(minHeight: SessionRows.height)
                 .disabled(!state.showDisabled)
                 .opacity(state.showDisabled ? 1 : 0.45)
                 .accessibilityIdentifier("session-play-disabled")
             SessionRowDivider()
+            // No switch style around this row: a switch inside its menu can't show, and iOS draws that item dimmed.
             SessionInstrumentsRow(state: state, snapshot: snapshot)
         }
-        .toggleStyle(.switch)
         .tint(Color(Theme.honey))
         .themeFont(15, .semibold)
         .foregroundStyle(Theme.ink)
@@ -273,6 +281,7 @@ struct SessionPartsGroup: View {
 /// sheet over the session view.
 struct SessionRecordGroup: View {
     let state: SessionState
+    let snapshot: SessionSnapshot
     @State private var showInput = false
 
     static let buttonsHeight: CGFloat = 64
@@ -328,6 +337,8 @@ struct SessionRecordGroup: View {
             .accessibilityLabel("Input")
             .accessibilityValue(microphone)
             .accessibilityIdentifier("session-input")
+            SessionRowDivider()
+            SessionLoopRow(state: state, snapshot: snapshot)
         }
         .sheet(isPresented: $showInput) {
             RecordingInputSheet(studio: studio).testAnimationsOff()
@@ -354,6 +365,10 @@ struct SessionLayersGroup: View {
     @MainActor
     static func showsTakes(_ studio: RecordingStudio) -> Bool { (RecordingScreenState.shownTakes(studio)?.count ?? 0) > 1 }
 
+    /// A single layer has nothing to choose, mix or delete, so Layers shows only with another layer or with takes.
+    @MainActor
+    static func shown(_ studio: RecordingStudio) -> Bool { studio.lanes.count > 1 || showsTakes(studio) }
+
     var body: some View {
         let studio = state.studio
         let lanes = studio.lanes
@@ -370,27 +385,6 @@ struct SessionLayersGroup: View {
                     takeChips(takes)
                 }
             }
-            SessionCard {
-                Toggle(isOn: loop) {
-                    HStack(spacing: 8) {
-                        Text("Loop")
-                            .fixedSize()
-                        Spacer(minLength: 8)
-                        if let range = studio.loop {
-                            Pill(text: "\(timeText(range.lowerBound)) → \(timeText(range.upperBound))", tint: Theme.honeyTint,
-                                 textColor: Theme.honeyText)
-                                .fixedSize()
-                        }
-                    }
-                }
-                .frame(minHeight: SessionRows.height)
-                .disabled(studio.duration <= 0)
-                .accessibilityIdentifier("session-loop")
-            }
-            .toggleStyle(.switch)
-            .tint(Color(Theme.honey))
-            .themeFont(15, .semibold)
-            .foregroundStyle(Theme.ink)
         }
         .alert(deleting.map { "Delete “\($0.name)”?" } ?? "",
                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { lane in
@@ -510,8 +504,37 @@ struct SessionLayersGroup: View {
         .scrollBounceBehavior(.basedOnSize)
     }
 
-    /// On, the loop is the range that shows, or the part under the playhead; off, there is no loop. While a loop is
-    /// set, Play repeats it and Record records takes over it.
+}
+
+/// Loop with its times: on, the loop is the range that shows, or the part under the playhead; off, there is no loop.
+/// While a loop is set, Play repeats it and Record records takes over it.
+struct SessionLoopRow: View {
+    let state: SessionState
+    let snapshot: SessionSnapshot
+
+    var body: some View {
+        let studio = state.studio
+        Toggle(isOn: loop) {
+            HStack(spacing: 8) {
+                Text("Loop")
+                    .themeFont(15, .semibold)
+                    .foregroundStyle(Theme.ink)
+                    .fixedSize()
+                Spacer(minLength: 8)
+                if let range = studio.loop {
+                    Pill(text: "\(timeText(range.lowerBound)) → \(timeText(range.upperBound))", tint: Theme.honeyTint,
+                         textColor: Theme.honeyText)
+                        .fixedSize()
+                }
+            }
+        }
+        .toggleStyle(.switch)
+        .tint(Color(Theme.honey))
+        .frame(minHeight: SessionRows.height)
+        .disabled(studio.duration <= 0)
+        .accessibilityIdentifier("session-loop")
+    }
+
     private var loop: Binding<Bool> {
         let studio = state.studio
         return Binding(get: { studio.loop != nil }, set: { on in
@@ -527,26 +550,79 @@ struct SessionLayersGroup: View {
     }
 }
 
-/// The sensitivity bars, and the switch for the marks of everyday sounds on the lines.
+/// The sensitivity bars, and the switch for the marks of everyday sounds on the lines, with the kinds found beside it.
 struct SessionSensitivityPanel: View {
     let state: SessionState
+    let snapshot: SessionSnapshot
 
     var body: some View {
         VStack(spacing: 8) {
             SensitivityBars(studio: state.studio)
-            Toggle("Sound marks", isOn: Binding(get: { state.soundMarks }, set: { on in
-                Haptics.tick()
-                withAnimation(.easeOut(duration: 0.2)) { state.soundMarks = on }
-            }))
-            .toggleStyle(.switch)
-            .tint(Color(Theme.honey))
-            .themeFont(15, .semibold)
-            .foregroundStyle(Theme.ink)
-            .padding(.leading, 12)
-            .padding(.trailing, 4)
-            .frame(height: 40)
-            .accessibilityIdentifier("session-sound-marks")
+            SessionEverydaySoundsRow(state: state, sounds: snapshot.sounds)
         }
+    }
+}
+
+/// Everyday sounds: the glyphs of the kinds that the classifier found and their count in a pill, so that the switch
+/// says what it shows before it is turned on. Nothing to show leaves the switch off and dimmed.
+struct SessionEverydaySoundsRow: View {
+    let state: SessionState
+    let sounds: [RecordingAnalysis.Sound]
+
+    var body: some View {
+        let found = !sounds.isEmpty
+        Toggle(isOn: Binding(get: { found && state.soundMarks }, set: { on in
+            Haptics.tick()
+            withAnimation(.easeOut(duration: 0.2)) { state.soundMarks = on }
+        })) {
+            HStack(spacing: 8) {
+                Text("Everyday sounds")
+                    .themeFont(15, .semibold)
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                    .fixedSize()
+                Spacer(minLength: 8)
+                pill(found: found)
+            }
+        }
+        .toggleStyle(.switch)
+        .tint(Color(Theme.honey))
+        .disabled(!found)
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
+        .frame(height: 40)
+        .accessibilityValue(found ? "\(sounds.count) found" : "None found")
+        .accessibilityIdentifier("session-sound-marks")
+    }
+
+    /// The kinds found, most frequent first, up to three of them.
+    private var kinds: [RecordingAnalysis.Sound] {
+        var counts: [String: Int] = [:]
+        var first: [String: RecordingAnalysis.Sound] = [:]
+        for sound in sounds {
+            counts[sound.sound, default: 0] += 1
+            if first[sound.sound] == nil { first[sound.sound] = sound }
+        }
+        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(3).compactMap { first[$0.key] }
+    }
+
+    private func pill(found: Bool) -> some View {
+        HStack(spacing: 5) {
+            ForEach(kinds, id: \.sound) { sound in
+                Image(systemName: sound.symbol)
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            Text(found ? "\(sounds.count) found" : "None found")
+                .monospacedDigit()
+                .themeFont(13, .semibold)
+        }
+        .foregroundStyle(Theme.muted)
+        .lineLimit(1)
+        .padding(.horizontal, 10)
+        .frame(height: 26)
+        .background(Theme.fill, in: .capsule)
+        .fixedSize()
+        .accessibilityHidden(true)
     }
 }
 
@@ -586,7 +662,7 @@ struct SessionInspector: View {
                 .accessibilityAddTraits(state.showSensitivity ? [.isHeader, .isSelected] : .isHeader)
                 .accessibilityIdentifier("session-sensitivity")
                 if state.showSensitivity {
-                    SessionSensitivityPanel(state: state)
+                    SessionSensitivityPanel(state: state, snapshot: snapshot)
                         .transition(.opacity)
                 }
                 SessionGroupHeader(title: SessionSheet.parts.title)
@@ -594,10 +670,12 @@ struct SessionInspector: View {
                 SessionPartsGroup(state: state, snapshot: snapshot)
                 SessionGroupHeader(title: SessionSheet.record.title)
                     .padding(.top, 10)
-                SessionRecordGroup(state: state)
-                SessionGroupHeader(title: SessionSheet.layers.title)
-                    .padding(.top, 10)
-                SessionLayersGroup(state: state, snapshot: snapshot)
+                SessionRecordGroup(state: state, snapshot: snapshot)
+                if SessionLayersGroup.shown(state.studio) {
+                    SessionGroupHeader(title: SessionSheet.layers.title)
+                        .padding(.top, 10)
+                    SessionLayersGroup(state: state, snapshot: snapshot)
+                }
                 SessionCard {
                     Button {
                         Haptics.tap()

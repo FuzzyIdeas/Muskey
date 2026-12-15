@@ -393,18 +393,31 @@ final class RecordingTransportTests: RecordingTestCase {
         XCTAssertTrue(app.buttons["session-lane-2"].exists)
     }
 
-    func testTakesAndLoopInLayers() {
+    func testTakesInLayersAndLoopInRecord() {
         launch(["--studio=takes", "--recording-session"])
         openSessionGroup("session-layers")
         let third = app.buttons["session-take-3"]
         XCTAssertTrue(third.appears(within: 3))
         XCTAssertTrue(third.isSelected)
-        let loop = app.switches["session-loop"]
-        XCTAssertEqual(loop.value as? String, "1")
         app.buttons["session-take-1"].tap()
         let deadline = Date().addingTimeInterval(3)
         while !app.buttons["session-take-1"].isSelected, Date() < deadline { pause(0.1) }
         XCTAssertTrue(app.buttons["session-take-1"].isSelected)
+        if app.buttons["session-sheet-close"].exists {
+            app.buttons["session-sheet-close"].tap()
+            waitUntilGone(app.buttons["session-take-1"])
+        }
+        openSessionGroup("session-record")
+        let loop = app.switches["session-loop"]
+        XCTAssertTrue(loop.appears(within: 3))
+        XCTAssertEqual(loop.value as? String, "1")
+    }
+
+    func testOneLayerHasNoLayersButton() {
+        launch(["--studio=paused", "--recording-session"])
+        showSessionControls()
+        XCTAssertTrue(app.buttons["session-sensitivity"].appears(within: 4))
+        XCTAssertFalse(app.buttons["session-layers"].exists)
     }
 
     func testRecordingsOpensTheListInOneTap() {
