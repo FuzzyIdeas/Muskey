@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// The songs face's controls in one Liquid Glass button at the bottom right, beside the playing record. A tap grows
-/// Search, Record and Settings out of it, and over the vinyl cabinet the album order (with Shuffle in Smart and Random)
-/// above them, with the glass morphing between the shapes. Search turns into the search bar at the bottom, which rides
-/// over the keyboard.
+/// The songs face's controls in one Liquid Glass button at the bottom right, beside the playing record, with Record
+/// beside it at all times. A tap grows Search and Settings out of it, and over the vinyl cabinet the album order (with
+/// Shuffle in Smart and Random) above them, with the glass morphing between the shapes. Search turns into the search
+/// bar at the bottom, which rides over the keyboard.
 /// The Mac and its pairing live in Settings, and the button gets a red dot while the Mac doesn't answer or refuses the
 /// pairing key.
 struct SongsFloatingControls: View {
@@ -64,9 +64,11 @@ struct SongsFloatingControls: View {
             HStack(spacing: Self.spacing) {
                 if open {
                     searchButton
-                    if model.studio != nil { recordButton }
                     settingsButton
                 }
+                // Always beside the toggle, so recording is one tap away and the button never moves when the others
+                // grow out.
+                if model.studio != nil { recordButton }
                 toggle
             }
         }
@@ -129,7 +131,8 @@ struct SongsFloatingControls: View {
     }
 
     /// A red dot like a recorder's button. A tap pauses the player, opens the recording screen and starts a new
-    /// recording; a long press opens the screen paused, on the recordings.
+    /// recording; a long press opens the screen paused, on the recordings. Recording is what it does by default, and the
+    /// recordings stay one long press away.
     private var recordButton: some View {
         Button {
             if pressedLong {
@@ -142,7 +145,7 @@ struct SongsFloatingControls: View {
         } label: {
             Circle()
                 .fill(Theme.failed)
-                .frame(width: 16, height: 16)
+                .frame(width: 12, height: 12)
                 .frame(width: Self.size, height: Self.size)
                 .contentShape(.circle)
         }

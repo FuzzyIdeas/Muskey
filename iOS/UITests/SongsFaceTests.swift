@@ -1231,9 +1231,9 @@ final class SongsGlassControlsTests: SongsFaceTestCase {
         let search = app.buttons["songs-search"], record = app.buttons["songs-record"], settings = app.buttons["Settings"]
         XCTAssertTrue(search.appears(within: 3))
         settle(settings)
-        // Left of the glass button, in a row on its middle line.
+        // Left of the glass button, in a row on its middle line, with Record next to it as while the controls are closed.
         var right = closed.minX
-        for button in [settings, record, search] {
+        for button in [record, settings, search] {
             XCTAssertEqual(button.frame.midY, closed.midY, accuracy: 2)
             XCTAssertLessThan(button.frame.maxX, right, "\(button.label) \(button.frame) left of \(right)")
             right = button.frame.minX
