@@ -321,6 +321,8 @@ enum RecordingCopies {
                                    modified: values?.contentModificationDate?.timeIntervalSince1970 ?? 0))
                 if copies.count > most { copies.removeFirst(copies.count - most) }
                 if let data = try? JSONEncoder().encode(copies) { UserDefaults.standard.set(data, forKey: key) }
+                // A list made while the copy was written shows it beside the recording until the next one.
+                DispatchQueue.main.async { NotificationCenter.default.post(name: RecordingShelf.changed, object: nil) }
                 copiesLog.info("microphone: copied \(song.lastPathComponent, privacy: .public) for the iPhone as \(copy.lastPathComponent, privacy: .public)")
             } catch {
                 copiesLog.error("microphone: \(song.lastPathComponent, privacy: .public) wasn't copied for the iPhone: \(error.localizedDescription, privacy: .public)")
