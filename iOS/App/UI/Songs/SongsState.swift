@@ -256,12 +256,15 @@ final class SongsState {
         let order = model.settings.songsAlbums
         guard order != .alphabetical else { return all }
         let library = model.library
+        // Sessions stay on their shelf in front of the albums, newest first, in every order.
+        let sessions = all.filter(\.session).sorted { $0.sessionDate > $1.sessionDate }
+        let albums = sessions.isEmpty ? all : all.filter { !$0.session }
         if drawnAlbums.isEmpty {
             let now = Date()
             drawnAt = now
-            drawnAlbums = AlbumOrder.draw(all, order, signals: { library.smartSignals(of: $0, now: now) })
+            drawnAlbums = AlbumOrder.draw(albums, order, signals: { library.smartSignals(of: $0, now: now) })
         }
-        return AlbumOrder.arrange(all, drawn: drawnAlbums)
+        return sessions + AlbumOrder.arrange(albums, drawn: drawnAlbums)
     }
 
     /// The albums show as the vinyl cabinet rather than the grid, as the Album view setting picks for the order.

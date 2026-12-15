@@ -88,6 +88,8 @@
 	<string>Muskey finds your Macs that run Muskey on this network.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Muskey scans the pairing code shown in Muskey's Settings on your Mac.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Muskey reads the photos taken while a session is recorded, for the sleeve of its album and the place on the back.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Muskey records from the microphone when you start a recording.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

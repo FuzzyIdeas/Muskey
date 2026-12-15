@@ -56,6 +56,9 @@ enum TagEdit {
         var link: String?
         /// Single, Live or Album for the only song of an album (`AlbumShelfMark`), nil without the mark.
         var shelf: AlbumShelfMark?
+        /// The id of the long recording that the song is a track of, which Muskey writes when it makes an album of a
+        /// session. Nil for every other song.
+        var session: String?
         /// The app that wrote the file. Muskey's downloads say `Muskey`.
         var encoder: String?
         var hasCover = false
@@ -83,11 +86,14 @@ enum TagEdit {
         var link: String?
         /// The raw value of an `AlbumShelfMark`, or "" to remove the mark. Written only into M4A and MP4 files.
         var shelf: String?
+        /// The id of the session that the song is a track of (`Tags.session`), or "" to remove it. Written only into M4A
+        /// and MP4 files.
+        var session: String?
         var cover: Data?
 
         init(title: String? = nil, artist: String? = nil, albumArtist: String? = nil, album: String? = nil, track: Int? = nil, trackCount: Int? = nil,
              disc: Int? = nil, discCount: Int? = nil, year: String? = nil, genre: String? = nil, link: String? = nil, shelf: String? = nil,
-             cover: Data? = nil)
+             session: String? = nil, cover: Data? = nil)
         {
             self.title = title
             self.artist = artist
@@ -101,6 +107,7 @@ enum TagEdit {
             self.genre = genre
             self.link = link
             self.shelf = shelf
+            self.session = session
             self.cover = cover
         }
 
@@ -132,7 +139,7 @@ enum TagEdit {
             return text(title, tags.title) || text(artist, tags.artist) || text(albumArtist, tags.albumArtist) || text(album, tags.album)
                 || number(track, tags.track) || number(trackCount, tags.trackCount) || number(disc, tags.disc) || number(discCount, tags.discCount)
                 || text(year, tags.year) || text(genre, tags.genre) || text(link, tags.link) || cover != nil
-                || shelf.map { AlbumShelfMark(text: $0) != tags.shelf } == true
+                || shelf.map { AlbumShelfMark(text: $0) != tags.shelf } == true || text(session, tags.session)
         }
 
         /// The tags after this change, without the cover and the duration.
@@ -152,6 +159,7 @@ enum TagEdit {
             result.genre = text(genre, tags.genre)
             result.link = text(link, tags.link)
             if let shelf { result.shelf = AlbumShelfMark(text: shelf) }
+            result.session = text(session, tags.session)
             if let cover { result.hasCover = !cover.isEmpty }
             return result
         }
@@ -171,6 +179,7 @@ enum TagEdit {
             if genre != nil { back.genre = tags.genre ?? "" }
             if link != nil { back.link = tags.link ?? "" }
             if shelf != nil { back.shelf = tags.shelf?.rawValue ?? "" }
+            if session != nil { back.session = tags.session ?? "" }
             if cover != nil { back.cover = oldCover ?? Data() }
             return back
         }
@@ -286,6 +295,7 @@ enum TagEdit {
             case "itsk/covr", "id3/APIC": tags.hasCover = true
             case "itlk/\(linkKey)", "id3/WOAS": tags.link = await text(item) ?? tags.link
             case "itlk/\(shelfKey)": tags.shelf = AlbumShelfMark(text: await text(item)) ?? tags.shelf
+            case "itlk/\(sessionKey)": tags.session = await text(item) ?? tags.session
             case "id3/TXXX":
                 if await userTextName(item) == shelfKey { tags.shelf = AlbumShelfMark(text: await text(item)) ?? tags.shelf }
             case "itsk/%A9too", "id3/TSSE": tags.encoder = await text(item) ?? tags.encoder
@@ -375,6 +385,17 @@ enum TagEdit {
 
     /// The freeform key of Single, Live or Album for the only song of an album (`AlbumShelfMark`), next to the links.
     static let shelfKey = "com.lowtechguys.Muskey.shelf"
+
+    /// The freeform key of the session that a song is a track of (`Tags.session`), next to the links.
+    static let sessionKey = "com.lowtechguys.Muskey.session"
+
+    /// The session id among a file's metadata items, as the library reads it.
+    static func session(_ items: [AVMetadataItem]) async -> String? {
+        for item in items where item.identifier?.rawValue == "itlk/\(sessionKey)" {
+            if let text = try? await item.load(.stringValue), !clean(text).isEmpty { return clean(text) }
+        }
+        return nil
+    }
 
     /// The formats that keep the mark of `shelfKey`: a freeform atom in an M4A, and a TXXX frame named the same in an
     /// MP3.
@@ -684,6 +705,7 @@ enum TagWriter {
         if change.genre == nil { expected.genre = new.genre }
         // An MP3 has no place for the shelf's mark, which is left out of its tag.
         if !TagEdit.markable.contains(old.format) { expected.shelf = new.shelf }
+        if old.format == "mp3" { expected.session = new.session }
         guard expected == new else {
             log.error("written tags read back different: \(String(describing: new), privacy: .public) instead of \(String(describing: expected), privacy: .public)")
             throw TagEdit.Failure.notWritten
@@ -780,6 +802,17 @@ enum TagWriter {
                 item.keySpace = AVMetadataKeySpace(rawValue: "itlk")
                 item.key = TagEdit.shelfKey as NSString
                 item.value = mark.rawValue as NSString
+                item.dataType = kCMMetadataBaseDataType_UTF8 as String
+                added.append(item)
+            }
+        }
+        if let session = change.session {
+            removed.insert("itlk/\(TagEdit.sessionKey)")
+            if !TagEdit.clean(session).isEmpty {
+                let item = AVMutableMetadataItem()
+                item.keySpace = AVMetadataKeySpace(rawValue: "itlk")
+                item.key = TagEdit.sessionKey as NSString
+                item.value = TagEdit.clean(session) as NSString
                 item.dataType = kCMMetadataBaseDataType_UTF8 as String
                 added.append(item)
             }

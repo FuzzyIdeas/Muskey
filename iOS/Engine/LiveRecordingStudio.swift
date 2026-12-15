@@ -1010,7 +1010,7 @@ final class LiveRecordingStudio: RecordingStudio {
     }
 
     /// Waits for the last samples of a recording that was paused, at most 0.6 seconds, then ends it.
-    private func settleRecorder() async {
+    func settleRecorder() async {
         guard let recorder else { return }
         if output == .device {
             for _ in 0 ..< 12 where recorder.armed != nil {

@@ -86,9 +86,13 @@ struct SongsAlbumGroup: Identifiable {
     static let unlettered = 24
 
     static func groups(_ artists: [(name: String, albums: [Album])]) -> [SongsAlbumGroup] {
+        // Sessions on a shelf of their own, above the albums.
+        let sessions = artists.flatMap(\.albums).filter(\.session).sorted { $0.sessionDate > $1.sessionDate }
+        let shelf = sessions.isEmpty ? [] : [SongsAlbumGroup(title: "Sessions", albums: sessions)]
+        let artists = sessions.isEmpty ? artists : artists.map { (name: $0.name, albums: $0.albums.filter { !$0.session }) }.filter { !$0.albums.isEmpty }
         let albums = artists.flatMap(\.albums)
-        guard albums.count > unlettered else { return albums.isEmpty ? [] : [SongsAlbumGroup(title: "Albums", albums: albums)] }
-        var groups: [SongsAlbumGroup] = []
+        guard albums.count > unlettered else { return shelf + (albums.isEmpty ? [] : [SongsAlbumGroup(title: "Albums", albums: albums)]) }
+        var groups: [SongsAlbumGroup] = shelf
         for artist in artists {
             let untagged = artist.albums.allSatisfy(\.untagged)
             let title = untagged ? "Untagged" : letter(of: artist.name)
@@ -110,7 +114,9 @@ struct SongsAlbumGroup: Identifiable {
 
     /// Smart and Random: every album under one heading, in the order of the draw.
     static func drawn(_ albums: [Album]) -> [SongsAlbumGroup] {
-        albums.isEmpty ? [] : [SongsAlbumGroup(title: "Albums", albums: albums)]
+        let sessions = albums.filter(\.session), others = albums.filter { !$0.session }
+        return (sessions.isEmpty ? [] : [SongsAlbumGroup(title: "Sessions", albums: sessions)])
+            + (others.isEmpty ? [] : [SongsAlbumGroup(title: "Albums", albums: others)])
     }
 
     func rows(of columns: Int) -> [SongsSleeveRowItems] {

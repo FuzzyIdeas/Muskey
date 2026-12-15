@@ -45,6 +45,8 @@ final class MockRecordingStudio: RecordingStudio {
     private(set) var hearing: SoundKind?
     private(set) var marks: [SoundKind: Double] = [:]
     private(set) var markers: [StudioMarker] = []
+    /// The album that the mock's Export made.
+    var mockAlbum: SessionAlbum?
     /// The kinds kept whole, the Joins and the names of a long recording (MockRecordingStudio+Session.swift).
     var kindsKept: [SoundKind]?
     var joins: [ClosedRange<Double>] = []

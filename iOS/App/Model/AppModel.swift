@@ -309,12 +309,17 @@ final class Library {
         }
         return Dictionary(grouping: albums, by: \.artist)
             .map { (name: $0.key, albums: $0.value.sorted { a, b in
-                // The albums of the tags first, then Singles, then Live.
+                // Sessions newest first, then the albums of the tags, then Singles, then Live.
+                if a.session, b.session, a.sessionDate != b.sessionDate { return a.sessionDate > b.sessionDate }
+                if a.session != b.session { return a.session }
                 func place(_ album: Album) -> Int { album.shelf.flatMap { AlbumShelf.allCases.firstIndex(of: $0) }.map { $0 + 1 } ?? 0 }
                 if place(a) != place(b) { return place(a) < place(b) }
                 return a.title.localizedStandardCompare(b.title) == .orderedAscending
             }) }
             .sorted { a, b in
+                // The sessions' artist comes first, as the shelf above the albums.
+                let (aSessions, bSessions) = (a.albums.allSatisfy(\.session), b.albums.allSatisfy(\.session))
+                if aSessions != bSessions { return aSessions }
                 let (aFolder, bFolder) = (a.albums.allSatisfy(\.untagged), b.albums.allSatisfy(\.untagged))
                 if aFolder != bFolder { return bFolder }
                 return a.name.localizedStandardCompare(b.name) == .orderedAscending
@@ -502,6 +507,7 @@ final class Library {
         let all = (try? await asset.load(.metadata)) ?? []
         let links = await SourceLinks.read(all)
         let mark = await TagEdit.shelfMark(all)
+        let session = await TagEdit.session(all)
         do {
             for item in all {
                 guard let identifier = item.identifier else { continue }
@@ -533,7 +539,7 @@ final class Library {
                     album: album.isEmpty ? (folderName == "Documents" ? "iPhone" : folderName) : album,
                     trackNumber: track, discNumber: disc, duration: duration.isFinite ? duration : 0, size: size,
                     contentHash: ContentHash.of(file), untagged: artist.isEmpty, albumFromFolder: !artist.isEmpty && album.isEmpty,
-                    downloadedAlone: fromMuskey && track == 0, sourceLink: links.song, albumSourceLink: links.album, shelfMark: mark)
+                    downloadedAlone: fromMuskey && track == 0, sourceLink: links.song, albumSourceLink: links.album, shelfMark: mark, session: session)
     }
 }
 

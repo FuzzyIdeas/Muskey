@@ -274,6 +274,8 @@ struct RecordingProjectFile: Codable, Equatable, Sendable {
     var saved: ProjectState?
     /// The small waveform of the list's row.
     var rowPeaks: [Float]?
+    /// The album that Export made of the recording, nil before its first export.
+    var album: SessionAlbum?
 
     static let fileName = "project.json"
 

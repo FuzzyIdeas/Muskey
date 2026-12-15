@@ -123,7 +123,7 @@ enum StudioFailure: Equatable, Sendable {
 /// The recording screen's engine. Every property that the screen draws is observable, except the live values
 /// marked as read on every frame, which change too often to be observed: the screen reads those in a TimelineView.
 @MainActor
-protocol RecordingStudio: AnyObject, Observable {
+protocol RecordingStudio: AnyObject, Observable, SessionAlbumStudio {
     // MARK: The open recording
 
     /// The id of the open recording (see `StudioRecording.id`), nil before one is opened.

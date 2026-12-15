@@ -56,6 +56,9 @@ struct Song: Identifiable, Hashable, Codable, Sendable {
     var added: Date? = nil
     /// Single, Live or Album for the only song of an album, as its file says (`AlbumShelfMark`).
     var shelfMark: AlbumShelfMark? = nil
+    /// The id of the long recording that the song is a track of, for the albums that Muskey makes of sessions. Nil for
+    /// every other song.
+    var session: String? = nil
 
     var isLocal: Bool {
         if case .local = source { return true }
@@ -105,6 +108,10 @@ struct Album: Identifiable, Hashable, Sendable {
     var coverSong: Song? { songs.first }
     /// A folder of files without tags, named after the folder.
     var untagged: Bool { songs.allSatisfy { $0.untagged == true } }
+    /// An album that Muskey made of a long recording, which sits on the Sessions shelf above the other albums.
+    var session: Bool { songs.contains { $0.session != nil } }
+    /// When the newest track of a session came to the library, which orders the Sessions shelf newest first.
+    var sessionDate: Date { songs.compactMap(\.added).max() ?? .distantPast }
 }
 
 /// Where the song that plays was started from, which decides what plays next.
