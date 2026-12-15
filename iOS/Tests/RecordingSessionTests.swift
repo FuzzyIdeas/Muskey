@@ -296,4 +296,104 @@ final class RecordingSessionTests: XCTestCase {
         XCTAssertEqual(state.keptKinds, [.music, .speech])
         XCTAssertEqual(state.lanes.first?.edits ?? [], [])
     }
+
+    // MARK: Enabled view
+
+    func testTheEnabledViewClosesTheGaps() {
+        let map = SessionMap(enabled: [10 ... 20, 30 ... 45], duration: 60)
+        XCTAssertFalse(map.whole)
+        XCTAssertEqual(map.duration, 25, accuracy: 0.001)
+        XCTAssertEqual(map.gaps.map(\.range), [0 ... 10, 20 ... 30, 45 ... 60])
+        XCTAssertEqual(map.gaps.map(\.at), [0, 10, 25])
+        XCTAssertEqual(map.shown(15), 5, accuracy: 0.001)
+        XCTAssertEqual(map.shown(35), 15, accuracy: 0.001)
+        // Disabled time shows at its gap.
+        XCTAssertEqual(map.shown(25), 10, accuracy: 0.001)
+        XCTAssertEqual(map.shown(50), 25, accuracy: 0.001)
+        XCTAssertEqual(map.time(5), 15, accuracy: 0.001)
+        XCTAssertEqual(map.time(12), 32, accuracy: 0.001)
+        // A line that crosses a gap holds the time on both sides of it.
+        let pieces = map.pieces(from: 8, to: 14)
+        XCTAssertEqual(pieces.map(\.range), [18 ... 20, 30 ... 34])
+        XCTAssertEqual(pieces.map(\.start), [8, 10])
+        // With All, every second shows where it is.
+        let whole = SessionMap(duration: 60)
+        XCTAssertEqual(whole.shown(37), 37)
+        XCTAssertEqual(whole.time(37), 37)
+        XCTAssertTrue(whole.gaps.isEmpty)
+        // Nothing enabled: nothing shows, and the whole recording is one gap.
+        let none = SessionMap(enabled: [], duration: 60)
+        XCTAssertEqual(none.duration, 0)
+        XCTAssertEqual(none.gaps.map(\.range), [0 ... 60])
+    }
+
+    // MARK: Next and the loupe
+
+    func testNextGoesToTheNextPartOfAKind() {
+        let sound = analysis([(.music, 60), (.speech, 60), (.music, 60), (.speech, 60), (.music, 60)])
+        let snapshot = SessionSnapshot(analysis: sound, tracks: [], duration: 300)
+        XCTAssertEqual(snapshot.nextPart(of: .speech, after: 0), 60)
+        XCTAssertEqual(snapshot.nextPart(of: .speech, after: 60), 180)
+        // After the last one, Next starts over at the first.
+        XCTAssertEqual(snapshot.nextPart(of: .speech, after: 200), 60)
+        XCTAssertNil(snapshot.nextPart(of: .noise, after: 0))
+    }
+
+    func testAnEdgeComesToRestOnASilentQuarterSecond() {
+        let sound = analysis([(.music, 10), (.silence, 1), (.music, 10)])
+        let snapshot = SessionSnapshot(analysis: sound, tracks: [], duration: 21)
+        XCTAssertEqual(snapshot.quietEdge(near: 9, reach: 2), 10, accuracy: 0.001)
+        XCTAssertEqual(snapshot.quietEdge(near: 10.5, reach: 2), 10.5, accuracy: 0.001)
+        // No silence within reach: the edge stays where the finger put it.
+        XCTAssertEqual(snapshot.quietEdge(near: 4, reach: 2), 4, accuracy: 0.001)
+        XCTAssertEqual(RecordingText.quarters(192.25), "3:12.25")
+        XCTAssertEqual(RecordingText.quarters(60), "1:00.00")
+    }
+
+    // MARK: Range
+
+    func testARangeKeepsItsEndsInOrder() {
+        XCTAssertEqual(SessionState.moved(10 ... 20, start: true, to: 5), 5 ... 20)
+        XCTAssertEqual(SessionState.moved(10 ... 20, start: false, to: 30), 10 ... 30)
+        // An end dragged past the other one swaps them.
+        XCTAssertEqual(SessionState.moved(10 ... 20, start: true, to: 25), 20 ... 25)
+        // A range is a quarter second at least.
+        XCTAssertEqual(SessionState.moved(10 ... 20, start: true, to: 20), 20 ... 20.25)
+    }
+
+    func testARangeEnablesOrDisablesEverythingInIt() {
+        var sound = analysis([(.music, 30), (.speech, 30), (.music, 30), (.silence, 30), (.music, 30)])
+        assertRanges(sound.regions(), [0 ... 30, 60 ... 90, 120 ... 150])
+        // A range across lines and kinds, from the middle of one part to the middle of another.
+        sound.set(15 ... 135, included: true)
+        assertRanges(sound.regions(), [0 ... 150])
+        sound.set(45 ... 105, included: false)
+        assertRanges(sound.regions(), [0 ... 45, 105 ... 150])
+    }
+
+    // MARK: Markers
+
+    func testAPartShowsTheNameOfItsFirstNamedMarker() {
+        let markers = [StudioMarker(id: UUID(), time: 12), StudioMarker(id: UUID(), time: 15, name: "Verse"),
+                       StudioMarker(id: UUID(), time: 18, name: "Chorus"), StudioMarker(id: UUID(), time: 40, name: "  ")]
+        XCTAssertEqual(StudioSound.markerName(10 ... 30, markers: markers), "Verse")
+        XCTAssertNil(StudioSound.markerName(30 ... 50, markers: markers), "an empty name names nothing")
+        XCTAssertNil(StudioSound.markerName(0 ... 10, markers: markers))
+    }
+
+    func testMarkerNamesAreSaved() async throws {
+        let studio = await makeStudio()
+        record(studio, [(4, 0.6), (3, 0.2), (4, 0.6)])
+        let id = try XCTUnwrap(studio.recordingID.flatMap(UUID.init(uuidString:)))
+        func saved() throws -> ProjectState { try XCTUnwrap(RecordingProjectFile.load(folders.project(id))).state }
+        let marker = try XCTUnwrap(studio.addMarker(at: 1))
+        studio.nameMarker(marker.id, "  Warm-up ")
+        XCTAssertEqual(studio.markers.first?.name, "Warm-up")
+        XCTAssertEqual(try saved().markers?.first?.name, "Warm-up")
+        let part = try XCTUnwrap(studio.tracks.first?.range)
+        XCTAssertEqual(StudioSound.markerName(part, markers: studio.markers), "Warm-up")
+        studio.nameMarker(marker.id, "")
+        XCTAssertNil(studio.markers.first?.name)
+        XCTAssertNil(try saved().markers?.first?.name)
+    }
 }

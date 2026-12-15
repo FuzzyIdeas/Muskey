@@ -38,8 +38,21 @@ extension LiveRecordingStudio {
         Logger.recording.info("Marker \(index + 1) removed")
     }
 
+    func nameMarker(_ id: UUID, _ name: String) {
+        guard var file = project, var markers = file.state.markers, let index = markers.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let new = trimmed.isEmpty ? nil : trimmed
+        guard markers[index].name != new else { return }
+        markers[index].name = new
+        file.state.markers = markers
+        file.unsaved = true
+        project = file
+        persist(force: true)
+        publish()
+    }
+
     /// The markers of a project as the screen shows them, sorted by time.
     static func shownMarkers(_ state: ProjectState) -> [StudioMarker] {
-        (state.markers ?? []).sorted { $0.time < $1.time }.map { StudioMarker(id: $0.id, time: $0.time) }
+        (state.markers ?? []).sorted { $0.time < $1.time }.map { StudioMarker(id: $0.id, time: $0.time, name: $0.name) }
     }
 }

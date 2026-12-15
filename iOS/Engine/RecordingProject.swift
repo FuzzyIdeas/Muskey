@@ -91,6 +91,8 @@ struct ProjectName: Codable, Equatable, Sendable {
 struct ProjectMarker: Codable, Equatable, Sendable {
     var id: UUID
     var time: Double
+    /// The name given to it in the session view, nil for a marker known by its number.
+    var name: String? = nil
 }
 
 /// A part of a clip that is heard.

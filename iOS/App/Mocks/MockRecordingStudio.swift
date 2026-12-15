@@ -110,7 +110,8 @@ final class MockRecordingStudio: RecordingStudio {
             bpm = 92
             storedDuration = 3120
             addLane("First take", 0 ... 3120, seed: 7, fresh: false)
-            markers = [62, 522, 1102].map { StudioMarker(id: UUID(), time: $0) }
+            let marks: [(TimeInterval, String?)] = [(62, nil), (522, "Slow blues"), (1102, nil)]
+            markers = marks.map { StudioMarker(id: UUID(), time: $0.0, name: $0.1) }
             anchor = 0
             unsaved = false
         case "markers":
@@ -415,6 +416,13 @@ final class MockRecordingStudio: RecordingStudio {
     func removeMarker(_ id: UUID) {
         guard markers.contains(where: { $0.id == id }) else { return }
         markers.removeAll { $0.id == id }
+        unsaved = true
+    }
+
+    func nameMarker(_ id: UUID, _ name: String) {
+        guard let index = markers.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        markers[index].name = trimmed.isEmpty ? nil : trimmed
         unsaved = true
     }
 

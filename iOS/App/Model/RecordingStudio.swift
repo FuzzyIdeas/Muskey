@@ -56,6 +56,9 @@ struct StudioMarker: Identifiable, Equatable, Sendable {
     let id: UUID
     /// Seconds from the start of the recording.
     var time: TimeInterval
+    /// The name given to it, nil for a marker known by its number. A part with no name shows the name of the first
+    /// named marker in it.
+    var name: String? = nil
 }
 
 /// A track of a long recording: a kept part, or the kept parts that Join made into one track, which play and save one
@@ -249,6 +252,8 @@ protocol RecordingStudio: AnyObject, Observable, SessionAlbumStudio {
     @discardableResult
     func addMarker(at time: TimeInterval) -> StudioMarker?
     func removeMarker(_ id: UUID)
+    /// Names a marker. An empty name takes the name away.
+    func nameMarker(_ id: UUID, _ name: String)
 
     // MARK: Saving
 

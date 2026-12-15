@@ -1,11 +1,15 @@
 import SwiftUI
 
 // The session view: a long recording as lines of waveform that scroll, opened from the recording screen. A pinch changes
-// how much time each line holds and keeps the time under the fingers in place. A tap on a part enables or disables it,
-// the handles at the ends of the enabled parts move them, the kind pills turn whole kinds on and off, and the
+// how much time each line holds and keeps the time under the fingers in place, and turning the iPhone sideways keeps
+// the time per point, so the lines get longer. A tap on a part enables or disables it, the handles at the ends of the
+// enabled parts move them with a loupe of quarter seconds, and a range across lines enables or disables everything in
+// it. The kind pills turn whole kinds on and off, and their menu moves the playhead to the next part of the kind. The
 // sensitivity bars sort the recording again while the lines show it. Each enabled part is a track, Join makes
-// neighbouring tracks one, and tracks and parts can be named where they show. Parts and tracks play on their own, and
-// the whole recording plays as it is or with only its enabled parts.
+// neighbouring tracks one, and tracks, parts and markers can be named where they show; a part with no name shows the
+// name of its first named marker. Parts and tracks play on their own, and the whole recording plays as it is or with
+// only its enabled parts, which is also what the lines show with Enabled. The strip on the right is the whole
+// recording, and a drag on it scrolls the lines.
 
 /// What the lines draw, worked out once each time the recording's sound changes rather than for every line.
 struct SessionSnapshot: Equatable {
@@ -17,12 +21,16 @@ struct SessionSnapshot: Equatable {
     var regions: [ClosedRange<Double>] = []
     var tracks: [StudioTrack] = []
     var totals: [SoundKind: Double] = [:]
+    /// Where the recording's time sits on the lines.
+    var map = SessionMap()
 
     init() {}
 
-    init(analysis: RecordingAnalysis?, tracks: [StudioTrack], duration: Double) {
+    /// `enabled` is the time that the lines show alone, nil for all of it.
+    init(analysis: RecordingAnalysis?, tracks: [StudioTrack], duration: Double, enabled: [ClosedRange<Double>]? = nil) {
         self.duration = duration
         self.tracks = tracks
+        map = enabled.map { SessionMap(enabled: $0, duration: duration) } ?? SessionMap(duration: duration)
         guard let analysis else { return }
         kinds = analysis.kinds()
         included = analysis.included()
@@ -54,12 +62,14 @@ enum SessionScope: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// A name being typed where its track or part shows.
+/// A name being typed where its track, part or marker shows.
 struct SessionEditing: Equatable {
     var track: Bool
-    /// The start of the track or the part.
+    /// The start of the track or the part, or the marker's time.
     var time: Double
     var text: String
+    /// The marker being named, nil for a track or a part.
+    var marker: UUID? = nil
 }
 
 /// An end of an enabled part that a finger moves, and where the finger has it.
@@ -79,6 +89,25 @@ struct SessionDrag: Equatable {
     }
 }
 
+/// An end of the range that a finger moves, and where the finger has it.
+struct SessionRangeDrag: Equatable {
+    var start: Bool
+    var time: Double
+}
+
+/// The edge that the loupe magnifies: an end of an enabled part, found again by its time after each move, or an end
+/// of the range.
+enum SessionLoupe: Equatable {
+    case part(start: Bool, time: Double)
+    case range(start: Bool)
+
+    var start: Bool {
+        switch self {
+        case let .part(start, _), let .range(start): start
+        }
+    }
+}
+
 @MainActor @Observable
 final class SessionState {
     let studio: RecordingStudio
@@ -89,12 +118,21 @@ final class SessionState {
     var playing: SessionPlaying?
     var editing: SessionEditing?
     var drag: SessionDrag?
+    /// The range that Enable and Disable change, nil while none shows.
+    var range: ClosedRange<Double>?
+    var rangeDrag: SessionRangeDrag?
+    var loupe: SessionLoupe?
     /// Where a finger moving the playhead has it.
     var scrub: Double?
     var scroll = ScrollPosition(idType: Int.self)
     var offset: CGFloat = 0
     var viewport: CGFloat = 600
     var width: CGFloat = 390
+    /// Shorter lines of waveform, for an iPhone held sideways.
+    var compact = false
+    /// Where the recording's time sits on the lines, as the screen worked it out for its latest look. The screen sets
+    /// it before the lines read it, every time it works out what they draw.
+    @ObservationIgnored var map = SessionMap()
     /// When a finger last scrolled the lines, which pauses the lines following the playhead for a while.
     @ObservationIgnored var scrolledAt = Date.distantPast
     @ObservationIgnored var pinchStart: (seconds: Double, time: Double, y: CGFloat)?
@@ -103,15 +141,21 @@ final class SessionState {
     @ObservationIgnored var pinchedAt = Date.distantPast
     var pinchedLately: Bool { Date().timeIntervalSince(pinchedAt) < 0.5 }
 
+    /// The shortest and longest line on an upright iPhone; a wider screen holds more on each line.
     static let minSeconds = 10.0
     static let maxSeconds = 480.0
     static let inset: CGFloat = 16
-    static let rowHeight: CGFloat = 104
-    static let barTop: CGFloat = 24
-    static let barHeight: CGFloat = 40
-    static var baseline: CGFloat { barTop + barHeight + 2 }
+    /// The width kept on the right of the lines for the strip of kinds.
+    static let strip: CGFloat = 14
+    /// The lines' width on an upright iPhone, which the limits of `lineSeconds` are written for.
+    static let referenceLine: CGFloat = 390 - 2 * inset - strip
+
+    var rowHeight: CGFloat { compact ? 88 : 104 }
+    var barTop: CGFloat { compact ? 20 : 24 }
+    var barHeight: CGFloat { compact ? 32 : 40 }
+    var baseline: CGFloat { barTop + barHeight + 2 }
     /// Where the track pills sit, inside the line's own height so that a tap on one never reaches the next line.
-    static var labelTop: CGFloat { baseline + 12 }
+    var labelTop: CGFloat { baseline + 12 }
 
     init(studio: RecordingStudio) {
         self.studio = studio
@@ -124,51 +168,160 @@ final class SessionState {
     }
 
     var lane: UUID? { studio.selectedLane ?? studio.lanes.first?.id }
-    var lineWidth: CGFloat { max(1, width - 2 * Self.inset) }
-    func lineCount(_ duration: Double) -> Int { max(1, Int((duration / lineSeconds).rounded(.up))) }
+    var lineWidth: CGFloat { max(1, width - 2 * Self.inset - Self.strip) }
+    func lineCount(_ shownDuration: Double) -> Int { max(1, Int((shownDuration / lineSeconds).rounded(.up))) }
 
-    func x(_ time: Double, line: Int) -> CGFloat {
-        Self.inset + CGFloat((time - Double(line) * lineSeconds) / lineSeconds) * lineWidth
+    /// `seconds` inside the limits, which grow with the lines' width.
+    func limited(_ seconds: Double) -> Double {
+        let scale = Double(lineWidth / Self.referenceLine)
+        return min(Self.maxSeconds * scale, max(Self.minSeconds * scale, seconds))
     }
 
-    /// The time at a point of the lines, in the coordinate space "lines".
-    func time(at point: CGPoint, duration: Double) -> Double {
-        let line = max(0, Int(point.y / Self.rowHeight))
+    /// The x of a point along the lines, on its line.
+    func shownX(_ shown: Double, line: Int) -> CGFloat {
+        Self.inset + CGFloat((shown - Double(line) * lineSeconds) / lineSeconds) * lineWidth
+    }
+
+    /// The x of a second of the recording, on its line.
+    func x(_ time: Double, line: Int) -> CGFloat { shownX(map.shown(time), line: line) }
+
+    /// The point along the lines at a point of the coordinate space "lines".
+    func shownTime(at point: CGPoint) -> Double {
+        let line = max(0, Int(point.y / rowHeight))
         let fraction = min(1, max(0, Double((point.x - Self.inset) / lineWidth)))
-        return min(duration, max(0, (Double(line) + fraction) * lineSeconds))
+        return min(map.duration, max(0, (Double(line) + fraction) * lineSeconds))
     }
 
-    /// The line that an edge at `time` shows on: an end exactly between two lines shows at the end of the first.
-    func line(of time: Double, end: Bool = false) -> Int {
-        let line = Int(time / lineSeconds)
-        if end, line > 0, abs(Double(line) * lineSeconds - time) < 1e-9 { return line - 1 }
+    /// The second of the recording at a point of the coordinate space "lines".
+    func time(at point: CGPoint) -> Double { map.time(shownTime(at: point)) }
+
+    /// The line of a point along the lines: one exactly between two lines shows at the end of the first when `end`.
+    func line(shown: Double, end: Bool = false) -> Int {
+        let line = Int(shown / lineSeconds)
+        if end, line > 0, abs(Double(line) * lineSeconds - shown) < 1e-9 { return line - 1 }
         return line
     }
 
+    /// The line that a second of the recording shows on: an end exactly between two lines shows at the end of the first.
+    func line(of time: Double, end: Bool = false) -> Int { line(shown: map.shown(time), end: end) }
+
     static func snap(_ time: Double) -> Double { (time / RecordingAnalysis.cell).rounded() * RecordingAnalysis.cell }
+
+    /// The second of the recording at the top of the lines on screen.
+    var topTime: Double { map.time(Double(offset / rowHeight) * lineSeconds) }
+
+    /// Scrolls so that the line of `time` is at the top, once the lines were laid out again.
+    func keepAtTop(_ time: Double) {
+        let y = CGFloat(line(of: time)) * rowHeight
+        Task { @MainActor in self.scroll.scrollTo(y: max(0, y)) }
+    }
+
+    // MARK: Size
+
+    /// The lines' size changed: a wider screen keeps the time per point, so its lines hold more.
+    func resize(_ size: CGSize) {
+        viewport = size.height
+        guard abs(size.width - width) > 0.5 else { return }
+        let top = topTime, old = lineWidth
+        width = size.width
+        lineSeconds = limited(lineSeconds * Double(lineWidth / old))
+        keepAtTop(top)
+    }
+
+    func setCompact(_ new: Bool) {
+        guard new != compact else { return }
+        let top = topTime
+        compact = new
+        keepAtTop(top)
+    }
 
     // MARK: Pinch
 
-    func pinchChanged(_ magnification: CGFloat, at location: CGPoint, duration: Double) {
+    func pinchChanged(_ magnification: CGFloat, at location: CGPoint) {
         pinchedAt = Date()
         if pinchStart == nil {
-            pinchStart = (lineSeconds, time(at: CGPoint(x: location.x, y: location.y + offset), duration: duration), location.y)
+            pinchStart = (lineSeconds, shownTime(at: CGPoint(x: location.x, y: location.y + offset)), location.y)
         }
         guard let start = pinchStart else { return }
-        var seconds = min(Self.maxSeconds, max(Self.minSeconds, start.seconds / Double(max(0.05, magnification))))
+        var seconds = start.seconds / Double(max(0.05, magnification))
         // Steps keep the lines from being laid out again for every point of the pinch.
-        seconds = seconds < 60 ? (seconds * 2).rounded() / 2 : (seconds / 2).rounded() * 2
+        seconds = limited(seconds < 60 ? (seconds * 2).rounded() / 2 : (seconds / 2).rounded() * 2)
         guard seconds != lineSeconds else { return }
         lineSeconds = seconds
         // The time under the fingers stays on the line under them.
         let row = (start.time / seconds).rounded(.down)
-        let target = CGFloat(row) * Self.rowHeight + Self.barTop + Self.barHeight / 2 - start.y
+        let target = CGFloat(row) * rowHeight + barTop + barHeight / 2 - start.y
         Task { @MainActor in self.scroll.scrollTo(y: max(0, target)) }
     }
 
     func pinchEnded() {
         pinchStart = nil
         pinchedAt = Date()
+    }
+
+    // MARK: Strip
+
+    /// The time along the lines on screen, from the top line to the bottom one.
+    var onScreen: ClosedRange<Double> {
+        let top = Double(offset / rowHeight) * lineSeconds
+        let bottom = Double((offset + viewport) / rowHeight) * lineSeconds
+        return min(top, map.duration) ... min(max(top, bottom), map.duration)
+    }
+
+    /// A finger on the strip at `fraction` of its height: the lines scroll so that the line there is in the middle.
+    func scrollStrip(to fraction: Double) {
+        scrolledAt = Date()
+        let shown = min(1, max(0, fraction)) * map.duration
+        let line = CGFloat(self.line(shown: shown))
+        let content = CGFloat(lineCount(map.duration)) * rowHeight + 24
+        let target = line * rowHeight + rowHeight / 2 - viewport / 2
+        scroll.scrollTo(y: max(0, min(target, content - viewport)))
+    }
+
+    // MARK: Range
+
+    /// The range as it shows, with the end that a finger moves where the finger has it.
+    var shownRange: ClosedRange<Double>? {
+        guard let range else { return nil }
+        guard let rangeDrag else { return range }
+        return Self.moved(range, start: rangeDrag.start, to: rangeDrag.time)
+    }
+
+    /// `range` with one end at `time`, the ends swapped when that end passed the other, and a quarter second at least.
+    static func moved(_ range: ClosedRange<Double>, start: Bool, to time: Double) -> ClosedRange<Double> {
+        let other = start ? range.upperBound : range.lowerBound
+        let low = min(time, other), high = max(time, other)
+        return low ... max(high, low + RecordingAnalysis.cell)
+    }
+
+    /// A tap on the lines while a range shows: the nearer end of the range comes there.
+    func moveRange(to time: Double) {
+        guard let range else { return }
+        let time = Self.snap(time)
+        let start = abs(time - range.lowerBound) < abs(time - range.upperBound)
+        Haptics.tick()
+        self.range = Self.moved(range, start: start, to: time)
+        if loupe != nil { loupe = .range(start: start) }
+    }
+
+    func startRange(_ part: RecordingAnalysis.Piece) {
+        Haptics.tap()
+        range = part.range
+        loupe = nil
+    }
+
+    func closeRange() {
+        range = nil
+        rangeDrag = nil
+        if case .range = loupe { loupe = nil }
+    }
+
+    /// Enables or disables everything in the range, and closes it.
+    func applyRange(enabled: Bool) {
+        guard let range, let lane else { return }
+        Haptics.tap()
+        studio.setPart(of: lane, range, kept: enabled)
+        closeRange()
     }
 
     // MARK: Playing
@@ -210,32 +363,61 @@ final class SessionState {
         togglePlay(kept: kept)
     }
 
+    /// Next for a kind: the playhead moves to the start of the next part of that kind, and keeps playing from there
+    /// when it played.
+    func jump(to time: Double) {
+        if studio.state == .playing {
+            play(from: time, kept: studio.kept)
+        } else {
+            Haptics.tap()
+            studio.seek(to: time)
+        }
+        reveal(time)
+    }
+
+    /// Scrolls to the line of `time` when it is off screen.
+    func reveal(_ time: Double) {
+        let top = CGFloat(line(of: time)) * rowHeight
+        guard top < offset || top + rowHeight > offset + viewport else { return }
+        withAnimation(.easeInOut(duration: 0.35)) { scroll.scrollTo(y: max(0, top - rowHeight)) }
+    }
+
     /// Scrolls to the playhead's line while it plays, unless a finger scrolled in the last few seconds.
     func follow(_ time: Double) {
         guard Date().timeIntervalSince(scrolledAt) > 4 else { return }
-        let top = CGFloat(Int(time / lineSeconds)) * Self.rowHeight
-        guard top < offset || top + Self.rowHeight > offset + viewport else { return }
-        withAnimation(.easeInOut(duration: 0.35)) { scroll.scrollTo(y: max(0, top - Self.rowHeight)) }
+        reveal(time)
     }
 }
 
 struct SessionScreen: View {
     @State private var state: SessionState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     init(studio: RecordingStudio) {
         _state = State(initialValue: SessionState(studio: studio))
     }
 
+    /// What the lines draw, with the map that the lines then read from the state.
+    private func makeSnapshot() -> SessionSnapshot {
+        let studio = state.studio
+        let snapshot = SessionSnapshot(analysis: state.lane.flatMap { studio.analysis(of: $0) }, tracks: studio.tracks,
+                                       duration: studio.duration, enabled: state.scope == .enabled ? studio.kept : nil)
+        state.map = snapshot.map
+        return snapshot
+    }
+
     var body: some View {
         let studio = state.studio
-        let duration = studio.duration
-        let snapshot = SessionSnapshot(analysis: state.lane.flatMap { studio.analysis(of: $0) }, tracks: studio.tracks, duration: duration)
+        let snapshot = makeSnapshot()
         VStack(spacing: 0) {
-            SessionTopRow(state: state, name: studio.name, duration: duration) { dismiss() }
+            SessionTopRow(state: state, snapshot: snapshot, name: studio.name, duration: snapshot.duration) { dismiss() }
                 .padding(.horizontal, 16)
-            SessionKinds(state: state, snapshot: snapshot)
-                .padding(.top, 6)
+            if !state.compact {
+                SessionKinds(state: state, snapshot: snapshot)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+            }
             if state.showSensitivity {
                 SensitivityBars(studio: studio)
                     .padding(.horizontal, 16)
@@ -243,37 +425,53 @@ struct SessionScreen: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
             SessionLines(state: state, snapshot: snapshot)
-                .padding(.top, 8)
+                .padding(.top, state.compact ? 4 : 8)
             SessionBottomRow(state: state, snapshot: snapshot)
                 .padding(.horizontal, 16)
-                .padding(.bottom, 8)
+                .padding(.bottom, state.compact ? 4 : 8)
         }
         .background(Theme.background.ignoresSafeArea())
         .animation(.easeOut(duration: 0.25), value: state.showSensitivity)
+        .animation(.snappy(duration: 0.25), value: state.range != nil)
         .onChange(of: studio.state) { _, new in
             if new != .playing { state.playing = nil }
         }
+        .onChange(of: state.scope) {
+            state.loupe = nil
+            state.closeRange()
+            state.keepAtTop(state.studio.position)
+        }
+        .onChange(of: verticalSizeClass, initial: true) { _, new in state.setCompact(new == .compact) }
+        .onAppear { OrientationLock.allow("session") }
+        .onDisappear { OrientationLock.disallow("session") }
         .tint(Theme.honeyText)
     }
 }
 
-/// ✕, the recording's name and its length, and the button that shows the sensitivity bars.
+/// ✕, the recording's name and its length, and the button that shows the sensitivity bars. On an iPhone held
+/// sideways the kind pills take the place of the name, so the lines keep more of the height.
 private struct SessionTopRow: View {
     let state: SessionState
+    let snapshot: SessionSnapshot
     let name: String
     let duration: Double
     let close: () -> Void
 
     var body: some View {
         ZStack {
-            HStack(spacing: 8) {
-                Text(name)
-                    .font(Theme.font(17, .heavy))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-                Pill(text: timeText(duration))
+            if state.compact {
+                SessionKinds(state: state, snapshot: snapshot)
+                    .padding(.horizontal, 56)
+            } else {
+                HStack(spacing: 8) {
+                    Text(name)
+                        .font(Theme.font(17, .heavy))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                    Pill(text: timeText(duration))
+                }
+                .padding(.horizontal, 56)
             }
-            .padding(.horizontal, 56)
             HStack {
                 GlassRoundButton(systemImage: "xmark", label: "Close", action: close)
                     .accessibilityIdentifier("session-close")
@@ -292,7 +490,7 @@ private struct SessionTopRow: View {
 }
 
 /// A pill for each kind with its icon, its name and how long the recording has of it, which turns the whole kind on or
-/// off.
+/// off. Its menu moves the playhead to the next part of the kind.
 private struct SessionKinds: View {
     let state: SessionState
     let snapshot: SessionSnapshot
@@ -301,13 +499,16 @@ private struct SessionKinds: View {
         let kept = state.studio.keptKinds
         HStack(spacing: 6) {
             ForEach(SoundKind.allCases, id: \.self) { kind in
-                KindPill(kind: kind, seconds: snapshot.totals[kind] ?? 0, on: kept.contains(kind)) {
+                // The playhead is read when Next is chosen: the screen isn't drawn again for each move of the playhead.
+                let next: (() -> Void)? = snapshot.parts.contains { $0.kind == kind } ? {
+                    if let time = snapshot.nextPart(of: kind, after: state.studio.position) { state.jump(to: time) }
+                } : nil
+                KindPill(kind: kind, seconds: snapshot.totals[kind] ?? 0, on: kept.contains(kind), next: next) {
                     Haptics.tick()
                     state.studio.setKept(kind, !kept.contains(kind))
                 }
             }
         }
-        .padding(.horizontal, 16)
     }
 }
 
@@ -315,6 +516,8 @@ private struct KindPill: View {
     let kind: SoundKind
     let seconds: Double
     let on: Bool
+    /// Moves the playhead to the next part of the kind, nil when the recording has none.
+    let next: (() -> Void)?
     let action: () -> Void
 
     var body: some View {
@@ -343,20 +546,51 @@ private struct KindPill: View {
             .contentShape(.rect(cornerRadius: 14))
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            if let next {
+                Button("Next \(kind.title)", systemImage: "arrow.right.to.line", action: next)
+            }
+        }
         .accessibilityLabel("\(kind.title), \(timeText(seconds))")
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityIdentifier("session-kind-\(kind.rawValue)")
+        .modifier(NextAction(name: "Next \(kind.title)", action: next))
     }
 }
 
-/// All or Enabled, Play, and the playhead's time.
+/// The Next action of a kind pill for VoiceOver, only while the recording has a part of that kind.
+private struct NextAction: ViewModifier {
+    let name: String
+    let action: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        if let action {
+            content.accessibilityAction(named: name, action)
+        } else {
+            content
+        }
+    }
+}
+
+/// All or Enabled, Play, and the playhead's time. While a range shows: the range's ends, Disable, Enable and ✕.
 private struct SessionBottomRow: View {
     @Bindable var state: SessionState
     let snapshot: SessionSnapshot
 
     var body: some View {
+        Group {
+            if let range = state.shownRange {
+                rangeRow(range)
+            } else {
+                playRow
+            }
+        }
+        .frame(height: state.compact ? 52 : 64)
+    }
+
+    private var playRow: some View {
         let studio = state.studio
-        HStack(spacing: 12) {
+        return HStack(spacing: 12) {
             Picker("Play", selection: $state.scope) {
                 ForEach(SessionScope.allCases) { Text($0.rawValue).tag($0) }
             }
@@ -377,7 +611,7 @@ private struct SessionBottomRow: View {
                 Image(systemName: studio.state == .playing ? "pause.fill" : "play.fill")
                     .symbolFont(20, .semibold)
                     .foregroundStyle(Color(Theme.honeyInk))
-                    .frame(width: 56, height: 56)
+                    .frame(width: state.compact ? 48 : 56, height: state.compact ? 48 : 56)
                     .background(Color(Theme.honey), in: .circle)
                     .contentShape(.circle)
             }
@@ -385,47 +619,107 @@ private struct SessionBottomRow: View {
             .accessibilityLabel(studio.state == .playing ? "Pause" : "Play")
             .accessibilityIdentifier("session-play")
         }
-        .frame(height: 64)
+    }
+
+    private func rangeRow(_ range: ClosedRange<Double>) -> some View {
+        HStack(spacing: 8) {
+            GlassRoundButton(systemImage: "xmark", label: "Close range") {
+                Haptics.tap()
+                state.closeRange()
+            }
+            .accessibilityIdentifier("session-range-close")
+            Pill(text: "\(timeText(range.lowerBound)) to \(timeText(range.upperBound))")
+                .accessibilityIdentifier("session-range-times")
+            Spacer(minLength: 0)
+            RangeButton(title: "Disable", tint: Theme.fill, ink: Theme.ink, identifier: "session-range-disable") {
+                state.applyRange(enabled: false)
+            }
+            RangeButton(title: "Enable", tint: Color(Theme.honey), ink: Color(Theme.honeyInk), identifier: "session-range-enable") {
+                state.applyRange(enabled: true)
+            }
+        }
+        .transition(.opacity)
     }
 }
 
-/// The lines, each holding `lineSeconds` of the recording, in a scroll view that a pinch zooms.
+private struct RangeButton: View {
+    let title: String
+    let tint: Color
+    let ink: Color
+    let identifier: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .themeFont(15, .semibold)
+                .foregroundStyle(ink)
+                .padding(.horizontal, 16)
+                .frame(height: 44)
+                .background(tint, in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+/// The lines, each holding `lineSeconds` of the recording, in a scroll view that a pinch zooms, with the strip of
+/// kinds on the right and the loupe over the bottom of the lines while it shows.
 private struct SessionLines: View {
     @Bindable var state: SessionState
     let snapshot: SessionSnapshot
 
     var body: some View {
-        let count = state.lineCount(snapshot.duration)
+        let count = state.lineCount(snapshot.map.duration)
         ScrollView(.vertical) {
             LazyVStack(spacing: 0) {
                 ForEach(0 ..< count, id: \.self) { line in
                     SessionLine(state: state, snapshot: snapshot, line: line)
-                        .frame(height: SessionState.rowHeight)
+                        .frame(height: state.rowHeight)
                         .id(line)
                 }
             }
-            .overlay(alignment: .topLeading) { SessionPlayhead(state: state, duration: snapshot.duration) }
+            .overlay(alignment: .topLeading) { SessionPlayhead(state: state, snapshot: snapshot) }
             // The playhead is inside the space too, so its slide reads the same times as the handles.
             .coordinateSpace(.named("lines"))
             .padding(.bottom, 24)
         }
         .scrollPosition($state.scroll)
         // A handle or the playhead that a hold picked up takes the finger from the lines until it lifts.
-        .scrollDisabled(state.drag != nil || state.scrub != nil)
+        .scrollDisabled(state.drag != nil || state.scrub != nil || state.rangeDrag != nil)
         .accessibilityIdentifier("session-lines")
         .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y + $0.contentInsets.top }) { _, y in state.offset = y }
         .onScrollPhaseChange { _, phase in
             if phase == .interacting { state.scrolledAt = Date() }
         }
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-            state.width = size.width
-            state.viewport = size.height
-        }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in state.resize(size) }
         .simultaneousGesture(
             MagnifyGesture()
-                .onChanged { value in state.pinchChanged(value.magnification, at: value.startLocation, duration: snapshot.duration) }
+                .onChanged { value in state.pinchChanged(value.magnification, at: value.startLocation) }
                 .onEnded { _ in state.pinchEnded() }
         )
+        .overlay(alignment: .trailing) {
+            SessionStrip(state: state, snapshot: snapshot)
+                .padding(.vertical, 6)
+        }
+        .overlay {
+            if !snapshot.map.whole, snapshot.map.duration <= 0 {
+                Text("No enabled parts")
+                    .themeFont(15, .semibold)
+                    .foregroundStyle(Theme.muted)
+                    .accessibilityIdentifier("session-empty")
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if state.loupe != nil {
+                SessionLoupeCard(state: state, snapshot: snapshot)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 6)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy(duration: 0.25), value: state.loupe != nil)
         .task(id: state.studio.state) {
             while state.studio.state == .playing, !Task.isCancelled {
                 state.follow(state.studio.position)
@@ -436,30 +730,54 @@ private struct SessionLines: View {
 }
 
 /// One line: the bars in the colour of their kind (faint where disabled), a thick line under the enabled time, the
-/// parts that a tap enables or disables, the handles at the ends of the enabled parts, and the names of the tracks and
-/// parts that start on it.
+/// parts that a tap enables or disables, the handles at the ends of the enabled parts, the markers, the range, the
+/// marks where disabled time was taken out, and the names of the tracks and parts that start on it.
 private struct SessionLine: View {
     let state: SessionState
     let snapshot: SessionSnapshot
     let line: Int
 
     var body: some View {
+        let map = snapshot.map
         let seconds = state.lineSeconds
-        let from = Double(line) * seconds, to = min(snapshot.duration, from + seconds)
+        let from = Double(line) * seconds, to = min(map.duration, from + seconds)
+        let pieces = map.pieces(from: from, to: to)
         let columns = max(1, Int(state.lineWidth / 3.2))
-        let peaks = state.studio.peaks(lane: nil, columns: columns, in: from ... (from + seconds))
+        let peaks = pieces.map { piece in
+            state.studio.peaks(lane: nil, columns: max(1, Int((piece.length / seconds * Double(columns)).rounded())), in: piece.range)
+        }
         let drag = state.drag
-        let parts = snapshot.parts.filter { $0.range.upperBound > from && $0.range.lowerBound < to }
+        let range = state.shownRange
+        let markers = shownMarkers()
+        let parts = snapshot.parts.filter { part in
+            let a = map.shown(part.range.lowerBound), b = map.shown(part.range.upperBound)
+            return b > from + 1e-9 && a < to - 1e-9 && b - a > 1e-6
+        }
         ZStack(alignment: .topLeading) {
             Canvas { context, _ in
-                draw(&context, peaks: peaks, from: from, to: to, columns: columns, drag: drag)
+                draw(&context, pieces: pieces, peaks: peaks, columns: columns, drag: drag, range: range, markers: markers.map { $0.marker })
             }
             ForEach(parts, id: \.range) { part in
                 partTarget(part, from: from, to: to)
             }
+            if !map.whole {
+                ForEach(gaps(from: from, to: to), id: \.at) { gap in
+                    SessionGapMark(state: state, snapshot: snapshot, gap: gap)
+                        .position(x: state.shownX(gap.at, line: line), y: state.barTop + state.barHeight / 2)
+                }
+            }
             ForEach(edges(from: from, to: to), id: \.id) { edge in
-                SessionHandle(state: state, region: edge.region, start: edge.start, duration: snapshot.duration)
-                    .position(x: state.x(edge.time, line: line), y: SessionState.baseline)
+                SessionHandle(state: state, snapshot: snapshot, region: edge.region, start: edge.start)
+                    .position(x: state.x(edge.time, line: line), y: state.baseline)
+            }
+            if let range {
+                ForEach([true, false], id: \.self) { start in
+                    let time = start ? range.lowerBound : range.upperBound
+                    if state.line(of: time, end: !start) == line {
+                        SessionRangeHandle(state: state, snapshot: snapshot, start: start)
+                            .position(x: state.x(time, line: line), y: state.baseline)
+                    }
+                }
             }
             SessionLabelRow {
                 ForEach(snapshot.tracks.filter { state.line(of: $0.range.lowerBound) == line }) { track in
@@ -467,10 +785,13 @@ private struct SessionLine: View {
                         .layoutValue(key: SessionLabelX.self, value: max(SessionState.inset, state.x(track.range.lowerBound, line: line) + 8))
                 }
             }
-            .padding(.trailing, SessionState.inset)
-            .offset(y: SessionState.labelTop)
-            ForEach(parts.filter { state.line(of: $0.range.lowerBound) == line && $0.range.lowerBound >= from }, id: \.range) { part in
-                partLabel(part)
+            .padding(.trailing, SessionState.inset + SessionState.strip)
+            .offset(y: state.labelTop)
+            ForEach(parts.filter { state.line(of: $0.range.lowerBound) == line && map.shown($0.range.lowerBound) >= from - 1e-9 }, id: \.range) { part in
+                partLabel(part, markers: markers)
+            }
+            ForEach(markers) { item in
+                markerFlag(item.marker, number: item.number)
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -478,60 +799,91 @@ private struct SessionLine: View {
 
     // MARK: Drawing
 
-    private func draw(_ context: inout GraphicsContext, peaks: [Float], from: Double, to: Double, columns: Int, drag: SessionDrag?) {
-        let step = state.lineSeconds / Double(columns)
-        let pitch = state.lineWidth / CGFloat(columns)
-        let bar = max(1, pitch * 0.62)
-        let bottom = SessionState.barTop + SessionState.barHeight
+    private func draw(_ context: inout GraphicsContext, pieces: [SessionMap.Segment], peaks: [[Float]], columns: Int,
+                      drag: SessionDrag?, range: ClosedRange<Double>?, markers: [StudioMarker]) {
+        let bar = max(1, state.lineWidth / CGFloat(columns) * 0.62)
+        let bottom = state.barTop + state.barHeight
         let change = drag?.change
         let enabled = { (t: Double) -> Bool in
             if let change, change.range.contains(t) { return change.enabled }
             return snapshot.enabled(at: t)
         }
-        for c in 0 ..< min(columns, peaks.count) {
-            let peak = peaks[c]
-            let mid = from + (Double(c) + 0.5) * step
-            guard peak >= 0, mid <= to else { break }
-            let height = max(1.5, CGFloat(peak) * SessionState.barHeight)
-            let x = SessionState.inset + CGFloat(c) * pitch + (pitch - bar) / 2
-            let color = snapshot.kind(at: mid).color
-            context.fill(Path(roundedRect: CGRect(x: x, y: bottom - height, width: bar, height: height), cornerRadius: bar / 2),
-                         with: .color(enabled(mid) ? color : color.opacity(0.28)))
+        // The range: a band behind the bars.
+        if let range {
+            for piece in pieces {
+                let low = max(piece.range.lowerBound, range.lowerBound), high = min(piece.range.upperBound, range.upperBound)
+                guard high > low else { continue }
+                let x0 = state.x(low, line: line), x1 = state.x(high, line: line)
+                context.fill(Path(roundedRect: CGRect(x: x0, y: state.barTop - 6, width: x1 - x0, height: state.barHeight + 14), cornerRadius: 6),
+                             with: .color(Theme.ink.opacity(0.08)))
+            }
+        }
+        for (piece, levels) in zip(pieces, peaks) {
+            let count = levels.count
+            guard count > 0 else { continue }
+            let x0 = state.shownX(piece.start, line: line), width = state.shownX(piece.end, line: line) - x0
+            let pitch = width / CGFloat(count), step = piece.length / Double(count)
+            for c in 0 ..< count {
+                let peak = levels[c]
+                guard peak >= 0 else { break }
+                let mid = piece.range.lowerBound + (Double(c) + 0.5) * step
+                let height = max(1.5, CGFloat(peak) * state.barHeight)
+                let x = x0 + CGFloat(c) * pitch + (pitch - bar) / 2
+                let color = snapshot.kind(at: mid).color
+                context.fill(Path(roundedRect: CGRect(x: x, y: bottom - height, width: bar, height: height), cornerRadius: bar / 2),
+                             with: .color(enabled(mid) ? color : color.opacity(0.28)))
+            }
+        }
+        // The markers: a thin line through the bars, under the marker's number.
+        for marker in markers {
+            let x = state.x(marker.time, line: line)
+            context.fill(Path(CGRect(x: x - 0.5, y: state.barTop - 2, width: 1, height: state.barHeight + 4)),
+                         with: .color(Theme.muted.opacity(0.45)))
         }
         // The line under the bars: thick and honey under the enabled time, thin under the rest, with a gap where a part
         // ends and the next one starts.
-        var t = from
         let cell = RecordingAnalysis.cell
-        while t < to - 1e-9 {
-            let on = enabled(t + cell / 2)
-            var end = t + cell
-            while end < to - 1e-9, enabled(end + cell / 2) == on, !snapshot.parts.contains(where: { abs($0.range.lowerBound - end) < 1e-9 }) {
-                end += cell
+        for piece in pieces {
+            var t = piece.range.lowerBound
+            let to = piece.range.upperBound
+            while t < to - 1e-9 {
+                let on = enabled(t + cell / 2)
+                var end = t + cell
+                while end < to - 1e-9, enabled(end + cell / 2) == on, !snapshot.parts.contains(where: { abs($0.range.lowerBound - end) < 1e-9 }) {
+                    end += cell
+                }
+                end = min(end, to)
+                let x0 = state.x(t, line: line) + 1, x1 = state.x(end, line: line) - 1
+                if x1 > x0 {
+                    let height: CGFloat = on ? 3 : 1.5
+                    context.fill(Path(roundedRect: CGRect(x: x0, y: state.baseline - height / 2, width: x1 - x0, height: height),
+                                      cornerRadius: height / 2),
+                                 with: .color(on ? Color(Theme.honey) : Theme.muted.opacity(0.3)))
+                }
+                t = end
             }
-            end = min(end, to)
-            let x0 = state.x(t, line: line) + 1, x1 = state.x(end, line: line) - 1
-            if x1 > x0 {
-                let height: CGFloat = on ? 3 : 1.5
-                context.fill(Path(roundedRect: CGRect(x: x0, y: SessionState.baseline - height / 2, width: x1 - x0, height: height),
-                                  cornerRadius: height / 2),
-                             with: .color(on ? Color(Theme.honey) : Theme.muted.opacity(0.3)))
-            }
-            t = end
         }
     }
 
     // MARK: Parts
 
-    /// A tap enables or disables the part, and a long press offers to play or name it.
+    /// A tap enables or disables the part, or moves the nearer end of the range there while one shows, and a long press
+    /// offers to play or name it.
     private func partTarget(_ part: RecordingAnalysis.Piece, from: Double, to: Double) -> some View {
-        let x0 = state.x(max(part.range.lowerBound, from), line: line)
-        let x1 = state.x(min(part.range.upperBound, to), line: line)
-        let name = state.studio.partName(part.range)
+        let map = snapshot.map
+        let x0 = state.shownX(max(map.shown(part.range.lowerBound), from), line: line)
+        let x1 = state.shownX(min(map.shown(part.range.upperBound), to), line: line)
+        let own = state.studio.partName(part.range)
+        let name = own ?? StudioSound.markerName(part.range, markers: state.studio.markers)
         let label = "\(name ?? part.kind.title), \(part.included ? "enabled" : "disabled"), \(timeText(part.range.lowerBound)) to \(timeText(part.range.upperBound))"
         return Color.clear
-            .frame(width: max(1, x1 - x0), height: SessionState.baseline + 8 - (SessionState.barTop - 10))
+            .frame(width: max(1, x1 - x0), height: state.baseline + 8 - (state.barTop - 10))
             .contentShape(Rectangle())
-            .onTapGesture {
+            .onTapGesture(coordinateSpace: .named("lines")) { location in
+                if state.range != nil {
+                    state.moveRange(to: state.time(at: location))
+                    return
+                }
                 guard let lane = state.lane else { return }
                 Haptics.tick()
                 state.studio.setPart(of: lane, part.range, kept: !part.included)
@@ -541,17 +893,18 @@ private struct SessionLine: View {
                 Button("Play from here", systemImage: "forward.end.fill") {
                     state.play(from: part.range.lowerBound, kept: state.studio.kept)
                 }
-                Button(name == nil ? "Name part" : "Rename part", systemImage: "character.cursor.ibeam") {
-                    state.editing = SessionEditing(track: false, time: part.range.lowerBound, text: name ?? "")
+                Button(own == nil ? "Name part" : "Rename part", systemImage: "character.cursor.ibeam") {
+                    state.editing = SessionEditing(track: false, time: part.range.lowerBound, text: own ?? "")
                 }
                 Button(part.included ? "Disable part" : "Enable part", systemImage: part.included ? "minus.circle" : "plus.circle") {
                     guard let lane = state.lane else { return }
                     state.studio.setPart(of: lane, part.range, kept: !part.included)
                 }
+                Button("Select range", systemImage: "arrow.left.and.right") { state.startRange(part) }
             } preview: {
                 SessionPartPreview(part: part, name: name)
             }
-            .offset(x: x0, y: SessionState.barTop - 10)
+            .offset(x: x0, y: state.barTop - 10)
             .accessibilityElement()
             .accessibilityLabel(label)
             .accessibilityAddTraits(.isButton)
@@ -560,23 +913,87 @@ private struct SessionLine: View {
                 state.studio.setPart(of: lane, part.range, kept: !part.included)
             }
             .accessibilityAction(named: "Play part") { state.play(part: part) }
+            .accessibilityAction(named: "Select range") { state.startRange(part) }
     }
 
     @ViewBuilder
-    private func partLabel(_ part: RecordingAnalysis.Piece) -> some View {
+    private func partLabel(_ part: RecordingAnalysis.Piece, markers: [MarkerItem]) -> some View {
         let x = state.x(part.range.lowerBound, line: line)
-        if let editing = state.editing, !editing.track, abs(editing.time - part.range.lowerBound) < 1e-9 {
+        // A marker's number at the start of the part pushes the name past it.
+        let shift: CGFloat = markers.contains { abs(state.x($0.marker.time, line: line) - x) < 14 } ? 14 : 0
+        if let editing = state.editing, !editing.track, editing.marker == nil, abs(editing.time - part.range.lowerBound) < 1e-9 {
             SessionNameField(state: state, placeholder: "Part name")
                 .frame(width: min(200, state.lineWidth - (x - SessionState.inset)))
                 .offset(x: x, y: -2)
-        } else if let name = state.studio.partName(part.range) {
+        } else if let name = state.studio.partName(part.range) ?? StudioSound.markerName(part.range, markers: state.studio.markers) {
             Text(name)
                 .themeFont(12, .semibold)
                 .foregroundStyle(Theme.muted)
                 .lineLimit(1)
-                .frame(maxWidth: max(40, SessionState.inset + state.lineWidth - x), alignment: .leading)
-                .offset(x: x, y: 2)
+                .frame(maxWidth: max(40, SessionState.inset + state.lineWidth - x - shift), alignment: .leading)
+                .offset(x: x + shift, y: 2)
                 .allowsHitTesting(false)
+        }
+    }
+
+    // MARK: Markers
+
+    /// A marker that shows on this line, with its number.
+    private struct MarkerItem: Identifiable {
+        let marker: StudioMarker
+        let number: Int
+        var id: UUID { marker.id }
+    }
+
+    private func shownMarkers() -> [MarkerItem] {
+        state.studio.markers.enumerated().compactMap { i, marker in
+            state.line(of: marker.time) == line ? MarkerItem(marker: marker, number: i + 1) : nil
+        }
+    }
+
+    @ViewBuilder
+    private func markerFlag(_ marker: StudioMarker, number: Int) -> some View {
+        let x = state.x(marker.time, line: line)
+        if let editing = state.editing, editing.marker == marker.id {
+            SessionNameField(state: state, placeholder: "Marker name")
+                .frame(width: min(200, state.lineWidth - (x - SessionState.inset)))
+                .offset(x: x, y: -2)
+        } else {
+            Menu {
+                Button(marker.name == nil ? "Name marker" : "Rename marker", systemImage: "character.cursor.ibeam") {
+                    state.editing = SessionEditing(track: false, time: marker.time, text: marker.name ?? "", marker: marker.id)
+                }
+                Button("Play from here", systemImage: "forward.end.fill") {
+                    state.play(from: marker.time, kept: state.studio.kept)
+                }
+            } label: {
+                Text("\(number)")
+                    .monospacedDigit()
+                    .themeFont(10, .heavy)
+                    .foregroundStyle(Theme.background)
+                    .padding(.horizontal, 4)
+                    .frame(minWidth: 16, minHeight: 16)
+                    .background(Theme.muted.opacity(0.75), in: .capsule)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .position(x: x, y: state.barTop - 10)
+            .accessibilityLabel(marker.name.map { "Marker \(number), \($0)" } ?? "Marker \(number)")
+            .accessibilityIdentifier("session-marker-\(number)")
+        }
+    }
+
+    // MARK: Gaps
+
+    /// The marks of disabled time on this line. One at the very end shows at the end of the last line.
+    private func gaps(from: Double, to: Double) -> [SessionMap.Gap] {
+        let map = snapshot.map
+        guard map.duration > 0 else { return [] }
+        return map.gaps.filter { gap in
+            let end = gap.at >= map.duration - 1e-9 && gap.at > 0
+            return state.line(shown: gap.at, end: end) == line
         }
     }
 
@@ -589,8 +1006,10 @@ private struct SessionLine: View {
         let time: Double
     }
 
-    /// The ends of the enabled parts that show on this line, one of them where the finger has it.
+    /// The ends of the enabled parts that show on this line, one of them where the finger has it. None while the
+    /// lines show only the enabled time, or while a range shows.
     private func edges(from: Double, to: Double) -> [Edge] {
+        guard snapshot.map.whole, state.range == nil else { return [] }
         let drag = state.drag
         return snapshot.regions.flatMap { region -> [Edge] in
             [true, false].compactMap { start in
@@ -652,6 +1071,59 @@ private struct SessionLine: View {
             .accessibilityLabel("\(track.title), \(timeText(track.length))")
             .accessibilityIdentifier("session-track-\(track.number)")
         }
+    }
+}
+
+/// A thin mark where disabled time was taken out of the lines. A tap enables the part that was there; a stretch with
+/// more than one part offers each of them, and all of them.
+private struct SessionGapMark: View {
+    let state: SessionState
+    let snapshot: SessionSnapshot
+    let gap: SessionMap.Gap
+
+    var body: some View {
+        let parts = snapshot.parts.filter { !$0.included && $0.range.lowerBound < gap.range.upperBound - 1e-9 && gap.range.lowerBound < $0.range.upperBound - 1e-9 }
+        let mark = Capsule()
+            .fill(Theme.muted.opacity(0.55))
+            .frame(width: 2, height: state.barHeight)
+            .frame(width: 24, height: state.barHeight + 12)
+            .contentShape(Rectangle())
+        let index = snapshot.map.gaps.firstIndex(of: gap) ?? 0
+        Group {
+            if parts.count > 1 {
+                Menu {
+                    ForEach(parts, id: \.range) { part in
+                        Button("Enable \(part.kind.title), \(timeText(part.range.lowerBound)) to \(timeText(part.range.upperBound))",
+                               systemImage: part.kind.symbol) { enable([part.range]) }
+                    }
+                    Button("Enable all", systemImage: "plus.circle") { enable(parts.map(\.range)) }
+                } label: {
+                    mark
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+            } else {
+                mark.onTapGesture { enable(parts.isEmpty ? [gap.range] : parts.map(\.range)) }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { enable(parts.isEmpty ? [gap.range] : parts.map(\.range)) }
+            }
+        }
+        .accessibilityLabel(label(parts))
+        .accessibilityIdentifier("session-gap-\(index)")
+    }
+
+    private func label(_ parts: [RecordingAnalysis.Piece]) -> String {
+        guard let first = parts.first else {
+            return "Disabled part, \(timeText(gap.range.lowerBound)) to \(timeText(gap.range.upperBound))"
+        }
+        let kinds = Set(parts.map(\.kind)).count == 1 ? first.kind.title : parts.map(\.kind.title).joined(separator: ", ")
+        return "Disabled part, \(kinds), \(timeText(gap.range.lowerBound)) to \(timeText(gap.range.upperBound))"
+    }
+
+    private func enable(_ ranges: [ClosedRange<Double>]) {
+        guard let lane = state.lane else { return }
+        Haptics.tick()
+        for range in ranges { state.studio.setPart(of: lane, range, kept: true) }
     }
 }
 
@@ -735,7 +1207,7 @@ private struct SessionPartPreview: View {
     }
 }
 
-/// A field where a track's or a part's name is typed, in its place on the line.
+/// A field where a track's, a part's or a marker's name is typed, in its place on the line.
 private struct SessionNameField: View {
     let state: SessionState
     let placeholder: String
@@ -761,66 +1233,345 @@ private struct SessionNameField: View {
     private func commit() {
         guard let editing = state.editing else { return }
         state.editing = nil
-        state.studio.setName(editing.text, at: editing.time, track: editing.track)
+        if let marker = editing.marker {
+            state.studio.nameMarker(marker, editing.text)
+        } else {
+            state.studio.setName(editing.text, at: editing.time, track: editing.track)
+        }
     }
 }
 
 /// A handle at an end of an enabled part: a slide moves the end, across lines too, in steps of a quarter second, and
-/// the part shows where it will end while the finger is down.
+/// comes to rest at a silent quarter second near the finger. The part shows where it will end while the finger is
+/// down, and the loupe shows the quarter seconds around the end.
 private struct SessionHandle: View {
     let state: SessionState
+    let snapshot: SessionSnapshot
     let region: ClosedRange<Double>
     let start: Bool
-    let duration: Double
     /// How far right of the edge the finger landed, so that picking up the handle doesn't move it.
     @State private var grab: CGFloat = 0
 
     var body: some View {
         let active = state.drag?.region == region && state.drag?.start == start
+        SessionHandleShape(color: Color(Theme.honey), active: active, barHeight: state.barHeight)
+            .gesture(SessionHoldDrag { phase, location in
+                let edge = start ? region.lowerBound : region.upperBound
+                switch phase {
+                case .began:
+                    // Held long enough: the handle is picked up, and a slide moves it from here.
+                    Haptics.tap()
+                    grab = location.x - state.x(edge, line: state.line(of: edge, end: !start))
+                    state.drag = SessionDrag(region: region, start: start, time: edge)
+                    state.loupe = .part(start: start, time: edge)
+                case .changed:
+                    let raw = SessionState.snap(state.time(at: CGPoint(x: location.x - grab, y: location.y)))
+                    let time = snapshot.quietEdge(near: raw, reach: min(2, state.lineSeconds / 40))
+                    if state.drag?.time != time {
+                        Haptics.tick()
+                        state.drag = SessionDrag(region: region, start: start, time: time)
+                    }
+                case .ended:
+                    let time = state.drag?.time
+                    state.drag = nil
+                    guard let time, time != edge, let lane = state.lane, !state.pinchedLately else { return }
+                    state.studio.moveEdge(of: lane, part: region, start: start, to: time)
+                    state.loupe = .part(start: start, time: time)
+                case .cancelled:
+                    state.drag = nil
+                }
+            })
+            .accessibilityLabel(start ? "Start of the enabled part" : "End of the enabled part")
+    }
+}
+
+/// The look of a handle: a line down the bars and a dot on the line under them.
+private struct SessionHandleShape: View {
+    let color: Color
+    let active: Bool
+    let barHeight: CGFloat
+
+    var body: some View {
         ZStack {
             Capsule()
-                .fill(Color(Theme.honey))
-                .frame(width: 2, height: SessionState.barHeight + 6)
-                .offset(y: -(SessionState.barHeight + 6) / 2)
+                .fill(color)
+                .frame(width: 2, height: barHeight + 6)
+                .offset(y: -(barHeight + 6) / 2)
             Circle()
-                .fill(Color(Theme.honey))
+                .fill(color)
                 .frame(width: active ? 20 : 15, height: active ? 20 : 15)
                 .overlay(Circle().strokeBorder(Theme.background, lineWidth: 2))
                 .shadow(color: Theme.shadow, radius: 2, y: 1)
         }
         .frame(width: 36, height: 40)
         .contentShape(Rectangle())
-        .gesture(SessionHoldDrag { phase, location in
-            let edge = start ? region.lowerBound : region.upperBound
-            switch phase {
-            case .began:
-                // Held long enough: the handle is picked up, and a slide moves it from here.
-                Haptics.tap()
-                grab = location.x - state.x(edge, line: state.line(of: edge, end: !start))
-                state.drag = SessionDrag(region: region, start: start, time: edge)
-            case .changed:
-                let time = SessionState.snap(state.time(at: CGPoint(x: location.x - grab, y: location.y), duration: duration))
-                if state.drag?.time != time {
-                    Haptics.tick()
-                    state.drag = SessionDrag(region: region, start: start, time: time)
+    }
+}
+
+/// A handle at an end of the range, which a hold and a slide move across lines.
+private struct SessionRangeHandle: View {
+    let state: SessionState
+    let snapshot: SessionSnapshot
+    let start: Bool
+    @State private var grab: CGFloat = 0
+
+    var body: some View {
+        SessionHandleShape(color: Theme.ink, active: state.rangeDrag?.start == start, barHeight: state.barHeight)
+            .gesture(SessionHoldDrag { phase, location in
+                guard let range = state.range else { return }
+                let edge = start ? range.lowerBound : range.upperBound
+                switch phase {
+                case .began:
+                    Haptics.tap()
+                    grab = location.x - state.x(edge, line: state.line(of: edge, end: !start))
+                    state.rangeDrag = SessionRangeDrag(start: start, time: edge)
+                    state.loupe = .range(start: start)
+                case .changed:
+                    let raw = SessionState.snap(state.time(at: CGPoint(x: location.x - grab, y: location.y)))
+                    let time = snapshot.quietEdge(near: raw, reach: min(2, state.lineSeconds / 40))
+                    if state.rangeDrag?.time != time {
+                        Haptics.tick()
+                        state.rangeDrag = SessionRangeDrag(start: start, time: time)
+                    }
+                case .ended:
+                    if let drag = state.rangeDrag, !state.pinchedLately {
+                        let moved = SessionState.moved(range, start: start, to: drag.time)
+                        state.range = moved
+                        // The ends may have swapped: the loupe stays on the end that the finger moved.
+                        state.loupe = .range(start: abs(moved.lowerBound - drag.time) < 1e-9)
+                    }
+                    state.rangeDrag = nil
+                case .cancelled:
+                    state.rangeDrag = nil
                 }
-            case .ended:
-                let time = state.drag?.time
-                state.drag = nil
-                guard let time, time != edge, let lane = state.lane, !state.pinchedLately else { return }
-                state.studio.moveEdge(of: lane, part: region, start: start, to: time)
-            case .cancelled:
-                state.drag = nil
+            })
+            .accessibilityLabel(start ? "Start of the range" : "End of the range")
+            .accessibilityIdentifier(start ? "session-range-start" : "session-range-end")
+    }
+}
+
+/// The loupe: twenty seconds of quarter-second cells around the edge that a handle moved, coloured by kind, with the
+/// enabled time behind them. A slide across it moves the edge a quarter second at a time.
+private struct SessionLoupeCard: View {
+    let state: SessionState
+    let snapshot: SessionSnapshot
+    /// The edge's time when the slide on the loupe started.
+    @State private var slideStart: Double?
+
+    static let cells = 80
+
+    /// The edge that the loupe shows, where it is now, and the part it belongs to (nil for the range).
+    private var target: (start: Bool, time: Double, region: ClosedRange<Double>?)? {
+        switch state.loupe {
+        case let .part(start, time):
+            if let drag = state.drag, drag.start == start { return (start, drag.time, drag.region) }
+            let region = snapshot.regions.min { a, b in
+                abs((start ? a.lowerBound : a.upperBound) - time) < abs((start ? b.lowerBound : b.upperBound) - time)
             }
-        })
-        .accessibilityLabel(start ? "Start of the enabled part" : "End of the enabled part")
+            guard let region, abs((start ? region.lowerBound : region.upperBound) - time) < 0.3 else { return nil }
+            return (start, start ? region.lowerBound : region.upperBound, region)
+        case let .range(start):
+            guard let range = state.shownRange else { return nil }
+            let time = state.rangeDrag.map(\.time) ?? (start ? range.lowerBound : range.upperBound)
+            return (start, time, nil)
+        case nil:
+            return nil
+        }
+    }
+
+    var body: some View {
+        if let target {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text(target.start ? "Start" : "End")
+                        .themeFont(13, .semibold)
+                        .foregroundStyle(Theme.ink)
+                    Text(RecordingText.quarters(target.time))
+                        .monospacedDigit()
+                        .themeFont(13, .semibold)
+                        .foregroundStyle(Theme.muted)
+                    Spacer(minLength: 0)
+                    Button {
+                        Haptics.tap()
+                        state.loupe = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .symbolFont(12, .bold)
+                            .foregroundStyle(Theme.muted)
+                            .frame(width: 28, height: 28)
+                            .background(Theme.fill, in: .circle)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close loupe")
+                    .accessibilityIdentifier("session-loupe-close")
+                }
+                Canvas { context, size in draw(&context, size: size, center: target.time) }
+                    .frame(height: 60)
+                    .contentShape(Rectangle())
+                    .gesture(slide(target, width: max(1, state.width - 44)))
+                    .accessibilityElement()
+                    .accessibilityLabel(target.start ? "Start" : "End")
+                    .accessibilityValue(RecordingText.quarters(target.time))
+                    .accessibilityAdjustableAction { direction in
+                        let step = direction == .increment ? RecordingAnalysis.cell : -RecordingAnalysis.cell
+                        commit(target, to: target.time + step)
+                    }
+            }
+            .padding(12)
+            .background(Theme.card, in: .rect(cornerRadius: 20, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.cardLine, lineWidth: 1) }
+            .shadow(color: Theme.shadow, radius: 12, y: 4)
+            .accessibilityIdentifier("session-loupe")
+        }
+    }
+
+    private func draw(_ context: inout GraphicsContext, size: CGSize, center: Double) {
+        let cell = RecordingAnalysis.cell
+        let count = Self.cells
+        let width = size.width / CGFloat(count)
+        let ruler: CGFloat = 12
+        let height = size.height - ruler
+        let low = center - Double(count / 2) * cell, high = low + Double(count) * cell
+        // Columns before the recording's start are left empty.
+        let first = max(0, Int((-low / cell).rounded(.up)))
+        let levels = first < count ? state.studio.peaks(lane: nil, columns: count - first, in: (low + Double(first) * cell) ... high) : []
+        let change = state.drag?.change
+        let range = state.shownRange
+        let enabled = { (t: Double) -> Bool in
+            if let range, case .range = state.loupe { return range.contains(t) }
+            if let change, change.range.contains(t) { return change.enabled }
+            return snapshot.enabled(at: t)
+        }
+        for i in first ..< count {
+            let t = low + Double(i) * cell
+            let mid = t + cell / 2
+            guard mid < snapshot.duration else { break }
+            let x = CGFloat(i) * width
+            if enabled(mid) {
+                context.fill(Path(CGRect(x: x, y: 0, width: width + 0.3, height: height)), with: .color(Theme.honeyTint))
+            }
+            let level = i - first < levels.count ? CGFloat(max(0, levels[i - first])) : 0
+            let bar = max(1, level * (height - 4) * 0.5)
+            context.fill(Path(roundedRect: CGRect(x: x + 0.6, y: height / 2 - bar, width: max(1, width - 1.2), height: bar * 2), cornerRadius: 1),
+                         with: .color(snapshot.kind(at: mid).color))
+        }
+        context.fill(Path(CGRect(x: size.width / 2 - 1, y: 0, width: 2, height: height)), with: .color(Color(Theme.honey)))
+        // A tick each second along the bottom, longer at every fifth, with its time.
+        var second = Int(low.rounded(.up))
+        while Double(second) <= high {
+            let x = CGFloat((Double(second) - low) / (high - low)) * size.width
+            if second >= 0 {
+                let long = second % 5 == 0
+                context.fill(Path(CGRect(x: x - 0.5, y: height, width: 1, height: long ? 5 : 3)), with: .color(Theme.muted.opacity(0.6)))
+                if long {
+                    let text = context.resolve(Text(timeText(Double(second))).font(Theme.font(9, .bold)).foregroundStyle(Theme.muted.opacity(0.8)))
+                    context.draw(text, at: CGPoint(x: min(max(x, 14), size.width - 14), y: size.height), anchor: .bottom)
+                }
+            }
+            second += 1
+        }
+    }
+
+    /// A slide across the loupe: a quarter second for each cell that the finger crosses, later to the right.
+    private func slide(_ target: (start: Bool, time: Double, region: ClosedRange<Double>?), width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 2)
+            .onChanged { value in
+                let start = slideStart ?? target.time
+                if slideStart == nil { slideStart = start }
+                let cellWidth = width / CGFloat(Self.cells)
+                let time = SessionState.snap(start + Double(value.translation.width / cellWidth) * RecordingAnalysis.cell)
+                let clamped = min(snapshot.duration, max(0, time))
+                if let region = target.region {
+                    if state.drag?.time != clamped {
+                        Haptics.tick()
+                        state.drag = SessionDrag(region: region, start: target.start, time: clamped)
+                    }
+                } else if state.rangeDrag?.time != clamped {
+                    Haptics.tick()
+                    state.rangeDrag = SessionRangeDrag(start: target.start, time: clamped)
+                }
+            }
+            .onEnded { _ in
+                slideStart = nil
+                if target.region != nil {
+                    let time = state.drag?.time
+                    state.drag = nil
+                    if let time { commit(target, to: time) }
+                } else {
+                    let time = state.rangeDrag?.time
+                    state.rangeDrag = nil
+                    if let time { commit(target, to: time) }
+                }
+            }
+    }
+
+    private func commit(_ target: (start: Bool, time: Double, region: ClosedRange<Double>?), to time: Double) {
+        let time = min(snapshot.duration, max(0, SessionState.snap(time)))
+        if let region = target.region {
+            guard let lane = state.lane, time != (target.start ? region.lowerBound : region.upperBound) else { return }
+            state.studio.moveEdge(of: lane, part: region, start: target.start, to: time)
+            state.loupe = .part(start: target.start, time: time)
+        } else if let range = state.range {
+            let moved = SessionState.moved(range, start: target.start, to: time)
+            state.range = moved
+            state.loupe = .range(start: abs(moved.lowerBound - time) < 1e-9)
+        }
+    }
+}
+
+/// The whole recording down the right edge, coloured by kind as the lines are, with a frame around the time on
+/// screen. A finger on it scrolls the lines to that point.
+private struct SessionStrip: View {
+    let state: SessionState
+    let snapshot: SessionSnapshot
+
+    var body: some View {
+        let map = snapshot.map
+        let window = state.onScreen
+        GeometryReader { space in
+            let height = max(1, space.size.height)
+            Canvas { context, size in
+                guard map.duration > 0 else { return }
+                let x = size.width / 2 - 3
+                let step: CGFloat = 2
+                var y: CGFloat = 0
+                while y < size.height {
+                    let time = map.time(Double(y / size.height) * map.duration)
+                    let color = snapshot.kind(at: time).color
+                    context.fill(Path(CGRect(x: x, y: y, width: 6, height: step + 0.3)),
+                                 with: .color(snapshot.enabled(at: time) ? color : color.opacity(0.35)))
+                    y += step
+                }
+                let y0 = CGFloat(window.lowerBound / map.duration) * size.height
+                let y1 = max(y0 + 6, CGFloat(window.upperBound / map.duration) * size.height)
+                context.stroke(Path(roundedRect: CGRect(x: x - 2.5, y: y0, width: 11, height: min(size.height, y1) - y0), cornerRadius: 3),
+                               with: .color(Theme.ink.opacity(0.75)), lineWidth: 1.5)
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in state.scrollStrip(to: Double(value.location.y / height)) }
+            )
+        }
+        .frame(width: 22)
+        .accessibilityElement()
+        .accessibilityLabel("Whole recording")
+        .accessibilityValue("\(timeText(map.time(window.lowerBound))) to \(timeText(map.time(window.upperBound))) on screen")
+        .accessibilityAdjustableAction { direction in
+            guard map.duration > 0 else { return }
+            let shown = (window.lowerBound + window.upperBound) / 2
+            let page = max(state.lineSeconds, window.upperBound - window.lowerBound)
+            state.scrollStrip(to: (shown + (direction == .increment ? page : -page)) / map.duration)
+        }
+        .accessibilityIdentifier("session-strip")
     }
 }
 
 /// The playhead across its line, with its time in a pill above the bars that a slide moves.
 private struct SessionPlayhead: View {
     let state: SessionState
-    let duration: Double
+    let snapshot: SessionSnapshot
     /// How far right of the playhead the finger landed on the pill.
     @State private var grab: CGFloat = 0
 
@@ -828,14 +1579,15 @@ private struct SessionPlayhead: View {
         let studio = state.studio
         TimelineView(.animation(minimumInterval: 1 / 30, paused: studio.state != .playing)) { _ in
             let time = state.scrub ?? studio.position
-            let line = state.line(of: time, end: time >= duration)
+            let map = snapshot.map
+            let line = state.line(of: time, end: map.shown(time) >= map.duration - 1e-9)
             let x = state.x(time, line: line)
-            let top = CGFloat(line) * SessionState.rowHeight
+            let top = CGFloat(line) * state.rowHeight
             ZStack(alignment: .topLeading) {
                 Rectangle()
                     .fill(Theme.ink)
-                    .frame(width: 2, height: SessionState.barHeight + 4)
-                    .position(x: x, y: top + SessionState.barTop + SessionState.barHeight / 2)
+                    .frame(width: 2, height: state.barHeight + 4)
+                    .position(x: x, y: top + state.barTop + state.barHeight / 2)
                 Text(timeText(time))
                     .monospacedDigit()
                     .themeFont(11, .heavy)
@@ -846,7 +1598,7 @@ private struct SessionPlayhead: View {
                     .frame(width: 64, height: 32)
                     .contentShape(Rectangle())
                     .gesture(SessionHoldDrag { phase, location in scrub(phase, location, x: x) })
-                    .position(x: min(max(x, 30), state.width - 30), y: top + 9)
+                    .position(x: min(max(x, 30), state.width - 30 - SessionState.strip), y: top + 9)
                     .accessibilityLabel("Playhead, \(timeText(time))")
             }
         }
@@ -871,6 +1623,6 @@ private struct SessionPlayhead: View {
 
     /// The time under a finger on the pill, which sits above the bars of its line.
     private func time(at location: CGPoint) -> Double {
-        state.time(at: CGPoint(x: location.x, y: location.y + SessionState.barTop), duration: duration)
+        state.time(at: CGPoint(x: location.x, y: location.y + state.barTop))
     }
 }

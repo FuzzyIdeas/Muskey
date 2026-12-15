@@ -126,6 +126,13 @@ enum StudioSound {
         names.first { !$0.track && part.lowerBound <= $0.time && $0.time < part.upperBound }?.name
     }
 
+    /// The name of the first named marker inside a part, which the part shows while it has no name.
+    static func markerName(_ part: ClosedRange<Double>, markers: [StudioMarker]) -> String? {
+        markers.sorted { $0.time < $1.time }
+            .first { part.lowerBound <= $0.time && $0.time < part.upperBound && !($0.name ?? "").trimmingCharacters(in: .whitespaces).isEmpty }?
+            .name
+    }
+
     /// Ranges that overlap or touch, as one.
     static func merge(_ ranges: [ClosedRange<Double>]) -> [ClosedRange<Double>] {
         var out: [ClosedRange<Double>] = []

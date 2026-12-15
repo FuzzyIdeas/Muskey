@@ -3,12 +3,15 @@ import UIKit
 
 /// Which ways the screen may turn. The songs face turns to landscape while nothing covers it, and so does the player
 /// face while it shows the notes, which fill the screen sideways; otherwise the player face, the recording screen and
-/// pairing stay upright, and a page turn to the player turns the screen back upright. An iPad turns every way on every
+/// pairing stay upright, and a page turn to the player turns the screen back upright. A screen that turns while it
+/// shows, like the session view over the recording screen, asks for it with `allow`. An iPad turns every way on every
 /// screen.
 @MainActor
 enum OrientationLock {
     /// Screens over the songs face that keep it upright while they show, by name.
     private static var holds: Set<String> = []
+    /// Screens that turn to landscape while they show, whatever is under them, by name.
+    private static var allows: Set<String> = []
     private(set) static var mask: UIInterfaceOrientationMask = UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait
 
     static func hold(_ name: String) {
@@ -18,6 +21,16 @@ enum OrientationLock {
 
     static func release(_ name: String) {
         holds.remove(name)
+        update()
+    }
+
+    static func allow(_ name: String) {
+        allows.insert(name)
+        update()
+    }
+
+    static func disallow(_ name: String) {
+        allows.remove(name)
         update()
     }
 
@@ -40,7 +53,7 @@ enum OrientationLock {
         }
         let songs = AppModel.shared.map { $0.face == .songs && !$0.recordingScreen } ?? false
         let notes = AppModel.shared.map { $0.face == .player && !$0.recordingScreen } ?? false
-        let turns = (songs || notes && NotesOrientation.showing) && holds.isEmpty
+        let turns = (songs || notes && NotesOrientation.showing) && holds.isEmpty || !allows.isEmpty
         let new: UIInterfaceOrientationMask = turns ? [.portrait, .landscapeLeft, .landscapeRight] : .portrait
         guard new != mask else { return }
         mask = new
