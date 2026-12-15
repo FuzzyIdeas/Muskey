@@ -67,8 +67,16 @@ enum SessionPlaying: Equatable {
 }
 
 enum SessionScope: String, CaseIterable, Identifiable {
-    case all = "All", enabled = "Enabled"
+    case all, enabled
     var id: String { rawValue }
+
+    /// Each option reads on its own, under the control's "Play" label.
+    var label: String {
+        switch self {
+        case .all: "Everything"
+        case .enabled: "Only enabled parts"
+        }
+    }
 }
 
 /// A name being typed where its track, part or marker shows.
@@ -501,6 +509,10 @@ struct SessionScreen: View {
         .onChange(of: verticalSizeClass, initial: true) { _, new in state.setCompact(new == .compact) }
         .onAppear {
             OrientationLock.allow("session")
+            if RecordingEntry.opensControls {
+                RecordingEntry.opensControls = false
+                state.controlsOpen = true
+            }
             // A recording made before its instruments were listened for gets them now.
             studio.listenForInstruments()
         }

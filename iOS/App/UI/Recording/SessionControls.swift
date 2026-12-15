@@ -14,6 +14,7 @@ struct SessionControls: View {
     @Bindable var state: SessionState
     let snapshot: SessionSnapshot
     @Namespace private var glass
+    @Namespace private var choice
 
     /// The height of a control, and the space between two of them.
     static let size: CGFloat = 48
@@ -71,18 +72,53 @@ struct SessionControls: View {
         .accessibilityIdentifier("session-controls")
     }
 
-    /// All shows the whole recording and plays it, Enabled only the enabled parts.
+    /// What Play plays and the lines show: the whole recording, or only its enabled parts. Two buttons that are as wide
+    /// as their names, because a segmented Picker gives both segments the width of the longer name, and the pair then
+    /// doesn't fit beside the screen's edge on a small phone.
     private var scope: some View {
-        Picker("Play", selection: $state.scope) {
-            ForEach(SessionScope.allCases) { Text($0.rawValue).tag($0) }
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Play")
+                .themeFont(11, .semibold)
+                .foregroundStyle(Theme.muted)
+                .padding(.leading, 12)
+                .accessibilityHidden(true)
+            HStack(spacing: 2) {
+                ForEach(SessionScope.allCases) { option in
+                    let on = state.scope == option
+                    Button {
+                        guard !on else { return }
+                        Haptics.tick()
+                        withAnimation(UIAccessibility.isReduceMotionEnabled ? .easeInOut(duration: 0.15) : .snappy(duration: 0.25)) {
+                            state.scope = option
+                        }
+                    } label: {
+                        Text(option.label)
+                            .themeFont(14, .semibold)
+                            .foregroundStyle(on ? Theme.ink : Theme.muted)
+                            .padding(.horizontal, 12)
+                            .frame(height: 32)
+                            .background {
+                                if on {
+                                    Capsule()
+                                        .fill(Theme.card)
+                                        .shadow(color: Theme.shadow, radius: 3, y: 1)
+                                        .matchedGeometryEffect(id: "picked", in: choice)
+                                }
+                            }
+                            .contentShape(.capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                    .accessibilityIdentifier("session-scope-\(option.rawValue)")
+                }
+            }
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
-        .padding(.horizontal, 6)
-        .frame(height: Self.size)
-        .glassEffect(.regular, in: .capsule)
+        .padding(.top, 6)
+        .padding([.horizontal, .bottom], 5)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
         .glassEffectID("scope", in: glass)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Play")
         .accessibilityIdentifier("session-scope")
     }
 

@@ -119,7 +119,7 @@ struct SessionInstrumentsButton: View {
                         state.jump(to: next)
                         state.closeControls()
                     } label: {
-                        Text(SessionEntranceMark.comesIn([stem]))
+                        Text(stem.name)
                         if let next { Text(timeText(next)) }
                         Image(systemName: stem.symbol)
                     }
@@ -204,21 +204,14 @@ struct SessionEntranceMark: View {
         return groups
     }
 
-    static func title(_ moment: [InstrumentEntrance]) -> String { comesIn(moment.map(\.stem)) }
-
-    /// "Guitar comes in", "Drums come in", "Bass and Piano come in".
-    static func comesIn(_ stems: [Stem]) -> String {
-        let names = stems.map(\.name)
-        let list = names.count > 1 ? names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1] : names.first ?? ""
-        let plural = stems.count > 1 || stems.first.map { [.drums, .vocals, .winds].contains($0) } == true
-        return "\(list) \(plural ? "come" : "comes") in"
-    }
+    /// The names of the instruments that come in at one moment: "Guitar, Drums".
+    static func names(_ moment: [InstrumentEntrance]) -> String { moment.map(\.stem.name).joined(separator: ", ") }
 
     var body: some View {
         let moments = moments
         Menu {
             ForEach(moments, id: \.first?.time) { moment in
-                Section(moments.count > 1 ? "\(Self.title(moment)), \(timeText(moment[0].time))" : Self.title(moment)) {
+                Section(moments.count > 1 ? "\(Self.names(moment)) · \(timeText(moment[0].time))" : Self.names(moment)) {
                     Button("Play from here", systemImage: "forward.end.fill") { play(moment[0].time) }
                 }
             }
@@ -238,7 +231,7 @@ struct SessionEntranceMark: View {
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
-        .accessibilityLabel(moments.map { "\(Self.title($0)), \(timeText($0[0].time))" }.joined(separator: "; "))
+        .accessibilityLabel(moments.map { "\(Self.names($0)), \(timeText($0[0].time))" }.joined(separator: "; "))
         .accessibilityIdentifier("session-entrance-\(entrances.first.map { "\($0.stem.name.lowercased())-\(Int($0.time))" } ?? "")")
     }
 }

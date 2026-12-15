@@ -19,6 +19,8 @@ enum RecordingEntry {
     static var onList = false
     static var opensDone = false
     static var opensInput = false
+    /// The session view opens with its floating controls grown (`--session-controls`, for screenshots).
+    static var opensControls = false
     static var opensSession = false
     /// Edit parts asked for the session view: the next screen opens with it, and later screens open without it.
     static var sessionNext = false
@@ -708,6 +710,7 @@ enum RecordingHooks {
         RecordingEntry.opensDone = arguments.contains("--recording-done")
         RecordingEntry.opensInput = arguments.contains("--recording-input")
         RecordingEntry.opensSession = arguments.contains("--recording-session")
+        RecordingEntry.opensControls = arguments.contains("--session-controls")
         RecordingEntry.armsDiscard = arguments.contains("--recording-discard")
         model.player.pause()
         // Presses Record as the screen opens, which shows a failure pill together with --fail=record or mic-denied.
