@@ -61,7 +61,33 @@ enum RecordingShelf {
                 found.append(RecordingFile(url: url, name: name(of: url), date: date, duration: durations ? duration(of: url) : 0))
             }
         }
-        return found.sorted { $0.date > $1.date }
+        let sorted = found.sorted { $0.date > $1.date }
+        listed.withLock { $0.files = sorted }
+        return sorted
+    }
+
+    /// The last recordings listed, and whether a list for the menu bar runs now.
+    private static let listed = OSAllocatedUnfairLock(initialState: (files: [RecordingFile](), running: false))
+
+    /// The recordings for the menu bar's Recordings menu, which the main thread waits for. The iPhone's folder can be
+    /// on a network share that stops answering, so the wait ends after `seconds`, with the last list. A list that still
+    /// runs isn't started again.
+    static func recent(waiting seconds: Double) -> [RecordingFile] {
+        let start = listed.withLock { state -> Bool in
+            guard !state.running else { return false }
+            state.running = true
+            return true
+        }
+        if start {
+            let done = DispatchSemaphore(value: 0)
+            DispatchQueue.global(qos: .userInitiated).async {
+                _ = list(durations: false)
+                listed.withLock { $0.running = false }
+                done.signal()
+            }
+            _ = done.wait(timeout: .now() + seconds)
+        }
+        return listed.withLock { $0.files }
     }
 
     /// A recording as an album of one song, which the riffle and the list show.
@@ -188,7 +214,9 @@ enum RecordingPlays {
 
     @MainActor static func markPlayed(_ url: URL) {
         let name = url.lastPathComponent
-        var played = UserDefaults.standard.stringArray(forKey: key) ?? []
+        // A play before the library listed the recordings once: the recordings on disk count as played, as they do
+        // in `unplayed`.
+        var played = UserDefaults.standard.stringArray(forKey: key) ?? RecordingShelf.recent(waiting: 0.2).map(\.url.lastPathComponent)
         guard !played.contains(name) else { return }
         played.append(name)
         if played.count > most { played.removeFirst(played.count - most) }
@@ -355,7 +383,7 @@ struct RecordingSleeveSource: Equatable, Sendable {
         return renderer.cgImage
     }
 
-    /// The recordings were read again: a recording whose file changed gets its sleeve drawn again.
+    /// The recordings were read again: the sleeves of the recordings that are gone are dropped.
     func forget(except paths: Set<String>) {
         sources = sources.filter { paths.contains($0.key) }
         pictures = pictures.filter { paths.contains(String($0.key.split(separator: "|").first ?? "")) }

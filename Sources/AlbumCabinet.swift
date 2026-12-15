@@ -373,7 +373,10 @@ struct LibraryArtist: Identifiable, Equatable {
         let first = !recordingsRead
         if first { recordingsRead = true }
         if fresh != newRecordings { newRecordings = fresh }
-        guard read != recordings else { return }
+        guard read != recordings else {
+            if view == .recordings, shown != read { arrange(switching: false) }
+            return
+        }
         RecordingSleeves.shared.forget(except: Set(files.map(\.url.standardizedFileURL.path)))
         let added = read.count - recordings.count
         recordings = read

@@ -1468,7 +1468,7 @@ extension StatusItem: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu === recordingsMenu else { return }
         menu.removeAllItems()
-        let recordings = RecordingShelf.list(durations: false).prefix(Self.menuRecordings)
+        let recordings = RecordingShelf.recent(waiting: 0.2).prefix(Self.menuRecordings)
         if recordings.isEmpty {
             menu.addItem(NSMenuItem(title: "No recordings", action: nil, keyEquivalent: ""))
         }
