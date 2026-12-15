@@ -8,9 +8,14 @@ import SwiftUI
 // own come from the recordings folder, and the iPhone's from the folder that the folder sync writes them to. Each one
 // shows as an album of one song with a sleeve of its own, so the riffle shows it like any other album.
 
+private let copiesLog = Logger(subsystem: LOG_SUBSYSTEM, category: "App")
+
 /// A recording on disk, with what the library shows of it.
 struct RecordingFile: Hashable, Sendable {
     let url: URL
+    /// The name of the file that the New mark goes by: the name of the Mac's recording for its copy in the synced
+    /// folder, which may have a number after it, and the file's own name otherwise.
+    let key: String
     let name: String
     /// When it was recorded.
     let date: Date
@@ -43,12 +48,17 @@ enum RecordingShelf {
     }
 
     /// The recordings, newest first. `durations` reads the length of each file, which the menu bar doesn't show.
+    ///
+    /// A recording of the Mac has a copy in the synced folder (`RecordingCopies`), and shows once: as its file in the
+    /// recordings folder while that is there and the copy is as it was copied, and as the copy once the cache cleanup
+    /// deleted the recording, or once the iPhone saved the copy again.
     static func list(durations: Bool = true) -> [RecordingFile] {
         let fm = FileManager.default
-        let keys: [URLResourceKey] = [.creationDateKey, .contentModificationDateKey, .isRegularFileKey]
+        let keys: [URLResourceKey] = [.creationDateKey, .contentModificationDateKey, .isRegularFileKey, .fileSizeKey]
+        let copies = RecordingCopies.byName()
         var seen = Set<String>()
-        var found: [RecordingFile] = []
-        for folder in [RecordingStore.folder] + [phoneFolder].compactMap(\.self) {
+        var files: [(url: URL, values: URLResourceValues?, mine: Bool)] = []
+        for (index, folder) in ([RecordingStore.folder] + [phoneFolder].compactMap(\.self)).enumerated() {
             guard let urls = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { continue }
             for url in urls where extensions.contains(url.pathExtension.lowercased()) {
                 // A recording that records now, or one that a crash cut short, which the next launch recovers.
@@ -56,14 +66,39 @@ enum RecordingShelf {
                       seen.insert(url.standardizedFileURL.path).inserted else { continue }
                 let values = try? url.resourceValues(forKeys: Set(keys))
                 guard values?.isRegularFile != false else { continue }
-                let base = url.deletingPathExtension().lastPathComponent
-                let date = stamp(base)?.date ?? [values?.creationDate, values?.contentModificationDate].compactMap(\.self).min() ?? .distantPast
-                found.append(RecordingFile(url: url, name: name(of: url), date: date, duration: durations ? duration(of: url) : 0))
+                files.append((url, values, index == 0))
             }
+        }
+        // A copy of a recording that is still in the recordings folder shows in its place only once the iPhone changed it.
+        let mine = Set(files.filter(\.mine).map(\.url.lastPathComponent))
+        var shadowed = Set<String>(), replaced = Set<String>()
+        for file in files where !file.mine {
+            guard let copy = copies[file.url.lastPathComponent], mine.contains(copy.original) else { continue }
+            if RecordingCopies.unchanged(copy, size: file.values?.fileSize, modified: file.values?.contentModificationDate) {
+                shadowed.insert(file.url.lastPathComponent)
+            } else {
+                replaced.insert(copy.original)
+            }
+        }
+        var found: [RecordingFile] = []
+        for file in files {
+            let name = file.url.lastPathComponent
+            if file.mine ? replaced.contains(name) : shadowed.contains(name) { continue }
+            let key = file.mine ? name : copies[name]?.original ?? name
+            let base = (key as NSString).deletingPathExtension
+            let date = stamp(base)?.date ?? [file.values?.creationDate, file.values?.contentModificationDate].compactMap(\.self).min() ?? .distantPast
+            found.append(RecordingFile(url: file.url, key: key, name: Self.name(ofBase: base), date: date, duration: durations ? duration(of: file.url) : 0))
         }
         let sorted = found.sorted { $0.date > $1.date }
         listed.withLock { $0.files = sorted }
         return sorted
+    }
+
+    /// The name that the New mark of the recording at `url` goes by, as `RecordingFile.key` gives it.
+    static func key(of url: URL) -> String {
+        let name = url.lastPathComponent
+        guard let phoneFolder, url.deletingLastPathComponent().standardizedFileURL.path == phoneFolder.standardizedFileURL.path else { return name }
+        return RecordingCopies.byName()[name]?.original ?? name
     }
 
     /// The last recordings listed, and whether a list for the menu bar runs now.
@@ -119,7 +154,10 @@ enum RecordingShelf {
     /// shows beside the name. Other recordings keep the name of their file, which the iPhone names after the key and the
     /// tempo, or after the name typed for it.
     static func name(of url: URL) -> String {
-        let base = url.deletingPathExtension().lastPathComponent
+        name(ofBase: url.deletingPathExtension().lastPathComponent)
+    }
+
+    static func name(ofBase base: String) -> String {
         guard let (date, number) = stamp(base) else { return base }
         let time = format("HH:mm", date)
         return number.map { "Recording \(time) (\($0))" } ?? "Recording \(time)"
@@ -193,7 +231,8 @@ enum RecordingShelf {
 }
 
 /// Which recordings were played, by the names of their files, for the New mark on the ones that weren't. The name of a
-/// file stays the same in every folder it is moved or synced to, unlike its path.
+/// file stays the same in every folder it is moved or synced to, unlike its path, and a copy of the Mac's recording
+/// goes by the name of the recording (`RecordingFile.key`).
 enum RecordingPlays {
     private static let key = "recordingsPlayed"
     private static let most = 3000
@@ -203,7 +242,7 @@ enum RecordingPlays {
     /// The names of the recordings that weren't played. The first time, every recording on disk counts as played, so
     /// the ones recorded before the New mark existed don't all show it.
     static func unplayed(_ recordings: [RecordingFile]) -> Set<String> {
-        let names = recordings.map(\.url.lastPathComponent)
+        let names = recordings.map(\.key)
         guard let played = UserDefaults.standard.stringArray(forKey: key) else {
             UserDefaults.standard.set(Array(names.prefix(most)), forKey: key)
             return []
@@ -213,10 +252,10 @@ enum RecordingPlays {
     }
 
     @MainActor static func markPlayed(_ url: URL) {
-        let name = url.lastPathComponent
+        let name = RecordingShelf.key(of: url)
         // A play before the library listed the recordings once: the recordings on disk count as played, as they do
         // in `unplayed`.
-        var played = UserDefaults.standard.stringArray(forKey: key) ?? RecordingShelf.recent(waiting: 0.2).map(\.url.lastPathComponent)
+        var played = UserDefaults.standard.stringArray(forKey: key) ?? RecordingShelf.recent(waiting: 0.2).map(\.key)
         guard !played.contains(name) else { return }
         played.append(name)
         if played.count > most { played.removeFirst(played.count - most) }
@@ -233,6 +272,60 @@ enum RecordingPlays {
             return
         }
         markPlayed(url)
+    }
+}
+
+/// The Mac's recordings that were copied into the folder that syncs with the iPhone's Recordings, so they reach the
+/// iPhone. A recording is copied once, when its song file is written, so a copy that someone deleted on the iPhone or
+/// the Mac never comes back. What is kept of each copy tells `RecordingShelf.list` which file to show.
+enum RecordingCopies {
+    struct Copy: Codable, Equatable, Sendable {
+        /// The name of the copy's file, which has a number after it when the name was taken.
+        let name: String
+        /// The name of the recording's file in the recordings folder.
+        let original: String
+        /// The copy's size and date when it was made, which an iPhone that saves it again changes.
+        let size: Int
+        /// Seconds since 1970.
+        let modified: Double
+    }
+
+    private static let key = "recordingCopies"
+    private static let most = 3000
+    /// One copy at a time, since each one reads and writes the list.
+    private static let queue = DispatchQueue(label: "muskey.recording-copies", qos: .utility)
+
+    static func all() -> [Copy] {
+        UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([Copy].self, from: $0) } ?? []
+    }
+
+    /// By the name of the copy's file.
+    static func byName() -> [String: Copy] {
+        Dictionary(all().map { ($0.name, $0) }, uniquingKeysWith: { _, newer in newer })
+    }
+
+    /// The copy has the size and the date it was made with, give or take the rounding of a date on another disk.
+    static func unchanged(_ copy: Copy, size: Int?, modified: Date?) -> Bool {
+        size == copy.size && abs((modified?.timeIntervalSince1970 ?? 0) - copy.modified) < 2
+    }
+
+    /// Copies a recording whose song file was just written, off the calling thread, since the synced folder can be on a
+    /// slow disk. Without a synced folder nothing happens.
+    static func add(_ song: URL) {
+        queue.async {
+            do {
+                guard let copy = try WebSync.addRecording(song) else { return }
+                let values = try? copy.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+                var copies = all().filter { $0.name != copy.lastPathComponent }
+                copies.append(Copy(name: copy.lastPathComponent, original: song.lastPathComponent, size: values?.fileSize ?? 0,
+                                   modified: values?.contentModificationDate?.timeIntervalSince1970 ?? 0))
+                if copies.count > most { copies.removeFirst(copies.count - most) }
+                if let data = try? JSONEncoder().encode(copies) { UserDefaults.standard.set(data, forKey: key) }
+                copiesLog.info("microphone: copied \(song.lastPathComponent, privacy: .public) for the iPhone as \(copy.lastPathComponent, privacy: .public)")
+            } catch {
+                copiesLog.error("microphone: \(song.lastPathComponent, privacy: .public) wasn't copied for the iPhone: \(error.localizedDescription, privacy: .public)")
+            }
+        }
     }
 }
 

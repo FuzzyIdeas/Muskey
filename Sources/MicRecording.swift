@@ -118,7 +118,8 @@ enum RecordingStore {
     }
 
     /// Turns the raw samples of `base` into an Apple Lossless song file and deletes them once the song file reads back
-    /// whole. Nil, with the samples kept, when anything fails.
+    /// whole. Nil, with the samples kept, when anything fails. The song file is then copied into the synced folder's
+    /// recordings, which takes it to the iPhone, in the background (`RecordingCopies`).
     static func finish(_ base: String, rate: Double) -> URL? {
         let raw = samples(base), out = song(base)
         guard let input = try? FileHandle(forReadingFrom: raw),
@@ -147,6 +148,7 @@ enum RecordingStore {
         }
         guard written > 0, let check = try? AVAudioFile(forReading: out), check.length >= written - 4096 else { return nil }
         try? FileManager.default.removeItem(at: raw)
+        RecordingCopies.add(out)
         return out
     }
 

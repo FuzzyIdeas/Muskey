@@ -85,6 +85,53 @@ enum WebSync {
         if moved > 0 { log.info("sync: moved \(moved) recordings out of the synced folder") }
     }
 
+    /// Copies a recording of the Mac's microphone into the folder that the iPhone's Recordings sync with
+    /// (`recordingsFolder`, or the synced folder's own Recordings), so the next sync takes it to the iPhone. The copy is
+    /// a file like any other there, which stays until someone removes it on the Mac or on the iPhone. Muskey's own
+    /// recordings folder never syncs, since its cache cleanup would remove the iPhone's copies too.
+    ///
+    /// Nothing is ever replaced: the copy waits under a name that starts with a dot until it is checked whole, and a
+    /// name that another file takes gets a number after it. The same recording under its own name is left as it is.
+    /// Gives the copy, or nil without a synced folder.
+    static func addRecording(_ song: URL) throws -> URL? {
+        guard folder != nil else { return nil }
+        guard let hash = ContentHash.of(song) else { throw Failure("The recording can't be read") }
+        return try lock.withLock {
+            guard let folder else { return nil }
+            guard (try? folder.checkResourceIsReachable()) == true else { throw Failure("The synced folder can't be reached") }
+            let fm = FileManager.default
+            let target = recordingsFolder ?? folder.appending(path: recordingsName, directoryHint: .isDirectory)
+            try fm.createDirectory(at: target, withIntermediateDirectories: true)
+            let temporary = target.appending(path: ".muskey-sync-\(UUID().uuidString)")
+            defer { try? fm.removeItem(at: temporary) }
+            // A clone on the same disk takes no space until one of the files changes.
+            if clonefile(song.path, temporary.path, 0) != 0 { try fm.copyItem(at: song, to: temporary) }
+            guard ContentHash.of(temporary) == hash else { throw Failure("The copy of the recording is incomplete") }
+            // The iPhone lists the copy by its date, which stays the time the recording was written.
+            if let date = (try? song.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate {
+                try? fm.setAttributes([.modificationDate: date], ofItemAtPath: temporary.path)
+            }
+            let stem = song.deletingPathExtension().lastPathComponent, ext = song.pathExtension
+            for number in 1 ... 100 {
+                let name = (number == 1 ? stem : "\(stem) \(number)") + (ext.isEmpty ? "" : "." + ext)
+                let candidate = target.appending(path: name)
+                // A folder, a link or a file that can't be read takes the name too.
+                let existing: String?
+                do { existing = try currentHash(candidate) } catch { continue }
+                if existing == hash { return candidate }
+                guard existing == nil else { continue }
+                do {
+                    try renameExclusive(temporary, to: candidate)
+                    log.info("sync: copied a recording of the Mac into the recordings folder")
+                    return candidate
+                } catch let error as POSIXError where error.code == .EEXIST {
+                    continue
+                }
+            }
+            throw Failure("Every name for the recording is taken")
+        }
+    }
+
     struct File: Codable, Sendable {
         var path: String
         var size: Int64

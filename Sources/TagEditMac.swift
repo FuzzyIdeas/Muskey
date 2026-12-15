@@ -42,11 +42,13 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "TagEdit")
         )
     }
 
-    /// The iPhone's recordings, which keep the names that the iPhone gave them.
+    /// The recordings that sync with the iPhone, which keep the names that they were given: in the Recordings folder of
+    /// a music folder, and in the folder that the folder sync keeps them in, which is outside the synced folder when that
+    /// is in the Music folder.
     static func inRecordings(_ url: URL) -> Bool {
-        Preferences.shared.remoteFolders.contains { root in
-            url.path.hasPrefix(realPath(root) + "/" + WebSync.recordingsName + "/")
-        }
+        var folders = Preferences.shared.remoteFolders.map { realPath($0) + "/" + WebSync.recordingsName }
+        if let synced = RecordingShelf.phoneFolder { folders.append(realPath(synced.path)) }
+        return folders.contains { url.path.hasPrefix($0 + "/") }
     }
 
     /// The title, artist and album that Muskey Player reports for a file with these tags, which the keys and lyrics

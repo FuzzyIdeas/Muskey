@@ -369,7 +369,7 @@ struct LibraryArtist: Identifiable, Equatable {
     /// New recordings keep the one in front where the flow stands still, as new albums do.
     private func applyRecordings(_ files: [RecordingFile], unplayed: Set<String>) {
         let read = files.map(RecordingShelf.album)
-        let fresh = Set(files.filter { unplayed.contains($0.url.lastPathComponent) }.map { RecordingShelf.album($0).id })
+        let fresh = Set(files.filter { unplayed.contains($0.key) }.map { RecordingShelf.album($0).id })
         let first = !recordingsRead
         if first { recordingsRead = true }
         if fresh != newRecordings { newRecordings = fresh }
