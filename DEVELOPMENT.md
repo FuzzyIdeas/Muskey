@@ -465,7 +465,7 @@ The command `make appstore-test` checks how Muskey reads the App Store's answer 
 
 ## Testing the iPhone app
 
-`iOS/Scripts/test.sh` builds the iPhone app for the iOS Simulator and runs its tests on clones of one simulator, which Xcode makes for the run and deletes after it. It prints the failures at the end, with the path of the result bundle.
+`iOS/Scripts/test.sh` builds the iPhone app for the iOS Simulator and runs its tests on one simulator, the iPhone 18 Pro, or on clones of it that Xcode makes for the run and deletes after it. It prints the failures at the end, with the path of the result bundle.
 
 - `iOS/Scripts/test.sh smoke` runs the unit tests and the smoke set, one or two UI tests for the main paths of each screen, so that it is quick enough to run after every change.
 - `iOS/Scripts/test.sh full` runs every unit test and every UI test, before a release.
@@ -474,9 +474,11 @@ The command `make appstore-test` checks how Muskey reads the App Store's answer 
 
 Every run but `full` leaves out the four slowest unit tests, which take from 15 seconds to a few minutes each: the download of the notes model, the alphabetical pages of CarPlay, the restarts of the live stems and the random histories of folder sync. A run that names one of them runs it.
 
-Making and booting clones takes about a minute, so a run of one UI class or less doesn't use them. The script clones the given simulator once into "Muskey single test", keeps that simulator booted between runs, and removes the app from it before each run. With more classes, the script asks Xcode for no more clones than there are classes to run.
+Making and booting clones takes about a minute, so a run of one UI class or less doesn't use them. It runs on the simulator itself, which stays booted between runs, and the script removes the app from it before each run. With more classes, the script asks Xcode for no more clones than there are classes to run.
 
-The option `--sim <UDID>` picks the simulator to clone (the first booted iPhone otherwise), `--workers N` sets how many clones run at once, and `--help` lists the others. The UI tests run without a video of the screen, and `--video` turns it back on to see a failure.
+The same simulator serves every test run, screenshot and check, so that no other simulators pile up. Other devices get one simulator each, and only these: the smallest iPhone (iPhone SE), the iPhone 18 Pro, the smallest iPad (iPad mini) and the iPad Air 11-inch.
+
+The option `--sim` picks another simulator by its name or its UDID, `--workers N` sets how many clones run at once, and `--help` lists the others. The UI tests run without a video of the screen, and `--video` turns it back on to see a failure.
 
 Only one build of Muskey runs at a time on a Mac, since each build uses every core. The test script, `iOS/Scripts/compile.sh` and the install scripts wait for each other through the lock file `/tmp/muskey-xcodebuild.lock`, for up to 15 minutes. `iOS/Scripts/compile.sh` checks that the app and its tests compile, and `iOS/Scripts/compile.sh --store` checks MuskeyAppStore. Each checkout keeps one build folder for each of them, so a second compile builds only what changed.
 

@@ -1,8 +1,9 @@
 #!/bin/bash
 # Runs the iPhone app's tests in the iOS Simulator: the unit tests, then the smoke set of UI tests, every UI test, or
-# the tests named on the command line. Parallel testing spreads the test classes over clones of one simulator, which
-# Xcode makes for the run and deletes after it. A run of one UI class or less uses one simulator that stays booted
-# between runs, since making clones takes longer than such a run.
+# the tests named on the command line. Every run uses the same simulator, an iPhone 18 Pro unless --sim names another.
+# A run of one UI class or less tests on that simulator, which stays booted between runs, since making clones takes
+# longer than such a run. A bigger run spreads the test classes over clones of it, which Xcode makes for the run and
+# deletes after it.
 #
 #   iOS/Scripts/test.sh smoke                  the unit tests but the slowest, and the smoke set: each screen's main
 #                                              paths
@@ -16,7 +17,7 @@
 # Options:
 #   --store           test MuskeyAppStore, the app compiled with APPSTORE, with MuskeyAppStoreTests and
 #                     MuskeyAppStoreUITests
-#   --sim UDID        the simulator that the clones are made from ($MUSKEY_TEST_SIM, or else the first booted iPhone)
+#   --sim NAME|UDID   the simulator ($MUSKEY_TEST_SIM, or else the one named iPhone 18 Pro)
 #   --workers N       how many clones run tests at once ($MUSKEY_TEST_WORKERS, or 3)
 #   --no-unit         leave out the unit tests
 #   --no-build        run the last build again
@@ -123,12 +124,14 @@ else
 fi
 derived="${derived:-/tmp/MuskeyiOSTests-$(printf '%s' "$IOS" | shasum | cut -c1-8)$folder_suffix}"
 
-if [ -z "$sim" ]; then
-    sim=$(xcrun simctl list devices booted -j | /usr/bin/python3 -I -c '
+sim="${sim:-iPhone 18 Pro}"
+if ! [[ "$sim" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f-]{27}$ ]]; then
+    named=$(xcrun simctl list devices available -j | /usr/bin/python3 -I -c '
 import json, sys
-devices = [d for r in json.load(sys.stdin)["devices"].values() for d in r if d["name"].startswith("iPhone") or "iPhone" in d.get("deviceTypeIdentifier", "")]
-print(devices[0]["udid"] if devices else "")')
-    [ -n "$sim" ] || { echo "No booted iPhone simulator: pass --sim UDID or set MUSKEY_TEST_SIM" >&2; exit 2; }
+found = [d["udid"] for r in json.load(sys.stdin)["devices"].values() for d in r if d["name"] == sys.argv[1]]
+print(found[0] if found else "")' "$sim")
+    [ -n "$named" ] || { echo "No simulator named $sim: pass --sim with a name or a UDID" >&2; exit 2; }
+    sim=$named
 fi
 
 # The -only-testing arguments, from the names. An unknown name stops the run, since xcodebuild would run nothing for it
@@ -265,29 +268,15 @@ ui_count=$(printf '%s' "$ui_classes" | grep -c . || true)
 printf '%s\n' "$ui_classes" | grep -qx all && ui_count=999
 unit_selected=$(printf '%s\n' "${only_args[@]#-only-testing:}" | awk -F/ -v unit="$unit_target" '$1 == unit' | grep -c . || true)
 parallel=(-parallel-testing-enabled YES)
-destination="$sim"
 if [ "$ui_count" -le 1 ]; then
-    # One simulator of its own, cloned from the given one once and kept booted between runs. The app is removed before
-    # each run, so it starts as empty as on a fresh clone.
-    single_name="Muskey single test ${sim:0:8}"
-    single=$(xcrun simctl list devices -j | /usr/bin/python3 -I -c '
-import json, sys
-name = sys.argv[1]
-found = [d["udid"] for r in json.load(sys.stdin)["devices"].values() for d in r if d["name"] == name and d.get("isAvailable", True)]
-print(found[0] if found else "")' "$single_name")
-    if [ -z "$single" ]; then
-        single=$(xcrun simctl clone "$sim" "$single_name" 2>/dev/null || true)
-    fi
+    # The simulator itself, kept booted between runs. The app is removed before each run, so it starts as empty as on a
+    # fresh clone.
     bounded=()
     command -v timeout > /dev/null && bounded=(timeout 180)
-    if [ -n "$single" ] && { xcrun simctl boot "$single" 2>/dev/null; ${bounded[@]+"${bounded[@]}"} xcrun simctl bootstatus "$single" -b > /dev/null 2>&1; }; then
-        for bundle in com.lowtechguys.Muskey "com.lowtechguys.$ui_target.xctrunner"; do xcrun simctl uninstall "$single" "$bundle" 2>/dev/null || true; done
-        parallel=(-parallel-testing-enabled NO)
-        destination="$single"
-    else
-        # The given simulator can't be cloned while it runs: one clone made by Xcode is still faster than three.
-        parallel+=(-parallel-testing-worker-count 1)
-    fi
+    xcrun simctl boot "$sim" 2>/dev/null || true
+    ${bounded[@]+"${bounded[@]}"} xcrun simctl bootstatus "$sim" -b > /dev/null 2>&1 || { echo "The simulator $sim didn't boot" >&2; exit 1; }
+    for bundle in com.lowtechguys.Muskey "com.lowtechguys.$ui_target.xctrunner"; do xcrun simctl uninstall "$sim" "$bundle" 2>/dev/null || true; done
+    parallel=(-parallel-testing-enabled NO)
 else
     [ "$unit_selected" -gt 0 ] && slots=$((ui_count + 1)) || slots=$ui_count
     [ "$workers" -le "$slots" ] || workers=$slots
@@ -295,14 +284,14 @@ else
 fi
 
 results="${results:-$(mktemp -d /tmp/MuskeyTests.XXXXXX)/Tests.xcresult}"
-if [ "$destination" = "$sim" ]; then
+if [ "${parallel[1]}" = YES ]; then
     echo "Running ${#only_args[@]} selections on ${parallel[3]} clones of $sim"
 else
-    echo "Running ${#only_args[@]} selections on $destination, without clones"
+    echo "Running ${#only_args[@]} selections on $sim, without clones"
 fi
 start=$(date +%s)
 status=0
-xcodebuild test-without-building -xctestrun "$run_file" -destination "id=$destination" "${parallel[@]}" \
+xcodebuild test-without-building -xctestrun "$run_file" -destination "id=$sim" "${parallel[@]}" \
     -test-timeouts-enabled YES -default-test-execution-time-allowance 240 -collect-test-diagnostics never \
     ${retry[@]+"${retry[@]}"} -resultBundlePath "$results" "${only_args[@]}" ${skip_args[@]+"${skip_args[@]}"} \
     > "${results%.xcresult}.log" 2>&1 || status=$?
