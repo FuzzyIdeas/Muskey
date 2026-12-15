@@ -200,10 +200,11 @@ private struct SongsSleeveTile: View {
         let playing = model.player.song.map(model.library.albumID(of:)) == album.id
         // Every song of the album waits for a Mac that doesn't answer: the sleeve is dimmed, and a tap opens its songs.
         let waiting = !album.songs.contains(where: model.canPlay)
-        let side = layout.sleeve
-        let record = side * 0.92
-        let peek = expanded || playing ? SongsSleeveLayout.pulledPeek : SongsSleeveLayout.restingPeek
-        Button {
+        let side: CGFloat = layout.sleeve
+        let record: CGFloat = side * 0.92
+        let peek: CGFloat = expanded || playing ? SongsSleeveLayout.pulledPeek : SongsSleeveLayout.restingPeek
+        let pulled: CGFloat = side * (1 + peek) - record
+        let tile = Button {
             guard !longPressed else {
                 longPressed = false
                 return
@@ -213,7 +214,7 @@ private struct SongsSleeveTile: View {
             VStack(alignment: .leading, spacing: 2) {
                 ZStack(alignment: .leading) {
                     SongsRecord(song: album.coverSong, size: record, spinning: playing && model.player.isPlaying)
-                        .offset(x: side * (1 + peek) - record)
+                        .offset(x: pulled)
                         .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: peek)
                     SongsSleeve(song: album.coverSong, side: side, open: expanded)
                 }
@@ -242,14 +243,22 @@ private struct SongsSleeveTile: View {
                 longPressed = false
             }
         })
-        .accessibilityLabel(album.title)
-        .accessibilityValue(waiting ? "\(subtitle), Not reachable" : subtitle)
-        .accessibilityAddTraits(expanded ? .isSelected : [])
-        .accessibilityAction(named: expanded ? "Close songs" : "Songs") { state.toggleAlbum(album.id, row: rowID) }
-        .accessibilityAction(named: "Queue") { state.queueAlbum(album) }
-        .accessibilityAction(named: "Hide album") { state.hide(.album(album)) }
-        .accessibilityAction(named: "Delete album") { state.askDelete(album.songs, name: album.title, from: .album(album.id)) }
-        .accessibilityIdentifier("album-tile.\(album.title)")
+        accessible(tile, waiting: waiting)
+    }
+
+    /// The tile for VoiceOver: the album, its artist, and what the long press and the swipes do as actions.
+    private func accessible(_ tile: some View, waiting: Bool) -> some View {
+        let value: String = waiting ? "\(subtitle), Not reachable" : subtitle
+        let songs: LocalizedStringKey = expanded ? "Close songs" : "Songs"
+        return tile
+            .accessibilityLabel(album.title)
+            .accessibilityValue(value)
+            .accessibilityAddTraits(expanded ? .isSelected : [])
+            .accessibilityAction(named: songs) { state.toggleAlbum(album.id, row: rowID) }
+            .accessibilityAction(named: "Queue") { state.queueAlbum(album) }
+            .accessibilityAction(named: "Hide album") { state.hide(.album(album)) }
+            .accessibilityAction(named: "Delete album") { state.askDelete(album.songs, name: album.title, from: .album(album.id)) }
+            .accessibilityIdentifier("album-tile.\(album.title)")
     }
 
     /// The artist, or for a folder of songs without tags (named after the folder, like its artist), its song count.

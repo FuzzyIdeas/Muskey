@@ -1,15 +1,17 @@
 #!/bin/bash
 # Runs the iPhone app's tests in the iOS Simulator: the unit tests, then the smoke set of UI tests, every UI test, or
 # the tests named on the command line. Parallel testing spreads the test classes over clones of one simulator, which
-# Xcode makes for the run and deletes after it.
+# Xcode makes for the run and deletes after it. A run of one UI class or less uses one simulator that stays booted
+# between runs, since making clones takes longer than such a run.
 #
-#   iOS/Scripts/test.sh smoke                  the unit tests but the three slowest, and the smoke set: each
-#                                              screen's main paths
-#   iOS/Scripts/test.sh full                   the unit tests and every UI test, before a release
-#   iOS/Scripts/test.sh unit                   the unit tests only
-#   iOS/Scripts/test.sh NAME...                the unit tests and the named tests, where a name is a test method
-#                                              (testPlayFromAlbum), a class (SongsQueueTests), Class/testMethod, or a
-#                                              whole face (SongsFaceTests, PlayerFaceTests, RecordingTests)
+#   iOS/Scripts/test.sh smoke                  the unit tests but the slowest, and the smoke set: each screen's main
+#                                              paths
+#   iOS/Scripts/test.sh full                   every unit test and every UI test, before a release
+#   iOS/Scripts/test.sh unit                   the unit tests but the slowest
+#   iOS/Scripts/test.sh NAME...                the unit tests but the slowest, and the named tests, where a name is a
+#                                              test method (testPlayFromAlbum), a class (SongsQueueTests),
+#                                              Class/testMethod, or a whole face (SongsFaceTests, PlayerFaceTests,
+#                                              RecordingTests). A slow unit test runs when it is named.
 #
 # Options:
 #   --store           test MuskeyAppStore, the app compiled with APPSTORE, with MuskeyAppStoreTests and
@@ -21,6 +23,7 @@
 #   --retry           run a failed test up to twice more, and report the ones that passed on a retry as flaky
 #   --results PATH    where the result bundle goes (a new folder in /tmp by default)
 #   --derived-data P  the build folder ($MUSKEY_DERIVED_DATA, or one in /tmp for this checkout and scheme)
+#   --video           record the screen during UI tests, which is off to save time
 #   --list            print the tests that would run, and stop
 set -euo pipefail
 
@@ -63,13 +66,14 @@ SMOKE=(
     ShareLinkTests/testSharedSongShowsTheSong
 )
 
-# The unit tests that the smoke set leaves out, since each takes a minute or more: the download of a model, a CarPlay
-# grid filled to the number of covers that CarPlay allows, and instrument changes on the real audio engine, which plays
-# in real time. The full set runs them, and so does a run that names them.
-SMOKE_SKIP=(
+# The unit tests that every run but the full one leaves out, since each takes from 15 seconds to a few minutes: the
+# download of a model, a CarPlay grid filled to the number of covers that CarPlay allows, instrument changes on the real
+# audio engine, which plays in real time, and random histories of two synced folders. A run that names one runs it.
+SLOW_UNIT=(
     MuskeyTests/LyricsTests/testDownloadNotesModelAndTranscribe
     MuskeyTests/CarPlayTests/testAlphabeticalPagesThroughTheAlbums
     MuskeyTests/StemsRestartLiveTests
+    MuskeyTests/FolderSyncTests/testRandomHistoriesNeverLoseAFile
 )
 
 sim="${MUSKEY_TEST_SIM:-}"
@@ -81,6 +85,7 @@ results=""
 derived="${MUSKEY_DERIVED_DATA:-}"
 list=0
 store=0
+video=0
 names=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -93,6 +98,7 @@ while [ $# -gt 0 ]; do
         --results) results="$2"; shift 2 ;;
         --derived-data) derived="$2"; shift 2 ;;
         --list) list=1; shift ;;
+        --video) video=1; shift ;;
         -h|--help) usage; exit 0 ;;
         -*) echo "Unknown option $1" >&2; exit 2 ;;
         *) names+=("$1"); shift ;;
@@ -129,14 +135,26 @@ fi
 # and still report success.
 expanded=()
 skip_args=()
+full=0
 for name in "${names[@]}"; do
-    if [ "$name" = smoke ]; then
-        expanded+=("${SMOKE[@]}")
-        for test in "${SMOKE_SKIP[@]}"; do skip_args+=("-skip-testing:$unit_target/${test#MuskeyTests/}"); done
-    else
-        expanded+=("$name")
-    fi
+    case "$name" in
+        smoke) expanded+=("${SMOKE[@]}") ;;
+        full) full=1; expanded+=("$name") ;;
+        *) expanded+=("$name") ;;
+    esac
 done
+if [ "$full" = 0 ]; then
+    for test in "${SLOW_UNIT[@]}"; do
+        path="${test#MuskeyTests/}"
+        cls="${path%%/*}"
+        method="${path#*/}"
+        named=0
+        for name in "${names[@]}"; do
+            if [ "$name" = "$path" ] || [ "$name" = "$cls" ] || { [ "$method" != "$path" ] && [ "$name" = "$method" ]; }; then named=1; fi
+        done
+        [ "$named" = 1 ] || skip_args+=("-skip-testing:$unit_target/$path")
+    done
+fi
 only=$(/usr/bin/python3 -I - "$IOS" "$unit" "$folders" "${expanded[@]}" <<'EOF'
 import re, sys, pathlib
 
@@ -213,8 +231,13 @@ if [ "$build" = 1 ]; then
     xcodegen --use-cache --quiet
     echo "Building for testing in $derived"
     mkdir -p "$derived"
-    if ! xcodebuild -project MuskeyiOS.xcodeproj -scheme "$scheme" -destination "id=$sim" -derivedDataPath "$derived" \
-        build-for-testing -quiet > "$derived/build.log" 2>&1; then
+    # Each build uses every core, so two builds at once take longer than one after the other. A build of Muskey that
+    # runs already, from this script or another, is waited for.
+    lock=/tmp/muskey-xcodebuild.lock
+    lockf -t 0 "$lock" true 2>/dev/null || echo "Waiting for another build of Muskey to finish (up to 15 minutes)"
+    # The index that Xcode writes for the editor isn't needed for tests.
+    if ! lockf -t 900 "$lock" xcodebuild -project MuskeyiOS.xcodeproj -scheme "$scheme" -destination "id=$sim" \
+        -derivedDataPath "$derived" COMPILER_INDEX_STORE_ENABLE=NO build-for-testing -quiet > "$derived/build.log" 2>&1; then
         grep -E 'error:|BUILD FAILED' "$derived/build.log" | head -40
         echo "The build failed: $derived/build.log" >&2
         exit 1
@@ -223,13 +246,64 @@ fi
 xctestrun=$(ls -t "$derived"/Build/Products/"$scheme"_*.xctestrun 2>/dev/null | head -1)
 [ -n "$xctestrun" ] || { echo "No build in $derived" >&2; exit 1; }
 
+# The UI tests record the screen as video, which takes time after each test and keeps the encoder busy. Screenshots
+# of failures stay, and so do the shots that the tests attach. The copy sits next to the original, since its paths
+# start from the folder of the file.
+run_file="$(dirname "$xctestrun")/.quick-$(basename "$xctestrun")"
+cp "$xctestrun" "$run_file"
+if [ "$video" = 0 ]; then
+    for target in $(plutil -convert json -o - "$run_file" | /usr/bin/python3 -I -c 'import json, sys; print(" ".join(k for k in json.load(sys.stdin) if not k.startswith("__")))'); do
+        plutil -replace "$target.PreferredScreenCaptureFormat" -string screenshots "$run_file"
+        plutil -replace "$target.SystemAttachmentLifetime" -string keepNever "$run_file"
+    done
+fi
+
+# A whole UI target counts as many classes. Clones pay off only with two UI classes or more: making and booting them
+# takes about a minute, and Xcode gives each clone whole classes, so a third clone with one class left to run sits idle.
+ui_classes=$(printf '%s\n' "${only_args[@]#-only-testing:}" | awk -F/ -v ui="$ui_target" '$1 == ui { print (NF == 1 ? "all" : $2) }' | sort -u)
+ui_count=$(printf '%s' "$ui_classes" | grep -c . || true)
+printf '%s\n' "$ui_classes" | grep -qx all && ui_count=999
+unit_selected=$(printf '%s\n' "${only_args[@]#-only-testing:}" | awk -F/ -v unit="$unit_target" '$1 == unit' | grep -c . || true)
+parallel=(-parallel-testing-enabled YES)
+destination="$sim"
+if [ "$ui_count" -le 1 ]; then
+    # One simulator of its own, cloned from the given one once and kept booted between runs. The app is removed before
+    # each run, so it starts as empty as on a fresh clone.
+    single_name="Muskey single test ${sim:0:8}"
+    single=$(xcrun simctl list devices -j | /usr/bin/python3 -I -c '
+import json, sys
+name = sys.argv[1]
+found = [d["udid"] for r in json.load(sys.stdin)["devices"].values() for d in r if d["name"] == name and d.get("isAvailable", True)]
+print(found[0] if found else "")' "$single_name")
+    if [ -z "$single" ]; then
+        single=$(xcrun simctl clone "$sim" "$single_name" 2>/dev/null || true)
+    fi
+    bounded=()
+    command -v timeout > /dev/null && bounded=(timeout 180)
+    if [ -n "$single" ] && { xcrun simctl boot "$single" 2>/dev/null; ${bounded[@]+"${bounded[@]}"} xcrun simctl bootstatus "$single" -b > /dev/null 2>&1; }; then
+        for bundle in com.lowtechguys.Muskey "com.lowtechguys.$ui_target.xctrunner"; do xcrun simctl uninstall "$single" "$bundle" 2>/dev/null || true; done
+        parallel=(-parallel-testing-enabled NO)
+        destination="$single"
+    else
+        # The given simulator can't be cloned while it runs: one clone made by Xcode is still faster than three.
+        parallel+=(-parallel-testing-worker-count 1)
+    fi
+else
+    [ "$unit_selected" -gt 0 ] && slots=$((ui_count + 1)) || slots=$ui_count
+    [ "$workers" -le "$slots" ] || workers=$slots
+    parallel+=(-parallel-testing-worker-count "$workers")
+fi
+
 results="${results:-$(mktemp -d /tmp/MuskeyTests.XXXXXX)/Tests.xcresult}"
-echo "Running ${#only_args[@]} selections on $workers clones of $sim"
+if [ "$destination" = "$sim" ]; then
+    echo "Running ${#only_args[@]} selections on ${parallel[3]} clones of $sim"
+else
+    echo "Running ${#only_args[@]} selections on $destination, without clones"
+fi
 start=$(date +%s)
 status=0
-xcodebuild test-without-building -xctestrun "$xctestrun" -destination "id=$sim" \
-    -parallel-testing-enabled YES -parallel-testing-worker-count "$workers" \
-    -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
+xcodebuild test-without-building -xctestrun "$run_file" -destination "id=$destination" "${parallel[@]}" \
+    -test-timeouts-enabled YES -default-test-execution-time-allowance 240 -collect-test-diagnostics never \
     ${retry[@]+"${retry[@]}"} -resultBundlePath "$results" "${only_args[@]}" ${skip_args[@]+"${skip_args[@]}"} \
     > "${results%.xcresult}.log" 2>&1 || status=$?
 

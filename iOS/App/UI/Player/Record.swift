@@ -34,65 +34,18 @@ struct RecordView: View {
         let player = model.player
         let place = model.settings.songTitle
         let onCover = place == .cover
-        let label = size * (place == .grooves ? 0.44 : 0.54)
+        let label: CGFloat = size * (place == .grooves ? 0.44 : 0.54)
+        let middle: CGFloat = onCover ? 0.5 : label / size
         let flight = ui.flight
         let drag = ui.drag
         let reach = ui.reach
         // Turned over to the tracks, or under the songs face, the record isn't seen, so it stops redrawing until it shows
         // again. Its angle comes from the time, so it shows where it would have turned to.
-        let moving = model.discFace != .tracks && !covered
-            && ((player.isPlaying && !reduceMotion) || ui.spin.backspinning(at: .now) || flight != nil || drag.back != nil)
-        TimelineView(.animation(paused: !moving)) { context in
-            let angle = ui.spin.angle(at: context.date)
-            let rewinding = ui.spin.backspinning(at: context.date)
-            let pose = flight?.pose(of: .record, at: context.date, distance: size * SkipFlight.recordDistance, smear: smear) ?? .rest
-            // While it leaves, the record keeps the cover and the title of the song that it showed, which already
-            // changed.
-            let leaving = pose.leaving ? flight : nil
-            let cover = leaving.map(\.cover) ?? ui.cover
-            let title = leaving?.title ?? player.song?.title ?? "Nothing playing"
-            let artist = leaving.map(\.artist) ?? player.song?.artist
-            ZStack {
-                if onCover, let cover {
-                    CoverDisc(image: cover, size: size)
-                        .rotationEffect(.degrees(angle))
-                } else {
-                    Vinyl(size: size)
-                }
-                if !onCover {
-                    RecordLabel(image: cover, size: label, state: labelState(rewinding: rewinding))
-                        .rotationEffect(.degrees(angle))
-                    Circle()
-                        .fill(Color(white: 0.95).shadow(.inner(color: .black.opacity(0.5), radius: 1, y: 1)))
-                        .frame(width: 9, height: 9)
-                        .opacity(rewinding ? 0 : 1)
-                }
-                Sheen()
-                if onCover {
-                    CoverTitle(title: title, artist: artist, size: size)
-                        .opacity(rewinding || ui.hot ? 0 : 1)
-                }
-                if place == .grooves {
-                    GrooveTitle(title: title, artist: artist, size: size)
-                }
-                glyph(label: label, onCover: onCover, rewinding: rewinding)
-                if player.repeatSong {
-                    Image(systemName: "repeat.1")
-                        .font(.system(size: size * 0.05, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .frame(width: size * 0.105, height: size * 0.105)
-                        .background(.black.opacity(0.5), in: .circle)
-                        .overlay(Circle().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
-                        .offset(y: (onCover ? size * 0.3 : label / 2) - size * 0.07)
-                        .transition(.scale.combined(with: .opacity))
-                        .accessibilityHidden(true)
-                }
-            }
-            .frame(width: size, height: size)
-            // Only what SwiftUI draws moves and flies: the touches below stay in place, and a layer effect can't draw
-            // a UIKit view anyway.
-            .modifier(FlightEffect(pose: pose, reach: smear))
-            .modifier(FlightEffect(pose: slid(drag, at: context.date, reach: reach), reach: smear))
+        let turning: Bool = player.isPlaying && !reduceMotion
+        let animating: Bool = turning || ui.spin.backspinning(at: .now) || flight != nil || drag.back != nil
+        let moving: Bool = model.discFace != .tracks && !covered && animating
+        let record = TimelineView(.animation(paused: !moving)) { context in
+            disc(at: context.date, place: place, label: label, flight: flight, drag: drag, reach: reach)
         }
         .frame(width: size, height: size)
         // Outside the timeline, so that a finger that slides the record down only moves what is drawn already.
@@ -101,23 +54,93 @@ struct RecordView: View {
             if let skip {
                 SkipGlyph(ui: ui, forward: skip.forward, size: size)
                     .id(skip.id)
-                    .offset(x: (skip.forward ? 1 : -1) * size * 0.3)
+                    .offset(x: skip.forward ? size * 0.3 : -size * 0.3)
             }
         }
-        .overlay { touches(middle: onCover ? 0.5 : label / size) }
+        .overlay { touches(middle: middle) }
         .animation(.easeOut(duration: 0.2), value: player.isPlaying)
-        .accessibilityElement(children: .ignore)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
-        .accessibilityValue(player.startingOver ? "Starting over" : (player.repeatSong ? "Repeat song" : ""))
-        .accessibilityIdentifier("record")
-        .accessibilityAction { player.togglePlay() }
-        .accessibilityAction(named: "From the start") { player.fromTheStart() }
-        .accessibilityAction(named: "Repeat song") { player.repeatSong.toggle() }
-        .accessibilityAction(named: "Lyrics") { slide(down: true) }
-        .accessibilityAction(named: "Tracks") { ui.showTracks(true, of: model) }
-        .accessibilityAction(named: "Next song") { Task { await player.next() } }
-        .accessibilityAction(named: "Previous song") { Task { await player.previous() } }
+        accessible(record, player: player)
+    }
+
+    /// The record as one button for VoiceOver, with its other gestures as actions.
+    private func accessible(_ record: some View, player: Player) -> some View {
+        let label: LocalizedStringKey = player.isPlaying ? "Pause" : "Play"
+        let value: LocalizedStringKey = player.startingOver ? "Starting over" : (player.repeatSong ? "Repeat song" : "")
+        return record
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(label)
+            .accessibilityValue(value)
+            .accessibilityIdentifier("record")
+            .accessibilityAction { player.togglePlay() }
+            .accessibilityAction(named: "From the start") { player.fromTheStart() }
+            .accessibilityAction(named: "Repeat song") { player.repeatSong.toggle() }
+            .accessibilityAction(named: "Lyrics") { slide(down: true) }
+            .accessibilityAction(named: "Tracks") { ui.showTracks(true, of: model) }
+            .accessibilityAction(named: "Next song") { Task { await player.next() } }
+            .accessibilityAction(named: "Previous song") { Task { await player.previous() } }
+    }
+
+    /// The record at one moment of its timeline: the disc or the cover, the label, the titles, the glyph and the badge of
+    /// Repeat song, moved by a skip that flies or a finger that slides it. A function of its own, since inside `body` it
+    /// took the compiler many seconds to check.
+    @ViewBuilder
+    private func disc(at date: Date, place: SongTitlePlace, label: CGFloat, flight: SkipFlight?, drag: SkipDrag,
+                      reach: CGFloat) -> some View {
+        let player = model.player
+        let onCover = place == .cover
+        // The badge of Repeat song sits at the bottom of the label, or low on the cover.
+        let badgeY: CGFloat = (onCover ? size * 0.3 : label / 2) - size * 0.07
+        let angle = ui.spin.angle(at: date)
+        let rewinding = ui.spin.backspinning(at: date)
+        let pose = flight?.pose(of: .record, at: date, distance: size * SkipFlight.recordDistance, smear: smear) ?? .rest
+        // While it leaves, the record keeps the cover and the title of the song that it showed, which already
+        // changed.
+        let leaving = pose.leaving ? flight : nil
+        let cover = leaving.map(\.cover) ?? ui.cover
+        let title = leaving?.title ?? player.song?.title ?? "Nothing playing"
+        let artist = leaving.map(\.artist) ?? player.song?.artist
+        ZStack {
+            if onCover, let cover {
+                CoverDisc(image: cover, size: size)
+                    .rotationEffect(.degrees(angle))
+            } else {
+                Vinyl(size: size)
+            }
+            if !onCover {
+                RecordLabel(image: cover, size: label, state: labelState(rewinding: rewinding))
+                    .rotationEffect(.degrees(angle))
+                Circle()
+                    .fill(Color(white: 0.95).shadow(.inner(color: .black.opacity(0.5), radius: 1, y: 1)))
+                    .frame(width: 9, height: 9)
+                    .opacity(rewinding ? 0 : 1)
+            }
+            Sheen()
+            if onCover {
+                CoverTitle(title: title, artist: artist, size: size)
+                    .opacity(rewinding || ui.hot ? 0 : 1)
+            }
+            if place == .grooves {
+                GrooveTitle(title: title, artist: artist, size: size)
+            }
+            glyph(label: label, onCover: onCover, rewinding: rewinding)
+            if player.repeatSong {
+                Image(systemName: "repeat.1")
+                    .font(.system(size: size * 0.05, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .frame(width: size * 0.105, height: size * 0.105)
+                    .background(.black.opacity(0.5), in: .circle)
+                    .overlay(Circle().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
+                    .offset(y: badgeY)
+                    .transition(.scale.combined(with: .opacity))
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(width: size, height: size)
+        // Only what SwiftUI draws moves and flies: the touches below stay in place, and a layer effect can't draw
+        // a UIKit view anyway.
+        .modifier(FlightEffect(pose: pose, reach: smear))
+        .modifier(FlightEffect(pose: slid(drag, at: date, reach: reach), reach: smear))
     }
 
     /// The record's touches, with what each of them does.

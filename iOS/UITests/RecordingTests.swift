@@ -66,8 +66,9 @@ class RecordingTestCase: XCTestCase {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             // Mid-turn, an element has no point to tap and asking whether it is hittable fails the test. An element that
-            // went away since the last query fails it when its frame is read, so the frame comes from a snapshot.
-            guard let frame = (try? item.snapshot())?.frame else { return }
+            // went away since the last query fails it when its frame is read, so the frame comes from a snapshot. A
+            // snapshot of an element that is gone waits two seconds for it first, and `exists` answers at once.
+            guard item.exists, let frame = (try? item.snapshot())?.frame else { return }
             if frame.isEmpty || !app.windows.firstMatch.frame.intersects(frame) || !item.isHittable { return }
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }

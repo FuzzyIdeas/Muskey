@@ -29,8 +29,9 @@ extension XCUIElement {
     /// The element is on screen and takes a touch. Its frame is read from a snapshot, which says nil for an element
     /// that went away since the last query, where `frame` would fail the test. An element without a frame, like one
     /// in the middle of a page turn, has no point to tap, and asking whether it is hittable would fail the test too.
+    /// A snapshot of an element that is gone waits two seconds for it first, and `exists` answers at once.
     var takesTouch: Bool {
-        guard let snapshot = try? snapshot(), snapshot.frame.height > 1 else { return false }
+        guard exists, let snapshot = try? snapshot(), snapshot.frame.height > 1 else { return false }
         return isHittable
     }
 }

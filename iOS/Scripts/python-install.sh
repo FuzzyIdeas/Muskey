@@ -19,6 +19,42 @@ else
     SLICE="$XCFRAMEWORK/ios-arm64"
 fi
 
+IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:-}"
+[ -n "$IDENTITY" ] || IDENTITY="-"
+
+# Xcode runs this phase on every build. A build that changed nothing that the phase reads skips it: the same files (by
+# size and time), the same identity, architectures and platform, and the app still holding what the last run put in
+# it. Xcode's own inputs and outputs can't see a change of identity, which has to sign the modules again.
+LAST_RUN="$TARGET_TEMP_DIR/python-install.last"
+fingerprint() {
+    {
+        echo "$IDENTITY|$ARCHS|$EFFECTIVE_PLATFORM_NAME|${CODE_SIGNING_ALLOWED:-YES}|$IPHONEOS_DEPLOYMENT_TARGET|$PRODUCT_BUNDLE_IDENTIFIER"
+        stat -f '%N %z %m' "$0" "$PREPARED/"* "$XCFRAMEWORK/Info.plist" "$XCFRAMEWORK/.version" "$ROOT/iOS/Python/"* 2>/dev/null || true
+        find "$PREPARED/app" "$SLICE" -type f -exec stat -f '%N %z %m' {} + 2>/dev/null || true
+        stat -f '%N %z %m' "$DEST/lib/python${MINOR/./}.zip" 2>/dev/null || true
+    } | shasum | cut -c1-40
+}
+
+# Python.framework comes without a privacy manifest, and libpython imports APIs that need a reason, so the manifest is
+# added after Xcode embeds the framework, and the framework is signed again around it. Xcode copies the framework again
+# on every build, so this part runs every time.
+add_manifest() {
+    local framework="$CODESIGNING_FOLDER_PATH/Frameworks/Python.framework"
+    if [ -d "$framework" ] && ! cmp -s "$ROOT/iOS/Python/Python.xcprivacy" "$framework/PrivacyInfo.xcprivacy"; then
+        cp "$ROOT/iOS/Python/Python.xcprivacy" "$framework/PrivacyInfo.xcprivacy"
+        if [ "${CODE_SIGNING_ALLOWED:-YES}" = "YES" ]; then
+            /usr/bin/codesign --force --sign "$IDENTITY" ${OTHER_CODE_SIGN_FLAGS:-} -o runtime --timestamp=none \
+                --preserve-metadata=identifier,entitlements,flags --generate-entitlement-der "$framework"
+        fi
+    fi
+}
+
+if [ -d "$DEST/app" ] && [ "$(cat "$LAST_RUN" 2>/dev/null)" = "$(fingerprint)" ]; then
+    echo "Python's library and modules are installed already"
+    add_manifest
+    exit 0
+fi
+
 mkdir -p "$DEST/lib/python$MINOR/lib-dynload" "$DEST/app" "$CODESIGNING_FOLDER_PATH/Frameworks"
 rsync -a "$PREPARED/python${MINOR/./}.zip" "$DEST/lib/"
 rsync -a --delete "$PREPARED/app_packages.zip" "$PREPARED/app/" "$ROOT/iOS/Python/"*.py "$DEST/app/"
@@ -33,8 +69,6 @@ rsync -a --exclude lib-dynload "$FIRST/" "$DEST/lib/python$MINOR/"
 # decrypt cookies from a desktop browser. `_zstd` backs `compression.zstd`, which yt-dlp doesn't use.
 LEFT_OUT='^(_test|_ctypes_test|xxlimited|xxsubtype|_xxtestfuzz|_remote_debugging|_interp|_dbm|_sqlite3|_lsprof|_hashlib|_zstd)'
 INFO_TEMPLATE="$XCFRAMEWORK/build/iOS-dylib-Info-template.plist"
-IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:-}"
-[ -n "$IDENTITY" ] || IDENTITY="-"
 # Copies of the modules as they were last installed, outside the app.
 INSTALLED="$TARGET_TEMP_DIR/python-modules"
 mkdir -p "$INSTALLED"
@@ -89,14 +123,6 @@ for so in "$FIRST/lib-dynload/"*.so; do
 done
 echo "$IDENTITY" > "$SIGNED_BY"
 
-# Python.framework comes without a privacy manifest, and libpython imports APIs that need a reason, so the manifest is
-# added after Xcode embeds the framework, and the framework is signed again around it. Xcode copies a fresh framework
-# when the XCframework changes, and the manifest is then added again.
-PYTHON_FRAMEWORK="$CODESIGNING_FOLDER_PATH/Frameworks/Python.framework"
-if [ -d "$PYTHON_FRAMEWORK" ] && ! cmp -s "$ROOT/iOS/Python/Python.xcprivacy" "$PYTHON_FRAMEWORK/PrivacyInfo.xcprivacy"; then
-    cp "$ROOT/iOS/Python/Python.xcprivacy" "$PYTHON_FRAMEWORK/PrivacyInfo.xcprivacy"
-    if [ "${CODE_SIGNING_ALLOWED:-YES}" = "YES" ]; then
-        /usr/bin/codesign --force --sign "$IDENTITY" ${OTHER_CODE_SIGN_FLAGS:-} -o runtime --timestamp=none \
-            --preserve-metadata=identifier,entitlements,flags --generate-entitlement-der "$PYTHON_FRAMEWORK"
-    fi
-fi
+add_manifest
+mkdir -p "$TARGET_TEMP_DIR"
+fingerprint > "$LAST_RUN"
