@@ -961,7 +961,8 @@ private struct SessionLine: View {
         }
         ZStack(alignment: .topLeading) {
             Canvas { context, _ in
-                draw(&context, pieces: pieces, peaks: peaks, columns: columns, drag: drag, range: range, markers: markers.map { $0.marker })
+                draw(&context, pieces: pieces, peaks: peaks, columns: columns, drag: drag, range: range, markers: markers.map { $0.marker },
+                     parts: parts, from: from, to: to)
             }
             ForEach(parts, id: \.range) { part in
                 partTarget(part, from: from, to: to)
@@ -1012,13 +1013,26 @@ private struct SessionLine: View {
     // MARK: Drawing
 
     private func draw(_ context: inout GraphicsContext, pieces: [SessionMap.Segment], peaks: [[Float]], columns: Int,
-                      drag: SessionDrag?, range: ClosedRange<Double>?, markers: [StudioMarker]) {
+                      drag: SessionDrag?, range: ClosedRange<Double>?, markers: [StudioMarker],
+                      parts: [RecordingAnalysis.Piece], from: Double, to: Double) {
         let bar = max(1, state.lineWidth / CGFloat(columns) * 0.62)
         let bottom = state.barTop + state.barHeight
         let change = drag?.change
         let enabled = { (t: Double) -> Bool in
             if let change, change.range.contains(t) { return change.enabled }
             return snapshot.enabled(at: t)
+        }
+        // Each part on a faint background in the colour of its kind, a little apart from the next, so the stretch that a
+        // tap enables or disables shows.
+        let map = snapshot.map
+        for part in parts {
+            let x0 = state.shownX(max(map.shown(part.range.lowerBound), from), line: line) + 1
+            let x1 = state.shownX(min(map.shown(part.range.upperBound), to), line: line) - 1
+            guard x1 - x0 > 1 else { continue }
+            let on = enabled((part.range.lowerBound + part.range.upperBound) / 2)
+            context.fill(Path(roundedRect: CGRect(x: x0, y: state.barTop - 4, width: x1 - x0, height: state.baseline + 5 - state.barTop),
+                              cornerRadius: 5),
+                         with: .color(part.kind.color.opacity(on ? 0.1 : 0.045)))
         }
         // The range: a band behind the bars.
         if let range {
@@ -1514,9 +1528,12 @@ private struct SessionHandle: View {
     /// How far right of the edge the finger landed, so that picking up the handle doesn't move it.
     @State private var grab: CGFloat = 0
 
+    private var edge: Double { start ? region.lowerBound : region.upperBound }
+
     var body: some View {
         let active = state.drag?.region == region && state.drag?.start == start
-        SessionHandleShape(color: Color(Theme.honey), active: active, barHeight: state.barHeight)
+        let time = active ? state.drag?.time ?? edge : edge
+        SessionHandleShape(color: Color(Theme.honey), active: active, barHeight: state.barHeight, start: start, time: timeText(time))
             .gesture(SessionHoldDrag { phase, location in
                 let edge = start ? region.lowerBound : region.upperBound
                 switch phase {
@@ -1547,11 +1564,15 @@ private struct SessionHandle: View {
     }
 }
 
-/// The look of a handle: a line down the bars and a dot on the line under them.
+/// The look of a handle: a line down the bars and a dot on the line under them, with the handle's time in the
+/// session in small type at the top of the line, on the side of the part that it ends.
 private struct SessionHandleShape: View {
     let color: Color
     let active: Bool
     let barHeight: CGFloat
+    /// A handle at the start of a part has its time on the right of the line, and one at the end on the left.
+    let start: Bool
+    let time: String
 
     var body: some View {
         ZStack {
@@ -1567,6 +1588,19 @@ private struct SessionHandleShape: View {
         }
         .frame(width: 36, height: 40)
         .contentShape(Rectangle())
+        .overlay {
+            Text(time)
+                .monospacedDigit()
+                .themeFont(9, .bold)
+                .foregroundStyle(Theme.ink.opacity(0.75))
+                .padding(.horizontal, 3)
+                .background(Theme.background.opacity(0.75), in: .capsule)
+                .fixedSize()
+                // A frame of no width on the line, with the text running from it into the part.
+                .frame(width: 0, alignment: start ? .leading : .trailing)
+                .offset(x: start ? 3 : -3, y: -(barHeight + 6) + 6)
+                .allowsHitTesting(false)
+        }
     }
 }
 
@@ -1578,7 +1612,10 @@ private struct SessionRangeHandle: View {
     @State private var grab: CGFloat = 0
 
     var body: some View {
-        SessionHandleShape(color: Theme.ink, active: state.rangeDrag?.start == start, barHeight: state.barHeight)
+        let edge = start ? state.range?.lowerBound : state.range?.upperBound
+        let time = state.rangeDrag?.start == start ? state.rangeDrag?.time ?? edge : edge
+        SessionHandleShape(color: Theme.ink, active: state.rangeDrag?.start == start, barHeight: state.barHeight, start: start,
+                           time: time.map(timeText) ?? "")
             .gesture(SessionHoldDrag { phase, location in
                 guard let range = state.range else { return }
                 let edge = start ? range.lowerBound : range.upperBound
