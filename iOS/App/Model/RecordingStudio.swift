@@ -297,6 +297,9 @@ protocol RecordingStudio: AnyObject, Observable, SessionAlbumStudio {
     func discard()
     /// Stops the microphone and playback when the screen closes. A recording with unsaved changes stays as a draft.
     func close()
+    /// The microphone and the output run. Off while the screen is closed, and while the app is in the background with
+    /// nothing recording or playing.
+    var engineRunning: Bool { get }
 
     // MARK: The list
 

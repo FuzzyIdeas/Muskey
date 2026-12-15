@@ -182,7 +182,14 @@ final class LiveRecordingStudio: RecordingStudio {
     @ObservationIgnored private var inputMeter: StudioMeter?
     @ObservationIgnored private var outputMeter: StudioMeter?
     @ObservationIgnored private var listener: StudioListener?
-    @ObservationIgnored private var graph: StudioAudioGraph?
+    @ObservationIgnored private var graph: StudioAudioGraph? {
+        didSet { engineRunning = graph != nil }
+    }
+    /// The microphone and the output run. They stop when the screen closes, and a moment after the app goes to the
+    /// background with nothing recording or playing.
+    private(set) var engineRunning = false
+    @ObservationIgnored private var inBackground = false
+    @ObservationIgnored private var idleStop: Task<Void, Never>?
     @ObservationIgnored private var events: EventBox?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var armCount = 0
@@ -415,6 +422,24 @@ final class LiveRecordingStudio: RecordingStudio {
         updateMonitor()
         stopTicker()
         publish()
+        stopWhenIdle()
+    }
+
+    /// Stops the microphone and the output two seconds after the studio is paused in the background, once the last
+    /// samples of a recording are written. A running engine keeps an empty card in the Lock Screen's Now Playing and
+    /// the microphone in use, with nothing to show or record. A recording that a call paused keeps them for its
+    /// resumption, and Record on the Lock Screen starts them again.
+    private func stopWhenIdle() {
+        idleStop?.cancel()
+        guard output == .device, inBackground, state == .paused, graph != nil else { return }
+        idleStop = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, !Task.isCancelled, self.inBackground, self.state == .paused, self.graph != nil, !self.pendingRecord,
+                  !self.resumeAfterInterruption else { return }
+            self.settleNow()
+            self.stopGraph()
+            log.info("studio: engine stopped while paused in the background")
+        }
     }
 
     /// Pauses after `SilenceStop.limit` of silence, as Pause does.
@@ -963,6 +988,7 @@ final class LiveRecordingStudio: RecordingStudio {
                 state = .paused
                 inputMeter?.tunerOn = true
                 stopTicker()
+                stopWhenIdle()
             }
         default:
             break
@@ -1402,6 +1428,21 @@ final class LiveRecordingStudio: RecordingStudio {
 
     private func observeSession() {
         let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.inBackground = true
+                self?.stopWhenIdle()
+            }
+        })
+        // Back in front with the screen open, the tuner and the meters need the microphone again.
+        observers.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.inBackground = false
+                self.idleStop?.cancel()
+                if self.isOpen, self.graph == nil { _ = self.ensureEngine() }
+            }
+        })
         // A call or an alarm: the system makes the session inactive, the recording pauses and keeps what it has, and
         // the microphone comes back after it. A session that the app made inactive itself is left alone.
         observers.append(center.addObserver(forName: AVAudioSession.didBecomeInactiveNotification, object: nil, queue: .main) { [weak self] note in

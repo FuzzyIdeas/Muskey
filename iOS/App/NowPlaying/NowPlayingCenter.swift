@@ -40,8 +40,15 @@ final class NowPlayingCenter {
                                                             queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.releaseIfIdle() }
         }
-        screenWatcher = ChangeWatcher({ _ = model.recordingScreen }) { [weak self] in
-            guard !model.recordingScreen else { return }
+        screenWatcher = ChangeWatcher({
+            _ = model.recordingScreen
+            _ = model.studio?.engineRunning
+        }) { [weak self] in
+            guard !model.recordingScreen else {
+                // A studio paused in the background stops its engine while the screen stays open.
+                if model.studio?.engineRunning == false { self?.releaseIfIdle() }
+                return
+            }
             // The studio stops its engine a moment after the screen closes, once its files are written.
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(3))
@@ -53,11 +60,13 @@ final class NowPlayingCenter {
     private var background: NSObjectProtocol?
     private var screenWatcher: ChangeWatcher?
 
-    /// Leaves the audio session once nothing is loaded in the player and the recording screen is closed. A recording
-    /// that played makes Muskey the Lock Screen's Now Playing app, and an active session with no song keeps an empty
-    /// card there. The player activates the session again when it plays.
+    /// Leaves the audio session once nothing is loaded in the player and the recording screen is closed, or its studio
+    /// stopped the microphone and the output. A recording that played makes Muskey the Lock Screen's Now Playing app,
+    /// and an active session with no song keeps an empty card there. The player activates the session again when it
+    /// plays, and the studio when it records or plays.
     func releaseIfIdle() {
-        guard let model, model.player.song == nil, !model.player.isPlaying, !model.recordingScreen,
+        guard let model, model.player.song == nil, !model.player.isPlaying,
+              !model.recordingScreen || model.studio?.engineRunning == false,
               model.recorder?.isRecording != true else { return }
         infoCenter.nowPlayingInfo = nil
         last = nil

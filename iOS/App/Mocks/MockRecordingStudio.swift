@@ -13,6 +13,8 @@ import Observation
 /// the kind heard now on one kind.
 @MainActor @Observable
 final class MockRecordingStudio: RecordingStudio {
+    /// The mock has no engine.
+    var engineRunning: Bool { false }
     private(set) var recordingID: String?
     private(set) var name = "Recording 5"
     private(set) var state: StudioState = .paused {
