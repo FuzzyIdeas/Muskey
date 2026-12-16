@@ -87,6 +87,11 @@ extension TitleModel {
              Names(title: "Marea de seară", artist: "Mira Vale", song: true, model: "test")),
             (romanian, Guess(artist: "Mira Vale", title: "Marea de seara", song: true), nil),
             (shouted, Guess(artist: "MIRA VALE", title: "LOW TIDE", song: true), Names(title: "Low Tide", artist: "Mira Vale", song: true, model: "test")),
+            // Capitals that the model changed are written as the title writes them, and a name in capitals gets the
+            // usual capitals.
+            (romanian, Guess(artist: "MIRA VALE", title: "MAREA DE SEARĂ", song: true), Names(title: "Marea de seară", artist: "Mira Vale", song: true, model: "test")),
+            (session, Guess(artist: "mira vale", title: "LOW TIDE (Harbour Sessions)", song: true),
+             Names(title: "Low Tide (Harbour Sessions)", artist: "Mira Vale", song: true, model: "test")),
         ]
         let wrong = cases.filter { check($0.1, for: $0.0, model: "test") != $0.2 }.map { video, guess, _ in
             let names = check(guess, for: video, model: "test")

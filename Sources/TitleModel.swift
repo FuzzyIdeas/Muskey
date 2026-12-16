@@ -119,6 +119,41 @@ enum TitleModel {
     }
 
     /// The words that describe a video rather than name a song, as in `(Official Video)` or `(Videoclip Oficial)`.
+    /// Each word of the inputs as they first write it, by the word in lowercase.
+    static func writtenWords(_ video: Video) -> [String: String] {
+        var written: [String: String] = [:]
+        for text in [video.title, video.track, video.artist, video.channel].compactMap({ $0 }) {
+            for word in text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }) {
+                let lower = word.lowercased()
+                if written[lower] == nil { written[lower] = String(word) }
+                for part in joinedParts(word) where written[part.lowercased()] == nil { written[part.lowercased()] = part }
+            }
+        }
+        return written
+    }
+
+    /// The text with each word written as the inputs write it, since a model changes capitals at times. A name that
+    /// is then all in capitals and has more than one word gets the usual capitals, before a version in parentheses.
+    static func recased(_ text: String, _ written: [String: String]) -> String {
+        var result = ""
+        var word = ""
+        func flush() {
+            guard !word.isEmpty else { return }
+            result += written[word.lowercased()] ?? word
+            word = ""
+        }
+        for character in text {
+            if character.isLetter || character.isNumber { word.append(character) } else {
+                flush()
+                result.append(character)
+            }
+        }
+        flush()
+        // The name before a version in parentheses, as in "LOW TIDE (Harbour Sessions)".
+        let cut = result.range(of: " (")?.lowerBound ?? result.endIndex
+        return AlbumNames.displayCase(String(result[..<cut])) + result[cut...]
+    }
+
     private static let videoWords: Set<String> = [
         "official", "oficial", "video", "audio", "lyric", "lyrics", "visualizer", "visualiser", "videoclip", "clip", "music", "hd", "hq", "4k", "mv",
     ]
@@ -134,7 +169,8 @@ enum TitleModel {
         }
         let letters = video.title.filter(\.isLetter)
         let shouts = !letters.isEmpty && letters == letters.uppercased() && letters != letters.lowercased()
-        let cased = { (text: String) in shouts ? AlbumNames.displayCase(text) : text }
+        let written = writtenWords(video)
+        let cased = { (text: String) in shouts ? AlbumNames.displayCase(text) : recased(text, written) }
         let title = cased(AlbumNames.cleanTitle(guess.title.trimmingCharacters(in: .whitespacesAndNewlines)))
         guard fits(title), !words(title).allSatisfy(videoWords.contains) else { return nil }
         let channel = video.channel.map(AlbumNames.artistName).flatMap { $0.isEmpty ? nil : $0 }
