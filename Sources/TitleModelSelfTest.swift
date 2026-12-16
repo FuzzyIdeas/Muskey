@@ -74,6 +74,9 @@ extension TitleModel {
             // A backing track is by its channel, whatever the model named.
             (backing, Guess(artist: "Summer Groove", title: "Summer Groove Backing Track in A minor", song: false),
              Names(title: "Summer Groove Backing Track in A minor", artist: "Riverton Radio", song: false, model: "test")),
+            // A song from a show's channel that the model calls no song, or names by the channel, is named by the rules.
+            (session, Guess(artist: "Northside TV", title: "Low Tide (Harbour Sessions)", song: false), nil),
+            (Video(title: "June Harlow - Slow Signal (Acoustic)", channel: "Northside TV"), Guess(artist: "Northside TV", title: "Slow Signal (Acoustic)", song: true), nil),
             (vevo, Guess(artist: "Mira Vale", title: "Low Tide (Official Video)", song: true), Names(title: "Low Tide", artist: "Mira Vale", song: true, model: "test")),
             (vevo, Guess(artist: "MiraValeVEVO", title: "Low Tide", song: true), Names(title: "Low Tide", artist: "MiraVale", song: true, model: "test")),
             (featured, Guess(artist: "Mira Vale", title: "Night Ferry (feat. June Harlow)", song: true),

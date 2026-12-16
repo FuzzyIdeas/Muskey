@@ -138,13 +138,35 @@ enum TitleModel {
         let title = cased(AlbumNames.cleanTitle(guess.title.trimmingCharacters(in: .whitespacesAndNewlines)))
         guard fits(title), !words(title).allSatisfy(videoWords.contains) else { return nil }
         let channel = video.channel.map(AlbumNames.artistName).flatMap { $0.isEmpty ? nil : $0 }
-        // A backing track or a lesson is by the channel that made it, whichever name the model gave.
-        guard guess.song else { return Names(title: title, artist: channel, song: false, model: model) }
+        // A backing track or a lesson is by the channel that made it, whichever name the model gave. The model also
+        // calls a song from a show's channel no song at times, so only a title that says what else it is counts, and
+        // the rules name the rest.
+        if !guess.song {
+            guard notSong(video.title) else { return nil }
+            return Names(title: title, artist: channel, song: false, model: model)
+        }
         var artist = guess.artist.trimmingCharacters(in: .whitespacesAndNewlines)
         guard fits(artist) else { return nil }
         // The channel as the artist loses its `VEVO` or ` - Topic`, as the rules write it.
         if let raw = video.channel, artist.caseInsensitiveCompare(raw.trimmingCharacters(in: .whitespaces)) == .orderedSame, let channel { artist = channel }
+        // The model names a show's channel at times when the title names the performer, as in "Artist - Song", and the
+        // rules name those.
+        if let channel, LyricsFinder.sameArtist(artist, channel),
+           let ruled = AlbumNames.song(title: video.title, channel: video.channel).artist, !LyricsFinder.sameArtist(ruled, channel) {
+            return nil
+        }
         return Names(title: title, artist: AlbumNames.knownArtist(artist) ?? cased(artist), song: true, model: model)
+    }
+
+    /// Words in a video's title that say it is something to play or sing along to, not a song.
+    static let notSongWords = ["backing track", "jam track", "drum loop", "drum track", "drumless", "karaoke", "sing along",
+                               "sing-along", "play along", "play-along", "practice track", "click track", "metronome",
+                               "minus one", "lesson", "tutorial", "how to play"]
+
+    /// The title says that the video is a backing track, a karaoke track, a lesson or the like.
+    static func notSong(_ title: String) -> Bool {
+        let lower = title.lowercased()
+        return notSongWords.contains { lower.contains($0) }
     }
 
     // MARK: Asking

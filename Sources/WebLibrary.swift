@@ -437,7 +437,7 @@ actor WebLibrary {
     /// Tags kept before the links were read count as stale and are read again, and tags read since don't.
     static func staleSelfTest() -> Bool {
         let old = try? JSONDecoder().decode(Tags.self, from: Data(#"{"size":10,"modified":1,"title":"Lantern Song","track":0,"disc":0,"duration":0,"cover":false,"analysed":true}"#.utf8))
-        let new = try? JSONDecoder().decode(Tags.self, from: Data(#"{"size":10,"modified":1,"track":0,"disc":0,"duration":0,"cover":false,"analysed":false,"version":2}"#.utf8))
+        let new = try? JSONDecoder().decode(Tags.self, from: Data(#"{"size":10,"modified":1,"track":0,"disc":0,"duration":0,"cover":false,"analysed":false,"version":\#(Tags.current)}"#.utf8))
         return old?.stale == true && new?.stale == false
     }
 
