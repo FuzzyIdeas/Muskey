@@ -15,24 +15,17 @@ struct SongsAlbumGrid: View {
 
     var body: some View {
         let layout = SongsSleeveLayout(width: width)
-        let box = RecordingsBox(model.studio?.recordings ?? [])
-        let groups = Self.groups(state: state, model: model, boxed: box != nil)
+        let groups = Self.groups(state: state, model: model)
         // The album order stays on the albums' first heading, under the top shelf.
         let first = groups.first { !$0.shelf }?.id
-        if let box {
-            SongsRecordingsShelf(box: box, layout: layout, title: SongsAlbumGroup.shelfTitle)
-        }
         ForEach(groups) { group in
             let rows = group.rows(of: layout.columns)
             let open = rows.firstIndex { row in row.albums.contains { $0.id == state.expandedAlbumID } }
             Section {
                 sleeveRows(rows.prefix(open.map { $0 + 1 } ?? rows.count), layout: layout)
             } header: {
-                // Under the Recordings box, the shelf's albums carry on its section without a heading of their own.
-                if !group.title.isEmpty {
-                    SongsHeader(group.title) {
-                        if group.id == first { SongsAlbumOrderControls(state: state) }
-                    }
+                SongsHeader(group.title) {
+                    if group.id == first { SongsAlbumOrderControls(state: state) }
                 }
             }
             .sectionIndexLabel(group.indexLabel)
@@ -49,18 +42,20 @@ struct SongsAlbumGrid: View {
         }
     }
 
-    /// The sections of the grid: the top shelf's albums, newest first, then the other albums under letters in A–Z or
-    /// under one heading in the other orders. Under the Recordings box, the shelf's albums have no heading.
-    @MainActor static func groups(state: SongsState, model: AppModel, boxed: Bool) -> [SongsAlbumGroup] {
+    /// The sections of the grid: the top shelf, with the Recordings box first while there are recordings and the
+    /// shelf's albums after it, newest first, then the other albums under letters in A–Z or under one heading in the
+    /// other orders.
+    @MainActor static func groups(state: SongsState, model: AppModel) -> [SongsAlbumGroup] {
         let (shelf, albums) = state.shelvedAlbums()
-        let top = shelf.isEmpty ? [] : [SongsAlbumGroup(title: boxed ? "" : SongsAlbumGroup.shelfTitle, albums: shelf.reversed(), shelf: true)]
+        let box = RecordingsBox(model.studio?.recordings ?? [])
+        let top = shelf.isEmpty && box == nil ? [] : [SongsAlbumGroup(title: SongsAlbumGroup.shelfTitle, albums: shelf.reversed(), shelf: true, box: box)]
         return top + (model.settings.songsAlbums == .alphabetical ? SongsAlbumGroup.groups(albums) : SongsAlbumGroup.drawn(albums))
     }
 
     /// The id of the row of sleeves that holds an album, for a list `width` wide.
     @MainActor static func row(of albumID: String, state: SongsState, model: AppModel, width: CGFloat) -> String? {
         let layout = SongsSleeveLayout(width: width)
-        for group in groups(state: state, model: model, boxed: false) {
+        for group in groups(state: state, model: model) {
             if let row = group.rows(of: layout.columns).first(where: { $0.albums.contains { $0.id == albumID } }) { return row.id }
         }
         return nil
@@ -94,6 +89,8 @@ struct SongsAlbumGroup: Identifiable {
     var albums: [Album]
     /// The albums of the top shelf.
     var shelf = false
+    /// The Recordings box, at the start of the top shelf.
+    var box: RecordingsBox?
 
     var id: String { shelf ? "top-shelf" : title }
 
@@ -139,15 +136,22 @@ struct SongsAlbumGroup: Identifiable {
         albums.isEmpty ? [] : [SongsAlbumGroup(title: "Albums", albums: albums)]
     }
 
+    /// The rows of the section. The Recordings box takes the first place of the first row.
     func rows(of columns: Int) -> [SongsSleeveRowItems] {
-        stride(from: 0, to: albums.count, by: columns).map { SongsSleeveRowItems(albums: Array(albums[$0 ..< min($0 + columns, albums.count)])) }
+        guard let box else {
+            return stride(from: 0, to: albums.count, by: columns).map { SongsSleeveRowItems(albums: Array(albums[$0 ..< min($0 + columns, albums.count)])) }
+        }
+        let first = min(max(columns - 1, 0), albums.count)
+        return [SongsSleeveRowItems(albums: Array(albums[..<first]), box: box)]
+            + stride(from: first, to: albums.count, by: columns).map { SongsSleeveRowItems(albums: Array(albums[$0 ..< min($0 + columns, albums.count)])) }
     }
 }
 
-/// The albums of one row of the grid.
+/// The albums of one row of the grid, after the Recordings box on the first row of the top shelf.
 struct SongsSleeveRowItems: Identifiable {
     var albums: [Album]
-    var id: String { albums.first?.id ?? "" }
+    var box: RecordingsBox?
+    var id: String { box != nil ? "recordings-box" : albums.first?.id ?? "" }
 
     /// The id that the list scrolls to, for the row whose first album has this id.
     static func scrollID(_ id: String) -> String { "sleeve-row." + id }
@@ -187,6 +191,9 @@ private struct SongsSleeveRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: SongsSleeveLayout.gutter) {
+            if let box = row.box {
+                SongsRecordingsTile(box: box, layout: layout)
+            }
             ForEach(row.albums) { album in
                 SongsSleeveTile(album: album, rowID: row.id, layout: layout, state: state)
             }

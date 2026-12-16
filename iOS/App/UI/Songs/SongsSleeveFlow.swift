@@ -200,7 +200,9 @@ final class SleeveFlowModel {
     /// the recordings late still starts on the first album.
     func setLead(_ new: Int, shelf albums: Int = 0, count n: Int) {
         guard new != lead || albums != shelf else { return setCount(n) }
-        let at = front
+        // The albums after the shelf move by the change in its length, as when the library is read late at launch or a
+        // session is saved, so the flow stays on the album that it stood on.
+        let at = front >= start ? front + albums - shelf : front
         lead = new
         shelf = albums
         motion.softStart = new + albums

@@ -304,6 +304,30 @@ final class SleeveFlowTests: XCTestCase {
         XCTAssertEqual(m.pos, 5, accuracy: 1e-3)
     }
 
+    /// The shelf's albums arrive after the flow stood on its first album, as when the library is read late at launch,
+    /// and the flow stays on that album, which now comes after them.
+    @MainActor
+    func testTheFlowKeepsItsAlbumWhenTheShelfGrows() {
+        let flow = SleeveFlowModel()
+        flow.setLead(1, shelf: 0, count: 10)
+        flow.jump(to: flow.start)
+        XCTAssertEqual(flow.front, 0)
+        flow.setLead(1, shelf: 2, count: 12)
+        XCTAssertEqual(flow.start, 2)
+        XCTAssertEqual(flow.front, 2)
+        flow.jump(to: 6)
+        flow.setLead(1, shelf: 3, count: 13)
+        XCTAssertEqual(flow.front, 7)
+        // On the shelf, the flow stays where it was.
+        flow.jump(to: 1)
+        flow.setLead(1, shelf: 2, count: 12)
+        XCTAssertEqual(flow.front, 1)
+        // The box going leaves the flow on the first album when it stood on the box.
+        flow.jump(to: -1)
+        flow.setLead(0, shelf: 2, count: 12)
+        XCTAssertEqual(flow.front, 0)
+    }
+
     func testNoSoftStopKeepsTheOldEnd() {
         var m = motion(50)
         m.jump(to: 30)

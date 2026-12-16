@@ -198,50 +198,37 @@ struct SleeveFlowBoxFace: View, Equatable {
     }
 }
 
-/// Recordings at the start of the top shelf above the albums in the grid: the box as one sleeve with the count under it.
-/// A tap opens Recordings, as the box does in the vinyl cabinet.
-struct SongsRecordingsShelf: View {
+/// Recordings at the start of the top shelf in the grid: the box as one sleeve with the count under it, in the first
+/// place of the shelf's first row. A tap opens Recordings, as the box does in the vinyl cabinet.
+struct SongsRecordingsTile: View {
     let box: RecordingsBox
     let layout: SongsSleeveLayout
-    var title = "Recordings"
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: SongsSleeve.radius, style: .continuous)
-        Section {
-            Button {
-                Haptics.tap()
-                model.openRecordingScreen(onList: true)
-            } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    RecordingsBoxArt(box: box, labelled: false)
-                        .frame(width: layout.sleeve, height: layout.sleeve)
-                        .clipShape(shape)
-                        .overlay { shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.75) }
-                        .modifier(SongsShadow(on: true, radius: layout.sleeve * 0.035, y: layout.sleeve * 0.025))
-                        .padding(.bottom, 6)
-                    Text(box.countText)
-                        .font(Theme.font(13, .semibold))
-                        .foregroundStyle(Theme.ink)
-                        .lineLimit(1)
-                }
-                .frame(width: layout.tile, alignment: .leading)
-                .contentShape(Rectangle())
+        Button {
+            Haptics.tap()
+            model.openRecordingScreen(onList: true)
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                RecordingsBoxArt(box: box, labelled: false)
+                    .frame(width: layout.sleeve, height: layout.sleeve)
+                    .clipShape(shape)
+                    .overlay { shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.75) }
+                    .modifier(SongsShadow(on: true, radius: layout.sleeve * 0.035, y: layout.sleeve * 0.025))
+                    .padding(.bottom, 6)
+                Text(box.countText)
+                    .font(Theme.font(13, .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
             }
-            .buttonStyle(SongsPressStyle())
-            .accessibilityLabel("Recordings")
-            .accessibilityValue(box.countText)
-            .accessibilityIdentifier("recordings-box")
-            // Lined up with the rows of sleeves under it, which take the same room above and below a section's only row.
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 14)
-            .padding(.bottom, 18)
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-        } header: {
-            SongsHeader(title)
+            .frame(width: layout.tile, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        .listSectionSpacing(.compact)
+        .buttonStyle(SongsPressStyle())
+        .accessibilityLabel("Recordings")
+        .accessibilityValue(box.countText)
+        .accessibilityIdentifier("recordings-box")
     }
 }

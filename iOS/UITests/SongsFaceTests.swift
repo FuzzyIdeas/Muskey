@@ -2239,8 +2239,17 @@ final class SongsTopShelfTests: SongsFaceTestCase {
     /// In the grid, the top shelf is the first section, newest first, and More puts an album on it and takes it off.
     func testMoreMenuPutsAnAlbumOnTheTopShelf() {
         launch("library", ["--album-view=grid", "--album-order=random", "--session-albums"])
-        // The two saved sessions are on the shelf.
-        XCTAssertTrue(reveal(app.staticTexts["Top shelf"]).exists)
+        // The two saved sessions are on the shelf, after the Recordings box on the same row.
+        let heading = reveal(app.staticTexts["Top shelf"])
+        let list = app.collectionViews.firstMatch
+        let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.8))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -max(0, heading.frame.minY - 90))), withVelocity: .slow,
+                   thenHoldForDuration: 0.3)
+        let box = app.buttons["recordings-box"], newest = app.buttons["album-tile.Monday session"]
+        XCTAssertTrue(poll(3) { box.isHittable && newest.isHittable })
+        XCTAssertEqual(box.frame.minY, newest.frame.minY, accuracy: 2)
+        XCTAssertLessThan(box.frame.minX, newest.frame.minX)
+        shot("top-shelf-grid-top")
         openAlbum("Low Tide")
         reveal(app.buttons["album-more"]).tap()
         let add = app.buttons["Add to Top Shelf"]
@@ -2269,6 +2278,14 @@ final class SongsTopShelfTests: SongsFaceTestCase {
         XCTAssertTrue(first.hasPrefix("Afterglow 2,"), first)
         XCTAssertEqual(flowPlace(first)?.index, 3, first)
         shot("recently-added-cabinet")
+        // The glass controls over the cabinet name the order, without the shuffle button.
+        controls.tap()
+        let order = app.buttons["albums-order"]
+        XCTAssertTrue(order.appears(within: 3))
+        XCTAssertEqual(order.value as? String, "Recently added")
+        XCTAssertFalse(app.buttons["albums-shuffle"].exists)
+        XCTAssertGreaterThan(order.frame.minX, 0)
+        shot("recently-added-glass")
     }
 
     func testRecentlyAddedNamesItselfInTheGrid() {
