@@ -30,7 +30,10 @@ extension AppModel {
     /// installed, if its instruments are still changed. A download that fails leaves the separation failed, and the
     /// retry from the Vocals button downloads again.
     func separateHere(on player: Player) {
-        guard let models, (try? StemModelFiles.compiled(.instruments, from: models.url(of: .instruments))) == nil else {
+        // Only the live engine separates with the model. The one in tests, and a fake separation, need none.
+        guard player.engine is LiveEngine, StemsController.fakeSeparation == nil, let models,
+              (try? StemModelFiles.compiled(.instruments, from: models.url(of: .instruments))) == nil
+        else {
             return player.engine.separateStems()
         }
         guard modelDownloadTask == nil else { return }
