@@ -418,10 +418,11 @@ enum TitleModel {
     /// `Names.model` of a backing track named by its cleaned title alone, without the model.
     static let cleanedTitle = "cleaned title"
 
-    /// A title that reads like a video's title, which the model can name more cleanly: with a dash, a bar, brackets, a
-    /// featured artist, words like Official or Lyrics, or the words of a backing track.
+    /// A title that reads like a video's title, which the model can name more cleanly: with a dash, a bar, square
+    /// brackets, words like Official or Lyrics, or the words of a backing track. A featured artist or a version in
+    /// parentheses, as in `Low Tide (feat. June Harlow)`, is how a release names a song.
     static func untidy(_ title: String) -> Bool {
-        title.range(of: #"\s[-–—~•]\s|[|｜\[(]|//|\b(?i:ft|feat|featuring|official|lyrics?|video|audio|visuali[sz]er|hd|4k|mv)\b"#, options: .regularExpression) != nil
+        title.range(of: #"\s[-–—~•]\s|[|｜\[]|//|\b(?i:official|lyrics?|video|audio|visuali[sz]er|hd|4k|mv)\b"#, options: .regularExpression) != nil
             || instrumental(title)
     }
 
