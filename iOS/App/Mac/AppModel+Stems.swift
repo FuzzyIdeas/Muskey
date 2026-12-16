@@ -266,7 +266,7 @@ struct ModelRequest: Identifiable {
         case .instruments: "Muskey needs this model to separate the vocals and instruments of a song."
         case .notes: "Muskey needs this model to transcribe the notes that an instrument plays."
         case .lyricsTiming: "Muskey needs this model to time the lyrics of a song."
-        case .winds: "Muskey needs this model to separate the winds of a song."
+        case .winds: "Muskey needs this model to separate the wind instruments of a song."
         }
     }
     var download: String { "Download" }
@@ -276,15 +276,8 @@ extension ModelKind {
     /// The download size in whole megabytes, as Settings > Models shows it.
     var megabytes: Int { Int((Double(size) / 1_000_000).rounded()) }
 
-    /// The model's name in a sentence, which says what it does.
-    var longName: String {
-        switch self {
-        case .instruments: "instrument separation model"
-        case .notes: "note transcription model"
-        case .lyricsTiming: "lyrics timing model"
-        case .winds: "winds separation model"
-        }
-    }
+    /// The model's name in a sentence: "instrument separation model".
+    var longName: String { "\(name.lowercased()) model" }
 }
 
 extension View {

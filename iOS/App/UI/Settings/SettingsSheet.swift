@@ -577,14 +577,15 @@ private struct SettingsModelRow: View {
     var body: some View {
         let _ = state.version
         HStack(spacing: 10) {
-            Text(kind.name)
-                .themeFont(16, .semibold)
-                .foregroundStyle(Theme.ink)
-                .lineLimit(1)
-            // The failed Download, Retry and ✕ need the row's width on a small iPhone, so the size steps aside.
-            if !state.failedModels.contains(kind) {
-                Pill(text: "\(Int((Double(kind.size) / 1_000_000).rounded())) MB").fixedSize()
+            // The size goes under the name, which is too long to share a row with it and Download on a small iPhone.
+            VStack(alignment: .leading, spacing: 5) {
+                Text(kind.name)
+                    .themeFont(16, .semibold)
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                Pill(text: "\(kind.megabytes) MB").fixedSize()
             }
+            .padding(.vertical, 4)
             Spacer(minLength: 6)
             control
         }

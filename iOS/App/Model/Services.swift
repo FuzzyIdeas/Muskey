@@ -378,10 +378,10 @@ enum ModelKind: String, CaseIterable, Codable, Sendable, Identifiable {
     var id: String { rawValue }
     var name: String {
         switch self {
-        case .instruments: "Instruments"
+        case .instruments: "Instrument separation"
         case .lyricsTiming: "Lyrics timing"
-        case .winds: "Winds"
-        case .notes: "Notes"
+        case .winds: "Wind instruments"
+        case .notes: "Note transcription"
         }
     }
 
