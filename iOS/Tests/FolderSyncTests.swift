@@ -996,6 +996,14 @@ final class FolderSyncTests: XCTestCase {
         for path in ["Ada Brook/Lanterns (Deluxe)/01 Ember.m4a", "Playlists/Evening/01 Ember.m4a", "June Harlow/Live/01 Salt.m4a"] {
             XCTAssertEqual(try Data(contentsOf: world.phone.appendingPathComponent(path)), try Data(contentsOf: world.mac.appendingPathComponent(path)), path)
         }
+
+        // The Mac is updated: its listing has prefix identities, which the last sync didn't, and nothing changed.
+        world.remote.oldMac = false
+        resetCounts()
+        let updated = try await world.sync()
+        XCTAssertTrue(updated.failures.isEmpty, "\(updated.failures)")
+        XCTAssertTrue(updated.actions.isEmpty, "\(updated.actions)")
+        XCTAssertEqual(world.remote.bytes, 0)
     }
 
     func testClonesAndTailsThatFailFallBackToWholeFiles() async throws {
@@ -1016,8 +1024,9 @@ final class FolderSyncTests: XCTestCase {
         let report = try await world.sync()
         world.remote.fault = nil
         XCTAssertTrue(report.failures.isEmpty, "\(report.failures)")
+        // The clone that failed is tried as a tail too, since a clone has the prefix identity of its source.
         XCTAssertEqual(world.remote.counts[.clone], 1)
-        XCTAssertEqual(world.remote.counts[.uploadTail], 1)
+        XCTAssertEqual(world.remote.counts[.uploadTail], 2)
         XCTAssertEqual(world.remote.counts[.downloadTail], 1)
         XCTAssertEqual(world.remote.counts[.upload], 2)
         XCTAssertEqual(world.remote.counts[.download], 1)
