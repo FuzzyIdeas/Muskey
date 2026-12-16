@@ -31,8 +31,8 @@ enum PlaylistSyncSelfTest {
         exit(2)
     }
 
-    static let ids = ["syncaaaaaa1", "syncbbbbbb2", "synccccccc3", "syncdddddd4", "synceeeeee5", "syncffffff6"]
-    static let titles = ["Song One", "Song Two", "Song Three", "Track Four", "Song Five", "Song Six"]
+    static let ids = ["syncaaaaaa1", "syncbbbbbb2", "synccccccc3", "syncdddddd4", "synceeeeee5", "syncffffff6", "syncgggggg7"]
+    static let titles = ["Song One", "Song Two", "Song Three", "Track Four", "Song Five", "Song Six", "Song Seven"]
 
     @MainActor private static func prepare(_ root: URL) -> Bool {
         let fm = FileManager.default
@@ -176,11 +176,30 @@ enum PlaylistSyncSelfTest {
         report(await wait(30) { !syncer.isSyncing(link) }, "the third sync ended")
         report(!names().contains { $0.contains("Song Five") }, "the deleted song didn't come back: \(names())")
 
+        // The pill shows a sync that started on its own only once it has songs to download.
+        var shownAtEnd: [Bool] = []
+        adder.onChange = { job in if job.sync != nil, job.status.done { shownAtEnd.append(!job.quiet) } }
+
         // A song added at the top of the playlist comes after the album's last song.
         setPlaylist(root, [5, 0, 1, 2, 3, 4])
-        syncer.sync(link, shown: false)
+        syncer.sync(link, shown: false, notice: true)
         report(await wait(60) { !syncer.isSyncing(link) }, "the fourth sync ended")
         report(names().last == "05 Song Six.m4a", "the song added at the top is the album's next song: \(names())")
+        report(shownAtEnd.last == true, "a check that downloads songs shows in the pill")
+
+        syncer.sync(link, shown: false, notice: true)
+        report(await wait(30) { !syncer.isSyncing(link) }, "the fifth sync ended")
+        report(shownAtEnd.last == false, "a check that downloads nothing doesn't show")
+
+        // Videos that the iPhone sent while turning sync on count as known for the sync that starts right away.
+        syncer.disable(link: link)
+        setPlaylist(root, [6, 5, 0, 1, 2, 3, 4])
+        let refused = syncer.handle(PlaylistSyncRequest(link: link, folder: "Mira Vale/Harbour Lights", album: "Harbour Lights", artist: "Mira Vale", on: true,
+                                                        videos: [ids[6]]), shown: false)
+        report(refused == nil, "sync turned on again from a request: \(refused ?? "accepted")")
+        report(await wait(30) { !syncer.isSyncing(link) }, "the sync after turning on ended")
+        report(!names().contains { $0.contains("Song Seven") }, "a video that the iPhone added isn't downloaded again: \(names())")
+        report(syncer.playlist(link)?.videos.contains(ids[6]) == true, "the iPhone's video is known")
         report(syncer.playlist(link)?.error == nil, "no sync failed")
         let hidden = (try? fm.contentsOfDirectory(atPath: album.path).filter { $0.hasPrefix(".") }) ?? []
         report(hidden.isEmpty, "no hidden file is left in the album: \(hidden)")

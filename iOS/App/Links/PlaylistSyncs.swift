@@ -225,7 +225,7 @@ final class PlaylistSyncs {
             for entry in answer.playlists where entry.syncing != true && now - PlaylistSyncStore.lastCheck(entry) >= Self.macStale {
                 guard !Task.isCancelled else { return worked }
                 log.info("the Mac hasn't checked a synced playlist album for an hour, asking it to sync it")
-                if let after = try? await mac.changePlaylists(PlaylistSyncRequest(link: entry.link, now: true), asks: asks) { take(after) }
+                if let after = try? await mac.changePlaylists(PlaylistSyncRequest(link: entry.link, now: true, quiet: true), asks: asks) { take(after) }
             }
         }
         #if !APPSTORE

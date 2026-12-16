@@ -181,6 +181,8 @@ struct ActivityPillView: View {
             done(inDownloads ? "\(quotedName(name)) added to Downloads" : "\(quotedName(name)) added", detail: inLibrary > 0 ? "\(inLibrary) already in library" : nil) {
                 button(inDownloads ? "Show in Finder" : "Show in Library", action: model.reveal)
             }
+        case let .syncingPlaylist(name, songs, detail, progress):
+            working("Downloading \(songs) \(songs == 1 ? "song" : "songs") to \(quotedName(name))", progress: progress, detail: detail)
         case let .playlistSynced(name, songs):
             done(songs == 0 ? "No new songs in \(quotedName(name))" : "Added \(songs) \(songs == 1 ? "song" : "songs") to \(quotedName(name))") {
                 button("Show in Library", action: model.reveal)

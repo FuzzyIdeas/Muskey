@@ -149,7 +149,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "PlaylistSync")
             let due = Date().timeIntervalSince1970 - (playlist.listed ?? 0) >= Self.listEvery
             if !new.isEmpty || (longer && due) {
                 log.info("a synced playlist has \(new.count) new videos in its feed, listing it")
-                sync(link, shown: false)
+                sync(link, shown: false, notice: true)
             }
         } catch {
             log.error("the feed of a synced playlist couldn't be read: \(error.localizedDescription, privacy: .public)")
@@ -173,16 +173,19 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "PlaylistSync")
 
     /// Lists the whole playlist and adds the songs that the album lacks, with Add Album. `shown` puts the add in the
     /// pill at the top right, for Sync Now.
-    /// Starts a sync, false when the album isn't synced or its folder is gone. A sync that runs already counts.
-    @discardableResult func sync(_ link: String, shown: Bool) -> Bool {
+    /// Starts a sync, false when the album isn't synced or its folder is gone. A sync that runs already counts. A sync
+    /// that started on its own (`notice`) shows in the pill only when it downloads songs.
+    @discardableResult func sync(_ link: String, shown: Bool, notice: Bool = false) -> Bool {
         guard !running.contains(link) else { return true }
         guard let playlist = playlist(link), let folder = folder(of: playlist) else { return false }
         running.insert(link)
         onChange()
         Task { @MainActor in
-            let known = await knownVideos(of: playlist)
+            // Read again, for the videos that the iPhone sent with the request that turned sync on.
+            let known = await knownVideos(of: self.playlist(link) ?? playlist)
             let last = AlbumNames.lastTrack(in: folder)
-            let plan = AlbumSyncPlan(album: playlist.album, artist: playlist.artist, folder: folder, relative: playlist.folder, known: known, firstTrack: last + 1)
+            let plan = AlbumSyncPlan(album: playlist.album, artist: playlist.artist, folder: folder, relative: playlist.folder, known: known, firstTrack: last + 1,
+                                     notice: notice)
             change(link) { $0.videos = Array(known) }
             AlbumAdder.shared.add(link, quiet: !shown, sync: plan)
         }
@@ -224,7 +227,6 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "PlaylistSync")
 
     /// A change from the iPhone or the web remote: the videos that the iPhone added, sync on or off, or sync now.
     func handle(_ request: PlaylistSyncRequest, shown: Bool) -> String? {
-        if let videos = request.videos, !videos.isEmpty { take(videos: videos, link: request.link) }
         if request.on == true {
             // The web remote names only the link of an album that it just added.
             let added = AlbumAdder.shared.added(request.link)
@@ -234,9 +236,12 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "PlaylistSync")
         } else if request.on == false {
             disable(link: request.link)
         }
+        // After turning sync on, so the videos of an album that the Mac didn't list yet are kept.
+        if let videos = request.videos, !videos.isEmpty { take(videos: videos, link: request.link) }
         if request.now == true {
             guard playlist(request.link) != nil else { return "That album isn't synced" }
-            guard sync(request.link, shown: shown) else { return "The album's folder is missing" }
+            let quiet = request.quiet == true
+            guard sync(request.link, shown: shown && !quiet, notice: quiet) else { return "The album's folder is missing" }
         }
         return nil
     }
@@ -279,6 +284,8 @@ struct AlbumSyncPlan: Sendable {
     var relative: String
     var known: Set<String>
     var firstTrack: Int
+    /// The sync started on its own: the pill shows it once it has songs to download.
+    var notice = false
 
     func apply(to plan: AlbumPlan) -> AlbumPlan {
         var result = plan

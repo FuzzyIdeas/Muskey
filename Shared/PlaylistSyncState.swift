@@ -55,4 +55,7 @@ struct PlaylistSyncRequest: Codable, Equatable, Sendable {
     var now: Bool?
     /// The videos that the iPhone added or saw, which the Mac takes in so neither adds them again.
     var videos: [String]?
+    /// A sync that the iPhone asked for on its own, not from the Sync button: the Mac shows it only when it downloads
+    /// songs, like its own check every 30 minutes.
+    var quiet: Bool?
 }

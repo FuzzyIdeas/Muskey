@@ -344,8 +344,10 @@ enum Lines {
 final class AlbumJob: @unchecked Sendable {
     let id = String(UUID().uuidString.prefix(8)).lowercased()
     let link: String
-    /// Started from the iPhone with Hide HUD for phone actions on: the Mac shows no pill for it.
-    let quiet: Bool
+    /// Started from the iPhone with Hide HUD for phone actions on, or a sync of a playlist album that started on its
+    /// own: the Mac shows no pill for it. A sync that finds songs to download shows them, unless the Playlist downloads
+    /// notice is off.
+    var quiet: Bool
     /// The folder that `muskey --add -o` names, which the album goes into instead of the synced folder. Its songs are
     /// checked only against the songs already in that folder.
     let into: URL?
@@ -759,6 +761,7 @@ private struct AlbumContext {
             job.listed = plan.songs.count
             plan = sync.apply(to: plan)
             log.info("a synced playlist has \(plan.songs.count) songs that the album lacks")
+            if !plan.songs.isEmpty, job.quiet, sync.notice, Preferences.shared.playlistNotice { job.quiet = false }
             guard !plan.songs.isEmpty else {
                 job.plan = plan
                 update(job) {

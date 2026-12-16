@@ -306,6 +306,9 @@ private struct GeneralPane: View {
                     if !(1 ... 3600).contains(seconds) { prefs.pauseStopSeconds = min(max(seconds, 1), 3600) }
                 }
             }
+            Section("Notices") {
+                Toggle("Playlist downloads", isOn: $prefs.playlistNotice)
+            }
             Section("Cache") {
                 LabeledContent {
                     Picker("Cache cleanup", selection: $prefs.cacheCleanup) {

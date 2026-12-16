@@ -465,6 +465,11 @@ final class Preferences: ObservableObject {
     @Published var playDownloads: Bool {
         didSet { defaults.set(playDownloads, forKey: "playDownloads") }
     }
+    /// Settings > General > Notices > Playlist downloads: the pill shows the songs that a sync of a playlist album
+    /// downloads, also after the check every 30 minutes. On by default.
+    @Published var playlistNotice: Bool {
+        didSet { defaults.set(playlistNotice, forKey: "playlistNotice") }
+    }
     /// Settings > Library > Download folder: where the link hotkey adds songs and albums, by path. Nil for Automatic, the
     /// Synced folder or else the first music folder, which is also used while the picked folder can't be reached.
     @Published var downloadFolder: String? {
@@ -606,6 +611,7 @@ final class Preferences: ObservableObject {
         remoteFolders = folders
         addToMusic = defaults.bool(forKey: "addToMusic")
         playDownloads = defaults.object(forKey: "playDownloads") as? Bool ?? true
+        playlistNotice = defaults.object(forKey: "playlistNotice") as? Bool ?? true
         downloadFolder = defaults.string(forKey: "downloadFolder")
         wornSleeves = defaults.object(forKey: "wornSleeves") as? Bool ?? true
         remoteSyncFolder = defaults.string(forKey: WebSync.folderKey)
