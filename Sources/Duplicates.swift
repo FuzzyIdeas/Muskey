@@ -16,6 +16,10 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Duplicates")
 //
 // What each check finds is kept in the cache by path, size and date, so a later scan only reads the songs that are new
 // or changed.
+//
+// Songs that share their audio blocks on disk are clones of one file: the same song stored once in several albums on
+// purpose, each clone with tags of its own. They are never duplicates of each other, so a group keeps one of them and
+// lists the others as its clones.
 
 /// One copy of a song that the music folders hold more than once.
 struct DuplicateCopy: Codable, Hashable, Sendable, Identifiable {
@@ -31,6 +35,9 @@ struct DuplicateCopy: Codable, Hashable, Sendable, Identifiable {
     let modified: Double
     /// The song has an album tag and a track number.
     let inAlbum: Bool
+    /// Other songs of the music folders that share this copy's audio blocks: the same song stored once in other albums,
+    /// which the group leaves out. Moving this copy to the Trash frees next to nothing while they stay.
+    var clones: [String]? = nil
 
     var id: String { path }
     var url: URL { URL(fileURLWithPath: path) }
@@ -53,8 +60,9 @@ struct DuplicateGroup: Codable, Hashable, Sendable, Identifiable {
     /// Lossless before lossy, then a higher bitrate, then the copy that is in an album, then the one added first.
     let copies: [DuplicateCopy]
 
-    /// What the copies take on disk besides the one that is kept.
-    var extraSize: Int64 { copies.dropFirst().reduce(0) { $0 + $1.size } }
+    /// What the copies take on disk besides the one that is kept. A copy with clones shares its audio with them, so it
+    /// counts for nothing.
+    var extraSize: Int64 { copies.dropFirst().reduce(0) { $0 + ($1.clones == nil ? $1.size : 0) } }
 }
 
 /// A song of the music folders, with what the library knows of it.
@@ -342,10 +350,11 @@ enum DuplicateFinder {
 
         var members: [Int: [Int]] = [:]
         for i in known.indices { members[root(i), default: []].append(i) }
-        // The entries again, which have the hashes that this scan read.
+        // The entries again, which have the hashes that this scan read. Clones of one song are left in a group as one
+        // copy, so a group of clones alone isn't a group.
         let groups = members.values.filter { $0.count > 1 }.map { indices in
             group(indices.map { known[$0].song }, entries: indices.map { cache.entry(for: known[$0].song.url) ?? known[$0].entry })
-        }.sorted { a, b in
+        }.filter { $0.copies.count > 1 }.sorted { a, b in
             let artists = (a.artist ?? "").localizedStandardCompare(b.artist ?? "")
             if artists != .orderedSame { return artists == .orderedAscending }
             return a.title.localizedStandardCompare(b.title) == .orderedAscending
@@ -367,16 +376,39 @@ enum DuplicateFinder {
                 return (song, entry)
             }
             guard pairs.count == group.copies.count else { return group }
-            return Self.group(pairs.map(\.0), entries: pairs.map(\.1))
+            // The clones that the scan left out stay with their copies.
+            let clones = Dictionary(group.copies.compactMap { copy in copy.clones.map { (copy.path, $0) } }, uniquingKeysWith: { a, _ in a })
+            return Self.group(pairs.map(\.0), entries: pairs.map(\.1), clones: clones)
         }
     }
 
-    /// A group of copies, the copy to keep first.
-    static func group(_ songs: [DuplicateCandidate], entries: [DuplicateCache.Entry]) -> DuplicateGroup {
-        let copies = zip(songs, entries).map { song, entry in copy(song, entry) }
+    /// A group of copies, the copy to keep first. Copies that share their audio blocks are clones of one song, of which
+    /// only the one worth keeping stays in the group, with the others as its `clones`, so the group can end up with a
+    /// single copy. `clones` gives the ones that an earlier scan left out, by the path of their copy.
+    static func group(_ songs: [DuplicateCandidate], entries: [DuplicateCache.Entry], clones known: [String: [String]] = [:]) -> DuplicateGroup {
         let added = Dictionary(songs.map { ($0.url.path, $0.added) }, uniquingKeysWith: { a, _ in a })
+        var all = zip(songs, entries).map { song, entry in copy(song, entry) }
+        for k in all.indices { all[k].clones = known[all[k].path] }
+        var parent = Array(all.indices)
+        func root(_ i: Int) -> Int {
+            var i = i
+            while parent[i] != i { i = parent[i] }
+            return i
+        }
+        for i in all.indices {
+            for j in all.indices where j > i && root(i) != root(j) && storedOnce(all[i].url, all[j].url) { parent[root(j)] = root(i) }
+        }
+        var copies: [DuplicateCopy] = []
+        var hashes = Set<String>()
+        for members in Dictionary(grouping: all.indices, by: root).values {
+            guard let best = members.min(by: { better(all[$0], all[$1], addedA: added[all[$0].path], addedB: added[all[$1].path]) }) else { continue }
+            var copy = all[best]
+            let others = members.filter { $0 != best }.flatMap { [all[$0].path] + (all[$0].clones ?? []) }
+            if !others.isEmpty { copy.clones = (copy.clones ?? []) + others }
+            copies.append(copy)
+            hashes.insert(entries[best].hash ?? UUID().uuidString)
+        }
         let ordered = copies.sorted { a, b in better(a, b, addedA: added[a.path], addedB: added[b.path]) }
-        let hashes = Set(entries.map { $0.hash ?? UUID().uuidString })
         let best = songs.first { $0.url.path == ordered[0].path } ?? songs[0]
         let title = best.title ?? songs.lazy.compactMap(\.title).first ?? best.url.deletingPathExtension().lastPathComponent
         let id = String(format: "%016llx", ordered.map(\.path).sorted().joined(separator: "\n").utf8CString.withUnsafeBufferPointer {
@@ -386,13 +418,14 @@ enum DuplicateFinder {
                               artist: best.artist ?? songs.lazy.compactMap(\.artist).first, copies: ordered)
     }
 
-    /// The copy that is worth keeping: lossless, then a bitrate higher by more than a tenth, then the one in an album,
-    /// then the one that was in the library first.
+    /// The copy that is worth keeping: lossless, then a bitrate higher by more than a tenth, then the one with clones,
+    /// whose audio stays on disk anyway, then the one in an album, then the one that was in the library first.
     static func better(_ a: DuplicateCopy, _ b: DuplicateCopy, addedA: Date? = nil, addedB: Date? = nil) -> Bool {
         if a.lossless != b.lossless { return a.lossless }
         if !a.lossless, a.bitrate > 0, b.bitrate > 0, Double(max(a.bitrate, b.bitrate)) > 1.1 * Double(min(a.bitrate, b.bitrate)) {
             return a.bitrate > b.bitrate
         }
+        if (a.clones != nil) != (b.clones != nil) { return a.clones != nil }
         if a.inAlbum != b.inAlbum { return a.inAlbum }
         if let addedA, let addedB, addedA != addedB { return addedA < addedB }
         return a.path.localizedStandardCompare(b.path) == .orderedAscending
@@ -413,6 +446,13 @@ enum DuplicateFinder {
         if bitrate == 0, let duration = entry.duration, duration > 0 { bitrate = Int((Double(entry.size) * 8 / duration / 1000).rounded()) }
         return DuplicateCopy(path: song.url.path, folder: song.folder, format: formatName(format, ext: song.url.pathExtension), lossless: lossless,
                              bitrate: bitrate, size: entry.size, modified: entry.modified, inAlbum: song.inAlbum)
+    }
+
+    /// Two songs that share their audio blocks on disk: clones of one file, as the same song stored once in several
+    /// albums is. The block is read in the middle of the audio, which a tag write leaves alone.
+    static func storedOnce(_ a: URL, _ b: URL) -> Bool {
+        guard let offset = FileClone.audioOffset(a) else { return false }
+        return FileClone.sharesBlock(a, b, at: offset)
     }
 
     static func formatName(_ format: AudioFormatID, ext: String) -> String {
@@ -456,7 +496,7 @@ enum DuplicateFinder {
         let own = realPath(file.path)
         let candidates = urls.compactMap { url -> (url: URL, entry: DuplicateCache.Entry, gap: Double)? in
             guard let entry = cache.entry(for: url), let length = entry.duration, abs(length - duration) <= lengthTolerance,
-                  url.path != file.path, realPath(url.path) != own
+                  url.path != file.path, realPath(url.path) != own, !storedOnce(file, url)
             else { return nil }
             return (url, entry, abs(length - duration))
         }.sorted { $0.gap < $1.gap }
@@ -513,6 +553,11 @@ enum DuplicateFinder {
         for copy in others {
             guard realPath(copy.path) != keptFile else {
                 result.left.append((copy.path, "The same file as the copy to keep"))
+                continue
+            }
+            // A clone of the kept copy that was made after the scan: the same song in another album on purpose.
+            guard !storedOnce(copy.url, kept.url) else {
+                result.left.append((copy.path, "Shares its audio with the copy to keep"))
                 continue
             }
             guard unchanged(copy) else {

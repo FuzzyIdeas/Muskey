@@ -5,7 +5,8 @@ import Foundation
 /// chords, bass and noise bursts is written as an AAC, copied, encoded again at another bitrate with a short delay
 /// and written as a WAV, which are the duplicates. Its other versions aren't: the song without its first 8 seconds,
 /// another intro, another song, the song a little slower, a little higher, faded out early, or with a part in the
-/// middle replaced. Then the checks at add time, the cache, and the moves to a folder that stands for the Trash.
+/// middle replaced. Then the checks at add time, the cache, and the moves to a folder that stands for the Trash. Last,
+/// clones of one song in several albums, which share their audio blocks and are no duplicates of each other.
 enum DuplicatesSelfTest {
     static let rate = 44100.0
     static let seconds = 40.0
@@ -57,7 +58,8 @@ enum DuplicatesSelfTest {
             let url = library.appending(path: file.name)
             try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             switch file.kind {
-            case .copy: try? fm.copyItem(at: library.appending(path: files[0].name), to: url)
+            // A full copy: FileManager would clone the file, and clones aren't duplicates.
+            case .copy: try? Data(contentsOf: library.appending(path: files[0].name)).write(to: url)
             default: write(file.samples ?? [], kind: file.kind, to: url)
             }
             urls.append(url)
@@ -112,7 +114,7 @@ enum DuplicatesSelfTest {
 
         // At add time.
         let addedCopy = adds.appending(path: "Paper Lanterns.m4a")
-        try? fm.copyItem(at: urls[0], to: addedCopy)
+        try? Data(contentsOf: urls[0]).write(to: addedCopy)
         let sameFile = DuplicateFinder.findCopy(of: addedCopy, among: urls, cache: cache)
         check(sameFile.map { [urls[0].path, urls[1].path].contains($0.path) } == true, "an added copy is found as the same file (\(sameFile?.lastPathComponent ?? "none"))")
         let reencoded = adds.appending(path: "Paper Lanterns (video).m4a")
@@ -154,6 +156,8 @@ enum DuplicatesSelfTest {
             let result = DuplicateFinder.trash(group, keep: copies[0].path, cache: cache, move: move)
             check(result.moved.isEmpty && fm.fileExists(atPath: urls[6].path), "the Trash refuses a copy that is the file to keep (\(result.left.map(\.reason)))")
         }
+
+        clones(root: root, cache: cache, move: move, check: check)
         print(failures == 0 ? "all duplicate checks passed" : "\(failures) duplicate checks failed")
         return failures
     }
@@ -188,6 +192,62 @@ enum DuplicatesSelfTest {
             }
         }
         return 0
+    }
+
+    /// One song in three albums as clones that share their audio blocks, one of them with a longer end as after a tag
+    /// write, and a full copy of it elsewhere.
+    static func clones(root: URL, cache: DuplicateCache, move: (URL) throws -> Void, check: (Bool, String) -> Void) {
+        let fm = FileManager.default
+        let folder = root.appending(path: "Clones")
+        let album = folder.appending(path: "Ada Brook/Lanterns/01 Ember.m4a")
+        let deluxe = folder.appending(path: "Ada Brook/Lanterns (Deluxe)/01 Ember.m4a")
+        let playlist = folder.appending(path: "Playlists/Evening/Ember.m4a")
+        let download = folder.appending(path: "Downloads/Ember.m4a")
+        for url in [album, deluxe, playlist, download] { try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true) }
+        write(Synth.song(seed: 6, seconds: seconds), kind: .aac(192_000), to: album)
+        guard (try? FileClone.clone(album, to: deluxe)) == true, (try? FileClone.clone(album, to: playlist)) == true else {
+            return print("SKIP  clones: the temporary folder is on a disk that can't clone")
+        }
+        // A free atom after the rest, which changes only the last block, as a tag write on a clone does.
+        if let handle = try? FileHandle(forWritingTo: playlist) {
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data([0, 0, 0, 16]) + Data("free".utf8) + Data(count: 8))
+            try? handle.close()
+        }
+        try? Data(contentsOf: album).write(to: download)
+        check(DuplicateFinder.storedOnce(album, deluxe) && DuplicateFinder.storedOnce(album, playlist), "the clones share their audio blocks")
+        check(!DuplicateFinder.storedOnce(album, download), "the full copy shares nothing")
+
+        func candidates(_ urls: [URL]) -> [DuplicateCandidate] {
+            urls.map { DuplicateCandidate(url: $0, added: Date(), folder: $0.deletingLastPathComponent().path, title: "Ember", artist: "Ada Brook",
+                                          inAlbum: $0.lastPathComponent.hasPrefix("01 ")) }
+        }
+        let alone = DuplicateFinder.scan(candidates([album, deluxe, playlist]), cache: cache)
+        check(alone.groups.isEmpty, "clones of one song aren't duplicates (\(alone.groups.map { $0.copies.map(\.name) }))")
+
+        let found = DuplicateFinder.scan(candidates([album, deluxe, playlist, download]), cache: cache)
+        check(found.groups.count == 1 && found.groups.first?.copies.count == 2,
+              "the full copy and one of the clones make a group (\(found.groups.map { $0.copies.map(\.folder) }))")
+        guard let group = found.groups.first, group.copies.count == 2 else { return }
+        check(group.copies[0].clones?.count == 2 && group.copies[1].path == download.path,
+              "the copy with clones is the one to keep, and the full copy goes (\(group.copies.map { "\($0.name) \($0.clones?.count ?? 0)" }))")
+        let size = (try? download.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init) ?? -1
+        check(group.extraSize == size, "only the full copy counts as extra space (\(group.extraSize) of \(size) bytes)")
+
+        check(DuplicateFinder.findCopy(of: deluxe, among: [album], cache: cache) == nil, "an added clone isn't found as a copy")
+        check(DuplicateFinder.findCopy(of: download, among: [album], cache: cache)?.path == album.path, "an added full copy is found")
+
+        let result = DuplicateFinder.trash(group, keep: group.copies[0].path, cache: cache, move: move)
+        check(result.moved == [download.path], "only the full copy moves to the Trash (\(result.moved.map { URL(fileURLWithPath: $0).lastPathComponent }))")
+        check([album, deluxe, playlist].allSatisfy { fm.fileExists(atPath: $0.path) }, "the clones stay")
+
+        // A group that lists two clones, as one made before a clone was: the Trash refuses the clone of the kept copy.
+        if let first = cache.entry(for: album), let second = cache.entry(for: deluxe) {
+            let copies = zip(candidates([album, deluxe]), [first, second]).map { DuplicateFinder.group([$0.0], entries: [$0.1]).copies[0] }
+            let stale = DuplicateGroup(id: "clones", kind: .sameFile, title: "Ember", artist: "Ada Brook", copies: copies)
+            let refused = DuplicateFinder.trash(stale, keep: album.path, cache: cache, move: move)
+            check(refused.moved.isEmpty && fm.fileExists(atPath: deluxe.path), "the Trash refuses a clone of the copy to keep (\(refused.left.map(\.reason)))")
+        }
     }
 
     enum Kind {
