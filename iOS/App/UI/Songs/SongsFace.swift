@@ -86,7 +86,8 @@ private struct SongsFaceContent: View {
         NavigationStack(path: $state.path) {
             Group {
                 if riffle, state.query.isEmpty {
-                    SongsSleeveFlow(albums: state.orderedAlbums(), state: state)
+                    let (shelf, albums) = state.shelvedAlbums()
+                    SongsSleeveFlow(albums: shelf + albums, shelf: shelf.count, state: state)
                 } else {
                     SongsList(state: state)
                 }

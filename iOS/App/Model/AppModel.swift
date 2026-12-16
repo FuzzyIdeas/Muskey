@@ -213,6 +213,9 @@ final class Library {
     @ObservationIgnored var albumPlayTimes: [String: [Double]] = [:] {
         didSet { UserDefaults.standard.set(albumPlayTimes, forKey: "albumPlayTimes") }
     }
+    /// The albums put on the top shelf or taken off it, by album id: when each was put there (seconds since 1970), or 0
+    /// for an album taken off. A saved recording's album is on the shelf until it is taken off.
+    var topShelf: [String: Double] = [:] { didSet { UserDefaults.standard.set(topShelf, forKey: "topShelf") } }
     /// Ids in the Queue, in play order.
     var queueIDs: [String] = [] { didSet { UserDefaults.standard.set(queueIDs, forKey: "queue") } }
     var scanning = false
@@ -237,6 +240,7 @@ final class Library {
         recentIDs = UserDefaults.standard.stringArray(forKey: "recents") ?? []
         albumPlays = UserDefaults.standard.dictionary(forKey: "albumPlays") as? [String: Int] ?? [:]
         albumPlayTimes = UserDefaults.standard.dictionary(forKey: "albumPlayTimes") as? [String: [Double]] ?? [:]
+        topShelf = UserDefaults.standard.dictionary(forKey: "topShelf") as? [String: Double] ?? [:]
         queueIDs = UserDefaults.standard.stringArray(forKey: "queue") ?? []
         trackHints = UserDefaults.standard.dictionary(forKey: "albumTrackHints") as? [String: [String: Int]] ?? [:]
     }
@@ -266,7 +270,7 @@ final class Library {
         // The copies are matched against every iPhone song, hidden ones too, so hiding the iPhone's copy of a synced
         // song hides the Mac's copy with it.
         // The songs of the Recordings folder show in the Recordings box, so no album lists them too.
-        let shown = (localSongs + Self.withoutCopies(macSongs, of: localSongs)).filter { !Self.inRecordings($0) }
+        let shown = (Self.withArrivals(localSongs, from: macSongs) + Self.withoutCopies(macSongs, of: localSongs)).filter { !Self.inRecordings($0) }
         // Shelves are found among all the songs, hidden ones too, so hiding one song of an album doesn't move the
         // others of it to Singles.
         let shelves = AlbumShelves.shelves(of: shown)
@@ -305,6 +309,27 @@ final class Library {
             if let hash = song.contentHash, hashes.contains(hash) { return false }
             if let key = fileKey(song), files.contains(key) { return false }
             return true
+        }
+    }
+
+    /// The iPhone's copies of the Mac's songs with the date that the Mac's copy came to the Mac, when that is earlier. A
+    /// sync writes every file that the Mac had on the day of the sync, and Recently added would otherwise list all of
+    /// them as added that day.
+    nonisolated static func withArrivals(_ localSongs: [Song], from macSongs: [Song]) -> [Song] {
+        guard !localSongs.isEmpty, !macSongs.isEmpty else { return localSongs }
+        var byHash: [String: Date] = [:], byFile: [String: Date] = [:]
+        for song in macSongs {
+            guard let added = song.added else { continue }
+            if let hash = song.contentHash { byHash[hash] = min(byHash[hash] ?? added, added) }
+            if let key = fileKey(song) { byFile[key] = min(byFile[key] ?? added, added) }
+        }
+        guard !byHash.isEmpty || !byFile.isEmpty else { return localSongs }
+        return localSongs.map { song in
+            guard let mac = song.contentHash.flatMap({ byHash[$0] }) ?? fileKey(song).flatMap({ byFile[$0] }),
+                  mac < song.added ?? .distantFuture else { return song }
+            var song = song
+            song.added = mac
+            return song
         }
     }
 
@@ -382,6 +407,31 @@ final class Library {
                                   lastPlayed: time.flatMap { $0.count == 2 ? Date(timeIntervalSince1970: $0[1]) : nil },
                                   arrived: album.songs.compactMap(\.added).max(), artist: album.artist,
                                   genres: album.untagged ? [] : ArtistGenres.shared.genres(of: album.artist))
+    }
+
+    /// When the newest song of an album came to the library, for Recently added.
+    nonisolated static func arrival(of album: Album) -> Date { album.songs.compactMap(\.added).max() ?? .distantPast }
+
+    /// When the album was put on the top shelf, or nil while it isn't there. A saved recording's album is there from the
+    /// time it was saved, until it is taken off.
+    func shelved(_ album: Album) -> Double? {
+        if let time = topShelf[album.id] { return time > 0 ? time : nil }
+        return album.session ? album.sessionDate.timeIntervalSince1970 : nil
+    }
+
+    /// Puts an album on the top shelf, newest next to the albums, or takes it off.
+    func setShelved(_ album: Album, _ on: Bool) {
+        guard (shelved(album) != nil) != on else { return }
+        topShelf[album.id] = on ? Date().timeIntervalSince1970 : 0
+    }
+
+    /// The albums of the top shelf, in the order that they were put there, and the other albums in the library's order.
+    func onTopShelf(_ albums: [Album]) -> (shelf: [Album], albums: [Album]) {
+        var shelf: [(album: Album, time: Double)] = [], rest: [Album] = []
+        for album in albums {
+            if let time = shelved(album) { shelf.append((album, time)) } else { rest.append(album) }
+        }
+        return (shelf.sorted { $0.time < $1.time }.map(\.album), rest)
     }
 
     /// How often an album played: its counted plays, and at least one for an album with a song in Recents, which

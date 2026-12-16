@@ -179,10 +179,13 @@ final class CarPlayTests: XCTestCase {
         XCTAssertEqual(Array(homeTitles(controller).joined().dropFirst(4)), second)
     }
 
-    /// The left button goes from A–Z to Smart to Random, and the shuffle button draws another grid.
+    /// The left button goes from A–Z to Recently added to Smart to Random, and the shuffle button draws another grid.
     func testOrderButtonAndShuffle() async throws {
         model.library.localSongs.append(contentsOf: manyAlbums(60))
         try await waitFor("the new albums") { homeTitles(controller).joined().count == 4 + 63 }
+        controller.changeAlbumOrder()
+        XCTAssertEqual(model.settings.carPlayAlbums, .added)
+        XCTAssertEqual(controller.home.leadingNavigationBarButtons.map(\.title), ["Recently added"])
         controller.changeAlbumOrder()
         XCTAssertEqual(model.settings.carPlayAlbums, .smart)
         XCTAssertEqual(controller.home.leadingNavigationBarButtons.map(\.title), ["Smart"])

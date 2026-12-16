@@ -144,11 +144,12 @@ struct PadRail: View {
     }
 
     @ViewBuilder private func albums(state: SongsState) -> some View {
-        let albums = state.orderedAlbums()
+        let (shelf, rest) = state.shelvedAlbums()
+        let albums = shelf + rest
         if albums.isEmpty {
             Spacer(minLength: 0)
         } else {
-            SongsSleeveFlow(albums: albums, state: state,
+            SongsSleeveFlow(albums: albums, shelf: shelf.count, state: state,
                             rail: SleeveFlowRail(flow: rail.flow, captions: rail.showsWide))
                 // The sleeves of the stacks reach the ends of the riffle, under a blur.
                 .clipShape(.rect(cornerRadius: 18, style: .continuous))

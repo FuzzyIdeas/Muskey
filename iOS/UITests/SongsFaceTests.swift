@@ -2208,3 +2208,75 @@ final class SongsSettingsTests: SongsFaceTestCase {
         XCTAssertEqual(field.value as? String, "https://example.com/menu")
     }
 }
+
+/// The top shelf: the saved sessions and the albums put there stand behind the soft stop of the vinyl cabinet and
+/// above the albums of the grid, and stay out of the orders.
+final class SongsTopShelfTests: SongsFaceTestCase {
+    /// The flow starts on the first album after the shelf. A fast swipe back from far stops there, and a slow drag back
+    /// from there passes the stop to the albums of the shelf.
+    func testTopShelfStandsBehindTheStop() {
+        launch("library", ["--albums=40", "--album-order=random", "--top-shelf=Low Tide", "--session-albums"])
+        XCTAssertTrue(sleeveFlow.appears(within: 4))
+        // Behind the stop: the two sessions and Low Tide.
+        let first = flowValue()
+        XCTAssertEqual(flowPlace(first)?.index, 4, first)
+        XCTAssertFalse(first.hasPrefix("Low Tide"), first)
+        shot("top-shelf-start")
+        // To the last album and back in two fast swipes, the second of which stops on the first album after the shelf.
+        point(0.5, 0.85).press(forDuration: 0.02, thenDragTo: point(0.5, 0.15), withVelocity: XCUIGestureVelocity(3000), thenHoldForDuration: 0)
+        XCTAssertGreaterThan(flowPlace(flowValue())?.index ?? 0, 20)
+        point(0.5, 0.15).press(forDuration: 0.02, thenDragTo: point(0.5, 0.85), withVelocity: XCUIGestureVelocity(3000), thenHoldForDuration: 0)
+        XCTAssertEqual(flowPlace(flowValue())?.index, 4)
+        // A slow drag back passes the stop, to the albums of the shelf.
+        let start = point(0.78, 0.35)
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 150)), withVelocity: XCUIGestureVelocity(60),
+                    thenHoldForDuration: 0.3)
+        let back = flowValue()
+        XCTAssertLessThan(flowPlace(back)?.index ?? 99, 4, back)
+        shot("top-shelf-behind-the-stop")
+    }
+
+    /// In the grid, the top shelf is the first section, newest first, and More puts an album on it and takes it off.
+    func testMoreMenuPutsAnAlbumOnTheTopShelf() {
+        launch("library", ["--album-view=grid", "--album-order=random", "--session-albums"])
+        // The two saved sessions are on the shelf.
+        XCTAssertTrue(reveal(app.staticTexts["Top shelf"]).exists)
+        openAlbum("Low Tide")
+        reveal(app.buttons["album-more"]).tap()
+        let add = app.buttons["Add to Top Shelf"]
+        XCTAssertTrue(add.appears(within: 3))
+        add.tap()
+        // Newest first, so Low Tide comes before the sessions, on the row under the heading.
+        let tile = app.buttons["album-tile.Low Tide"], monday = app.buttons["album-tile.Monday session"]
+        XCTAssertTrue(poll(4) { tile.isHittable && monday.isHittable })
+        XCTAssertEqual(tile.frame.minY, monday.frame.minY, accuracy: 2)
+        XCTAssertLessThan(tile.frame.minX, monday.frame.minX)
+        shot("top-shelf-grid")
+        reveal(app.buttons["album-more"]).tap()
+        let remove = app.buttons["Remove from Top Shelf"]
+        XCTAssertTrue(remove.appears(within: 3))
+        remove.tap()
+        // Back among the albums, off the row of the sessions.
+        XCTAssertTrue(poll(4) { tile.exists && !(monday.isHittable && abs(tile.frame.minY - monday.frame.minY) < 2) })
+    }
+
+    /// Recently added puts the album that came last first, after the shelf, and the order's pill names it.
+    func testRecentlyAddedPutsTheNewestAlbumFirst() {
+        launch("library", ["--albums=30", "--albums-added", "--album-order=added", "--session-albums"])
+        XCTAssertTrue(sleeveFlow.appears(within: 4))
+        let first = flowValue()
+        // The last of the made-up albums came last, and the two sessions on the shelf stand before it.
+        XCTAssertTrue(first.hasPrefix("Afterglow 2,"), first)
+        XCTAssertEqual(flowPlace(first)?.index, 3, first)
+        shot("recently-added-cabinet")
+    }
+
+    func testRecentlyAddedNamesItselfInTheGrid() {
+        launch("library", ["--albums=30", "--albums-added", "--album-order=added", "--album-view=grid"])
+        let order = reveal(app.buttons["albums-order"])
+        XCTAssertEqual(order.value as? String, "Recently added")
+        XCTAssertFalse(app.buttons["albums-shuffle"].exists)
+        XCTAssertLessThan(order.frame.maxX, app.windows.firstMatch.frame.maxX)
+        shot("recently-added-grid")
+    }
+}

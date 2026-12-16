@@ -250,6 +250,60 @@ final class SleeveFlowTests: XCTestCase {
         XCTAssertEqual(m.pos, 1, accuracy: 1e-9)
     }
 
+    /// Fifty albums behind four shelf albums and the box, as the songs face has with a top shelf.
+    private func shelved(at index: Int) -> SleeveFlowMotion {
+        var m = motion(55)
+        m.softStart = 5
+        m.jump(to: index)
+        return m
+    }
+
+    func testFlickFromFarStopsBeforeTheShelf() {
+        var m = shelved(at: 30)
+        swipe(&m, distance: -400, speed: 3000)
+        settle(&m)
+        XCTAssertEqual(m.pos, 5)
+    }
+
+    func testOnlyTheSleeveBehindTheStopResists() {
+        var m = shelved(at: 5)
+        _ = m.touchDown(at: 0)
+        m.drag(-20, at: 0.5)
+        let resisted = 5 - m.pos
+        var shelf = shelved(at: 3)
+        _ = shelf.touchDown(at: 0)
+        shelf.drag(-20, at: 0.5)
+        XCTAssertLessThan(resisted, 3 - shelf.pos, "the shelf behind the stop should move as freely as the albums")
+        var plain = motion(55)
+        plain.jump(to: 30)
+        _ = plain.touchDown(at: 0)
+        plain.drag(-20, at: 0.5)
+        XCTAssertEqual(3 - shelf.pos, 30 - plain.pos, accuracy: 1e-9)
+    }
+
+    func testAFlickInsideTheShelfReachesTheBox() {
+        var m = shelved(at: 3)
+        swipe(&m, distance: -300, speed: 2500)
+        settle(&m)
+        XCTAssertEqual(m.pos, 0)
+    }
+
+    func testAFlickFromTheShelfPassesBackToTheAlbums() {
+        var m = shelved(at: 2)
+        swipe(&m, distance: 400, speed: 3000)
+        settle(&m)
+        XCTAssertGreaterThan(m.pos, 5)
+    }
+
+    func testDragOverTheShelfAndBackMovesAsBefore() {
+        var m = shelved(at: 5)
+        _ = m.touchDown(at: 0)
+        m.drag(-150, at: 0.5)
+        XCTAssertLessThan(m.pos, 4)
+        m.drag(150, at: 1)
+        XCTAssertEqual(m.pos, 5, accuracy: 1e-3)
+    }
+
     func testNoSoftStopKeepsTheOldEnd() {
         var m = motion(50)
         m.jump(to: 30)

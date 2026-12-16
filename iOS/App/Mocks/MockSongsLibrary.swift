@@ -85,7 +85,8 @@ extension MockServices {
     }
 
     /// With `--albums=N`, N more Mac albums of made-up artists and two folders without tags, for the grid of sleeves
-    /// under letters.
+    /// under letters. With `--albums-added` as well, each made-up album came to the Mac an hour after the one before it,
+    /// for Recently added.
     static func manyAlbums() -> [Song] {
         guard let count = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--albums=") }).flatMap({ Int($0.dropFirst(9)) })
         else { return [] }
@@ -102,11 +103,16 @@ extension MockServices {
                         untagged: artist == nil)
         }
         var songs: [Song] = []
+        let dated = ProcessInfo.processInfo.arguments.contains("--albums-added")
         for i in 0 ..< count {
             let artist = artists[i % artists.count]
             // Every title once, so a UI test can find each sleeve by its album.
             let album = words[(i * 7) % words.count] + (i < words.count ? "" : " \(i / words.count + 1)")
-            for n in 1 ... 3 { songs.append(song("\(album) \(n)", artist: artist, album: album, folder: "\(artist)/\(album)", n: n)) }
+            for n in 1 ... 3 {
+                var made = song("\(album) \(n)", artist: artist, album: album, folder: "\(artist)/\(album)", n: n)
+                if dated { made.added = Date(timeIntervalSince1970: 1_790_000_000 + Double(i) * 3600) }
+                songs.append(made)
+            }
         }
         for folder in ["2026-07-31_13-14-41", "Voice memos"] {
             for n in 1 ... 4 { songs.append(song("Take \(n)", artist: nil, album: nil, folder: folder, n: n)) }

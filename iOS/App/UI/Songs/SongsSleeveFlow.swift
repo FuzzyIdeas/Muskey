@@ -145,7 +145,8 @@ private struct FullScreenFlow: ViewModifier {
 /// face, so the flow stays where it was while search results show or the page turns.
 ///
 /// Positions and indexes count albums from the first one, also when the Recordings box stands before it: the box is at
-/// -1, and the motion, which counts sleeves from the first one, is shifted by `lead`.
+/// -1, and the motion, which counts sleeves from the first one, is shifted by `lead`. The albums of the top shelf come
+/// first, and the flow starts on the album after them, at `start`.
 @MainActor @Observable
 final class SleeveFlowModel {
     /// Where the flow stands, which the sleeves and the titles read on every frame.
@@ -155,6 +156,8 @@ final class SleeveFlowModel {
     /// Sleeves before the first album: 1 while the Recordings box stands there, 0 otherwise. Observed, so the flow
     /// draws the box as soon as it is there.
     private(set) var lead = 0
+    /// The albums of the top shelf, which stand behind the soft stop with the Recordings box.
+    private(set) var shelf = 0
     /// The part of the front sleeve that its title sits on, across from where the last drag was.
     private(set) var textSide: SleeveFlowTextSide = .left
     /// The flow stands as a column, and not as a row. The songs face's probe reports it for UI tests.
@@ -183,6 +186,8 @@ final class SleeveFlowModel {
 
     /// The number of albums.
     var count: Int { motion.count - lead }
+    /// The first album after the top shelf, where the flow starts.
+    var start: Int { shelf }
 
     func setCount(_ n: Int) {
         guard n + lead != motion.count else { return }
@@ -190,13 +195,15 @@ final class SleeveFlowModel {
         sync(tick: false)
     }
 
-    /// The Recordings box comes before the first album, or goes. The flow stays on the sleeve that it stood on, or on the
-    /// first album when that was the box, so a launch that lists the recordings late still starts on the first album.
-    func setLead(_ new: Int, count n: Int) {
-        guard new != lead else { return setCount(n) }
+    /// The Recordings box comes before the first album, or goes, or the top shelf holds another number of albums. The
+    /// flow stays on the sleeve that it stood on, or on the first album when that was the box, so a launch that lists
+    /// the recordings late still starts on the first album.
+    func setLead(_ new: Int, shelf albums: Int = 0, count n: Int) {
+        guard new != lead || albums != shelf else { return setCount(n) }
         let at = front
         lead = new
-        motion.softStart = new
+        shelf = albums
+        motion.softStart = new + albums
         motion.setCount(n + new)
         jump(to: max(at, -new))
     }
@@ -257,12 +264,12 @@ final class SleeveFlowModel {
     }
 
     /// Riffles back to the first album of a new draw, from a few sleeves in when the flow stands near the start. The
-    /// Recordings box before it stays one swipe back.
+    /// top shelf and the Recordings box before it stay one swipe back.
     func riffleToStart(reduceMotion: Bool) {
-        guard motion.count > 1, !reduceMotion else { return jump(to: 0) }
-        if pos < 4 { motion.jump(to: min(motion.count - 1, 10 + lead)) }
+        guard motion.count > 1, !reduceMotion else { return jump(to: start) }
+        if pos < Double(start) + 4 { motion.jump(to: min(motion.count - 1, 10 + lead + start)) }
         sync(tick: false)
-        goTo(0, omega: 7)
+        goTo(start, omega: 7)
     }
 
     // MARK: Turning the front cover
@@ -402,10 +409,14 @@ private final class SleeveFlowTicker: NSObject {
 /// album, a tap on another sleeve brings it to the front, and a long press on the front sleeve opens its songs in a
 /// sheet. In landscape the sleeves stand in a row, with the title under the front cover.
 ///
-/// While there are recordings, the Recordings box stands one swipe back from the first album, and a tap on it opens
-/// Recordings. The flow still starts on the first album, so the box is there to reach but never in the way.
+/// The top shelf stands one swipe back from the first album, behind a soft stop: the albums put on it, newest nearest,
+/// and the Recordings box before them while there are recordings, which a tap opens. The flow still starts on the first
+/// album, so the shelf is there to reach but never in the way.
 struct SongsSleeveFlow: View {
+    /// The albums of the top shelf, then the others.
     let albums: [Album]
+    /// How many of the albums are on the top shelf.
+    var shelf = 0
     let state: SongsState
     /// In the rail beside Now Playing on an iPad: a flow of its own, always a column, whose covers don't turn over.
     var rail: SleeveFlowRail?
@@ -514,11 +525,11 @@ struct SongsSleeveFlow: View {
         }
         .modifier(FullScreenFlow(on: rail == nil))
         .onAppear {
-            flow.setLead(lead, count: albums.count)
+            flow.setLead(lead, shelf: shelf, count: albums.count)
             if flow.draw != state.draws {
                 flow.draw = state.draws
                 flow.unflip()
-                flow.jump(to: 0)
+                flow.jump(to: flow.start)
                 if rail == nil { Self.holdForScreenshots(flow, albums: albums) }
             }
             unflipUnlessInFront()
@@ -526,7 +537,9 @@ struct SongsSleeveFlow: View {
         .onChange(of: vertical, initial: true) { _, vertical in flow.vertical = vertical }
         .onChange(of: albums.count) { _, count in flow.setCount(count) }
         // The first recording made or the last one deleted, or the studio's list read late at launch.
-        .onChange(of: lead) { _, lead in flow.setLead(lead, count: albums.count) }
+        .onChange(of: lead) { _, lead in flow.setLead(lead, shelf: shelf, count: albums.count) }
+        // An album put on the top shelf or taken off, which the album's reveal then brings into view.
+        .onChange(of: shelf) { _, shelf in flow.setLead(lead, shelf: shelf, count: albums.count) }
         .onChange(of: boxKey, initial: true) { _, key in
             guard let key, let box else { return boxPicture = nil }
             guard boxPicture?.key != key, let image = RecordingsBoxPicture.image(box, side: layout.side, scale: displayScale) else { return }

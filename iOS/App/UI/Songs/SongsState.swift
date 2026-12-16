@@ -250,23 +250,33 @@ final class SongsState {
     /// When the add was written to its file last, since its percent changes many times a second.
     @ObservationIgnored private var albumKept = Date.distantPast
 
-    /// The albums in the order of the songs face: by artist in A–Z, or in the order of the last draw, which is made
-    /// the first time the albums show in Smart or Random.
-    func orderedAlbums() -> [Album] {
+    /// The albums of the top shelf, oldest first, and the other albums in the order of the songs face: by artist in A–Z,
+    /// newest first in Recently added, or in the order of the last draw, which is made the first time the albums show
+    /// in Smart or Random. The albums of the top shelf stay out of the draws, so they only come up from the shelf.
+    func shelvedAlbums() -> (shelf: [Album], albums: [Album]) {
         _ = draws
-        let all = model.library.artists.flatMap(\.albums)
         let order = model.settings.songsAlbums
-        guard order != .alphabetical else { return all }
         let library = model.library
-        // Sessions stay on their shelf in front of the albums, newest first, in every order.
-        let sessions = all.filter(\.session).sorted { $0.sessionDate > $1.sessionDate }
-        let albums = sessions.isEmpty ? all : all.filter { !$0.session }
-        if drawnAlbums.isEmpty {
-            let now = Date()
-            drawnAt = now
-            drawnAlbums = AlbumOrder.draw(albums, order, signals: { library.smartSignals(of: $0, now: now) })
+        let (shelf, albums) = library.onTopShelf(library.artists.flatMap(\.albums))
+        switch order {
+        case .alphabetical:
+            return (shelf, albums)
+        case .added:
+            return (shelf, AlbumOrder.recentlyAdded(albums))
+        case .smart, .random:
+            if drawnAlbums.isEmpty {
+                let now = Date()
+                drawnAt = now
+                drawnAlbums = AlbumOrder.draw(albums, order, signals: { library.smartSignals(of: $0, now: now) })
+            }
+            return (shelf, AlbumOrder.arrange(albums, drawn: drawnAlbums))
         }
-        return sessions + AlbumOrder.arrange(albums, drawn: drawnAlbums)
+    }
+
+    /// The albums of the top shelf followed by the others, as the vinyl cabinet stands them.
+    func orderedAlbums() -> [Album] {
+        let (shelf, albums) = shelvedAlbums()
+        return shelf + albums
     }
 
     /// The albums show as the vinyl cabinet rather than the grid, as the Album view setting picks for the order.
@@ -560,6 +570,13 @@ final class SongsState {
 
     /// Leaves a song, an album, an artist or a folder out of the songs face and CarPlay. Nothing is deleted and the
     /// sync goes on. The hidden songs leave the Queue, and Undo on the Hidden pill puts both back.
+    /// Puts an album on the top shelf or takes it off, and brings it into view where it went.
+    func setTopShelf(_ album: Album, _ on: Bool) {
+        Haptics.tap()
+        library.setShelved(album, on)
+        revealAlbumID = album.id
+    }
+
     func hide(_ item: HiddenItem) {
         Haptics.tap()
         let queueBefore = library.queueIDs
@@ -1341,7 +1358,7 @@ final class SongsState {
         path = []
         controlsOpen = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        if model.settings.songsAlbums != .alphabetical {
+        if model.settings.songsAlbums.draws {
             // The draw is made first when none was, so the album goes in front of the albums of that draw.
             _ = orderedAlbums()
             drawnAlbums.removeAll { $0 == album.id }

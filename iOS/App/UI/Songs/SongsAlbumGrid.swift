@@ -5,8 +5,8 @@ import SwiftUI
 /// folders of songs without tags last. Smart and Random show one Albums section in the order of the last draw. The
 /// first heading picks the order, as in CarPlay. A tap on a sleeve plays the album, and a long press opens its songs
 /// under its row, which the list then scrolls to the top so they start on screen. The Album view setting can show the
-/// vinyl cabinet in place of the grid, in any order. While there are recordings, the Recordings box sits on a shelf of
-/// its own above the albums.
+/// vinyl cabinet in place of the grid, in any order. The top shelf comes first: the Recordings box while there are
+/// recordings, and the albums put on the shelf, newest first.
 struct SongsAlbumGrid: View {
     let state: SongsState
     /// The width of a row of the list, which the first row measures.
@@ -15,13 +15,12 @@ struct SongsAlbumGrid: View {
 
     var body: some View {
         let layout = SongsSleeveLayout(width: width)
-        let groups = model.settings.songsAlbums == .alphabetical
-            ? SongsAlbumGroup.groups(model.library.artists)
-            : SongsAlbumGroup.drawn(state.orderedAlbums())
-        let first = groups.first?.id
-        // Above the albums and the Sessions shelf, with the album order staying on the albums' first heading.
-        if let box = RecordingsBox(model.studio?.recordings ?? []) {
-            SongsRecordingsShelf(box: box, layout: layout)
+        let box = RecordingsBox(model.studio?.recordings ?? [])
+        let groups = Self.groups(state: state, model: model, boxed: box != nil)
+        // The album order stays on the albums' first heading, under the top shelf.
+        let first = groups.first { !$0.shelf }?.id
+        if let box {
+            SongsRecordingsShelf(box: box, layout: layout, title: SongsAlbumGroup.shelfTitle)
         }
         ForEach(groups) { group in
             let rows = group.rows(of: layout.columns)
@@ -29,8 +28,11 @@ struct SongsAlbumGrid: View {
             Section {
                 sleeveRows(rows.prefix(open.map { $0 + 1 } ?? rows.count), layout: layout)
             } header: {
-                SongsHeader(group.title) {
-                    if group.id == first { SongsAlbumOrderControls(state: state) }
+                // Under the Recordings box, the shelf's albums carry on its section without a heading of their own.
+                if !group.title.isEmpty {
+                    SongsHeader(group.title) {
+                        if group.id == first { SongsAlbumOrderControls(state: state) }
+                    }
                 }
             }
             .sectionIndexLabel(group.indexLabel)
@@ -47,13 +49,18 @@ struct SongsAlbumGrid: View {
         }
     }
 
+    /// The sections of the grid: the top shelf's albums, newest first, then the other albums under letters in A–Z or
+    /// under one heading in the other orders. Under the Recordings box, the shelf's albums have no heading.
+    @MainActor static func groups(state: SongsState, model: AppModel, boxed: Bool) -> [SongsAlbumGroup] {
+        let (shelf, albums) = state.shelvedAlbums()
+        let top = shelf.isEmpty ? [] : [SongsAlbumGroup(title: boxed ? "" : SongsAlbumGroup.shelfTitle, albums: shelf.reversed(), shelf: true)]
+        return top + (model.settings.songsAlbums == .alphabetical ? SongsAlbumGroup.groups(albums) : SongsAlbumGroup.drawn(albums))
+    }
+
     /// The id of the row of sleeves that holds an album, for a list `width` wide.
     @MainActor static func row(of albumID: String, state: SongsState, model: AppModel, width: CGFloat) -> String? {
         let layout = SongsSleeveLayout(width: width)
-        let groups = model.settings.songsAlbums == .alphabetical
-            ? SongsAlbumGroup.groups(model.library.artists)
-            : SongsAlbumGroup.drawn(state.orderedAlbums())
-        for group in groups {
+        for group in groups(state: state, model: model, boxed: false) {
             if let row = group.rows(of: layout.columns).first(where: { $0.albums.contains { $0.id == albumID } }) { return row.id }
         }
         return nil
@@ -85,20 +92,29 @@ struct SongsAlbumGroup: Identifiable {
     var title: String
     var indexLabel: String?
     var albums: [Album]
+    /// The albums of the top shelf.
+    var shelf = false
 
-    var id: String { title }
+    var id: String { shelf ? "top-shelf" : title }
+
+    static let shelfTitle = "Top shelf"
 
     /// Up to this many albums show under one Albums heading, without letters.
     static let unlettered = 24
 
-    static func groups(_ artists: [(name: String, albums: [Album])]) -> [SongsAlbumGroup] {
-        // Sessions on a shelf of their own, above the albums.
-        let sessions = artists.flatMap(\.albums).filter(\.session).sorted { $0.sessionDate > $1.sessionDate }
-        let shelf = sessions.isEmpty ? [] : [SongsAlbumGroup(title: "Sessions", albums: sessions)]
-        let artists = sessions.isEmpty ? artists : artists.map { (name: $0.name, albums: $0.albums.filter { !$0.session }) }.filter { !$0.albums.isEmpty }
-        let albums = artists.flatMap(\.albums)
-        guard albums.count > unlettered else { return shelf + (albums.isEmpty ? [] : [SongsAlbumGroup(title: "Albums", albums: albums)]) }
-        var groups: [SongsAlbumGroup] = shelf
+    /// The albums in A–Z, under the first letters of their artists once there are more than `unlettered`.
+    static func groups(_ albums: [Album]) -> [SongsAlbumGroup] {
+        guard albums.count > unlettered else { return albums.isEmpty ? [] : [SongsAlbumGroup(title: "Albums", albums: albums)] }
+        // The albums come by artist, so an artist's albums are next to each other.
+        var artists: [(name: String, albums: [Album])] = []
+        for album in albums {
+            if let last = artists.indices.last, artists[last].name == album.artist {
+                artists[last].albums.append(album)
+            } else {
+                artists.append((album.artist, [album]))
+            }
+        }
+        var groups: [SongsAlbumGroup] = []
         for artist in artists {
             let untagged = artist.albums.allSatisfy(\.untagged)
             let title = untagged ? "Untagged" : letter(of: artist.name)
@@ -118,11 +134,9 @@ struct SongsAlbumGroup: Identifiable {
         return letter.first?.isLetter == true ? letter : "#"
     }
 
-    /// Smart and Random: every album under one heading, in the order of the draw.
+    /// Recently added, Smart and Random: every album under one heading, in the order of the songs face.
     static func drawn(_ albums: [Album]) -> [SongsAlbumGroup] {
-        let sessions = albums.filter(\.session), others = albums.filter { !$0.session }
-        return (sessions.isEmpty ? [] : [SongsAlbumGroup(title: "Sessions", albums: sessions)])
-            + (others.isEmpty ? [] : [SongsAlbumGroup(title: "Albums", albums: others)])
+        albums.isEmpty ? [] : [SongsAlbumGroup(title: "Albums", albums: albums)]
     }
 
     func rows(of columns: Int) -> [SongsSleeveRowItems] {
@@ -448,6 +462,15 @@ struct SongsAlbumActions: View {
             }
             SongsPlaylistSyncToggle(album: album, state: state)
             Divider()
+            if model.library.shelved(album) != nil {
+                Button { state.setTopShelf(album, false) } label: {
+                    Label("Remove from Top Shelf", systemImage: "rectangle.stack.badge.minus")
+                }
+            } else {
+                Button { state.setTopShelf(album, true) } label: {
+                    Label("Add to Top Shelf", systemImage: "rectangle.stack.badge.plus")
+                }
+            }
             if queueInMore {
                 Button { state.queueAlbum(album) } label: {
                     Label("Queue Album", systemImage: "text.line.last.and.arrowtriangle.forward")
@@ -586,7 +609,7 @@ struct SongsAlbumOrderControls: View {
         let order = model.settings.songsAlbums
         HStack(spacing: 6) {
             AlbumViewSwitch(state: state)
-            if order != .alphabetical {
+            if order.draws {
                 // Smart draws familiar and new albums in turns rather than a plain shuffle, so it gets a star.
                 Button {
                     Haptics.tick()

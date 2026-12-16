@@ -37,9 +37,10 @@ struct SleeveFlowMotion {
     var screenLength: Double = 844
     /// Points of slow travel for each album, from the side of the sleeves.
     var pointsPerAlbum: Double = basePointsPerAlbum
-    /// Sleeves at the start that stand behind a soft stop, like the iPhone's Recordings box before the first album. A
-    /// drag that begins on the first sleeve after them reaches them against resistance. Any other drag or flick meets
-    /// the stop as an end, with the rubber band, and comes back to that first sleeve.
+    /// Sleeves at the start that stand behind a soft stop, like the iPhone's Recordings box and the albums of its top
+    /// shelf before the first album. A drag that begins on the first sleeve after them, or on one of them, passes the
+    /// stop against resistance. Any other drag or flick meets the stop as an end, with the rubber band, and comes back
+    /// to that first sleeve.
     var softStart = 0
 
     private(set) var pos: Double = 0
@@ -181,23 +182,26 @@ struct SleeveFlowMotion {
     }
 
     /// Moves a raw position by the finger's travel in points. On a drag that began at the soft stop, only a share of the
-    /// travel past the stop counts, at a gain of one, so the sleeves before it take a slow drag.
+    /// travel counts over the one sleeve just behind the stop, at a gain of one, so the stop takes a slow drag to pass.
+    /// The sleeves further behind it move with the gain again, so a row of them riffles as the albums do, and the end
+    /// past the first sleeve meets the resistance as well.
     private func advance(_ r: Double, by travel: Double) -> Double {
         guard softStart > 0, fromStart else { return r + travel * gain / pointsPerAlbum }
-        let stop = Double(softStart)
+        let stop = Double(softStart), band = stop - 1
+        let marks = [0, band, stop]
+        func resisted(_ x: Double) -> Bool { x < 0 || (x >= band && x < stop) }
         var r = r, rest = travel
-        if r >= stop {
-            let step = travel * gain / pointsPerAlbum
-            guard r + step < stop else { return r + step }
-            // The travel up to the stop has the gain, and the rest of it meets the resistance.
-            rest = travel - (stop - r) * pointsPerAlbum / gain
-            r = stop
+        // Each pass ends at a mark or uses up the travel, and there are three marks.
+        for _ in 0 ..< 4 where rest != 0 {
+            let down = rest < 0
+            let rate = (resisted(r + (down ? -1e-9 : 1e-9)) ? Self.softResistance : gain) / pointsPerAlbum
+            let step = rest * rate
+            let next = down ? marks.filter { $0 < r - 1e-12 }.max() : marks.filter { $0 > r + 1e-12 }.min()
+            guard let next, down ? r + step < next : r + step > next else { return r + step }
+            rest -= (next - r) / rate
+            r = next
         }
-        let step = rest * Self.softResistance / pointsPerAlbum
-        guard r + step > stop else { return r + step }
-        // Back over the stop: what is left of the travel has the gain again.
-        let used = (stop - r) * pointsPerAlbum / Self.softResistance
-        return stop + (rest - used) * gain / pointsPerAlbum
+        return r
     }
 
     /// The finger lifts at `time`. A flick carries on with the speed that the gain gave it, in albums.

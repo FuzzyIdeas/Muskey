@@ -70,7 +70,16 @@ enum MockServices {
             Task { await model.player.play(song, context: .album(id: song.albumID)) }
             model.face = .player
         }
-        // `--album-order=smart|random` opens the songs face with the albums in that order, as a column of sleeves.
+        // `--top-shelf=Low Tide,Field Notes` puts those albums on the top shelf, the last one newest. Every other launch
+        // starts with the shelf that the albums come with, since the standard defaults that keep it aren't reset.
+        model.library.topShelf = [:]
+        if let titles = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--top-shelf=") })?.dropFirst(12).split(separator: ",") {
+            let albums = model.library.artists.flatMap(\.albums), now = Date().timeIntervalSince1970
+            for (i, title) in titles.enumerated() {
+                if let album = albums.first(where: { $0.title == title }) { model.library.topShelf[album.id] = now + Double(i) }
+            }
+        }
+        // `--album-order=smart|random|added` opens the songs face with the albums in that order, as a column of sleeves.
         if let order = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--album-order=") })
             .flatMap({ AlbumOrder(rawValue: String($0.dropFirst(14))) }) {
             model.settings.songsAlbums = order

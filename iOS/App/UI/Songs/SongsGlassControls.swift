@@ -58,7 +58,7 @@ struct SongsFloatingControls: View {
                 HStack(spacing: Self.spacing) {
                     viewSwitch
                     orderMenu
-                    if model.settings.songsAlbums != .alphabetical { shuffleButton }
+                    if model.settings.songsAlbums.draws { shuffleButton }
                 }
             }
             HStack(spacing: Self.spacing) {

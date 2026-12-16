@@ -211,27 +211,30 @@ final class CarPlayController: NSObject {
         return max(1, (count + albumsPerGrid - 1) / albumsPerGrid)
     }
 
-    /// The albums that the grids show: a page of A–Z (artists by name, then their albums, as on the iPhone), or the
-    /// start of the last Smart or Random draw, followed by the albums that came after it.
+    /// The albums that the grids show: a page of A–Z (artists by name, then their albums, as on the iPhone) or of
+    /// Recently added, or the start of the last Smart or Random draw, followed by the albums that came after it. The
+    /// albums of the top shelf stay out of the draws, as on the songs face.
     func gridAlbums() -> [Album] {
         let all = model.library.artists.flatMap(\.albums)
         let size = albumsPerGrid
         switch model.settings.carPlayAlbums {
-        case .alphabetical:
+        case .alphabetical, .added:
             if albumPage >= albumPages { albumPage = 0 }
-            return Array(all.dropFirst(albumPage * size).prefix(size))
+            let ordered = model.settings.carPlayAlbums == .added ? AlbumOrder.recentlyAdded(all) : all
+            return Array(ordered.dropFirst(albumPage * size).prefix(size))
         case .smart, .random:
             let library = model.library
+            let albums = library.onTopShelf(all).albums
             if drawnAlbums.isEmpty {
                 let now = Date()
-                drawnAlbums = AlbumOrder.draw(all, model.settings.carPlayAlbums, signals: { library.smartSignals(of: $0, now: now) })
+                drawnAlbums = AlbumOrder.draw(albums, model.settings.carPlayAlbums, signals: { library.smartSignals(of: $0, now: now) })
             }
-            return Array(AlbumOrder.arrange(all, drawn: drawnAlbums).prefix(size))
+            return Array(AlbumOrder.arrange(albums, drawn: drawnAlbums).prefix(size))
         }
     }
 
     /// The bar of Home and Albums: the order of the albums on the left; on the right, the arrows that page through
-    /// A–Z, or the button that draws another Smart or Random grid.
+    /// A–Z and Recently added, or the button that draws another Smart or Random grid.
     private func setGridButtons(_ template: CPListTemplate?) {
         guard let template else { return }
         let order = model.settings.carPlayAlbums
@@ -240,7 +243,7 @@ final class CarPlayController: NSObject {
         }
         var trailing: [CPBarButton] = []
         switch order {
-        case .alphabetical:
+        case .alphabetical, .added:
             if albumPages > 1 {
                 trailing.append(CPBarButton(image: UIImage(systemName: "chevron.backward")!) { [weak self] _ in
                     MainActor.assumeIsolated { self?.turnAlbumPage(-1) }
@@ -258,7 +261,7 @@ final class CarPlayController: NSObject {
         template.trailingNavigationBarButtons = trailing
     }
 
-    /// The next order: A–Z, Smart, Random, then A–Z again.
+    /// The next order: A–Z, Recently added, Smart, Random, then A–Z again.
     func changeAlbumOrder() {
         model.settings.carPlayAlbums = model.settings.carPlayAlbums.next
         albumPage = 0
@@ -266,7 +269,7 @@ final class CarPlayController: NSObject {
         refreshGrids()
     }
 
-    /// The next or previous page of A–Z, going round from the last page to the first.
+    /// The next or previous page of A–Z or Recently added, going round from the last page to the first.
     func turnAlbumPage(_ step: Int) {
         let pages = albumPages
         albumPage = ((albumPage + step) % pages + pages) % pages

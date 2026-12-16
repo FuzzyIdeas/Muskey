@@ -198,11 +198,12 @@ struct SleeveFlowBoxFace: View, Equatable {
     }
 }
 
-/// Recordings on a shelf of their own above the albums in the grid, as the Sessions shelf is: the box as one sleeve
-/// with the count under it. A tap opens Recordings, as the box does in the vinyl cabinet.
+/// Recordings at the start of the top shelf above the albums in the grid: the box as one sleeve with the count under it.
+/// A tap opens Recordings, as the box does in the vinyl cabinet.
 struct SongsRecordingsShelf: View {
     let box: RecordingsBox
     let layout: SongsSleeveLayout
+    var title = "Recordings"
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -239,7 +240,7 @@ struct SongsRecordingsShelf: View {
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
         } header: {
-            SongsHeader("Recordings")
+            SongsHeader(title)
         }
         .listSectionSpacing(.compact)
     }

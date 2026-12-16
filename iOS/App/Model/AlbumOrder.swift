@@ -1,7 +1,7 @@
 import Foundation
 
 /// How the songs face shows its albums, in every order: as a grid of sleeves, or as the vinyl cabinet, the riffle of
-/// sleeves that fills the face. Automatic shows the grid in A–Z and the vinyl cabinet in Smart and Random.
+/// sleeves that fills the face. Automatic shows the grid in A–Z and the vinyl cabinet in the other orders.
 enum AlbumView: String, CaseIterable, Identifiable, Sendable {
     case automatic, grid, cabinet
 
@@ -26,17 +26,31 @@ enum AlbumView: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// The order of the albums in CarPlay's grids and on the songs face. A car shows only so many covers, so its grid
-/// holds a part of the library: a page of it in A–Z, or a new draw in Smart and Random. The songs face shows every
-/// album, under letters in A–Z, or in the order of the last draw.
+/// holds a part of the library: a page of it in A–Z and Recently added, or a new draw in Smart and Random. The songs
+/// face shows every album, under letters in A–Z, newest first in Recently added, or in the order of the last draw.
 enum AlbumOrder: String, CaseIterable, Sendable {
-    case alphabetical, smart, random
+    case alphabetical, added, smart, random
 
     var title: String {
         switch self {
         case .alphabetical: "A–Z"
+        case .added: "Recently added"
         case .smart: "Smart"
         case .random: "Random"
         }
+    }
+
+    /// Smart and Random draw an order, which the shuffle button draws again.
+    var draws: Bool { self == .smart || self == .random }
+
+    /// The albums whose newest song came to the library last first, by title where two came at the same time.
+    static func recentlyAdded(_ albums: [Album]) -> [Album] {
+        let dated: [(album: Album, arrived: Date)] = albums.map { ($0, Library.arrival(of: $0)) }
+        let sorted = dated.sorted { a, b in
+            if a.arrived != b.arrived { return a.arrived > b.arrived }
+            return a.album.title.localizedStandardCompare(b.album.title) == .orderedAscending
+        }
+        return sorted.map(\.album)
     }
 
     var next: AlbumOrder {

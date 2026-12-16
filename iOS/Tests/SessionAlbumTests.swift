@@ -141,7 +141,7 @@ final class SessionAlbumTests: XCTestCase {
         return song
     }
 
-    func testSessionsSitOnTheirShelfNewestFirst() {
+    func testSessionsSitOnTheTopShelfNewestLast() {
         let old = Date(timeIntervalSince1970: 1_000), new = Date(timeIntervalSince1970: 2_000)
         let songs = [
             song("a", album: "Abbey", artist: "Aardvarks", track: 1),
@@ -156,8 +156,65 @@ final class SessionAlbumTests: XCTestCase {
         XCTAssertEqual(artists.first?.name, SessionExport.artist)
         XCTAssertEqual(artists.first?.albums.map(\.title), ["Newer session", "Older session"])
         XCTAssertTrue(artists.first?.albums.allSatisfy(\.session) == true)
-        let groups = SongsAlbumGroup.groups(artists)
-        XCTAssertEqual(groups.map(\.title), ["Sessions", "Albums"])
+        let library = Library()
+        library.topShelf = [:]
+        let (shelf, rest) = library.onTopShelf(artists.flatMap(\.albums))
+        // The newest stands last, next to the first album of the vinyl cabinet.
+        XCTAssertEqual(shelf.map(\.title), ["Older session", "Newer session"])
+        XCTAssertEqual(rest.map(\.title), ["Abbey"])
+        XCTAssertEqual(SongsAlbumGroup.groups(rest).map(\.title), ["Albums"])
+        library.topShelf = [:]
+    }
+
+    func testAlbumsGoOnTheTopShelfAndSessionsComeOff() {
+        // Two songs each, since a song alone in its album goes to its artist's Singles.
+        let songs = [
+            song("a", album: "Abbey", artist: "Aardvarks", track: 1),
+            song("a2", album: "Abbey", artist: "Aardvarks", track: 2),
+            song("b", album: "Backing tracks", artist: "Ola Brandt", track: 1),
+            song("b2", album: "Backing tracks", artist: "Ola Brandt", track: 2),
+            song("s1", album: "Session", artist: SessionExport.artist, track: 1, session: "x", added: Date(timeIntervalSince1970: 1_000)),
+        ]
+        let albums = Library.artists(of: songs, shelves: AlbumShelves.shelves(of: songs)).flatMap(\.albums)
+        let library = Library()
+        library.topShelf = [:]
+        let backing = try! XCTUnwrap(albums.first { $0.title == "Backing tracks" })
+        let session = try! XCTUnwrap(albums.first { $0.title == "Session" })
+        library.setShelved(backing, true)
+        XCTAssertEqual(library.onTopShelf(albums).shelf.map(\.title), ["Session", "Backing tracks"])
+        library.setShelved(session, false)
+        XCTAssertEqual(library.onTopShelf(albums).shelf.map(\.title), ["Backing tracks"])
+        XCTAssertEqual(library.onTopShelf(albums).albums.map(\.title).sorted(), ["Abbey", "Session"])
+        library.setShelved(session, true)
+        // Put back on the shelf now, so it stands newest, after Backing tracks.
+        XCTAssertEqual(library.onTopShelf(albums).shelf.map(\.title), ["Backing tracks", "Session"])
+        library.setShelved(backing, false)
+        library.setShelved(session, false)
+        XCTAssertTrue(library.onTopShelf(albums).shelf.isEmpty)
+        library.topShelf = [:]
+    }
+
+    func testRecentlyAddedPutsTheNewestAlbumFirst() {
+        let songs = [
+            song("a", album: "Abbey", artist: "Aardvarks", track: 1, added: Date(timeIntervalSince1970: 3_000)),
+            song("a2", album: "Abbey", artist: "Aardvarks", track: 2, added: Date(timeIntervalSince1970: 2_000)),
+            song("b", album: "Bloom", artist: "Ola Brandt", track: 1, added: Date(timeIntervalSince1970: 1_000)),
+            song("b2", album: "Bloom", artist: "Ola Brandt", track: 2, added: Date(timeIntervalSince1970: 5_000)),
+            song("c", album: "Cedar", artist: "Mira Os", track: 1),
+            song("c2", album: "Cedar", artist: "Mira Os", track: 2),
+        ]
+        let albums = Library.artists(of: songs, shelves: AlbumShelves.shelves(of: songs)).flatMap(\.albums)
+        XCTAssertEqual(AlbumOrder.recentlyAdded(albums).map(\.title), ["Bloom", "Abbey", "Cedar"])
+    }
+
+    func testASyncedCopyKeepsTheDateItCameToTheMac() {
+        var mac = song("m", album: "Abbey", artist: "Aardvarks", track: 1, added: Date(timeIntervalSince1970: 1_000))
+        mac.contentHash = "h1"
+        var copy = song("l", album: "Abbey", artist: "Aardvarks", track: 1, added: Date(timeIntervalSince1970: 9_000))
+        copy.contentHash = "h1"
+        let own = song("o", album: "Bloom", artist: "Ola Brandt", track: 1, added: Date(timeIntervalSince1970: 8_000))
+        let dated = Library.withArrivals([copy, own], from: [mac])
+        XCTAssertEqual(dated.map(\.added), [Date(timeIntervalSince1970: 1_000), Date(timeIntervalSince1970: 8_000)])
     }
 
     // MARK: Export
