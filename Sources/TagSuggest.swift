@@ -130,6 +130,35 @@ enum TagSuggest {
         #endif
     }
 
+    /// The tag editor offers its buttons that clean up a title and an artist with the language model.
+    static var canClean: Bool {
+        #if APPSTORE
+            false
+        #else
+            TitleModel.available
+        #endif
+    }
+
+    /// The title and the artist that the language model reads from a song's title and artist as they are typed, for
+    /// the tag editor's buttons that clean them up. An empty title is read from the file name. Nil without the model, or
+    /// when it has no answer.
+    static func cleaned(title: String, artist: String?, file url: URL?) async -> (title: String, artist: String?)? {
+        #if APPSTORE
+            return nil
+        #else
+            var title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            var artist = artist?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if title.isEmpty, let url {
+                let named = fileName(url)
+                title = named.title
+                if artist.isEmpty { artist = named.artist ?? "" }
+            }
+            guard !title.isEmpty, let names = await TitleModel.suggestion(for: TitleModel.Video(title: title, channel: artist.isEmpty ? nil : artist))
+            else { return nil }
+            return (names.title, names.artist)
+        #endif
+    }
+
     #if !APPSTORE
         /// The artist and the title that the model reads from the page's title and channel. A song without a page is
         /// asked about by the title and the artist that it is tagged with (or its file name, without a title), when the

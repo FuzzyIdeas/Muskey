@@ -186,6 +186,14 @@ struct TagDraft: Equatable, Sendable {
         }
     }
 
+    /// Writes several fields of several rows as one step that ⌘Z takes back.
+    mutating func set(_ values: [(row: String, field: TagField, text: String)]) {
+        let changing = values.filter { value in index(of: value.row).map { rows[$0].editable && rows[$0][value.field] != value.text } ?? false }
+        guard !changing.isEmpty else { return }
+        checkpoint()
+        for value in changing { set(value.text, row: value.row, field: value.field, remember: false) }
+    }
+
     mutating func undo() {
         guard let rows = history.popLast() else { return }
         self.rows = rows

@@ -130,7 +130,19 @@ struct TagSheet: View {
                     .accessibilityIdentifier("tag-undo")
                     .keyboardShortcut("z", modifiers: .command)
             }
-            Button("Save") { Task { await save() } }
+            if editor.canClean {
+                Button {
+                    focus = nil
+                    let ids = editor.isAlbum ? editor.draft.rows.map(\.id) : editor.row.map { [$0.id] } ?? []
+                    Task { await editor.clean(editor.cleanedFields, rows: ids) }
+                } label: {
+                    if editor.cleaning.isEmpty { Image(systemName: "wand.and.sparkles") } else { ProgressView() }
+                }
+                .disabled(!editor.cleaning.isEmpty || editor.saving)
+                .accessibilityLabel(editor.isAlbum ? "Clean up titles" : "Clean up title and artist")
+                .accessibilityIdentifier("tag-magic-all")
+            }
+            Button(editor.savedNow ? "Saved" : "Save") { Task { await save() } }
                 .fontWeight(.semibold)
                 .disabled(!editor.changed || editor.saving)
                 .accessibilityIdentifier("tag-save")
@@ -319,7 +331,9 @@ struct TagSheet: View {
                                  focus: { focus = cell }, trailing: trailing, suggestion: editor.suggested(field, row: row)?.text,
                                  use: { editor.use(field, row: editor.draft.rows.first { $0.id == row.id }) },
                                  alternatives: editor.alternatives(field, row: row),
-                                 pick: { editor.pick($0, field: field, row: editor.draft.rows.first { $0.id == row.id }) })
+                                 pick: { editor.pick($0, field: field, row: editor.draft.rows.first { $0.id == row.id }) },
+                                 magic: editor.canClean && editor.cleanedFields.contains(field) ? { Task { await editor.clean([field], rows: [row.id]) } } : nil,
+                                 magicking: editor.cleaning.contains(cell))
             .focused($focus, equals: cell)
             .onSubmit { advance(from: cell) }
             .listRowBackground(Self.background(changed))
@@ -448,6 +462,11 @@ struct TagSheet: View {
                         .frame(width: 30)
                     songField(.title, row: row)
                     if let error = row.error { errorPill(error) }
+                    if editor.canClean {
+                        MagicButton(label: "Clean up title", working: editor.cleaning.contains(TagCell(row: row.id, field: .title)), disabled: !row.editable) {
+                            Task { await editor.clean([.title], rows: [row.id]) }
+                        }
+                    }
                 }
                 .opacity(row.editable ? 1 : 0.5)
                 .listRowBackground(Self.background(row.editable && (row[.title].trimmed != TagField.title.text(in: row.tags) || row[.track].trimmed != TagField.track.text(in: row.tags))))

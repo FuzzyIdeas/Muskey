@@ -22,6 +22,8 @@ protocol TagBackend: AnyObject {
     func undo() async -> TagSaved?
     var canUndo: Bool { get }
     func suggestions(for song: Song, tags: TagEdit.Tags) async -> [TagSuggest.Suggestion]
+    /// The song's file on the iPhone, nil for a song of the Mac.
+    func file(of song: Song) -> URL?
     /// The suggestions with the language model's added, which come a second or so after the others.
     func addingModel(_ found: [TagSuggest.Suggestion], for song: Song, tags: TagEdit.Tags) async -> [TagSuggest.Suggestion]
     /// The song's tags can be written now: an iPhone song, or a song of the Mac in use while it answers.
@@ -210,6 +212,8 @@ final class LiveTagBackend: TagBackend {
         }
         return saved
     }
+
+    func file(of song: Song) -> URL? { file(song) }
 
     /// A song of the Mac gets the model's suggestion in the Mac's answer.
     func addingModel(_ found: [TagSuggest.Suggestion], for song: Song, tags: TagEdit.Tags) async -> [TagSuggest.Suggestion] {
@@ -422,6 +426,8 @@ final class MockTagBackend: TagBackend {
         found
     }
 
+    func file(of song: Song) -> URL? { nil }
+
     func suggestions(for song: Song, tags: TagEdit.Tags) async -> [TagSuggest.Suggestion] {
         var found: [TagSuggest.Suggestion] = []
         if let dash = song.title.range(of: " - ") {
@@ -610,6 +616,40 @@ final class TagEditor: Identifiable {
     }
 
     /// Writes every changed row, as one step of Undo.
+    /// A save finished and nothing was typed since, for the Saved label of the Save button.
+    var savedNow: Bool { justSaved && !changed }
+    private var justSaved = false
+    /// The fields that the language model cleans up now, by row id.
+    private(set) var cleaning: Set<TagCell> = []
+    var canClean: Bool { TagSuggest.canClean }
+
+    /// The fields that the toolbar's magic button cleans up: the titles of an album's songs, or a song's title and artist.
+    var cleanedFields: [TagField] { isAlbum ? [.title] : [.title, .artist] }
+
+    /// Cleans up `fields` of the rows with the language model, from the title and the artist that each row holds. The
+    /// rows that the model answers for change in one step that Undo takes back.
+    func clean(_ fields: [TagField], rows ids: [String]) async {
+        let ids = ids.filter { id in draft.rows.contains { $0.id == id && $0.editable } }
+        let cells = ids.flatMap { id in fields.map { TagCell(row: id, field: $0) } }.filter { !cleaning.contains($0) }
+        guard !cells.isEmpty else { return }
+        cleaning.formUnion(cells)
+        defer { cleaning.subtract(cells) }
+        var values: [(row: String, field: TagField, text: String)] = []
+        for id in Set(cells.map(\.row)).sorted(by: { a, b in (draft.index(of: a) ?? 0) < (draft.index(of: b) ?? 0) }) {
+            guard let row = draft.rows.first(where: { $0.id == id }), let song = songs.first(where: { $0.id == id }) else { continue }
+            let file = backend.file(of: song)
+            guard let names = await TagSuggest.cleaned(title: row[.title], artist: row[.artist], file: file) else { continue }
+            for field in fields where cells.contains(TagCell(row: id, field: field)) {
+                let text = field == .title ? names.title : names.artist
+                if let text, !text.isEmpty { values.append((id, field, text)) }
+            }
+        }
+        let before = draft.rows
+        draft.set(values)
+        Haptics.tap()
+        if draft.rows == before { log.info("tags: the language model left the fields as they were") }
+    }
+
     func save() async {
         guard changed, !saving else { return }
         let edits = draft.edits.compactMap { edit in songs.first { $0.id == edit.id }.map { (song: $0, change: edit.change) } }
@@ -618,6 +658,7 @@ final class TagEditor: Identifiable {
         let result = await backend.save(edits, order: order, album: isAlbum)
         await reload(after: result)
         saving = false
+        justSaved = result.failed.isEmpty
         Haptics.tap()
     }
 
@@ -628,6 +669,7 @@ final class TagEditor: Identifiable {
             return
         }
         guard !saving, let result = await backend.undo() else { return }
+        justSaved = false
         saving = true
         await reload(after: result)
         saving = false

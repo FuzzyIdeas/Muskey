@@ -459,6 +459,9 @@ enum TitleModel {
         }
     }
 
+    /// The on-device model can be asked now.
+    static var available: Bool { !off && Models.available(device: true) }
+
     /// The names for a song in the tag editor's suggestions: an answer kept from before, or the model's. Songs are asked
     /// about one at a time, so a list of downloads takes turns instead of asking about every song at once.
     static func suggestion(for video: Video) async -> Names? {

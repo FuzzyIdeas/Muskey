@@ -31,6 +31,10 @@ struct TagInspectorField: View {
     var alternatives: [TagSuggest.Alternative] = []
     /// Writes a value picked from that menu.
     var pick: (String) -> Void = { _ in }
+    /// Cleans up the field with the language model, for the magic button at its end. Nil hides the button.
+    var magic: (() -> Void)?
+    /// The language model cleans up the field now.
+    var magicking = false
     @State private var width: CGFloat = 0
 
     var body: some View {
@@ -56,6 +60,7 @@ struct TagInspectorField: View {
                     .accessibilityLabel(name)
                     .frame(maxWidth: .infinity, minHeight: 38)
                 controls
+                if let magic { MagicButton(label: "Clean up \(name.lowercased())", working: magicking, disabled: disabled, action: magic) }
                 if let trailing { trailing(room) }
             }
         }
@@ -82,6 +87,37 @@ struct TagInspectorField: View {
         let shown = text.isEmpty ? (inline ? suggestion ?? "" : placeholder) : text
         let font = UIFont.systemFont(ofSize: 16).rounded
         return width - Self.nameWidth - 16 - (shown as NSString).size(withAttributes: [.font: font]).width - controls.width
+    }
+}
+
+/// The wand at the end of a field, and in the toolbar, that cleans up titles and artists with the language model. A
+/// spinner takes its place while the model answers.
+struct MagicButton: View {
+    static let width: CGFloat = 28
+
+    let label: String
+    var working = false
+    var disabled = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                if working {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "wand.and.sparkles")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                }
+            }
+            .frame(width: Self.width, height: 38)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled || working)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("tag-magic")
     }
 }
 
