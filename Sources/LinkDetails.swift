@@ -41,6 +41,8 @@ struct LinkDetails: Codable, Equatable {
     var entries: [Entry]?
     /// For a list: an album or a playlist that Add Album takes, which `/api/album` downloads into the synced folder.
     var album: Bool?
+    /// For a list: a playlist whose album can get the songs added to it later, through `/api/playlists`.
+    var playlist: Bool?
 }
 
 /// The names that a song downloaded from a link is tagged with, instead of the ones that the downloaded page gives:
@@ -329,6 +331,7 @@ enum LinkParse {
             answer = await readPage(link)
         }
         if answer.details?.kind == .list, AlbumNames.kind(of: link) != nil { answer.details?.album = true }
+        if answer.details?.kind == .list, PlaylistFeed.playlistID(of: link) != nil { answer.details?.playlist = true }
         if let details = answer.details {
             for cover in [details.cover] + (details.entries ?? []).map(\.cover) {
                 if let cover { covers.insert(cover) }

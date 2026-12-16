@@ -6055,7 +6055,135 @@
         place.hidden = true;
         if (details.album) actions.append(albumButton(read.link, pills, countPill, rows, place));
         head.append(linkCover(details.cover, true), names, actions, place);
-        box.replaceChildren(head, ...rows);
+        const sync = details.playlist ? playlistSync(read.link, details.title, place) : [];
+        box.replaceChildren(head, ...sync, ...rows);
+    }
+
+    // MARK: Playlist sync
+
+    /** The albums that the Mac keeps in sync with their playlist, by link, as `/api/playlists` lists them. */
+    const playlistSyncs = new Map();
+    /** Playlists whose switch was turned on before their album was added: sync turns on once the add finishes. */
+    const syncWanted = new Set();
+    /** Redraws the playlist's switch and Sync button after the list changes. */
+    let drawSync = null;
+
+    function takeSyncs(answer) {
+        playlistSyncs.clear();
+        for (const playlist of answer?.playlists || []) playlistSyncs.set(playlist.link, playlist);
+        drawSync?.();
+    }
+
+    async function readSyncs() {
+        try {
+            takeSyncs(await api("/api/playlists"));
+        } catch {}
+    }
+
+    /** An add that finished: the playlist whose switch was turned on meanwhile starts to sync. */
+    async function syncAdded(link) {
+        if (!syncWanted.has(link)) return;
+        try {
+            takeSyncs(await api("/api/playlists", { link, on: true }));
+            syncWanted.delete(link);
+        } catch {}
+        drawSync?.();
+    }
+
+    /** Sync with Playlist under a playlist's head, with a Sync button before its switch while it is on. The songs added
+     * to the playlist later download into the album that Add Album made. */
+    function playlistSync(link, title, place) {
+        const row = document.createElement("div");
+        row.className = "row switch-row link-sync";
+        row.id = "link-sync";
+        const label = document.createElement("span");
+        label.className = "grow row-label";
+        label.id = "link-sync-label";
+        label.textContent = "Sync with Playlist";
+        const toggle = document.createElement("button");
+        toggle.className = "switch";
+        toggle.id = "link-sync-switch";
+        toggle.setAttribute("role", "switch");
+        toggle.setAttribute("aria-labelledby", label.id);
+        row.append(label, toggle);
+        const error = document.createElement("div");
+        error.className = "error-line";
+        error.hidden = true;
+        const now = document.createElement("button");
+        now.className = "button compact";
+        now.id = "link-sync-now";
+        now.setAttribute("aria-label", "Sync with Playlist");
+        const nowLabel = document.createElement("span");
+        nowLabel.className = "label-text";
+        nowLabel.textContent = "Sync";
+        now.append(icon("arrow.triangle.2.circlepath"), nowLabel);
+        let asking = false;
+        const draw = () => {
+            const synced = playlistSyncs.get(link);
+            toggle.setAttribute("aria-checked", String(!!synced || syncWanted.has(link)));
+            toggle.disabled = asking;
+            const syncing = !!synced?.syncing;
+            if (synced && !now.isConnected) toggle.before(now);
+            if (!synced) now.remove();
+            if (!now.classList.contains("failed")) progress(now, syncing ? undefined : null);
+        };
+        drawSync = draw;
+        const set = async (on) => {
+            if (asking) return;
+            error.hidden = true;
+            asking = true;
+            draw();
+            try {
+                if (on) {
+                    try {
+                        takeSyncs(await api("/api/playlists", { link, on: true }));
+                    } catch (failure) {
+                        // The Mac doesn't know the album yet: sync turns on once Add Album finishes.
+                        if (albums.get(link)?.done && !albums.get(link)?.error) throw failure;
+                        syncWanted.add(link);
+                    }
+                } else {
+                    syncWanted.delete(link);
+                    if (playlistSyncs.has(link)) takeSyncs(await api("/api/playlists", { link, on: false }));
+                }
+            } catch (failure) {
+                error.textContent = failure.message;
+                error.hidden = false;
+            }
+            asking = false;
+            draw();
+        };
+        row.onclick = () => set(toggle.getAttribute("aria-checked") !== "true");
+        now.onclick = async (event) => {
+            // The row turns sync off when tapped anywhere else.
+            event.stopPropagation();
+            if (now.classList.contains("working")) return;
+            clearFailures();
+            progress(now, undefined);
+            try {
+                takeSyncs(await api("/api/playlists", { link, now: true }));
+                // The Mac lists the playlist as syncing until its new songs are in the album, for at most ten minutes.
+                const deadline = Date.now() + 600000;
+                let synced = playlistSyncs.get(link);
+                while (synced?.syncing && Date.now() < deadline) {
+                    await new Promise((resolve) => setTimeout(resolve, 1000));
+                    takeSyncs(await api("/api/playlists"));
+                    synced = playlistSyncs.get(link);
+                }
+                progress(now, null);
+                if (synced?.error) throw new Error(synced.error);
+                const name = `“${synced?.album || title}”`;
+                const added = synced?.added || 0;
+                setPlace(place, added > 0 ? `Added ${added === 1 ? "1 song" : `${spaced(added)} songs`} to ${name}` : `No new songs in ${name}`);
+                place.hidden = false;
+                setTimeout(() => (place.hidden = true), 8000);
+            } catch (failure) {
+                fail(now, $("open-error"), failure);
+            }
+        };
+        draw();
+        readSyncs();
+        return [row, error];
     }
 
     /** The song of an album that is being added that a row of the list is: the one with the same page, or the one at
@@ -6204,6 +6332,7 @@
                     return;
                 }
                 albums.set(link, status);
+                if (!status.error) syncAdded(link);
                 if (!button.isConnected) return;
                 draw(status);
                 if (status.error) {

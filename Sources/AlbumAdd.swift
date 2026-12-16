@@ -448,6 +448,11 @@ private struct AlbumContext {
 
     func job(_ id: String) -> AlbumJob? { jobs[id] }
 
+    /// An add of a link that wrote its album into the synced folder, while Muskey runs.
+    func added(_ link: String) -> AlbumStatus? {
+        jobs.values.first { $0.status.link == link && $0.status.done && $0.status.error == nil && $0.status.synced && $0.status.folder != nil }?.status
+    }
+
     /// The files that the adds wrote, by the page of each song, while Muskey runs.
     private var written: [String: URL] = [:]
 

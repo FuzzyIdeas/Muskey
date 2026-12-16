@@ -173,8 +173,10 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "PlaylistSync")
 
     /// Lists the whole playlist and adds the songs that the album lacks, with Add Album. `shown` puts the add in the
     /// pill at the top right, for Sync Now.
-    func sync(_ link: String, shown: Bool) {
-        guard let playlist = playlist(link), !running.contains(link), let folder = folder(of: playlist) else { return }
+    /// Starts a sync, false when the album isn't synced or its folder is gone. A sync that runs already counts.
+    @discardableResult func sync(_ link: String, shown: Bool) -> Bool {
+        guard !running.contains(link) else { return true }
+        guard let playlist = playlist(link), let folder = folder(of: playlist) else { return false }
         running.insert(link)
         onChange()
         Task { @MainActor in
@@ -184,6 +186,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "PlaylistSync")
             change(link) { $0.videos = Array(known) }
             AlbumAdder.shared.add(link, quiet: !shown, sync: plan)
         }
+        return true
     }
 
     func isSyncing(_ link: String) -> Bool { running.contains(link) }
@@ -201,14 +204,17 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "PlaylistSync")
     func handle(_ request: PlaylistSyncRequest, shown: Bool) -> String? {
         if let videos = request.videos, !videos.isEmpty { take(videos: videos, link: request.link) }
         if request.on == true {
-            guard let album = request.album, let artist = request.artist, let folder = request.folder else { return "Send the album's folder, name and artist" }
+            // The web remote names only the link of an album that it just added.
+            let added = AlbumAdder.shared.added(request.link)
+            guard let album = request.album ?? added?.title, let artist = request.artist ?? added?.artist, let folder = request.folder ?? added?.folder
+            else { return "Send the album's folder, name and artist" }
             guard enable(link: request.link, album: album, artist: artist, folder: folder, shown: shown) != nil else { return "That playlist can't be synced" }
         } else if request.on == false {
             disable(link: request.link)
         }
         if request.now == true {
             guard playlist(request.link) != nil else { return "That album isn't synced" }
-            sync(request.link, shown: shown)
+            guard sync(request.link, shown: shown) else { return "The album's folder is missing" }
         }
         return nil
     }
@@ -229,6 +235,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "PlaylistSync")
             playlist.videos += videos.filter { !known.contains($0) }
             playlist.added = added
             playlist.error = status.error == "Stopped" ? nil : status.error
+            playlist.checked = Date().timeIntervalSince1970
             if status.error == nil {
                 playlist.listed = Date().timeIntervalSince1970
                 if let total = job.listed { playlist.count = total }
