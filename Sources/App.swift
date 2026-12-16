@@ -9109,10 +9109,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         albumShown = job
-        if !s.done, job.sync != nil {
-            // Until the playlist is listed, nothing says that songs download.
-            guard s.total > 0 else { return }
-            albumActivity = .syncingPlaylist(name: name, songs: s.total, detail: "\(s.completed) of \(s.total)", progress: s.progress)
+        if !s.done, job.sync != nil, job.ending == nil {
+            // Sync Now shows that it reads the playlist. A check that started on its own shows only the songs that it
+            // downloads, once the playlist is read.
+            guard s.total > 0 || job.sync?.notice != true else { return }
+            albumActivity = .syncingPlaylist(name: name, songs: s.total, detail: s.total > 0 ? "\(s.completed) of \(s.total)" : nil,
+                                             progress: s.progress, finished: s.added)
         } else if !s.done {
             albumActivity = if job.ending != nil {
                 // Keep or Delete ends it: its Stop menu has nothing more to stop.
@@ -13222,7 +13224,8 @@ extension EnvironmentValues {
         ("pill-album-adding", .addingAlbum(name: "Harbour Lights", detail: "3 of 12", progress: 0.27, finished: 3)),
         ("pill-album-adding-first", .addingAlbum(name: "Harbour Lights", detail: "0 of 12", progress: 0.04)),
         ("pill-album-added", .albumAdded(name: "Harbour Lights", inDownloads: false)),
-        ("pill-playlist-syncing", .syncingPlaylist(name: "Road Trip", songs: 2, detail: "1 of 2", progress: 0.4)),
+        ("pill-playlist-syncing", .syncingPlaylist(name: "Road Trip", songs: 2, detail: "1 of 2", progress: 0.4, finished: 1)),
+        ("pill-playlist-reading", .syncingPlaylist(name: "Road Trip", songs: 0, detail: nil, progress: nil)),
         ("pill-playlist-synced", .playlistSynced(name: "Road Trip", songs: 2)),
         ("pill-album-downloads", .albumAdded(name: "Harbour Lights", inDownloads: true)),
         ("pill-album-in-library", .albumAdded(name: "Harbour Lights", inDownloads: false, inLibrary: 3)),

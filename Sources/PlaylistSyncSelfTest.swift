@@ -31,8 +31,8 @@ enum PlaylistSyncSelfTest {
         exit(2)
     }
 
-    static let ids = ["syncaaaaaa1", "syncbbbbbb2", "synccccccc3", "syncdddddd4", "synceeeeee5", "syncffffff6", "syncgggggg7"]
-    static let titles = ["Song One", "Song Two", "Song Three", "Track Four", "Song Five", "Song Six", "Song Seven"]
+    static let ids = ["syncaaaaaa1", "syncbbbbbb2", "synccccccc3", "syncdddddd4", "synceeeeee5", "syncffffff6", "syncgggggg7", "synchhhhhh8"]
+    static let titles = ["Song One", "Song Two", "Song Three", "Track Four", "Song Five", "Song Six", "Song Seven", "Song Eight"]
 
     @MainActor private static func prepare(_ root: URL) -> Bool {
         let fm = FileManager.default
@@ -190,6 +190,16 @@ enum PlaylistSyncSelfTest {
         syncer.sync(link, shown: false, notice: true)
         report(await wait(30) { !syncer.isSyncing(link) }, "the fifth sync ended")
         report(shownAtEnd.last == false, "a check that downloads nothing doesn't show")
+
+        // Playlist downloads turned off in Settings > General > Notices.
+        let notice = Preferences.shared.playlistNotice
+        Preferences.shared.playlistNotice = false
+        setPlaylist(root, [7, 5, 0, 1, 2, 3, 4])
+        syncer.sync(link, shown: false, notice: true)
+        report(await wait(60) { !syncer.isSyncing(link) }, "the sync with the notice off ended")
+        report(names().last == "06 Song Eight.m4a", "the check downloaded the new song: \(names())")
+        report(shownAtEnd.last == false, "with Playlist downloads off, a check that downloads songs doesn't show")
+        Preferences.shared.playlistNotice = notice
 
         // Videos that the iPhone sent while turning sync on count as known for the sync that starts right away.
         syncer.disable(link: link)
