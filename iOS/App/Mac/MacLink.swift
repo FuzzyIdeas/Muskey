@@ -1528,9 +1528,17 @@ final class MacLink: MacService {
 
     func sync() async throws {
         if let syncTask { return try await syncTask.value }
-        let task = Task { try await runSync() }
+        let task = Task {
+            // A share of the folder's copies replaces files, so it ends before the sync lists the folder.
+            await CopySharing.stop()
+            try await runSync()
+        }
         syncTask = task
-        defer { syncTask = nil }
+        defer {
+            syncTask = nil
+            // The songs that the sync brought may be copies of songs that the iPhone has.
+            CopySharing.start(root: Library.folder)
+        }
         try await task.value
     }
 

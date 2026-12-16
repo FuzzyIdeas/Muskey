@@ -30,6 +30,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             Services.start()
         }
         Task.detached(priority: .utility) { LocalFolder.emptyTrash() }
+        // Songs stored twice in the Muskey folder, from before the sync cloned them, take the space of one file.
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(30))
+            CopySharing.start(root: Library.folder)
+        }
         return true
     }
 
