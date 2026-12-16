@@ -142,7 +142,7 @@ final class NowPlayingCenter {
             return .success
         }
         add(center.previousTrackCommand) { player in
-            Task { await player.previous() }
+            Task { await player.previous(restart: true) }
             return .success
         }
         let position = center.changePlaybackPositionCommand

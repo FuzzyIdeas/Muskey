@@ -609,6 +609,23 @@ final class PlayerRingTests: PlayerFaceTestCase {
         waitFor { self.element("resetKey").exists }
     }
 
+    func testSwipeBackGoesToThePreviousSongAfterAFewSeconds() {
+        launch("--animations")
+        let record = element("record")
+        let title = element("title")
+        waitFor { title.label.contains("Paper Lanterns") }
+        record.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
+            .press(forDuration: 0.02, thenDragTo: record.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)),
+                   withVelocity: .fast, thenHoldForDuration: 0)
+        waitFor(timeout: 2) { title.label.contains("Salt and Cedar") }
+        // Past the 3 seconds after which the Lock Screen's Previous starts the song over.
+        sleep(5)
+        record.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
+            .press(forDuration: 0.02, thenDragTo: record.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)),
+                   withVelocity: .fast, thenHoldForDuration: 0)
+        waitFor(timeout: 2) { title.label.contains("Paper Lanterns") }
+    }
+
     func testTitleInTopRow() {
         launch("--title=top")
         XCTAssertTrue(element("topTitle").appears(within: 3))

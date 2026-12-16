@@ -5544,8 +5544,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if model.restartable { startOver() } else { seek(to: 0, flash: "0%") }
         case "next", "previous":
             guard nowPlaying.track?.title?.isEmpty == false, songRecording == nil else { return "Nothing plays on the Mac" }
-            // Next on Muskey Player's last song does nothing, as the phone's double tap on the record expects.
-            if request.action == "next", playsInFilePlayer, !filePlayer.hasNext { return nil }
+            // Next on Muskey Player's last song and Previous on its first one do nothing, as the phone's double tap on
+            // the record expects.
+            if playsInFilePlayer, !(request.action == "next" ? filePlayer.hasNext : filePlayer.hasPrevious) { return nil }
             skip(request.action == "next" ? 1 : -1)
         case "seek":
             guard let seconds = request.seconds, let duration = nowPlaying.track?.duration, duration > 0, model.seekable, songRecording == nil else {
@@ -7048,7 +7049,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// command that the media keys send, and the record shows the glyph at once.
     private func skip(_ direction: Int) {
         log(direction > 0 ? "next song" : "previous song")
-        nowPlaying.skip(direction)
+        if playsInFilePlayer {
+            // Muskey Player's Previous command starts a song over after 3 seconds, as the media keys expect in every
+            // player. A swipe, the HUD's keys and the phone go to the previous song, and do nothing on the first one,
+            // as Next does on the last one.
+            guard direction > 0 ? filePlayer.hasNext : filePlayer.hasPrevious else { return }
+            filePlayer.skip(direction)
+        } else {
+            nowPlaying.skip(direction)
+        }
         guard model.shown, let track = nowPlaying.track, track.title?.isEmpty == false else { return }
         model.playFlash = PlayFlash(playing: model.playing, id: (model.playFlash?.id ?? 0) + 1, skip: direction)
     }

@@ -314,8 +314,8 @@ private struct SkipButton: View {
         .modifier(FlipFaces(angle: angle, back: RoundButton(systemImage: forward ? "forward.end" : "backward.end",
                                                              label: forward ? "Next song" : "Previous song",
                                                              identifier: forward ? "nextSong" : "previousSong") {
-                // Next on the last song does nothing, so the button stays quiet too.
-                if forward, !player.hasNext { return }
+                // Next on the last song and Previous on the first one do nothing, so the button stays quiet too.
+                if !(forward ? player.hasNext : player.hasPrevious) { return }
                 Task { forward ? await player.next() : await player.previous() }
                 Haptics.tick()
             }

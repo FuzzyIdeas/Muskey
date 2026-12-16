@@ -159,14 +159,34 @@ struct KeyRing: View {
     }
 }
 
-/// The key's menu, which a long press on the ring, on the key pill or on the key between Key down and Key up opens: an
-/// octave up or down, the relative of the key that plays (which the flick on the ring also picks), and the song's key.
+/// The key's menu, which a long press on the ring, on the key pill or on the key between Key down and Key up opens: the
+/// twelve keys, the key that Voice range detection suggests, an octave up or down, the relative of the key that plays
+/// (which the flick on the ring also picks), Lock key and the song's key.
 struct KeyMenuItems: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
 
     var body: some View {
         let player = model.player
+        let key = player.originalKey
+        if let key {
+            keys(key, player: player)
+            if let suggested = model.suggestedShift {
+                // The key that Voice range detection suggests, which the ring marks with a dot.
+                Button {
+                    ui.relative = false
+                    ui.ringRelatives = false
+                    player.setSemitones(suggested)
+                    Haptics.tick()
+                } label: {
+                    Text("Suggested key")
+                    Text(KeySpelling.spoken(key.transposed(suggested)))
+                    Image(systemName: "music.mic")
+                }
+                .disabled(player.semitones == suggested && !ui.relative)
+            }
+            Divider()
+        }
         Button("Octave up", systemImage: "arrow.up") {
             player.shiftOctave(1)
             Haptics.tick()
@@ -177,7 +197,7 @@ struct KeyMenuItems: View {
             Haptics.tick()
         }
         .disabled(!player.canShiftOctave(-1))
-        if let key = player.originalKey {
+        if let key {
             let heard = KeySpelling.heard(key, shift: player.semitones, relative: ui.relative)
             Button {
                 ui.toggleRelative()
@@ -189,15 +209,46 @@ struct KeyMenuItems: View {
             }
         }
         Divider()
+        // The next songs are moved to the key that plays, as the Lock key pill under the record does.
+        Toggle("Lock key", systemImage: "lock", isOn: Binding(get: { player.keepKey }, set: { _ in
+            player.toggleKeepKey()
+            Haptics.tick()
+        }))
+        .disabled(!player.canKeepKey)
         Button {
             ui.resetKey(player)
             Haptics.tick()
         } label: {
             Text("Reset key")
-            if let key = player.originalKey { Text(KeySpelling.spoken(key)) }
+            if let key { Text(KeySpelling.spoken(key)) }
             Image(systemName: "arrow.counterclockwise")
         }
         .disabled(player.semitones == 0 && !ui.relative)
+    }
+
+    /// The twelve keys in the mode that the key is named in, from C up, with the key that plays checked. A pick keeps
+    /// the exact shift of the key that plays, so +12 picked again stays +12.
+    private func keys(_ key: MusicKey, player: Player) -> some View {
+        let current = FifthsRing.normalized(player.semitones)
+        let heard = KeySpelling.heard(key, shift: player.semitones, relative: ui.relative)
+        let rows = (-6 ... 5).map { shift in (shift: shift, key: KeySpelling.heard(key, shift: shift, relative: ui.relative)) }
+            .sorted { $0.key.tonic < $1.key.tonic }
+        return Menu {
+            ForEach(rows, id: \.shift) { row in
+                Toggle(isOn: Binding(get: { row.shift == current }, set: { _ in
+                    player.setSemitones(row.shift == current ? player.semitones : row.shift)
+                    ui.ringRelatives = ui.relative
+                    Haptics.tick()
+                })) {
+                    Text(KeySpelling.spoken(row.key))
+                    Text(FifthsRing.label(ofShift: row.shift))
+                }
+            }
+        } label: {
+            Text("Key")
+            Text(KeySpelling.spoken(heard))
+            Image(systemName: "pianokeys")
+        }
     }
 }
 

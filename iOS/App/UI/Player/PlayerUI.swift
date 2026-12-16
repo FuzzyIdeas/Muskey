@@ -189,9 +189,10 @@ final class PlayerUI {
     /// The title and the record follow a finger that slides either of them sideways. On the last song there is no next
     /// one, so they give only a little to the left. A tick marks the point past which the slide skips, both ways.
     func dragChanged(_ dx: CGFloat, of model: AppModel) {
-        let x = dx < 0 && !model.player.hasNext ? dx * 0.25 : dx
+        // With no song on that side, the slide gives only a little.
+        let x = (dx < 0 && !model.player.hasNext) || (dx > 0 && !model.player.hasPrevious) ? dx * 0.25 : dx
         drag = SkipDrag(x: x)
-        let arm = SkipDrag.fade(x: x, reach: reach) > Self.skipFade && (x > 0 || model.player.hasNext)
+        let arm = SkipDrag.fade(x: x, reach: reach) > Self.skipFade && (x > 0 ? model.player.hasPrevious : model.player.hasNext)
         if arm != armed {
             armed = arm
             Haptics.tick()
@@ -208,7 +209,7 @@ final class PlayerUI {
         let fade = SkipDrag.fade(x: x, reach: reach)
         let felt = armed
         armed = false
-        guard model.player.song != nil, !forward || model.player.hasNext, abs(x) > 8,
+        guard model.player.song != nil, forward ? model.player.hasNext : model.player.hasPrevious, abs(x) > 8,
               (fade > Self.skipFade && towards > -300) || towards > 600
         else {
             springBack()
@@ -233,13 +234,13 @@ final class PlayerUI {
     }
 
     /// Plays the next or the previous song after a swipe or a double tap, and sends the title and the record flying
-    /// (see `SkipFlight`). `titleFrom` and `recordFrom` are where the finger left them. Next on the last song does
-    /// nothing, so the caller springs back what it dragged.
+    /// (see `SkipFlight`). `titleFrom` and `recordFrom` are where the finger left them. Next on the last song and
+    /// Previous on the first one do nothing, so the caller springs back what it dragged.
     /// `speed` is how fast the finger moved the way of the skip when it lifted, in points per second.
     func skip(forward: Bool, of model: AppModel, titleFrom: CGFloat = 0, recordFrom: CGFloat = 0, speed: CGFloat = 0,
               fade: Double = 0) {
         let player = model.player
-        guard let song = player.song, !forward || player.hasNext else { return }
+        guard let song = player.song, forward ? player.hasNext : player.hasPrevious else { return }
         if !UIAccessibility.isReduceMotionEnabled {
             flights += 1
             // Only one skip back, which is as far as anyone sees: older ones had settled by then.

@@ -1377,7 +1377,9 @@ html[data-song-title="cover"] .repeat-badge { top: 73%; }
 /* The menus open in the top layer, so the rounded block of the fields doesn't cut them off. */
 .menu.tag-release-menu, .menu.tag-suggest-menu { position: fixed; inset: auto; bottom: auto; left: auto; margin: 0; min-width: 190px; color: var(--ink); }
 /* The key's menu, which a long press on the ring opens: rows with the key that they pick under their name. */
-.menu.key-menu { position: fixed; inset: auto; right: auto; bottom: auto; margin: 0; min-width: 220px; color: var(--ink); }
+.menu.key-menu { position: fixed; inset: auto; right: auto; bottom: auto; margin: 0; min-width: 220px; max-height: calc(100dvh - 16px); overflow-y: auto; color: var(--ink); }
+.menu.key-menu button.no-icon { padding-left: 42px; }
+.menu.key-menu .check { color: var(--honey-text); }
 .menu.key-menu button { min-height: 50px; padding: 6px 12px; font-size: 16px; }
 .menu.key-menu button:disabled { opacity: 0.4; }
 .menu.key-menu .icon { width: 18px; height: 18px; color: var(--muted); }

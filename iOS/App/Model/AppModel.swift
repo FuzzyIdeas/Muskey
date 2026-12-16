@@ -1221,19 +1221,30 @@ final class Player {
         if let following = list[(i + 1)...].first(where: canPlay) { await play(following, context: context) } else { stop() }
     }
 
-    /// Previous only goes back to the start of this song: a few seconds into it, or on the first song of the list that
-    /// can play.
+    /// Previous on the Lock Screen only goes back to the start of this song: a few seconds into it, or on the first song
+    /// of the list that can play.
     var previousRestarts: Bool {
         if (streaming ? time : engine.currentTime) > 3 { return true }
         guard let song, let i = contextSongs.firstIndex(where: { $0.id == song.id }) else { return true }
         return !contextSongs[..<i].contains(where: canPlay)
     }
 
-    func previous() async {
-        if (streaming ? time : engine.currentTime) > 3 { seek(to: 0); return }
+    /// The list has a song before this one for Previous to play.
+    var hasPrevious: Bool {
+        guard let song else { return false }
+        let list = contextSongs
+        guard let i = list.firstIndex(where: { $0.id == song.id }) else { return false }
+        return list[..<i].contains(where: canPlay)
+    }
+
+    /// Plays the song before this one. With `restart`, a song that played for more than 3 seconds, or the first song,
+    /// starts over instead, as the Previous button of the Lock Screen, Control Center and CarPlay does in every player.
+    /// The record's swipe and the app's own buttons go to the previous song, and do nothing on the first one.
+    func previous(restart: Bool = false) async {
+        if restart, (streaming ? time : engine.currentTime) > 3 { seek(to: 0); return }
         let list = contextSongs
         guard let song, let i = list.firstIndex(where: { $0.id == song.id }), let earlier = list[..<i].last(where: canPlay) else {
-            seek(to: 0)
+            if restart { seek(to: 0) }
             return
         }
         await play(earlier, context: context)

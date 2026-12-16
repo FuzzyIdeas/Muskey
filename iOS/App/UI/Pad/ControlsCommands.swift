@@ -38,7 +38,7 @@ private struct ControlsMenu: View {
                 .disabled(none)
             Button("Previous song") { Task { await player.previous() } }
                 .keyboardShortcut("p", modifiers: [])
-                .disabled(none)
+                .disabled(none || !player.hasPrevious)
             Button("Next song") { Task { await player.next() } }
                 .keyboardShortcut("n", modifiers: [])
                 .disabled(none || !player.hasNext)

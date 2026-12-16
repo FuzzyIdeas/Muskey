@@ -188,6 +188,8 @@ struct RecordView: View {
         case .top, .bottom:
             player.fromTheStart()
         case .left:
+            // Previous on the first song does nothing.
+            guard player.hasPrevious else { return }
             Haptics.tick()
             skip = SkipFlash(forward: false, id: (skip?.id ?? 0) + 1)
             ui.skip(forward: false, of: model)

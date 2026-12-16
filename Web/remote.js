@@ -2911,7 +2911,8 @@
     /** "A minor", as a menu row writes a key under its name. */
     const longKeyName = (key) => `${tonic(key)} ${key.minor ? "minor" : "major"}`;
 
-    function keyMenuItem(symbolName, title, value, enabled, action) {
+    /** A row of the key's menu. A row that opens or closes the list of keys leaves the menu open. */
+    function keyMenuItem(symbolName, title, value, enabled, action, staysOpen = false) {
         const item = document.createElement("button");
         item.type = "button";
         item.setAttribute("role", "menuitem");
@@ -2927,9 +2928,11 @@
             under.textContent = value;
             text.append(under);
         }
-        item.append(icon(symbolName), text);
+        if (symbolName) item.append(icon(symbolName));
+        else item.classList.add("no-icon");
+        item.append(text);
         item.onclick = () => {
-            keyMenu.hidePopover();
+            if (!staysOpen) keyMenu.hidePopover();
             action();
             navigator.vibrate?.(10);
         };
@@ -2979,17 +2982,7 @@
             document.body.append(keyMenu);
         }
         if (keyMenu.matches(":popover-open")) keyMenu.hidePopover();
-        const key = original();
-        const items = [
-            keyMenuItem("arrow.up", "Octave up", null, Math.abs(shift + 12) <= 12, () => setKey(shift + 12, relative)),
-            keyMenuItem("arrow.down", "Octave down", null, Math.abs(shift - 12) <= 12, () => setKey(shift - 12, relative)),
-        ];
-        if (key) items.push(keyMenuItem("arrow.left.arrow.right", "Relative key", longKeyName(relativeOf(heardOf(key, shift, relative))), true, () => setKey(shift, !relative)));
-        const line = document.createElement("div");
-        line.className = "menu-line";
-        line.setAttribute("role", "separator");
-        const reset = keyMenuItem("arrow.counterclockwise", "Reset key", key ? longKeyName(key) : null, shift !== 0 || relative, () => setKey(0, false));
-        keyMenu.replaceChildren(...items, line, reset);
+        drawKeyMenu(false);
         // Beside the finger, inside the page's margins, and above it when the menu doesn't fit under it.
         keyMenu.style.left = "8px";
         keyMenu.style.top = "8px";
@@ -2999,6 +2992,67 @@
         keyMenu.style.left = `${Math.max(8, Math.min(x - width / 2, page - 8 - width))}px`;
         keyMenu.style.top = `${y + 16 + height > innerHeight - 8 ? Math.max(8, y - 16 - height) : y + 16}px`;
         keyMenu.querySelector("button:not(:disabled)")?.focus({ preventScroll: true });
+    }
+
+    /**
+     * The rows of the key's menu, or the twelve keys that its Key row opens in its place. The keys are named in the mode
+     * that the key that plays is named in, from C up, and a pick keeps the exact shift of the key that plays, so +12
+     * picked again stays +12.
+     */
+    function drawKeyMenu(keys) {
+        const key = original();
+        const line = () => {
+            const element = document.createElement("div");
+            element.className = "menu-line";
+            element.setAttribute("role", "separator");
+            return element;
+        };
+        if (keys && key) {
+            const current = fold(shift);
+            const back = keyMenuItem("chevron.left", "Key", null, true, () => drawKeyMenu(false), true);
+            const rows = [];
+            for (let offset = -6; offset <= 5; offset++) rows.push({ offset, key: heardOf(key, offset, relative) });
+            rows.sort((a, b) => a.key.pitch - b.key.pitch);
+            const items = rows.map((row) => {
+                const item = keyMenuItem(null, longKeyName(row.key), shown(row.offset), true, () => setKey(row.offset === current ? shift : row.offset, relative));
+                item.setAttribute("role", "menuitemradio");
+                item.setAttribute("aria-checked", String(row.offset === current));
+                const check = icon("checkmark");
+                check.classList.add("check");
+                item.append(check);
+                return item;
+            });
+            keyMenu.replaceChildren(back, line(), ...items);
+        } else {
+            const rows = [];
+            if (key) {
+                const open = keyMenuItem("pianokeys", "Key", longKeyName(heardOf(key, shift, relative)), true, () => drawKeyMenu(true), true);
+                open.setAttribute("aria-haspopup", "menu");
+                open.append(icon("chevron.right"));
+                rows.push(open, line());
+            }
+            rows.push(
+                keyMenuItem("arrow.up", "Octave up", null, Math.abs(shift + 12) <= 12, () => setKey(shift + 12, relative)),
+                keyMenuItem("arrow.down", "Octave down", null, Math.abs(shift - 12) <= 12, () => setKey(shift - 12, relative)),
+            );
+            if (key) rows.push(keyMenuItem("arrow.left.arrow.right", "Relative key", longKeyName(relativeOf(heardOf(key, shift, relative))), true, () => setKey(shift, !relative)));
+            // The next songs are moved to the key that plays, as the Lock key pill beside the key does.
+            const lock = keyMenuItem("lock.fill", "Lock key", null, !$("keep-key").hidden, () => $("keep-key").click());
+            lock.setAttribute("role", "menuitemcheckbox");
+            lock.setAttribute("aria-checked", String(keeps.keepKey));
+            const check = icon("checkmark");
+            check.classList.add("check");
+            lock.append(check);
+            const reset = keyMenuItem("arrow.counterclockwise", "Reset key", key ? longKeyName(key) : null, shift !== 0 || relative, () => setKey(0, false));
+            rows.push(line(), lock, reset);
+            keyMenu.replaceChildren(...rows);
+        }
+        // A list that grew past the page's bottom moves up into it.
+        if (keyMenu.matches(":popover-open")) {
+            const { top, height } = keyMenu.getBoundingClientRect();
+            if (top + height > innerHeight - 8) keyMenu.style.top = `${Math.max(8, innerHeight - 8 - height)}px`;
+            keyMenu.querySelector(keys ? "[aria-checked=true]" : "button:not(:disabled)")?.focus({ preventScroll: true });
+        }
     }
 
     function setKey(newShift, newRelative) {
@@ -3232,7 +3286,7 @@
         if (zone === "middle") return startOverCalmly(played != null ? played : Boolean(state.playing));
         if (zone === "top" || zone === "bottom") return startOverCalmly(Boolean(state.playing));
         const forward = zone === "right";
-        if (forward && state.hasNext === false) return;
+        if (forward ? state.hasNext === false : state.hasPrevious === false) return;
         skipGlyph(forward);
         navigator.vibrate?.(10);
         skipSong(forward);
@@ -3290,11 +3344,11 @@
             }
             finger.moves.push({ x: event.clientX, at: event.timeStamp });
             if (finger.moves.length > 12) finger.moves.shift();
-            // On the last song there is no next one, so the slide gives only a little towards the left.
-            finger.dx = dx < 0 && state?.hasNext === false ? dx * 0.25 : dx;
+            // On the last song there is no next one, and on the first no previous one, so the slide gives only a little.
+            finger.dx = (dx < 0 && state?.hasNext === false) || (dx > 0 && state?.hasPrevious === false) ? dx * 0.25 : dx;
             slideTo(finger.dx);
             // A short buzz marks the point past which the slide skips, both ways.
-            const armed = slideFade(finger.dx) > SKIP_FADE && (finger.dx > 0 || state?.hasNext !== false);
+            const armed = slideFade(finger.dx) > SKIP_FADE && (finger.dx > 0 ? state?.hasPrevious !== false : state?.hasNext !== false);
             if (armed !== finger.armed) {
                 finger.armed = armed;
                 navigator.vibrate?.(8);
@@ -3312,7 +3366,7 @@
             const forward = dx < 0;
             const towards = forward ? -speed : speed;
             const skips = Math.abs(dx) > 8 && ((slideFade(dx) > SKIP_FADE && towards > -300) || towards > 600);
-            if (cancelled || !state?.title || !skips || (forward && state.hasNext === false)) return slideBack(dx);
+            if (cancelled || !state?.title || !skips || (forward ? state.hasNext === false : state.hasPrevious === false)) return slideBack(dx);
             // A flick that skips before the buzz gets its buzz now.
             if (!armed) navigator.vibrate?.(10);
             // Only a finger still moving the way of the skip carries its speed into the flight.
@@ -5008,8 +5062,8 @@
         button.addEventListener("click", () => {
             if (pickedEnd || button.classList.contains("off") || performance.now() - flippedAt < 600) return;
             if (skipPair() === "seconds") return transport({ action: direction < 0 ? "back" : "forward" });
-            // Next on the last song of Muskey Player's list does nothing, as on the record.
-            if (!state?.title || (direction > 0 && state.hasNext === false)) return;
+            // Next on the last song of Muskey Player's list and Previous on its first one do nothing, as on the record.
+            if (!state?.title || (direction > 0 ? state.hasNext === false : state.hasPrevious === false)) return;
             navigator.vibrate?.(10);
             skipSong(direction > 0);
         });
