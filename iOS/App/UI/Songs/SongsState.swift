@@ -1411,19 +1411,29 @@ final class SongsState {
         syncOnAdd.contains(url) || PlaylistSyncs.shared.playlist(link: url.absoluteString) != nil
     }
 
-    /// The link row's Sync with Playlist: sync turns on for the album once it is added, or at once after it was.
+    /// The link row's Sync with Playlist: sync turns on for the album once it is added, or at once after it was. An album
+    /// that an earlier add made of the playlist, also before Muskey last quit, syncs at once as from its More menu.
     func setLinkSync(_ url: URL, on: Bool) {
         Haptics.tick()
         if on {
             if let adding = addingAlbum, adding.url == url, adding.added, let status = adding.status {
                 turnOnSync(url, status: status)
-            } else {
-                syncOnAdd.insert(url)
+                return
             }
+            // The toggle stays on while the album's tags are read, and also when the add is still running.
+            syncOnAdd.insert(url)
+            if addingAlbum?.url != url, let album = addedAlbum(of: url) { PlaylistSyncs.shared.turnOn(album) }
         } else {
             syncOnAdd.remove(url)
             if let entry = PlaylistSyncs.shared.playlist(link: url.absoluteString) { PlaylistSyncs.shared.turnOff(entry.link) }
         }
+    }
+
+    /// The album that an earlier Add Album made of a playlist link: the one whose songs keep that playlist as their
+    /// album's link.
+    private func addedAlbum(of url: URL) -> Album? {
+        guard let id = PlaylistFeed.playlistID(of: url.absoluteString) else { return nil }
+        return library.artists.lazy.flatMap(\.albums).first { $0.playlistLink.flatMap(PlaylistFeed.playlistID(of:)) == id }
     }
 
     /// Sync turns on for an album that Add Album added from a playlist, under the names and in the folder that the add
