@@ -3,6 +3,25 @@
     <channel>
         <title>Muskey</title>
         <item>
+            <title>2.1.0</title>
+            <pubDate>Wed, 16 Dec 2026 01:55:30 +0200</pubDate>
+            <link>https://lowtechguys.com/muskey</link>
+            <sparkle:fullReleaseNotesLink>https://files.lowtechguys.com/muskey/changelog.html</sparkle:fullReleaseNotesLink>
+            <sparkle:version>2.1.0</sparkle:version>
+            <sparkle:shortVersionString>2.1.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <sparkle:releaseNotesLink>https://files.lowtechguys.com/ReleaseNotes/Muskey-2.1.0.html</sparkle:releaseNotesLink>
+            <enclosure url="https://files.lowtechguys.com/releases/Muskey-2.1.0.dmg" length="25220514" type="application/octet-stream" sparkle:edSignature="Gw0hf/NJIcGyTniI8F6Yb2Owrbm7DdER2+v6EDlhM5Ta5uZjW/IY9Rf2uVCTYWyCEbJdDjnVyP891DvqRb1UCA=="/>
+            <sparkle:deltas>
+                <enclosure url="https://files.lowtechguys.com/releases/Muskey2.1.0-2.0.0.delta" sparkle:deltaFrom="2.0.0" length="2264946" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976496" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="awlvG5nq3Ec4V6o3M/Oytt2i5KHOhsotzhnrpjLx25ofh3InfIIKf0n28gmvkXhsqGY9avmrwdUiro3JHj59AA=="/>
+                <enclosure url="https://files.lowtechguys.com/releases/Muskey2.1.0-1.5.0.delta" sparkle:deltaFrom="1.5.0" length="9792950" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="yhk3mX8QlpijgifXXA8iBPPuPlSTFY9wsg2Qc04Dm+MVZ5wLZ/N+7MMDdSQeTpApypBST59uRKZmPINe3E4QBg=="/>
+                <enclosure url="https://files.lowtechguys.com/releases/Muskey2.1.0-1.4.2.delta" sparkle:deltaFrom="1.4.2" length="10109202" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="lySV5qBFN9oP67EvK/08Fo7xpEZF2HGgiZMcVmdAIeFEsKPwWsb0H7sCXGTVDayNRT8gfjtrPZU3pXhDGJOcCQ=="/>
+                <enclosure url="https://files.lowtechguys.com/releases/Muskey2.1.0-1.4.1.delta" sparkle:deltaFrom="1.4.1" length="10116422" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="FGWpQaBzAvurzrY0isvHzXGTYQ6xWkrGfMSTqCaWL4hEA+eSukFcfr0dM7GYt9aT0SsqZbkyFa22/XCNiqfbBw=="/>
+                <enclosure url="https://files.lowtechguys.com/releases/Muskey2.1.0-1.4.0.delta" sparkle:deltaFrom="1.4.0" length="10147554" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="Zu7HRovYXkIaOgnRMizskmqkMDKi6LU15Zqts5ekV5I/PwjHZt0sTmujQCNQhDRqkjmtFFdXDl3bCwr6nSlDAQ=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>2.0.0</title>
             <pubDate>Mon, 14 Dec 2026 13:07:21 +0200</pubDate>
             <link>https://lowtechguys.com/muskey</link>
@@ -164,22 +183,6 @@
                 <enclosure url="https://files.lowtechguys.com/releases/Muskey1.1.1-1.0.0.delta" sparkle:deltaFrom="1.0.0" length="3804046" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="mZZ+PoER4NKrLBgaa4MufK1C3N6dZyeAuH57Nx2D48ZVE9OmXI9Ql+XF7kYuSMBwG+aM5yISB6GUYbe2iE+YBQ=="/>
             </sparkle:deltas>
             <sparkle:releaseNotesLink>https://files.lowtechguys.com/ReleaseNotes/Muskey-1.1.1.html</sparkle:releaseNotesLink>
-        </item>
-        <item>
-            <title>1.1.0</title>
-            <pubDate>Thu, 19 Nov 2026 22:31:49 +0200</pubDate>
-            <link>https://lowtechguys.com/muskey</link>
-            <sparkle:fullReleaseNotesLink>https://files.lowtechguys.com/muskey/changelog.html</sparkle:fullReleaseNotesLink>
-            <sparkle:version>1.1.0</sparkle:version>
-            <sparkle:shortVersionString>1.1.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://files.lowtechguys.com/releases/Muskey-1.1.0.dmg" length="12188470" type="application/octet-stream" sparkle:edSignature="tJ8h3x7s/INzZ9GRa5qd9OIi4WK4leFSGpVJY8tstq7kQVMFR70KtoBRUCF11WwMQKWzC1jJQPR4KNQLORw9DQ=="/>
-            <sparkle:deltas>
-                <enclosure url="https://files.lowtechguys.com/releases/Muskey1.1.0-1.0.1.delta" sparkle:deltaFrom="1.0.1" length="3809834" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="wxN+j2fInRVMUg5qDCTrmzzg5+IBYpJ2GT5ogPXYqIMxO/wrzy36f6xfZrQirQkaoWTPi/DBAq5t6eqYC3kmCA=="/>
-                <enclosure url="https://files.lowtechguys.com/releases/Muskey1.1.0-1.0.0.delta" sparkle:deltaFrom="1.0.0" length="3809610" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976432" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="EgYz/YOB3pGpzLueOiZX6ZqiKhJTvv5FVEBAkvIRhikatf9WQhqS9k3FYsyUsKCnsHecee0UFoewGni2Fp4nCg=="/>
-            </sparkle:deltas>
-            <sparkle:releaseNotesLink>https://files.lowtechguys.com/ReleaseNotes/Muskey-1.1.0.html</sparkle:releaseNotesLink>
         </item>
     </channel>
 </rss>

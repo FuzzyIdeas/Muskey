@@ -1,3 +1,31 @@
+# 2.1.0
+
+**[Download Muskey 2.1.0 →](https://files.lowtechguys.com/releases/Muskey-2.1.0.dmg)**
+## Features
+
+- **Recordings** tab in the library (`5`), with a sleeve for each microphone recording that shows its date, key and tempo
+    > A recording keeps its *New* mark until it plays once
+    >
+    > The menu bar menu has a Recordings submenu with the newest recordings
+
+![Recordings](https://files.lowtechguys.com/changelog/muskey/2.1.0-recordings.jpeg)
+
+- **More formats** for Save Song: MP3 or AAC with variable bit rates from 128 to 320 kbps, Apple Lossless, FLAC and WAV
+
+![Save Song formats](https://files.lowtechguys.com/changelog/muskey/2.1.0-save-formats.jpeg)
+
+- **Voice range detection** lists the songs it learned from, with their range and key
+- Recordings made on the Mac show up in Muskey for iPhone and iPad
+
+## Fixes
+
+- Make sure Request Access for Accessibility opens System Settings when macOS doesn't show a prompt
+
+## Improvements
+
+- Stem waveforms show their stem's name in a tooltip
+- The Noiseblend integration row shows Noiseblend's icon and a link to its site
+
 # 2.0.0
 
 **[Download Muskey 2.0.0 →](https://files.lowtechguys.com/releases/Muskey-2.0.0.dmg)**
