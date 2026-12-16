@@ -97,6 +97,7 @@ enum ShelvesSelfTest {
         let album: String?
         let track: Int
         var mark: AlbumShelfMark? = nil
+        var albumArtist: String? = nil
     }
 
     private static let made: [Made] = [
@@ -115,6 +116,13 @@ enum ShelvesSelfTest {
         Made(path: "Fen Ashby/Bright Coast/01 Bright Coast.m4a", title: "Bright Coast", artist: "Fen Ashby", album: "Bright Coast", track: 1,
              mark: .album),
         Made(path: "Fen Ashby/Night Train/01 Night Train.m4a", title: "Night Train", artist: "Fen Ashby", album: "Night Train", track: 1),
+        // An album made from a playlist: each song names its own artist, and the album names the playlist's owner.
+        Made(path: "Riverton Radio/Road Mix/01 Coast Road.m4a", title: "Coast Road", artist: "Coastal Radio", album: "Road Mix", track: 1,
+             albumArtist: "Riverton Radio"),
+        Made(path: "Riverton Radio/Road Mix/02 Harbour Run.m4a", title: "Harbour Run", artist: "June Harlow", album: "Road Mix", track: 2,
+             albumArtist: "Riverton Radio"),
+        Made(path: "Riverton Radio/Road Mix/03 Night Drive.m4a", title: "Night Drive", artist: "Ola Brandt", album: "Road Mix", track: 3,
+             albumArtist: "Riverton Radio"),
     ]
 
     /// The invented library as the music folders' index and the tags that `WebLibrary` read.
@@ -136,7 +144,7 @@ enum ShelvesSelfTest {
             songs.append(FolderIndex.Song(url: url, id: "s\(i)", name: name, search: name.lowercased(), added: Date(timeIntervalSince1970: Double(i)),
                                           folder: folder(url.deletingLastPathComponent().path)))
             tags.append(WebLibrary.AlbumTags(title: song.title, artist: song.artist, album: song.album, track: song.track, disc: 1, duration: 200,
-                                             shelf: song.mark))
+                                             shelf: song.mark, albumArtist: song.albumArtist))
         }
         let index = FolderIndex(roots: [0], folders: folders, songs: songs, newest: [], songIDs: [:], folderIDs: [:], full: false)
         return (index, tags)
@@ -164,6 +172,11 @@ enum ShelvesSelfTest {
                      "library: an album with 4 songs stays an album")
         report.check(albums.contains { $0.untagged && $0.title == "2024-05-01" }, "library: a folder without tags stays a folder")
         report.check(singles?.source == nil, "library: a shelf has no album link")
+        let mix = albums.first { $0.title == "Road Mix" }
+        report.check(shown("Riverton Radio") == ["Road Mix"] && mix?.songs.map(\.title) == ["Coast Road", "Harbour Run", "Night Drive"],
+                     "library: an album artist keeps the songs of several artists in one album (\(shown("Riverton Radio")))")
+        report.check(shown("Coastal Radio").isEmpty && shown("Ola Brandt").isEmpty,
+                     "library: no Singles for an artist that only has songs on an album of an album artist")
 
         let first = URL(fileURLWithPath: "/music/Mira Vale/Unknown Album/Paper Lanterns.m4a")
         let found = MacAlbums.album(of: first, index: index, tags: tags)

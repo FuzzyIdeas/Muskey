@@ -761,6 +761,18 @@ final class SongsQueueTests: SongsFaceTestCase {
         waitForProbe("queue=Wireless,Glass Orchard,Northbound|")
     }
 
+    /// An album whose songs each name their own artist stays one album under its album artist, and its rows show each
+    /// song's artist.
+    func testAnAlbumOfSeveralArtistsStaysTogether() {
+        launch("songs", ["--compilation"])
+        openAlbum("Field Notes")
+        let copper = reveal(app.buttons["album.Copper Sky"])
+        XCTAssertTrue(app.buttons["album.Small Hours"].exists)
+        XCTAssertTrue(app.buttons["album.Wireless"].exists)
+        shot("album-several-artists")
+        XCTAssertTrue(copper.label.contains("June Harlow") || app.staticTexts["June Harlow"].exists, copper.label)
+    }
+
     func testSwipeLeftKeepsMacSong() {
         launch("songs")
         openAlbum("Field Notes")

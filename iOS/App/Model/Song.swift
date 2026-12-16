@@ -59,6 +59,9 @@ struct Song: Identifiable, Hashable, Codable, Sendable {
     /// The id of the long recording that the song is a track of, for the albums that Muskey makes of sessions. Nil for
     /// every other song.
     var session: String? = nil
+    /// The artist that the song's album is listed under, when the file names one. A compilation or an album made from
+    /// a playlist names one, and each of its songs names its own artist.
+    var albumArtist: String? = nil
 
     var isLocal: Bool {
         if case .local = source { return true }
@@ -81,9 +84,13 @@ struct Song: Identifiable, Hashable, Codable, Sendable {
     /// Key used for per-song memory and recents: the content hash when known, else the id.
     var memoryKey: String { contentHash ?? id }
 
+    /// The artist that the song's album and its shelves are listed under: the album artist when the file names one,
+    /// else the song's artist.
+    var albumOwner: String { albumArtist ?? artist }
+
     /// The album that the song's tags name. Singles and Live hold songs of several such albums, so the album that
     /// lists a song is `Library.albumID(of:)`.
-    var albumID: String { "\(artist.lowercased())\u{1F}\(album.lowercased())" }
+    var albumID: String { "\(albumOwner.lowercased())\u{1F}\(album.lowercased())" }
 
     /// The song has no album of its own: its file has no album tag. A song that an older index read counts when it
     /// sits at the top of the Muskey folder, where such files are named "iPhone".
@@ -112,6 +119,13 @@ struct Album: Identifiable, Hashable, Sendable {
     var session: Bool { songs.contains { $0.session != nil } }
     /// When the newest track of a session came to the library, which orders the Sessions shelf newest first.
     var sessionDate: Date { songs.compactMap(\.added).max() ?? .distantPast }
+    /// Some songs name an artist other than the one that the album is listed under, as on a compilation.
+    var severalArtists: Bool { songs.contains { otherArtist(of: $0) != nil } }
+
+    /// The song's artist when it isn't the album's, for the rows of an album of several artists.
+    func otherArtist(of song: Song) -> String? {
+        song.artist.caseInsensitiveCompare(artist) == .orderedSame ? nil : song.artist
+    }
 }
 
 /// Where the song that plays was started from, which decides what plays next.

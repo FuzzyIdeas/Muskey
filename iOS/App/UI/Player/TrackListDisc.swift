@@ -323,7 +323,8 @@ private struct TrackList {
         case let .album(id):
             let album = library.album(id: id)
             name = album?.title ?? player.song?.album ?? ""
-            artist = album?.artist ?? player.song?.artist
+            artist = album?.artist ?? player.song?.albumOwner
+            showsArtist = album?.severalArtists == true
             subjects = album.map { OpenIn.album($0) } ?? []
         case let .artist(artist):
             name = artist
@@ -343,6 +344,7 @@ private struct TrackList {
                 name = album.title
                 artist = album.artist
                 songs = album.songs
+                showsArtist = album.severalArtists
                 context = .album(id: album.id)
                 subjects = OpenIn.album(album)
             } else {

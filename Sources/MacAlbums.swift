@@ -1,8 +1,8 @@
 import Foundation
 
 /// An album of the music folders in Settings > Library, grouped the way the iPhone app groups the Mac's songs: by the
-/// artist and album tags, a song without an artist tag under its folder's name, as its artist and its album, and a song
-/// without an album in its artist's Singles or Live (`AlbumShelves`).
+/// album artist (or the artist when there is none) and album tags, a song without an artist tag under its folder's name,
+/// as its artist and its album, and a song without an album in its artist's Singles or Live (`AlbumShelves`).
 struct MacAlbum: Identifiable, Hashable, Sendable {
     struct Song: Hashable, Sendable {
         let url: URL
@@ -50,7 +50,9 @@ enum MacAlbums {
         for (i, song) in index.songs.enumerated() {
             let tag = i < tags.count ? tags[i] : nil
             let folder = index.folders[song.folder].name
-            let artist = tag?.artist ?? folder
+            // The songs of an album with an album artist stay together under that artist, as on a compilation or an
+            // album made from a playlist, whose songs each name their own artist.
+            let artist = tag?.albumOwner ?? folder
             let shelf = shelfOf[i]
             let album = shelf?.title ?? tag?.album ?? folder
             let id = shelf.map { AlbumShelves.id(artist: artist, shelf: $0) } ?? MacAlbum.id(artist: artist, album: album)
@@ -107,7 +109,7 @@ enum MacAlbums {
     }
 
     private static func entry(_ tag: WebLibrary.AlbumTags?, name: String) -> AlbumShelves.Entry {
-        AlbumShelves.Entry(title: tag?.title ?? name, artist: tag?.artist ?? "", album: tag?.album, track: tag?.track ?? 0, tagged: tag?.artist != nil,
+        AlbumShelves.Entry(title: tag?.title ?? name, artist: tag?.albumOwner ?? "", album: tag?.album, track: tag?.track ?? 0, tagged: tag?.artist != nil,
                            mark: tag?.shelf)
     }
 

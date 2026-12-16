@@ -65,7 +65,8 @@ struct HiddenSet: Equatable, Sendable {
         if songIDs.contains(song.id) { return true }
         if let hash = song.contentHash, hashes.contains(hash) { return true }
         if !albumIDs.isEmpty, albumIDs.contains(song.albumID) || shelf.map(albumIDs.contains) == true { return true }
-        if !artists.isEmpty, artists.contains(song.artist.lowercased()) { return true }
+        // The artists list names an album's artist, and a hidden artist hides the songs that name it either way.
+        if !artists.isEmpty, artists.contains(song.artist.lowercased()) || artists.contains(song.albumOwner.lowercased()) { return true }
         if !folders.isEmpty, let place = Self.place(of: song) { return hides(place: place) }
         return false
     }

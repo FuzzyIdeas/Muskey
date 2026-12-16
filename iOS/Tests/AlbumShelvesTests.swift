@@ -273,6 +273,35 @@ final class AlbumShelvesTests: XCTestCase {
         XCTAssertNil(library.album(id: shelfID))
     }
 
+    /// The songs of an album with an album artist stay one album under that artist, as on a compilation or an album made
+    /// from a playlist, though each song names its own artist. None of them goes on its artist's Singles.
+    func testAnAlbumArtistKeepsAnAlbumOfSeveralArtistsTogether() throws {
+        let artists = ["June Harlow", "Ferris Lane", "Ola Brandt", "June Harlow", "Coastal Radio"]
+        let songs = (1 ... 15).map { n in
+            var song = song("Riverton Radio/Road Mix/\(n).m4a", title: "Track \(n)", artist: artists[n % artists.count], album: "Road Mix", track: n)
+            song.albumArtist = "Riverton Radio"
+            return song
+        } + [song("June Harlow/Open Road/1.m4a", title: "Open Road", artist: "June Harlow", album: "Open Road", track: 1)]
+        let shelves = AlbumShelves.shelves(of: songs)
+        XCTAssertTrue(shelves.keys.allSatisfy { $0.hasPrefix("local:June Harlow/") }, "only the song of an album of its own")
+        let library = Library.artists(of: songs, shelves: shelves)
+        let radio = try XCTUnwrap(library.first { $0.name == "Riverton Radio" })
+        XCTAssertEqual(radio.albums.map(\.title), ["Road Mix"])
+        XCTAssertEqual(radio.albums[0].songs.count, 15)
+        XCTAssertEqual(radio.albums[0].songs.map(\.trackNumber), Array(1 ... 15))
+        XCTAssertTrue(radio.albums[0].severalArtists)
+        XCTAssertEqual(radio.albums[0].otherArtist(of: radio.albums[0].songs[0]), "Ferris Lane")
+        XCTAssertNil(library.first { $0.name == "Ferris Lane" }, "no shelf for an artist that only has songs on the album")
+        XCTAssertEqual(library.first { $0.name == "June Harlow" }?.albums.map(\.title), ["Singles"])
+    }
+
+    /// A song without an album artist is listed under its own artist, as before.
+    func testASongWithoutAnAlbumArtistKeepsItsArtist() {
+        let plain = song("a.m4a", album: "Low Tide", track: 1)
+        XCTAssertEqual(plain.albumOwner, "Ada Vale")
+        XCTAssertEqual(plain.albumID, "ada vale\u{1F}low tide")
+    }
+
     func testHintsOrderSinglesInTheirAlbum() {
         let songs = (["Second", "Fourth", "First", "Third"]).map { song("\($0).m4a", title: $0, album: "Four") }
         let key = { AlbumNames.matchKey($0, artist: "Ada Vale") }

@@ -432,6 +432,19 @@ enum TagEdit {
         return nil
     }
 
+    /// The album artist among a file's metadata items: the artist that its album is listed under, which differs from
+    /// the song's artist on a compilation or on an album made from a playlist. Nil when the file has none.
+    static func albumArtist(_ items: [AVMetadataItem]) async -> String? {
+        for item in items {
+            guard let identifier = item.identifier?.rawValue else { continue }
+            let vorbis = identifier.uppercased()
+            guard identifier == "itsk/aART" || identifier == "id3/TPE2" || vorbis == "VORB/ALBUMARTIST" || vorbis == "VORB/ALBUM ARTIST"
+            else { continue }
+            if let text = try? await item.load(.stringValue), !clean(text).isEmpty { return clean(text) }
+        }
+        return nil
+    }
+
     /// The name of an ID3 frame of user text (TXXX), which AVFoundation keeps among the item's extra attributes.
     static func userTextName(_ item: AVMetadataItem) async -> String? {
         (try? await item.load(.extraAttributes))?[.info] as? String

@@ -741,7 +741,7 @@ final class MacLink: MacService {
             // Albums without a cover in any of their songs aren't asked for.
             let songs = listings[macID]?.songs ?? []
             guard songs.isEmpty || songs.contains(where: { $0.cover && $0.song(macID: macID).albumID == song.albumID }) else { return nil }
-            return try? await call("/api/albumcover", query: [URLQueryItem(name: "artist", value: song.artist), URLQueryItem(name: "album", value: song.album)],
+            return try? await call("/api/albumcover", query: [URLQueryItem(name: "artist", value: song.albumOwner), URLQueryItem(name: "album", value: song.album)],
                                    mac: mac).0
         case let .macStream(macID):
             guard let mac = mac(macID), statuses[macID] == .connected else { return nil }

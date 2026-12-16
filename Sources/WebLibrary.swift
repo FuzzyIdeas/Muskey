@@ -58,6 +58,8 @@ actor WebLibrary {
         var added: Double? = nil
         /// Single, Live or Album for the only song of an album (`AlbumShelfMark`), which the iPhone groups by.
         var shelf: String? = nil
+        /// The artist that the album is listed under, which the iPhone groups by when the file names one.
+        var albumArtist: String? = nil
     }
 
     struct Listing: Encodable, Sendable {
@@ -83,6 +85,8 @@ actor WebLibrary {
         var title: String?
         var artist: String?
         var album: String?
+        /// The artist that the album is listed under, when the file names one.
+        var albumArtist: String?
         var track = 0
         var disc = 0
         var duration = 0.0
@@ -102,8 +106,8 @@ actor WebLibrary {
         /// again in the background, and its old tags serve until then.
         var version: Int?
 
-        /// 2 reads the source links.
-        static let current = 2
+        /// 2 reads the source links, 3 the album artist.
+        static let current = 3
         var stale: Bool { (version ?? 1) < Self.current }
     }
 
@@ -205,7 +209,8 @@ actor WebLibrary {
                 cover: tag?.cover ?? false, stems: stems, key: known?.key ?? tag?.key, bpm: known?.bpm ?? tag?.bpm,
                 melodyLow: known?.melodyLow ?? tag?.melodyLow, melodyHigh: known?.melodyHigh ?? tag?.melodyHigh,
                 source: tag?.links?.song, albumSource: tag?.links?.album,
-                added: song.added == .distantPast ? nil : song.added.timeIntervalSince1970.rounded(), shelf: tag?.shelf?.rawValue
+                added: song.added == .distantPast ? nil : song.added.timeIntervalSince1970.rounded(), shelf: tag?.shelf?.rawValue,
+                albumArtist: tag?.albumArtist
             ))
         }
         // The tags that the Mac's albums asked for may still be read, and the listens wait for them.
@@ -299,6 +304,11 @@ actor WebLibrary {
         let duration: Double
         var links: SourceLinks.Pair? = nil
         var shelf: AlbumShelfMark? = nil
+        var albumArtist: String? = nil
+
+        /// The artist that the song's album is listed under: the album artist when the file names one, else the
+        /// song's artist.
+        var albumOwner: String? { albumArtist ?? artist }
     }
 
     /// The tags of the songs of `index` for the Mac's albums: the ones read before, without the checks of `listing`. No
@@ -316,7 +326,7 @@ actor WebLibrary {
             }
             if tag.stale { stale.append(song.url) }
             return AlbumTags(title: tag.title, artist: tag.artist, album: tag.album, track: tag.track, disc: tag.disc, duration: tag.duration,
-                             links: tag.links, shelf: tag.shelf)
+                             links: tag.links, shelf: tag.shelf, albumArtist: tag.albumArtist)
         }
         if !unread.isEmpty || !stale.isEmpty {
             let current = Set(waiting.map(\.path))
@@ -460,6 +470,7 @@ actor WebLibrary {
         let links = await SourceLinks.read(metadata)
         tags.links = links.isEmpty ? nil : links
         tags.shelf = await TagEdit.shelfMark(metadata)
+        tags.albumArtist = await TagEdit.albumArtist(metadata)
         tags.version = Tags.current
         for item in metadata {
             guard let identifier = item.identifier else { continue }
@@ -519,8 +530,9 @@ actor WebLibrary {
         if let data = covers[key] { return data }
         let candidates = index.songs.filter { song in
             guard let tag = tags[song.url.path], tag.cover else { return false }
-            // Songs without tags are grouped under their folder's name on the iPhone.
-            let songArtist = tag.artist ?? song.url.deletingLastPathComponent().lastPathComponent
+            // Songs without tags are grouped under their folder's name on the iPhone, and the songs of an album with an
+            // album artist under that artist.
+            let songArtist = tag.albumArtist ?? tag.artist ?? song.url.deletingLastPathComponent().lastPathComponent
             let songAlbum = tag.album ?? song.url.deletingLastPathComponent().lastPathComponent
             return songArtist.lowercased() == artist.lowercased() && songAlbum.lowercased() == album.lowercased()
         }

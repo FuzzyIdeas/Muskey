@@ -272,7 +272,7 @@ final class Library {
         let shelves = AlbumShelves.shelves(of: shown)
         self.shelves = shelves
         shelfIDs = shelves.reduce(into: [:]) { ids, entry in
-            if let song = byID[entry.key] { ids[entry.key] = AlbumShelves.id(artist: song.artist, shelf: entry.value) }
+            if let song = byID[entry.key] { ids[entry.key] = AlbumShelves.id(artist: song.albumOwner, shelf: entry.value) }
         }
         aloneIDs = AlbumShelves.aloneIDs(of: shown)
         artists = Self.artists(of: hidden.isEmpty ? shown : shown.filter { !hides($0) }, shelves: shelves, hints: trackHints)
@@ -321,11 +321,11 @@ final class Library {
     static func artists(of songs: [Song], shelves: [String: AlbumShelf] = [:],
                         hints: [String: [String: Int]] = [:]) -> [(name: String, albums: [Album])] {
         let byAlbum = Dictionary(grouping: songs) { song in
-            shelves[song.id].map { AlbumShelves.id(artist: song.artist, shelf: $0) } ?? song.albumID
+            shelves[song.id].map { AlbumShelves.id(artist: song.albumOwner, shelf: $0) } ?? song.albumID
         }
         let albums = byAlbum.map { id, songs -> Album in
             if let shelf = shelves[songs[0].id] {
-                return Album(id: id, title: shelf.title, artist: songs[0].artist,
+                return Album(id: id, title: shelf.title, artist: songs[0].albumOwner,
                              songs: songs.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }, shelf: shelf)
             }
             let albumHints = hints[id] ?? [:]
@@ -333,7 +333,7 @@ final class Library {
                 guard song.trackNumber == 0, !albumHints.isEmpty else { return song.trackNumber }
                 return albumHints[AlbumNames.matchKey(song.title, artist: song.artist)] ?? 0
             }
-            return Album(id: id, title: songs[0].album, artist: songs[0].artist,
+            return Album(id: id, title: songs[0].album, artist: songs[0].albumOwner,
                          songs: songs.sorted { ($0.discNumber, track($0), $0.title) < ($1.discNumber, track($1), $1.title) })
         }
         return Dictionary(grouping: albums, by: \.artist)
@@ -433,10 +433,14 @@ final class Library {
         var song: Song
     }
 
-    /// The third index. The first one was written before the track and disc numbers of M4A files were read, so every
+    /// The fourth index. The first one was written before the track and disc numbers of M4A files were read, so every
     /// song in it has track 0 and its albums are in the order of their titles. The second one was written before the
-    /// links that songs were downloaded from were read.
+    /// links that songs were downloaded from were read, and the third one before the album artist was read.
     private nonisolated static var indexURL: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("library-index-4.json")
+    }
+
+    private nonisolated static var thirdIndexURL: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("library-index-3.json")
     }
 
@@ -452,13 +456,14 @@ final class Library {
         let decode = { (url: URL) in (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String: ScannedFile].self, from: $0) } }
         if let index = decode(indexURL) { return index }
         // The songs of an older index show at once, and with no date that matches, every file is read again.
-        guard var index = decode(secondIndexURL) ?? decode(firstIndexURL) else { return [:] }
+        guard var index = decode(thirdIndexURL) ?? decode(secondIndexURL) ?? decode(firstIndexURL) else { return [:] }
         for rel in index.keys { index[rel]?.modified = -1 }
         return index
     }
 
     private nonisolated static func saveIndex(_ index: [String: ScannedFile]) {
         try? JSONEncoder().encode(index).write(to: indexURL, options: .atomic)
+        try? FileManager.default.removeItem(at: thirdIndexURL)
         try? FileManager.default.removeItem(at: secondIndexURL)
         try? FileManager.default.removeItem(at: firstIndexURL)
     }
@@ -547,6 +552,7 @@ final class Library {
         }
         let links = await SourceLinks.read(all)
         let mark = await TagEdit.shelfMark(all)
+        let albumArtist = await TagEdit.albumArtist(all)
         let session = await TagEdit.session(all)
         do {
             for item in all {
@@ -579,7 +585,8 @@ final class Library {
                     album: album.isEmpty ? (folderName == "Documents" ? "iPhone" : folderName) : album,
                     trackNumber: track, discNumber: disc, duration: duration.isFinite ? duration : 0, size: size,
                     contentHash: ContentHash.of(file), untagged: artist.isEmpty, albumFromFolder: !artist.isEmpty && album.isEmpty,
-                    downloadedAlone: fromMuskey && track == 0, sourceLink: links.song, albumSourceLink: links.album, shelfMark: mark, session: session)
+                    downloadedAlone: fromMuskey && track == 0, sourceLink: links.song, albumSourceLink: links.album, shelfMark: mark, session: session,
+                    albumArtist: artist.isEmpty ? nil : albumArtist)
     }
 }
 

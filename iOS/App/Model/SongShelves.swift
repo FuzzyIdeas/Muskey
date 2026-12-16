@@ -20,7 +20,7 @@ extension AlbumShelves {
     /// What the rules read of a song. A song without an album tag shows its folder's name as its album, which the
     /// rules don't count as an album. A track of a session stays in its album, even when the session has one track.
     static func entry(_ song: Song) -> Entry {
-        Entry(title: song.title, artist: song.artist, album: song.albumless ? nil : song.album, track: song.trackNumber,
+        Entry(title: song.title, artist: song.albumOwner, album: song.albumless ? nil : song.album, track: song.trackNumber,
               tagged: song.untagged != true, mark: song.session != nil ? .album : song.shelfMark)
     }
 }

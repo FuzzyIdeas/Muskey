@@ -767,10 +767,12 @@ struct SongsAlbumSongs: View {
 
     var body: some View {
         ForEach(album.songs) { song in
-            // A track of a session album shows its length, tempo and marks under its name.
+            // A track of a session album shows its length, tempo and marks under its name, and a song of an album of
+            // several artists shows its own artist.
             let file = song.source.path.map { ($0 as NSString).lastPathComponent } ?? ""
             SongsRow(song: song, context: .album(id: album.id), leading: .track,
-                     subtitle: album.session ? SessionAlbumInfo.trackLine(song, marks: marks[file]) : nil, state: state, testID: "album")
+                     subtitle: album.session ? SessionAlbumInfo.trackLine(song, marks: marks[file]) : album.otherArtist(of: song),
+                     state: state, testID: "album")
                 .songsSwipes(song, state: state)
                 .listRowBackground(rowBackground)
                 // Only the first row loads the marks of a session album's tracks.
