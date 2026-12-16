@@ -11,7 +11,7 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "FolderS
 /// dates, and shares every page that the two have in common. No song is ever removed or renamed.
 ///
 /// It runs after each folder sync and once after launch, off the main thread and only while the app is in front, and it
-/// stops after the file that it is on when the app leaves the front or a sync starts.
+/// stops after the file that it is on when the app leaves the front or a sync starts. No share starts while a sync runs.
 enum CopySharing {
     struct Result: Equatable, Sendable {
         /// Copies that share their pages with another copy now.
@@ -72,22 +72,52 @@ enum CopySharing {
 
     // MARK: In the app
 
-    /// Asked between files: set when the app leaves the front or a sync starts.
+    /// Asked before each copy: set when the app leaves the front or a sync starts.
     final class StopFlag: @unchecked Sendable {
         private let lock = NSLock()
-        private var value = false
-        var stopped: Bool { lock.withLock { value } }
-        func stop() { lock.withLock { value = true } }
+        private var stopped = false
+        private var sharing = false
+
+        /// False once the share is stopped. Otherwise the share goes on with its next copy, and may be replacing files
+        /// from then on.
+        func next() -> Bool {
+            lock.withLock {
+                if stopped { return false }
+                sharing = true
+                return true
+            }
+        }
+
+        /// Stops the share before its next copy, and tells whether it may be replacing a file now.
+        @discardableResult
+        func stop() -> Bool {
+            lock.withLock {
+                stopped = true
+                return sharing
+            }
+        }
     }
 
     @MainActor private static var running: Task<Void, Never>?
     @MainActor private static var flag: StopFlag?
     @MainActor private static var watching = false
+    @MainActor private static var syncs = 0
 
-    /// Shares the copies of the iPhone's Muskey folder `root` in the background, unless a share runs already or the app
-    /// isn't in front. The folder is listed with the hashes of the last sync, so only new or changed files are read.
+    /// The listing of the last share, whose hashes the next share reuses for the files that stayed the same, as a sync
+    /// reuses its own. Without it, a folder that never syncs would be read whole after each launch.
+    private static var listingURL: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "CopySharing.json")
+    }
+
+    private static func byPath(_ files: [SyncEntry]) -> [String: SyncEntry] {
+        Dictionary(files.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// Shares the copies of the iPhone's Muskey folder `root` in the background, unless a share or a sync runs already
+    /// or the app isn't in front. The folder is listed with the hashes of the last share and the last sync, so only new
+    /// or changed files are read.
     @MainActor static func start(root: URL) {
-        guard running == nil, UIApplication.shared.applicationState == .active else { return }
+        guard running == nil, syncs == 0, UIApplication.shared.applicationState == .active else { return }
         if !watching {
             watching = true
             NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
@@ -98,8 +128,13 @@ enum CopySharing {
         flag = stop
         running = Task.detached(priority: .background) {
             let started = Date()
-            let files = LocalFolder.scan(root, known: SyncState.load().lastLocal)?.files ?? []
-            let result = share(files, in: root, stop: { stop.stopped })
+            var known = (try? JSONDecoder().decode([String: SyncEntry].self, from: Data(contentsOf: listingURL))) ?? [:]
+            known.merge(SyncState.load().lastLocal) { _, synced in synced }
+            let files = LocalFolder.scan(root, known: known)?.files ?? []
+            let result = share(files, in: root, stop: { !stop.next() })
+            // A copy that shares its pages now is a new file with the same bytes, which is read again, unlike the rest.
+            let listed = result.files > 0 ? LocalFolder.scan(root, known: byPath(files))?.files ?? files : files
+            try? JSONEncoder().encode(byPath(listed)).write(to: listingURL, options: .atomic)
             if result.files > 0 {
                 log.info("sync: \(result.files) copies share \(result.bytes) bytes with another copy now, in \(String(format: "%.1f", Date().timeIntervalSince(started)), privacy: .public) s")
             }
@@ -110,10 +145,17 @@ enum CopySharing {
         }
     }
 
-    /// Stops the share that runs after the file that it is on, and waits for it, since a sync must not replace a file
-    /// that a share is replacing.
-    @MainActor static func stop() async {
-        flag?.stop()
-        await running?.value
+    /// A sync starts: no share starts until it ends, and the share that runs stops after the file that it is on. The
+    /// sync waits for that file, since it must not list or replace a file that a share is replacing. A share that is
+    /// still listing the folder replaces nothing from then on, so the sync doesn't wait for the listing.
+    @MainActor static func syncStarted() async {
+        syncs += 1
+        if flag?.stop() == true { await running?.value }
+    }
+
+    /// A sync ended, and a share starts once no other sync runs, for the songs that the sync brought.
+    @MainActor static func syncEnded(root: URL) {
+        syncs = max(syncs - 1, 0)
+        start(root: root)
     }
 }
