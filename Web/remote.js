@@ -2945,9 +2945,29 @@
         if (!keyMenu) {
             keyMenu = document.createElement("div");
             keyMenu.className = "menu key-menu";
-            keyMenu.popover = "auto";
+            // The menu opens while the finger is still down, and a popover that closes by itself would close again
+            // when that finger lifts outside it. So this one closes on the next touch outside it, or on Escape.
+            keyMenu.popover = "manual";
             keyMenu.setAttribute("role", "menu");
             keyMenu.setAttribute("aria-label", "Key");
+            const outside = (event) => {
+                if (!keyMenu.contains(event.target)) keyMenu.hidePopover();
+            };
+            const escape = (event) => {
+                if (event.key !== "Escape") return;
+                event.preventDefault();
+                event.stopPropagation();
+                keyMenu.hidePopover();
+            };
+            keyMenu.addEventListener("toggle", (event) => {
+                if (event.newState === "open") {
+                    addEventListener("pointerdown", outside, true);
+                    addEventListener("keydown", escape, true);
+                } else {
+                    removeEventListener("pointerdown", outside, true);
+                    removeEventListener("keydown", escape, true);
+                }
+            });
             keyMenu.addEventListener("keydown", (event) => {
                 const items = [...keyMenu.querySelectorAll("button:not(:disabled)")];
                 const index = items.indexOf(document.activeElement);
