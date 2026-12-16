@@ -250,20 +250,32 @@ final class SessionAlbumTests: XCTestCase {
         let lane = try XCTUnwrap(studio.lanes.first?.id)
         let first = try XCTUnwrap(studio.kept.first)
         XCTAssertEqual(first.upperBound - first.lowerBound, 30, accuracy: 1, "\(studio.kept)")
-        // The end of the first jam moves 10 seconds in, as a handle does.
+        let format = SessionFormat(codec: .alac, kbps: 192)
+        func seconds(_ url: URL) throws -> Double {
+            let file = try AVAudioFile(forReading: url)
+            return Double(file.length) / file.processingFormat.sampleRate
+        }
+        func keptSeconds() -> Double { studio.kept.reduce(0) { $0 + $1.upperBound - $1.lowerBound } }
+        // The first save, of the recording and its album, before any handle moves.
+        let saved = try await studio.save(name: "Moved end")
+        XCTAssertEqual(try seconds(saved), keptSeconds(), accuracy: 0.1)
+        var album = try await studio.exportAlbum(SessionExportRequest(name: "Moved end", rows: studio.exportRows(),
+                                                                      sleeve: SessionSleeve(style: .stripes, seed: 1), cover: nil, place: nil,
+                                                                      photos: [], format: format)) { _, _ in }
+        XCTAssertEqual(try seconds(root.appending(path: album.folder).appending(path: album.tracks[0].file)), first.upperBound - first.lowerBound,
+                       accuracy: 0.1)
+        // The end of the first jam moves 10 seconds in, as a handle does, and both are saved again.
         studio.moveEdge(of: lane, part: first, start: false, to: first.upperBound - 10)
         let rows = studio.exportRows()
         XCTAssertEqual(rows.first?.parts.last?.upperBound ?? 0, first.upperBound - 10, accuracy: 0.01, "\(rows)")
-        let album = try await studio.exportAlbum(SessionExportRequest(name: "Moved end", rows: rows, sleeve: SessionSleeve(style: .stripes, seed: 1),
-                                                                      cover: nil, place: nil, photos: [],
-                                                                      format: SessionFormat(codec: .alac, kbps: 192))) { _, _ in }
+        XCTAssertEqual(rows.filter(\.on).count, 2, "the rows of the earlier album stay on")
+        let again = try await studio.save(name: "Moved end")
+        XCTAssertEqual(again, saved)
+        XCTAssertEqual(try seconds(again), keptSeconds(), accuracy: 0.1, "\(studio.kept)")
+        album = try await studio.exportAlbum(SessionExportRequest(name: "Moved end", rows: rows, sleeve: album.sleeve, cover: nil, place: nil,
+                                                                  photos: [], format: format)) { _, _ in }
         let track = root.appending(path: album.folder).appending(path: album.tracks[0].file)
-        let file = try AVAudioFile(forReading: track)
-        XCTAssertEqual(Double(file.length) / file.processingFormat.sampleRate, first.upperBound - first.lowerBound - 10, accuracy: 0.1)
-        // The recording in Recordings holds only the enabled time too.
-        let saved = try await studio.save(name: "Moved end")
-        let whole = try AVAudioFile(forReading: saved)
-        let kept = studio.kept.reduce(0) { $0 + $1.upperBound - $1.lowerBound }
-        XCTAssertEqual(Double(whole.length) / whole.processingFormat.sampleRate, kept, accuracy: 0.1, "\(studio.kept)")
+        XCTAssertEqual(try seconds(track), first.upperBound - first.lowerBound - 10, accuracy: 0.1)
+        XCTAssertEqual(album.tracks[0].parts.last?.upperBound ?? 0, first.upperBound - 10, accuracy: 0.01)
     }
 }
