@@ -174,9 +174,23 @@ final class SessionState {
     }
     var playing: SessionPlaying?
     var editing: SessionEditing?
-    var drag: SessionDrag?
+    var drag: SessionDrag? {
+        didSet { if drag != nil { highlight = nil } }
+    }
     /// The range that Enable and Disable change, nil while none shows.
-    var range: ClosedRange<Double>?
+    var range: ClosedRange<Double>? {
+        didSet { if range != nil { highlight = nil } }
+    }
+    /// The parts of the album track that the session view was opened from, marked until a range or a handle is picked
+    /// up.
+    var highlight: [ClosedRange<Double>]?
+    /// The time that the lines scroll to once they are laid out, after the session view opened on a track.
+    @ObservationIgnored var pendingTop: Double?
+    /// The album track to mark once the recording's tracks are known.
+    @ObservationIgnored var pendingTrack: String?
+    /// Counts the seeks made while paused. The studio's position isn't observed, so the time beside the play button
+    /// reads this to show the new time.
+    var pausedSeeks = 0
     var rangeDrag: SessionRangeDrag?
     var loupe: SessionLoupe?
     /// Where a finger moving the playhead has it.
@@ -369,7 +383,7 @@ final class SessionState {
     func resize(_ size: CGSize) {
         viewport = size.height
         guard abs(size.width - width) > 0.5 else { return }
-        let top = topTime, old = lineWidth
+        let top = pendingTop ?? topTime, old = lineWidth
         width = size.width
         lineSeconds = limited(lineSeconds * Double(lineWidth / old))
         keepAtTop(top)
@@ -540,8 +554,30 @@ final class SessionState {
         } else {
             Haptics.tap()
             studio.seek(to: time)
+            pausedSeeks += 1
         }
         reveal(time)
+    }
+
+    /// Marks the parts of the album track `file`, puts the playhead at their start and scrolls to them. Without the
+    /// album, the track of the same number stands in.
+    func revealTrack(_ file: String) {
+        var parts = studio.sessionAlbum?.tracks.first { $0.file == file }?.parts ?? []
+        if parts.isEmpty, let number = Int(file.prefix { $0.isNumber }), studio.tracks.indices.contains(number - 1) {
+            parts = [studio.tracks[number - 1].range]
+        }
+        guard let first = parts.first else {
+            pendingTrack = file
+            return
+        }
+        pendingTrack = nil
+        highlight = parts
+        if studio.state != .playing, studio.state != .recording {
+            studio.seek(to: first.lowerBound)
+            pausedSeeks += 1
+        }
+        pendingTop = first.lowerBound
+        keepAtTop(first.lowerBound)
     }
 
     /// Scrolls to the line of `time` when it is off screen.
@@ -698,6 +734,20 @@ struct SessionScreen: View {
             if RecordingEntry.opensInspector {
                 RecordingEntry.opensInspector = false
                 state.inspectorOpen = true
+            }
+            if let track = RecordingEntry.revealTrack {
+                RecordingEntry.revealTrack = nil
+                state.revealTrack(track)
+            }
+            // A recording that opened a moment ago may not have its tracks yet.
+            if state.pendingTrack != nil {
+                Task { @MainActor in
+                    for _ in 0 ..< 20 where state.pendingTrack != nil {
+                        try? await Task.sleep(for: .milliseconds(150))
+                        if let track = state.pendingTrack { state.revealTrack(track) }
+                    }
+                    state.pendingTrack = nil
+                }
             }
             // A recording made before its instruments were listened for gets them now.
             studio.listenForInstruments()
@@ -976,6 +1026,7 @@ private struct SessionBottomRow: View {
                     .padding(.leading, 6)
             }
             Spacer(minLength: 0)
+            let _ = state.pausedSeeks
             TimelineView(.animation(minimumInterval: 1 / 10, paused: studio.state != .playing)) { _ in
                 Text(timeText(state.scrub ?? studio.position))
                     .monospacedDigit()
@@ -1071,7 +1122,10 @@ private struct SessionLines: View {
         .accessibilityIdentifier("session-lines")
         .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y + $0.contentInsets.top }) { _, y in state.offset = y }
         .onScrollPhaseChange { _, phase in
-            if phase == .interacting { state.scrolledAt = Date() }
+            if phase == .interacting {
+                state.scrolledAt = Date()
+                state.pendingTop = nil
+            }
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in state.resize(size) }
         .simultaneousGesture(
@@ -1128,6 +1182,8 @@ private struct SessionLine: View {
         }
         let drag = state.drag
         let range = state.shownRange
+        // Read here rather than in the Canvas, so a change draws the line again.
+        let highlight = state.highlight ?? [], loop = state.studio.loop
         let markers = shownMarkers()
         let parts = snapshot.parts.filter { part in
             let a = map.shown(part.range.lowerBound), b = map.shown(part.range.upperBound)
@@ -1135,9 +1191,9 @@ private struct SessionLine: View {
         }
         ZStack(alignment: .topLeading) {
             Canvas { context, _ in
-                draw(&context, pieces: pieces, peaks: peaks, columns: columns, drag: drag, range: range, markers: markers.map { $0.marker },
-                     parts: parts, from: from, to: to)
-                if let loop = state.studio.loop { drawLoop(&context, loop, from: from, to: to) }
+                draw(&context, pieces: pieces, peaks: peaks, columns: columns, drag: drag, range: range, highlight: highlight,
+                     markers: markers.map { $0.marker }, parts: parts, from: from, to: to)
+                if let loop { drawLoop(&context, loop, from: from, to: to) }
             }
             ForEach(parts, id: \.range) { part in
                 partTarget(part, from: from, to: to)
@@ -1209,7 +1265,7 @@ private struct SessionLine: View {
     // MARK: Drawing
 
     private func draw(_ context: inout GraphicsContext, pieces: [SessionMap.Segment], peaks: [[Float]], columns: Int,
-                      drag: SessionDrag?, range: ClosedRange<Double>?, markers: [StudioMarker],
+                      drag: SessionDrag?, range: ClosedRange<Double>?, highlight: [ClosedRange<Double>], markers: [StudioMarker],
                       parts: [RecordingAnalysis.Piece], from: Double, to: Double) {
         let bar = max(1, state.lineWidth / CGFloat(columns) * 0.62)
         let bottom = state.barTop + state.barHeight
@@ -1229,6 +1285,16 @@ private struct SessionLine: View {
             context.fill(Path(roundedRect: CGRect(x: x0, y: state.barTop - 4, width: x1 - x0, height: state.baseline + 5 - state.barTop),
                               cornerRadius: 5),
                          with: .color(part.kind.color.opacity(on ? 0.1 : 0.045)))
+        }
+        // The parts of the track that the session view was opened from: a band behind the bars, as a range has.
+        for part in highlight {
+            for piece in pieces {
+                let low = max(piece.range.lowerBound, part.lowerBound), high = min(piece.range.upperBound, part.upperBound)
+                guard high > low else { continue }
+                let x0 = state.x(low, line: line), x1 = state.x(high, line: line)
+                context.fill(Path(roundedRect: CGRect(x: x0, y: state.barTop - 6, width: x1 - x0, height: state.barHeight + 14), cornerRadius: 6),
+                             with: .color(Theme.ink.opacity(0.08)))
+            }
         }
         // The range: a band behind the bars.
         if let range {

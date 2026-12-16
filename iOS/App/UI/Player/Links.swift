@@ -21,7 +21,8 @@ extension OpenIn {
 }
 
 /// The ↗ button of a song, an album or an artist: a menu of its links on other sites, in sections named after the
-/// song, its album and its artist. Nothing for an item without links.
+/// song, its album and its artist. Nothing for an item without links. A track of a session album (`song`) gets a button
+/// that opens its recording in the session view instead, while the recording is there.
 struct OpenInButton: View {
     enum Style {
         /// A capsule like the More button of a heading.
@@ -32,8 +33,17 @@ struct OpenInButton: View {
 
     let subjects: [LinkSubject]
     var style = Style.heading
+    var song: Song?
 
     var body: some View {
+        if let song, song.session != nil {
+            SessionSourceButton(song: song, style: style, subjects: subjects)
+        } else {
+            links
+        }
+    }
+
+    @ViewBuilder private var links: some View {
         let sections = OpenIn.sections(subjects)
         if !sections.isEmpty {
             switch style {
@@ -41,12 +51,7 @@ struct OpenInButton: View {
                 Menu {
                     OpenInMenuSections(sections: sections)
                 } label: {
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(Theme.muted)
-                        .frame(width: 34, height: 26)
-                        .background(Theme.fill, in: .capsule)
-                        .contentShape(.capsule)
+                    Self.glyph(.heading)
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
@@ -57,11 +62,7 @@ struct OpenInButton: View {
                 Menu {
                     OpenInMenuSections(sections: sections)
                 } label: {
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Theme.muted)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.circle)
+                    Self.glyph(.glass)
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
@@ -70,5 +71,69 @@ struct OpenInButton: View {
                 .accessibilityIdentifier("open-in")
             }
         }
+    }
+
+    @ViewBuilder static func glyph(_ style: Style) -> some View {
+        switch style {
+        case .heading:
+            Image(systemName: "arrow.up.right")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(Theme.muted)
+                .frame(width: 34, height: 26)
+                .background(Theme.fill, in: .capsule)
+                .contentShape(.capsule)
+        case .glass:
+            Image(systemName: "arrow.up.right")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Theme.muted)
+                .frame(width: 44, height: 44)
+                .contentShape(.circle)
+        }
+    }
+}
+
+/// The ↗ button of a track of a session album: it opens the recording that the track was saved from in the session
+/// view, with the track's parts marked. The links of the track take its place once the recording is deleted.
+private struct SessionSourceButton: View {
+    let song: Song
+    let style: OpenInButton.Style
+    let subjects: [LinkSubject]
+    @State private var recording: String?
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Group {
+            if let recording {
+                let button = Button {
+                    Haptics.tap()
+                    model.openSession(recording, track: song.source.path.map { ($0 as NSString).lastPathComponent })
+                } label: {
+                    OpenInButton.glyph(style)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open session")
+                .accessibilityIdentifier("open-session")
+                switch style {
+                case .heading: button.fixedSize()
+                case .glass: button.glassEffect(.regular.interactive(), in: .circle)
+                }
+            } else {
+                OpenInButton(subjects: subjects, style: style)
+            }
+        }
+        .task(id: song.id) { recording = await Self.recording(of: song) }
+    }
+
+    /// The id of the recording that the track was saved from, nil once its project is gone.
+    static func recording(of song: Song) async -> String? {
+        guard let session = song.session else { return nil }
+        if ProcessInfo.processInfo.arguments.contains("--mock") {
+            // The mock's session albums have no project; the one of the mock studio's session opens.
+            return session == MockRecordingStudio.sessionRow.id ? session : nil
+        }
+        guard let id = UUID(uuidString: session) else { return nil }
+        let folder = StudioFolders.live.project(id)
+        let found = await Task.detached(priority: .utility) { RecordingProjectFile.load(folder) != nil }.value
+        return found ? session : nil
     }
 }

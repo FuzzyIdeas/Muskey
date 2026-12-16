@@ -49,7 +49,7 @@ struct TopRow: View {
             }
             .frame(maxWidth: .infinity)
             // Its place stays taken without a song, as Share's does, so the title doesn't move when one loads.
-            OpenInButton(subjects: model.player.song.map { OpenIn.song($0) } ?? [], style: .glass)
+            OpenInButton(subjects: model.player.song.map { OpenIn.song($0) } ?? [], style: .glass, song: model.player.song)
                 .frame(width: 44, height: 44)
             ShareButton(ui: ui)
                 .opacity(model.player.song == nil ? 0 : 1)

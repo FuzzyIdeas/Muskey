@@ -492,6 +492,21 @@ final class RecordingTransportTests: RecordingTestCase {
         XCTAssertTrue(app.buttons["Pause"].exists, "playback goes on without the loop")
     }
 
+    func testArrowOfASessionTrackOpensItsSessionAtTheTrack() {
+        app = XCUIApplication.mock(["--scenario=library", "--session-track", "--studio=session"])
+        app.launch()
+        let open = app.buttons["open-session"]
+        XCTAssertTrue(open.appears(within: 8), "A session track has the session button")
+        XCTAssertEqual(open.label, "Open session")
+        open.tap()
+        let playhead = app.descendants(matching: .any)["session-playhead"]
+        XCTAssertTrue(playhead.appears(within: 6), "The session view opens")
+        // The playhead waits at the start of the second track, whose parts are marked.
+        XCTAssertTrue(poll(4) { playhead.label == "Playhead, 3:32" }, playhead.label)
+        XCTAssertEqual(app.staticTexts["session-time"].label, "3:32", "the time beside Play shows the playhead's")
+        shot("session-from-track")
+    }
+
     func testOneLayerHasNoLayersButton() {
         launch(["--studio=paused", "--recording-session"])
         showSessionControls()

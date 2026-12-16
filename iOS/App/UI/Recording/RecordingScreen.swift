@@ -27,6 +27,9 @@ enum RecordingEntry {
     static var opensSession = false
     /// Edit parts asked for the session view: the next screen opens with it, and later screens open without it.
     static var sessionNext = false
+    /// The file of a track of the recording's album, whose parts the session view marks when it opens: the ↗ button of
+    /// a session track opens its recording this way.
+    static var revealTrack: String?
     static var armsDiscard = false
 }
 
@@ -51,8 +54,9 @@ extension AppModel {
     }
 
     /// Edit parts under a session album: the recording screen opens on that recording, with the session view over it.
-    /// While another recording is running, the screen opens on that one instead, so nothing recorded stops.
-    func openSession(_ id: String) {
+    /// While another recording is running, the screen opens on that one instead, so nothing recorded stops. `track` is
+    /// the file of one of the album's tracks, whose parts the session view marks.
+    func openSession(_ id: String, track: String? = nil) {
         guard let studio, !recordingScreen else { return }
         #if APPSTORE
             guard !carPlayConnected else { return }
@@ -65,6 +69,7 @@ extension AppModel {
         }
         Task { @MainActor in
             if studio.recordingID != id { try? await studio.open(id) }
+            RecordingEntry.revealTrack = studio.recordingID == id ? track : nil
             RecordingEntry.sessionNext = true
             recordingScreen = true
         }
