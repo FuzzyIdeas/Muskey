@@ -531,10 +531,11 @@ actor WebLibrary {
         let candidates = index.songs.filter { song in
             guard let tag = tags[song.url.path], tag.cover else { return false }
             // Songs without tags are grouped under their folder's name on the iPhone, and the songs of an album with an
-            // album artist under that artist.
-            let songArtist = tag.albumArtist ?? tag.artist ?? song.url.deletingLastPathComponent().lastPathComponent
+            // album artist under that artist. Older iPhone builds ask with the song's artist, so either name matches.
+            let songArtist = tag.artist ?? song.url.deletingLastPathComponent().lastPathComponent
             let songAlbum = tag.album ?? song.url.deletingLastPathComponent().lastPathComponent
-            return songArtist.lowercased() == artist.lowercased() && songAlbum.lowercased() == album.lowercased()
+            guard songAlbum.lowercased() == album.lowercased() else { return false }
+            return songArtist.lowercased() == artist.lowercased() || tag.albumArtist?.lowercased() == artist.lowercased()
         }
         return await cover(key: key, from: candidates.map(\.url))
     }

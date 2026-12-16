@@ -159,23 +159,23 @@ enum MockServices {
         let long = ProcessInfo.processInfo.arguments.contains("--long-titles")
         // `--long-album` gives the first album a name too long for one line, for the heading of the track list.
         let lowTide = ProcessInfo.processInfo.arguments.contains("--long-album") ? "Low Tide Sessions, Recorded Live at the Harbour Hall" : "Low Tide"
-        // `--compilation` gives each song of Field Notes an artist of its own, with The Wending as the album artist, as
-        // on an album made from a playlist.
+        // `--compilation` gives songs of Field Notes and Low Tide an artist of their own, with the album's artist as the
+        // album artist, as on an album made from a playlist.
         let compilation = ProcessInfo.processInfo.arguments.contains("--compilation")
         func guest(_ song: Song, _ artist: String) -> Song {
             guard compilation else { return song }
             var song = song
+            song.albumArtist = song.artist
             song.artist = artist
-            song.albumArtist = "The Wending"
             return song
         }
         return [
             long
                 ? song(1, "Paper Lanterns on the Water (Live at the Harbour Hall, Remastered)", "Ada Vale and the Night Ferry Orchestra", lowTide, "E", 96)
                 : song(1, "Paper Lanterns", "Ada Vale", lowTide, "E", 96),
-            song(2, "Salt and Cedar", "Ada Vale", lowTide, "C#m", 104),
+            guest(song(2, "Salt and Cedar", "Ada Vale", lowTide, "C#m", 104), "Mira Os"),
             song(3, "Northbound", "Ada Vale", lowTide, "A", 120),
-            song(4, "Glass Orchard", "Ada Vale", lowTide, "F#m", 88),
+            guest(song(4, "Glass Orchard", "Ada Vale", lowTide, "F#m", 88), "June Harlow"),
             guest(song(1, "Copper Sky", "The Wending", "Field Notes", "G", 110, local: false), "June Harlow"),
             guest(song(2, "Small Hours", "The Wending", "Field Notes", "Em", 72, local: false), "Ola Brandt"),
             guest(song(3, "Wireless", "The Wending", "Field Notes", "D", 128, local: false), "The Wending"),

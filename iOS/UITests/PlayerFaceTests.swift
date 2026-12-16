@@ -186,6 +186,17 @@ final class PlayerRecordTests: PlayerFaceTestCase {
         XCTAssertLessThanOrEqual(name.frame.maxY, analyze.frame.minY + 1)
     }
 
+    /// The track list of an album with an album artist names each song's artist, also on a small screen.
+    func testTracksOfAnAlbumOfSeveralArtistsNameEachArtist() {
+        launch("--tracks", "--compilation")
+        XCTAssertTrue(element("tracks").appears(within: 3))
+        Thread.sleep(forTimeInterval: 2)
+        shot("tracks-several-artists")
+        XCTAssertTrue(app.staticTexts["Mira Os"].exists)
+        XCTAssertTrue(app.staticTexts["June Harlow"].exists)
+        XCTAssertTrue(element("track-Northbound").exists, "a song without an album artist stays in the album")
+    }
+
     func testTapOnTrackPlaysItAndTurnsBack() {
         launch("--tracks")
         XCTAssertTrue(element("tracks").appears(within: 3))

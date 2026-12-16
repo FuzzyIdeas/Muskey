@@ -163,7 +163,8 @@ final class WebServer: @unchecked Sendable {
             if connections.count >= Self.maxConnections {
                 // A device that opens connections and sends no request would hold every place and lock the paired
                 // phone out, so the oldest of those gives its place up.
-                let silent = connections.values.filter { $0.silent && Date().timeIntervalSince($0.opened) > 3 }
+                // A connection that answered its last request and waits for the client to close it gives its place up too.
+                let silent = connections.values.filter { $0.lingering || ($0.silent && Date().timeIntervalSince($0.opened) > 3) }
                 guard let oldest = silent.min(by: { $0.opened < $1.opened }) else { return connection.cancel() }
                 oldest.cancel()
             }
@@ -206,6 +207,8 @@ private final class WebConnection: @unchecked Sendable {
     private var asked = false
     /// No whole request arrived on it yet, and no upload either.
     var silent: Bool { !asked && upload == nil }
+    /// It answered its last request and waits for the client to close it.
+    private(set) var lingering = false
 
     /// The headers of one request can't be larger than this, and a body sent to the server neither.
     private static let maxHeader = 32 * 1024
@@ -460,6 +463,7 @@ private final class WebConnection: @unchecked Sendable {
 
     private func finish(keepAlive: Bool) {
         guard !keepAlive else { return receive() }
+        lingering = true
         // A cancel right after the last send drops what TLS hasn't written yet, which cut a long answer to a client that
         // asked for `Connection: close`. The final message ends the stream once the answer is written, and the connection
         // is cancelled when the client has read it and closed its side, or after a few seconds.
