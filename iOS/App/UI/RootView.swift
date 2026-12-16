@@ -331,6 +331,30 @@ private struct PageSide: ViewModifier, Animatable {
     }
 }
 
+/// The band along the left and right sides of Now Playing where a swipe turns the page. The title and the record leave
+/// a slide that starts there alone, so a page turn never also skips a song.
+enum EdgeSwipe {
+    static let band: CGFloat = 24
+
+    /// A point at `x` in the window's coordinates lies in the band of either side of a window `width` points wide.
+    static func inBand(_ x: CGFloat, width: CGFloat) -> Bool { width > 2 * band && (x < band || x > width - band) }
+
+    /// A slide that starts at `x` in the window that shows the app, as SwiftUI's global coordinates give it.
+    @MainActor static func inBand(_ x: CGFloat) -> Bool {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        guard let window = scene?.keyWindow ?? scene?.windows.first else { return false }
+        return inBand(x, width: window.bounds.width)
+    }
+
+    /// The pan began in the band, from where its finger touched down.
+    @MainActor static func began(inBand pan: UIPanGestureRecognizer) -> Bool {
+        guard let window = pan.view?.window else { return false }
+        let x = pan.location(in: window).x - pan.translation(in: window).x
+        return inBand(x, width: window.bounds.width)
+    }
+}
+
 extension View {
     /// A swipe in from the left or right edge of the screen turns the page, and the other face comes in from that edge.
     /// Without `left`, the left edge stays free for the system's back swipe. With a `band`, only a swipe that starts
@@ -354,7 +378,9 @@ private struct EdgePageTurns: ViewModifier {
 }
 
 /// UIKit's swipe from an edge of the screen, which starts only at the edge and lets a list scroll under it. The page
-/// turns as soon as the finger has moved a little, or on a quick flick.
+/// turns as soon as the finger has moved a little, or on a quick flick. With a `band`, a plain pan that starts anywhere
+/// in the band and moves away from the edge turns the page instead, since UIKit's edge swipe starts only in the first
+/// points of the edge and a swipe that started a little further in reached the controls under it.
 private struct ScreenEdgePan: UIGestureRecognizerRepresentable {
     let edge: UIRectEdge
     var enabled = true
@@ -366,19 +392,26 @@ private struct ScreenEdgePan: UIGestureRecognizerRepresentable {
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator(edge: edge, band: band) }
 
-    func makeUIGestureRecognizer(context: Context) -> UIScreenEdgePanGestureRecognizer {
-        let recognizer = UIScreenEdgePanGestureRecognizer()
-        recognizer.edges = edge
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let recognizer: UIPanGestureRecognizer
+        if band == nil {
+            let edgePan = UIScreenEdgePanGestureRecognizer()
+            edgePan.edges = edge
+            recognizer = edgePan
+        } else {
+            recognizer = UIPanGestureRecognizer()
+            recognizer.maximumNumberOfTouches = 1
+        }
         recognizer.delegate = context.coordinator
         return recognizer
     }
 
-    func updateUIGestureRecognizer(_ recognizer: UIScreenEdgePanGestureRecognizer, context: Context) {
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
         recognizer.isEnabled = enabled
         context.coordinator.band = band
     }
 
-    func handleUIGestureRecognizerAction(_ recognizer: UIScreenEdgePanGestureRecognizer, context: Context) {
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
         switch recognizer.state {
         case .began:
             context.coordinator.turned = false
@@ -408,6 +441,14 @@ private struct ScreenEdgePan: UIGestureRecognizerRepresentable {
         }
 
         func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool { true }
+
+        /// The plain pan of a band starts only for a finger that moves sideways, away from its edge.
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard band != nil, !(recognizer is UIScreenEdgePanGestureRecognizer), let pan = recognizer as? UIPanGestureRecognizer else { return true }
+            let velocity = pan.velocity(in: pan.view)
+            let away = edge == .left ? velocity.x : -velocity.x
+            return away > 0 && abs(velocity.x) > abs(velocity.y)
+        }
 
         func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard let band, let window = recognizer.view?.window else { return true }

@@ -51,9 +51,9 @@ struct PlayerFace: View {
             }
         }
         .background(Theme.background.ignoresSafeArea())
-        // The title and the dock's controls stay more than 16 points from each side, so a swipe that starts there never
-        // also skips a song or drags a control.
-        .edgePageTurns(enabled: true, band: 16)
+        // The title reaches 16 points from each side, and it ignores a slide that starts in the band, so a swipe from
+        // the edge turns the page and never also skips a song.
+        .edgePageTurns(enabled: true, band: EdgeSwipe.band)
         .task(id: model.player.song?.id) { await songChanged() }
         .onChange(of: model.player.isPlaying, initial: true) { syncSpin() }
         .onChange(of: model.player.speed) { syncSpin() }

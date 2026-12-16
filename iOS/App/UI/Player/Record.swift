@@ -584,9 +584,16 @@ private struct RecordTouch: UIViewRepresentable {
         /// Whether the slide that is under way went sideways when it started. A sideways one moves the record only
         /// sideways, and any other one only up and down, so a skip never wobbles towards the lyrics.
         private var sideways = false
+        /// The slide that is under way began in the band along a side of the screen, where it turns the page.
+        private var fromEdge = false
 
         @objc func panned(_ recognizer: UIPanGestureRecognizer) {
             guard let view = recognizer.view as? CircleTouchView, !view.tookPress else { return }
+            if recognizer.state == .began {
+                fromEdge = MainActor.assumeIsolated { EdgeSwipe.began(inBand: recognizer) }
+                if fromEdge { parent.hot(false) }
+            }
+            guard !fromEdge else { return }
             let moved = recognizer.translation(in: view), speed = recognizer.velocity(in: view)
             switch recognizer.state {
             case .began:

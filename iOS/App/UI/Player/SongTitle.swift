@@ -88,12 +88,15 @@ struct SongTitle: View {
 
     private var swipe: some Gesture {
         // A short start distance, so that the title moves with the finger almost from the moment it moves.
-        DragGesture(minimumDistance: 10)
+        // In global coordinates, so a slide that starts in the band along a side of the screen is left to the page turn.
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
             .onChanged { value in
+                guard !EdgeSwipe.inBand(value.startLocation.x) else { return }
                 guard abs(value.translation.width) > abs(value.translation.height) || ui.drag.x != 0 else { return }
                 ui.dragChanged(value.translation.width, of: model)
             }
             .onEnded { value in
+                guard !EdgeSwipe.inBand(value.startLocation.x) else { return }
                 // Decided from where the finger ended, as a swipe down can drift sideways in its first points and
                 // start a slide.
                 let horizontal = abs(value.translation.width) > abs(value.translation.height)
