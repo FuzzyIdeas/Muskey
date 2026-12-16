@@ -226,10 +226,6 @@ struct SessionGroupSheet: View {
         .presentationDragIndicator(.visible)
         .presentationBackground(Theme.background)
         .tint(Theme.honeyText)
-        // The question before a model downloads is asked from the sheet: an alert from a view under the session
-        // screen would close the screen. Its buttons take the text colour, since honey reads too faint on an alert.
-        .modelRequestAlert(shown: true)
-        .tint(Theme.ink)
     }
 
     static let tallest: CGFloat = 520

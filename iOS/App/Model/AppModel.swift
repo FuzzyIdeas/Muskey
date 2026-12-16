@@ -1425,7 +1425,11 @@ final class AppModel {
     /// A model that a feature needs and that isn't downloaded: an alert asks before anything is downloaded.
     var modelRequest: ModelRequest? {
         // CarPlay shows the same question, and takes it away once it is answered on the iPhone.
-        didSet { if modelRequest?.id != oldValue?.id { playerChanged() } }
+        didSet {
+            guard modelRequest?.id != oldValue?.id else { return }
+            playerChanged()
+            ModelRequestWindow.shared.show(modelRequest, model: self)
+        }
     }
     /// Songs whose lyrics a Mac times now, so that another play of the song doesn't time them at the same time.
     @ObservationIgnored var macLyricsTiming: Set<String> = []

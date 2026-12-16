@@ -280,31 +280,62 @@ extension ModelKind {
     var longName: String { "\(name.lowercased()) model" }
 }
 
-extension View {
-    /// The alert that asks before a model is downloaded, for `AppModel.modelRequest`. A screen that covers the others
-    /// (the recording screen) shows its own, and the one under it waits with `shown` false.
-    func modelRequestAlert(shown: Bool) -> some View { modifier(ModelRequestAlert(shown: shown)) }
-}
+/// The alert that asks before a model is downloaded, for `AppModel.modelRequest`, in a window of its own above the
+/// faces, the recording screen and their sheets. A SwiftUI alert closed the full-screen cover under it, and the sheet
+/// that it was shown from.
+@MainActor
+final class ModelRequestWindow {
+    static let shared = ModelRequestWindow()
+    private var window: UIWindow?
+    private var shown: String?
 
-private struct ModelRequestAlert: ViewModifier {
-    let shown: Bool
-    @Environment(AppModel.self) private var model
+    func show(_ request: ModelRequest?, model: AppModel) {
+        guard request?.id != shown else { return }
+        close()
+        guard let request, let scene = Self.scene else { return }
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert
+        window.backgroundColor = .clear
+        // The buttons take the text colour, since honey reads too faint on an alert.
+        window.tintColor = UIColor(Theme.ink)
+        let root = UIViewController()
+        root.view.backgroundColor = .clear
+        window.rootViewController = root
+        window.isHidden = false
+        let alert = UIAlertController(title: request.title, message: request.message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self, weak model] _ in
+            self?.answered(model)
+            request.decline()
+        })
+        alert.addAction(UIAlertAction(title: request.download, style: .default) { [weak self, weak model] _ in
+            self?.answered(model)
+            request.accept()
+        })
+        root.present(alert, animated: true)
+        self.window = window
+        shown = request.id
+    }
 
-    func body(content: Content) -> some View {
-        content.alert(model.modelRequest?.title ?? "",
-                      isPresented: Binding(get: { shown && model.modelRequest != nil },
-                                           set: { if !$0, shown { model.modelRequest = nil } }),
-                      presenting: model.modelRequest) { request in
-            Button(request.download) {
-                model.modelRequest = nil
-                request.accept()
-            }
-            Button("Cancel", role: .cancel) {
-                model.modelRequest = nil
-                request.decline()
-            }
-        } message: { request in
-            Text(request.message)
-        }
+    /// Answered here: the alert is gone, so only the window and the request are cleared.
+    private func answered(_ model: AppModel?) {
+        shown = nil
+        window?.isHidden = true
+        window = nil
+        model?.modelRequest = nil
+    }
+
+    /// The request went away without an answer here: CarPlay answered it, or another one replaced it.
+    private func close() {
+        guard let window else { return }
+        shown = nil
+        self.window = nil
+        guard let alert = window.rootViewController?.presentedViewController else { return window.isHidden = true }
+        alert.dismiss(animated: true) { window.isHidden = true }
+    }
+
+    private static var scene: UIWindowScene? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .filter { $0.session.role == .windowApplication }
+        return scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
     }
 }

@@ -47,9 +47,6 @@ struct RootView: View {
 
     var body: some View {
         pages
-        // Not while the recording screen covers the faces: SwiftUI would close the screen to show the alert. A
-        // recording session asks from its own alert.
-        .modelRequestAlert(shown: !recordingShown)
         // Record on the songs face opens the recording screen over both faces, and stays open while an iPad's window
         // changes from one layout to the other.
         .fullScreenCover(isPresented: Binding(get: { recordingShown },

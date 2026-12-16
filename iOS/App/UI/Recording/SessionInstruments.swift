@@ -79,10 +79,14 @@ struct SessionInstrumentsRow: View {
             case .failed:
                 failure
             case .modelMissing:
-                capsule("Download", identifier: "session-instruments") {
-                    model.modelRequest = ModelRequest(kind: .instruments, accept: { downloadModel() })
+                // The size shows beside the button, as in Settings > Models, so the button downloads without a
+                // question. A question from this sheet closed the sheet when it was answered.
+                HStack(spacing: 8) {
+                    Pill(text: "\(ModelKind.instruments.megabytes) MB").fixedSize()
+                    capsule("Download", identifier: "session-instruments") { downloadModel() }
+                        .accessibilityLabel("Download instrument separation model")
+                        .accessibilityValue("\(ModelKind.instruments.megabytes) MB")
                 }
-                    .accessibilityLabel("Download instruments separation model")
             case .idle where heard.isEmpty:
                 capsule("Detect", identifier: "session-instruments") { state.studio.listenForInstruments() }
                     .accessibilityLabel("Detect instruments")
