@@ -242,7 +242,7 @@ struct WebNotes: Encodable {
         "backward.fill", "forward.fill", "backward.end", "forward.end", "repeat.1", "hand.tap", "lock.fill", "lock.open",
         "magnifyingglass", "person.fill", "square.stack", "arrow.up.right", "line.3.horizontal", "photo", "square.dashed",
         // The features of Noiseblend integration in Settings.
-        "metronome", "tag", "calendar", "guitars", "arrow.up.right.square",
+        "metronome", "tag", "calendar", "guitars", "arrow.up.right.square", "person.crop.square",
     ]
 
     /// The icon of a running app, 96 pixels square. Only running apps, so the page can't ask what else is installed.

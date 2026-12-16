@@ -46,6 +46,15 @@ final class SongsShelvesTests: SongsFaceTestCase {
         #endif
     }
 
+    /// Singles and Live without cover art show the artist's pictures, a different one on each when there are two.
+    func testShelvesWithoutCoversShowTheArtistPicture() {
+        launch("songs", ["--shelves", "--album-view=grid", "--artist-pictures"])
+        XCTAssertTrue(reveal(app.buttons["album-tile.Singles"]).exists)
+        XCTAssertTrue(reveal(app.buttons["album-tile.Live"]).exists)
+        sleep(1)
+        shot("shelves-artist-pictures")
+    }
+
     /// The Edit sheet of an album of one song has Single, Live and Album in the menu at the end of its Album field, and
     /// Single moves the song to Singles.
     func testAlbumOfOneSongMovesToSingles() {

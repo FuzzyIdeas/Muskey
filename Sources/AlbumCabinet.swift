@@ -509,7 +509,10 @@ struct LibraryArtist: Identifiable, Equatable {
         // The genres of new artists, for the Smart order's albums like the music played lately.
         if changed {
             let artists = grouped.filter { !$0.untagged }.map(\.artist)
-            Task { await ArtistGenres.shared.fill(artists) }
+            Task { @MainActor [weak self] in
+                // Artists that came with a picture give their shelves without cover art a cover.
+                if await ArtistGenres.shared.fill(artists) > 0 { self?.covers.retryMissing() }
+            }
         }
         setArtists(Self.sorted(Self.artists(of: grouped), by: artistOrder))
         arrange(switching: false)

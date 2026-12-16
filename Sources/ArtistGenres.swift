@@ -2,7 +2,8 @@ import Foundation
 import os
 
 /// The genres of the library's artists, which Noiseblend reads from Spotify, 50 artists to a request, for the Smart
-/// order's albums never played that are like the music played lately. The Mac and the iPhone share it.
+/// order's albums never played that are like the music played lately, and the artist's picture that comes with them,
+/// for the Singles and Live songs without cover art (`ArtistPicture`). The Mac and the iPhone share it.
 ///
 /// Noiseblend is asked only with Noiseblend integration on: in Settings on the Mac, and on the iPhone when the paired Mac has
 /// it on. The answers are kept in `Application Support/Muskey/artist-genres.json`: an artist found for 30 days, and an
@@ -14,6 +15,11 @@ actor ArtistGenres {
         /// Nil for an artist that Noiseblend doesn't know.
         var genres: [String]?
         var date: Date
+        /// The artist's pictures, the first one for Singles and the second, when there is one, for Live. Empty for an
+        /// artist whose answer named someone else, or a channel.
+        var pictures: [String]?
+        /// The entry was asked since answers carry pictures. An older entry is asked again.
+        var pictured: Bool?
     }
 
     /// What one request answered: the entry for each name, or nil for a name to ask again later.
@@ -62,6 +68,12 @@ actor ArtistGenres {
         return Set(load()[key]?.genres ?? [])
     }
 
+    /// The addresses of the artist's pictures, or none.
+    nonisolated func pictures(of artist: String) -> [String] {
+        guard let key = Self.key(artist) else { return [] }
+        return load()[key]?.pictures ?? []
+    }
+
     /// Asks Noiseblend about the artists that it wasn't asked about lately, a batch every two seconds. Returns how many
     /// artists got genres. A fill that runs already is left to finish, and the next fill asks about the rest.
     @discardableResult
@@ -73,7 +85,8 @@ actor ArtistGenres {
         var names: [String] = []
         for artist in artists {
             guard let key = Self.key(artist), seen.insert(key).inserted else { continue }
-            if let entry = known[key], now.timeIntervalSince(entry.date) < (entry.genres == nil ? Self.unknownFor : Self.foundFor) { continue }
+            if let entry = known[key], entry.genres == nil || entry.pictured == true,
+               now.timeIntervalSince(entry.date) < (entry.genres == nil ? Self.unknownFor : Self.foundFor) { continue }
             names.append(artist.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         guard !names.isEmpty else { return 0 }
@@ -119,7 +132,12 @@ actor ArtistGenres {
     /// doesn't know, or for one it couldn't ask Spotify about yet when the name is in `retry`.
     static func parse(_ data: Data, names: [String], at date: Date) -> Answer? {
         struct Response: Decodable {
-            struct Artist: Decodable { let genres: [String]? }
+            struct Artist: Decodable {
+                let name: String?
+                let genres: [String]?
+                let followers: Int?
+                let image: String?
+            }
             let artists: [Artist?]
             let retry: [String]?
             let retryAfter: Double?
@@ -131,9 +149,19 @@ actor ArtistGenres {
         var entries: [String: Entry] = [:]
         for (name, artist) in zip(names, response.artists) {
             guard let key = key(name), !later.contains(key) else { continue }
-            entries[key] = Entry(genres: artist.map { ($0.genres ?? []).map { $0.lowercased() } }, date: date)
+            entries[key] = Entry(genres: artist.map { ($0.genres ?? []).map { $0.lowercased() } }, date: date,
+                                 pictures: artist.map { picture($0.image, of: $0.name, genres: $0.genres, followers: $0.followers, asked: name) },
+                                 pictured: true)
         }
         return Answer(entries: entries, retry: retry, retryAfter: response.retryAfter)
+    }
+
+    /// The picture of the artist that Noiseblend answered with, only when it has the name asked for and isn't a channel:
+    /// the lookup goes by name alone, and a wrong face is worse than none.
+    static func picture(_ image: String?, of name: String?, genres: [String]?, followers: Int?, asked: String) -> [String] {
+        guard let image, image.hasPrefix("https://"), let name, LyricsFinder.sameArtist(name, asked) else { return [] }
+        guard !(genres ?? []).isEmpty || (followers ?? 0) >= NoiseblendMatch.channelFollowers else { return [] }
+        return [image]
     }
 
     private func store(_ new: [String: Entry]) {

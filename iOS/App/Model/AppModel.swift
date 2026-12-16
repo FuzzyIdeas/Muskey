@@ -187,6 +187,10 @@ final class Library {
     private var byID: [String: Song] = [:]
     /// The id of the Singles or Live that lists each song in one, by song id, rebuilt with `artists`.
     private var shelfIDs: [String: String] = [:]
+    /// The Singles or Live shelf of each song on one, by the song's id.
+    @ObservationIgnored private(set) var shelves: [String: AlbumShelf] = [:]
+    /// Artists came from Noiseblend, maybe with pictures for the covers that were missing.
+    @ObservationIgnored var picturesCame: (@MainActor () -> Void)?
     /// The songs that are the only one of their album, which the tag editor offers Single, Live and Album for,
     /// rebuilt with `artists`.
     private(set) var aloneIDs: Set<String> = []
@@ -266,6 +270,7 @@ final class Library {
         // Shelves are found among all the songs, hidden ones too, so hiding one song of an album doesn't move the
         // others of it to Singles.
         let shelves = AlbumShelves.shelves(of: shown)
+        self.shelves = shelves
         shelfIDs = shelves.reduce(into: [:]) { ids, entry in
             if let song = byID[entry.key] { ids[entry.key] = AlbumShelves.id(artist: song.artist, shelf: entry.value) }
         }
@@ -274,7 +279,11 @@ final class Library {
         generation += 1
         // The genres of new artists, for the Smart order's albums like the music played lately.
         let names = artists.flatMap(\.albums).filter { !$0.untagged }.map(\.artist)
-        Task { await ArtistGenres.shared.fill(names) }
+        Task { @MainActor in
+            // Artists that came with a picture give their Singles and Live songs without cover art a cover.
+            guard await ArtistGenres.shared.fill(names) > 0 else { return }
+            self.picturesCame?()
+        }
     }
 
     /// A file of the Recordings folder in the iPhone's Muskey folder: a saved recording, or one that a sync brought
@@ -1342,6 +1351,11 @@ final class AppModel {
         studio?.macs = mac
         self.notes = notes
         artwork.mac = mac
+        artwork.library = library
+        library.picturesCame = { [weak self] in
+            self?.artwork.retryMissing()
+            self?.coverEdits += 1
+        }
         player.model = self
         self.voice.model = self
         keys.model = self

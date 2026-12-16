@@ -29,6 +29,8 @@ final class ArtworkStore {
     private var pendingWorn: [String: Task<UIImage?, Never>] = [:]
     private var pendingWornLarge: [String: Task<UIImage?, Never>] = [:]
     weak var mac: MacService?
+    /// The library, whose songs on a Singles or Live shelf show the artist's picture without cover art (`ArtistPicture`).
+    weak var library: Library?
 
     init() {
         Task.detached(priority: .background) { Self.sweepDisk() }
@@ -68,14 +70,18 @@ final class ArtworkStore {
         if let image = large.object(forKey: key as NSString) { return image }
         if missing.contains(key) { return nil }
         if let task = pending[key] { return await task.value }
-        let task = Task { [mac] () -> UIImage? in
+        let task = Task { [mac, shelf = library?.shelves[song.id]] () -> UIImage? in
             if let image = await Self.fromDisk(key: key, pixels: Self.largePixels) { return image }
-            guard let data = await Self.source(of: song, mac: mac) else { return nil }
-            return await Task.detached(priority: .userInitiated) { () -> UIImage? in
-                guard let image = Self.prepared(data) else { return nil }
-                Self.writeToDisk(image, key: key)
-                return image
-            }.value
+            if let data = await Self.source(of: song, mac: mac) {
+                return await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                    guard let image = Self.prepared(data) else { return nil }
+                    Self.writeToDisk(image, key: key)
+                    return image
+                }.value
+            }
+            // The artist's picture isn't kept as the song's cover, so it goes once Noiseblend integration is off.
+            guard let shelf, let data = await Self.picture(of: song, shelf: shelf) else { return nil }
+            return await Task.detached(priority: .userInitiated) { Self.prepared(data) }.value
         }
         pending[key] = task
         let image = await task.value
@@ -86,6 +92,16 @@ final class ArtworkStore {
             missing.insert(key)
         }
         return image
+    }
+
+    /// The covers that were missing are asked for again: the artists' pictures came.
+    func retryMissing() { missing.removeAll() }
+
+    /// The artist's picture for a song of a shelf. The mock draws one for `--artist-pictures`, since tests have no
+    /// network.
+    private static func picture(of song: Song, shelf: AlbumShelf) async -> Data? {
+        if ProcessInfo.processInfo.arguments.contains("--artist-pictures") { return MockArtistPicture.data(artist: song.artist, shelf: shelf) }
+        return await ArtistPicture.data(artist: song.artist, shelf: shelf)
     }
 
     /// The cover's source was asked: the song's file, or a Mac that answers. A cover of a Mac that doesn't answer

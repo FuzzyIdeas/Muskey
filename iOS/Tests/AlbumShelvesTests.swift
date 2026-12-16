@@ -375,4 +375,18 @@ final class AlbumShelvesTests: XCTestCase {
                        ["https://music.youtube.com/browse/MPREb_K8qWMWVqXGi", "https://music.youtube.com/browse/MPREb_OgeEnoHTsCm"])
     }
     #endif
+
+    func testArtistPicturesComeOnlyForTheArtistAsked() throws {
+        // Noiseblend's answers: the artist asked for, another artist of a similar name, and a channel with no genres.
+        let answer = #"{"artists":[{"name":"Mira Vale","genres":["indie folk"],"followers":52000,"image":"https://pictures.example.com/mira"},"#
+            + #"{"name":"Mira Valentine","genres":["pop"],"followers":900000,"image":"https://pictures.example.com/valentine"},"#
+            + #"{"name":"Harbour Radio","genres":[],"followers":800,"image":"https://pictures.example.com/radio"}]}"#
+        let parsed = try XCTUnwrap(ArtistGenres.parse(Data(answer.utf8), names: ["Mira Vale", "Mira Vael", "Harbour Radio"], at: Date()))
+        XCTAssertEqual(parsed.entries["mira vale"]?.pictures, ["https://pictures.example.com/mira"])
+        XCTAssertEqual(parsed.entries["mira vael"]?.pictures, [], "a picture of someone else is never shown")
+        XCTAssertEqual(parsed.entries["harbour radio"]?.pictures, [], "a channel has no artist picture")
+        XCTAssertEqual(parsed.entries["mira vale"]?.pictured, true)
+        // An address that isn't https is left out.
+        XCTAssertEqual(ArtistGenres.picture("http://pictures.example.com/mira", of: "Mira Vale", genres: ["folk"], followers: 1, asked: "Mira Vale"), [])
+    }
 }
