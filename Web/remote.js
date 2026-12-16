@@ -143,9 +143,11 @@
     /**
      * A title or an artist on one line that is too long for its place scrolls sideways, as on the iPhone, so that it
      * can be read whole. It rests at its start for a moment, then scrolls at a steady reading speed until a copy that
-     * follows it reaches the start, and rests again. Every `.song-title` and `.song-artist` on one line is watched, in
-     * the rows that the page adds later as well, and checked again when its width changes. With reduced motion,
-     * nothing scrolls and the text is cut at its end.
+     * follows it reaches the start, and rests again. Only the song that plays scrolls: the Now playing row and the
+     * names beside the record. The rows of a list end in an ellipsis, since many lines scrolling at once are hard to
+     * look at. Each `.song-title` and `.song-artist` on one line outside a list row is watched, also when the page adds
+     * it later, and checked again when its width changes. With reduced motion, nothing scrolls and the text is cut at
+     * its end.
      */
     const MARQUEE_GAP = 40, MARQUEE_SPEED = 32, MARQUEE_REST = 2500, MARQUEE_FADE = 16;
     const marqueeChecks = new Set();
@@ -160,7 +162,9 @@
             else marqueeShown.delete(entry.target);
         }
     });
-    const isMarqueeLine = (element) => element instanceof HTMLElement && element.matches(".song-title, .song-artist");
+    const isMarqueeLine = (element) => element instanceof HTMLElement && element.matches(".song-title, .song-artist")
+        && !element.closest(".song-row:not(#now)");
+    const marqueeLines = (root) => [...root.querySelectorAll(".song-title, .song-artist")].filter(isMarqueeLine);
 
     /** Sets the text of a line that may scroll, leaving it alone when it already shows that text, so that a state
      * that comes every second doesn't start its scroll over. */
@@ -247,14 +251,14 @@
             const target = mutation.target instanceof HTMLElement ? mutation.target : mutation.target.parentElement;
             const line = target?.closest(".song-title, .song-artist");
             // The page's own change, not the scroll that drawMarquee set up.
-            if (line && !line.querySelector(":scope > .marquee-text")) {
+            if (line && isMarqueeLine(line) && !line.querySelector(":scope > .marquee-text")) {
                 resetMarquee(line);
                 watchMarquee(line);
             }
             for (const node of mutation.addedNodes) {
                 if (!(node instanceof HTMLElement)) continue;
                 if (isMarqueeLine(node)) watchMarquee(node);
-                node.querySelectorAll(".song-title, .song-artist").forEach(watchMarquee);
+                marqueeLines(node).forEach(watchMarquee);
             }
             // A list that is drawn again drops its old rows, which stop being watched.
             for (const node of mutation.removedNodes) {
@@ -268,7 +272,7 @@
             }
         }
     }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-    document.querySelectorAll(".song-title, .song-artist").forEach(watchMarquee);
+    marqueeLines(document).forEach(watchMarquee);
 
     // The stems in the order of the HUD, with its symbols, and the tone of each orb in OKLCH in dark and light mode, as
     // in the iPhone app and the Mac HUD.
