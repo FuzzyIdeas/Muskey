@@ -918,6 +918,19 @@ struct LibraryArtist: Identifiable, Equatable {
             menu.items.last?.keyEquivalentModifierMask = .command
         }
         item("Show in Finder", #selector(CabinetMenuTarget.showInFinder))
+        // An album added from a playlist link can get the songs added to the playlist later.
+        if !recording, let link = album.source, PlaylistFeed.playlistID(of: link) != nil,
+           PlaylistSyncer.relativeFolder(of: album.songs.map(\.url)) != nil
+        {
+            let syncer = PlaylistSyncer.shared
+            menu.addItem(.separator())
+            item("Sync with Playlist", #selector(CabinetMenuTarget.toggleSync))
+            menu.items.last?.state = syncer.playlist(link) != nil ? .on : .off
+            if syncer.playlist(link) != nil {
+                item("Sync Now", #selector(CabinetMenuTarget.syncNow))
+                menu.items.last?.isEnabled = !syncer.isSyncing(link)
+            }
+        }
         if !recording, let openIn = OutLinkMenu.item(OpenIn.album(album)) {
             menu.addItem(.separator())
             menu.addItem(openIn)
@@ -969,6 +982,23 @@ private final class CabinetMenuTarget: NSObject {
     @objc func addToQueue() { MainActor.assumeIsolated { model?.queue(album, false) } }
     @objc func showInFinder() { NSWorkspace.shared.activateFileViewerSelecting(Array(album.urls.prefix(1))) }
     @objc func editTags() { MainActor.assumeIsolated { model?.editTags(album) } }
+    @objc func toggleSync() {
+        MainActor.assumeIsolated {
+            guard let link = album.source, let folder = PlaylistSyncer.relativeFolder(of: album.songs.map(\.url)) else { return }
+            if PlaylistSyncer.shared.playlist(link) != nil {
+                PlaylistSyncer.shared.disable(link: link)
+            } else {
+                PlaylistSyncer.shared.enable(link: link, album: album.title, artist: album.artist, folder: folder, shown: true)
+            }
+        }
+    }
+
+    @objc func syncNow() {
+        MainActor.assumeIsolated {
+            guard let link = album.source else { return }
+            PlaylistSyncer.shared.sync(link, shown: true)
+        }
+    }
 }
 
 // MARK: Flow

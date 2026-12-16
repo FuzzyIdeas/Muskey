@@ -71,6 +71,17 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "PlaylistSync")
     /// The synced playlist of the album in `folder`, a path inside the synced folder.
     func playlist(folder: String) -> PlaylistSync? { playlists.first { $0.folder == folder } }
 
+    /// The path inside the synced folder of the one folder that holds every song of an album, nil for an album whose
+    /// songs are elsewhere or in several folders.
+    static func relativeFolder(of songs: [URL]) -> String? {
+        guard let root = (testRoot ?? WebSync.folder)?.resolvingSymlinksInPath().standardizedFileURL.path,
+              let first = songs.first?.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path,
+              first.hasPrefix(root + "/"),
+              songs.allSatisfy({ $0.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == first })
+        else { return nil }
+        return String(first.dropFirst(root.count + 1))
+    }
+
     /// The album's folder on the Mac.
     func folder(of playlist: PlaylistSync) -> URL? {
         guard let root = Self.testRoot ?? WebSync.folder else { return nil }
