@@ -533,8 +533,8 @@ actor WebLibrary {
         load()
         if let data = covers[album.id] { return data }
         if let data = await cover(key: album.id, from: album.songs.map(\.url).filter { tags[$0.path]?.cover == true }) { return data }
-        // A Singles or Live shelf without cover art shows the artist's picture, which isn't kept with the covers, so it
-        // goes once Noiseblend integration is off.
+        // A Singles or Live shelf without cover art shows the artist's picture, which isn't kept with the covers read
+        // from the files, so the next cover asked for after Noiseblend integration is turned off has none.
         guard let shelf = album.shelf else { return nil }
         return await ArtistPicture.data(artist: album.artist, shelf: shelf)
     }

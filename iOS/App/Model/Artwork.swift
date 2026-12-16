@@ -31,6 +31,9 @@ final class ArtworkStore {
     weak var mac: MacService?
     /// The library, whose songs on a Singles or Live shelf show the artist's picture without cover art (`ArtistPicture`).
     weak var library: Library?
+    /// The artists' pictures at both sizes, by shelf and artist: every song of a shelf without cover art shows the same
+    /// one, so it is decoded once and kept in the covers' caches at no cost.
+    private var pictures: [String: (large: UIImage, small: UIImage)] = [:]
 
     init() {
         Task.detached(priority: .background) { Self.sweepDisk() }
@@ -57,7 +60,10 @@ final class ArtworkStore {
     }
 
     /// The large cover, when it is in memory already.
-    func cached(_ song: Song) -> UIImage? { large.object(forKey: song.coverID as NSString) }
+    func cached(_ song: Song) -> UIImage? {
+        forgetPicturesIfOff()
+        return large.object(forKey: song.coverID as NSString)
+    }
 
     /// The small cover, or the large one, when either is in memory already.
     func cachedThumbnail(_ song: Song) -> UIImage? {
@@ -66,6 +72,7 @@ final class ArtworkStore {
 
     /// The cover at up to `largePixels`, for the record, the lock screen and CarPlay.
     func image(for song: Song) async -> UIImage? {
+        forgetPicturesIfOff()
         let key = song.coverID
         if let image = large.object(forKey: key as NSString) { return image }
         if missing.contains(key) { return nil }
@@ -79,15 +86,15 @@ final class ArtworkStore {
                     return image
                 }.value
             }
-            // The artist's picture isn't kept as the song's cover, so it goes once Noiseblend integration is off.
-            guard let shelf, let data = await Self.picture(of: song, shelf: shelf) else { return nil }
-            return await Task.detached(priority: .userInitiated) { Self.prepared(data) }.value
+            // The artist's picture isn't written to disk as the song's cover (see `forgetPicturesIfOff`).
+            guard let shelf else { return nil }
+            return await self.picture(of: song, shelf: shelf)?.large
         }
         pending[key] = task
         let image = await task.value
         pending[key] = nil
         if let image {
-            large.setObject(image, forKey: key as NSString, cost: Self.cost(of: image))
+            large.setObject(image, forKey: key as NSString, cost: picture(image) == nil ? Self.cost(of: image) : 0)
         } else if asked(song) {
             missing.insert(key)
         }
@@ -97,9 +104,38 @@ final class ArtworkStore {
     /// The covers that were missing are asked for again: the artists' pictures came.
     func retryMissing() { missing.removeAll() }
 
-    /// The artist's picture for a song of a shelf. The mock draws one for `--artist-pictures`, since tests have no
-    /// network.
-    private static func picture(of song: Song, shelf: AlbumShelf) async -> Data? {
+    /// Noiseblend integration was turned off: the songs that showed an artist's picture show none.
+    private func forgetPicturesIfOff() {
+        guard !pictures.isEmpty, !OnlineLinks.allowed else { return }
+        pictures.removeAll()
+        large.removeAllObjects()
+        small.removeAllObjects()
+        worn.removeAllObjects()
+        wornLarge.removeAllObjects()
+    }
+
+    /// The artist's picture for a song of a shelf, at both sizes.
+    private func picture(of song: Song, shelf: AlbumShelf) async -> (large: UIImage, small: UIImage)? {
+        let key = shelf.rawValue + "|" + song.artist.lowercased()
+        if let made = pictures[key] { return made }
+        guard let data = await Self.pictureData(of: song, shelf: shelf),
+              let made = await Task.detached(priority: .userInitiated, operation: { () -> (large: UIImage, small: UIImage)? in
+                  guard let large = Self.prepared(data), let cg = large.cgImage else { return nil }
+                  return (large, UIImage(cgImage: Self.scaled(cg, to: Self.smallPixels, redraw: false)))
+              }).value
+        else { return nil }
+        if pictures.count >= 40 { pictures.removeAll() }
+        pictures[key] = made
+        return made
+    }
+
+    /// The artist's picture that the large image is, if it is one.
+    private func picture(_ image: UIImage) -> (large: UIImage, small: UIImage)? {
+        pictures.values.first { $0.large === image }
+    }
+
+    /// The mock draws an artist's picture for `--artist-pictures`, since tests have no network.
+    private static func pictureData(of song: Song, shelf: AlbumShelf) async -> Data? {
         if ProcessInfo.processInfo.arguments.contains("--artist-pictures") { return MockArtistPicture.data(artist: song.artist, shelf: shelf) }
         return await ArtistPicture.data(artist: song.artist, shelf: shelf)
     }
@@ -114,20 +150,25 @@ final class ArtworkStore {
 
     /// The cover at up to `smallPixels`, for song rows, album sleeves and the mini player.
     func thumbnail(for song: Song) async -> UIImage? {
+        forgetPicturesIfOff()
         let key = song.coverID
         if let image = small.object(forKey: key as NSString) { return image }
         if missing.contains(key) { return nil }
         if let task = pendingSmall[key] { return await task.value }
         let task = Task { () -> UIImage? in
             if let image = await Self.fromDisk(key: key, pixels: Self.smallPixels) { return image }
-            // Not on disk yet: the large cover is made first, which writes it there.
+            // Not on disk yet: the large cover is made first, which writes it there. An artist's picture has its own small one.
             guard let large = await self.image(for: song) else { return nil }
+            if let picture = self.picture(large) { return picture.small }
             return await Self.fromDisk(key: key, pixels: Self.smallPixels) ?? large
         }
         pendingSmall[key] = task
         let image = await task.value
         pendingSmall[key] = nil
-        if let image { small.setObject(image, forKey: key as NSString, cost: Self.cost(of: image)) }
+        if let image {
+            let shared = pictures.values.contains { $0.small === image }
+            small.setObject(image, forKey: key as NSString, cost: shared ? 0 : Self.cost(of: image))
+        }
         return image
     }
 

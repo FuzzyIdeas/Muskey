@@ -511,7 +511,8 @@ struct LibraryArtist: Identifiable, Equatable {
             let artists = grouped.filter { !$0.untagged }.map(\.artist)
             Task { @MainActor [weak self] in
                 // Artists that came with a picture give their shelves without cover art a cover.
-                if await ArtistGenres.shared.fill(artists) > 0 { self?.covers.retryMissing() }
+                guard await ArtistGenres.shared.fill(artists) > 0, let self else { return }
+                covers.retryShelves(shown, around: flow.front, riffles: riffles)
             }
         }
         setArtists(Self.sorted(Self.artists(of: grouped), by: artistOrder))
@@ -1400,6 +1401,18 @@ private final class CabinetTicker: NSObject {
     func retryMissing() {
         missing.removeAll()
         tilesMissing.removeAll()
+    }
+
+    /// The artists' pictures came, which give Singles and Live without cover art a cover: their sleeves and tiles on screen
+    /// are made again, and their spines the next time they show.
+    func retryShelves(_ albums: [MacAlbum], around front: Int, riffles: Bool) {
+        retryMissing()
+        let shelves = albums.filter { $0.shelf != nil && !$0.untagged }
+        for album in shelves {
+            if spines[album.id] == nil { spinesAsked.remove(album.id) }
+            if tilesShown.contains(album.id), tiles[album.id] == nil { requestTile(album) }
+        }
+        if riffles { request(albums, around: front) }
     }
 
     private func keep(_ sleeve: NSImage, _ label: NSImage, for id: String) {
