@@ -81,6 +81,11 @@ private struct SongsFaceContent: View {
                 set: { if $0 == nil { state.expandedAlbumID = nil } })
     }
 
+    /// No songs and nothing playing: the ways to add songs fill the face, until the search bar opens.
+    private var empty: Bool {
+        model.library.allSongs.isEmpty && state.nowPlaying == nil && state.query.isEmpty && !state.searching
+    }
+
     var body: some View {
         let riffle = riffle
         NavigationStack(path: $state.path) {
@@ -88,6 +93,8 @@ private struct SongsFaceContent: View {
                 if riffle, state.query.isEmpty {
                     let (shelf, albums) = state.shelvedAlbums()
                     SongsSleeveFlow(albums: shelf + albums, shelf: shelf.count, state: state)
+                } else if empty {
+                    SongsEmpty(state: state)
                 } else {
                     SongsList(state: state)
                 }
@@ -198,17 +205,6 @@ private struct SongsList: View {
         List {
             if !state.query.isEmpty {
                 SongsSearchSections(state: state)
-            } else if library.allSongs.isEmpty, state.nowPlaying == nil {
-                Section {
-                    Text("Add songs to On My iPhone › Muskey in the Files app")
-                        .font(Theme.font(15))
-                        .foregroundStyle(Theme.muted.opacity(0.7))
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 24)
-                        .accessibilityIdentifier("empty-line")
-                }
-                .listRowBackground(Color.clear)
             } else {
                 nowPlayingSection
                 queueSection

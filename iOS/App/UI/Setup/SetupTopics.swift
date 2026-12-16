@@ -103,15 +103,7 @@ struct SetupPhoneTopic: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @State private var choosing = false
-    @State private var status: CopyStatus?
-    /// The folder of the last copy, which Retry copies again.
-    @State private var picked: URL?
-
-    enum CopyStatus: Equatable {
-        case copying(FolderImport.Progress)
-        case added(Int)
-        case failed(FolderImport.Failure)
-    }
+    @State private var copy = FolderCopy()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -121,30 +113,82 @@ struct SetupPhoneTopic: View {
                     Haptics.tap()
                     choosing = true
                 }
-                .disabled(copying)
+                .disabled(copy.copying)
                 .accessibilityIdentifier("setup-choose-folder")
                 SongsCapsuleButton(title: "Open Files", tint: Theme.fill, textColor: Theme.ink, height: 40) {
-                    if let url = URL(string: "shareddocuments://" + Library.folder.path) { openURL(url) }
+                    FolderCopy.openFiles(openURL)
                 }
                 .accessibilityIdentifier("setup-open-files")
             }
-            if let status { statusRow(status) }
+            if copy.status != nil { FolderCopyStatus(copy: copy) }
         }
-        .animation(.snappy(duration: 0.25), value: status)
+        .animation(.snappy(duration: 0.25), value: copy.status)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
             guard case let .success(folder) = result else { return }
-            copy(folder)
+            copy.copy(folder, model: model)
         }
     }
+}
 
-    private var copying: Bool {
+/// A copy of a folder chosen in Files into the Muskey folder, and how far it got, for the setup page and the empty
+/// songs face.
+@MainActor @Observable final class FolderCopy {
+    enum Status: Equatable {
+        case copying(FolderImport.Progress)
+        case added(Int)
+        case failed(FolderImport.Failure)
+    }
+
+    var status: Status?
+    /// The folder of the last copy, which Retry copies again.
+    private(set) var picked: URL?
+
+    var copying: Bool {
         if case .copying = status { return true }
         return false
     }
 
-    @ViewBuilder private func statusRow(_ status: CopyStatus) -> some View {
+    /// Shows the Muskey folder in the Files app.
+    static func openFiles(_ openURL: OpenURLAction) {
+        if let url = URL(string: "shareddocuments://" + Library.folder.path) { openURL(url) }
+    }
+
+    func copy(_ folder: URL, model: AppModel) {
+        picked = folder
+        status = .copying(FolderImport.Progress(done: 0, total: 0))
+        let root = Library.folder
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                Result {
+                    try FolderImport.copy(folder, into: root) { progress in
+                        Task { @MainActor [weak self] in
+                            guard let self, case .copying = self.status else { return }
+                            self.status = .copying(progress)
+                        }
+                    }
+                }
+            }.value
+            switch result {
+            case let .success(count):
+                Haptics.flip()
+                status = .added(count)
+                await model.library.scanLocal()
+            case let .failure(error):
+                Haptics.tap()
+                status = .failed(error as? FolderImport.Failure ?? .unreadable)
+            }
+        }
+    }
+}
+
+/// The pill of a folder copy: its progress, the songs it added, or why it failed with Retry, and an ✕ after a failure.
+struct FolderCopyStatus: View {
+    let copy: FolderCopy
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
         HStack(spacing: 8) {
-            switch status {
+            switch copy.status {
             case let .copying(progress):
                 Pill(text: "Copying \(spacedCount(progress.done)) of \(spacedCount(progress.total))", tint: Theme.honeyTint, textColor: Theme.honeyText)
                     .accessibilityIdentifier("setup-copy-status")
@@ -159,37 +203,13 @@ struct SetupPhoneTopic: View {
                 } else {
                     Pill(text: "Copy failed", tint: Theme.redTint, textColor: Theme.redText)
                         .accessibilityIdentifier("setup-copy-status")
-                    if let picked {
-                        SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { copy(picked) }
+                    if let picked = copy.picked {
+                        SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { copy.copy(picked, model: model) }
                     }
                 }
-                SongsDismissButton { self.status = nil }
-            }
-        }
-    }
-
-    private func copy(_ folder: URL) {
-        picked = folder
-        status = .copying(FolderImport.Progress(done: 0, total: 0))
-        let root = Library.folder
-        Task {
-            let result = await Task.detached(priority: .userInitiated) {
-                Result {
-                    try FolderImport.copy(folder, into: root) { progress in
-                        Task { @MainActor in
-                            if case .copying = status { status = .copying(progress) }
-                        }
-                    }
-                }
-            }.value
-            switch result {
-            case let .success(count):
-                Haptics.flip()
-                status = .added(count)
-                await model.library.scanLocal()
-            case let .failure(error):
-                Haptics.tap()
-                status = .failed(error as? FolderImport.Failure ?? .unreadable)
+                SongsDismissButton { copy.status = nil }
+            case nil:
+                EmptyView()
             }
         }
     }

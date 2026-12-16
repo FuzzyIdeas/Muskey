@@ -1146,7 +1146,7 @@ final class SongsPageTests: SongsFaceTestCase {
 
     func testNoMiniPlayerWithNothingLoaded() {
         launch("empty")
-        XCTAssertTrue(app.staticTexts["Add songs to On My iPhone › Muskey in the Files app"].appears(within: 4))
+        XCTAssertTrue(app.staticTexts["empty-line"].appears(within: 4))
         XCTAssertFalse(app.buttons["miniPlayer"].exists)
     }
 
@@ -1939,7 +1939,11 @@ final class SongsPhoneLinkTests: SongsFaceTestCase {
 
     func testEmptyStateSaysWhatToDo() {
         launch("empty")
-        XCTAssertTrue(app.staticTexts["Add songs to On My iPhone › Muskey in the Files app"].appears(within: 4))
+        XCTAssertTrue(app.staticTexts["empty-line"].appears(within: 4))
+        XCTAssertTrue(app.buttons["empty-choose-folder"].exists)
+        // Add a Link opens the search bar, where a link can be pasted.
+        app.buttons["empty-add-link"].tap()
+        XCTAssertTrue(app.textFields["search"].appears(within: 3))
         shot("empty")
     }
 }

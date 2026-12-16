@@ -113,7 +113,7 @@ struct SongsRecord: View {
 }
 
 /// The small record's vinyl, grooves and label, drawn like the web remote's `.record`.
-private struct SongsDisc: View, Equatable {
+struct SongsDisc: View, Equatable {
     let size: CGFloat
     let image: UIImage?
 
