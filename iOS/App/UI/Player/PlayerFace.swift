@@ -260,9 +260,7 @@ struct KeyChangeRow: View {
         HStack(spacing: 8) {
             if changed {
                 ResetButton(label: "Reset key", size: large ? 40 : 28) {
-                    ui.relative = false
-                    ui.ringRelatives = false
-                    player.resetKey()
+                    ui.resetKey(player)
                     Haptics.tick()
                 }
                 .accessibilityIdentifier("resetKey")
@@ -304,7 +302,10 @@ struct KeyChangeRow: View {
         .padding(.horizontal, large ? 18 : 9)
         .frame(height: large ? 44 : 24)
         .background(changed ? Theme.honeyTint : Theme.fill, in: .capsule)
+        .contentShape(.capsule)
+        .contextMenu { KeyMenuItems(ui: ui) }
         .accessibilityElement(children: .combine)
+        .keyMenuActions(ui: ui)
         .accessibilityIdentifier("keyPill")
     }
 }

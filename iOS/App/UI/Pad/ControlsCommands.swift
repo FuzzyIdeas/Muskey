@@ -29,11 +29,12 @@ private struct ControlsMenu: View {
             Button(player.isPlaying ? "Pause" : "Play") { player.togglePlay() }
                 .keyboardShortcut(.space, modifiers: [])
                 .disabled(none)
+            // The plain arrows change the key, as on the Mac, so the seek keys take Shift.
             Button("Back 5 seconds") { player.skip(-5) }
-                .keyboardShortcut(.leftArrow, modifiers: [])
+                .keyboardShortcut(.leftArrow, modifiers: .shift)
                 .disabled(none)
             Button("Forward 5 seconds") { player.skip(5) }
-                .keyboardShortcut(.rightArrow, modifiers: [])
+                .keyboardShortcut(.rightArrow, modifiers: .shift)
                 .disabled(none)
             Button("Previous song") { Task { await player.previous() } }
                 .keyboardShortcut("p", modifiers: [])
@@ -43,11 +44,17 @@ private struct ControlsMenu: View {
                 .disabled(none || !player.hasNext)
             Divider()
             Button("Key up") { player.setSemitones(player.semitones + 1) }
-                .keyboardShortcut(.upArrow, modifiers: [])
+                .keyboardShortcut(.rightArrow, modifiers: [])
                 .disabled(none || player.semitones >= 12)
             Button("Key down") { player.setSemitones(player.semitones - 1) }
-                .keyboardShortcut(.downArrow, modifiers: [])
+                .keyboardShortcut(.leftArrow, modifiers: [])
                 .disabled(none || player.semitones <= -12)
+            Button("Octave up") { player.shiftOctave(1) }
+                .keyboardShortcut(.upArrow, modifiers: [])
+                .disabled(!player.canShiftOctave(1))
+            Button("Octave down") { player.shiftOctave(-1) }
+                .keyboardShortcut(.downArrow, modifiers: [])
+                .disabled(!player.canShiftOctave(-1))
             Button("Reset key") { player.resetKey() }
                 .keyboardShortcut(.delete, modifiers: [])
                 .disabled(none || player.semitones == 0)

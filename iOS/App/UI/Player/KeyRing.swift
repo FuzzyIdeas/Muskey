@@ -14,6 +14,9 @@ struct KeyRing: View {
     let ui: PlayerUI
     let size: CGFloat
     @State private var drag: RingDrag?
+    /// A finger is on the ring. The key's menu cancels the touch without an end, which leaves the pressed slice lit
+    /// until this goes back to false.
+    @GestureState private var touching = false
 
     private var unit: CGFloat { size / 306 }
 
@@ -57,7 +60,12 @@ struct KeyRing: View {
         }
         .frame(width: size, height: size)
         .contentShape(Annulus(inner: 111 * unit, outer: 155 * unit), eoFill: true)
-        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local).onChanged(changed).onEnded(ended))
+        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local).updating($touching) { _, touching, _ in touching = true }
+            .onChanged(changed).onEnded(ended))
+        .onChange(of: touching) { _, touching in if !touching { drag = nil } }
+        // A long press opens the key's menu instead of picking the key under the finger.
+        .contentShape(.contextMenuPreview, Annulus(inner: 111 * unit, outer: 155 * unit), eoFill: true)
+        .contextMenu { KeyMenuItems(ui: ui) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Key")
         .accessibilityValue(accessibilityValue)
@@ -69,6 +77,7 @@ struct KeyRing: View {
             @unknown default: break
             }
         }
+        .keyMenuActions(ui: ui)
     }
 
     private var accessibilityValue: String {
@@ -85,7 +94,11 @@ struct KeyRing: View {
         var start: CGPoint
         var pressed: Int?
         var mode = Mode.pending
+        var began = Date()
     }
+
+    /// A touch held this long opens the key's menu, so its end never picks a key.
+    private static let hold: TimeInterval = 0.45
 
     /// The angle of a point clockwise from the top, from −π to π.
     private func angle(of point: CGPoint) -> Double {
@@ -122,7 +135,7 @@ struct KeyRing: View {
 
     private func ended(_ value: DragGesture.Value) {
         defer { drag = nil }
-        guard let current = drag, current.mode == .pending, !ui.pinching else { return }
+        guard let current = drag, current.mode == .pending, !ui.pinching, Date().timeIntervalSince(current.began) < Self.hold else { return }
         select(slot(at: current.start))
     }
 
@@ -143,6 +156,80 @@ struct KeyRing: View {
         guard model.player.originalKey != nil else { return }
         ui.ringRelatives.toggle()
         Haptics.tick()
+    }
+}
+
+/// The key's menu, which a long press on the ring, on the key pill or on the key between Key down and Key up opens: an
+/// octave up or down, the relative of the key that plays (which the flick on the ring also picks), and the song's key.
+struct KeyMenuItems: View {
+    @Environment(AppModel.self) private var model
+    let ui: PlayerUI
+
+    var body: some View {
+        let player = model.player
+        Button("Octave up", systemImage: "arrow.up") {
+            player.shiftOctave(1)
+            Haptics.tick()
+        }
+        .disabled(!player.canShiftOctave(1))
+        Button("Octave down", systemImage: "arrow.down") {
+            player.shiftOctave(-1)
+            Haptics.tick()
+        }
+        .disabled(!player.canShiftOctave(-1))
+        if let key = player.originalKey {
+            let heard = KeySpelling.heard(key, shift: player.semitones, relative: ui.relative)
+            Button {
+                ui.toggleRelative()
+                Haptics.tick()
+            } label: {
+                Text("Relative key")
+                Text(KeySpelling.spoken(heard.relative))
+                Image(systemName: "arrow.left.arrow.right")
+            }
+        }
+        Divider()
+        Button {
+            ui.resetKey(player)
+            Haptics.tick()
+        } label: {
+            Text("Reset key")
+            if let key = player.originalKey { Text(KeySpelling.spoken(key)) }
+            Image(systemName: "arrow.counterclockwise")
+        }
+        .disabled(player.semitones == 0 && !ui.relative)
+    }
+}
+
+extension View {
+    /// The key's menu as VoiceOver actions, which have no long press.
+    func keyMenuActions(ui: PlayerUI) -> some View { modifier(KeyMenuActions(ui: ui)) }
+}
+
+private struct KeyMenuActions: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let ui: PlayerUI
+
+    func body(content: Content) -> some View {
+        let player = model.player
+        content
+            .accessibilityAction(named: "Octave up") { player.shiftOctave(1) }
+            .accessibilityAction(named: "Octave down") { player.shiftOctave(-1) }
+            .accessibilityAction(named: "Relative key") { if player.originalKey != nil { ui.toggleRelative() } }
+    }
+}
+
+extension PlayerUI {
+    /// The key that plays named in the other mode, and the ring with it. The notes stay the same.
+    func toggleRelative() {
+        relative.toggle()
+        ringRelatives = relative
+    }
+
+    func resetKey(_ player: Player) {
+        relative = false
+        ringRelatives = false
+        player.resetKey()
     }
 }
 

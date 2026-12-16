@@ -2841,20 +2841,36 @@
         let start = null;
         let flicked = 0;
         let pressed = null;
+        // A touch held still opens the key's menu, and its end picks nothing.
+        let holdTimer = 0;
+        let held = false;
         const release = () => {
             pressed?.classList.remove("down");
             pressed = null;
+            clearTimeout(holdTimer);
         };
         ring.addEventListener("pointerdown", (event) => {
             const slot = event.target.closest(".rk");
             if (!event.isPrimary || !slot) return;
             start = { x: event.clientX, y: event.clientY, id: event.pointerId };
+            held = false;
             pressed = $("ring-labels").children[Number(slot.dataset.step)];
             pressed?.classList.add("down");
+            clearTimeout(holdTimer);
+            holdTimer = setTimeout(() => {
+                if (!start) return;
+                held = true;
+                const { x, y } = start;
+                start = null;
+                release();
+                navigator.vibrate?.(10);
+                openKeyMenu(x, y);
+            }, 450);
         });
         ring.addEventListener("pointermove", (event) => {
             if (!start || event.pointerId !== start.id) return;
             const dx = event.clientX - start.x, dy = event.clientY - start.y;
+            if (Math.hypot(dx, dy) >= 10) clearTimeout(holdTimer);
             if (Math.abs(dy) < 18 || Math.abs(dy) < Math.abs(dx) * 1.4) return;
             start = null;
             flicked = Date.now();
@@ -2869,11 +2885,100 @@
         };
         ring.addEventListener("pointerup", end);
         ring.addEventListener("pointercancel", end);
+        // A right click, and a long press where the browser sends one, opens the menu too.
+        ring.addEventListener("contextmenu", (event) => {
+            event.preventDefault();
+            if (held) return;
+            held = true;
+            start = null;
+            release();
+            openKeyMenu(event.clientX, event.clientY);
+        });
         ring.addEventListener("click", (event) => {
             const slot = event.target.closest(".rk");
+            if (held) {
+                held = false;
+                return;
+            }
             if (!slot || Date.now() - flicked < 500) return;
             setKey(Number(slot.dataset.offset), ringRelatives);
         });
+    }
+
+    /** The key's menu, under a long press on the ring or on the key pill. */
+    let keyMenu = null;
+
+    /** "A minor", as a menu row writes a key under its name. */
+    const longKeyName = (key) => `${tonic(key)} ${key.minor ? "minor" : "major"}`;
+
+    function keyMenuItem(symbolName, title, value, enabled, action) {
+        const item = document.createElement("button");
+        item.type = "button";
+        item.setAttribute("role", "menuitem");
+        item.disabled = !enabled;
+        const text = document.createElement("span");
+        text.className = "grow key-menu-text";
+        const name = document.createElement("span");
+        name.textContent = title;
+        text.append(name);
+        if (value) {
+            const under = document.createElement("span");
+            under.className = "key-menu-value";
+            under.textContent = value;
+            text.append(under);
+        }
+        item.append(icon(symbolName), text);
+        item.onclick = () => {
+            keyMenu.hidePopover();
+            action();
+            navigator.vibrate?.(10);
+        };
+        return item;
+    }
+
+    /**
+     * An octave up or down, while the key stays within an octave of the song's key as on the Mac, the relative of the
+     * key that plays (which a flick on the ring also picks), and the song's key.
+     */
+    function openKeyMenu(x, y) {
+        if (!state) return;
+        if (!keyMenu) {
+            keyMenu = document.createElement("div");
+            keyMenu.className = "menu key-menu";
+            keyMenu.popover = "auto";
+            keyMenu.setAttribute("role", "menu");
+            keyMenu.setAttribute("aria-label", "Key");
+            keyMenu.addEventListener("keydown", (event) => {
+                const items = [...keyMenu.querySelectorAll("button:not(:disabled)")];
+                const index = items.indexOf(document.activeElement);
+                const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: items.length - 1 }[event.key];
+                if (next === undefined) return;
+                event.preventDefault();
+                items[Math.max(0, Math.min(items.length - 1, next))]?.focus({ preventScroll: true });
+            });
+            document.body.append(keyMenu);
+        }
+        if (keyMenu.matches(":popover-open")) keyMenu.hidePopover();
+        const key = original();
+        const items = [
+            keyMenuItem("arrow.up", "Octave up", null, Math.abs(shift + 12) <= 12, () => setKey(shift + 12, relative)),
+            keyMenuItem("arrow.down", "Octave down", null, Math.abs(shift - 12) <= 12, () => setKey(shift - 12, relative)),
+        ];
+        if (key) items.push(keyMenuItem("arrow.left.arrow.right", "Relative key", longKeyName(relativeOf(heardOf(key, shift, relative))), true, () => setKey(shift, !relative)));
+        const line = document.createElement("div");
+        line.className = "menu-line";
+        line.setAttribute("role", "separator");
+        const reset = keyMenuItem("arrow.counterclockwise", "Reset key", key ? longKeyName(key) : null, shift !== 0 || relative, () => setKey(0, false));
+        keyMenu.replaceChildren(...items, line, reset);
+        // Beside the finger, inside the page's margins, and above it when the menu doesn't fit under it.
+        keyMenu.style.left = "8px";
+        keyMenu.style.top = "8px";
+        keyMenu.showPopover();
+        const { width, height } = keyMenu.getBoundingClientRect();
+        const page = document.documentElement.clientWidth;
+        keyMenu.style.left = `${Math.max(8, Math.min(x - width / 2, page - 8 - width))}px`;
+        keyMenu.style.top = `${y + 16 + height > innerHeight - 8 ? Math.max(8, y - 16 - height) : y + 16}px`;
+        keyMenu.querySelector("button:not(:disabled)")?.focus({ preventScroll: true });
     }
 
     function setKey(newShift, newRelative) {

@@ -1376,6 +1376,14 @@ html[data-song-title="cover"] .repeat-badge { top: 73%; }
 .tag-release[aria-expanded="true"] { background: var(--fill-2); color: var(--ink); }
 /* The menus open in the top layer, so the rounded block of the fields doesn't cut them off. */
 .menu.tag-release-menu, .menu.tag-suggest-menu { position: fixed; inset: auto; bottom: auto; left: auto; margin: 0; min-width: 190px; color: var(--ink); }
+/* The key's menu, which a long press on the ring opens: rows with the key that they pick under their name. */
+.menu.key-menu { position: fixed; inset: auto; right: auto; bottom: auto; margin: 0; min-width: 220px; color: var(--ink); }
+.menu.key-menu button { min-height: 50px; padding: 6px 12px; font-size: 16px; }
+.menu.key-menu button:disabled { opacity: 0.4; }
+.menu.key-menu .icon { width: 18px; height: 18px; color: var(--muted); }
+.key-menu-text { display: grid; gap: 1px; min-width: 0; }
+.key-menu-value { font-size: 13px; font-weight: 500; color: var(--muted); }
+.menu-line { height: 0.5px; margin: 4px 12px; background: var(--sep); }
 .menu.tag-release-menu button { min-height: 44px; font-size: 16px; }
 .menu.tag-release-menu .icon:not(.check) { width: 18px; height: 18px; color: var(--muted); }
 /* Each suggested value with the names of its sources under it, and a checkmark on the field's value. */

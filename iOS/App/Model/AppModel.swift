@@ -1005,6 +1005,14 @@ final class Player {
 
     // MARK: Changes
 
+    /// An octave up (1) or down (−1) keeps the key within an octave of the song's key, as on the Mac.
+    func canShiftOctave(_ direction: Int) -> Bool { song != nil && abs(semitones + 12 * direction) <= 12 }
+
+    func shiftOctave(_ direction: Int) {
+        guard canShiftOctave(direction) else { return }
+        setSemitones(semitones + 12 * direction)
+    }
+
     func setSemitones(_ value: Int) {
         semitones = max(-12, min(12, value))
         if streaming { model?.sendToMac(.semitones(semitones)) } else { engine.setSemitones(Double(semitones)) }

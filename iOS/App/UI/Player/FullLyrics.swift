@@ -49,12 +49,15 @@ struct KeyStepRow: View {
             Group {
                 SingButton(systemImage: "gobackward.30", label: "Back 30 seconds", identifier: "back30") { player.skip(-30) }
                     .disabled(none)
-                SingButton(systemImage: "minus", label: "Key down", identifier: "keyDown") { step(-1) }
+                // A hold jumps an octave, as ↓ and ↑ do on the Mac, and a tap steps a semitone.
+                SingButton(systemImage: "minus", label: "Key down", identifier: "keyDown", hold: { octave(-1) }) { step(-1) }
                     .disabled(none || player.semitones <= -12)
+                    .accessibilityAction(named: "Octave down") { octave(-1) }
                 KeyCircle(ui: ui)
                     .disabled(none)
-                SingButton(systemImage: "plus", label: "Key up", identifier: "keyUp") { step(1) }
+                SingButton(systemImage: "plus", label: "Key up", identifier: "keyUp", hold: { octave(1) }) { step(1) }
                     .disabled(none || player.semitones >= 12)
+                    .accessibilityAction(named: "Octave up") { octave(1) }
                 SingButton(systemImage: "goforward.30", label: "Forward 30 seconds", identifier: "forward30") { player.skip(30) }
                     .disabled(none)
             }
@@ -66,6 +69,14 @@ struct KeyStepRow: View {
     private func step(_ semitones: Int) {
         let player = model.player
         player.setSemitones(player.semitones + semitones)
+    }
+
+    /// An octave up or down, while the key stays within an octave of the song's key. Past that, the button shakes.
+    private func octave(_ direction: Int) -> Bool {
+        let player = model.player
+        guard player.canShiftOctave(direction) else { return false }
+        player.shiftOctave(direction)
+        return true
     }
 }
 
@@ -81,9 +92,7 @@ private struct KeyCircle: View {
         let heard = player.originalKey.map { KeySpelling.heard($0, shift: player.semitones, relative: ui.relative) }
         Button {
             guard changed else { return }
-            ui.relative = false
-            ui.ringRelatives = false
-            player.resetKey()
+            ui.resetKey(player)
             Haptics.tick()
         } label: {
             VStack(spacing: 0) {
@@ -114,6 +123,8 @@ private struct KeyCircle: View {
             .animation(.snappy(duration: 0.25), value: changed)
         }
         .buttonStyle(PressStyle())
+        .contextMenu { KeyMenuItems(ui: ui) }
+        .keyMenuActions(ui: ui)
         .accessibilityLabel(heard.map { "Key \(KeySpelling.spoken($0))" + (player.semitones != 0 ? ", \(FifthsRing.label(ofShift: player.semitones))" : "") }
             ?? "\(FifthsRing.label(ofShift: player.semitones)) semitones")
         .accessibilityHint(changed ? "Resets the key" : "")
@@ -127,11 +138,21 @@ private struct SingButton: View {
     let systemImage: String
     let label: String
     let identifier: String
+    /// What a hold does instead of the tap, which says whether it did anything.
+    var hold: (() -> Bool)?
     let action: () -> Void
     @Environment(\.isEnabled) private var enabled
+    /// The touch was held, so its end doesn't tap. A new touch clears it, also after a hold that ended off the button.
+    @State private var held = false
+    @GestureState private var pressing = false
+    @State private var shake = 0
 
     var body: some View {
         Button {
+            guard !held else {
+                held = false
+                return
+            }
             action()
             Haptics.tick()
         } label: {
@@ -141,8 +162,18 @@ private struct SingButton: View {
                 .frame(width: Self.size, height: Self.size)
                 .background(Theme.fill, in: .circle)
                 .contentShape(.circle)
+                .keyframeAnimator(initialValue: 0.0, trigger: shake) { view, x in view.offset(x: x) } keyframes: { _ in
+                    KeyframeTrack { SpringKeyframe(5, duration: 0.06); SpringKeyframe(-4, duration: 0.08); SpringKeyframe(0, duration: 0.1) }
+                }
         }
         .buttonStyle(PressStyle())
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).updating($pressing) { now, pressing, _ in pressing = now }
+            .onEnded { _ in
+                guard let hold else { return }
+                held = true
+                if hold() { Haptics.flip() } else { shake += 1 }
+            })
+        .onChange(of: pressing) { _, now in if now { held = false } }
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
     }

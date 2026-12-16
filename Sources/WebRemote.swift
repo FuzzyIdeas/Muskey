@@ -245,6 +245,8 @@ struct WebNotes: Encodable {
         "metronome", "tag", "calendar", "guitars", "arrow.up.right.square", "person.crop.square",
         // The wand of the tag editor that cleans up titles and artists.
         "wand.and.sparkles",
+        // The key's menu on the ring.
+        "arrow.up", "arrow.down", "arrow.left.arrow.right",
     ]
 
     /// The icon of a running app, 96 pixels square. Only running apps, so the page can't ask what else is installed.

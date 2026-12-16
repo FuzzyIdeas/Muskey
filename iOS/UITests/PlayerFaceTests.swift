@@ -393,6 +393,41 @@ final class PlayerLyricsTests: PlayerFaceTestCase {
         waitFor { pill.label.contains("+1") }
     }
 
+    /// Holding Key up under the lyrics jumps an octave, and a tap on Key down still steps one semitone.
+    func testHoldingKeyUpJumpsAnOctave() {
+        launch("--scenario=lyrics")
+        XCTAssertTrue(element("lyrics").appears(within: 4))
+        let pill = element("keyPill")
+        XCTAssertTrue(pill.appears(within: 3))
+        element("keyUp").press(forDuration: 0.9)
+        waitFor { pill.label.contains("+12") }
+        element("keyDown").tap()
+        waitFor { pill.label.contains("+11") }
+    }
+
+    /// A long press on the ring opens the key's menu: Octave up moves the key up 12 semitones, Relative key names it in
+    /// the other mode, and Reset key puts the song's key back.
+    func testKeyMenuOnTheRing() {
+        launch()
+        let ring = element("ring")
+        waitFor { self.value("ring") == "E major, 0" }
+        point(on: ring, slot: 0).press(forDuration: 1.0)
+        let up = app.buttons["Octave up"]
+        XCTAssertTrue(up.appears(within: 3))
+        up.tap()
+        waitFor { self.value("ring") == "E major, +12" }
+        point(on: ring, slot: 0).press(forDuration: 1.0)
+        XCTAssertTrue(app.buttons["Octave down"].appears(within: 3))
+        XCTAssertFalse(app.buttons["Octave up"].isEnabled)
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Relative key'")).firstMatch.tap()
+        waitFor { self.value("ring") == "C♯ minor, +12" }
+        point(on: ring, slot: 0).press(forDuration: 1.0)
+        let reset = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reset key'")).firstMatch
+        XCTAssertTrue(reset.appears(within: 3))
+        reset.tap()
+        waitFor { self.value("ring") == "E major, 0" }
+    }
+
     func testLyricsRetryAfterUnavailable() {
         launch("--scenario=lyrics", "--lyrics-unavailable")
         let retry = element("lyricsRetry")
