@@ -76,6 +76,8 @@ struct SessionExportRequest: Sendable {
     var photos: [String]
     /// The format of the album's tracks. The recording itself stays Apple Lossless.
     var format: SessionFormat
+    /// A new album next to the one saved before, which stays as it is. Save changes then writes the new one.
+    var separate = false
 }
 
 /// What the sleeves draw of a long recording: its kinds and loudness over the whole length, and its parts.
@@ -161,6 +163,15 @@ enum SessionExport {
             let number = String(i + 1)
             return String(repeating: "0", count: max(0, width - number.count)) + number + " " + safeName(name, fallback: "Track \(i + 1)") + "." + ext
         }
+    }
+
+    /// The name of a separate album made of the same recording: "Monday session 2", then "Monday session 3".
+    static func nextName(_ name: String) -> String {
+        let words = name.split(separator: " ")
+        if words.count > 1, let last = words.last, let number = Int(last), number > 0, number < 1000 {
+            return words.dropLast().joined(separator: " ") + " \(number + 1)"
+        }
+        return name + " 2"
     }
 
     /// The default name of the album: "Session 14 December", as the Mac and the iPhone write dates.

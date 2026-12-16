@@ -222,13 +222,13 @@ struct TrackListDisc: View {
                     .frame(width: numbers, alignment: .leading)
                 VStack(alignment: .leading, spacing: 1) {
                     // One size for every row, so a title never wraps differently when it becomes the one that plays.
-                    Marquee {
+                    Marquee(active: current) {
                         Text(song.title)
                             .font(Theme.font(15, current ? .heavy : .semibold))
                             .foregroundStyle(current ? Theme.honeyText : Theme.ink.opacity(0.86))
                     }
                     if artist {
-                        Marquee {
+                        Marquee(active: current) {
                             Text(song.artist)
                                 .font(Theme.font(12, .medium))
                                 .foregroundStyle(Theme.muted.opacity(CoverVeil.mutedOpacity))

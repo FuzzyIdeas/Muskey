@@ -167,8 +167,10 @@ struct SessionAlbumInfo: Equatable, Sendable {
         let open = studio.flatMap { $0.recordingID == session ? $0.hasSave && $0.unsaved : nil }
         if ProcessInfo.processInfo.arguments.contains("--mock") {
             // The mock's session albums have no project; the one of the mock studio's session opens in Edit parts.
+            let held = studio?.recordingID == session ? studio?.sessionAlbum : nil
+            let newest = held.map { $0.name == album.title } ?? true
             return SessionAlbumInfo(id: session == MockRecordingStudio.sessionRow.id ? session : nil, date: album.sessionDate,
-                                    place: "Riverton", marks: 3, unsaved: open ?? false)
+                                    place: "Riverton", marks: newest ? 3 : 0, unsaved: newest && open == true)
         }
         guard let uuid = UUID(uuidString: session) else { return nil }
         let folder = StudioFolders.live.project(uuid)
@@ -177,10 +179,13 @@ struct SessionAlbumInfo: Equatable, Sendable {
             // Without the project, the date that the tracks came to the library.
             return SessionAlbumInfo(id: nil, date: album.sessionDate, marks: 0)
         }
-        let parts = file.album?.tracks.flatMap(\.parts) ?? []
+        // An album that Save as separate album made a newer one next to keeps only the date and Edit parts: Save changes
+        // writes the newer one, and the project keeps the parts of that one only.
+        let newest = file.album.map { newest in album.songs.contains { $0.source.path?.hasPrefix(newest.folder + "/") == true } } ?? false
+        let parts = newest ? file.album?.tracks.flatMap(\.parts) ?? [] : []
         let marks = (file.state.markers ?? []).count { mark in parts.contains { $0.contains(mark.time) } }
         return SessionAlbumInfo(id: session, date: file.created, place: file.album?.place, marks: marks,
-                                unsaved: open ?? (file.unsaved && file.savedFile != nil))
+                                unsaved: newest && (open ?? (file.unsaved && file.savedFile != nil)))
     }
 
     /// How many marks each track holds, by the track's file name.
@@ -194,8 +199,10 @@ struct SessionAlbumInfo: Equatable, Sendable {
         }
         guard let uuid = UUID(uuidString: session) else { return [:] }
         let folder = StudioFolders.live.project(uuid)
+        let paths = album.songs.compactMap(\.source.path)
         return await Task.detached(priority: .utility) { () -> [String: Int] in
-            guard let file = RecordingProjectFile.load(folder), let album = file.album else { return [:] }
+            guard let file = RecordingProjectFile.load(folder), let album = file.album,
+                  paths.contains(where: { $0.hasPrefix(album.folder + "/") }) else { return [:] }
             let markers = file.state.markers ?? []
             return Dictionary(album.tracks.map { track in
                 (track.file, markers.count { mark in track.parts.contains { $0.contains(mark.time) } })

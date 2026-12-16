@@ -635,6 +635,36 @@ struct SessionScreen: View {
         exporting = OpenSheet(name: shownName)
     }
 
+    /// Save as separate album: the Save sheet for a new album, next to the one saved before.
+    private func openSeparate() {
+        Haptics.tap()
+        naming = false
+        exporting = OpenSheet(name: shownName, separate: true)
+    }
+
+    /// The line under the top row in its longest form first: the length, key, tempo, tracks, date and place, then the
+    /// date without its year, then the line without the date and the place.
+    private func infoLines(_ snapshot: SessionSnapshot) -> [String] {
+        let studio = state.studio
+        let tracks = studio.tracks.count
+        let head = [timeText(snapshot.duration), RecordingText.key(studio.key), RecordingText.bpm(studio.bpm),
+                    tracks == 0 ? nil : tracks == 1 ? "1 track" : "\(tracks) tracks"]
+        let date = studio.recordedAt
+        let place = studio.sessionAlbum?.place
+        let forms: [[String?]] = [
+            head + [date.map { SessionExport.shortDate($0, year: true) }, place],
+            head + [date.map { SessionExport.shortDate($0, year: false) }, place],
+            head + [place],
+            head,
+        ]
+        var lines: [String] = []
+        for form in forms {
+            let line = form.compactMap { $0 }.joined(separator: " · ")
+            if !line.isEmpty, !lines.contains(line) { lines.append(line) }
+        }
+        return lines
+    }
+
     /// What the lines draw, with the map that the lines then read from the state.
     private func makeSnapshot() -> SessionSnapshot {
         let studio = state.studio
@@ -654,14 +684,14 @@ struct SessionScreen: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 SessionTopRow(state: state, snapshot: snapshot, name: $name, naming: $naming, close: closeScreen,
-                              info: [timeText(snapshot.duration), RecordingText.key(studio.key), RecordingText.bpm(studio.bpm)]
-                                  .compactMap { $0 }.joined(separator: " · "),
+                              info: infoLines(snapshot),
                               canShare: !studio.tracks.isEmpty, share: {
                                   Haptics.tap()
                                   naming = false
                                   sharing = OpenSheet(name: shownName)
                               }, sidebar: column && !sideways) {
-                    SessionSaveButton(screen: screen, open: openSave) {
+                    SessionSaveButton(screen: screen, open: openSave, openSeparate: studio.sessionAlbum == nil ? nil : openSeparate,
+                                      openLibrary: { if let album = studio.sessionAlbum { showAlbum(album) } }) {
                         naming = false
                         screen.saveChanges(name: shownName)
                     }
@@ -759,7 +789,7 @@ struct SessionScreen: View {
         .tint(Theme.honeyText)
         .sheet(item: $exporting) { sheet in
             SessionExportSheet(studio: studio, initialName: sheet.name, saveRecording: { await screen.save(name: $0) },
-                               close: { exporting = nil }, show: showAlbum)
+                               close: { exporting = nil }, show: showAlbum, separate: sheet.separate)
                 .presentationDragIndicator(.visible)
                 .interactiveDismissDisabled(false)
         }
@@ -789,8 +819,9 @@ struct SessionScreen: View {
             // The covers close first, so the songs face is on screen when the album opens.
             try? await Task.sleep(for: .milliseconds(500))
             model.face = .songs
-            guard let id, let found = model.library.artists.lazy.flatMap(\.albums)
-                .first(where: { found in found.songs.contains { $0.session == id } }) else { return }
+            // The album of that name first, since a separate album holds the same recording.
+            let albums = model.library.artists.flatMap(\.albums).filter { found in found.songs.contains { $0.session == id } }
+            guard id != nil, let found = albums.first(where: { $0.title == album.name }) ?? albums.first else { return }
             SongsState.shared(model: model).reveal(found)
         }
     }
@@ -800,19 +831,23 @@ struct SessionScreen: View {
 private struct OpenSheet: Identifiable {
     let id = UUID()
     let name: String
+    /// Save as separate album.
+    var separate = false
 }
 
 /// ✕ on the left, which closes the recording screen too; the name that Save gives the file, on a faint fill so it
-/// reads as a field, with the length, key and tempo under it; then the sidebar button on an iPad held upright, Share,
-/// and Save on the far right. On an iPhone held sideways the kind pills take the place of the name, so the lines keep
-/// more of the height.
+/// reads as a field, two lines at most and as tall as the buttons; then the sidebar button on an iPad held upright,
+/// Share, and Save on the far right. The length, key, tempo, tracks, date and place go on one line under the row, across
+/// the whole header. On an iPhone held sideways the kind pills take the place of the name and the line, so the lines
+/// keep more of the height.
 private struct SessionTopRow<Save: View>: View {
     let state: SessionState
     let snapshot: SessionSnapshot
     @Binding var name: String
     var naming: FocusState<Bool>.Binding
     let close: () -> Void
-    let info: String
+    /// The line under the row, longest form first.
+    let info: [String]
     let canShare: Bool
     let share: () -> Void
     /// The sidebar button that opens and closes the column of controls, on an iPad held upright.
@@ -820,64 +855,89 @@ private struct SessionTopRow<Save: View>: View {
     @ViewBuilder let save: () -> Save
 
     var body: some View {
-        HStack(spacing: 10) {
-            GlassRoundButton(systemImage: "xmark", label: "Close", action: close)
-                .accessibilityIdentifier("session-close")
-            if state.compact {
-                SessionKinds(state: state, snapshot: snapshot)
-            } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    TextField(state.studio.name, text: $name)
-                        .font(Theme.font(17, .heavy))
-                        .foregroundStyle(Theme.ink)
-                        .lineLimit(1)
-                        .submitLabel(.done)
-                        .focused(naming)
-                        .padding(.horizontal, 8)
-                        .frame(height: 30)
-                        .background(Theme.fill, in: .rect(cornerRadius: 10, style: .continuous))
-                        // A tap anywhere on the fill types the name, not only a tap on its letters.
-                        .contentShape(.rect(cornerRadius: 10))
-                        .onTapGesture { naming.wrappedValue = true }
-                        .accessibilityLabel("Name")
-                        .accessibilityIdentifier("session-name")
-                    Text(info)
-                        .monospacedDigit()
-                        .themeFont(13, .semibold)
-                        .foregroundStyle(Theme.muted)
-                        .lineLimit(1)
-                        .padding(.leading, 8)
-                        .accessibilityIdentifier("session-info")
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                GlassRoundButton(systemImage: "xmark", label: "Close", action: close)
+                    .accessibilityIdentifier("session-close")
+                if state.compact {
+                    SessionKinds(state: state, snapshot: snapshot)
+                } else {
+                    nameField
+                        // The name keeps this much of the row, and Save changes takes its short form when the rest is too narrow.
+                        .frame(minWidth: 110, maxWidth: .infinity, alignment: .leading)
                 }
-                // The name keeps this much of the row, and Save changes takes its short form when the rest is too narrow.
-                .frame(minWidth: 110, maxWidth: .infinity, alignment: .leading)
-            }
-            if sidebar {
-                let open = state.inspectorOpen
-                GlassRoundButton(systemImage: "sidebar.right", label: "Controls", tint: open ? Theme.honeyTint : nil) {
-                    Haptics.tap()
-                    state.inspectorOpen.toggle()
+                if sidebar {
+                    let open = state.inspectorOpen
+                    GlassRoundButton(systemImage: "sidebar.right", label: "Controls", tint: open ? Theme.honeyTint : nil) {
+                        Haptics.tap()
+                        state.inspectorOpen.toggle()
+                    }
+                    .accessibilityAddTraits(open ? .isSelected : [])
+                    .accessibilityIdentifier("session-inspector")
                 }
-                .accessibilityAddTraits(open ? .isSelected : [])
-                .accessibilityIdentifier("session-inspector")
+                GlassRoundButton(systemImage: "square.and.arrow.up", label: "Share", action: share)
+                    .disabled(!canShare)
+                    .opacity(canShare ? 1 : 0.4)
+                    .accessibilityIdentifier("session-share")
+                save()
+                    .layoutPriority(1)
             }
-            GlassRoundButton(systemImage: "square.and.arrow.up", label: "Share", action: share)
-                .disabled(!canShare)
-                .opacity(canShare ? 1 : 0.4)
-                .accessibilityIdentifier("session-share")
-            save()
-                .layoutPriority(1)
+            .frame(height: 52)
+            if !state.compact, !info.isEmpty {
+                // The longest form of the line that fits, and the shortest one cut at its end when none does.
+                ViewThatFits(in: .horizontal) {
+                    ForEach(info.indices, id: \.self) { i in
+                        let line = Text(info[i])
+                            .monospacedDigit()
+                            .themeFont(13, .semibold)
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(1)
+                        if i == info.count - 1 { line } else { line.fixedSize() }
+                    }
+                }
+                .padding(.leading, 4)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("session-info")
+            }
         }
-        .frame(height: 52)
+    }
+
+    private var nameField: some View {
+        TextField(state.studio.name, text: $name, axis: .vertical)
+            .font(Theme.font(16, .heavy))
+            .foregroundStyle(Theme.ink)
+            .lineLimit(1 ... 2)
+            .submitLabel(.done)
+            .focused(naming)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 44)
+            .background(Theme.fill, in: .rect(cornerRadius: 12, style: .continuous))
+            // A tap anywhere on the fill types the name, not only a tap on its letters.
+            .contentShape(.rect(cornerRadius: 12))
+            .onTapGesture { naming.wrappedValue = true }
+            // The field wraps a long name, so Return comes in as a new line: it ends the editing instead.
+            .onChange(of: name) { _, typed in
+                guard typed.contains(where: \.isNewline) else { return }
+                name = typed.filter { !$0.isNewline }
+                naming.wrappedValue = false
+            }
+            .accessibilityLabel("Name")
+            .accessibilityIdentifier("session-name")
     }
 }
 
-/// Save in a honey capsule, which opens the Save sheet. After a Save, with changes since, it reads Save changes and
-/// writes the recording and its album again in one tap, and a long press offers the sheet. Red with Retry after a save
-/// that failed, with an ✕ in its corner to put it back.
+/// Save in a honey capsule, which opens the Save sheet. After a Save, with changes since, it reads Save changes on two
+/// lines and writes the recording and its album again in one tap; a long press offers the sheet with other settings, and
+/// the sheet for a separate album. Once Save changes wrote the album, it reads Open in library until the next change.
+/// Red with Retry after a save that failed, with an ✕ in its corner to put it back.
 private struct SessionSaveButton: View {
     let screen: RecordingScreenState
     let open: () -> Void
+    /// Save as separate album, nil while the recording has no album.
+    let openSeparate: (() -> Void)?
+    /// Closes the session view and shows the album in the library.
+    let openLibrary: () -> Void
     let saveChanges: () -> Void
 
     var body: some View {
@@ -889,12 +949,16 @@ private struct SessionSaveButton: View {
         // Retry repeats Save changes once the recording was saved before, and opens the sheet for a first Save.
         let quickAction = quick == .failed || changes
         let busy = screen.saving || quick == .saving
-        let title = failed ? "Retry" : quick == .saving ? "Saving" : quick == .saved ? "Saved" : changes ? "Save changes" : "Save"
+        let written = quick == .written && !changes && !failed
+        let title = failed ? "Retry" : quick == .saving ? "Saving" : quick == .saved ? "Saved" : changes ? "Save changes"
+            : written ? "Open in library" : "Save"
+        let twoLines = ["Save changes": "Save\nchanges", "Open in library": "Open in\nlibrary"]
         Button {
-            if quickAction { saveChanges() } else { open() }
+            if written { openLibrary() } else if quickAction { saveChanges() } else { open() }
         } label: {
             ViewThatFits(in: .horizontal) {
-                label(title, failed: failed, busy: quick == .saving, done: quick == .saved, dot: false)
+                // Save changes and Open in library on two lines, since the button is as tall as two.
+                label(twoLines[title] ?? title, failed: failed, busy: quick == .saving, done: quick == .saved, dot: false)
                 // The short form of Save changes, for a row with less space.
                 label(title == "Save changes" ? "Save" : title, failed: failed, busy: quick == .saving, done: quick == .saved,
                       dot: title == "Save changes")
@@ -907,9 +971,13 @@ private struct SessionSaveButton: View {
         .accessibilityLabel(title)
         .accessibilityIdentifier("session-save")
         .contextMenu {
-            if changes, !busy {
-                Button("Save…", systemImage: "square.and.arrow.down", action: open)
+            if changes || written, !busy {
+                Button("Save with different settings", systemImage: "slider.horizontal.3", action: open)
                     .accessibilityIdentifier("session-save-sheet")
+                if let openSeparate {
+                    Button("Save as separate album", systemImage: "plus.square.on.square", action: openSeparate)
+                        .accessibilityIdentifier("session-save-separate")
+                }
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -948,12 +1016,13 @@ private struct SessionSaveButton: View {
                     .font(.system(size: 12, weight: .heavy))
             }
             Text(text)
-                .font(Theme.font(15, .heavy))
-                .lineLimit(1)
+                .font(Theme.font(text.contains("\n") ? 14 : 15, .heavy))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
                 .fixedSize()
         }
         .foregroundStyle(failed ? Theme.redText : Theme.honeyText)
-        .padding(.horizontal, 18)
+        .padding(.horizontal, text.contains("\n") ? 16 : 18)
         .frame(height: 44)
         .background(failed ? Theme.redTint : Theme.honeyTint, in: .capsule)
         .overlay(alignment: .topTrailing) {

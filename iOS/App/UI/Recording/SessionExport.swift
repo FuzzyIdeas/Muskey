@@ -14,6 +14,8 @@ struct SessionExportSheet: View {
     let close: () -> Void
     /// Closes the recording screen and shows the album on the songs face.
     let show: (SessionAlbum) -> Void
+    /// Save as separate album: a new album, numbered after the one saved before, which stays as it is.
+    var separate = false
 
     @State private var rows: [SessionExportRow] = []
     @State private var source: SessionSleeveSource?
@@ -78,7 +80,7 @@ struct SessionExportSheet: View {
 
     private var topBar: some View {
         ZStack {
-            Text("Save")
+            Text(separate ? "Separate album" : "Save")
                 .font(Theme.font(17, .bold))
                 .foregroundStyle(Theme.ink)
             HStack {
@@ -372,6 +374,7 @@ struct SessionExportSheet: View {
         let album = studio.sessionAlbum
         name = album?.name ?? initialName
         if let album { sleeve = album.sleeve }
+        if separate { name = SessionExport.nextName(name) }
         let start = studio.recordedAt ?? Date()
         // The photos of the whole session, with five minutes after the end for a photo of the room once it stopped.
         photos = album?.photos ?? []
@@ -383,6 +386,15 @@ struct SessionExportSheet: View {
             sleeve = SessionSleeve.automatic(id: UUID(), photos: photos)
         }
         if sleeve.style == .photo, sleeve.photo == nil || !photos.contains(sleeve.photo!) { sleeve.photo = photos.first }
+        // A separate album starts with the next version of the sleeve, so the two albums are told apart on the shelf.
+        if separate, album != nil {
+            if sleeve.style == .photo, photos.count > 1 {
+                let at = sleeve.photo.flatMap { photos.firstIndex(of: $0) } ?? -1
+                sleeve.photo = photos[(at + 1) % photos.count]
+            } else {
+                sleeve.seed += 1
+            }
+        }
         await loadPhoto(sleeve.photo)
         place = await SessionPhotos.place(of: photos) ?? album?.place
     }
@@ -418,7 +430,8 @@ struct SessionExportSheet: View {
                 guard let source, !onRows.isEmpty else { return nil }
                 let chosen = sleeve.style == .photo ? sleeve : SessionSleeve(style: sleeve.style, seed: sleeve.seed, photo: nil)
                 let cover = SessionSleeveArt.cover(source: source, sleeve: chosen, name: name, photo: chosen.style == .photo ? photo : nil)
-                return SessionExportRequest(name: name, rows: rows, sleeve: chosen, cover: cover, place: place, photos: photos, format: format)
+                return SessionExportRequest(name: name, rows: rows, sleeve: chosen, cover: cover, place: place, photos: photos, format: format,
+                                            separate: separate)
             }, step: { step in
                 switch step {
                 case .recording:

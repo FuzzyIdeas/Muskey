@@ -98,17 +98,20 @@ extension LiveRecordingStudio: SessionAlbumStudio {
         guard let file = project, file.rate > 0, !rows.isEmpty else { throw StudioMixdown.Failure.nothingRecorded }
         let fm = FileManager.default
         let root = sessionsFolder
-        let name = SessionExport.safeName(request.name, fallback: SessionExport.defaultName(file.created))
-        let old = file.album
+        let asked = SessionExport.safeName(request.name, fallback: SessionExport.defaultName(file.created))
+        // A separate album leaves the one saved before as it is, files and folder.
+        let old = request.separate ? nil : file.album
         // The album's folder when it was exported before, a new one otherwise, numbered past another session's folder.
-        var folderName = name
+        var folderName = asked
         var target = root.appendingPathComponent(folderName, isDirectory: true)
         var number = 2
         while fm.fileExists(atPath: target.path), old?.folder != "Sessions/\(folderName)" {
-            folderName = "\(name) \(number)"
+            folderName = "\(asked) \(number)"
             target = root.appendingPathComponent(folderName, isDirectory: true)
             number += 1
         }
+        // A separate album whose folder got a number takes the same name, so the two albums don't share one in the library.
+        let name = request.separate ? folderName : asked
         let format = request.format
         let names = SessionExport.fileNames(rows.map(\.name), extension: format.fileExtension)
         let (lanes, data) = renderLanes(file.state)

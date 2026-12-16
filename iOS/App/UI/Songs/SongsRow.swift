@@ -130,7 +130,7 @@ struct SongsRow: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
-                    Marquee {
+                    Marquee(active: isCurrent) {
                         Text(song.title)
                             .font(Theme.font(16, .semibold))
                             .foregroundStyle(Theme.ink)
@@ -143,7 +143,7 @@ struct SongsRow: View {
                     Pill(text: failure.text, tint: Theme.redTint, textColor: Theme.redText)
                         .accessibilityIdentifier("row-failure")
                 } else if let subtitle, !subtitle.isEmpty {
-                    Marquee {
+                    Marquee(active: isCurrent) {
                         Text(subtitle)
                             .font(Theme.font(14))
                             .foregroundStyle(Theme.muted.opacity(0.8))

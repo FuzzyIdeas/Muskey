@@ -71,10 +71,11 @@ struct SongsAlbumGrid: View {
     /// The rows of one section. The list rounds the corners of a section's first and last rows, so those get more
     /// room above or below, which keeps the sleeves and the titles clear of the rounding.
     private func sleeveRows(_ rows: ArraySlice<SongsSleeveRowItems>, layout: SongsSleeveLayout) -> some View {
-        ForEach(rows) { row in
+        // The scroll id is the row's identity in the ForEach, so the list can scroll to a row below the fold that it
+        // hasn't built yet: an id set with `.id` inside the row is only known once the row is built.
+        ForEach(rows, id: \.scrollID) { row in
             SongsSleeveRow(row: row, layout: layout, state: state, width: $width,
                            top: row.id == rows.first?.id ? 14 : 5, bottom: row.id == rows.last?.id ? 18 : 5)
-                .id(SongsSleeveRowItems.scrollID(row.id))
         }
     }
 }
@@ -136,6 +137,7 @@ struct SongsSleeveRowItems: Identifiable {
 
     /// The id that the list scrolls to, for the row whose first album has this id.
     static func scrollID(_ id: String) -> String { "sleeve-row." + id }
+    var scrollID: String { Self.scrollID(id) }
 }
 
 /// The size of the sleeves: as many columns as fit, at least three, and each sleeve as wide as its column allows once

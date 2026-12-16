@@ -136,11 +136,14 @@ final class RecordingScreenState {
     var discardArmed = false
     var toast: RecordingToast?
     var saving = false
-    /// Save changes in the session view: while it writes, for 2 seconds once it wrote, or after it failed.
+    /// Save changes in the session view: while it writes, for 2 seconds once it wrote, then Open in library until the
+    /// next change when it wrote an album, or after it failed.
     var quickSave: QuickSave?
 
     enum QuickSave: Equatable {
         case saving, saved, failed
+        /// The album was written again, and Save opens it in the library.
+        case written
     }
     /// The lane whose volume ring a finger slides, which shows its volume in place of its name.
     var adjustingLane: UUID?
@@ -422,7 +425,8 @@ final class RecordingScreenState {
             Haptics.flip()
             quickSave = .saved
             try? await Task.sleep(for: .seconds(2))
-            if quickSave == .saved { quickSave = nil }
+            guard quickSave == .saved else { return }
+            if case .album = result { quickSave = .written } else { quickSave = nil }
         }
     }
 

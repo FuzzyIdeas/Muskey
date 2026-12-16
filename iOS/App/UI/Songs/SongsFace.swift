@@ -168,14 +168,11 @@ private struct SongsList: View {
     var body: some View {
         ScrollViewReader { proxy in
             list
-                // An album that was just added is open under its row, which scrolls to the top.
-                .onChange(of: state.revealAlbumID) { _, id in
-                    guard let id, !state.showsCabinet else { return }
-                    state.revealAlbumID = nil
-                    if let row = SongsAlbumGrid.row(of: id, state: state, model: model, width: rowWidth) {
-                        state.scrollTarget = SongsSleeveRowItems.scrollID(row)
-                    }
-                }
+                // An album that was just added is open under its row, which scrolls to the top. The list can be made
+                // after the album was asked for (it is made again when the window changes size), and the rows depend
+                // on the grid's width, so this also runs on appear and once the width is known.
+                .onChange(of: state.revealAlbumID, initial: true) { revealAlbum() }
+                .onChange(of: rowWidth) { revealAlbum() }
                 .onChange(of: state.scrollTarget) { _, target in
                     guard let target else { return }
                     state.scrollTarget = nil
@@ -185,6 +182,14 @@ private struct SongsList: View {
                         withAnimation(.snappy(duration: 0.35)) { proxy.scrollTo(target, anchor: .top) }
                     }
                 }
+        }
+    }
+
+    private func revealAlbum() {
+        guard let id = state.revealAlbumID, !state.showsCabinet, rowWidth > 0 else { return }
+        state.revealAlbumID = nil
+        if let row = SongsAlbumGrid.row(of: id, state: state, model: model, width: rowWidth) {
+            state.scrollTarget = SongsSleeveRowItems.scrollID(row)
         }
     }
 

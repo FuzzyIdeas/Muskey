@@ -5,9 +5,14 @@ import SwiftUI
 /// follows it reaches the start, and rests again. Text that fits stays still. With Reduce Motion on, nothing scrolls
 /// and the text is cut at its end as before.
 ///
+/// In a list only the row of the song that plays scrolls (`active`), as music players do it: a whole list of long
+/// titles moving at once is hard to look at, so the other rows are cut at their end.
+///
 /// The text is laid out as one line cut at its end, so a marquee takes the same place as the text did. The scrolling
 /// copies are drawn over it, and VoiceOver reads the text once.
 struct Marquee<Content: View>: View {
+    /// The text scrolls when it doesn't fit. A row that isn't the one playing passes false, and its text is cut.
+    var active = true
     @ViewBuilder let content: Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The width of the text on one line, and the width of its place.
@@ -15,7 +20,7 @@ struct Marquee<Content: View>: View {
     @State private var box: CGFloat = 0
 
     var body: some View {
-        let scrolls = !reduceMotion && box > 0 && natural > box + 0.5
+        let scrolls = active && !reduceMotion && box > 0 && natural > box + 0.5
         content
             .lineLimit(1)
             .truncationMode(.tail)

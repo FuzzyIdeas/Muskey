@@ -273,21 +273,21 @@ private struct SongsLinkEntryRow: View {
                         let title = Text(entry.title)
                             .font(Theme.font(16, .semibold))
                             .foregroundStyle(failed ? Theme.failedText : Theme.ink)
-                        // A song of an album has one line, where a title too long for the width scrolls.
+                        // A song of an album has one line, cut at its end: nothing plays from this list, and a whole list of
+                        // long titles that scroll at once is hard to look at.
                         if number == nil {
                             title.lineLimit(2)
                         } else {
-                            Marquee { title }
+                            title.lineLimit(1)
                         }
                         if failed {
                             Pill(text: SongsFailure.downloadFailed.text, tint: Theme.redTint, textColor: Theme.redText)
                                 .accessibilityIdentifier("link-failure")
                         } else if let artist = entry.artist, !artist.isEmpty {
-                            Marquee {
-                                Text(artist)
-                                    .font(Theme.font(14))
-                                    .foregroundStyle(Theme.muted.opacity(0.8))
-                            }
+                            Text(artist)
+                                .font(Theme.font(14))
+                                .foregroundStyle(Theme.muted.opacity(0.8))
+                                .lineLimit(1)
                         }
                     }
                     Spacer(minLength: 6)

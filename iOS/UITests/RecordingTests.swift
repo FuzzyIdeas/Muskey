@@ -9,6 +9,9 @@ import XCTest
 class RecordingTestCase: XCTestCase {
     var app: XCUIApplication!
 
+    /// The name field of the session view, which wraps a long name onto a second line.
+    var sessionName: XCUIElement { app.descendants(matching: .any).matching(identifier: "session-name").firstMatch }
+
     override func setUp() {
         continueAfterFailure = false
     }
@@ -98,7 +101,7 @@ class RecordingTestCase: XCTestCase {
     /// sidebar button opens the column; on an iPhone the controls are the toolbar's sheets.
     @discardableResult
     func showSessionControls() -> Bool {
-        XCTAssertTrue(app.textFields["session-name"].appears(within: 4))
+        XCTAssertTrue(sessionName.appears(within: 4))
         let sidebar = app.buttons["session-inspector"]
         if sidebar.exists, !sidebar.isSelected { sidebar.tap() }
         return sidebar.exists || element("session-inspector-column").exists
@@ -177,12 +180,12 @@ final class RecordingTransportTests: RecordingTestCase {
         pause(1.5)
         // Stop opens the session view, where the recording is named and saved.
         app.buttons["rec-stop"].tap()
-        let name = app.textFields["session-name"]
+        let name = sessionName
         XCTAssertTrue(name.appears(within: 4))
         XCTAssertTrue(app.buttons["session-save"].exists)
         shot("stop-session")
-        // A tap at the end of the name, so the deletes clear all of it: a tap in its middle puts the cursor there.
-        name.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        // A tap at the end of the name's last line, so the deletes clear all of it: a tap in its middle puts the cursor there.
+        name.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.92)).tap()
         let old = (name.value as? String) ?? ""
         name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count + 2))
         name.typeText("Hallway take")
@@ -198,7 +201,7 @@ final class RecordingTransportTests: RecordingTestCase {
         wait(for: [done], timeout: 8)
         shot("saved")
         app.buttons["export-close"].tap()
-        XCTAssertTrue(app.textFields["session-name"].appears(within: 3))
+        XCTAssertTrue(sessionName.appears(within: 3))
     }
 
     func testShareSheetOpensFromSession() {
@@ -277,7 +280,7 @@ final class RecordingTransportTests: RecordingTestCase {
         XCTAssertTrue(confirm.appears(within: 2))
         shot("stop-session-delete")
         confirm.tap()
-        waitUntilGone(app.textFields["session-name"])
+        waitUntilGone(sessionName)
         waitUntilGone(element("rec-clock"))
     }
 
@@ -290,7 +293,7 @@ final class RecordingTransportTests: RecordingTestCase {
         XCTAssertTrue(cancel.appears(within: 2))
         cancel.tap()
         waitUntilGone(cancel)
-        XCTAssertTrue(app.textFields["session-name"].exists)
+        XCTAssertTrue(sessionName.exists)
     }
 
     func testSessionNameTakesTheKeyboardAfterTheControls() {
@@ -301,7 +304,7 @@ final class RecordingTransportTests: RecordingTestCase {
             app.buttons["session-sheet-close"].tap()
             waitUntilGone(app.buttons["session-record-end"])
         }
-        let name = app.textFields["session-name"]
+        let name = sessionName
         name.tap()
         pause(1)
         shot("session-name-after-controls")
@@ -314,7 +317,7 @@ final class RecordingTransportTests: RecordingTestCase {
         XCTAssertTrue(close.appears(within: 4))
         close.tap()
         // The session view never goes back to the recording screen: ✕ closes both, and the recording stays as it is.
-        waitUntilGone(app.textFields["session-name"])
+        waitUntilGone(sessionName)
         waitUntilGone(element("rec-clock"))
     }
 
@@ -346,11 +349,11 @@ final class RecordingTransportTests: RecordingTestCase {
         XCTAssertTrue(app.buttons["session-input"].exists)
         shot("session-record")
         end.tap()
-        waitUntilGone(app.textFields["session-name"])
+        waitUntilGone(sessionName)
         wait(for: "Recording", in: "rec-status")
         // Stop opens the session view again.
         app.buttons["rec-stop"].tap()
-        XCTAssertTrue(app.textFields["session-name"].appears(within: 4))
+        XCTAssertTrue(sessionName.appears(within: 4))
     }
 
     func testOverdubFromSessionRecordsOverTheRecording() {
@@ -359,10 +362,10 @@ final class RecordingTransportTests: RecordingTestCase {
         let overdub = app.buttons["session-record-overdub"]
         XCTAssertTrue(overdub.appears(within: 3))
         overdub.tap()
-        waitUntilGone(app.textFields["session-name"])
+        waitUntilGone(sessionName)
         wait(for: "Overdub", in: "rec-over", timeout: 6)
         app.buttons["rec-stop"].tap()
-        XCTAssertTrue(app.textFields["session-name"].appears(within: 4))
+        XCTAssertTrue(sessionName.appears(within: 4))
     }
 
     func testSensitivityShowsAndHidesWithOneTap() {
@@ -544,7 +547,7 @@ final class RecordingTransportTests: RecordingTestCase {
         let recordings = app.buttons["session-recordings"]
         XCTAssertTrue(recordings.appears(within: 4))
         recordings.tap()
-        waitUntilGone(app.textFields["session-name"])
+        waitUntilGone(sessionName)
         XCTAssertTrue(element("rec-list-count").appears(within: 3))
     }
 
@@ -569,7 +572,9 @@ final class RecordingTransportTests: RecordingTestCase {
     // MARK: Save changes
 
     func testSaveChangesWritesAgainWithoutTheSheet() {
-        launch(["--studio=session-saved", "--recording-session"])
+        // The library scenario, which has the session's album on the Sessions shelf for Open in library.
+        app = XCUIApplication.mock(["--scenario=library", "--studio=session-saved", "--recording-session", "--session-albums"])
+        app.launch()
         let save = app.buttons["session-save"]
         XCTAssertTrue(save.appears(within: 4))
         // Saved before, with changes since: one tap writes the recording and its album again.
@@ -579,10 +584,15 @@ final class RecordingTransportTests: RecordingTestCase {
         let saved = expectation(for: NSPredicate(format: "label == 'Saved'"), evaluatedWith: save)
         wait(for: [saved], timeout: 8)
         XCTAssertFalse(app.buttons["export-go"].exists, "the Save sheet stays closed")
-        wait(for: "Save", in: "session-save")
-        // With nothing changed, Save opens the sheet again.
+        // Then Save opens the album that it wrote, in the library.
+        wait(for: "Open in library", in: "session-save")
+        shot("session-open-in-library")
         save.tap()
-        XCTAssertTrue(app.buttons["export-go"].appears(within: 4))
+        waitUntilGone(sessionName)
+        // The library comes up scrolled to the album, open under its row, as Show album in the Save sheet does it.
+        XCTAssertTrue(app.descendants(matching: .any)["session-album-line"].appears(within: 6), "the album opens")
+        pause(1)
+        shot("open-in-library-result")
     }
 
     func testLongPressOnSaveChangesOpensTheSheet() {
@@ -590,10 +600,32 @@ final class RecordingTransportTests: RecordingTestCase {
         let save = app.buttons["session-save"]
         XCTAssertTrue(save.appears(within: 4))
         save.press(forDuration: 1.2)
-        let sheet = app.buttons["Save…"]
+        let sheet = app.buttons["Save with different settings"]
         XCTAssertTrue(sheet.appears(within: 3), "the menu offers the Save sheet")
+        XCTAssertTrue(app.buttons["Save as separate album"].exists, "the menu offers a separate album")
+        shot("save-changes-menu")
         sheet.tap()
         XCTAssertTrue(app.buttons["export-go"].appears(within: 4))
+        XCTAssertTrue(app.staticTexts["Save"].exists)
+    }
+
+    func testSaveAsSeparateAlbumStartsWithTheNextName() {
+        launch(["--studio=session-saved", "--recording-session"])
+        let save = app.buttons["session-save"]
+        XCTAssertTrue(save.appears(within: 4))
+        save.press(forDuration: 1.2)
+        let separate = app.buttons["Save as separate album"]
+        XCTAssertTrue(separate.appears(within: 3))
+        separate.tap()
+        let go = app.buttons["export-go"]
+        XCTAssertTrue(go.appears(within: 4))
+        XCTAssertTrue(app.staticTexts["Separate album"].exists)
+        let name = app.textFields["export-name"]
+        XCTAssertTrue(name.appears(within: 3))
+        XCTAssertEqual(name.value as? String, "Monday session 2")
+        shot("save-separate-album")
+        go.tap()
+        wait(for: "Show album", in: "export-go", timeout: 15)
     }
 
     func testFailedSaveChangesShowsRetry() {
