@@ -678,24 +678,27 @@ final class SongsCoverBackTests: SongsFaceTestCase {
         }
     }
 
-    /// On Now Playing, a swipe that starts a little in from either side, where the title reaches, turns the page back to
-    /// the albums and keeps the song.
+    /// On Now Playing, a swipe that starts at either side or a little in from it, at the height of the title or of the
+    /// record, turns the page back to the albums and keeps the song.
     func testEdgeSwipeOverTheTitleTurnsThePageWithoutSkipping() {
         launch("library", ["--albums=40", "--album-order=random"])
         XCTAssertTrue(sleeveFlow.appears(within: 4))
         let song = probe.components(separatedBy: "|").first ?? ""
         XCTAssertTrue(song.hasPrefix("song=") && song.count > 5, probe)
-        let width = app.windows.firstMatch.frame.width
-        for (start, end) in [(width - 20, 0.3), (20, 0.7)] {
-            swipe(from: point(0.997, 0.45), to: point(0.4, 0.45))
-            XCTAssertTrue(onPlayerFace())
-            let title = app.descendants(matching: .any)["title"]
-            XCTAssertTrue(title.appears(within: 3))
-            let y = title.frame.midY / app.windows.firstMatch.frame.height
-            let from = point(0, y).withOffset(CGVector(dx: start, dy: 0))
-            from.press(forDuration: 0.02, thenDragTo: point(end, y), withVelocity: .fast, thenHoldForDuration: 0)
-            XCTAssertTrue(poll(4) { self.songsFaceUp }, "the swipe from \(start) points didn't turn the page")
-            XCTAssertTrue(probe.hasPrefix(song + "|"), "the swipe from \(start) points changed the song: \(probe)")
+        let screen = app.windows.firstMatch.frame
+        let starts: [(CGFloat, CGFloat)] = [(screen.width - 20, 0.3), (20, 0.7), (screen.width - 1, 0.3), (1, 0.7)]
+        for target in ["title", "record"] {
+            for (start, end) in starts {
+                swipe(from: point(0.997, 0.45), to: point(0.4, 0.45))
+                XCTAssertTrue(onPlayerFace())
+                let element = app.descendants(matching: .any)[target]
+                XCTAssertTrue(element.appears(within: 3))
+                let y = element.frame.midY / screen.height
+                let from = point(0, y).withOffset(CGVector(dx: start, dy: 0))
+                from.press(forDuration: 0.02, thenDragTo: point(end, y), withVelocity: .fast, thenHoldForDuration: 0)
+                XCTAssertTrue(poll(4) { self.songsFaceUp }, "the swipe on the \(target) from \(start) points didn't turn the page")
+                XCTAssertTrue(probe.hasPrefix(song + "|"), "the swipe on the \(target) from \(start) points changed the song: \(probe)")
+            }
         }
     }
 }
