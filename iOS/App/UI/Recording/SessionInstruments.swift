@@ -79,7 +79,9 @@ struct SessionInstrumentsRow: View {
             case .failed:
                 failure
             case .modelMissing:
-                capsule("Download \(ModelKind.instruments.megabytes) MB", identifier: "session-instruments") { downloadModel() }
+                capsule("Download", identifier: "session-instruments") {
+                    model.modelRequest = ModelRequest(kind: .instruments, accept: { downloadModel() }, decline: {})
+                }
                     .accessibilityLabel("Download instruments separation model")
             case .idle where heard.isEmpty:
                 capsule("Detect", identifier: "session-instruments") { state.studio.listenForInstruments() }

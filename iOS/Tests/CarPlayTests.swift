@@ -326,12 +326,12 @@ final class CarPlayTests: XCTestCase {
         model.modelRequest = ModelRequest(kind: .instruments, accept: { answers.append(true) }, decline: { answers.append(false) })
         controller.playerChanged()
         let alert = try XCTUnwrap(navigation.presentedTemplate as? CPAlertTemplate)
-        XCTAssertEqual(alert.titleVariants.first, "Download the Instruments model?")
+        XCTAssertEqual(alert.titleVariants.first, "Download the instrument separation model (328 MB)?")
         // Without a car, CarPlay keeps only as many actions as it allows, and the Cancel one first.
         if CPAlertTemplate.maximumActionCount >= 2 {
-            XCTAssertEqual(alert.actions.map(\.title), ["Download 328 MB", "Cancel"])
+            XCTAssertEqual(alert.actions.map(\.title), ["Download", "Cancel"])
         }
-        let download = try XCTUnwrap(alert.actions.first { $0.title == "Download 328 MB" } ?? alert.actions.first)
+        let download = try XCTUnwrap(alert.actions.first { $0.title == "Download" } ?? alert.actions.first)
         download.handler(download)
         controller.playerChanged()
         XCTAssertEqual(answers.count, 1)

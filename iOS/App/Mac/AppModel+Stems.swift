@@ -1,5 +1,6 @@
 import Foundation
 import os
+import SwiftUI
 import UIKit
 
 private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "Stems")
@@ -257,7 +258,7 @@ struct ModelRequest: Identifiable {
     let decline: @MainActor () -> Void
 
     var id: String { kind.rawValue }
-    var title: String { "Download the \(kind.name) model?" }
+    var title: String { "Download the \(kind.longName) (\(kind.megabytes) MB)?" }
     var message: String {
         switch kind {
         case .instruments: "Muskey needs this model to separate the vocals and instruments of a song."
@@ -266,10 +267,49 @@ struct ModelRequest: Identifiable {
         case .winds: "Muskey needs this model to separate the winds of a song."
         }
     }
-    var download: String { "Download \(kind.megabytes) MB" }
+    var download: String { "Download" }
 }
 
 extension ModelKind {
     /// The download size in whole megabytes, as Settings > Models shows it.
     var megabytes: Int { Int((Double(size) / 1_000_000).rounded()) }
+
+    /// The model's name in a sentence, which says what it does.
+    var longName: String {
+        switch self {
+        case .instruments: "instrument separation model"
+        case .notes: "note transcription model"
+        case .lyricsTiming: "lyrics timing model"
+        case .winds: "winds separation model"
+        }
+    }
+}
+
+extension View {
+    /// The alert that asks before a model is downloaded, for `AppModel.modelRequest`. A screen that covers the others
+    /// (the recording screen) shows its own, and the one under it waits with `shown` false.
+    func modelRequestAlert(shown: Bool) -> some View { modifier(ModelRequestAlert(shown: shown)) }
+}
+
+private struct ModelRequestAlert: ViewModifier {
+    let shown: Bool
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content.alert(model.modelRequest?.title ?? "",
+                      isPresented: Binding(get: { shown && model.modelRequest != nil },
+                                           set: { if !$0, shown { model.modelRequest = nil } }),
+                      presenting: model.modelRequest) { request in
+            Button(request.download) {
+                model.modelRequest = nil
+                request.accept()
+            }
+            Button("Cancel", role: .cancel) {
+                model.modelRequest = nil
+                request.decline()
+            }
+        } message: { request in
+            Text(request.message)
+        }
+    }
 }
