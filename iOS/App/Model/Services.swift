@@ -311,6 +311,11 @@ protocol MacService: AnyObject {
     func watchAlbum(_ started: AlbumStatus, progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus
     /// Keep or Delete of an album that the Mac adds, which then ends it.
     func endAlbum(_ id: String, keep: Bool) async throws
+    /// The albums made from playlists that the Mac syncs, from the Mac whose Synced folder the Muskey folder syncs
+    /// with. A Mac that didn't answer lately is asked only when the request `asks`.
+    func playlists(asks: Bool) async throws -> PlaylistSyncList
+    /// Sync on or off for an album, Sync Now, or the videos that the iPhone added. The answer is the Mac's list after it.
+    func changePlaylists(_ request: PlaylistSyncRequest, asks: Bool) async throws -> PlaylistSyncList
     /// Analyze: the key and tempo that the Mac knows for one of its songs, or that a short listen on the Mac finds now.
     func key(of song: Song) async throws -> (key: String?, bpm: Double?)
     /// Where songs that play on the Mac are heard.

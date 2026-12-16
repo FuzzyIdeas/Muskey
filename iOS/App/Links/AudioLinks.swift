@@ -81,7 +81,7 @@
         func albumLinks(searching _: String) async throws -> [URL] { [] }
 
         func addAlbum(_: MacWire.LinkDetails, link _: URL, known _: [(title: String, artist: String?, file: URL?)], previous _: AlbumStatus?,
-                      progress _: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus {
+                      sync _: PlaylistAlbumSync?, progress _: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus {
             throw Failure.notAudio
         }
 

@@ -12,6 +12,7 @@ enum MockLinks {
     static func details(for link: URL) -> MacWire.LinkDetails {
         let text = link.absoluteString
         if text.contains("openwater") { return openWater }
+        if PlaylistFeed.playlistID(of: text) == PlaylistFeed.playlistID(of: MockPlaylistSync.link) { return MockPlaylistSync.details }
         let site = text.contains("spotify") ? "Spotify" : "YouTube"
         guard text.contains("list=") || text.contains("/playlist") || text.contains("/album") else {
             return MacWire.LinkDetails(kind: .song, site: site, title: "Lighthouse Keeper", artist: "Ferris Lane", duration: 213,
@@ -206,9 +207,10 @@ final class MockPhoneLinks: PhoneLinkService {
     private(set) var albumsAdded = 0
 
     /// Adds the mock playlist's songs on the iPhone, as without a Mac, from where `previous` stopped. `--fail=phone-album`
-    /// fails two of them.
+    /// fails two of them. A sync of Road Trip adds its new songs.
     func addAlbum(_ details: MacWire.LinkDetails, link: URL, known: [(title: String, artist: String?, file: URL?)], previous: AlbumStatus?,
-                  progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus {
+                  sync: PlaylistAlbumSync?, progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus {
+        if let sync { return try await MockPlaylistSync.addOnIPhone(details, link: link, sync: sync, progress: progress) }
         albumsAdded += 1
         return try await MockLinks.addAlbum(id: "phone\(albumsAdded)", link: link, from: previous, synced: true,
                                             failing: MockServices.failing.contains("phone-album"), onIPhone: true, progress: progress)

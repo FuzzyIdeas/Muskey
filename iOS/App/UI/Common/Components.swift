@@ -93,6 +93,16 @@ struct Pill: View {
     }
 }
 
+/// The name of a song or an album inside a pill's sentence, in quotes, so that `Added 2 songs to “Road Trip”` reads as
+/// a name, as the Mac's pills write it. The words that stand in before a name is known (`album`, `song`, `3 songs`)
+/// stay bare.
+func quotedName(_ name: String) -> String {
+    let words = name.split(separator: " ")
+    let standIn = ["album", "song", "songs"].contains(name.lowercased())
+        || words.count == 2 && Int(words[0]) != nil && ["song", "songs"].contains(words[1].lowercased())
+    return standIn ? name : "“\(name)”"
+}
+
 /// Time as m:ss.
 func timeText(_ t: TimeInterval) -> String {
     let s = max(0, Int(t.rounded(.down)))

@@ -78,4 +78,149 @@ final class PlaylistSyncTests: XCTestCase {
         for name in ["Song A.m4a", "Song B.m4a"] { try Data().write(to: loose.appending(path: name)) }
         XCTAssertEqual(AlbumNames.lastTrack(in: loose), 2, "songs without numbers count as the album's tracks")
     }
+
+    // MARK: The iPhone's list and the Mac's
+
+    private func playlist(_ name: String, videos: [String] = [], checked: Double? = nil, by: String? = nil, error: String? = nil) -> PlaylistSync {
+        var playlist = PlaylistSync(link: "https://www.youtube.com/playlist?list=PL\(name)000000000000", album: name, artist: "Various Artists",
+                                    folder: "Various Artists/\(name)")
+        playlist.videos = videos
+        playlist.checked = checked
+        playlist.by = by
+        playlist.error = error
+        return playlist
+    }
+
+    /// Five albums: turned on without a Mac, turned off on the Mac, turned off without a Mac, synced on both, and
+    /// turned on on the Mac.
+    private func sides() -> (store: PlaylistSyncStore, mac: PlaylistSyncList) {
+        let onPhone = playlist("RoadTrip", videos: ["aaaaaaaaaa1"])
+        let offOnMac = playlist("Commute")
+        let offOnPhone = playlist("Workout")
+        let both = playlist("Sunday", videos: ["bbbbbbbbbb2"])
+        let onMac = playlist("Dinner")
+        var store = PlaylistSyncStore()
+        store.playlists = [onPhone, offOnMac, both]
+        store.turnedOn = [onPhone.link]
+        store.turnedOff = [offOnPhone.link]
+        store.unsent = [both.link: ["bbbbbbbbbb2", "cccccccccc3"], onPhone.link: ["aaaaaaaaaa1"]]
+        var macBoth = both
+        macBoth.videos = ["cccccccccc3", "dddddddddd4"]
+        return (store, PlaylistSyncList(playlists: [offOnPhone, macBoth, onMac]))
+    }
+
+    func testTheMacsListKeepsWhatOnlyTheIPhoneKnows() {
+        let (store, mac) = sides()
+        let merged = store.merged(with: mac)
+        XCTAssertEqual(merged.playlists.map(\.album), ["Sunday", "Dinner", "RoadTrip"],
+                       "Commute was turned off on the Mac, Workout on the iPhone, and RoadTrip waits for the Mac")
+        XCTAssertEqual(merged.playlist(mac.playlists[1].link)?.videos, ["cccccccccc3", "dddddddddd4", "bbbbbbbbbb2"], "both sides' videos")
+        XCTAssertEqual(merged.turnedOn, store.turnedOn, "the Mac doesn't list RoadTrip yet")
+        XCTAssertEqual(merged.turnedOff, store.turnedOff, "the Mac still lists Workout")
+        XCTAssertEqual(merged.unsent[mac.playlists[1].link], ["bbbbbbbbbb2"], "the Mac has the other video already")
+        XCTAssertEqual(merged.unsent[store.turnedOn[0]], ["aaaaaaaaaa1"])
+    }
+
+    func testTheMacIsToldWhatChangedWhileItWasAway() {
+        let (store, mac) = sides()
+        let requests = store.merged(with: mac).requests(for: mac)
+        XCTAssertEqual(requests.count, 3)
+        XCTAssertEqual(requests[0], PlaylistSyncRequest(link: store.turnedOff[0], on: false))
+        XCTAssertEqual(requests[1], PlaylistSyncRequest(link: store.turnedOn[0], folder: "Various Artists/RoadTrip", album: "RoadTrip",
+                                                        artist: "Various Artists", on: true, videos: ["aaaaaaaaaa1"]))
+        XCTAssertEqual(requests[2], PlaylistSyncRequest(link: mac.playlists[1].link, videos: ["bbbbbbbbbb2"]))
+    }
+
+    func testChangesWaitOnlyUntilTheMacListsThem() {
+        let (store, mac) = sides()
+        let onPhone = store.playlists[0]
+        var answer = mac
+        answer.playlists.removeAll { $0.link == store.turnedOff[0] }
+        answer.playlists[0].videos += ["bbbbbbbbbb2"]
+        answer.playlists.append(onPhone)
+        let merged = store.merged(with: mac).merged(with: answer)
+        XCTAssertEqual(merged.turnedOn, [])
+        XCTAssertEqual(merged.turnedOff, [])
+        XCTAssertEqual(merged.unsent, [:])
+        XCTAssertEqual(merged.requests(for: answer), [])
+        XCTAssertEqual(Set(merged.playlists.map(\.album)), ["Sunday", "Dinner", "RoadTrip"])
+    }
+
+    func testTheNewestCheckWins() {
+        let local = playlist("Sunday", checked: 2000, by: PlaylistSyncStore.iPhone, error: "Playlist not found")
+        var store = PlaylistSyncStore()
+        store.playlists = [local]
+        let older = playlist("Sunday", checked: 1000, by: "Studio Mac")
+        let merged = store.merged(with: PlaylistSyncList(playlists: [older]))
+        XCTAssertEqual(merged.playlists.first?.error, "Playlist not found", "the iPhone checked after the Mac")
+        XCTAssertEqual(merged.playlists.first?.checked, 2000)
+        let newer = playlist("Sunday", checked: 3000, by: "Studio Mac")
+        XCTAssertNil(store.merged(with: PlaylistSyncList(playlists: [newer])).playlists.first?.error, "the Mac checked after the iPhone")
+    }
+
+    func testAFailureStaysAwayAfterItsDismissUntilAnotherOne() {
+        var store = PlaylistSyncStore()
+        store.playlists = [playlist("Sunday", error: "Playlist not found")]
+        let link = store.playlists[0].link
+        XCTAssertEqual(store.failure(link), "Playlist not found")
+        store.dismissed[link] = "Playlist not found"
+        XCTAssertNil(store.failure(link))
+        store.playlists[0].error = "YouTube answered 500"
+        XCTAssertEqual(store.failure(link), "YouTube answered 500")
+    }
+
+    func testTurningSyncOffForgetsWhatWaitedForTheMac() {
+        var store = PlaylistSyncStore()
+        let album = playlist("RoadTrip")
+        store.turnOn(album)
+        store.added(["aaaaaaaaaa1"], to: album.link)
+        XCTAssertEqual(store.unsent[album.link], ["aaaaaaaaaa1"])
+        XCTAssertEqual(store.playlist(album.link)?.videos, ["aaaaaaaaaa1"])
+        store.turnOff(album.link)
+        XCTAssertNil(store.playlist(album.link))
+        XCTAssertEqual(store.turnedOn, [])
+        XCTAssertEqual(store.turnedOff, [album.link])
+        XCTAssertNil(store.unsent[album.link])
+        XCTAssertEqual(store.requests(for: PlaylistSyncList(playlists: [album])), [PlaylistSyncRequest(link: album.link, on: false)])
+    }
+
+    func testAnAlbumIsFoundByItsPlaylistOrItsFolder() {
+        var store = PlaylistSyncStore()
+        store.playlists = [playlist("RoadTrip")]
+        XCTAssertNotNil(store.playlist(link: "https://music.youtube.com/playlist?list=PLRoadTrip000000000000&si=shared", folder: nil),
+                        "the same playlist on YouTube Music, shared")
+        XCTAssertNotNil(store.playlist(link: nil, folder: "Various Artists/RoadTrip"))
+        XCTAssertNil(store.playlist(link: "https://www.youtube.com/playlist?list=PLOther0000000000000", folder: "Various Artists/Other"))
+    }
+
+    // MARK: Add Album in sync mode
+
+    private func entry(_ title: String, _ link: String) -> MacWire.LinkDetails.Entry {
+        MacWire.LinkDetails.Entry(title: title, artist: "June Harlow", duration: 200, cover: nil, link: link)
+    }
+
+    func testASyncAddsOnlyTheSongsThatTheAlbumLacks() {
+        let sync = PlaylistAlbumSync(album: "Road Trip", artist: "Various Artists", folder: "Various Artists/Road Trip",
+                                     known: ["aaaaaaaaaa1", "bbbbbbbbbb2"], firstTrack: 8)
+        let entries = [
+            entry("Open Road", "https://www.youtube.com/watch?v=aaaaaaaaaa1"),
+            entry("Rest Stop", "https://www.youtube.com/watch?v=cccccccccc3"),
+            entry("Mile Marker", "https://youtu.be/bbbbbbbbbb2"),
+            entry("No Video", "https://www.youtube.com/channel/UCexample"),
+            entry("Rest Stop", "https://music.youtube.com/watch?v=cccccccccc3&list=PLexample0000000000"),
+            entry("County Line", "https://www.youtube.com/watch?v=dddddddddd4"),
+        ]
+        let new = sync.entries(of: entries)
+        XCTAssertEqual(new.map(\.title), ["Rest Stop", "County Line"], "known videos, a page without a video and a repeat are left out")
+        XCTAssertEqual(new.indices.map(sync.track), [8, 9], "numbered after the album's last song")
+        XCTAssertEqual(sync.tracks(adding: new.count), 9)
+        XCTAssertEqual(AlbumNames.fileName(title: new[0].title, track: sync.track(0)), "08 Rest Stop.m4a")
+    }
+
+    @MainActor
+    func testTheSyncButtonsPillNamesTheAlbum() {
+        XCTAssertEqual(PlaylistSyncs.pill(added: 2, album: "Road Trip"), "Added 2 songs to “Road Trip”")
+        XCTAssertEqual(PlaylistSyncs.pill(added: 1, album: "Road Trip"), "Added 1 song to “Road Trip”")
+        XCTAssertEqual(PlaylistSyncs.pill(added: 0, album: "Road Trip"), "No new songs in “Road Trip”")
+    }
 }

@@ -74,6 +74,7 @@ enum Services {
             if let model = AppModel.shared {
                 NowPlayingHub.start(model)
                 ScreenAwake.attach(model)
+                PlaylistSyncs.shared.start(model)
             }
         }
         let args = ProcessInfo.processInfo.arguments

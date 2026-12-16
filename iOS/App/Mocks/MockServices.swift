@@ -53,6 +53,7 @@ enum MockServices {
         }
         if ProcessInfo.processInfo.arguments.contains("--synced-folder") { syncedFolder(model) }
         if ProcessInfo.processInfo.arguments.contains("--shelves") { shelves(model) }
+        MockPlaylistSync.setUp(model)
         // `--session-track` (with `--scenario=library`) plays Slow blues of the Monday session album on the lyrics face,
         // which shows a session track as lines. `--session-track=3` plays the third track.
         if let flag = ProcessInfo.processInfo.arguments.first(where: { $0 == "--session-track" || $0.hasPrefix("--session-track=") }),
@@ -661,6 +662,20 @@ final class MockMac: MacService {
     func endAlbum(_ id: String, keep: Bool) async throws {
         try await request()
         MockLinks.endings[id] = keep ? .kept : .deleted
+    }
+
+    /// The Studio Mac's synced playlist albums: Road Trip with `--playlist-sync`.
+    func playlists(asks: Bool) async throws -> PlaylistSyncList {
+        guard current != nil else { throw MacLink.Failure.noMac }
+        try await request()
+        return MockPlaylistSync.answer
+    }
+
+    func changePlaylists(_ change: PlaylistSyncRequest, asks: Bool) async throws -> PlaylistSyncList {
+        guard current != nil else { throw MacLink.Failure.noMac }
+        try await request()
+        if let failure = MockPlaylistSync.handle(change) { throw MacLink.Failure.mac(failure) }
+        return MockPlaylistSync.answer
     }
 
     /// Goes on with an album that the mock Mac started before the app was quit, from the songs that it had done.

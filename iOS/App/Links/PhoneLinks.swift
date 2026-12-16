@@ -20,9 +20,17 @@ protocol PhoneLinkService: AnyObject {
     func albumLinks(searching query: String) async throws -> [URL]
     /// Add Album without a Mac: downloads the songs of an album that `known` doesn't have into the Muskey folder, in
     /// the same layout and with the same tags as the Mac writes, which the folder sync then carries to the Mac.
-    /// `previous` is the status of an earlier add of the album that stopped, which this one goes on from.
+    /// `previous` is the status of an earlier add of the album that stopped, which this one goes on from. With `sync`,
+    /// only the playlist's songs that a synced album lacks are added, into that album.
     func addAlbum(_ details: MacWire.LinkDetails, link: URL, known: [(title: String, artist: String?, file: URL?)], previous: AlbumStatus?,
-                  progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus
+                  sync: PlaylistAlbumSync?, progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus
+}
+
+extension PhoneLinkService {
+    func addAlbum(_ details: MacWire.LinkDetails, link: URL, known: [(title: String, artist: String?, file: URL?)], previous: AlbumStatus?,
+                  progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus {
+        try await addAlbum(details, link: link, known: known, previous: previous, sync: nil, progress: progress)
+    }
 }
 
 #if !APPSTORE
@@ -136,31 +144,52 @@ final class PhoneLinks: PhoneLinkService {
     /// the part of the song that it stopped during. `previous` is the status of that add: the next add of the album
     /// takes the songs that it wrote as added, and goes on from the part that is kept. A song that the library has on
     /// the iPhone (`known` with a file) is written into the album as a clone of that file, which takes no more space.
+    /// A sync of a playlist album adds only the songs that `sync` doesn't know, numbered after the album's last song,
+    /// with the album's names and cover, into its folder.
     func addAlbum(_ details: MacWire.LinkDetails, link: URL, known: [(title: String, artist: String?, file: URL?)], previous: AlbumStatus?,
-                  progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus {
-        let entries = details.entries ?? []
+                  sync: PlaylistAlbumSync?, progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus {
+        let entries = sync.map { $0.entries(of: details.entries ?? []) } ?? details.entries ?? []
         let plain = AlbumNames.kind(of: link.absoluteString) != .youtubePlaylist
         let songs = entries.map { entry -> (title: String, artist: String?) in
             if entry.artist?.isEmpty == false { return (AlbumNames.cleanTitle(entry.title), entry.artist) }
             return AlbumNames.song(title: entry.title, channel: nil, plain: plain)
         }
-        let album = AlbumNames.albumTitle(details.title).isEmpty ? "Unknown Album" : AlbumNames.albumTitle(details.title)
-        let albumArtist = AlbumNames.albumArtist(songs.map(\.artist), owner: details.artist)
-        let folder = AlbumNames.folder(albumArtist: albumArtist, album: album)
-        let places = songs.indices.map { folder + "/" + AlbumNames.fileName(title: songs[$0].title, track: $0 + 1) }
+        let album = sync?.album ?? (AlbumNames.albumTitle(details.title).isEmpty ? "Unknown Album" : AlbumNames.albumTitle(details.title))
+        let albumArtist = sync?.artist ?? AlbumNames.albumArtist(songs.map(\.artist), owner: details.artist)
+        let folder = sync?.folder ?? AlbumNames.folder(albumArtist: albumArtist, album: album)
+        let track = { (index: Int) in sync?.track(index) ?? index + 1 }
+        let tracks = sync?.tracks(adding: entries.count) ?? entries.count
+        let places = songs.indices.map { folder + "/" + AlbumNames.fileName(title: songs[$0].title, track: track($0)) }
         let work = Self.albumWork(for: link)
+        // The part of a song that an add kept goes by the song's place in the album. The songs of a sync shift between
+        // runs, as the album learns the ones that were added, so a sync keeps them by their video instead.
+        let keptFolder = { (index: Int) -> URL in
+            if sync != nil, let id = PlaylistFeed.videoID(of: entries[index].link) { return work.appending(path: "video-" + id) }
+            return work.appending(path: "\(index + 1)")
+        }
 
         var status = AlbumStatus(id: previous?.id ?? UUID().uuidString, link: link.absoluteString, title: album, artist: albumArtist,
                                  synced: true, folder: folder)
-        status.start(songs.indices.map { (songs[$0].title, entries[$0].link) }, places: places, previous: previous,
+        status.start(songs.indices.map { (songs[$0].title, entries[$0].link) }, places: places, previous: sync == nil ? previous : nil,
                      written: { FileManager.default.fileExists(atPath: Library.folder.appending(path: $0).path) },
                      known: { index in known.contains { AlbumNames.sameSong(($0.title, $0.artist), songs[index]) } },
-                     kept: { Self.keptPart(in: work.appending(path: "\($0 + 1)")) })
+                     kept: { Self.keptPart(in: keptFolder($0)) })
+        // A playlist without new songs: nothing to read or download.
+        if sync != nil, entries.isEmpty {
+            status.done = true
+            status.progress = 1
+            progress(status)
+            return status
+        }
 
         let run = PhoneAlbumRun(status: status, report: progress)
         defer { run.end() }
         run.send()
-        let cover = await Self.albumCover(details)
+        // The songs added to a synced album take the cover of its songs, as on the Mac.
+        let albumFolder = Library.folder.appending(path: folder)
+        var cover: Data?
+        if sync != nil, let first = AlbumNames.songFiles(in: albumFolder).first { cover = await TagEdit.cover(of: first) }
+        if cover == nil { cover = await Self.albumCover(details) }
         // The album's year: Noiseblend's for an album that it knows, else the first year that a song's page says
         // the song came out in, as each song is written once it downloads. The songs of a playlist that isn't an album
         // keep the year of their own page.
@@ -169,11 +198,13 @@ final class PhoneLinks: PhoneLinkService {
         if kind != .youtubePlaylist, OnlineLinks.allowed { albumYear = await NoiseblendMatch.shared.releaseYear(album: album, artist: albumArtist) }
         for index in songs.indices where run.status.tracks?[index].state == .skipped && run.status.tracks?[index].file == nil {
             let target = Library.folder.appending(path: places[index])
+            // A song that the album has already, in its own folder, isn't written into it a second time.
             guard !FileManager.default.fileExists(atPath: target.path),
-                  let copy = known.first(where: { $0.file != nil && AlbumNames.sameSong(($0.title, $0.artist), songs[index]) })?.file
+                  let copy = known.first(where: { $0.file != nil && AlbumNames.sameSong(($0.title, $0.artist), songs[index]) })?.file,
+                  !copy.standardizedFileURL.path.hasPrefix(albumFolder.standardizedFileURL.path + "/")
             else { continue }
             let tags = AlbumTags(title: songs[index].title, artist: songs[index].artist ?? albumArtist, album: album, albumArtist: albumArtist,
-                                 track: index + 1, tracks: entries.count, year: kind == .youtubePlaylist ? nil : albumYear,
+                                 track: track(index), tracks: tracks, year: kind == .youtubePlaylist ? nil : albumYear,
                                  links: SourceLinks.Pair(song: SourceLinks.songSource(link: entries[index].link, uri: entries[index].uri),
                                                          album: link.absoluteString))
             if let written = await AlbumNames.clone(copy, tags: tags, cover: cover, to: target) {
@@ -186,7 +217,7 @@ final class PhoneLinks: PhoneLinkService {
                 run.failed(index)
                 continue
             }
-            let keeping = work.appending(path: "\(index + 1)")
+            let keeping = keptFolder(index)
             // The part kept from before shows from the start, rather than 0% until the page is read.
             let from = run.status.tracks?[index].progress ?? 0
             run.downloading(index)
@@ -196,7 +227,7 @@ final class PhoneLinks: PhoneLinkService {
                 }
                 if kind != .youtubePlaylist, albumYear == nil { albumYear = song.dates?.released }
                 let tags = AlbumTags(title: songs[index].title, artist: songs[index].artist ?? albumArtist, album: album, albumArtist: albumArtist,
-                                     track: index + 1, tracks: entries.count,
+                                     track: track(index), tracks: tracks,
                                      year: kind == .youtubePlaylist ? song.dates?.year : albumYear ?? song.dates?.year,
                                      links: SourceLinks.Pair(song: SourceLinks.songSource(link: entries[index].link, uri: entries[index].uri),
                                                              album: link.absoluteString))

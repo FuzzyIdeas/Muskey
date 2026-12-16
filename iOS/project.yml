@@ -72,6 +72,9 @@ targets:
         group: Mac
       - path: ../Shared/AlbumStatus.swift
         group: Mac
+      # The synced playlist albums, as the Mac's /api/playlists answers them.
+      - path: ../Shared/PlaylistSyncState.swift
+        group: Mac
       # The link that a song was downloaded from, kept in its file, and the links of the pages to other sites.
       - path: ../Sources/SourceLinks.swift
         group: Mac

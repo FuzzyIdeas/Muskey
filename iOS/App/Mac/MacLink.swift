@@ -1524,6 +1524,24 @@ final class MacLink: MacService {
         return status
     }
 
+    // MARK: Synced playlist albums
+
+    /// The Mac whose Synced folder holds the synced playlist albums, whose folders are paths inside that folder: the
+    /// Mac that the folder syncs with, or on an iPhone that never synced, the one that is browsed.
+    private var playlistMac: MacInfo? { syncMac ?? (syncMacID == nil ? current : nil) }
+
+    func playlists(asks: Bool) async throws -> PlaylistSyncList {
+        guard let mac = playlistMac else { throw Failure.noMac }
+        return try await get("/api/playlists", mac: mac, asks: asks)
+    }
+
+    func changePlaylists(_ request: PlaylistSyncRequest, asks: Bool) async throws -> PlaylistSyncList {
+        guard let mac = playlistMac else { throw Failure.noMac }
+        let body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any] ?? [:]
+        let (data, _) = try await call("/api/playlists", method: "POST", json: body, mac: mac, asks: asks)
+        return try JSONDecoder().decode(PlaylistSyncList.self, from: data)
+    }
+
     // MARK: Folder sync
 
     func sync() async throws {
@@ -1931,7 +1949,8 @@ final class MacLink: MacService {
     }
 
     func scheduleBackgroundSync() {
-        guard canSync, hasSyncedFolder else { return }
+        // Synced playlist albums are checked in the same background time, also on an iPhone without a Mac.
+        guard canSync && hasSyncedFolder || PlaylistSyncs.shared.hasAlbums else { return }
         let request = BGAppRefreshTaskRequest(identifier: Self.syncTaskID)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
         Task { try? await BGTaskScheduler.shared.submitTaskRequest(request) }
@@ -1946,12 +1965,18 @@ final class MacLink: MacService {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: syncTaskID, using: nil) { task in
             let work = Task { @MainActor in
                 let link = MacLink.shared
+                // The synced playlist albums are checked beside the folder sync, and the songs that a check finds
+                // download in the same time. A cancel at the end of the time reaches both.
+                async let playlists = PlaylistSyncs.shared.checkInBackground()
+                var success: Bool
                 do {
                     try await link.sync()
-                    task.setTaskCompleted(success: true)
+                    success = true
                 } catch {
-                    task.setTaskCompleted(success: false)
+                    success = false
                 }
+                if await playlists { success = true }
+                task.setTaskCompleted(success: success)
                 link.scheduleBackgroundSync()
             }
             task.expirationHandler = { work.cancel() }
