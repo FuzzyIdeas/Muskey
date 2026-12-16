@@ -321,6 +321,32 @@ final class CarPlayTests: XCTestCase {
 
     #if !APPSTORE
     /// The Vocals button shows the separation's progress in a ring, and after a failure a tap starts it again.
+    func testModelQuestionShowsOnTheCarScreen() throws {
+        var answers: [Bool] = []
+        model.modelRequest = ModelRequest(kind: .instruments, accept: { answers.append(true) }, decline: { answers.append(false) })
+        controller.playerChanged()
+        let alert = try XCTUnwrap(navigation.presentedTemplate as? CPAlertTemplate)
+        XCTAssertEqual(alert.titleVariants.first, "Download the Instruments model?")
+        // Without a car, CarPlay keeps only as many actions as it allows, and the Cancel one first.
+        if CPAlertTemplate.maximumActionCount >= 2 {
+            XCTAssertEqual(alert.actions.map(\.title), ["Download 328 MB", "Cancel"])
+        }
+        let download = try XCTUnwrap(alert.actions.first { $0.title == "Download 328 MB" } ?? alert.actions.first)
+        download.handler(download)
+        controller.playerChanged()
+        XCTAssertEqual(answers.count, 1)
+        XCTAssertNil(model.modelRequest)
+        XCTAssertNil(navigation.presentedTemplate, "the alert goes away once it is answered")
+
+        // Answered on the iPhone, the alert on the car's screen goes away too.
+        model.modelRequest = ModelRequest(kind: .notes, accept: {}, decline: {})
+        controller.playerChanged()
+        XCTAssertNotNil(navigation.presentedTemplate as? CPAlertTemplate)
+        model.modelRequest = nil
+        controller.playerChanged()
+        XCTAssertNil(navigation.presentedTemplate)
+    }
+
     func testVocalsButtonShowsProgressAndRetries() async throws {
         // CarPlay runs only from an iPhone, and on an iPad CarPlay's largest button image has another size.
         guard await UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("CarPlay runs only from an iPhone") }

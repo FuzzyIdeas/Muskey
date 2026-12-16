@@ -12,6 +12,9 @@ protocol CarPlayNavigation: AnyObject {
     func pushTemplate(_ templateToPush: CPTemplate, animated: Bool, completion: ((Bool, (any Error)?) -> Void)?)
     func popTemplate(animated: Bool, completion: ((Bool, (any Error)?) -> Void)?)
     func pop(to targetTemplate: CPTemplate, animated: Bool, completion: ((Bool, (any Error)?) -> Void)?)
+    var presentedTemplate: CPTemplate? { get }
+    func presentTemplate(_ templateToPresent: CPTemplate, animated: Bool, completion: ((Bool, (any Error)?) -> Void)?)
+    func dismissTemplate(animated: Bool, completion: ((Bool, (any Error)?) -> Void)?)
 }
 
 extension CPInterfaceController: CarPlayNavigation {}
@@ -28,6 +31,18 @@ final class OffscreenCarPlayNavigation: CarPlayNavigation {
 
     /// Called after every push or pop, with the stack.
     var onChange: (([CPTemplate]) -> Void)?
+    /// The alert over the stack, like the question about a model that isn't downloaded.
+    private(set) var presentedTemplate: CPTemplate?
+
+    func presentTemplate(_ templateToPresent: CPTemplate, animated: Bool, completion: ((Bool, (any Error)?) -> Void)?) {
+        presentedTemplate = templateToPresent
+        completion?(true, nil)
+    }
+
+    func dismissTemplate(animated: Bool, completion: ((Bool, (any Error)?) -> Void)?) {
+        presentedTemplate = nil
+        completion?(true, nil)
+    }
 
     func setRootTemplate(_ rootTemplate: CPTemplate, animated: Bool, completion: ((Bool, (any Error)?) -> Void)?) {
         templates = [rootTemplate]

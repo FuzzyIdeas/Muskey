@@ -25,10 +25,10 @@ extension AppModel {
         }
     }
 
-    /// Separates the song on this iPhone. Without the Instruments model, the model is downloaded first, with its
-    /// progress shown as the start of the separation, and the song that plays then is separated once the model is
-    /// installed, if its instruments are still changed. A download that fails leaves the separation failed, and the
-    /// retry from the Vocals button downloads again.
+    /// Separates the song on this iPhone. Without the Instruments model, an alert asks first. Download downloads the
+    /// model, with its progress shown as the start of the separation, and the song that plays then is separated once
+    /// the model is installed, if its instruments are still changed. Cancel puts the instruments back at 100%. A
+    /// download that fails leaves the separation failed, and the retry from the Vocals button asks again.
     func separateHere(on player: Player) {
         // Only the live engine separates with the model. The one in tests, and a fake separation, need none.
         guard player.engine is LiveEngine, StemsController.fakeSeparation == nil, let models,
@@ -36,8 +36,16 @@ extension AppModel {
         else {
             return player.engine.separateStems()
         }
+        guard modelDownloadTask == nil, modelRequest == nil else { return }
+        log.info("stems: the Instruments model isn't downloaded, asking first")
+        modelRequest = ModelRequest(kind: .instruments,
+                                    accept: { [weak self] in self?.downloadInstruments(then: player, from: models) },
+                                    decline: { player.cancelInstruments() })
+    }
+
+    private func downloadInstruments(then player: Player, from models: ModelStore) {
         guard modelDownloadTask == nil else { return }
-        log.info("stems: the Instruments model isn't downloaded, downloading it first")
+        log.info("stems: downloading the Instruments model")
         player.setModelDownload(0)
         modelDownloadTask = Task { @MainActor [weak self] in
             let progress = Task { @MainActor in
@@ -239,4 +247,29 @@ extension AppModel {
         }
         return "separating on \(plan.device)\(plan.backup.map { " with Mac \($0) as a backup" } ?? ""): " + parts.joined(separator: "; ")
     }
+}
+
+/// A model that a feature needs before it works, and that isn't downloaded yet. The alert names the model, what it is
+/// for and its size, and nothing is downloaded until Download is pressed.
+struct ModelRequest: Identifiable {
+    let kind: ModelKind
+    let accept: @MainActor () -> Void
+    let decline: @MainActor () -> Void
+
+    var id: String { kind.rawValue }
+    var title: String { "Download the \(kind.name) model?" }
+    var message: String {
+        switch kind {
+        case .instruments: "Muskey needs this model to separate the vocals and instruments of a song."
+        case .notes: "Muskey needs this model to transcribe the notes that an instrument plays."
+        case .lyricsTiming: "Muskey needs this model to time the lyrics of a song."
+        case .winds: "Muskey needs this model to separate the winds of a song."
+        }
+    }
+    var download: String { "Download \(kind.megabytes) MB" }
+}
+
+extension ModelKind {
+    /// The download size in whole megabytes, as Settings > Models shows it.
+    var megabytes: Int { Int((Double(size) / 1_000_000).rounded()) }
 }

@@ -1097,6 +1097,12 @@ final class Player {
     }
 
     /// Solo one instrument, or bring them all back if it already plays alone.
+    /// The instruments go back to 100%, after the Instruments model that their change needed wasn't downloaded.
+    func cancelInstruments() {
+        restartsFromBeginning = false
+        playAllInstruments()
+    }
+
     /// Every instrument back at 100%.
     func playAllInstruments() {
         for s in Stem.allCases { volumes[s] = 1 }
@@ -1416,6 +1422,11 @@ final class AppModel {
     @ObservationIgnored var macStemsTask: Task<Void, Never>?
     /// The download of the Instruments model that a first separation on this device started.
     @ObservationIgnored var modelDownloadTask: Task<Void, Never>?
+    /// A model that a feature needs and that isn't downloaded: an alert asks before anything is downloaded.
+    var modelRequest: ModelRequest? {
+        // CarPlay shows the same question, and takes it away once it is answered on the iPhone.
+        didSet { if modelRequest?.id != oldValue?.id { playerChanged() } }
+    }
     /// Songs whose lyrics a Mac times now, so that another play of the song doesn't time them at the same time.
     @ObservationIgnored var macLyricsTiming: Set<String> = []
     /// The lyrics written by ear for the song that plays (AppModel+Work.swift), and how far along they are.

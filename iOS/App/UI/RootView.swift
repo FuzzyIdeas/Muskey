@@ -45,6 +45,21 @@ struct RootView: View {
 
     var body: some View {
         pages
+        // A feature that needs a model that isn't downloaded asks before anything is downloaded.
+        .alert(model.modelRequest?.title ?? "",
+               isPresented: Binding(get: { model.modelRequest != nil }, set: { if !$0 { model.modelRequest = nil } }),
+               presenting: model.modelRequest) { request in
+            Button(request.download) {
+                model.modelRequest = nil
+                request.accept()
+            }
+            Button("Cancel", role: .cancel) {
+                model.modelRequest = nil
+                request.decline()
+            }
+        } message: { request in
+            Text(request.message)
+        }
         // Record on the songs face opens the recording screen over both faces, and stays open while an iPad's window
         // changes from one layout to the other.
         .fullScreenCover(isPresented: Binding(get: { canPresent && model.recordingScreen && model.studio != nil },

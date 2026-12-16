@@ -32,6 +32,8 @@ final class CarPlayController: NSObject {
     private var lyricsFirstRow = 0
 
     private var shown: Shown?
+    /// The question about a missing model that shows on the car's screen, with the request it asks about.
+    var modelAlert: (id: String, template: CPAlertTemplate)?
     private var watchers: [ChangeWatcher] = []
     private var refreshTask: Task<Void, Never>?
     /// Covers drawn at the sizes that the screens asked for, by album and size.
@@ -100,6 +102,7 @@ final class CarPlayController: NSObject {
 
     /// Called on every change of the player (`AppModel.observers`) and of the settings that the screens show.
     func playerChanged() {
+        syncModelAlert()
         let player = model.player
         let cursor = model.lyricsCursor
         let now = Shown(songID: player.song?.id,
@@ -754,5 +757,33 @@ extension CarPlayController: CPNowPlayingTemplateObserver {
 extension CarPlayController: CPInterfaceControllerDelegate {
     nonisolated func templateDidDisappear(_ aTemplate: CPTemplate, animated: Bool) {
         MainActor.assumeIsolated { dropClosedTemplates() }
+    }
+}
+
+// MARK: Model alert
+
+extension CarPlayController {
+    /// The question about a model that isn't downloaded, on the car's screen too: a tap on Vocals there can be the one
+    /// that asks. It goes away once it is answered on the iPhone or here.
+    func syncModelAlert() {
+        let request = model.modelRequest
+        if let shown = modelAlert, shown.id != request?.id {
+            modelAlert = nil
+            if navigation.presentedTemplate === shown.template { navigation.dismissTemplate(animated: true, completion: nil) }
+        }
+        guard let request, modelAlert == nil, navigation.presentedTemplate == nil else { return }
+        let alert = CPAlertTemplate(titleVariants: [request.title], actions: [
+            CPAlertAction(title: request.download, style: .default) { [weak self] _ in self?.answerModelAlert(true) },
+            CPAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in self?.answerModelAlert(false) },
+        ])
+        modelAlert = (request.id, alert)
+        navigation.presentTemplate(alert, animated: true, completion: nil)
+    }
+
+    private func answerModelAlert(_ accept: Bool) {
+        guard let request = model.modelRequest else { return }
+        // The request is cleared first, which takes the alert away through syncModelAlert.
+        model.modelRequest = nil
+        if accept { request.accept() } else { request.decline() }
     }
 }

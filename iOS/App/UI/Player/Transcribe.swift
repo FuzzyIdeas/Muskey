@@ -380,6 +380,14 @@ struct TranscribeButton: View {
     }
 
     private func fail(_ failure: TranscribeFailure, stem: Stem?, error: Error? = nil) {
+        // A missing Notes model is asked about first, instead of a failure.
+        if failure == .modelMissing, model.models != nil {
+            ui.transcribeTask = nil
+            endJob()
+            ui.transcribe = .idle
+            model.modelRequest = ModelRequest(kind: .notes, accept: { download(then: stem) }, decline: {})
+            return
+        }
         let what = stem?.name ?? "song"
         let detail = error.map { String(describing: $0) } ?? "nothing thrown"
         log.error("transcribe \(what, privacy: .public): \(failure.text, privacy: .public) (\(detail, privacy: .public))")

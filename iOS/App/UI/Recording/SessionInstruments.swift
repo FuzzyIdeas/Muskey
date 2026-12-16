@@ -79,7 +79,7 @@ struct SessionInstrumentsRow: View {
             case .failed:
                 failure
             case .modelMissing:
-                capsule("Download", identifier: "session-instruments") { downloadModel() }
+                capsule("Download \(ModelKind.instruments.megabytes) MB", identifier: "session-instruments") { downloadModel() }
                     .accessibilityLabel("Download instruments separation model")
             case .idle where heard.isEmpty:
                 capsule("Detect", identifier: "session-instruments") { state.studio.listenForInstruments() }
