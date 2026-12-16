@@ -103,6 +103,10 @@ targets:
         group: Mac
       - path: ../Sources/ArtistPicture.swift
         group: Mac
+      - path: ../Sources/PlaylistFeed.swift
+        group: Mac
+      - path: ../Sources/FileClone.swift
+        group: Mac
       # Which songs go in an artist's Singles and Live, the same in the Mac's library.
       - path: ../Sources/AlbumShelves.swift
         group: Mac
