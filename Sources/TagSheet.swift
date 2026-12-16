@@ -618,7 +618,7 @@ struct TagSheetView: View {
             }
             .overlay(alignment: .trailing) {
                 if magic {
-                    TagSheetWand(label: "Clean up \(cell.field.title.lowercased())", working: table.cleaning.contains { $0.field == cell.field && (cell.row == nil || $0.row == cell.row) },
+                    TagSheetWand(label: "Clean up the \(cell.field.title.lowercased()) with Apple Intelligence (⌘Z to undo)", working: table.cleaning.contains { $0.field == cell.field && (cell.row == nil || $0.row == cell.row) },
                                  palette: palette) { [table] in Task { await table.clean([cell.field], rows: cell.row.map { [$0] }) } }
                         .padding(.trailing, end + 2)
                 }
@@ -930,20 +930,9 @@ struct TagSheetView: View {
         .frame(height: TagSheet.footerHeight)
     }
 
-    /// The wand of the footer, which cleans up the titles of the songs, and the artist of a single song.
-    @ViewBuilder private var cleanAll: some View {
-        if TagSuggest.canClean, table.rows.contains(where: \.editable) {
-            let fields: [TagField] = table.rows.count > 1 ? [.title] : [.title, .artist]
-            TagSheetWand(label: table.rows.count > 1 ? "Clean up titles" : "Clean up title and artist", working: !table.cleaning.isEmpty, palette: palette, size: 13) { [table] in
-                Task { await table.clean(fields) }
-            }
-        }
-    }
-
     /// ⌘I's footer: Cancel and Save share the width, after the notice.
     private var halves: some View {
         HStack(spacing: 8) {
-            cleanAll
             if let notice = sheet.notice { noticePill(notice) }
             wideButton("Cancel", key: escape, cancel: true, enabled: true) { TagSheet.shared.close(force: true) }
             wideButton(sheet.saveTitle, key: "⌘↩", cancel: false, enabled: sheet.canSave) { actions.save() }
@@ -983,7 +972,6 @@ struct TagSheetView: View {
 
     private var buttons: some View {
         HStack(spacing: 12) {
-            cleanAll
             Spacer(minLength: 0)
             if let notice = sheet.notice {
                 Text(notice)

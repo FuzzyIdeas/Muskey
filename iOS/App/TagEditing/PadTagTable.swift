@@ -231,7 +231,16 @@ struct PadTagTable: View {
 
     private func header(_ widths: Widths) -> some View {
         HStack(spacing: 0) {
-            Color.clear.frame(width: widths.handle)
+            // The wand above the handles cleans up every song's title.
+            ZStack {
+                if editor.canClean {
+                    MagicButton(label: MagicButton.allHelp, working: !editor.cleaning.isEmpty, disabled: editor.saving) {
+                        finishEditing(moving: 0)
+                        Task { await editor.clean([.title], rows: editor.draft.rows.map(\.id)) }
+                    }
+                }
+            }
+            .frame(width: widths.handle)
             ForEach(TagField.allCases, id: \.self) { field in
                 // The tag icon sits right after the column's name, so it reads as that column's, apart from the Release
                 // menu at the end of the Album column.
@@ -427,6 +436,7 @@ struct PadTagTable: View {
                     .foregroundStyle(cell.field == .title ? Theme.ink : Theme.muted)
                     .lineLimit(1)
                     .padding(.horizontal, 10)
+                    .padding(.trailing, wands(cell, row: row) ? MagicButton.width - 6 : 0)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -441,6 +451,14 @@ struct PadTagTable: View {
                 } dragged: { point in
                     extend(to: point)
                 }
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if editing != cell, wands(cell, row: row) {
+                MagicButton(label: MagicButton.help(cell.field), working: editor.cleaning.contains(cell)) {
+                    Task { await editor.clean([cell.field], rows: [row.id]) }
+                }
+                .padding(.trailing, 2)
             }
         }
         // Below the cell, like a pop-up menu, so it leaves the column names and Save in sight.
@@ -462,6 +480,11 @@ struct PadTagTable: View {
         .accessibilityElement(children: editing == cell ? .contain : .combine)
         .accessibilityIdentifier("tag-cell-\(cell.field.rawValue)-\(editor.draft.index(of: cell.row) ?? 0)")
         .accessibilityAddTraits(picked ? .isSelected : [])
+    }
+
+    /// The Title and Artist cells of a song that can be edited have a wand that cleans them up with the language model.
+    private func wands(_ cell: TagCell, row: TagRow) -> Bool {
+        editor.canClean && row.editable && (cell.field == .title || cell.field == .artist)
     }
 
     // MARK: Picking and editing

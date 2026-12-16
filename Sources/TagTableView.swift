@@ -33,6 +33,22 @@ enum TagGrid {
     /// How far from the end of a year cell a click opens its menu of years, rather than selecting the cell.
     static let yearChevronHit: CGFloat = 18
 
+    /// The wand at the end of a song's Title and Artist cells, which cleans up the cell with the language model.
+    static let wand: CGFloat = 18
+
+    /// The room of the wand in this cell: none for other fields, for cells that can't be edited, and without the model.
+    @MainActor static func wand(_ model: TagTableModel, _ cell: TagCell) -> CGFloat {
+        cell.row != nil && (cell.field == .title || cell.field == .artist) && model.editable(cell) && TagSuggest.canClean ? wand : 0
+    }
+
+    /// The tooltip of the wand in a cell.
+    static func wandHelp(_ field: TagField) -> String {
+        "Clean up this \(field.title.lowercased()) with Apple Intelligence (⌘Z to undo)"
+    }
+
+    /// The tooltip of the wand above the handles.
+    static let wandAllHelp = "Clean up the titles of every song with Apple Intelligence (⌘Z to undo)"
+
     /// The room of the year chevron in this cell: none for other fields and for a year that can't be edited.
     @MainActor static func yearChevron(_ model: TagTableModel, _ cell: TagCell) -> CGFloat {
         cell.field == .year && model.editable(cell) ? yearChevronWidth : 0
@@ -107,7 +123,8 @@ enum TagGrid {
     /// columns are cut, to the same width, and the narrower ones keep their whole values. Width left over goes to every
     /// column by how much it wants.
     @MainActor static func layout(_ model: TagTableModel, width: CGFloat, review: Bool) -> Layout {
-        let lead = model.orders ? grip : inset
+        // The column of the handles holds the wand that cleans up every title, also where rows keep their order.
+        let lead = model.orders || TagSuggest.canClean ? grip : inset
         let trail = model.mode == .downloads ? source + actions : review ? progress : inset
         let fixed = model.columns.compactMap { self.fixed($0, model) }.reduce(0, +)
         let flexible = max(width - lead - trail - fixed, 80)
@@ -203,6 +220,12 @@ struct TagGridView: View {
                         }
                     }
                     .offset(x: column.x)
+            }
+            if TagSuggest.canClean, model.rows.contains(where: \.editable) {
+                TagSheetWand(label: TagGrid.wandAllHelp, working: !model.cleaning.isEmpty, palette: palette) { [model] in
+                    Task { await model.clean([.title]) }
+                }
+                .frame(width: TagGrid.grip, height: TagGrid.headerHeight)
             }
             if model.mode == .downloads {
                 Text("Source")
@@ -448,7 +471,26 @@ struct TagCellView: View {
             }
             content
                 .padding(.horizontal, 7)
-                .padding(.trailing, trailingInset + TagGrid.yearChevron(model, cell))
+                .padding(.trailing, trailingInset + TagGrid.yearChevron(model, cell) + wand)
+        }
+        .overlay(alignment: .trailing) {
+            // The grid's input view takes the click on the wand, so it is only drawn here.
+            if wand > 0 {
+                let rowSelected = model.selection.contains { $0.row == cell.row } || model.active?.row == cell.row
+                ZStack {
+                    if model.cleaning.contains(cell) {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "wand.and.sparkles")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(palette.muted.opacity(rowSelected ? 0.85 : 0.35))
+                    }
+                }
+                .frame(width: TagGrid.wand)
+                .padding(.trailing, 3)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
         }
         .overlay(alignment: .trailing) {
             // A year is picked from a menu, which a click on this chevron opens, as Return, a double click and a key do.
@@ -469,6 +511,9 @@ struct TagCellView: View {
         }
         .contentShape(Rectangle())
     }
+
+    /// The room of the wand, only in the cells of the songs' table.
+    private var wand: CGFloat { plain || boxed || model.editing == cell ? 0 : TagGrid.wand(model, cell) }
 
     @ViewBuilder private var content: some View {
         if model.editing == cell {
@@ -680,6 +725,7 @@ struct TagGridInput: NSViewRepresentable {
         view.model = model
         view.layout = layout
         view.actions = actions
+        view.updateWandTips()
     }
 }
 
@@ -705,6 +751,25 @@ final class TagGridInputView: NSView {
         window.makeFirstResponder(self)
     }
     override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
+
+    private var wandTips: [NSRect] = []
+
+    /// A tooltip over the wand of each Title and Artist cell, whose clicks this view takes.
+    func updateWandTips() {
+        guard let model, let layout else { return }
+        var tips: [(NSRect, String)] = []
+        for row in model.rows.indices {
+            for field in [TagField.title, .artist] {
+                let cell = TagCell(row: row, field: field)
+                guard TagGrid.wand(model, cell) > 0, let frame = layout.frame(cell) else { continue }
+                tips.append((NSRect(x: frame.maxX - 2 - TagGrid.wand - 3, y: frame.minY, width: TagGrid.wand + 3, height: frame.height), TagGrid.wandHelp(field)))
+            }
+        }
+        guard tips.map(\.0) != wandTips else { return }
+        removeAllToolTips()
+        wandTips = tips.map(\.0)
+        for (rect, text) in tips { addToolTip(rect, owner: text as NSString, userData: nil) }
+    }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let model, let layout else { return nil }
@@ -736,6 +801,14 @@ final class TagGridInputView: NSView {
             return
         }
         guard let cell = cell(at: point) else { return }
+        // The wand at the end of a Title or Artist cell cleans up that cell with the language model.
+        if flags.isDisjoint(with: [.shift, .command]), model.editing != cell, TagGrid.wand(model, cell) > 0, let frame = layout.frame(cell),
+           point.x >= frame.maxX - 2 - TagGrid.wand - 3, let row = cell.row
+        {
+            Task { [model] in await model?.clean([cell.field], rows: [row]) }
+            dragging = nil
+            return
+        }
         // The chevron at the end of a year cell opens its menu of years, which writes into every selected year cell.
         if flags.isDisjoint(with: [.shift, .command]), TagGrid.yearChevron(model, cell) > 0, let frame = layout.frame(cell),
            point.x >= frame.maxX - 2 - TagGrid.yearChevronHit

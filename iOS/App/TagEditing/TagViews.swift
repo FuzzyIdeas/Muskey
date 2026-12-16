@@ -60,7 +60,7 @@ struct TagInspectorField: View {
                     .accessibilityLabel(name)
                     .frame(maxWidth: .infinity, minHeight: 38)
                 controls
-                if let magic { MagicButton(label: "Clean up \(name.lowercased())", working: magicking, disabled: disabled, action: magic) }
+                if let magic { MagicButton(label: "Clean up this \(name.lowercased()) with Apple Intelligence", working: magicking, disabled: disabled, action: magic) }
                 if let trailing { trailing(room) }
             }
         }
@@ -95,6 +95,14 @@ struct TagInspectorField: View {
 struct MagicButton: View {
     static let width: CGFloat = 28
 
+    /// The label of a field's wand, also its tooltip under a pointer on iPad.
+    static func help(_ field: TagField) -> String {
+        "Clean up this \(field.name.lowercased()) with Apple Intelligence"
+    }
+
+    /// The label of the wand that cleans up every song's title.
+    static let allHelp = "Clean up the titles of every song with Apple Intelligence"
+
     let label: String
     var working = false
     var disabled = false
@@ -116,6 +124,7 @@ struct MagicButton: View {
         }
         .buttonStyle(.plain)
         .disabled(disabled || working)
+        .help(label)
         .accessibilityLabel(label)
         .accessibilityIdentifier("tag-magic")
     }

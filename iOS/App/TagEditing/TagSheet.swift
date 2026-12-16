@@ -139,7 +139,8 @@ struct TagSheet: View {
                     if editor.cleaning.isEmpty { Image(systemName: "wand.and.sparkles") } else { ProgressView() }
                 }
                 .disabled(!editor.cleaning.isEmpty || editor.saving)
-                .accessibilityLabel(editor.isAlbum ? "Clean up titles" : "Clean up title and artist")
+                .help(editor.isAlbum ? MagicButton.allHelp : "Clean up the title and the artist with Apple Intelligence")
+                .accessibilityLabel(editor.isAlbum ? MagicButton.allHelp : "Clean up the title and the artist with Apple Intelligence")
                 .accessibilityIdentifier("tag-magic-all")
             }
             Button(editor.savedNow ? "Saved" : "Save") { Task { await save() } }
@@ -463,7 +464,7 @@ struct TagSheet: View {
                     songField(.title, row: row)
                     if let error = row.error { errorPill(error) }
                     if editor.canClean {
-                        MagicButton(label: "Clean up title", working: editor.cleaning.contains(TagCell(row: row.id, field: .title)), disabled: !row.editable) {
+                        MagicButton(label: MagicButton.help(.title), working: editor.cleaning.contains(TagCell(row: row.id, field: .title)), disabled: !row.editable) {
                             Task { await editor.clean([.title], rows: [row.id]) }
                         }
                     }
