@@ -16,8 +16,8 @@ final class FileCloneTests: XCTestCase {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    /// An AAC song of `seconds` with a few tags, laid out the way AVAudioFile writes it: audio first, index last.
-    private func makeSong(_ url: URL, seconds: Double = 30) async throws {
+    /// An AAC song of `seconds` with a few tags, with its audio first and its index last.
+    private func makeSong(_ url: URL, seconds: Double = 30, pitch: Double = 330) async throws {
         let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 128_000]
         let raw = url.deletingPathExtension().appendingPathExtension("raw.m4a")
         do {
@@ -27,12 +27,16 @@ final class FileCloneTests: XCTestCase {
             buffer.frameLength = frames
             for channel in 0 ..< Int(file.processingFormat.channelCount) {
                 for frame in 0 ..< Int(frames) {
-                    buffer.floatChannelData?[channel][frame] = Float(sin(Double(frame) * 2 * .pi * 330 / 44100) * 0.3)
+                    buffer.floatChannelData?[channel][frame] = Float(sin(Double(frame) * 2 * .pi * pitch / 44100) * 0.3)
                 }
             }
             try file.write(from: buffer)
         }
-        try FileManager.default.moveItem(at: raw, to: url)
+        defer { try? FileManager.default.removeItem(at: raw) }
+        // AVAudioFile writes the index first. The export writes it after the audio, the way Muskey writes its downloads.
+        let export = try XCTUnwrap(AVAssetExportSession(asset: AVURLAsset(url: raw), presetName: AVAssetExportPresetPassthrough))
+        try await export.export(to: url, as: .m4a)
+        XCTAssertFalse(MPEG4Tags.indexFirst(url), "the song has its index at the end")
         let tags = try await TagEdit.read(url)
         try await TagWriter.write(TagEdit.Change(title: "Harbour", artist: "Mira Vale", albumArtist: "Mira Vale", album: "Tide", track: 3),
                                   to: url, tags: tags, playing: false)
@@ -88,6 +92,38 @@ final class FileCloneTests: XCTestCase {
         XCTAssertEqual(retagged.title, "Harbour")
         XCTAssertEqual(TagWriter.audioRange(playlist), TagWriter.audioRange(album), "the audio stayed where it was")
         XCTAssertTrue(FileClone.sharesBlock(album, playlist, at: offset), "the retagged clone still shares its audio")
+    }
+
+    func testTwoCopiesOfASongWithDifferentTagsShareTheirAudio() async throws {
+        let album = folder.appending(path: "03 Harbour.m4a")
+        try await makeSong(album)
+        // A full copy, the way a song downloaded twice or synced into two albums is stored. FileManager would clone it.
+        let playlist = folder.appending(path: "Road Trip 01 Harbour.m4a")
+        try Data(contentsOf: album).write(to: playlist)
+        let tags = try await TagEdit.read(playlist)
+        try await TagWriter.write(TagEdit.Change(album: "Road Trip", track: 1), to: playlist, tags: tags, playing: false)
+        let offset = try audioOffset(album)
+        let before = try Data(contentsOf: playlist)
+        XCTAssertFalse(FileClone.sharesBlock(album, playlist, at: offset), "a full copy shares nothing")
+        try XCTSkipIf(FileClone.sharesBlock(album, playlist, at: offset), "the copy shares its audio already")
+
+        let sizes = [album, playlist].map { (try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
+        XCTAssertTrue(try FileClone.share(playlist, with: album),
+                      "the copy now shares the pages that it has in common: audio \(String(describing: TagWriter.audioRange(album))) and \(String(describing: TagWriter.audioRange(playlist))), sizes \(sizes), index first \(MPEG4Tags.indexFirst(album))")
+        XCTAssertTrue(FileClone.sharesBlock(album, playlist, at: offset), "the copy shares its audio")
+        XCTAssertEqual(try Data(contentsOf: playlist), before, "the copy has the same bytes as before")
+        let shared = try await TagEdit.read(playlist)
+        XCTAssertEqual(shared.album, "Road Trip")
+        XCTAssertFalse(try FileClone.share(playlist, with: album), "a copy that shares its audio stays as it is")
+    }
+
+    func testDifferentSongsDontShare() async throws {
+        let one = folder.appending(path: "one.m4a"), two = folder.appending(path: "two.m4a")
+        try await makeSong(one, seconds: 20)
+        try await makeSong(two, seconds: 25, pitch: 523)
+        let before = try Data(contentsOf: two)
+        XCTAssertFalse(try FileClone.share(two, with: one), "songs that differ keep their own blocks")
+        XCTAssertEqual(try Data(contentsOf: two), before)
     }
 
     func testCloneOfAMissingFileFails() {

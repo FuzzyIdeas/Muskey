@@ -893,44 +893,12 @@ enum TagWriter {
         if clonefile(original.path, backup.path, 0) != 0 { try fm.copyItem(at: original, to: backup) }
         defer { try? fm.removeItem(at: backup) }
         do {
-            try overwrite(original, with: written)
+            try FileClone.overwrite(original, with: written)
         } catch {
             log.error("overwrite failed, putting the old file back: \(error.localizedDescription, privacy: .public)")
-            try? overwrite(original, with: backup)
+            try? FileClone.overwrite(original, with: backup)
             throw TagEdit.Failure.notWritten
         }
-    }
-
-    /// Writes only the pages of `source` that differ from `target`. A song stored once in several albums is a clone
-    /// of the same file in each album folder (`FileClone`), and a page that is written gets a block of its own: so a
-    /// tag change, which leaves the audio where it was, gives the clone its own copy of the tag pages only.
-    static func overwrite(_ target: URL, with source: URL) throws {
-        let input = try FileHandle(forReadingFrom: source)
-        defer { try? input.close() }
-        let output = try FileHandle(forUpdating: target)
-        defer { try? output.close() }
-        let page = 4096, chunkSize = 256 * page
-        var offset: UInt64 = 0
-        while let chunk = try input.read(upToCount: chunkSize), !chunk.isEmpty {
-            try output.seek(toOffset: offset)
-            let old = try output.read(upToCount: chunk.count) ?? Data()
-            if old != chunk {
-                var start = 0
-                while start < chunk.count {
-                    let end = min(start + page, chunk.count)
-                    let new = chunk[chunk.startIndex + start ..< chunk.startIndex + end]
-                    let same = end <= old.count && old[old.startIndex + start ..< old.startIndex + end] == new
-                    if !same {
-                        try output.seek(toOffset: offset + UInt64(start))
-                        try output.write(contentsOf: new)
-                    }
-                    start = end
-                }
-            }
-            offset += UInt64(chunk.count)
-        }
-        try output.truncate(atOffset: offset)
-        try output.synchronize()
     }
 
     /// The audio sits at the same place in both files with the same bytes, so a player that read the first file's
