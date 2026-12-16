@@ -1411,6 +1411,17 @@ html[data-song-title="cover"] .repeat-badge { top: 73%; }
 .tag-dragging, .tag-dragging * { cursor: grabbing !important; }
 .tag-order-number { flex: none; width: 20px; font-size: 12px; font-weight: 650; color: var(--muted); font-variant-numeric: tabular-nums; }
 .tag-order-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+/* The wand that cleans up a title or an artist with the Mac's language model, at the end of a field or a row, and above the handles. */
+.tag-wand { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 9px; color: var(--muted); cursor: pointer; }
+.tag-wand .icon { width: 15px; height: 15px; }
+.tag-wand:is(:hover, :focus-visible) { background: var(--fill); }
+.tag-wand.working { cursor: progress; }
+.tag-wand.working .icon { animation: tag-wand-pulse 0.9s ease-in-out infinite alternate; }
+@keyframes tag-wand-pulse { from { opacity: 1; } to { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .tag-wand.working .icon { animation: none; opacity: 0.4; } }
+.tag-order-heading.with-wand { display: flex; align-items: center; gap: 6px; margin-left: 0; }
+.tag-order-heading.with-wand .tag-wand { width: 36px; }
+.tag-order-row.changed { background: var(--honey-tint); }
 .tag-order-list[data-drop]::after { content: ""; position: absolute; z-index: 3; top: var(--drop-y); left: 0; right: 0; height: 3px; border-radius: 2px; background: var(--honey); pointer-events: none; }
 .tag-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .tag-order-row.lifted { scale: none; } }

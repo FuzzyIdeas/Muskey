@@ -736,7 +736,8 @@
     }
 
     function drawTagUndo() {
-        for (const list of Object.values(tagLists)) list.undo().hidden = !tagCanUndo;
+        const titles = tagForm?.titleHistory?.length > 0;
+        for (const list of Object.values(tagLists)) list.undo().hidden = !tagCanUndo && !titles;
     }
 
     for (const [name, list] of Object.entries(tagLists)) {
@@ -791,6 +792,7 @@
         tagForm?.element.remove();
         tagForm = null;
         unmarkTagCovers();
+        drawTagUndo();
     }
 
     async function openTagForm() {
@@ -852,12 +854,28 @@
         }
         const only = songs.length === 1 ? songs[0] : null;
         if (albumRow) albumRow.append(...tagReleaseMenu(current, albumRow, songs, only));
+        if (only && (await canCleanTags()) && tagForm === current) {
+            const input = (name) => block.querySelector(`input.tag-field[name="${name}"]`);
+            for (const name of ["title", "artist"]) {
+                const field = input(name);
+                if (!field) continue;
+                const label = `Clean up this ${name} with Apple Intelligence (⌘Z to undo)`;
+                field.closest(".tag-irow")?.append(tagWand(label, async () => {
+                    const names = await cleanedTags(only.id, input("title")?.value ?? "", input("artist")?.value ?? "");
+                    const value = names?.[name];
+                    if (value && value !== field.value && tagForm === current) typeIntoField(field, value);
+                }));
+            }
+        }
         parts.push(block);
         if (!shelved) tagSuggestions(current, songs, fields);
         // Several songs of one album list the whole album, which Save numbers 1…n. Songs without an album, or on an
         // artist's Singles or Live, come from several albums and have no order.
         const ordered = songs.length > 1 && !shelved;
-        if (ordered) parts.push(tagOrderList(current, answer.album?.length > songs.length ? answer.album.filter((song) => song.tags) : songs));
+        if (ordered) {
+            const cleans = (await canCleanTags()) && tagForm === current;
+            parts.push(tagOrderList(current, answer.album?.length > songs.length ? answer.album.filter((song) => song.tags) : songs, cleans));
+        }
         const buttons = document.createElement("div");
         buttons.className = "tag-buttons";
         // The keys as Jump to writes them, with ↩ asked for in its text form, since iOS draws it as an emoji otherwise.
@@ -1014,6 +1032,61 @@
             tile?.firstChild.replaceWith(tagCoverImage(url));
         } catch {
             drawTagError("That image can't be read");
+        }
+    }
+
+    /** Whether the Mac can clean up titles and artists with its on-device language model, asked once. */
+    let tagCleanAvailable = null;
+    async function canCleanTags() {
+        if (tagCleanAvailable === null) {
+            try {
+                tagCleanAvailable = (await api("/api/tags/clean")).available === true;
+            } catch {
+                return false;
+            }
+        }
+        return tagCleanAvailable;
+    }
+
+    /** The title and the artist that the Mac's language model reads from the typed ones, or null. */
+    async function cleanedTags(song, title, artist) {
+        try {
+            const answer = await api("/api/tags/clean", { song, title, artist }, 30000);
+            return answer.title ? answer : null;
+        } catch (error) {
+            report(`tags clean: ${error.message}`);
+            return null;
+        }
+    }
+
+    /** The wand that cleans up a title or an artist, with a spinner while the Mac answers. */
+    function tagWand(label, action) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "tag-wand";
+        button.title = label;
+        button.setAttribute("aria-label", label);
+        button.append(icon("wand.and.sparkles"));
+        button.onclick = async (event) => {
+            event.preventDefault();
+            if (button.classList.contains("working")) return;
+            button.classList.add("working");
+            try {
+                await action();
+            } finally {
+                button.classList.remove("working");
+            }
+        };
+        return button;
+    }
+
+    /** Writes a value into a field as typing would, so the browser's Undo takes it back. */
+    function typeIntoField(field, value) {
+        field.focus({ preventScroll: true });
+        field.select();
+        if (!document.execCommand?.("insertText", false, value)) {
+            field.value = value;
+            field.dispatchEvent(new Event("input", { bubbles: true }));
         }
     }
 
@@ -1511,7 +1584,7 @@
      * The songs in track order, which a drag by a handle, or ↑ and ↓ on a focused handle, puts in a new order. Save
      * then numbers them 1…n in that order, as the Mac's table does after a drag.
      */
-    function tagOrderList(form, songs) {
+    function tagOrderList(form, songs, cleans = false) {
         const key = (song) => [song.tags.disc ?? 1, song.tags.track ?? 9999];
         const sorted = [...songs].sort((a, b) => key(a)[0] - key(b)[0] || key(a)[1] - key(b)[1] || (a.tags.title ?? "").localeCompare(b.tags.title ?? ""));
         form.order = sorted.map((song) => song.id);
@@ -1522,18 +1595,56 @@
         const heading = document.createElement("div");
         heading.className = "tag-order-heading";
         heading.textContent = "Track order";
+        form.titles = {};
+        form.titleHistory = [];
+        if (cleans) {
+            // The wand above the handles cleans up the title of every song, as one step of ⌘Z.
+            heading.classList.add("with-wand");
+            heading.prepend(tagWand("Clean up the titles of every song with Apple Intelligence (⌘Z to undo)", async () => {
+                const before = { ...form.titles };
+                let changed = false;
+                for (const item of [...wrap.querySelectorAll(".tag-order-row")]) {
+                    if (tagForm !== form) return;
+                    if (await cleanTagRow(form, item, false)) changed = true;
+                }
+                if (changed) form.titleHistory.push(before);
+                drawTagUndo();
+            }));
+        }
         const list = document.createElement("ol");
         list.className = "tag-order-list";
         const live = document.createElement("div");
         live.className = "tag-live";
         live.setAttribute("aria-live", "polite");
-        for (const song of sorted) list.append(tagOrderRow(form, list, live, song));
+        for (const song of sorted) list.append(tagOrderRow(form, list, live, song, cleans));
         numberTagOrder(list);
         wrap.append(heading, list, live);
         return wrap;
     }
 
-    function tagOrderRow(form, list, live, song) {
+    /** Cleans up the title of a song of the album's list, which Save writes. True when the title changed. */
+    async function cleanTagRow(form, item, remember = true) {
+        const song = item.dataset.id;
+        const shown = item.querySelector(".tag-order-title");
+        const names = await cleanedTags(song, shown.textContent, item.dataset.artist ?? "");
+        if (!names?.title || names.title === shown.textContent || tagForm !== form) return false;
+        if (remember) form.titleHistory.push({ ...form.titles });
+        form.titles[song] = names.title;
+        drawTagTitles(form);
+        if (remember) drawTagUndo();
+        return true;
+    }
+
+    /** The titles of the album's list as cleaned up, tinted where they differ from the song's. */
+    function drawTagTitles(form) {
+        for (const item of form.element.querySelectorAll(".tag-order-row")) {
+            const title = form.titles[item.dataset.id];
+            item.querySelector(".tag-order-title").textContent = title ?? item.dataset.title;
+            item.classList.toggle("changed", title !== undefined && title !== item.dataset.title);
+        }
+    }
+
+    function tagOrderRow(form, list, live, song, cleans = false) {
         const item = document.createElement("li");
         item.className = "tag-order-row";
         item.dataset.id = song.id;
@@ -1548,7 +1659,10 @@
         const name = document.createElement("span");
         name.className = "tag-order-title";
         name.textContent = title;
+        item.dataset.title = title;
+        item.dataset.artist = song.tags.artist ?? "";
         item.append(handle, number, name);
+        if (cleans) item.append(tagWand("Clean up this title with Apple Intelligence (⌘Z to undo)", () => cleanTagRow(form, item)));
         handle.onpointerdown = (event) => dragTagRow(event, form, list, live, item, handle);
         handle.onkeydown = (event) => {
             if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
@@ -1725,13 +1839,20 @@
             if (mark !== form.startShelf) set.shelf = mark ?? "";
         }
         const ordered = form.ordered === true;
-        if (!Object.keys(set).length && !ordered) return cancelTags();
+        const titles = Object.entries(form.titles ?? {}).filter(([id, title]) => {
+            const item = form.element.querySelector(`.tag-order-row[data-id="${CSS.escape(id)}"]`);
+            return item && title !== item.dataset.title;
+        });
+        if (!Object.keys(set).length && !ordered && !titles.length) return cancelTags();
         tagBusy = true;
         form.element.classList.add("saving");
         try {
             // One request, so the fields and the new order are one step of the Mac's Undo.
             const body = {};
-            if (Object.keys(set).length) body.edits = [{ songs: form.ids, set, album: form.ids.length > 1 }];
+            body.edits = [];
+            if (Object.keys(set).length) body.edits.push({ songs: form.ids, set, album: form.ids.length > 1 });
+            for (const [id, title] of titles) body.edits.push({ songs: [id], set: { title } });
+            if (!body.edits.length) delete body.edits;
             if (ordered) body.order = form.order;
             const answer = await api("/api/tags", body, 120000);
             afterTags(answer);
@@ -1744,6 +1865,13 @@
     }
 
     async function undoTags() {
+        // Titles that a wand cleaned up go back first, before the last save.
+        if (tagForm?.titleHistory?.length) {
+            tagForm.titles = tagForm.titleHistory.pop();
+            drawTagTitles(tagForm);
+            drawTagUndo();
+            return;
+        }
         if (!tagCanUndo || tagBusy) return;
         tagBusy = true;
         try {
@@ -1772,7 +1900,8 @@
         const typing = active && (active.matches("input, textarea, select") || active.isContentEditable);
         // Escape with a menu of the fields open closes only the menu, which the browser does.
         if (event.key === "Escape" && tagForm && !typing) return tagForm.element.querySelector(":popover-open") ? undefined : cancelTags();
-        if (event.key.toLowerCase() !== "z" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || typing || !tagCanUndo) return;
+        if (event.key.toLowerCase() !== "z" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || typing) return;
+        if (!tagCanUndo && !tagForm?.titleHistory?.length) return;
         event.preventDefault();
         undoTags();
     });
