@@ -586,7 +586,9 @@ struct TagSheetView: View {
         let end = inset + TagGrid.yearChevron(table, cell)
         // An empty Year shows None, the first item of its menu, unless a suggested year is dimmed there.
         let suggesting = if case .use = offer { true } else { false }
-        return inspectorField(cell, inset: inset + offer.room, placeholder: Self.noYear(table, cell) && !suggesting ? "None" : nil)
+        let magic = TagSuggest.canClean && [.title, .artist].contains(cell.field) && (cell.row != nil || cell.field == .artist)
+        let wand: CGFloat = magic ? TagSheetWand.width : 0
+        return inspectorField(cell, inset: inset + offer.room + wand, placeholder: Self.noYear(table, cell) && !suggesting ? "None" : nil)
             .overlay(alignment: .leading) {
                 if case let .use(surest, _) = offer {
                     Text(surest.text)
@@ -595,7 +597,7 @@ struct TagSheetView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .padding(.leading, TagSheet.nameWidth + 8 + 7)
-                        .padding(.trailing, end + offer.room + 7)
+                        .padding(.trailing, end + offer.room + wand + 7)
                         .allowsHitTesting(false)
                 }
             }
@@ -612,7 +614,14 @@ struct TagSheetView: View {
                     case .others: tagIcon(cell)
                     }
                 }
-                .padding(.trailing, end + 4)
+                .padding(.trailing, end + 4 + wand)
+            }
+            .overlay(alignment: .trailing) {
+                if magic {
+                    TagSheetWand(label: "Clean up \(cell.field.title.lowercased())", working: table.cleaning.contains { $0.field == cell.field && (cell.row == nil || $0.row == cell.row) },
+                                 palette: palette) { [table] in Task { await table.clean([cell.field], rows: cell.row.map { [$0] }) } }
+                        .padding(.trailing, end + 2)
+                }
             }
             .overlay(alignment: .trailing) { yearChevron(cell) }
     }
@@ -921,9 +930,20 @@ struct TagSheetView: View {
         .frame(height: TagSheet.footerHeight)
     }
 
+    /// The wand of the footer, which cleans up the titles of the songs, and the artist of a single song.
+    @ViewBuilder private var cleanAll: some View {
+        if TagSuggest.canClean, table.rows.contains(where: \.editable) {
+            let fields: [TagField] = table.rows.count > 1 ? [.title] : [.title, .artist]
+            TagSheetWand(label: table.rows.count > 1 ? "Clean up titles" : "Clean up title and artist", working: !table.cleaning.isEmpty, palette: palette, size: 13) { [table] in
+                Task { await table.clean(fields) }
+            }
+        }
+    }
+
     /// ⌘I's footer: Cancel and Save share the width, after the notice.
     private var halves: some View {
         HStack(spacing: 8) {
+            cleanAll
             if let notice = sheet.notice { noticePill(notice) }
             wideButton("Cancel", key: escape, cancel: true, enabled: true) { TagSheet.shared.close(force: true) }
             wideButton(sheet.saveTitle, key: "⌘↩", cancel: false, enabled: sheet.canSave) { actions.save() }
@@ -963,6 +983,7 @@ struct TagSheetView: View {
 
     private var buttons: some View {
         HStack(spacing: 12) {
+            cleanAll
             Spacer(minLength: 0)
             if let notice = sheet.notice {
                 Text(notice)
@@ -1010,5 +1031,38 @@ struct TagSheetView: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .fixedSize()
+    }
+}
+
+/// The wand that cleans up titles and artists with the language model, at the end of a field and in the footer. A
+/// spinner takes its place while the model answers.
+struct TagSheetWand: View {
+    static let width: CGFloat = 20
+
+    let label: String
+    var working = false
+    let palette: Palette
+    var size: CGFloat = 11
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                if working {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "wand.and.sparkles")
+                        .font(.system(size: size, weight: .medium))
+                        .foregroundStyle(palette.muted)
+                }
+            }
+            .frame(width: Self.width + (size > 11 ? 8 : 0), height: TagSuggestPill.height + (size > 11 ? 8 : 0))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .disabled(working)
+        .help(label)
+        .accessibilityLabel(label)
     }
 }

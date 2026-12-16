@@ -198,6 +198,8 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
     @Published var coverImage: NSImage?
     /// The rows were dragged into a new order, which numbers them.
     @Published private(set) var reordered = false
+    /// The cells that the language model cleans up now.
+    @Published private(set) var cleaning: Set<TagCell> = []
     /// Rows being dragged, and the place between rows where they would go, for the line that shows it.
     @Published var drag: (rows: [Int], to: Int)?
     /// A save or a Keep is running.
@@ -576,6 +578,27 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         remember()
         rows = next
         onChange()
+    }
+
+    /// Cleans up `fields` of the rows (every row without `picked`) with the language model, from the title and the
+    /// artist that each row holds, as one step that ⌘Z takes back.
+    func clean(_ fields: [TagField], rows picked: [Int]? = nil) async {
+        let targets = (picked ?? Array(rows.indices)).filter { rows.indices.contains($0) && rows[$0].editable }
+        let cells = targets.flatMap { row in fields.map { TagCell(row: row, field: $0) } }.filter { !cleaning.contains($0) }
+        guard !cells.isEmpty else { return }
+        cleaning.formUnion(cells)
+        defer { cleaning.subtract(cells) }
+        var pairs: [(TagCell, String)] = []
+        for row in Set(cells.compactMap(\.row)).sorted() where rows.indices.contains(row) {
+            let id = rows[row].id
+            guard let names = await TagSuggest.cleaned(title: rows[row].values[.title] ?? "", artist: rows[row].values[.artist], file: rows[row].url),
+                  let now = rows.firstIndex(where: { $0.id == id })
+            else { continue }
+            for field in fields where cells.contains(TagCell(row: row, field: field)) {
+                if let text = field == .title ? names.title : names.artist, !text.isEmpty { pairs.append((TagCell(row: now, field: field), text)) }
+            }
+        }
+        set(pairs)
     }
 
     private func remember() {
