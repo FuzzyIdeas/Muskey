@@ -1,16 +1,26 @@
 import Foundation
 
-/// `--title-model-selftest`: invented titles of videos, named by the language model and by the rules side by side, to
-/// see what the model changes. The model is asked about each one again, without the answers kept from downloads, and
-/// nothing is kept.
+/// `--title-model-selftest [file]`: titles of videos, named by the language model and by the rules side by side, to see
+/// what the model changes. The model is asked about them again, the way an album is asked about, without the answers
+/// kept from downloads, and nothing is kept. The titles are invented, or read from a file with a title and a channel
+/// on each line, separated by a tab.
 enum TitleModelSelfTest {
     static let videos: [TitleModel.Video] = [
         .init(title: "Mira Vale - Low Tide (Official Video)", channel: "Mira Vale"),
         .init(title: "LOW TIDE | Mira Vale | Harbour Sessions", channel: "Northside TV"),
         .init(title: "Summer Groove Backing Track in A minor", channel: "Riverton Radio"),
-        .init(title: "Summer Groove Backing Track in A minor | Jam Track", channel: "Riverton Radio"),
+        .init(title: "Summer Groove Backing Track in A minor | RVRT 412", channel: "Riverton Radio"),
         .init(title: "Slow Blues Backing Track in E (70 bpm)", channel: "Riverton Radio"),
         .init(title: "Drum Loop 90 BPM Hip Hop", channel: "Riverton Radio"),
+        .init(title: "(FREE TAGLESS) Big Rapper Type Beat - Dark Harbour | G minor/114 BPM", channel: "Kilo Beats"),
+        .init(title: "[107 BPM G Minor] Big Rapper Afroswing Type Beat ft. Lil Kilo Type Beat 2019 | PAPAYA | Kilo Beats", channel: "Kilo Beats"),
+        .init(title: "Big Rapper Type Beat 2020 105bpm A minor", channel: "Kilo Beats"),
+        .init(title: "A Minor Slow Soul Trap Beat Groove Jam Track \u{2746}", channel: "Riverton Radio"),
+        .init(title: "A Minor Arabic Beat Backing Track", channel: "Riverton Radio - Topic"),
+        .init(title: "Mystical Am (A minor) CHORD - Ambient Backing Track #33", channel: "Riverton Radio"),
+        .init(title: "Lofi Hip Hop Backing Track - Rainy Window | 80 BPM", channel: "Kilo Beats"),
+        .init(title: "Dark Trap Beat - Cold Streets | 140 BPM", channel: "Kilo Beats"),
+        .init(title: "Night Drive - Neon Lights | Synthwave Backing Track", channel: "Kilo Beats"),
         // An en dash, as some channels write it.
         .init(title: "Mira Vale & June Harlow \u{2013} Night Ferry [Lyrics]", channel: "Lyric Lantern"),
         .init(title: "Night Ferry (feat. June Harlow) - Mira Vale", channel: "Mira Vale"),
@@ -24,19 +34,33 @@ enum TitleModelSelfTest {
         .init(title: "Low Tide - Remastered", channel: "Mira Vale - Topic", track: "Low Tide", artist: "Mira Vale"),
     ]
 
+    /// The videos of the file named after the flag, or the invented ones.
+    static func chosen() -> [TitleModel.Video] {
+        let arguments = CommandLine.arguments
+        guard let flag = arguments.firstIndex(of: "--title-model-selftest"), flag + 1 < arguments.count,
+              !arguments[flag + 1].hasPrefix("-"), let text = try? String(contentsOfFile: arguments[flag + 1], encoding: .utf8) else { return videos }
+        return text.split(separator: "\n").map { line in
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            return TitleModel.Video(title: fields[0], channel: fields.count > 1 && !fields[1].isEmpty ? fields[1] : nil)
+        }
+    }
+
     static func runAll() -> Never {
         Task.detached {
             print(TitleModel.describeModels())
             print("")
-            for video in videos {
-                let started = Date()
-                let outcome = video.named ? .rejected("the site names the track and the artist, the model isn't asked") : await TitleModel.ask(video)
-                let seconds = Date().timeIntervalSince(started)
+            let videos = chosen()
+            let started = Date()
+            let outcomes = await TitleModel.ask(videos)
+            let seconds = Date().timeIntervalSince(started)
+            for (video, outcome) in zip(videos, outcomes) {
                 let rules = AlbumNames.song(title: video.title, channel: video.channel)
                 print("\(video.title)   [channel: \(video.channel ?? "none")]")
-                print("  model  \(describe(outcome))\(String(format: "   %.1f s", seconds))")
+                print("  sent   \(TitleModel.prepared(video))   (\(TitleModel.way(video)))")
+                print("  model  \(describe(outcome))")
                 print("  rules  \(rules.artist ?? "no artist") / \(rules.title)")
             }
+            print(String(format: "\n%d videos in %.1f s", videos.count, seconds))
             exit(0)
         }
         RunLoop.main.run(until: Date().addingTimeInterval(600))
@@ -77,6 +101,9 @@ extension TitleModel {
             // A song from a show's channel that the model calls no song, or names by the channel, is named by the rules.
             (session, Guess(artist: "Northside TV", title: "Low Tide (Harbour Sessions)", song: false), nil),
             (Video(title: "June Harlow - Slow Signal (Acoustic)", channel: "Northside TV"), Guess(artist: "Northside TV", title: "Slow Signal (Acoustic)", song: true), nil),
+            (session, Guess(artist: "Northside TV", title: "Low Tide", song: true), nil),
+            (Video(title: "Low Tide ft. June Harlow", channel: "Mira Vale"), Guess(artist: "Mira Vale", title: "Low Tide (ft. June Harlow)", song: true),
+             Names(title: "Low Tide (ft. June Harlow)", artist: "Mira Vale", song: true, model: "test")),
             // The artist's own channel names a live version that the rules read as "Song - Artist".
             (Video(title: "Night Ferry - Live at the Dome", channel: "Mira Vale"), Guess(artist: "Mira Vale", title: "Night Ferry (Live at the Dome)", song: true),
              Names(title: "Night Ferry (Live at the Dome)", artist: "Mira Vale", song: true, model: "test")),
@@ -104,6 +131,48 @@ extension TitleModel {
             return "\(guess.artist) / \(guess.title) → \(names.map { "\($0.artist ?? "nil") / \($0.title)" } ?? "rejected")"
         }
         report(wrong.isEmpty, "title model      \(cases.count) answers checked against their titles\(wrong.isEmpty ? "" : ", wrong: " + wrong.joined(separator: "; "))")
+
+        // A backing track's title loses its key, tempo, tags, the artist that it imitates, a credit, a catalog number
+        // and its channel before the model reads it. A song keeps its words, the key of a classical piece too.
+        let cleaned: [(Video, String)] = [
+            (Video(title: "(FREE TAGLESS) Big Rapper Type Beat - Dark Harbour | G minor/114 BPM", channel: "Kilo Beats"), "Dark Harbour"),
+            (Video(title: "[107 BPM G Minor] Big Rapper Afroswing Type Beat ft. Lil Kilo Type Beat 2019 | PAPAYA | Kilo Beats", channel: "Kilo Beats"), "PAPAYA"),
+            (Video(title: "Big Rapper Type Beat 2020 105bpm A minor", channel: "Kilo Beats"), "Big Rapper Type Beat"),
+            (Video(title: "[FREE] Big Rapper Type Beat - Lost Signal (Prod. Kilo)", channel: "Kilo Beats"), "Lost Signal"),
+            (Video(title: "Summer Groove Backing Track in A minor | RVRT 412", channel: "Riverton Radio"), "Summer Groove"),
+            (Video(title: "A Minor Slow Soul Trap Beat Groove Jam Track \u{2746}", channel: "Riverton Radio"), "Slow Soul Trap Groove"),
+            (Video(title: "A Minor Arabic Beat Backing Track", channel: "Riverton Radio - Topic"), "Arabic Beat"),
+            (Video(title: "Chrome Instrumental Beat Backing Track in A Minor", channel: "Riverton Radio"), "Chrome Beat"),
+            (Video(title: "Dreamy Lofi Hip Hop Beat Backing Track (A Minor) \u{2746}", channel: "Riverton Radio"), "Dreamy Lofi Hip Hop"),
+            (Video(title: "Slow Blues Backing Track in E (70 bpm)", channel: "Riverton Radio"), "Slow Blues"),
+            (Video(title: "Mystical Am (A minor) CHORD - Ambient Backing Track #33", channel: "Riverton Radio"), "Mystical - Ambient"),
+            (Video(title: "Lofi Hip Hop Backing Track - Rainy Window | 80 BPM", channel: "Kilo Beats"), "Rainy Window - Lofi Hip Hop"),
+            (Video(title: "Chill Modern Lofi/Nu-jazz Backing Track in A minor", channel: "Riverton Radio"), "Chill Modern Lofi/Nu-jazz"),
+            (Video(title: "Groove Backing Track - Riverton Radio", channel: "Riverton Radio"), "Groove"),
+            (Video(title: "Prelude in E minor - Riverton Quartet", channel: "Riverton Radio"), "Prelude in E minor - Riverton Quartet"),
+            (Video(title: "Mira Vale - Low Tide \u{2746} (Official Video)", channel: "Mira Vale"), "Mira Vale - Low Tide (Official Video)"),
+        ]
+        let misread = cleaned.filter { prepared($0.0) != $0.1 }.map { "\(prepared($0.0)) for \($0.0.title)" }
+        report(misread.isEmpty, "title model      \(cleaned.count) titles cleaned before the model reads them\(misread.isEmpty ? "" : ", wrong: " + misread.joined(separator: "; "))")
+
+        // The model picks one of the parts of a backing track's cleaned title, or the first part names it.
+        let rainy = Video(title: "Lofi Hip Hop Backing Track - Rainy Window | 80 BPM", channel: "Kilo Beats - Topic")
+        let picks: [(Names?, Names)] = [
+            (cleanedNames(rainy, picked: "rainy window", model: "test"), Names(title: "Rainy Window", artist: "Kilo Beats", song: false, model: "test")),
+            (cleanedNames(rainy, picked: "Rainy Night", model: "test"), Names(title: "Rainy Window", artist: "Kilo Beats", song: false, model: "cleaned title")),
+            (cleanedNames(Video(title: "Dark Trap Beat - Cold Streets | 140 BPM", channel: "Kilo Beats")),
+             Names(title: "Cold Streets", artist: "Kilo Beats", song: false, model: "cleaned title")),
+            (cleanedNames(Video(title: "Low Tide - Mira Vale (Backing Track in A minor)", channel: "Riverton Radio")),
+             Names(title: "Low Tide (Backing Track)", artist: "Riverton Radio", song: false, model: "cleaned title")),
+            (cleanedNames(Video(title: "SUMMER GROOVE BACKING TRACK", channel: "Riverton Radio")),
+             Names(title: "Summer Groove", artist: "Riverton Radio", song: false, model: "cleaned title")),
+        ]
+        let mispicked = picks.filter { $0.0 != $0.1 }.map { "\($0.0?.title ?? "nil") instead of \($0.1.title)" }
+        let neon = Video(title: "Night Drive - Neon Lights | Synthwave Backing Track", channel: "Kilo Beats")
+        let ways = [way(neon), way(rainy), way(Video(title: "Summer Groove Backing Track", channel: nil)), way(Video(title: "Dark Trap Beat", channel: nil)),
+                    way(Video(title: "Beat It", channel: "Mira Vale")), way(Video(title: "Low Tide", channel: "Mira Vale", track: "Low Tide", artist: "Mira Vale"))]
+        report(mispicked.isEmpty && ways == [.picked, .cleaned, .cleaned, .cleaned, .song, .notAsked],
+               "title model      backing tracks named by a part of their cleaned title\(mispicked.isEmpty ? "" : ", wrong: " + mispicked.joined(separator: "; "))\(ways == [.picked, .cleaned, .cleaned, .cleaned, .song, .notAsked] ? "" : ", ways \(ways)")")
 
         let same = Video(title: "Mira Vale \u{2013} Low Tide!", channel: "mira vale").key == Video(title: "MIRA VALE - LOW TIDE", channel: "Mira Vale").key
         let other = Video(title: "Low Tide", channel: "Mira Vale").key != Video(title: "Low Tide", channel: "June Harlow").key

@@ -9,16 +9,19 @@ import os
 
 private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "TitleModel")
 
-/// The artist and the title of a downloaded video, read from the video's title by Apple's language model, the same on
-/// the Mac and on the iPhone. Whoever uploads a video writes its title in any order and with any decoration, and the
-/// rules of `AlbumNames.song` read some titles wrong: a backing track whose title only names a style and a key comes out
-/// with that style as its artist, and a channel that writes the song before the artist swaps the two.
+/// The artist and the title of a downloaded video, read from the video's title by Apple's on-device language model, the
+/// same on the Mac and on the iPhone. Whoever uploads a video writes its title in any order and with any decoration, and
+/// the rules of `AlbumNames.song` read some titles wrong: a backing track whose title only names a style and a key comes
+/// out with that style as its artist, and a channel that writes the song before the artist swaps the two.
 ///
-/// The server model of Private Cloud Compute is asked when the app's signature allows it, and the on-device model
-/// otherwise. An answer is used only when its artist and its title are made of the words of the video's title, its
-/// channel and the names that the site gives, so the model can fix the order and the capitals of a name but never
-/// invent one. Without a model, when no model answers within a few seconds, or when the answer has other words, the
-/// rules name the song as before. Answers are kept in `Caches/Muskey/title-names.json`, so a video is asked about once.
+/// A backing track or a beat is named by its title, cleaned of its key, its tempo, its tags and the artist that it
+/// imitates. The model only picks its name when the cleaned title has more than one part, for all such tracks of an
+/// album in one call. A song is asked about on its own, since the model copies the shape of one answer into the next
+/// ones when it names several songs at once. An answer is used only when its artist and its title are made of the words
+/// of the video's title, its channel and the names that the site gives, so the model can fix the order and the capitals
+/// of a name but never invent one. Without the model, when it doesn't answer within a few seconds, or when the answer
+/// has other words, the rules name the song as before. Answers are kept in `Caches/Muskey/title-names-2.json`, so a
+/// video is asked about once.
 enum TitleModel {
     /// What a site says about a video.
     struct Video: Hashable, Codable, Sendable {
@@ -45,7 +48,7 @@ enum TitleModel {
         var artist: String?
         /// False for a video that is no song by a performer, like a backing track, whose artist is its channel.
         var song: Bool
-        /// The model that answered.
+        /// The model that answered, or "cleaned title" for a backing track named by its title alone.
         var model: String
     }
 
@@ -61,7 +64,7 @@ enum TitleModel {
         case names(Names)
         /// The model answered with words that the inputs don't have, or it refused to answer about this title.
         case rejected(String)
-        /// No model can be asked: none is available, or the ones available were paused after an error.
+        /// The model can't be asked: it isn't available, or it was paused after an error.
         case unavailable(String)
         case timedOut(String)
         case failed(String)
@@ -118,7 +121,6 @@ enum TitleModel {
         return parts.count > 1 ? parts : []
     }
 
-    /// The words that describe a video rather than name a song, as in `(Official Video)` or `(Videoclip Oficial)`.
     /// Each word of the inputs as they first write it, by the word in lowercase.
     static func writtenWords(_ video: Video) -> [String: String] {
         var written: [String: String] = [:]
@@ -154,9 +156,19 @@ enum TitleModel {
         return AlbumNames.displayCase(String(result[..<cut])) + result[cut...]
     }
 
+    /// The video's title is written all in capitals.
+    static func shouts(_ video: Video) -> Bool {
+        let letters = video.title.filter(\.isLetter)
+        return !letters.isEmpty && letters == letters.uppercased() && letters != letters.lowercased()
+    }
+
+    /// The words that describe a video rather than name a song, as in `(Official Video)` or `(Videoclip Oficial)`.
     private static let videoWords: Set<String> = [
         "official", "oficial", "video", "audio", "lyric", "lyrics", "visualizer", "visualiser", "videoclip", "clip", "music", "hd", "hq", "4k", "mv",
     ]
+
+    /// The words that join names in a title, as in "Low Tide ft. June Harlow".
+    private static let joiningWords: Set<String> = ["ft", "feat", "featuring", "and", "x", "by", "with"]
 
     /// The names of a guess, or nil when its artist or its title is empty or has a word that the inputs don't have, or
     /// when the title only describes the video. The title loses what video sites add to it, as the rules clean it, and
@@ -167,8 +179,7 @@ enum TitleModel {
             let found = words(text)
             return !found.isEmpty && found.allSatisfy(allowed.contains)
         }
-        let letters = video.title.filter(\.isLetter)
-        let shouts = !letters.isEmpty && letters == letters.uppercased() && letters != letters.lowercased()
+        let shouts = shouts(video)
         let written = writtenWords(video)
         let cased = { (text: String) in shouts ? AlbumNames.displayCase(text) : recased(text, written) }
         var title = cased(AlbumNames.cleanTitle(guess.title.trimmingCharacters(in: .whitespacesAndNewlines)))
@@ -194,6 +205,12 @@ enum TitleModel {
            let ruled = AlbumNames.song(title: video.title, channel: video.channel).artist, !LyricsFinder.sameArtist(ruled, channel),
            !Set(words(ruled)).isSubset(of: words(title) + words(artist)) {
             return nil
+        }
+        // A title with words that are neither the song nor the channel names the performer too, as in "LOW TIDE | Mira
+        // Vale | Harbour Sessions" on a show's channel, so the channel isn't its artist.
+        if let channel, LyricsFinder.sameArtist(artist, channel) {
+            let used = Set(words(title) + words(channel) + words(video.channel ?? "")).union(videoWords).union(joiningWords)
+            guard Set(words(video.title)).isSubset(of: used) else { return nil }
         }
         return Names(title: title, artist: AlbumNames.knownArtist(artist) ?? cased(artist), song: true, model: model)
     }
@@ -229,13 +246,184 @@ enum TitleModel {
         return nil
     }
 
+    // MARK: Cleaning a title
+
+    /// Words in a video's title that say it is a backing track or a beat to play over. Their titles name a style, a
+    /// key, a tempo or the artist that they imitate more often than a name of their own.
+    static let instrumentalWords = ["backing track", "jam track", "type beat", "drum loop", "drum track", "drumless",
+                                    "practice track", "click track", "play along", "play-along", "minus one"]
+    /// A beat named by its style, as in "Dark Trap Beat".
+    private static let beatStyle =
+        #"\b(?i:type|trap|drill|lofi|lo-fi|hip ?hop|boom ?bap|rap|r&b|afro|reggaeton|dancehall|jazz|chill|sad|dark|hard|melodic|guitar|piano)\s+(?i:beats?)\b"#
+
+    /// The title says that the video is a backing track or a beat.
+    static func instrumental(_ title: String) -> Bool {
+        let lower = title.lowercased()
+        return instrumentalWords.contains { lower.contains($0) } || title.range(of: beatStyle, options: .regularExpression) != nil
+    }
+
+    /// How a video is named.
+    enum Way: Equatable {
+        /// The site names the song, or the video has no title.
+        case notAsked
+        /// A backing track whose cleaned title has one part that can be its name, or none and a style.
+        case cleaned
+        /// A backing track whose cleaned title has several parts that can be its name, and the model picks one.
+        case picked
+        /// A song, which the model names.
+        case song
+    }
+
+    static func way(_ video: Video) -> Way {
+        if video.named || video.title.isEmpty { return .notAsked }
+        if instrumental(video.title) { return cleaned(video).names.count > 1 ? .picked : .cleaned }
+        return .song
+    }
+
+    /// The title that the model is asked about: the title without emoji and symbols, or the parts of a backing track's
+    /// title that `parts` leaves, joined by dashes.
+    static func prepared(_ video: Video) -> String {
+        let plain = withoutSymbols(video.title).replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        guard instrumental(video.title) else { return plain }
+        let parts = parts(video)
+        return parts.isEmpty ? plain : parts.joined(separator: " - ")
+    }
+
+    /// The parts of a backing track's cleaned title, the ones that can be its name first.
+    static func parts(_ video: Video) -> [String] {
+        let cleaned = cleaned(video)
+        return cleaned.names + cleaned.styles
+    }
+
+    /// The parts of a backing track's title that can name it. Its key, tempo, year and tags go, and so do the part that
+    /// names the artist that it imitates, a producer's credit, a catalog number and the channel, so that the name that
+    /// the video gives the track, or the words of its style, are left. The word "minor" of a key also makes the model
+    /// refuse some titles, as in a minor and a trap groove. A part that said Backing Track or Beat describes the
+    /// track's style, and the other parts can be its name, as in "Lofi Hip Hop Backing Track - Rainy Window". A beat
+    /// whose title has nothing else keeps the artist that it imitates, as in "Big Rapper Type Beat".
+    static func cleaned(_ video: Video) -> (names: [String], styles: [String]) {
+        let title = withoutSymbols(video.title)
+        // A group in brackets loses a credit and the words above, and an empty group goes.
+        var text = ""
+        var rest = Substring(title)
+        while let range = rest.range(of: #"[\(\[][^\(\)\[\]]*[\)\]]"#, options: .regularExpression) {
+            text += rest[..<range.lowerBound]
+            let inside = String(rest[range].dropFirst().dropLast()).replacingOccurrences(of: credit, with: " ", options: .regularExpression)
+            let kept = inside.lowercased().contains("type beat") ? "" : stripped(inside)
+            if !kept.isEmpty { text += " (\(kept)) " }
+            rest = rest[range.upperBound...]
+        }
+        text += rest
+        let channel = video.channel.map { words(AlbumNames.artistName($0)) } ?? []
+        var names: [String] = []
+        var styles: [String] = []
+        var imitated: [String] = []
+        let pieces = text.replacingOccurrences(of: #"\s+[-–—~•]\s+|\s*[|｜]\s*|\s+//\s+"#, with: "\u{1F}", options: .regularExpression)
+            .split(separator: "\u{1F}")
+        for piece in pieces {
+            let piece = piece.replacingOccurrences(of: credit, with: " ", options: .regularExpression)
+            if piece.lowercased().contains("type beat") {
+                imitated.append(stripped(piece.replacingOccurrences(of: #"(?i)\b(?:ft|feat)\.?\s.*$"#, with: " ", options: .regularExpression)))
+                continue
+            }
+            let part = withoutBeat(stripped(piece))
+            guard !part.isEmpty, words(part) != channel,
+                  part.range(of: #"^[A-Z]{2,6}\s*-?\s*\d{1,5}$"#, options: .regularExpression) == nil else { continue }
+            if piece.range(of: trackWords, options: .regularExpression) != nil || piece.range(of: #"\b(?i:beats?|instrumental)\b"#, options: .regularExpression) != nil {
+                styles.append(part)
+            } else {
+                names.append(part)
+            }
+        }
+        if names.isEmpty, styles.isEmpty, let beat = imitated.first(where: { !$0.isEmpty }) { names = [beat] }
+        return (names, styles)
+    }
+
+    /// The title without emoji and symbols, which say nothing about a song.
+    static func withoutSymbols(_ title: String) -> String {
+        let kept = title.unicodeScalars.filter { scalar in
+            !(scalar.properties.isEmojiPresentation || scalar.properties.generalCategory == .otherSymbol
+                || scalar.value == 0xFE0F || scalar.value == 0x200D)
+        }
+        return String(String.UnicodeScalarView(kept))
+    }
+
+    /// A producer's credit, to the end of its part: "Prod. Kilo", "produced by Kilo".
+    private static let credit = #"\b(?i:prod\.?|produced)(?:\s+(?i:by))?\s+.*$"#
+
+    /// The key, the tempo, the year, a number like #12 and tags like FREE.
+    private static let describing = [
+        // A key, as in "in A minor", "G Minor", "C#m" or "Am CHORD".
+        #"(?:\bin\s+)?\b[A-G](?:#|b)?(?:\s*(?i:major|minor|maj|min)\b|m\b)(?:\s+(?i:chords?)\b)?"#,
+        #"\bin\s+[A-G](?:#|b)?(?=[\s\W]|$)"#,
+        #"\b(?i:minor|major)\b"#,
+        #"\b\d{2,3}\s*(?i:bpm)\b"#, #"\b(?i:bpm)\s*\d{2,3}\b"#, #"\b(?i:bpm)\b"#,
+        #"\b(?:19[5-9]\d|20[0-4]\d)\b"#,
+        #"#\d+"#,
+        #"\bFREE\b"#, #"\b(?i:tagless|untagged|no tags?)\b"#,
+    ]
+    private static let trackWords =
+        #"\b(?i:backing tracks?|jam tracks?|drum loops?|drum tracks?|drumless|practice tracks?|click tracks?|play[ -]along|minus one)\b"#
+
+    /// The text without what `describing` names and without the words that say it is a backing track.
+    static func stripped(_ text: String) -> String {
+        var text = text
+        for pattern in describing + [trackWords] {
+            text = text.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
+        }
+        return tidy(text)
+    }
+
+    /// A style without the words Instrumental and Beat, which say nothing about a backing track. Beat stays when one word
+    /// would be left, as in "Arabic Beat".
+    static func withoutBeat(_ text: String) -> String {
+        let plain = tidy(text.replacingOccurrences(of: #"\b(?i:instrumental)\b"#, with: " ", options: .regularExpression))
+        let bare = tidy(plain.replacingOccurrences(of: #"\b(?i:beats?)\b"#, with: " ", options: .regularExpression))
+        return bare.split(separator: " ").count > 1 ? bare : plain
+    }
+
+    /// The text with single spaces, without empty brackets and without the punctuation that cleaning leaves at its ends.
+    static func tidy(_ text: String) -> String {
+        var text = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"[\(\[]\s*[\)\]]"#, with: " ", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"\s+([,.:;!?\)\]])"#, with: "$1", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"([\(\[])\s+"#, with: "$1", options: .regularExpression)
+        let edges = CharacterSet.whitespaces.union(CharacterSet(charactersIn: "-–—|/,:;~•.&+"))
+        while true {
+            let trimmed = text.trimmingCharacters(in: edges)
+            if trimmed == text { return text }
+            text = trimmed
+        }
+    }
+
+    /// The names of a backing track: the part of its cleaned title that the model picked, or the first part that can be
+    /// its name when the model picked none of them, by the channel. A karaoke or backing version of a song keeps its label, as in "Low
+    /// Tide (Backing Track)".
+    static func cleanedNames(_ video: Video, picked: String? = nil, model: String = "cleaned title") -> Names? {
+        let parts = parts(video)
+        guard let first = parts.first else { return nil }
+        let match = picked.flatMap { pick in parts.first { words($0) == words(pick) } }
+        let part = match ?? first
+        var title = shouts(video) ? AlbumNames.displayCase(part) : recased(part, writtenWords(video))
+        if let label = notSongLabel(video.title) {
+            var label = label
+            for pattern in describing { label = label.replacingOccurrences(of: pattern, with: " ", options: .regularExpression) }
+            if !tidy(label).isEmpty { title += " (\(tidy(label)))" }
+        }
+        let channel = video.channel.map(AlbumNames.artistName).flatMap { $0.isEmpty ? nil : $0 }
+        return Names(title: title, artist: channel, song: false, model: match == nil ? "cleaned title" : model)
+    }
+
     // MARK: Asking
 
     /// Seconds that a song waits for an answer.
     static let wait: Double = 6
-    /// Songs of an album asked about at once, which the server model answers side by side. The on-device model gets
-    /// one at a time.
-    static let parallel = 3
+    /// Backing tracks whose names the model picks in one call.
+    static let picksPerCall = 20
+    /// Songs named in one call. A list of songs comes back with the shape of one answer copied into the next ones, as
+    /// the whole title as the song's name or the channel as every artist, so each song is asked about on its own.
+    static let songsPerCall = 1
     /// Self-tests and unit tests name their songs with the rules, so that their results don't depend on the models of
     /// the device that runs them, and they leave the kept answers alone.
     static let off: Bool = {
@@ -244,78 +432,101 @@ enum TitleModel {
             || arguments.contains { $0.hasSuffix("selftest") && $0 != "--title-model-selftest" }
     }()
 
-    /// The model's names for a video, or nil to name it with the rules: the site names the song, no model answered
-    /// within `seconds`, or the answer had words that the inputs don't have. Asking about a video that is being asked
-    /// about already waits for that answer.
+    /// The names for a video, or nil to name it with the rules: the site names the song, the model didn't answer
+    /// within `seconds`, or the answer had words that the inputs don't have. A backing track always gets a name from
+    /// its cleaned title. Asking about a video that is being asked about already waits for that answer.
     static func names(for video: Video, seconds: Double = wait) async -> Names? {
-        guard !off, !video.named, !video.title.isEmpty else { return nil }
-        let outcome = await Asker.shared.outcome(for: video, seconds: seconds)
-        await Asker.shared.save()
-        return outcome.names
+        guard !off else { return nil }
+        let way = way(video)
+        switch way {
+        case .notAsked: return nil
+        case .cleaned: return cleanedNames(video)
+        case .picked, .song:
+            let outcome = await Asker.shared.outcomes(for: [video], seconds: seconds)[0]
+            await Asker.shared.save()
+            return outcome.names ?? (way == .picked ? cleanedNames(video) : nil)
+        }
     }
 
-    /// The model's names for the videos of an album, a few at a time, within `budget` seconds for all of them. A song
-    /// without an answer by then keeps the rules' names, so a long playlist starts downloading after a short wait.
-    /// The album stops asking once no model can be asked or two questions took too long. Answers kept from before
-    /// always count, and without `asking` they are the only ones: an add that goes on from one that stopped names its
-    /// songs as that one did, so the songs that it wrote are found again.
+    /// The names for the videos of an album within `budget` seconds for all of them: the backing tracks whose names the
+    /// model picks in a few calls, then the songs one at a time. A song without an answer by then keeps the rules'
+    /// names, so a long playlist starts downloading after a short wait, and a backing track takes the first part of its
+    /// cleaned title. The album stops asking once the model can't be asked or two questions took too long. Answers
+    /// kept from before always count, and without `asking` they are the only ones: an add that goes on from one that
+    /// stopped names its songs as that one did, so the songs that it wrote are found again.
     static func names(for videos: [Video], budget: Double? = nil, asking: Bool = true) async -> [Names?] {
         var answers = [Names?](repeating: nil, count: videos.count)
         guard !off else { return answers }
-        var asked: [Int] = []
-        for index in videos.indices where !videos[index].named && !videos[index].title.isEmpty {
-            if let kept = await Asker.shared.keptNames(for: videos[index]) {
-                answers[index] = kept
-            } else {
-                asked.append(index)
+        var picks: [Int] = []
+        var songs: [Int] = []
+        for (index, video) in videos.enumerated() {
+            let way = way(video)
+            switch way {
+            case .notAsked: break
+            case .cleaned: answers[index] = cleanedNames(video)
+            case .picked, .song:
+                if let kept = await Asker.shared.keptNames(for: video) {
+                    answers[index] = kept
+                } else if way == .picked {
+                    picks.append(index)
+                } else {
+                    songs.append(index)
+                }
             }
         }
-        guard asking, !asked.isEmpty, await Asker.shared.canAsk() else { return answers }
-        let together = await Asker.shared.cloudReady() ? parallel : 1
-        let started = Date()
-        let deadline = started.addingTimeInterval(budget ?? min(30, 5 + 2 * Double(asked.count)))
-        var stopped = false
-        var slow = 0
-        await withTaskGroup(of: (Int, Outcome).self) { group in
-            var next = asked.makeIterator()
-            func askNext() {
-                guard !stopped, let index = next.next() else { return }
+        if asking, !(picks.isEmpty && songs.isEmpty), await Asker.shared.canAsk() {
+            let started = Date()
+            let deadline = started.addingTimeInterval(budget ?? min(30, 5 + 2 * Double(songs.count) + 0.5 * Double(picks.count)))
+            let calls = chunks(picks, picksPerCall) + chunks(songs, songsPerCall)
+            var slow = 0
+            for call in calls {
                 let left = deadline.timeIntervalSinceNow
-                guard left > 1 else {
-                    stopped = true
-                    return
-                }
-                let video = videos[index]
-                group.addTask { (index, await Asker.shared.outcome(for: video, seconds: min(wait, left))) }
-            }
-            for _ in 0 ..< together { askNext() }
-            for await (index, outcome) in group {
-                answers[index] = outcome.names
-                switch outcome {
-                case .unavailable: stopped = true
-                case .timedOut:
+                guard left > 1 else { break }
+                let outcomes = await Asker.shared.outcomes(for: call.map { videos[$0] }, seconds: min(wait + 0.5 * Double(call.count - 1), left))
+                for (index, outcome) in zip(call, outcomes) { answers[index] = outcome.names }
+                if outcomes.contains(where: { if case .unavailable = $0 { true } else { false } }) { break }
+                if outcomes.contains(where: { if case .timedOut = $0 { true } else { false } }) {
                     slow += 1
-                    if slow >= 2 { stopped = true }
-                default: break
+                    if slow >= 2 { break }
                 }
-                askNext()
             }
+            await Asker.shared.save()
+            let named = (picks + songs).filter { answers[$0] != nil }.count
+            log.info("\(String(format: "the language model named %d of %d songs in %d calls, %.1f s", named, picks.count + songs.count, calls.count, Date().timeIntervalSince(started)), privacy: .public)")
         }
-        await Asker.shared.save()
-        let named = answers.compactMap { $0 }.count
-        log.info("\(String(format: "the language model named %d of %d songs in %.1f s", named, asked.count, Date().timeIntervalSince(started)), privacy: .public)")
+        for index in picks where answers[index] == nil { answers[index] = cleanedNames(videos[index]) }
         return answers
     }
 
-    /// Asks the models about a video without the kept answers and without keeping this one, for the self-test.
-    static func ask(_ video: Video, seconds: Double = wait) async -> Outcome {
-        await Models.ask(video, seconds: seconds, cloud: true, device: true).outcome
+    static func chunks(_ items: [Int], _ size: Int) -> [[Int]] {
+        stride(from: 0, to: items.count, by: max(1, size)).map { Array(items[$0 ..< min($0 + max(1, size), items.count)]) }
     }
 
-    /// The models that can be asked, for the self-test.
+    /// Asks about videos without the kept answers and without keeping any, for the self-test, the same way an album is
+    /// asked about.
+    static func ask(_ videos: [Video]) async -> [Outcome] {
+        var outcomes = [Outcome](repeating: .rejected("the site names the track and the artist, the model isn't asked"), count: videos.count)
+        var picks: [Int] = []
+        var songs: [Int] = []
+        for (index, video) in videos.enumerated() {
+            switch way(video) {
+            case .notAsked: break
+            case .cleaned: outcomes[index] = cleanedNames(video).map(Outcome.names) ?? .rejected("nothing is left of the title")
+            case .picked: picks.append(index)
+            case .song: songs.append(index)
+            }
+        }
+        for call in chunks(picks, picksPerCall) + chunks(songs, songsPerCall) {
+            let batch = await Models.ask(call.map { videos[$0] }, seconds: wait + 0.5 * Double(call.count - 1), device: true)
+            for (index, outcome) in zip(call, batch.outcomes) { outcomes[index] = outcome }
+        }
+        return outcomes
+    }
+
+    /// The model that can be asked, for the self-test.
     static func describeModels() -> String { Models.describe() }
 
-    /// The answers kept, the questions that run, and the models paused after an error.
+    /// The answers kept, the questions that run, and the model paused after an error.
     private actor Asker {
         static let shared = Asker()
 
@@ -325,20 +536,19 @@ enum TitleModel {
             var date: Date
         }
 
-        private static let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "Muskey/title-names.json")
+        private static let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "Muskey")
+        /// Answers to the prompts before the current ones stay in the file before this one, which is deleted.
+        private static let file = folder.appending(path: "title-names-2.json")
         private static let limit = 5000
         private var kept: [String: Kept]?
         private var changed = false
-        private var running: [String: Task<Models.Attempt, Never>] = [:]
-        /// A model is asked again after this date, after its quota ran out, it was busy, or it couldn't be reached.
-        private var cloudPaused = Date.distantPast
+        private var running: [String: Task<Outcome, Never>] = [:]
+        /// The model is asked again after this date, after it was busy, slow or not ready.
         private var devicePaused = Date.distantPast
 
         func canAsk() -> Bool {
-            Models.available(cloud: cloudPaused < Date(), device: devicePaused < Date())
+            Models.available(device: devicePaused < Date())
         }
-
-        func cloudReady() -> Bool { cloudPaused < Date() && Models.cloudReady() }
 
         /// The answer kept for a video, nil when it wasn't asked about or the answer was rejected.
         func keptNames(for video: Video) -> Names? {
@@ -346,32 +556,45 @@ enum TitleModel {
             return kept?[video.key]?.names
         }
 
-        func outcome(for video: Video, seconds: Double) async -> Outcome {
-            let key = video.key
+        /// The outcomes for videos of one way, asked about in one call, with the answers kept from before and the
+        /// questions about the same videos that run already.
+        func outcomes(for videos: [Video], seconds: Double) async -> [Outcome] {
             if kept == nil { kept = Self.load() }
-            if let found = kept?[key] { return found.names.map(Outcome.names) ?? .rejected("rejected before") }
-            if let task = running[key] { return await task.value.outcome }
-            let cloud = cloudPaused < Date(), device = devicePaused < Date()
-            let task = Task.detached(priority: .utility) { await Models.ask(video, seconds: seconds, cloud: cloud, device: device) }
-            running[key] = task
-            let attempt = await task.value
-            running[key] = nil
-            if let pause = attempt.cloudPause {
-                cloudPaused = Date().addingTimeInterval(pause)
-                log.notice("\(String(format: "the server model is paused for %.0f s", pause), privacy: .public)")
+            var outcomes = [Outcome?](repeating: nil, count: videos.count)
+            var asked: [Int] = []
+            for (index, video) in videos.enumerated() {
+                if let found = kept?[video.key] {
+                    outcomes[index] = found.names.map(Outcome.names) ?? .rejected("rejected before")
+                } else if let task = running[video.key] {
+                    outcomes[index] = await task.value
+                } else {
+                    asked.append(index)
+                }
             }
-            if let pause = attempt.devicePause { devicePaused = Date().addingTimeInterval(pause) }
-            switch attempt.outcome {
-            case let .rejected(reason): log.info("the language model's answer was rejected: \(reason, privacy: .public)")
-            case let .failed(reason): log.error("the language model failed: \(reason, privacy: .public)")
-            case let .timedOut(model): log.notice("\(model, privacy: .public) didn't answer in time")
-            default: break
+            if !asked.isEmpty {
+                let questions = asked.map { videos[$0] }
+                let device = devicePaused < Date()
+                let batch = Task.detached(priority: .utility) { await Models.ask(questions, seconds: seconds, device: device) }
+                for (place, video) in questions.enumerated() { running[video.key] = Task { await batch.value.outcomes[place] } }
+                let result = await batch.value
+                for video in questions { running[video.key] = nil }
+                if let pause = result.devicePause { devicePaused = Date().addingTimeInterval(pause) }
+                for (place, index) in asked.enumerated() {
+                    let outcome = result.outcomes[place]
+                    switch outcome {
+                    case let .rejected(reason): log.info("the language model's answer was rejected: \(reason, privacy: .public)")
+                    case let .failed(reason): log.error("the language model failed: \(reason, privacy: .public)")
+                    case let .timedOut(model): log.notice("\(model, privacy: .public) didn't answer in time")
+                    default: break
+                    }
+                    if outcome.kept {
+                        kept?[questions[place].key] = Kept(names: outcome.names, date: Date())
+                        changed = true
+                    }
+                    outcomes[index] = outcome
+                }
             }
-            if attempt.outcome.kept {
-                kept?[key] = Kept(names: attempt.outcome.names, date: Date())
-                changed = true
-            }
-            return attempt.outcome
+            return outcomes.map { $0 ?? .failed("not asked") }
         }
 
         func save() {
@@ -382,89 +605,113 @@ enum TitleModel {
                 for key in oldest { kept[key] = nil }
                 self.kept = kept
             }
-            try? FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
             if let data = try? JSONEncoder().encode(kept) { try? data.write(to: Self.file, options: .atomic) }
         }
 
         private static func load() -> [String: Kept] {
-            (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: Kept].self, from: $0) } ?? [:]
+            try? FileManager.default.removeItem(at: folder.appending(path: "title-names.json"))
+            return (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: Kept].self, from: $0) } ?? [:]
         }
     }
 }
 
-// MARK: The models
+// MARK: The model
 
 extension TitleModel {
     enum Models {
-        /// An outcome, and how long to leave a model alone after the error that it gave.
-        struct Attempt: Sendable {
-            var outcome: Outcome
-            var cloudPause: TimeInterval?
+        /// The outcomes of one call, by the place of each video, and how long to leave the model alone after an error.
+        struct Batch: Sendable {
+            var outcomes: [Outcome]
             var devicePause: TimeInterval?
         }
 
-        /// The server model answers only an app whose signature carries this entitlement, and a request without it stops
-        /// the app, which the model's availability doesn't tell. Apple gives it to an app on request.
-        static let cloudEntitlement = "com.apple.developer.private-cloud-compute"
-        static let entitled = SignedEntitlements.bool(cloudEntitlement)
+        static let songInstructions = """
+        You name the songs of a music library from the titles of music videos on YouTube and other sites.
 
-        static let cloudName = "Private Cloud Compute"
-
-        static let instructions = """
-        You name the song in the title of a video from YouTube or another site.
+        The input lists videos by number, each with its title and its channel. Answer with one entry for each video, with \
+        its number, and treat each video on its own.
 
         Rules:
         1. Copy every word of the artist and of the title from the inputs. Never add, translate, spell out or correct a \
         word, and never use a name that the inputs don't have.
-        2. The artist is the singer, the band or the performer. Video titles write the artist before or after the \
-        song's name, as in "Artist - Song", "Song - Artist", "ARTIST | SONG | Show" or "Song by Artist". A featured \
-        singer stays in the title as "(feat. Name)".
-        3. Use the channel as the artist only when the video title names no performer, and leave out VEVO, Official and \
-        "- Topic" from the channel's name.
-        4. The title is the song's name, without the artist and without the words that describe the video, like Official \
-        Video, Official Audio, Lyrics, Lyric Video, Visualizer, HD or 4K. Keep versions like Live, Acoustic, Remix or \
-        Remastered, and the name of a live session or a show, in parentheses after the song's name.
-        5. When the video title is written all in capitals, write the names with the usual capitals.
-        6. Set isSong to false when the video is no song by a performer: a backing track, a jam track, a drum loop, a \
-        karaoke track or a lesson, whose title only names a style, a key or a tempo. Then the title is the video title \
-        without the words that describe the video, and the artist is the channel.
+        2. The artist is the singer, the band or the performer. Video titles name the artist before or after the song's \
+        name, as in "Artist - Song", "Song - Artist", "Artist: Song", "ARTIST | SONG | Show" or "Artist sings Song". The \
+        artist is never the channel when the title names a performer.
+        3. Use the channel as the artist only when the video title is the song's name alone, and leave out VEVO, Official \
+        and "- Topic" from the channel's name.
+        4. The title is the song's name alone, without the artist and without the words that describe the video, like \
+        Official Video, Official Audio, Lyrics, Visualizer, Videoclip, HD or 4K. Keep a featured singer as "(feat. Name)". \
+        Keep versions like Live, Acoustic, Remix, Remastered or Karaoke Version, and the name of a session or a show, in \
+        parentheses after the song's name.
+        5. Write the names with the usual capitals.
 
-        Examples:
-        Video title: Ada Brook - Paper Moon (Official Video)
+        Example input:
+        Video 1
+        Title: Ada Brook - Paper Moon (Official Video)
         Channel: Ada Brook
-        Answer: isSong true, artist Ada Brook, title Paper Moon
 
-        Video title: PAPER MOON | Ada Brook | Attic Sessions
+        Video 2
+        Title: PAPER MOON | Ada Brook | Attic Sessions
         Channel: Eastgate TV
-        Answer: isSong true, artist Ada Brook, title Paper Moon (Attic Sessions)
 
-        Video title: Funk Backing Track in D minor (95 bpm)
-        Channel: Pine Street Jams
-        Answer: isSong false, artist Pine Street Jams, title Funk Backing Track in D minor (95 bpm)
+        Video 3
+        Title: Paper Moon (feat. Tom Reyes) - Ada Brook [Lyrics]
+        Channel: Lyric Hall
+
+        Video 4
+        Title: Paper Moon - Remastered
+        Channel: Ada Brook - Topic
+
+        Example answer:
+        {"video": 1, "artist": "Ada Brook", "title": "Paper Moon"}
+        {"video": 2, "artist": "Ada Brook", "title": "Paper Moon (Attic Sessions)"}
+        {"video": 3, "artist": "Ada Brook", "title": "Paper Moon (feat. Tom Reyes)"}
+        {"video": 4, "artist": "Ada Brook", "title": "Paper Moon (Remastered)"}
         """
 
-        static func prompt(_ video: Video) -> String {
-            var lines = ["Video title: \(video.title)", "Channel: \(video.channel ?? "unknown")"]
-            if let artist = video.artist, !artist.isEmpty { lines.append("Artist from the site: \(artist)") }
-            if let track = video.track, !track.isEmpty { lines.append("Track from the site: \(track)") }
-            return lines.joined(separator: "\n")
+        static let pickInstructions = """
+        You name backing tracks and beats from YouTube for a music library, so that each reads like the title of a song.
+
+        The input lists tracks by number. Each title has parts separated by a dash. One part is usually the track's name, \
+        and the others describe its style or its genre. Answer with one entry for each track, with its number.
+
+        Rules:
+        1. Copy every word of the name from the input. Never add, translate or correct a word.
+        2. The name is the part that names the track, alone, wherever it is: words like Night Drive or Neon Lights, and \
+        never words of a genre like Lofi, Hip Hop, Jazz, Funk or Synthwave. When every part only describes a style, the \
+        name is the first part.
+        3. Write the name with the usual capitals.
+
+        Example input:
+        Track 1: Ambient - Night Drive
+        Track 2: Sunset - Chill Lofi
+        Track 3: Chill Lofi Hip Hop - Rainy Window
+        Track 4: Smooth Funk - Groove
+
+        Example answer:
+        {"track": 1, "name": "Night Drive"}
+        {"track": 2, "name": "Sunset"}
+        {"track": 3, "name": "Rainy Window"}
+        {"track": 4, "name": "Smooth Funk"}
+        """
+
+        static func songPrompt(_ videos: [Video]) -> String {
+            videos.enumerated().map { index, video in
+                var lines = ["Video \(index + 1)", "Title: \(prepared(video))", "Channel: \(video.channel ?? "unknown")"]
+                if let artist = video.artist, !artist.isEmpty { lines.append("Artist from the site: \(artist)") }
+                if let track = video.track, !track.isEmpty { lines.append("Track from the site: \(track)") }
+                return lines.joined(separator: "\n")
+            }.joined(separator: "\n\n")
         }
 
-        static func available(cloud: Bool, device: Bool) -> Bool {
+        static func pickPrompt(_ videos: [Video]) -> String {
+            videos.enumerated().map { "Track \($0 + 1): \(cleaned($1).names.joined(separator: " - "))" }.joined(separator: "\n")
+        }
+
+        static func available(device: Bool) -> Bool {
             #if canImport(FoundationModels)
-                if cloud, cloudReady() { return true }
                 return device && SystemLanguageModel.default.availability == .available
-            #else
-                return false
-            #endif
-        }
-
-        /// The server model can be asked: the app is signed for it, and the model is available with quota left.
-        static func cloudReady() -> Bool {
-            #if canImport(FoundationModels)
-                guard entitled, #available(macOS 27, iOS 27, *) else { return false }
-                let model = PrivateCloudComputeLanguageModel()
-                return model.availability == .available && !model.quotaUsage.isLimitReached
             #else
                 return false
             #endif
@@ -478,63 +725,60 @@ extension TitleModel {
         }
 
         static func describe() -> String {
-            var lines = ["entitlement \(cloudEntitlement): \(entitled ? "signed" : "missing, the server model is never asked")"]
             #if canImport(FoundationModels)
-                if entitled, #available(macOS 27, iOS 27, *) {
-                    let model = PrivateCloudComputeLanguageModel()
-                    lines.append("\(cloudName): \(model.availability == .available ? "available" : "\(model.availability)"), quota \(model.quotaUsage.isLimitReached ? "reached" : "left")")
-                }
                 let device = SystemLanguageModel.default.availability
-                lines.append("\(deviceName()): \(device == .available ? "available" : "\(device)")")
+                return "\(deviceName()): \(device == .available ? "available" : "\(device)")"
             #else
-                lines.append("FoundationModels isn't part of this build")
+                return "FoundationModels isn't part of this build"
             #endif
-            return lines.joined(separator: "\n")
         }
 
-        /// Asks the server model first, then the on-device model with the time left. A model that fails is paused for a
-        /// while, so the next songs don't wait for it.
-        static func ask(_ video: Video, seconds: Double, cloud: Bool, device: Bool) async -> Attempt {
+        /// Asks the on-device model about videos of one way in one call: songs, or backing tracks whose names it picks.
+        /// A call that the model refuses is asked again in halves, so that one title doesn't leave the others without
+        /// an answer. A model that fails is paused for a while, so the next songs don't wait for it.
+        static func ask(_ videos: [Video], seconds: Double, device: Bool) async -> Batch {
             #if canImport(FoundationModels)
-                let deadline = Date().addingTimeInterval(seconds)
-                var attempt = Attempt(outcome: .unavailable("no language model is available"))
-                let onDevice = device && SystemLanguageModel.default.availability == .available
-                if cloud, cloudReady(), #available(macOS 27, iOS 27, *) {
-                    // The server model gets most of the time, and the on-device model the rest when the server is slow.
-                    switch await within(onDevice ? seconds * 0.6 : seconds, { try await respond(PrivateCloudComputeLanguageModel(), video) }) {
-                    case let .success(guess)?:
-                        return Attempt(outcome: judge(guess, video, model: cloudName))
-                    case nil:
-                        attempt = Attempt(outcome: .timedOut(cloudName), cloudPause: 60)
-                    case let .failure(error)?:
-                        attempt = failure(error, model: cloudName)
-                    }
+                guard !videos.isEmpty else { return Batch(outcomes: []) }
+                guard available(device: device) else {
+                    return Batch(outcomes: videos.map { _ in .unavailable("the on-device language model isn't available") })
                 }
-                let left = deadline.timeIntervalSinceNow
-                guard onDevice, left > 1 else { return attempt }
                 let model = deviceName()
-                switch await within(left, { try await respond(SystemLanguageModel.default, video) }) {
-                case let .success(guess)?:
-                    attempt.outcome = judge(guess, video, model: model)
+                guard seconds > 0.5 else { return Batch(outcomes: videos.map { _ in .timedOut(model) }) }
+                let deadline = Date().addingTimeInterval(seconds)
+                let picking = way(videos[0]) == .picked
+                switch await within(seconds, { try await respond(videos, picking: picking) }) {
+                case let .success(guesses)?:
+                    return Batch(outcomes: videos.indices.map { index in
+                        guard let guess = guesses[index] else { return .rejected("\(model) gave no answer about \(videos[index].title)") }
+                        return judge(guess, videos[index], model: model, picking: picking)
+                    })
                 case nil:
-                    // Left alone for a minute, so the next song, or the same one when its download ends, doesn't
-                    // wait again.
-                    attempt.outcome = .timedOut(model)
-                    attempt.devicePause = 60
+                    // Left alone for a minute, so the next song, or the same one when its download ends, doesn't wait
+                    // again.
+                    return Batch(outcomes: videos.map { _ in .timedOut(model) }, devicePause: 60)
                 case let .failure(error)?:
                     let failed = failure(error, model: model)
-                    attempt.outcome = failed.outcome
-                    attempt.devicePause = failed.cloudPause
+                    guard failed.split, videos.count > 1 else {
+                        return Batch(outcomes: videos.map { _ in failed.outcome }, devicePause: failed.pause)
+                    }
+                    let half = videos.count / 2
+                    let first = await ask(Array(videos[..<half]), seconds: deadline.timeIntervalSinceNow, device: true)
+                    let second = await ask(Array(videos[half...]), seconds: deadline.timeIntervalSinceNow, device: first.devicePause == nil)
+                    return Batch(outcomes: first.outcomes + second.outcomes, devicePause: first.devicePause ?? second.devicePause)
                 }
-                return attempt
             #else
-                return Attempt(outcome: .unavailable("FoundationModels isn't part of this build"))
+                return Batch(outcomes: videos.map { _ in .unavailable("FoundationModels isn't part of this build") })
             #endif
         }
 
-        static func judge(_ guess: Guess, _ video: Video, model: String) -> Outcome {
+        static func judge(_ guess: Guess, _ video: Video, model: String, picking: Bool) -> Outcome {
+            if picking {
+                // The answer has to be one of the parts of the cleaned title.
+                if let names = cleanedNames(video, picked: guess.title, model: model), names.model == model { return .names(names) }
+                return .rejected("\(model) picked \(guess.title) for \(prepared(video))")
+            }
             if let names = check(guess, for: video, model: model) { return .names(names) }
-            return .rejected("\(model) answered \(guess.artist) / \(guess.title)\(guess.song ? "" : ", no song")")
+            return .rejected("\(model) answered \(guess.artist) / \(guess.title)")
         }
 
         /// The value of `work`, or nil once `seconds` pass first. The work is cancelled then but never waited for, since
@@ -561,13 +805,18 @@ extension TitleModel {
         }
 
         #if canImport(FoundationModels)
-            /// The song in a video's title, as the model generates it. Whether it is a song comes first, since the names
-            /// depend on it.
             @available(macOS 26.0, iOS 26.0, *)
-            @Generable(description: "The song in the title of a video")
+            @Generable(description: "The songs of the videos")
+            struct SongList {
+                @Guide(description: "One entry for each video of the input")
+                var songs: [SongGuess]
+            }
+
+            @available(macOS 26.0, iOS 26.0, *)
+            @Generable(description: "The song of one video")
             struct SongGuess {
-                @Guide(description: "False for a backing track, a jam track, a drum loop, a karaoke track or a lesson, whose title only names a style, a key or a tempo")
-                var isSong: Bool
+                @Guide(description: "The number of the video")
+                var video: Int
                 @Guide(description: "The singer, the band or the performer, with words copied from the inputs")
                 var artist: String
                 @Guide(description: "The song's name, with words copied from the video title")
@@ -575,54 +824,83 @@ extension TitleModel {
             }
 
             @available(macOS 26.0, iOS 26.0, *)
-            static func respond(_ model: SystemLanguageModel, _ video: Video) async throws -> Guess {
-                let session = LanguageModelSession(model: model, instructions: instructions)
-                let answer = try await session.respond(to: prompt(video), generating: SongGuess.self, options: GenerationOptions(samplingMode: .greedy)).content
-                return Guess(artist: answer.artist, title: answer.title, song: answer.isSong)
+            @Generable(description: "The names of the tracks")
+            struct NameList {
+                @Guide(description: "One entry for each track of the input")
+                var tracks: [NamePick]
             }
 
-            @available(macOS 27.0, iOS 27.0, *)
-            static func respond(_ model: PrivateCloudComputeLanguageModel, _ video: Video) async throws -> Guess {
-                let session = LanguageModelSession(model: model, instructions: instructions)
-                let answer = try await session.respond(to: prompt(video), generating: SongGuess.self, options: GenerationOptions(samplingMode: .greedy)).content
-                return Guess(artist: answer.artist, title: answer.title, song: answer.isSong)
+            @available(macOS 26.0, iOS 26.0, *)
+            @Generable(description: "The name of one track")
+            struct NamePick {
+                @Guide(description: "The number of the track")
+                var track: Int
+                @Guide(description: "The track's name, with words copied from its title")
+                var name: String
+            }
+
+            /// The answers by the place of each video in `videos`. A number that the model gives twice keeps its last
+            /// answer, and a video without an answer has none.
+            @available(macOS 26.0, iOS 26.0, *)
+            static func respond(_ videos: [Video], picking: Bool) async throws -> [Int: Guess] {
+                let options = GenerationOptions(samplingMode: .greedy)
+                var guesses: [Int: Guess] = [:]
+                if picking {
+                    let session = LanguageModelSession(model: SystemLanguageModel.default, instructions: pickInstructions)
+                    let answer = try await session.respond(to: pickPrompt(videos), generating: NameList.self, options: options).content
+                    for pick in answer.tracks where videos.indices.contains(pick.track - 1) {
+                        guesses[pick.track - 1] = Guess(artist: "", title: pick.name, song: false)
+                    }
+                } else {
+                    let session = LanguageModelSession(model: SystemLanguageModel.default, instructions: songInstructions)
+                    let answer = try await session.respond(to: songPrompt(videos), generating: SongList.self, options: options).content
+                    for song in answer.songs where videos.indices.contains(song.video - 1) {
+                        let video = videos[song.video - 1]
+                        guesses[song.video - 1] = Guess(artist: unlabelled(song.artist, "artist", video), title: unlabelled(song.title, "title", video), song: true)
+                    }
+                }
+                return guesses
             }
         #endif
 
-        /// The outcome of an error, and how long the model that gave it is left alone, in `cloudPause` for either model.
-        /// A title that the model refuses is kept as rejected, so it isn't asked about again.
-        static func failure(_ error: Error, model: String) -> Attempt {
+        /// An answer without the name of its field in front, as in "artist Mira Vale", which the model writes at times.
+        static func unlabelled(_ text: String, _ field: String, _ video: Video) -> String {
+            let text = text.trimmingCharacters(in: .whitespaces)
+            guard text.lowercased().hasPrefix(field + " "), !words(video.title).contains(field) else { return text }
+            return String(text.dropFirst(field.count + 1)).trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ":")))
+        }
+
+        /// The outcome of an error, how long the model is left alone after it, and whether a call about several videos
+        /// is asked again in halves. A title that the model refuses is kept as rejected, so it isn't asked about again.
+        static func failure(_ error: Error, model: String) -> (outcome: Outcome, pause: TimeInterval?, split: Bool) {
             #if canImport(FoundationModels)
-                if #available(macOS 27, iOS 27, *) {
-                    if let error = error as? PrivateCloudComputeLanguageModel.Error {
-                        switch error {
-                        case let .quotaLimitReached(quota):
-                            let reset = quota.resetDate.map { $0.timeIntervalSinceNow } ?? 3600
-                            return Attempt(outcome: .failed("\(model) quota reached"), cloudPause: min(86400, max(300, reset)))
-                        case .networkFailure, .serviceUnavailable:
-                            return Attempt(outcome: .failed("\(model) unreachable: \(error.localizedDescription)"), cloudPause: 300)
-                        @unknown default:
-                            return Attempt(outcome: .failed("\(model): \(error.localizedDescription)"), cloudPause: 300)
-                        }
+                if let error = error as? LanguageModelSession.GenerationError {
+                    switch error {
+                    case .guardrailViolation: return (.rejected("\(model) refused: \(error.localizedDescription)"), nil, true)
+                    case .exceededContextWindowSize: return (.failed("\(model): the titles are too long"), nil, true)
+                    case .rateLimited: return (.failed("\(model) is busy"), 60, false)
+                    // The language may be the device's and not the title's, so the title is asked about again later.
+                    case .unsupportedLanguageOrLocale:
+                        return (.failed("\(model) doesn't support the language: \(error.localizedDescription)"), nil, false)
+                    default: break
                     }
+                }
+                if #available(macOS 27, iOS 27, *) {
                     if let error = error as? LanguageModelError {
                         switch error {
-                        case .rateLimited: return Attempt(outcome: .failed("\(model) is busy"), cloudPause: 60)
-                        case .guardrailViolation, .refusal:
-                            return Attempt(outcome: .rejected("\(model) refused: \(error.localizedDescription)"))
-                        // The language may be the device's and not the title's, so the title is asked about again later.
+                        case .rateLimited: return (.failed("\(model) is busy"), 60, false)
+                        case .guardrailViolation, .refusal: return (.rejected("\(model) refused: \(error.localizedDescription)"), nil, true)
                         case .unsupportedLanguageOrLocale:
-                            return Attempt(outcome: .failed("\(model) doesn't support the language: \(error.localizedDescription)"))
+                            return (.failed("\(model) doesn't support the language: \(error.localizedDescription)"), nil, false)
                         default: break
                         }
                     }
-                    if error is SystemLanguageModel.Error { return Attempt(outcome: .failed("\(model) isn't ready"), cloudPause: 300) }
+                    if error is SystemLanguageModel.Error { return (.failed("\(model) isn't ready"), 300, false) }
                 }
             #endif
-            return Attempt(outcome: .failed("\(model): \(error.localizedDescription)"))
+            return (.failed("\(model): \(error.localizedDescription)"), nil, false)
         }
     }
-
 }
 
 // MARK: Entitlements
