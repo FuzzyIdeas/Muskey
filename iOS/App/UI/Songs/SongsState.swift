@@ -1247,7 +1247,10 @@ final class SongsState {
             albumBackgrounds[url] = background
             let resumes = previous?.place.onIPhone == true
             addingAlbum = AlbumAdding(url: url, status: resumes ? shown : nil, details: details, place: background == nil ? .iPhoneOpen : .iPhoneBackground)
-            let known = library.allSongs.map { (title: $0.title, artist: Optional($0.artist)) }
+            let known = library.allSongs.map { song -> (title: String, artist: String?, file: URL?) in
+                guard case let .local(path) = song.source else { return (song.title, song.artist, nil) }
+                return (song.title, song.artist, Library.folder.appending(path: path))
+            }
             do {
                 status = try await links.addAlbum(details, link: url, known: known, previous: resumes ? previous?.status : nil, progress: progress)
             } catch {

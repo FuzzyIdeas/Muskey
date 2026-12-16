@@ -126,6 +126,38 @@ final class FileCloneTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: two), before)
     }
 
+    func testSongOfTheLibraryIsClonedIntoAnotherAlbum() async throws {
+        let library = folder.appending(path: "Mira Vale/Tide/03 Harbour.m4a")
+        try FileManager.default.createDirectory(at: library.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try await makeSong(library)
+        let tags = AlbumTags(title: "Harbour", artist: "Mira Vale", album: "Road Trip", albumArtist: "Various Artists", track: 7, tracks: 12, year: 2031,
+                             links: SourceLinks.Pair(song: "https://www.youtube.com/watch?v=aaaaaaaaaa1",
+                                                     album: "https://www.youtube.com/playlist?list=PLexample0000000000"))
+        let target = folder.appending(path: "Various Artists/Road Trip/07 Harbour.m4a")
+        let written = try await XCTUnwrapAsync(await AlbumNames.clone(library, tags: tags, cover: nil, to: target), "the clone was written")
+        XCTAssertEqual(written, target)
+
+        let cloned = try await TagEdit.read(written), original = try await TagEdit.read(library)
+        XCTAssertEqual(cloned.album, "Road Trip")
+        XCTAssertEqual(cloned.albumArtist, "Various Artists")
+        XCTAssertEqual(cloned.track, 7)
+        XCTAssertEqual(cloned.trackCount, 12)
+        XCTAssertEqual(cloned.year, "2031")
+        XCTAssertEqual(cloned.albumLink, "https://www.youtube.com/playlist?list=PLexample0000000000")
+        let links = await SourceLinks.read(file: written)
+        XCTAssertEqual(links.album, "https://www.youtube.com/playlist?list=PLexample0000000000", "the library reads the playlist's link")
+        XCTAssertEqual(links.song, "https://www.youtube.com/watch?v=aaaaaaaaaa1")
+        XCTAssertEqual(original.album, "Tide", "the library's copy keeps its own album")
+        XCTAssertEqual(original.track, 3)
+        XCTAssertTrue(FileClone.sharesBlock(library, written, at: try audioOffset(library)), "the two share their audio")
+        let hidden = try FileManager.default.contentsOfDirectory(atPath: target.deletingLastPathComponent().path).filter { $0.hasPrefix(".") }
+        XCTAssertEqual(hidden, [], "no hidden file is left in the album")
+    }
+
+    private func XCTUnwrapAsync<T>(_ value: T?, _ message: String) async throws -> T {
+        try XCTUnwrap(value, message)
+    }
+
     func testCloneOfAMissingFileFails() {
         XCTAssertThrowsError(try FileClone.clone(folder.appending(path: "missing.m4a"), to: folder.appending(path: "copy.m4a")))
     }

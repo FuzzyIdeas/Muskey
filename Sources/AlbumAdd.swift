@@ -246,11 +246,11 @@ enum AlbumDownload {
     }
 
     /// The title and artist of each song file in `folder` and the folders inside it, read from their tags.
-    static func songs(in folder: URL) async -> [(title: String, artist: String?)] {
+    static func songs(in folder: URL) async -> [(title: String, artist: String?, file: URL?)] {
         let audio: Set<String> = ["m4a", "mp3", "aac", "flac", "wav", "aif", "aiff", "alac", "opus", "ogg"]
         let files = (FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])?.allObjects as? [URL] ?? [])
             .filter { audio.contains($0.pathExtension.lowercased()) }
-        var songs: [(String, String?)] = []
+        var songs: [(String, String?, URL?)] = []
         for file in files.prefix(2000) {
             let common = (try? await AVURLAsset(url: file).load(.commonMetadata)) ?? []
             func string(_ key: AVMetadataKey) async -> String? {
@@ -258,7 +258,7 @@ enum AlbumDownload {
                 return try? await item.load(.stringValue)
             }
             let title = await string(.commonKeyTitle) ?? SongName.title(file.deletingPathExtension().lastPathComponent)
-            songs.append((title, await string(.commonKeyArtist)))
+            songs.append((title, await string(.commonKeyArtist), file))
         }
         return songs
     }
@@ -425,7 +425,7 @@ private struct AlbumContext {
     /// The songs of an album were written, before the job ends.
     var onWritten: (AlbumJob) -> Void = { _ in }
     /// The songs that the library has, which an album's songs are checked against.
-    var librarySongs: () async -> [(title: String, artist: String?)] = { await AlbumAdder.macLibrary() }
+    var librarySongs: () async -> [(title: String, artist: String?, file: URL?)] = { await AlbumAdder.macLibrary() }
     /// The folder that albums go into, or nil for the Downloads folder.
     var destination: () -> URL? = {
         guard let folder = WebSync.folder, (try? folder.checkResourceIsReachable()) == true else { return nil }
@@ -766,10 +766,18 @@ private struct AlbumContext {
         if root != nil { library += await AlbumDownload.songs(in: artistFolder) } else { library += await AlbumDownload.songs(in: folder) }
         // The titles of a large library take seconds to clean up, which would stop the HUD if they ran on the main thread.
         let titles = plan.songs.map { (title: $0.tags.title, artist: $0.tags.artist) }
-        let pending = await Task.detached(priority: .userInitiated) { [library] in
-            let known = AlbumNames.Known(library)
-            return titles.indices.filter { !known.contains(titles[$0]) }
+        let libraryNames = library.map { (title: $0.title, artist: $0.artist) }
+        let matches = await Task.detached(priority: .userInitiated) { [libraryNames] in
+            let known = AlbumNames.Known(libraryNames)
+            return titles.indices.map { known.match(titles[$0]) }
         }.value
+        let pending = titles.indices.filter { matches[$0] == nil }
+        // The songs that the library has outside this album get a clone of the library's copy in the album.
+        var clones: [Int: URL] = [:]
+        for index in titles.indices {
+            guard let match = matches[index], let file = library[match].file, !file.path.hasPrefix(folder.path + "/") else { continue }
+            clones[index] = file
+        }
         guard !job.cancelled else { return halt(job) }
         let skipped = plan.songs.count - pending.count
         let left = Set(pending)
@@ -810,6 +818,7 @@ private struct AlbumContext {
         context.art = art
         job.context = context
         guard let (added, duplicates) = await write(downloaded, of: job, plan: plan, context: context) else { return }
+        if !job.cancelled { await clone(clones, of: job, plan: plan, context: context) }
         let summary = String(format: "added an album in %.1f s: %d songs added, %d in the library already, %d failed, cover %@", Date().timeIntervalSince(started),
                              added, skipped + duplicates, job.status.failed, art.map { "\($0.count) bytes" } ?? "missing")
         await finish(job, context: context, summary: summary)
@@ -849,20 +858,30 @@ private struct AlbumContext {
                 return nil
             }
             guard let (file, info) = downloaded[index] else { continue }
-            // A song that the library has under another name, as the same file or the same recording, keeps the library's
-            // copy, as does a song that an earlier song of this list wrote.
-            if job.into == nil || job.library, let copy = await DuplicateFinder.libraryCopy(of: file, also: Array(job.files.values)) {
-                log.info("song \(index + 1) of the album is in the library already as \(copy.lastPathComponent, privacy: .public)")
-                duplicates += 1
-                if let page = plan.songs[index].link { written[Self.pageKey(page)] = copy }
-                AlbumRun.forget(index, in: context.work)
-                update(job) { $0.inLibrary(index) }
-                continue
-            }
             var tags = plan.songs[index].tags
             tags.year = context.kind == .youtubePlaylist ? info?.dates.year : context.year
             tags.discs = max(tags.discs, context.discs)
             tags.links = SourceLinks.Pair(song: plan.songs[index].page ?? plan.songs[index].link, album: job.link)
+            // A song that the library has under another name, as the same file or the same recording, gets a clone of the
+            // library's copy in the album. A song that an earlier song of this list wrote keeps that one.
+            if job.into == nil || job.library, let copy = await DuplicateFinder.libraryCopy(of: file, also: Array(job.files.values)) {
+                let inAlbum = copy.path.hasPrefix(context.folder.path + "/")
+                let target = inAlbum ? nil : await AlbumNames.clone(copy, tags: tags, cover: context.art, to: context.folder.appending(path: context.names[index]))
+                if inAlbum || target != nil {
+                    log.info("song \(index + 1) of the album is in the library already as \(copy.lastPathComponent, privacy: .public)")
+                    duplicates += 1
+                    if let page = plan.songs[index].link { written[Self.pageKey(page)] = target ?? copy }
+                    AlbumRun.forget(index, in: context.work)
+                    if let target {
+                        job.files[index] = target
+                        update(job) { $0.cloned(index, file: context.synced ? context.albumFolder + "/" + target.lastPathComponent : nil) }
+                    } else {
+                        update(job) { $0.inLibrary(index) }
+                    }
+                    continue
+                }
+                // A copy whose tags can't be written leaves the downloaded song to be written as a song of its own.
+            }
             if let target = await AlbumNames.write(file, tags: tags, cover: context.art, to: context.folder.appending(path: context.names[index])) {
                 added += 1
                 job.files[index] = target
@@ -873,6 +892,25 @@ private struct AlbumContext {
             }
         }
         return (added, duplicates)
+    }
+
+    /// Writes the songs that the library has outside the album into it, each as a clone of the library's copy with the
+    /// album's tags. A song whose copy can't take the album's tags stays out, as before.
+    private func clone(_ clones: [Int: URL], of job: AlbumJob, plan: AlbumPlan, context: AlbumContext) async {
+        for (index, copy) in clones.sorted(by: { $0.key < $1.key }) {
+            guard !job.cancelled else { return }
+            var tags = plan.songs[index].tags
+            tags.year = context.kind == .youtubePlaylist ? nil : context.year
+            tags.discs = max(tags.discs, context.discs)
+            tags.links = SourceLinks.Pair(song: plan.songs[index].page ?? plan.songs[index].link, album: job.link)
+            guard let target = await AlbumNames.clone(copy, tags: tags, cover: context.art, to: context.folder.appending(path: context.names[index])) else {
+                log.info("song \(index + 1) of the album stays out: the library's copy can't take the album's tags")
+                continue
+            }
+            job.files[index] = target
+            if let page = plan.songs[index].link { written[Self.pageKey(page)] = target }
+            update(job) { $0.cloned(index, file: context.synced ? context.albumFolder + "/" + target.lastPathComponent : nil) }
+        }
     }
 
     /// The songs are written: Keep ends the add there, the songs that Retry asked for while they were written download
@@ -951,10 +989,12 @@ private struct AlbumContext {
     }
 
     /// The songs of the music folders in Settings > Library, as the iPhone app lists them.
-    nonisolated static func macLibrary() async -> [(title: String, artist: String?)] {
+    nonisolated static func macLibrary() async -> [(title: String, artist: String?, file: URL?)] {
         let index = await WebRemote.shared.folderIndex()
         let listing = await WebLibrary.shared.listing(index) { songs in await MainActor.run { WebRemote.shared.known(songs) } }
-        return listing.songs.map { ($0.title, $0.artist) }
+        // The listing has one song for each song of the index, in the same order.
+        guard listing.songs.count == index.songs.count else { return listing.songs.map { ($0.title, $0.artist, nil) } }
+        return zip(listing.songs, index.songs).map { ($0.title, $0.artist, $1.url) }
     }
 }
 

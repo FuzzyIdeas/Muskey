@@ -294,7 +294,7 @@ enum DownloadCancelSelfTest {
         }
         adder.onWritten = { TagEditorApp.albumWritten($0) }
         let library = adder.librarySongs
-        adder.librarySongs = { [("Fast One", "Mira Vale"), ("Slow Two", "Mira Vale"), ("Slow Three", "Mira Vale")] }
+        adder.librarySongs = { [("Fast One", "Mira Vale", nil), ("Slow Two", "Mira Vale", nil), ("Slow Three", "Mira Vale", nil)] }
         let known = adder.add(link, quiet: true, into: root.appending(path: "known"), library: true, review: true)
         let knownEnded = await wait(20) { known.status.done }
         // The rows get their files in a task after the songs are written.

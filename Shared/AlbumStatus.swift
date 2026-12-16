@@ -19,7 +19,8 @@ struct AlbumTrack: Codable, Equatable, Sendable {
     /// When its progress last moved, in seconds since 1970, on the device that downloads it.
     var moved: Double?
     /// Where the song was written, as a path inside the synced folder (or the iPhone's Muskey folder), like
-    /// `Daft Punk/Homework/01 Daftendirekt.m4a`. Nil until it is written, and for a song left out.
+    /// `Daft Punk/Homework/01 Daftendirekt.m4a`. Nil until it is written, and for a song left out. A song that the
+    /// library has is skipped and still gets a file: a clone of the library's copy, which takes no more space.
     var file: String?
 
     /// Seconds without progress after which a song that downloads counts as slow.
@@ -125,6 +126,18 @@ extension AlbumStatus {
     mutating func finished(_ index: Int, file: String?) {
         guard var track = trackAt(index) else { return }
         track.state = .done
+        track.progress = nil
+        track.slow = nil
+        track.moved = nil
+        track.file = file
+        tracks?[index] = track
+        recount()
+    }
+
+    /// A song that the library has, written into the album as a clone of the library's copy. It counts as in the library.
+    mutating func cloned(_ index: Int, file: String?) {
+        guard var track = trackAt(index) else { return }
+        track.state = .skipped
         track.progress = nil
         track.slow = nil
         track.moved = nil

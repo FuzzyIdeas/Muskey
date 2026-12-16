@@ -54,6 +54,8 @@ enum TagEdit {
         var genre: String?
         /// The page that a download came from.
         var link: String?
+        /// The link of the album or the playlist that a download was part of. Kept in M4A and MP4 files only.
+        var albumLink: String?
         /// Single, Live or Album for the only song of an album (`AlbumShelfMark`), nil without the mark.
         var shelf: AlbumShelfMark?
         /// The id of the long recording that the song is a track of, which Muskey writes when it makes an album of a
@@ -84,6 +86,9 @@ enum TagEdit {
         var year: String?
         var genre: String?
         var link: String?
+        /// The link of the album or the playlist (`Tags.albumLink`), or "" to remove it. Written only into M4A and MP4
+        /// files.
+        var albumLink: String?
         /// The raw value of an `AlbumShelfMark`, or "" to remove the mark. Written only into M4A and MP4 files.
         var shelf: String?
         /// The id of the session that the song is a track of (`Tags.session`), or "" to remove it. Written into M4A and
@@ -92,8 +97,8 @@ enum TagEdit {
         var cover: Data?
 
         init(title: String? = nil, artist: String? = nil, albumArtist: String? = nil, album: String? = nil, track: Int? = nil, trackCount: Int? = nil,
-             disc: Int? = nil, discCount: Int? = nil, year: String? = nil, genre: String? = nil, link: String? = nil, shelf: String? = nil,
-             session: String? = nil, cover: Data? = nil)
+             disc: Int? = nil, discCount: Int? = nil, year: String? = nil, genre: String? = nil, link: String? = nil, albumLink: String? = nil,
+             shelf: String? = nil, session: String? = nil, cover: Data? = nil)
         {
             self.title = title
             self.artist = artist
@@ -106,6 +111,7 @@ enum TagEdit {
             self.year = year
             self.genre = genre
             self.link = link
+            self.albumLink = albumLink
             self.shelf = shelf
             self.session = session
             self.cover = cover
@@ -138,7 +144,7 @@ enum TagEdit {
             }
             return text(title, tags.title) || text(artist, tags.artist) || text(albumArtist, tags.albumArtist) || text(album, tags.album)
                 || number(track, tags.track) || number(trackCount, tags.trackCount) || number(disc, tags.disc) || number(discCount, tags.discCount)
-                || text(year, tags.year) || text(genre, tags.genre) || text(link, tags.link) || cover != nil
+                || text(year, tags.year) || text(genre, tags.genre) || text(link, tags.link) || text(albumLink, tags.albumLink) || cover != nil
                 || shelf.map { AlbumShelfMark(text: $0) != tags.shelf } == true || text(session, tags.session)
         }
 
@@ -158,6 +164,7 @@ enum TagEdit {
             result.year = text(year, tags.year)
             result.genre = text(genre, tags.genre)
             result.link = text(link, tags.link)
+            result.albumLink = text(albumLink, tags.albumLink)
             if let shelf { result.shelf = AlbumShelfMark(text: shelf) }
             result.session = text(session, tags.session)
             if let cover { result.hasCover = !cover.isEmpty }
@@ -178,6 +185,7 @@ enum TagEdit {
             if year != nil { back.year = tags.year ?? "" }
             if genre != nil { back.genre = tags.genre ?? "" }
             if link != nil { back.link = tags.link ?? "" }
+            if albumLink != nil { back.albumLink = tags.albumLink ?? "" }
             if shelf != nil { back.shelf = tags.shelf?.rawValue ?? "" }
             if session != nil { back.session = tags.session ?? "" }
             if cover != nil { back.cover = oldCover ?? Data() }
@@ -294,6 +302,7 @@ enum TagEdit {
                 }
             case "itsk/covr", "id3/APIC": tags.hasCover = true
             case "itlk/\(linkKey)", "id3/WOAS": tags.link = await text(item) ?? tags.link
+            case "itlk/\(albumLinkKey)": tags.albumLink = await text(item) ?? tags.albumLink
             case "itlk/\(shelfKey)": tags.shelf = AlbumShelfMark(text: await text(item)) ?? tags.shelf
             case "itlk/\(sessionKey)": tags.session = await text(item) ?? tags.session
             case "id3/TXXX":
@@ -381,9 +390,12 @@ enum TagEdit {
 
     // MARK: Helpers
 
-    /// The freeform key of the page that a download came from: the `source` atom of `SourceLinks.songIdentifier`. The
-    /// album's link (`album-source`) is never edited here and stays as it is.
+    /// The freeform key of the page that a download came from: the `source` atom of `SourceLinks.songIdentifier`.
     static let linkKey = "com.lowtechguys.Muskey.source"
+
+    /// The freeform key of the album's or the playlist's link: the `album-source` atom of `SourceLinks.albumIdentifier`.
+    /// The tag editor never shows it; a song stored once in several albums gets the link of each album.
+    static let albumLinkKey = "com.lowtechguys.Muskey.album-source"
 
     /// The freeform key of Single, Live or Album for the only song of an album (`AlbumShelfMark`), next to the links.
     static let shelfKey = "com.lowtechguys.Muskey.shelf"
@@ -712,6 +724,8 @@ enum TagWriter {
         if change.genre == nil { expected.genre = new.genre }
         // An MP3 has no place for the shelf's mark, which is left out of its tag.
         if !TagEdit.markable.contains(old.format) { expected.shelf = new.shelf }
+        // Only an M4A or an MP4 keeps the album's link.
+        if old.format != "m4a", old.format != "mp4" { expected.albumLink = new.albumLink }
         guard expected == new else {
             log.error("written tags read back different: \(String(describing: new), privacy: .public) instead of \(String(describing: expected), privacy: .public)")
             throw TagEdit.Failure.notWritten
@@ -797,6 +811,17 @@ enum TagWriter {
                 item.keySpace = AVMetadataKeySpace(rawValue: "itlk")
                 item.key = TagEdit.linkKey as NSString
                 item.value = TagEdit.clean(link) as NSString
+                item.dataType = kCMMetadataBaseDataType_UTF8 as String
+                added.append(item)
+            }
+        }
+        if let albumLink = change.albumLink {
+            removed.insert("itlk/\(TagEdit.albumLinkKey)")
+            if !TagEdit.clean(albumLink).isEmpty {
+                let item = AVMutableMetadataItem()
+                item.keySpace = AVMetadataKeySpace(rawValue: "itlk")
+                item.key = TagEdit.albumLinkKey as NSString
+                item.value = TagEdit.clean(albumLink) as NSString
                 item.dataType = kCMMetadataBaseDataType_UTF8 as String
                 added.append(item)
             }

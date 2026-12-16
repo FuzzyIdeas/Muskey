@@ -351,22 +351,25 @@ enum AlbumNames {
     /// tells it, instead of being compared with every song of the library: a playlist of hundreds of songs against a
     /// library of thousands would clean up millions of titles.
     struct Known: Sendable {
-        private var artists: [String: [String?]] = [:]
+        private var artists: [String: [(artist: String?, index: Int)]] = [:]
 
         init(_ songs: [(title: String, artist: String?)]) {
-            for song in songs {
+            for (index, song) in songs.enumerated() {
                 let key = matchKey(song.title, artist: song.artist ?? "")
-                if !key.isEmpty { artists[key, default: []].append(song.artist) }
+                if !key.isEmpty { artists[key, default: []].append((song.artist, index)) }
             }
         }
 
-        func contains(_ song: (title: String, artist: String?)) -> Bool {
+        func contains(_ song: (title: String, artist: String?)) -> Bool { match(song) != nil }
+
+        /// The place in the list that `init` took of a song that is the same as `song`, nil when none is.
+        func match(_ song: (title: String, artist: String?)) -> Int? {
             let key = matchKey(song.title, artist: song.artist ?? "")
-            guard !key.isEmpty, let known = artists[key] else { return false }
-            return known.contains { artist in
-                guard let artist, !artist.isEmpty, let other = song.artist, !other.isEmpty else { return true }
+            guard !key.isEmpty, let known = artists[key] else { return nil }
+            return known.first { entry in
+                guard let artist = entry.artist, !artist.isEmpty, let other = song.artist, !other.isEmpty else { return true }
                 return LyricsFinder.sameArtist(artist, other)
-            }
+            }?.index
         }
     }
 
@@ -532,6 +535,28 @@ enum AlbumNames {
         }
         guard written else { return nil }
         let final = unique(target)
+        do { try fm.moveItem(at: hidden, to: final) } catch { return nil }
+        return final
+    }
+
+    /// Writes a song that the library has into an album as a clone of the library's copy, with the album's tags and
+    /// cover written into the clone, so the two share their audio on disk (`FileClone`). A full copy on a disk that
+    /// can't clone. Nil when the copy's tags can't be written, like those of a FLAC.
+    static func clone(_ copy: URL, tags: AlbumTags, cover: Data?, to target: URL) async -> URL? {
+        let fm = FileManager.default
+        let ext = copy.pathExtension.lowercased()
+        try? fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let hidden = target.deletingLastPathComponent().appending(path: ".muskey-\(UUID().uuidString).\(ext)")
+        defer { try? fm.removeItem(at: hidden) }
+        do { try FileClone.clone(copy, to: hidden) } catch { return nil }
+        guard let old = try? await TagEdit.read(hidden), old.editable else { return nil }
+        // A song of an album is neither a single nor a track of a recording session.
+        let change = TagEdit.Change(title: tags.title, artist: tags.artist ?? tags.albumArtist, albumArtist: tags.albumArtist, album: tags.album,
+                                    track: tags.track, trackCount: tags.tracks, disc: tags.disc, discCount: tags.discs,
+                                    year: tags.year.map(String.init), link: tags.links?.song ?? "", albumLink: tags.links?.album ?? "",
+                                    shelf: old.shelf == nil ? nil : "", session: old.session == nil ? nil : "", cover: cover)
+        do { try await TagWriter.write(change, to: hidden, tags: old, playing: false) } catch { return nil }
+        let final = unique(target.deletingPathExtension().appendingPathExtension(ext))
         do { try fm.moveItem(at: hidden, to: final) } catch { return nil }
         return final
     }

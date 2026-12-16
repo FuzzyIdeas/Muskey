@@ -207,7 +207,7 @@ final class MockPhoneLinks: PhoneLinkService {
 
     /// Adds the mock playlist's songs on the iPhone, as without a Mac, from where `previous` stopped. `--fail=phone-album`
     /// fails two of them.
-    func addAlbum(_ details: MacWire.LinkDetails, link: URL, known: [(title: String, artist: String?)], previous: AlbumStatus?,
+    func addAlbum(_ details: MacWire.LinkDetails, link: URL, known: [(title: String, artist: String?, file: URL?)], previous: AlbumStatus?,
                   progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus {
         albumsAdded += 1
         return try await MockLinks.addAlbum(id: "phone\(albumsAdded)", link: link, from: previous, synced: true,

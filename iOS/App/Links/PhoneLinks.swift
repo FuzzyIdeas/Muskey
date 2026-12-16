@@ -21,7 +21,7 @@ protocol PhoneLinkService: AnyObject {
     /// Add Album without a Mac: downloads the songs of an album that `known` doesn't have into the Muskey folder, in
     /// the same layout and with the same tags as the Mac writes, which the folder sync then carries to the Mac.
     /// `previous` is the status of an earlier add of the album that stopped, which this one goes on from.
-    func addAlbum(_ details: MacWire.LinkDetails, link: URL, known: [(title: String, artist: String?)], previous: AlbumStatus?,
+    func addAlbum(_ details: MacWire.LinkDetails, link: URL, known: [(title: String, artist: String?, file: URL?)], previous: AlbumStatus?,
                   progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus
 }
 
@@ -134,8 +134,9 @@ final class PhoneLinks: PhoneLinkService {
     /// and writes each one into `Artist/Album/01 Title.m4a` in the Muskey folder with the album's tags and cover, as
     /// soon as it downloaded. An add that stops on a lost network, a full disk or a stop keeps the songs before it, and
     /// the part of the song that it stopped during. `previous` is the status of that add: the next add of the album
-    /// takes the songs that it wrote as added, and goes on from the part that is kept.
-    func addAlbum(_ details: MacWire.LinkDetails, link: URL, known: [(title: String, artist: String?)], previous: AlbumStatus?,
+    /// takes the songs that it wrote as added, and goes on from the part that is kept. A song that the library has on
+    /// the iPhone (`known` with a file) is written into the album as a clone of that file, which takes no more space.
+    func addAlbum(_ details: MacWire.LinkDetails, link: URL, known: [(title: String, artist: String?, file: URL?)], previous: AlbumStatus?,
                   progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus {
         let entries = details.entries ?? []
         let plain = AlbumNames.kind(of: link.absoluteString) != .youtubePlaylist
@@ -153,7 +154,7 @@ final class PhoneLinks: PhoneLinkService {
                                  synced: true, folder: folder)
         status.start(songs.indices.map { (songs[$0].title, entries[$0].link) }, places: places, previous: previous,
                      written: { FileManager.default.fileExists(atPath: Library.folder.appending(path: $0).path) },
-                     known: { index in known.contains { AlbumNames.sameSong($0, songs[index]) } },
+                     known: { index in known.contains { AlbumNames.sameSong(($0.title, $0.artist), songs[index]) } },
                      kept: { Self.keptPart(in: work.appending(path: "\($0 + 1)")) })
 
         let run = PhoneAlbumRun(status: status, report: progress)
@@ -166,6 +167,19 @@ final class PhoneLinks: PhoneLinkService {
         let kind = AlbumNames.kind(of: link.absoluteString)
         var albumYear: Int?
         if kind != .youtubePlaylist, OnlineLinks.allowed { albumYear = await NoiseblendMatch.shared.releaseYear(album: album, artist: albumArtist) }
+        for index in songs.indices where run.status.tracks?[index].state == .skipped && run.status.tracks?[index].file == nil {
+            let target = Library.folder.appending(path: places[index])
+            guard !FileManager.default.fileExists(atPath: target.path),
+                  let copy = known.first(where: { $0.file != nil && AlbumNames.sameSong(($0.title, $0.artist), songs[index]) })?.file
+            else { continue }
+            let tags = AlbumTags(title: songs[index].title, artist: songs[index].artist ?? albumArtist, album: album, albumArtist: albumArtist,
+                                 track: index + 1, tracks: entries.count, year: kind == .youtubePlaylist ? nil : albumYear,
+                                 links: SourceLinks.Pair(song: SourceLinks.songSource(link: entries[index].link, uri: entries[index].uri),
+                                                         album: link.absoluteString))
+            if let written = await AlbumNames.clone(copy, tags: tags, cover: cover, to: target) {
+                run.cloned(index, file: (places[index] as NSString).deletingLastPathComponent + "/" + written.lastPathComponent)
+            }
+        }
         for index in run.status.remaining {
             if Task.isCancelled { return run.stop("it was stopped", kept: [:]) }
             guard let url = URL(string: entries[index].link) else {
@@ -351,6 +365,11 @@ final class PhoneAlbumRun {
 
     func failed(_ index: Int) {
         status.failed(index)
+        send()
+    }
+
+    func cloned(_ index: Int, file: String) {
+        status.cloned(index, file: file)
         send()
     }
 
