@@ -888,11 +888,7 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
     }
 
     private static func rank(_ source: TagSuggest.Suggestion.Source) -> Int {
-        switch source {
-        case .noiseblend: 0
-        case .page: 1
-        case .fileName: 2
-        }
+        source.rank
     }
 
     // MARK: Saving

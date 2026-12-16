@@ -48,10 +48,17 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     private static func suggest(_ sheet: TagSheetModel, for url: URL, tags: TagEdit.Tags) {
         Task { @MainActor in
             let found = await TagSuggest.suggest(for: url, tags: tags, online: Preferences.shared.onlineKeys)
-            sheet.suggestions = found.filter { sheet.table.offers($0.change) }.sorted { rank($0.source) > rank($1.source) }
-            if !sheet.suggestions.isEmpty, TagSheet.shared.sheet === sheet { TagSheet.shared.resize() }
-            log.info("tags: \(sheet.suggestions.count) suggestions for the tag sheet")
+            show(found, in: sheet)
+            // The language model's names come a second or so after the others.
+            let modelled = await TagSuggest.addingModel(found, for: url, tags: tags, page: nil)
+            if modelled != found { show(modelled, in: sheet) }
         }
+    }
+
+    private static func show(_ found: [TagSuggest.Suggestion], in sheet: TagSheetModel) {
+        sheet.suggestions = found.filter { sheet.table.offers($0.change) }.sorted { rank($0.source) > rank($1.source) }
+        if !sheet.suggestions.isEmpty, TagSheet.shared.sheet === sheet { TagSheet.shared.resize() }
+        log.info("tags: \(sheet.suggestions.count) suggestions for the tag sheet")
     }
 
     /// An image dropped or pasted on a sleeve: the cover of every song of the album, as one change that ⌘Z in the tag
@@ -104,11 +111,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     }
 
     private static func rank(_ source: TagSuggest.Suggestion.Source) -> Int {
-        switch source {
-        case .noiseblend: 0
-        case .page: 1
-        case .fileName: 2
-        }
+        source.rank
     }
 
     // MARK: Albums that download

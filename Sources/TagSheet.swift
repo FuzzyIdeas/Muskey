@@ -573,6 +573,8 @@ struct TagSheetView: View {
         case .fileName: "From the file name"
         case .page: "From the web page"
         case .noiseblend: "From Noiseblend"
+        case .model: "From Apple Intelligence"
+        case .cleaned: "From the cleaned title"
         }
     }
 

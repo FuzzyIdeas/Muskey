@@ -1286,7 +1286,7 @@
         return [button, menu];
     }
 
-    const tagSources = { fileName: "File name", page: "Web page", noiseblend: "Noiseblend" };
+    const tagSources = { fileName: "File name", page: "Web page", noiseblend: "Noiseblend", model: "Apple Intelligence", cleaned: "Cleaned title" };
 
     function tagSuggested(set, key) {
         if (key === "track") return set.track ? `${set.track}${set.trackCount ? `/${set.trackCount}` : ""}` : "";
@@ -1294,7 +1294,7 @@
     }
 
     /** The sources of suggestions, surest first: a field shows the value of the first one that has a value for it. */
-    const tagSourceOrder = ["noiseblend", "page", "fileName"];
+    const tagSourceOrder = ["noiseblend", "model", "cleaned", "page", "fileName"];
 
     /**
      * The suggestions of TagSuggest inside their fields: the surest value dimmed where the value goes while the field is

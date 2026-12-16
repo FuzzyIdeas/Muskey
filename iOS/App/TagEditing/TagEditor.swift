@@ -22,6 +22,8 @@ protocol TagBackend: AnyObject {
     func undo() async -> TagSaved?
     var canUndo: Bool { get }
     func suggestions(for song: Song, tags: TagEdit.Tags) async -> [TagSuggest.Suggestion]
+    /// The suggestions with the language model's added, which come a second or so after the others.
+    func addingModel(_ found: [TagSuggest.Suggestion], for song: Song, tags: TagEdit.Tags) async -> [TagSuggest.Suggestion]
     /// The song's tags can be written now: an iPhone song, or a song of the Mac in use while it answers.
     func reachable(_ song: Song) -> Bool
     /// The song with this id after a save, from the library.
@@ -207,6 +209,12 @@ final class LiveTagBackend: TagBackend {
             }
         }
         return saved
+    }
+
+    /// A song of the Mac gets the model's suggestion in the Mac's answer.
+    func addingModel(_ found: [TagSuggest.Suggestion], for song: Song, tags: TagEdit.Tags) async -> [TagSuggest.Suggestion] {
+        guard let url = file(song) else { return found }
+        return await TagSuggest.addingModel(found, for: url, tags: tags, page: nil)
     }
 
     func suggestions(for song: Song, tags: TagEdit.Tags) async -> [TagSuggest.Suggestion] {
@@ -410,6 +418,10 @@ final class MockTagBackend: TagBackend {
         if model.player.song?.id == song.id, let old = model.player.song { model.player.retagged(from: old, to: song) }
     }
 
+    func addingModel(_ found: [TagSuggest.Suggestion], for song: Song, tags: TagEdit.Tags) async -> [TagSuggest.Suggestion] {
+        found
+    }
+
     func suggestions(for song: Song, tags: TagEdit.Tags) async -> [TagSuggest.Suggestion] {
         var found: [TagSuggest.Suggestion] = []
         if let dash = song.title.range(of: " - ") {
@@ -524,10 +536,17 @@ final class TagEditor: Identifiable {
         suggesting = Task { @MainActor in
             let found = await backend.suggestions(for: song, tags: tags)
             guard !Task.isCancelled else { return }
-            suggestions = found.filter { suggestion in
-                let fields = isAlbum ? TagField.albumSuggested : TagField.allCases
-                return fields.contains { field in field.text(in: suggestion.change).map { $0 != row[field] } ?? false }
+            let fields = isAlbum ? TagField.albumSuggested : TagField.allCases
+            let offered = { (found: [TagSuggest.Suggestion]) in
+                found.filter { suggestion in
+                    return fields.contains { field in field.text(in: suggestion.change).map { $0 != row[field] } ?? false }
+                }
             }
+            suggestions = offered(found)
+            // The language model's names come a second or so after the others.
+            let modelled = await backend.addingModel(found, for: song, tags: tags)
+            guard !Task.isCancelled, modelled != found else { return }
+            suggestions = offered(modelled)
         }
     }
 

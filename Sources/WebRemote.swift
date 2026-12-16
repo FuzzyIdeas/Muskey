@@ -1642,7 +1642,8 @@ struct WebNotes: Encodable {
     func suggestTags(_ id: String) async -> [WebSuggestion] {
         guard let url = await tagFiles([id])[id], let tags = try? await TagEdit.read(url) else { return [] }
         // Noiseblend is asked only with Noiseblend integration on, as for keys.
-        let found = await TagSuggest.suggest(for: url, tags: tags, online: Preferences.shared.onlineKeys)
+        let quick = await TagSuggest.suggest(for: url, tags: tags, online: Preferences.shared.onlineKeys)
+        let found = await TagSuggest.addingModel(quick, for: url, tags: tags, page: nil)
         return found.map { WebSuggestion(source: $0.source.rawValue, set: $0.change, cover: $0.cover?.absoluteString, score: $0.score) }
     }
 

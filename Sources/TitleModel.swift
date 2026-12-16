@@ -400,7 +400,7 @@ enum TitleModel {
     /// The names of a backing track: the part of its cleaned title that the model picked, or the first part that can be
     /// its name when the model picked none of them, by the channel. A karaoke or backing version of a song keeps its label, as in "Low
     /// Tide (Backing Track)".
-    static func cleanedNames(_ video: Video, picked: String? = nil, model: String = "cleaned title") -> Names? {
+    static func cleanedNames(_ video: Video, picked: String? = nil, model: String = cleanedTitle) -> Names? {
         let parts = parts(video)
         guard let first = parts.first else { return nil }
         let match = picked.flatMap { pick in parts.first { words($0) == words(pick) } }
@@ -412,7 +412,17 @@ enum TitleModel {
             if !tidy(label).isEmpty { title += " (\(tidy(label)))" }
         }
         let channel = video.channel.map(AlbumNames.artistName).flatMap { $0.isEmpty ? nil : $0 }
-        return Names(title: title, artist: channel, song: false, model: match == nil ? "cleaned title" : model)
+        return Names(title: title, artist: channel, song: false, model: match == nil ? cleanedTitle : model)
+    }
+
+    /// `Names.model` of a backing track named by its cleaned title alone, without the model.
+    static let cleanedTitle = "cleaned title"
+
+    /// A title that reads like a video's title, which the model can name more cleanly: with a dash, a bar, brackets, a
+    /// featured artist, words like Official or Lyrics, or the words of a backing track.
+    static func untidy(_ title: String) -> Bool {
+        title.range(of: #"\s[-–—~•]\s|[|｜\[(]|//|\b(?i:ft|feat|featuring|official|lyrics?|video|audio|visuali[sz]er|hd|4k|mv)\b"#, options: .regularExpression) != nil
+            || instrumental(title)
     }
 
     // MARK: Asking
@@ -445,6 +455,29 @@ enum TitleModel {
             let outcome = await Asker.shared.outcomes(for: [video], seconds: seconds)[0]
             await Asker.shared.save()
             return outcome.names ?? (way == .picked ? cleanedNames(video) : nil)
+        }
+    }
+
+    /// The names for a song in the tag editor's suggestions: an answer kept from before, or the model's. Songs are asked
+    /// about one at a time, so a list of downloads takes turns instead of asking about every song at once.
+    static func suggestion(for video: Video) async -> Names? {
+        guard !off, way(video) != .notAsked else { return nil }
+        return await Turns.shared.run { await names(for: video) }
+    }
+
+    /// Questions that wait for the one before them to finish.
+    private actor Turns {
+        static let shared = Turns()
+        private var last: Task<Void, Never>?
+
+        func run(_ work: @escaping @Sendable () async -> Names?) async -> Names? {
+            let previous = last
+            let task = Task { () -> Names? in
+                await previous?.value
+                return await work()
+            }
+            last = Task { _ = await task.value }
+            return await task.value
         }
     }
 

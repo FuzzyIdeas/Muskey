@@ -4,8 +4,8 @@ import os
 private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "TagSuggest")
 
 /// Tags to suggest for a song, for the tag editor to offer next to its fields: from the song's file name, from the page
-/// of the link it was downloaded from, and from Noiseblend's match in Spotify's catalogue. Shared by the Mac and the
-/// iPhone app.
+/// of the link it was downloaded from, from Noiseblend's match in Spotify's catalogue, and from Apple's on-device
+/// language model, which `addingModel` adds once it answers. Shared by the Mac and the iPhone app.
 ///
 ///     let suggestions = await TagSuggest.suggest(for: url, tags: tags, page: page, online: Preferences.shared.onlineKeys)
 ///
@@ -18,6 +18,10 @@ enum TagSuggest {
             case fileName
             case page
             case noiseblend
+            /// The artist and the title that Apple's on-device language model reads from a video's title.
+            case model
+            /// A backing track's name from its title without its key, tempo, genre and tags, read without the model.
+            case cleaned
 
             /// The source's name under a value in the menu of suggested values.
             var name: String {
@@ -25,6 +29,19 @@ enum TagSuggest {
                 case .fileName: "File name"
                 case .page: "Web page"
                 case .noiseblend: "Noiseblend"
+                case .model: "Apple Intelligence"
+                case .cleaned: "Cleaned title"
+                }
+            }
+
+            /// The order of the sources, surest first.
+            var rank: Int {
+                switch self {
+                case .noiseblend: 0
+                case .model: 1
+                case .cleaned: 2
+                case .page: 3
+                case .fileName: 4
                 }
             }
         }
@@ -78,9 +95,8 @@ enum TagSuggest {
     /// Every value that the suggestions give one field, once each, in the order of their surest source. `text` reads
     /// the field from a suggestion, and nil or empty text leaves that suggestion out.
     static func alternatives(_ suggestions: [Suggestion], text: (TagEdit.Change) -> String?) -> [Alternative] {
-        let order: [Suggestion.Source] = [.noiseblend, .page, .fileName]
         var found: [(text: String, sources: [Suggestion.Source])] = []
-        for suggestion in suggestions.sorted(by: { (order.firstIndex(of: $0.source) ?? 3) < (order.firstIndex(of: $1.source) ?? 3) }) {
+        for suggestion in suggestions.sorted(by: { $0.source.rank < $1.source.rank }) {
             guard let value = text(suggestion.change).map(TagEdit.clean), !value.isEmpty else { continue }
             if let i = found.firstIndex(where: { $0.text == value }) {
                 if !found[i].sources.contains(suggestion.source) { found[i].sources.append(suggestion.source) }
@@ -91,14 +107,55 @@ enum TagSuggest {
         return found.map { Alternative(text: $0.text, sources: $0.sources) }
     }
 
-    /// The surest suggestion whose change passes `having`: Noiseblend's match, then the web page, then the file name.
-    /// Each field of a tag form shows the value of this one, so a guess from the file name never hides a match.
+    /// The surest suggestion whose change passes `having`: Noiseblend's match, then the language model, the cleaned
+    /// title, the web page and the file name. Each field of a tag form shows the value of this one, so a guess from the
+    /// file name never hides a match.
     static func surest(_ suggestions: [Suggestion], having: (TagEdit.Change) -> Bool, cover: Bool = false) -> Suggestion? {
-        let order: [Suggestion.Source] = [.noiseblend, .page, .fileName]
-        return suggestions
+        suggestions
             .filter { having($0.change) && (!cover || $0.cover != nil) }
-            .min { (order.firstIndex(of: $0.source) ?? 3) < (order.firstIndex(of: $1.source) ?? 3) }
+            .min { $0.source.rank < $1.source.rank }
     }
+
+    // MARK: Language model
+
+    /// The suggestions with the language model's suggestion added, which comes a second or so after the others, so the
+    /// tag editor shows those first. Without the model, the suggestions stay as they
+    /// are.
+    static func addingModel(_ suggestions: [Suggestion], for url: URL, tags: TagEdit.Tags, page: Page?) async -> [Suggestion] {
+        #if APPSTORE
+            return suggestions
+        #else
+            guard let suggestion = await fromModel(url, tags: tags, page: page) else { return suggestions }
+            return suggestions.filter { $0.source != suggestion.source } + [suggestion]
+        #endif
+    }
+
+    #if !APPSTORE
+        /// The artist and the title that the model reads from the page's title and channel. A song without a page is
+        /// asked about by the title and the artist that it is tagged with (or its file name, without a title), when the
+        /// title reads like a video's title, as in `Mira Vale - Low Tide (Official Video)`. A backing track named by its
+        /// cleaned title alone is a suggestion of the cleaned title. Nil when the answer adds nothing to the tags.
+        static func fromModel(_ url: URL, tags: TagEdit.Tags, page: Page?) async -> Suggestion? {
+            let video: TitleModel.Video
+            if let page, !page.title.trimmingCharacters(in: .whitespaces).isEmpty {
+                video = TitleModel.Video(title: page.title, channel: page.channel)
+            } else {
+                let named = fileName(url, track: tags.track)
+                let tagged = tags.title?.trimmingCharacters(in: .whitespaces) ?? ""
+                let title = tagged.isEmpty ? named.title : tagged
+                guard TitleModel.untidy(title) else { return nil }
+                let artist = tags.artist?.trimmingCharacters(in: .whitespaces) ?? ""
+                video = TitleModel.Video(title: title, channel: artist.isEmpty ? named.artist : artist)
+            }
+            guard let names = await TitleModel.suggestion(for: video) else { return nil }
+            var change = TagEdit.Change()
+            if !names.title.isEmpty, names.title != tags.title { change.title = names.title }
+            if let artist = names.artist, !artist.isEmpty, artist != tags.artist { change.artist = artist }
+            guard !change.isEmpty else { return nil }
+            log.info("tags: the language model suggests \(change.title ?? "the same title", privacy: .public) by \(change.artist ?? "the same artist", privacy: .public)")
+            return Suggestion(source: names.model == TitleModel.cleanedTitle ? .cleaned : .model, change: change)
+        }
+    #endif
 
     // MARK: File name
 
