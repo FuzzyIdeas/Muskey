@@ -2054,6 +2054,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if TestFlags.has("--source-links-selftest") { SourceLinksSelfTest.runAll() }
         if TestFlags.has("--open-in-selftest") { OpenInSelfTest.runAll() }
+        // Invented video titles named by the language model and by the rules, side by side.
+        if TestFlags.has("--title-model-selftest") { TitleModelSelfTest.runAll() }
         // Tag edits on songs made in a temporary folder: merges, moves, undo, track order, covers and the caches.
         if TestFlags.has("--tags-selftest") { exit(TagEditSelfTest.run(extra: TagEditMac.selfTest)) }
         // The tag table's selection, typing, copy and paste, order and saves, and the downloads that wait for Keep.

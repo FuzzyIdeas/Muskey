@@ -96,5 +96,13 @@ enum SongName {
         AlbumNames.rememberArtists([])
         report(library[0] == ("Low Tide", "Mira Vale") && library[1] == ("Harbour Sessions", "Mira Vale"),
                "an artist of the library in a video's title names its artist (\(library.map { "\($0.title) by \($0.artist ?? "nil")" }))")
+
+        TitleModel.selfTest(report: report)
+        // The iPhone reads its entitlements from its code signature, which is read here the same way and compared with
+        // what macOS says this process is signed with.
+        let keys = ["com.apple.security.device.audio-input", TitleModel.Models.cloudEntitlement]
+        let signed = SignedEntitlements.signed(in: Bundle.main.executableURL)
+        let differ = keys.filter { (signed?[$0] as? Bool) != (SignedEntitlements.value($0) as? Bool) }
+        report(differ.isEmpty, "entitlements read from the code signature as macOS reads them\(differ.isEmpty ? "" : ", different: " + differ.joined(separator: ", "))")
     }
 }
