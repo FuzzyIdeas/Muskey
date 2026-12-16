@@ -87,6 +87,9 @@ extension TitleModel {
              Names(title: "Marea de seară", artist: "Mira Vale", song: true, model: "test")),
             (romanian, Guess(artist: "Mira Vale", title: "Marea de seara", song: true), nil),
             (shouted, Guess(artist: "MIRA VALE", title: "LOW TIDE", song: true), Names(title: "Low Tide", artist: "Mira Vale", song: true, model: "test")),
+            // A karaoke version keeps its label when the model leaves it out.
+            (Video(title: "Night Ferry - Mira Vale (Karaoke Version)", channel: "Sing Along Studio"), Guess(artist: "Mira Vale", title: "Night Ferry", song: true),
+             Names(title: "Night Ferry (Karaoke Version)", artist: "Mira Vale", song: true, model: "test")),
             // Capitals that the model changed are written as the title writes them, and a name in capitals gets the
             // usual capitals.
             (romanian, Guess(artist: "MIRA VALE", title: "MAREA DE SEARĂ", song: true), Names(title: "Marea de seară", artist: "Mira Vale", song: true, model: "test")),

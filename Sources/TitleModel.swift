@@ -171,7 +171,9 @@ enum TitleModel {
         let shouts = !letters.isEmpty && letters == letters.uppercased() && letters != letters.lowercased()
         let written = writtenWords(video)
         let cased = { (text: String) in shouts ? AlbumNames.displayCase(text) : recased(text, written) }
-        let title = cased(AlbumNames.cleanTitle(guess.title.trimmingCharacters(in: .whitespacesAndNewlines)))
+        var title = cased(AlbumNames.cleanTitle(guess.title.trimmingCharacters(in: .whitespacesAndNewlines)))
+        // A karaoke or backing version keeps the words that say so, which the model leaves out at times.
+        if !notSong(title), let label = notSongLabel(video.title) { title += " (\(label))" }
         guard fits(title), !words(title).allSatisfy(videoWords.contains) else { return nil }
         let channel = video.channel.map(AlbumNames.artistName).flatMap { $0.isEmpty ? nil : $0 }
         // A backing track or a lesson is by the channel that made it, whichever name the model gave. The model also
@@ -203,6 +205,26 @@ enum TitleModel {
     static func notSong(_ title: String) -> Bool {
         let lower = title.lowercased()
         return notSongWords.contains { lower.contains($0) }
+    }
+
+    /// The words in parentheses or brackets of a video's title that say it is a karaoke or backing version, as in
+    /// "Song - Artist (Karaoke Version)".
+    static func notSongLabel(_ title: String) -> String? {
+        var depth = 0
+        var group = ""
+        for character in title {
+            if character == "(" || character == "[" {
+                depth += 1
+                group = ""
+            } else if character == ")" || character == "]" {
+                depth = max(0, depth - 1)
+                let label = group.trimmingCharacters(in: .whitespaces)
+                if notSong(label) { return label }
+            } else if depth > 0 {
+                group.append(character)
+            }
+        }
+        return nil
     }
 
     // MARK: Asking
