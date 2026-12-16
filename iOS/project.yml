@@ -249,6 +249,7 @@ targets:
           - YTDLPUpdate.swift
           - YTDLPSelfTest.swift
           - LinkFetch.swift
+          - TitleModel.swift
           - AlbumBackground.swift
           - LyricsSources.swift
           - DashboardActivity.swift

@@ -159,23 +159,24 @@ final class PhoneLinks: PhoneLinkService {
             return AlbumNames.song(title: entry.title, channel: nil, plain: plain)
         }
         // The language model names the songs of a playlist, whose videos name them in any way, before the album's
-        // artist and the files' names are taken from them.
+        // artist and the files' names are taken from them. An add that goes on from one that stopped takes only the
+        // answers kept then, and that add's artist and titles, so the songs that it wrote are found again.
+        let resumed = !plain && sync == nil ? previous : nil
         if !plain {
             let asked = entries.indices.filter { entries[$0].video?.isEmpty == false }
-            let answers = await TitleModel.names(for: asked.map { TitleModel.Video(title: entries[$0].video ?? "", channel: entries[$0].channel) })
+            let answers = await TitleModel.names(for: asked.map { TitleModel.Video(title: entries[$0].video ?? "", channel: entries[$0].channel) },
+                                                 asking: resumed == nil)
             for (index, names) in zip(asked, answers) {
                 if let names { songs[index] = (names.title, names.artist) }
             }
-            // A song that the add wrote before it stopped keeps the title of its file, which the model may only have
-            // answered about now.
-            if sync == nil, let tracks = previous?.tracks {
+            if let tracks = resumed?.tracks {
                 for index in songs.indices where tracks.indices.contains(index) && tracks[index].state == .done && tracks[index].link == entries[index].link {
                     songs[index].title = tracks[index].title
                 }
             }
         }
         let album = sync?.album ?? (AlbumNames.albumTitle(details.title).isEmpty ? "Unknown Album" : AlbumNames.albumTitle(details.title))
-        let albumArtist = sync?.artist ?? AlbumNames.albumArtist(songs.map(\.artist), owner: details.artist)
+        let albumArtist = sync?.artist ?? resumed?.artist ?? AlbumNames.albumArtist(songs.map(\.artist), owner: details.artist)
         let folder = sync?.folder ?? AlbumNames.folder(albumArtist: albumArtist, album: album)
         let track = { (index: Int) in sync?.track(index) ?? index + 1 }
         let tracks = sync?.tracks(adding: entries.count) ?? entries.count

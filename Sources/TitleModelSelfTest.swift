@@ -53,3 +53,48 @@ enum TitleModelSelfTest {
         }
     }
 }
+
+extension TitleModel {
+    /// For `--selftest`: answers checked against the words of their inputs, without a model.
+    static func selfTest(report: (Bool, String) -> Void) {
+        let session = Video(title: "LOW TIDE | Mira Vale | Harbour Sessions", channel: "Northside TV")
+        let backing = Video(title: "Summer Groove Backing Track in A minor | Jam Track", channel: "Riverton Radio")
+        let vevo = Video(title: "Low Tide (Official Video)", channel: "MiraValeVEVO")
+        let featured = Video(title: "Night Ferry (feat. June Harlow) - Mira Vale", channel: "Mira Vale")
+        let romanian = Video(title: "Mira Vale - Marea de seară (Videoclip Oficial)", channel: "Mira Vale")
+        let shouted = Video(title: "LOW TIDE - MIRA VALE", channel: nil)
+        let cases: [(Video, Guess, Names?)] = [
+            (session, Guess(artist: "Mira Vale", title: "Low Tide (Harbour Sessions)", song: true),
+             Names(title: "Low Tide (Harbour Sessions)", artist: "Mira Vale", song: true, model: "test")),
+            // A word that the title doesn't have, and a name that it doesn't have.
+            (session, Guess(artist: "Mira Vale", title: "Low Tide (Live)", song: true), nil),
+            (session, Guess(artist: "Ada Brook", title: "Low Tide", song: true), nil),
+            (session, Guess(artist: "", title: "Low Tide", song: true), nil),
+            (vevo, Guess(artist: "Mira Vale", title: "(Official Video)", song: true), nil),
+            // A backing track is by its channel, whatever the model named.
+            (backing, Guess(artist: "Summer Groove", title: "Summer Groove Backing Track in A minor", song: false),
+             Names(title: "Summer Groove Backing Track in A minor", artist: "Riverton Radio", song: false, model: "test")),
+            (vevo, Guess(artist: "Mira Vale", title: "Low Tide (Official Video)", song: true), Names(title: "Low Tide", artist: "Mira Vale", song: true, model: "test")),
+            (vevo, Guess(artist: "MiraValeVEVO", title: "Low Tide", song: true), Names(title: "Low Tide", artist: "MiraVale", song: true, model: "test")),
+            (featured, Guess(artist: "Mira Vale", title: "Night Ferry (feat. June Harlow)", song: true),
+             Names(title: "Night Ferry (feat. June Harlow)", artist: "Mira Vale", song: true, model: "test")),
+            (featured, Guess(artist: "Mira Vale", title: "Night Ferry (ft. June Harlow)", song: true), nil),
+            // Letters with diacritics have to stay as the title writes them.
+            (romanian, Guess(artist: "Mira Vale", title: "Marea de seară (Videoclip Oficial)", song: true),
+             Names(title: "Marea de seară", artist: "Mira Vale", song: true, model: "test")),
+            (romanian, Guess(artist: "Mira Vale", title: "Marea de seara", song: true), nil),
+            (shouted, Guess(artist: "MIRA VALE", title: "LOW TIDE", song: true), Names(title: "Low Tide", artist: "Mira Vale", song: true, model: "test")),
+        ]
+        let wrong = cases.filter { check($0.1, for: $0.0, model: "test") != $0.2 }.map { video, guess, _ in
+            let names = check(guess, for: video, model: "test")
+            return "\(guess.artist) / \(guess.title) → \(names.map { "\($0.artist ?? "nil") / \($0.title)" } ?? "rejected")"
+        }
+        report(wrong.isEmpty, "title model      \(cases.count) answers checked against their titles\(wrong.isEmpty ? "" : ", wrong: " + wrong.joined(separator: "; "))")
+
+        let same = Video(title: "Mira Vale \u{2013} Low Tide!", channel: "mira vale").key == Video(title: "MIRA VALE - LOW TIDE", channel: "Mira Vale").key
+        let other = Video(title: "Low Tide", channel: "Mira Vale").key != Video(title: "Low Tide", channel: "June Harlow").key
+        let named = Video(title: "Low Tide - Remastered", channel: "Mira Vale - Topic", track: "Low Tide", artist: "Mira Vale").named
+        report(same && other && named && joinedParts("AdaBrookVEVO") == ["Ada", "Brook", "VEVO"] && joinedParts("ABBA").isEmpty,
+               "title model keys answers kept by their words, a site's track and artist kept, names joined by their capitals")
+    }
+}

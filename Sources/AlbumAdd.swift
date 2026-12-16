@@ -98,10 +98,11 @@ enum AlbumReader {
 
     /// The plan with the names that the language model reads from the titles of the playlist's videos. The album's
     /// artist is taken again from the songs' artists, unless the album has one already, as a synced playlist does.
-    static func named(_ plan: AlbumPlan, keepingArtist: Bool) async -> AlbumPlan {
+    /// Without `asking`, only the answers kept from before name the songs.
+    static func named(_ plan: AlbumPlan, keepingArtist: Bool, asking: Bool = true) async -> AlbumPlan {
         let asked = plan.songs.indices.filter { plan.songs[$0].video != nil }
         guard !asked.isEmpty else { return plan }
-        let answers = await TitleModel.names(for: asked.compactMap { plan.songs[$0].video })
+        let answers = await TitleModel.names(for: asked.compactMap { plan.songs[$0].video }, asking: asking)
         var plan = plan
         var answered = Set<Int>()
         for (index, names) in zip(asked, answers) {
@@ -735,6 +736,10 @@ private struct AlbumContext {
         if let data = try? JSONEncoder().encode(saved) { try? data.write(to: file, options: .atomic) }
     }
 
+    private static func saved(_ job: AlbumJob) -> Saved? {
+        (try? Data(contentsOf: workFolder(for: job).appending(path: savedName))).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
+    }
+
     private static func unsave(_ job: AlbumJob) {
         try? FileManager.default.removeItem(at: workFolder(for: job).appending(path: savedName))
     }
@@ -811,9 +816,11 @@ private struct AlbumContext {
             }
         }
         // The language model names the songs of a playlist, whose videos name them in any way, before they are matched
-        // with the library and their files are named.
+        // with the library and their files are named. An add that goes on from one that stopped after naming its songs
+        // takes only the answers kept then, so the songs that it wrote are found again under the same names.
         if plan.songs.contains(where: { $0.video != nil }) {
-            plan = await AlbumReader.named(plan, keepingArtist: job.sync != nil)
+            let resumed = job.sync == nil && Self.saved(job)?.title != nil
+            plan = await AlbumReader.named(plan, keepingArtist: job.sync != nil, asking: !resumed)
             guard !job.cancelled else { return halt(job) }
         }
         job.plan = plan
