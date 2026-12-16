@@ -661,7 +661,10 @@ struct SessionScreen: View {
                                   naming = false
                                   sharing = OpenSheet(name: shownName)
                               }, sidebar: column && !sideways) {
-                    SessionSaveButton(screen: screen, action: openSave)
+                    SessionSaveButton(screen: screen, open: openSave) {
+                        naming = false
+                        screen.saveChanges(name: shownName)
+                    }
                 }
                 .padding(.horizontal, 16)
                 if !state.compact {
@@ -846,7 +849,8 @@ private struct SessionTopRow<Save: View>: View {
                         .padding(.leading, 8)
                         .accessibilityIdentifier("session-info")
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                // The name keeps this much of the row, and Save changes takes its short form when the rest is too narrow.
+                .frame(minWidth: 110, maxWidth: .infinity, alignment: .leading)
             }
             if sidebar {
                 let open = state.inspectorOpen
@@ -862,37 +866,56 @@ private struct SessionTopRow<Save: View>: View {
                 .opacity(canShare ? 1 : 0.4)
                 .accessibilityIdentifier("session-share")
             save()
+                .layoutPriority(1)
         }
         .frame(height: 52)
     }
 }
 
-/// Save in a honey capsule, which opens the Save sheet, or red with Retry after a save that failed, with an ✕ in its
-/// corner to put it back.
+/// Save in a honey capsule, which opens the Save sheet. After a Save, with changes since, it reads Save changes and
+/// writes the recording and its album again in one tap, and a long press offers the sheet. Red with Retry after a save
+/// that failed, with an ✕ in its corner to put it back.
 private struct SessionSaveButton: View {
     let screen: RecordingScreenState
-    let action: () -> Void
+    let open: () -> Void
+    let saveChanges: () -> Void
 
     var body: some View {
         let studio = screen.studio
-        let failed: Bool = if case .saveFailed = studio.failure { true } else { false }
-        Button(action: action) {
-            Text(failed ? "Retry" : "Save")
-                .font(Theme.font(15, .heavy))
-                .foregroundStyle(failed ? Theme.redText : Theme.honeyText)
-                .padding(.horizontal, 18)
-                .frame(height: 44)
-                .background(failed ? Theme.redTint : Theme.honeyTint, in: .capsule)
-                .opacity(screen.saving ? 0.5 : 1)
-                .contentShape(.capsule)
+        let quick = screen.quickSave
+        let sheetFailed: Bool = if case .saveFailed = studio.failure { true } else { false }
+        let failed = quick == .failed || sheetFailed
+        let changes = screen.hasUnsavedChanges
+        // Retry repeats Save changes once the recording was saved before, and opens the sheet for a first Save.
+        let quickAction = quick == .failed || changes
+        let busy = screen.saving || quick == .saving
+        let title = failed ? "Retry" : quick == .saving ? "Saving" : quick == .saved ? "Saved" : changes ? "Save changes" : "Save"
+        Button {
+            if quickAction { saveChanges() } else { open() }
+        } label: {
+            ViewThatFits(in: .horizontal) {
+                label(title, failed: failed, busy: quick == .saving, done: quick == .saved, dot: false)
+                // The short form of Save changes, for a row with less space.
+                label(title == "Save changes" ? "Save" : title, failed: failed, busy: quick == .saving, done: quick == .saved,
+                      dot: title == "Save changes")
+            }
+            .opacity(screen.saving && quick != .saving ? 0.5 : 1)
+            .contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .disabled(screen.saving)
+        .disabled(busy)
+        .accessibilityLabel(title)
         .accessibilityIdentifier("session-save")
+        .contextMenu {
+            if changes, !busy {
+                Button("Save…", systemImage: "square.and.arrow.down", action: open)
+                    .accessibilityIdentifier("session-save-sheet")
+            }
+        }
         .overlay(alignment: .topTrailing) {
             if failed {
                 Button {
-                    studio.dismissFailure()
+                    screen.dismissSaveFailure()
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 9, weight: .heavy))
@@ -911,6 +934,36 @@ private struct SessionSaveButton: View {
             }
         }
         .animation(.snappy(duration: 0.2), value: failed)
+        .animation(.snappy(duration: 0.2), value: title)
+    }
+
+    private func label(_ text: String, failed: Bool, busy: Bool, done: Bool, dot: Bool) -> some View {
+        HStack(spacing: 6) {
+            if busy {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(Theme.honeyText)
+            } else if done {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 12, weight: .heavy))
+            }
+            Text(text)
+                .font(Theme.font(15, .heavy))
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .foregroundStyle(failed ? Theme.redText : Theme.honeyText)
+        .padding(.horizontal, 18)
+        .frame(height: 44)
+        .background(failed ? Theme.redTint : Theme.honeyTint, in: .capsule)
+        .overlay(alignment: .topTrailing) {
+            if dot {
+                Circle()
+                    .fill(Theme.honeyText)
+                    .frame(width: 7, height: 7)
+                    .offset(x: -6, y: 6)
+            }
+        }
     }
 }
 

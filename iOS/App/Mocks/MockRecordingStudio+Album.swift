@@ -60,6 +60,11 @@ extension MockRecordingStudio: SessionAlbumStudio {
     func exportAlbum(_ request: SessionExportRequest, progress: @escaping @MainActor (Int, Int) -> Void) async throws -> SessionAlbum {
         let rows = request.rows.filter(\.on)
         guard !rows.isEmpty else { throw StudioMixdown.Failure.nothingRecorded }
+        if MockServices.failing.contains("export") {
+            try? await Task.sleep(for: .milliseconds(400))
+            unsaved = true
+            throw CocoaError(.fileWriteUnknown)
+        }
         let names = SessionExport.fileNames(rows.map(\.name), extension: request.format.fileExtension)
         for i in rows.indices {
             progress(i, rows.count)
@@ -69,7 +74,8 @@ extension MockRecordingStudio: SessionAlbumStudio {
         let name = SessionExport.safeName(request.name, fallback: SessionExport.defaultName(recordedAt ?? Date()))
         let album = SessionAlbum(name: name, folder: "Sessions/\(name)", sleeve: request.sleeve,
                                  tracks: zip(rows, names).map { SessionAlbumTrack(file: $1, name: $0.name, parts: $0.parts, key: $0.kind == .music ? "Am" : nil, bpm: $0.kind == .music ? 92 : nil, kinds: String(repeating: SessionExport.letter($0.kind), count: Int($0.length))) },
-                                 exported: Date(), place: request.place, photos: request.photos.isEmpty ? nil : request.photos)
+                                 exported: Date(), place: request.place, photos: request.photos.isEmpty ? nil : request.photos,
+                                 format: request.format)
         mockAlbum = album
         return album
     }

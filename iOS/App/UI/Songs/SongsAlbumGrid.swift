@@ -344,20 +344,26 @@ enum SongsAlbumAction: CaseIterable {
 /// The heading over an open album's songs: the artist, which plays all of the artist's albums on a tap, Queue, which
 /// adds the album to the Queue, the ↗ button with the album and its artist on other sites, and the More menu, which
 /// hides or deletes the album or its artist. The sleeves keep their long press for opening the album, so these actions
-/// live here. A Delete that failed shows its red pill here in place of Queue and More.
+/// live here. A Delete that failed shows its red pill here in place of Queue and More. A session album has its line
+/// under it, with Edit parts.
 struct SongsOpenAlbumHeader: View {
     let album: Album
     let state: SongsState
 
     var body: some View {
-        HStack(spacing: 8) {
-            SongsArtistPlay(album: album, state: state)
-            SongsPlaylistSyncButton(album: album, state: state)
-            Spacer(minLength: 0)
-            SongsAlbumActions(album: album, state: state)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                SongsArtistPlay(album: album, state: state)
+                SongsPlaylistSyncButton(album: album, state: state)
+                Spacer(minLength: 0)
+                SongsAlbumActions(album: album, state: state)
+            }
+            .frame(minHeight: 28)
+            if album.session {
+                SessionAlbumLine(album: album)
+            }
         }
         .textCase(nil)
-        .frame(minHeight: 28)
     }
 }
 

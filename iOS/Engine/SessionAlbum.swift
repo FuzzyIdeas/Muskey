@@ -50,6 +50,8 @@ struct SessionAlbum: Codable, Equatable, Sendable {
     var place: String?
     /// The photo library's ids of the photos taken while the session was recorded.
     var photos: [String]?
+    /// The format of the tracks, which Save changes writes them in again. Nil for an album made before it was kept.
+    var format: SessionFormat?
 }
 
 /// A row of the Export sheet: a track of the recording, which goes in the album while it's on.

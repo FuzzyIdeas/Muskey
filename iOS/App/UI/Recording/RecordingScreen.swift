@@ -74,6 +74,29 @@ extension AppModel {
             recordingScreen = true
         }
     }
+
+    /// Save changes under a session album: the album's recording and the album written again with the settings of the
+    /// last Save, without the recording screen. The recording is loaded without the microphone when another one is
+    /// open. False while the recording screen is up or a recording runs, and when the save failed.
+    func saveSessionChanges(_ id: String) async -> Bool {
+        guard let studio, !recordingScreen, studio.state != .recording, studio.state != .preRoll else { return false }
+        // The album's files are written again, so a track of it that plays stops.
+        if player.song?.session == id { player.pause() }
+        if studio.recordingID != id {
+            do {
+                try await studio.load(id)
+            } catch {
+                return false
+            }
+        }
+        guard studio.recordingID == id else { return false }
+        let format = SessionFormat.effective(settings.sessionFormat)
+        let result = await SessionSave.changes(studio, name: studio.name, format: format) { name in
+            (try? await studio.save(name: name)) != nil
+        }
+        if case .failed = result { return false }
+        return true
+    }
 }
 
 #if APPSTORE
@@ -113,6 +136,12 @@ final class RecordingScreenState {
     var discardArmed = false
     var toast: RecordingToast?
     var saving = false
+    /// Save changes in the session view: while it writes, for 2 seconds once it wrote, or after it failed.
+    var quickSave: QuickSave?
+
+    enum QuickSave: Equatable {
+        case saving, saved, failed
+    }
     /// The lane whose volume ring a finger slides, which shows its volume in place of its name.
     var adjustingLane: UUID?
     /// How the recording that runs started: over earlier audio with Overdub or Replace, or at the end (nil).
@@ -371,6 +400,36 @@ final class RecordingScreenState {
             // The studio's failure turns Save red, with Retry, once the sheet closes.
             return false
         }
+    }
+
+    /// The recording was saved before and has changes since: Save in the session view writes it and its album again
+    /// with the settings of the last Save, without the Save sheet.
+    var hasUnsavedChanges: Bool { studio.hasSave && studio.unsaved && !studio.lanes.isEmpty }
+
+    /// Save changes: the recording and its album written again with the settings of the last Save. `name` names a
+    /// recording that has no album.
+    func saveChanges(name: String) {
+        guard !saving, quickSave != .saving else { return }
+        quickSave = .saving
+        Task { @MainActor in
+            let format = SessionFormat.effective(model.settings.sessionFormat)
+            let result = await SessionSave.changes(studio, name: name, format: format) { await self.save(name: $0) }
+            if case .failed = result {
+                Haptics.tap()
+                quickSave = .failed
+                return
+            }
+            Haptics.flip()
+            quickSave = .saved
+            try? await Task.sleep(for: .seconds(2))
+            if quickSave == .saved { quickSave = nil }
+        }
+    }
+
+    /// The ✕ on Retry after a failed Save changes.
+    func dismissSaveFailure() {
+        quickSave = nil
+        studio.dismissFailure()
     }
 
     // MARK: The list

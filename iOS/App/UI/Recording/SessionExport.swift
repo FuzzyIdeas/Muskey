@@ -414,32 +414,33 @@ struct SessionExportSheet: View {
         let name = albumName
         Task { @MainActor in
             // The recording first, so Recordings can play it, find its notes and share it, then its album.
-            savingRecording = true
-            let wrote = await saveRecording(name)
+            let result = await SessionSave.run(studio, name: name, saveRecording: saveRecording, request: {
+                guard let source, !onRows.isEmpty else { return nil }
+                let chosen = sleeve.style == .photo ? sleeve : SessionSleeve(style: sleeve.style, seed: sleeve.seed, photo: nil)
+                let cover = SessionSleeveArt.cover(source: source, sleeve: chosen, name: name, photo: chosen.style == .photo ? photo : nil)
+                return SessionExportRequest(name: name, rows: rows, sleeve: chosen, cover: cover, place: place, photos: photos, format: format)
+            }, step: { step in
+                switch step {
+                case .recording:
+                    savingRecording = true
+                case let .tracks(done, total):
+                    savingRecording = false
+                    progress = (done, total)
+                }
+            })
             savingRecording = false
-            guard wrote else {
+            progress = nil
+            switch result {
+            case .failed:
                 Haptics.tap()
                 failed = true
-                return
-            }
-            guard let source, !onRows.isEmpty else {
+            case .recording:
                 Haptics.flip()
                 saved = true
-                return
-            }
-            let chosen = sleeve.style == .photo ? sleeve : SessionSleeve(style: sleeve.style, seed: sleeve.seed, photo: nil)
-            let cover = SessionSleeveArt.cover(source: source, sleeve: chosen, name: name, photo: chosen.style == .photo ? photo : nil)
-            let request = SessionExportRequest(name: name, rows: rows, sleeve: chosen, cover: cover, place: place, photos: photos, format: format)
-            progress = (0, onRows.count)
-            do {
-                let album = try await studio.exportAlbum(request) { done, total in progress = (done, total) }
+            case let .album(album):
                 Haptics.flip()
                 written = album
-            } catch {
-                Haptics.tap()
-                failed = true
             }
-            progress = nil
         }
     }
 }

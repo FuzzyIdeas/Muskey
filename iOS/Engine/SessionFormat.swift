@@ -5,8 +5,8 @@ import ImageIO
 
 /// The format of the files that Share and Save write of a long recording's tracks: MP3 or AAC at a bit rate, or Apple
 /// Lossless or FLAC. Both sheets share one setting, so a format picked in one is the format of the other.
-struct SessionFormat: Equatable, Hashable, Sendable {
-    enum Codec: String, CaseIterable, Sendable {
+struct SessionFormat: Codable, Equatable, Hashable, Sendable {
+    enum Codec: String, CaseIterable, Codable, Sendable {
         case mp3, aac, alac, flac
 
         var name: String {

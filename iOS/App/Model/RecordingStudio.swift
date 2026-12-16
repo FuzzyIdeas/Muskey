@@ -161,6 +161,8 @@ protocol RecordingStudio: AnyObject, Observable, SessionAlbumStudio {
     var bpm: Double? { get }
     /// There are changes since the last Save, or the recording was never saved.
     var unsaved: Bool { get }
+    /// The recording was saved into Muskey/Recordings before.
+    var hasSave: Bool { get }
     var failure: StudioFailure? { get }
 
     // MARK: Live values, read on every frame
@@ -264,6 +266,9 @@ protocol RecordingStudio: AnyObject, Observable, SessionAlbumStudio {
     func newRecording()
     /// Opens a saved recording or a draft. The one that was open stays as a draft when it has unsaved changes.
     func open(_ id: String) async throws
+    /// Opens a saved recording for Save changes under its album, without the audio engine, so the microphone stays off
+    /// and the player isn't stopped. Playing or recording starts the engine, as after `close()`.
+    func load(_ id: String) async throws
     /// Records from the playhead: at the end of the recording it continues the selected lane; inside earlier audio it
     /// records as `mode` says, after the pre-roll; with a loop, it records takes over the loop until `pause()`.
     func record()

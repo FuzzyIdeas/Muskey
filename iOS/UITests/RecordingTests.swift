@@ -565,6 +565,50 @@ final class RecordingTransportTests: RecordingTestCase {
         app.buttons["session-save-dismiss"].tap()
         wait(for: "Save", in: "session-save")
     }
+
+    // MARK: Save changes
+
+    func testSaveChangesWritesAgainWithoutTheSheet() {
+        launch(["--studio=session-saved", "--recording-session"])
+        let save = app.buttons["session-save"]
+        XCTAssertTrue(save.appears(within: 4))
+        // Saved before, with changes since: one tap writes the recording and its album again.
+        XCTAssertEqual(save.label, "Save changes")
+        shot("session-save-changes")
+        save.tap()
+        let saved = expectation(for: NSPredicate(format: "label == 'Saved'"), evaluatedWith: save)
+        wait(for: [saved], timeout: 8)
+        XCTAssertFalse(app.buttons["export-go"].exists, "the Save sheet stays closed")
+        wait(for: "Save", in: "session-save")
+        // With nothing changed, Save opens the sheet again.
+        save.tap()
+        XCTAssertTrue(app.buttons["export-go"].appears(within: 4))
+    }
+
+    func testLongPressOnSaveChangesOpensTheSheet() {
+        launch(["--studio=session-saved", "--recording-session"])
+        let save = app.buttons["session-save"]
+        XCTAssertTrue(save.appears(within: 4))
+        save.press(forDuration: 1.2)
+        let sheet = app.buttons["Save…"]
+        XCTAssertTrue(sheet.appears(within: 3), "the menu offers the Save sheet")
+        sheet.tap()
+        XCTAssertTrue(app.buttons["export-go"].appears(within: 4))
+    }
+
+    func testFailedSaveChangesShowsRetry() {
+        launch(["--studio=session-saved", "--recording-session", "--fail=export"])
+        let save = app.buttons["session-save"]
+        XCTAssertTrue(save.appears(within: 4))
+        save.tap()
+        wait(for: "Retry", in: "session-save")
+        XCTAssertTrue(app.buttons["session-save-dismiss"].exists)
+        XCTAssertFalse(app.buttons["export-go"].exists)
+        shot("save-changes-failed")
+        // The album wasn't written, so the changes are still unsaved.
+        app.buttons["session-save-dismiss"].tap()
+        wait(for: "Save changes", in: "session-save")
+    }
 }
 
 // MARK: The list

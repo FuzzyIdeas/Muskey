@@ -149,6 +149,12 @@ extension LiveRecordingStudio: SessionAlbumStudio {
         } catch {
             try? fm.removeItem(at: work)
             log.error("studio: album export failed: \(error.localizedDescription, privacy: .public)")
+            // The recording was saved just before, but its album is older than it: Save changes writes both again.
+            if project?.id == id {
+                project?.unsaved = true
+                persist(force: true)
+                publish(all: true)
+            }
             throw error
         }
         try? fm.removeItem(at: work)
@@ -166,7 +172,7 @@ extension LiveRecordingStudio: SessionAlbumStudio {
             }
         }
         let album = SessionAlbum(name: name, folder: "Sessions/\(folderName)", sleeve: request.sleeve, tracks: written, exported: Date(),
-                                 place: request.place, photos: request.photos.isEmpty ? nil : request.photos)
+                                 place: request.place, photos: request.photos.isEmpty ? nil : request.photos, format: format)
         if project?.id == id {
             project?.album = album
             persist(force: true)

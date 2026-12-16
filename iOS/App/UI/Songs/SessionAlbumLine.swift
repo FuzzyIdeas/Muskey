@@ -1,18 +1,26 @@
 import SwiftUI
 
 /// The line under the artist of an album that Export made of a long recording: the day it was recorded and the place
-/// of its photos, how many marks its tracks hold, and Edit parts, which opens the recording in the session view.
+/// of its photos, how many marks its tracks hold, and Edit parts, which opens the recording in the session view. While
+/// the recording has changes since the last Save, Save changes writes it and the album again.
 struct SessionAlbumLine: View {
     let album: Album
     @Environment(AppModel.self) private var model
     @State private var info: SessionAlbumInfo?
+    /// Save changes while it writes, or after it failed.
+    @State private var saving: Saving?
+
+    private enum Saving {
+        case writing, failed
+    }
 
     var body: some View {
         HStack(spacing: 8) {
             if let info {
-                // The longest form that fits on one line: the full date, then a shorter date, then the date alone.
+                // The longest form that fits on one line: the full date, then a shorter date, then the date alone, and the
+                // day without its year beside Save changes on a narrow phone.
                 ViewThatFits(in: .horizontal) {
-                    ForEach(info.lines, id: \.self) { line in
+                    ForEach(info.lines + [SessionExport.shortDate(info.date, year: false)], id: \.self) { line in
                         Text(line).fixedSize()
                     }
                 }
@@ -39,6 +47,9 @@ struct SessionAlbumLine: View {
                 }
             }
             Spacer(minLength: 0)
+            if let id = info?.id, info?.unsaved == true || saving != nil {
+                saveButton(id)
+            }
             if let id = info?.id {
                 Button {
                     Haptics.tap()
@@ -46,6 +57,8 @@ struct SessionAlbumLine: View {
                 } label: {
                     Label("Edit parts", systemImage: "waveform")
                         .font(Theme.font(13, .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
                         .foregroundStyle(Theme.ink)
                         .padding(.horizontal, 10)
                         .frame(height: 28)
@@ -56,7 +69,75 @@ struct SessionAlbumLine: View {
             }
         }
         .frame(minHeight: 28)
-        .task(id: album.id) { info = await SessionAlbumInfo.load(album) }
+        .animation(.snappy(duration: 0.2), value: info?.unsaved)
+        // Read again once the recording screen closes, where the parts may have changed.
+        .task(id: "\(album.id) \(model.recordingScreen)") { info = await SessionAlbumInfo.load(album, studio: model.studio) }
+    }
+
+    private func saveButton(_ id: String) -> some View {
+        let failed = saving == .failed
+        return Button {
+            Haptics.tap()
+            save(id)
+        } label: {
+            HStack(spacing: 5) {
+                if saving == .writing {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(Theme.honeyText)
+                }
+                Text(failed ? "Retry" : saving == .writing ? "Saving" : "Save changes")
+                    .font(Theme.font(13, .bold))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .foregroundStyle(failed ? Theme.redText : Theme.honeyText)
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(failed ? Theme.redTint : Theme.honeyTint, in: .capsule)
+        }
+        .buttonStyle(PressStyle())
+        .disabled(saving == .writing)
+        .accessibilityIdentifier("session-album-save")
+        .overlay(alignment: .topTrailing) {
+            if failed {
+                Button {
+                    saving = nil
+                    model.studio?.dismissFailure()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8, weight: .heavy))
+                        .foregroundStyle(Theme.redText)
+                        .frame(width: 18, height: 18)
+                        .background(Theme.card, in: .circle)
+                        .overlay { Circle().strokeBorder(Theme.redTint, lineWidth: 1) }
+                        .frame(width: 44, height: 44)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .offset(x: 16, y: -16)
+                .accessibilityLabel("Dismiss")
+                .accessibilityIdentifier("session-album-save-dismiss")
+                .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .transition(.opacity)
+    }
+
+    private func save(_ id: String) {
+        guard saving != .writing else { return }
+        saving = .writing
+        Task { @MainActor in
+            let wrote = await model.saveSessionChanges(id)
+            if wrote {
+                Haptics.flip()
+                saving = nil
+            } else {
+                Haptics.tap()
+                saving = .failed
+            }
+            info = await SessionAlbumInfo.load(album, studio: model.studio)
+        }
     }
 }
 
@@ -68,6 +149,8 @@ struct SessionAlbumInfo: Equatable, Sendable {
     /// The town of the photos taken during the session, "Riverton".
     var place: String?
     var marks: Int
+    /// The recording has changes since the last Save.
+    var unsaved = false
 
     /// The line in its longest form first: "14 December 2026 · Riverton", "14 Dec 2026 · Riverton", "14 Dec · Riverton",
     /// then "14 Dec 2026" alone.
@@ -78,12 +161,14 @@ struct SessionAlbumInfo: Equatable, Sendable {
     }
 
     @MainActor
-    static func load(_ album: Album) async -> SessionAlbumInfo? {
+    static func load(_ album: Album, studio: RecordingStudio?) async -> SessionAlbumInfo? {
         guard let session = album.songs.lazy.compactMap(\.session).first else { return nil }
+        // The open recording's changes, which reach its project file only after a while.
+        let open = studio.flatMap { $0.recordingID == session ? $0.hasSave && $0.unsaved : nil }
         if ProcessInfo.processInfo.arguments.contains("--mock") {
             // The mock's session albums have no project; the one of the mock studio's session opens in Edit parts.
             return SessionAlbumInfo(id: session == MockRecordingStudio.sessionRow.id ? session : nil, date: album.sessionDate,
-                                    place: "Riverton", marks: 3)
+                                    place: "Riverton", marks: 3, unsaved: open ?? false)
         }
         guard let uuid = UUID(uuidString: session) else { return nil }
         let folder = StudioFolders.live.project(uuid)
@@ -94,7 +179,8 @@ struct SessionAlbumInfo: Equatable, Sendable {
         }
         let parts = file.album?.tracks.flatMap(\.parts) ?? []
         let marks = (file.state.markers ?? []).count { mark in parts.contains { $0.contains(mark.time) } }
-        return SessionAlbumInfo(id: session, date: file.created, place: file.album?.place, marks: marks)
+        return SessionAlbumInfo(id: session, date: file.created, place: file.album?.place, marks: marks,
+                                unsaved: open ?? (file.unsaved && file.savedFile != nil))
     }
 
     /// How many marks each track holds, by the track's file name.

@@ -1024,6 +1024,20 @@ final class SongsHideTests: SongsFaceTestCase {
 
 /// The rows of sleeves, the page turns back to the record, and the Macs in Settings.
 final class SongsPageTests: SongsFaceTestCase {
+    func testSaveChangesUnderASessionAlbum() {
+        launch("library", ["--session-albums", "--studio=session-saved"])
+        openAlbum("Monday session")
+        _ = app.descendants(matching: .any)["session-album-line"].appears(within: 6)
+        shot("session-album-opened")
+        XCTAssertTrue(app.descendants(matching: .any)["session-album-line"].exists, "the album opens with its session line")
+        let save = app.buttons["session-album-save"]
+        XCTAssertTrue(save.appears(within: 6), "the recording has changes since its last Save")
+        XCTAssertEqual(save.label, "Save changes")
+        XCTAssertTrue(app.buttons["session-album-edit"].exists)
+        shot("session-album-save-changes")
+        save.tap()
+        XCTAssertTrue(poll(8) { !save.exists }, "the button goes once the recording and the album are written again")
+    }
 
     func testSleevesFillARowAndOpenUnderIt() {
         launch("songs")

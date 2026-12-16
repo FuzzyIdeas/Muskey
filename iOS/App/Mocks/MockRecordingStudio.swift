@@ -9,7 +9,8 @@ import Observation
 /// `--studio=<state>` opens the mock in a state for screenshots: `recording` (a new recording, recording),
 /// `paused` (a 1:42 first take, paused at 0:52), `lanes` (a first take and two overdubs), `takes` (three takes over a
 /// loop), `tuner` (paused with an A held 6 cents flat), `clip` (recording, clipping), `empty` (no recordings), `kinds`
-/// (the paused first take with a part of speech kept and the last part of music left out). `--hearing=speech` holds
+/// (the paused first take with a part of speech kept and the last part of music left out), `session-saved` (the long
+/// session, saved with its album, with changes since). `--hearing=speech` holds
 /// the kind heard now on one kind.
 @MainActor @Observable
 final class MockRecordingStudio: RecordingStudio {
@@ -33,6 +34,7 @@ final class MockRecordingStudio: RecordingStudio {
     private(set) var bpm: Double?
     /// Set by the sound kinds' edits too (MockRecordingStudio+Sound.swift).
     var unsaved = false
+    var hasSave = false
     private(set) var failure: StudioFailure?
     var trim: ClosedRange<TimeInterval>?
     private(set) var recordings: [StudioRecording] = []
@@ -126,11 +128,20 @@ final class MockRecordingStudio: RecordingStudio {
             newRecording()
             clips = scenario == "clip"
             record()
-        case "session":
+        case "session", "session-saved":
             // A long session, waiting at the top of the list: jams with talk, noise and silence between them, and a
             // marker at three of the jams.
             recordings.insert(Self.sessionRow, at: 0)
             openSession()
+            // `session-saved`: saved with its album of the jams before, with changes since, for Save changes.
+            if scenario == "session-saved" {
+                let jams = exportRows().filter(\.on)
+                mockAlbum = SessionAlbum(name: Self.sessionRow.name, folder: "Sessions/\(Self.sessionRow.name)",
+                                         sleeve: SessionSleeve(style: .stripes, seed: 0),
+                                         tracks: jams.map { SessionAlbumTrack(file: "\($0.name).m4a", name: $0.name, parts: $0.parts) }, exported: Date())
+                hasSave = true
+                unsaved = true
+            }
         case "markers":
             // Three markers on a paused recording, for the ticks and the long press that removes one.
             openSample(length: 102)
@@ -262,6 +273,10 @@ final class MockRecordingStudio: RecordingStudio {
 
     static let sessionRow = StudioRecording(id: "mock-session", name: "Monday session", key: "Am", bpm: 92, duration: 3120, date: Date(),
                                             unsaved: true, file: nil, peaks: rowPeaks(seed: 7), parts: 9, markers: 3)
+
+    func load(_ id: String) async throws {
+        try await open(id)
+    }
 
     func open(_ id: String) async throws {
         guard let recording = recordings.first(where: { $0.id == id }) else { return }
@@ -500,6 +515,7 @@ final class MockRecordingStudio: RecordingStudio {
         pause()
         self.name = name
         unsaved = false
+        hasSave = true
         for i in lanes.indices { lanes[i].fresh = [] }
         takes = []
         let file = Library.folder.appendingPathComponent("Recordings/\(name).m4a")

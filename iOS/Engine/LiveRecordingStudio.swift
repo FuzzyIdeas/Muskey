@@ -69,6 +69,7 @@ final class LiveRecordingStudio: RecordingStudio {
     private(set) var key: String?
     private(set) var bpm: Double?
     private(set) var unsaved = false
+    private(set) var hasSave = false
     private(set) var failure: StudioFailure?
     var trim: ClosedRange<TimeInterval>? {
         didSet {
@@ -332,6 +333,14 @@ final class LiveRecordingStudio: RecordingStudio {
     }
 
     func open(_ id: String) async throws {
+        try await open(id, engine: true)
+    }
+
+    func load(_ id: String) async throws {
+        try await open(id, engine: false)
+    }
+
+    private func open(_ id: String, engine: Bool) async throws {
         leaveCurrent()
         var file: RecordingProjectFile
         var imported: (clip: String, url: URL)?
@@ -360,11 +369,11 @@ final class LiveRecordingStudio: RecordingStudio {
         await loadSound(file, imported: imported)
         anchor = 0
         state = .paused
-        isOpen = true
+        if engine { isOpen = true }
         makeListener()
         publish(all: true)
         persist()
-        ensureEngine()
+        if engine { ensureEngine() }
         refreshList()
     }
 
@@ -1217,6 +1226,7 @@ final class LiveRecordingStudio: RecordingStudio {
         if key != file.state.key { key = file.state.key }
         if bpm != file.state.bpm { bpm = file.state.bpm }
         if unsaved != file.unsaved { unsaved = file.unsaved }
+        if hasSave != (file.savedFile != nil) { hasSave = file.savedFile != nil }
         let shownMarkers = Self.shownMarkers(file.state)
         if markers != shownMarkers { markers = shownMarkers }
         let length = Double(file.state.endFrame(live: live.map { ($0.lane, $0.clip) })) / rate
@@ -1243,6 +1253,7 @@ final class LiveRecordingStudio: RecordingStudio {
         key = nil
         bpm = nil
         unsaved = false
+        hasSave = false
         storedDuration = 0
         selectedLane = nil
         loop = nil
