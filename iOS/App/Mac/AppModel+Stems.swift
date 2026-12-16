@@ -16,12 +16,45 @@ extension AppModel {
 
     func separateStems(on player: Player) {
         guard let song = player.song, !player.streaming else { return }
-        guard let link = macLink, !link.macs.isEmpty else { return player.engine.separateStems() }
+        guard let link = macLink, !link.macs.isEmpty else { return separateHere(on: player) }
         stopMacStems()
         // The planning takes a moment (it waits for the song to be decoded), which shows as the start of a separation.
         player.setMacStems(0)
         macStemsTask = Task { @MainActor [weak self] in
             await self?.planStems(for: song, on: player, link: link)
+        }
+    }
+
+    /// Separates the song on this iPhone. Without the Instruments model, the model is downloaded first, with its
+    /// progress shown as the start of the separation, and the song that plays then is separated once the model is
+    /// installed, if its instruments are still changed. A download that fails leaves the separation failed, and the
+    /// retry from the Vocals button downloads again.
+    func separateHere(on player: Player) {
+        guard let models, (try? StemModelFiles.compiled(.instruments, from: models.url(of: .instruments))) == nil else {
+            return player.engine.separateStems()
+        }
+        guard modelDownloadTask == nil else { return }
+        log.info("stems: the Instruments model isn't downloaded, downloading it first")
+        player.setModelDownload(0)
+        modelDownloadTask = Task { @MainActor [weak self] in
+            let progress = Task { @MainActor in
+                while !Task.isCancelled {
+                    player.setModelDownload(models.downloading[.instruments] ?? 0)
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+            }
+            var failed = false
+            do {
+                try await models.download(.instruments)
+            } catch {
+                log.error("stems: the Instruments model didn't download: \(error.localizedDescription, privacy: .public)")
+                failed = true
+            }
+            progress.cancel()
+            self?.modelDownloadTask = nil
+            player.setModelDownload(nil)
+            // A failed download fails the separation too, which turns the Vocals button red with its retry.
+            if failed || player.volumes.values.contains(where: { abs($0 - 1) > 0.001 }) { player.engine.separateStems() }
         }
     }
 
@@ -98,7 +131,7 @@ extension AppModel {
         switch plan.device {
         case .iPhone:
             // The engine starts first, so that an earlier failure doesn't show for a moment.
-            player.engine.separateStems()
+            separateHere(on: player)
             player.setMacStems(nil)
             guard let backup = plan.backup, let candidate = candidates.first(where: { $0.mac.id == backup }) else { return }
             await separateOnMac(song, file: file, candidate: candidate, estimate: plan.estimate(.mac(backup)), on: player, backup: true)

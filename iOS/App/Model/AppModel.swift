@@ -676,6 +676,9 @@ final class Player {
     /// How far a Mac got with separating the song's instruments for the iPhone, from 0 to 1, while the iPhone has no
     /// stems of its own. It shows as `stemsState`'s progress.
     private(set) var macStems: Double?
+    /// How far the download of the Instruments model got, from 0 to 1, while it downloads for the first separation on
+    /// this device. It shows as `stemsState`'s progress, as a Mac's does.
+    private(set) var modelDownload: Double?
     /// How far the separation got toward the moment that the changed instruments are heard, from 0 to 1, while the
     /// instruments are separated: the stems that the restart waits for, or a Mac's progress when it gets there first.
     private(set) var separationProgress: Double?
@@ -1129,6 +1132,13 @@ final class Player {
         refresh()
     }
 
+    /// While the Instruments model downloads: its progress, or nil once it is installed or the download failed.
+    func setModelDownload(_ progress: Double?) {
+        guard modelDownload != progress else { return }
+        modelDownload = progress
+        refresh()
+    }
+
     func resetKey() { setSemitones(0) }
     func resetSpeed() { setSpeed(1) }
 
@@ -1317,16 +1327,17 @@ final class Player {
         if streaming, let separating = model?.macPlayback?.separating { stemsState = .separating(progress: separating) }
         // The Mac found the key of the song that waits for the kept key.
         if streaming, keyPending, let key = model?.macPlayback?.key.flatMap(MusicKey.init) { keyFound(key) }
-        // A Mac that separates, also after the iPhone failed and the retry went to the Mac.
-        if let macStems {
+        // A Mac that separates, also after the iPhone failed and the retry went to the Mac, or the Instruments model
+        // that downloads before the iPhone separates.
+        if let waiting = macStems ?? modelDownload {
             switch stemsState {
-            case .none, .failed: stemsState = .separating(progress: macStems)
+            case .none, .failed: stemsState = .separating(progress: waiting)
             case .separating, .ready: break
             }
         }
         var progress: Double?
         if case let .separating(whole) = stemsState {
-            progress = streaming ? whole : max(engine.stemsWaitProgress ?? whole, macStems ?? 0)
+            progress = streaming ? whole : max(engine.stemsWaitProgress ?? whole, macStems ?? modelDownload ?? 0)
         }
         if progress != separationProgress { separationProgress = progress }
         if separated, let song { model?.voice.stemsReady(for: song) }
@@ -1394,6 +1405,8 @@ final class AppModel {
     var observers: [(AppModel) -> Void] = []
     /// A Mac that separates the song's instruments for the iPhone (AppModel+Stems.swift).
     @ObservationIgnored var macStemsTask: Task<Void, Never>?
+    /// The download of the Instruments model that a first separation on this device started.
+    @ObservationIgnored var modelDownloadTask: Task<Void, Never>?
     /// Songs whose lyrics a Mac times now, so that another play of the song doesn't time them at the same time.
     @ObservationIgnored var macLyricsTiming: Set<String> = []
     /// The lyrics written by ear for the song that plays (AppModel+Work.swift), and how far along they are.
