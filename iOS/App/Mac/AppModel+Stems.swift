@@ -259,6 +259,8 @@ struct ModelRequest: Identifiable {
 
     var id: String { kind.rawValue }
     var title: String { "Download the \(kind.longName) (\(kind.megabytes) MB)?" }
+    /// The title for a car screen too narrow for the whole one.
+    var shortTitle: String { "Download model (\(kind.megabytes) MB)?" }
     var message: String {
         switch kind {
         case .instruments: "Muskey needs this model to separate the vocals and instruments of a song."

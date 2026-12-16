@@ -772,7 +772,7 @@ extension CarPlayController {
             if navigation.presentedTemplate === shown.template { navigation.dismissTemplate(animated: true, completion: nil) }
         }
         guard let request, modelAlert == nil, navigation.presentedTemplate == nil else { return }
-        let alert = CPAlertTemplate(titleVariants: [request.title], actions: [
+        let alert = CPAlertTemplate(titleVariants: [request.title, request.shortTitle], actions: [
             CPAlertAction(title: request.download, style: .default) { [weak self] _ in self?.answerModelAlert(true) },
             CPAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in self?.answerModelAlert(false) },
         ])
