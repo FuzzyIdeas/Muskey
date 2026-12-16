@@ -901,18 +901,35 @@ enum TagWriter {
         }
     }
 
-    private static func overwrite(_ target: URL, with source: URL) throws {
+    /// Writes only the pages of `source` that differ from `target`. A song stored once in several albums is a clone
+    /// of the same file in each album folder (`FileClone`), and a page that is written gets a block of its own: so a
+    /// tag change, which leaves the audio where it was, gives the clone its own copy of the tag pages only.
+    static func overwrite(_ target: URL, with source: URL) throws {
         let input = try FileHandle(forReadingFrom: source)
         defer { try? input.close() }
-        let output = try FileHandle(forWritingTo: target)
+        let output = try FileHandle(forUpdating: target)
         defer { try? output.close() }
-        try output.seek(toOffset: 0)
-        var total: UInt64 = 0
-        while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty {
-            try output.write(contentsOf: chunk)
-            total += UInt64(chunk.count)
+        let page = 4096, chunkSize = 256 * page
+        var offset: UInt64 = 0
+        while let chunk = try input.read(upToCount: chunkSize), !chunk.isEmpty {
+            try output.seek(toOffset: offset)
+            let old = try output.read(upToCount: chunk.count) ?? Data()
+            if old != chunk {
+                var start = 0
+                while start < chunk.count {
+                    let end = min(start + page, chunk.count)
+                    let new = chunk[chunk.startIndex + start ..< chunk.startIndex + end]
+                    let same = end <= old.count && old[old.startIndex + start ..< old.startIndex + end] == new
+                    if !same {
+                        try output.seek(toOffset: offset + UInt64(start))
+                        try output.write(contentsOf: new)
+                    }
+                    start = end
+                }
+            }
+            offset += UInt64(chunk.count)
         }
-        try output.truncate(atOffset: total)
+        try output.truncate(atOffset: offset)
         try output.synchronize()
     }
 
@@ -1128,6 +1145,14 @@ enum MPEG4Tags {
         var body: Int { start + header }
     }
 
+    /// The file's index (`moov`) comes before its audio (`mdat`), the way a file optimised for streaming is written.
+    static func indexFirst(_ url: URL) -> Bool {
+        guard let source = try? Data(contentsOf: url, options: .alwaysMapped), let top = atoms(source, 0, source.count),
+              let moov = top.first(where: { $0.type == "moov" }), let mdat = top.first(where: { $0.type == "mdat" })
+        else { return false }
+        return moov.start < mdat.start
+    }
+
     /// Writes `output`, false when a file is laid out in a way that this doesn't handle: fragmented (`moof`), with
     /// QuickTime metadata beside `udta`, or with atoms whose sizes don't add up.
     static func splice(tagsOf exported: URL, into original: URL, writing output: URL) -> Bool {
@@ -1155,6 +1180,11 @@ enum MPEG4Tags {
             delta = 0
         }
         if !audioAfter { delta = 0 }
+        // A clone shares its blocks with the same song in other albums (`FileClone`). Moving its audio to make room for
+        // a longer index would give every block a copy of its own, so the old index becomes free space and the new one
+        // goes at the end, where the audio's offsets stay right.
+        let appended = delta > 0 && (try? original.resourceValues(forKeys: [.mayShareFileContentKey]))?.mayShareFileContent == true
+        if appended { delta = 0 }
 
         var moovBody = Data()
         for child in children where child.type != "udta" {
@@ -1170,9 +1200,19 @@ enum MPEG4Tags {
         guard FileManager.default.createFile(atPath: output.path, contents: nil), let handle = try? FileHandle(forWritingTo: output) else { return false }
         defer { try? handle.close() }
         do {
-            try copy(source, 0 ..< moov.start, to: handle)
-            try handle.write(contentsOf: newMoov)
-            try copy(source, moov.end ..< source.count, to: handle)
+            if appended {
+                try copy(source, 0 ..< moov.start, to: handle)
+                // The old index keeps its bytes under the name of a `free` box, which every reader skips.
+                let typeAt = moov.start + 4
+                try copy(source, moov.start ..< typeAt, to: handle)
+                try handle.write(contentsOf: Data("free".utf8))
+                try copy(source, typeAt + 4 ..< source.count, to: handle)
+                try handle.write(contentsOf: newMoov)
+            } else {
+                try copy(source, 0 ..< moov.start, to: handle)
+                try handle.write(contentsOf: newMoov)
+                try copy(source, moov.end ..< source.count, to: handle)
+            }
         } catch {
             return false
         }
