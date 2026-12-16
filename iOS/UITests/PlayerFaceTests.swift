@@ -427,6 +427,20 @@ final class PlayerLyricsTests: PlayerFaceTestCase {
         XCTAssertTrue(reset.appears(within: 3))
         reset.tap()
         waitFor { self.value("ring") == "E major, 0" }
+        // The Key row opens the twelve keys, and a pick plays the song in that key.
+        point(on: ring, slot: 0).press(forDuration: 1.0)
+        let keys = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Key'")).firstMatch
+        XCTAssertTrue(keys.appears(within: 3))
+        keys.tap()
+        let g = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'G major'")).firstMatch
+        XCTAssertTrue(g.appears(within: 3))
+        g.tap()
+        waitFor { self.value("ring") == "G major, +3" }
+        // Lock key is a row of the menu too, once the key is changed.
+        point(on: ring, slot: 0).press(forDuration: 1.0)
+        let lock = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Lock key' AND identifier != 'keepKey'")).firstMatch
+        XCTAssertTrue(lock.appears(within: 3))
+        XCTAssertTrue(lock.isEnabled)
     }
 
     func testLyricsRetryAfterUnavailable() {
