@@ -15,6 +15,64 @@ struct SyncEntry: Codable, Hashable, Sendable {
     /// hash of the last listing still holds: an app that keeps the date while it changes a file still changes them.
     var changed: Double?
     var inode: UInt64?
+    /// For an M4A, the length of the bytes before its `moov` atom when that atom is the last one, and their content
+    /// hash (`FileClone.prefix`). The clones of one song with tags of their own share it, so a file that the other side
+    /// has with the same prefix identity is cloned and only the bytes after the prefix are sent. 0 and no hash for an
+    /// M4A laid out otherwise; nil for other files, for an M4A that a listing didn't look at yet, and from older Macs.
+    var prefix: Int64?
+    var prefixHash: String?
+
+    /// An M4A with its prefix identity, read once: an entry of the last listing keeps it while the file stays the same.
+    func withPrefix(_ url: URL) -> SyncEntry {
+        guard prefix == nil, FileClone.isMP4(path) else { return self }
+        var entry = self
+        let found = FileClone.prefix(of: url)
+        entry.prefix = found?.length ?? 0
+        entry.prefixHash = found?.hash
+        return entry
+    }
+}
+
+/// The files of one side of a sync by content hash and by prefix identity, which tell the side that receives a file
+/// that it has the same song already, under another path or with other tags.
+struct SyncIndex {
+    private var files: [String: SyncEntry] = [:]
+    private var byHash: [String: Set<String>] = [:]
+    private var byPrefix: [String: Set<String>] = [:]
+
+    init(_ entries: [SyncEntry]) {
+        for entry in entries { add(entry) }
+    }
+
+    /// The file at `entry.path` has the content of `entry` now.
+    mutating func add(_ entry: SyncEntry) {
+        remove(entry.path)
+        files[entry.path] = entry
+        byHash[entry.hash, default: []].insert(entry.path)
+        if let key = Self.prefixKey(entry) { byPrefix[key, default: []].insert(entry.path) }
+    }
+
+    mutating func remove(_ path: String) {
+        guard let old = files.removeValue(forKey: path) else { return }
+        byHash[old.hash]?.remove(path)
+        if let key = Self.prefixKey(old) { byPrefix[key]?.remove(path) }
+    }
+
+    /// A file at another path than `path` with the content hash `hash`.
+    func path(hash: String, other path: String) -> String? {
+        byHash[hash]?.filter { $0 != path }.min()
+    }
+
+    /// A file with the prefix identity of `entry`: the one at `entry.path` first, since a tag edit keeps the path.
+    func base(for entry: SyncEntry) -> String? {
+        guard let key = Self.prefixKey(entry), let paths = byPrefix[key], !paths.isEmpty else { return nil }
+        return paths.contains(entry.path) ? entry.path : paths.min()
+    }
+
+    private static func prefixKey(_ entry: SyncEntry) -> String? {
+        guard let prefix = entry.prefix, prefix > 0, let hash = entry.prefixHash else { return nil }
+        return "\(prefix) \(hash)"
+    }
 }
 
 /// A file that was removed from one side, kept for 30 days so the other side removes its copy instead of sending it
@@ -457,9 +515,9 @@ enum LocalFolder {
             if let entry = known[path], entry.size == size, entry.modified == modified, entry.changed != nil, entry.changed == changed,
                entry.inode == inode
             {
-                entries.append(entry)
+                entries.append(entry.withPrefix(url))
             } else if let hash = ContentHash.of(url) {
-                entries.append(SyncEntry(path: path, size: size, modified: modified, hash: hash, changed: changed, inode: inode))
+                entries.append(SyncEntry(path: path, size: size, modified: modified, hash: hash, changed: changed, inode: inode).withPrefix(url))
             } else {
                 held.append(path)
             }
@@ -655,6 +713,16 @@ enum LocalFolder {
     /// Sends `file`, whose content hash is `hash`, to the Mac's `path`. The Mac refuses unless its file there still has
     /// the hash `replaces`, or no file is there when it is nil.
     func upload(_ path: String, from file: URL, modified: Double, hash: String, replaces: String?) async throws
+    /// The bytes of the Mac's file at `path` from `offset` to its end, into `destination`. False when the Mac sent the
+    /// whole file instead.
+    func downloadTail(_ path: String, from offset: Int64, to destination: URL) async throws -> Bool
+    /// The Mac clones a file of its folder that has the content hash `hash` to `path`, with the checks of `upload`.
+    /// Only for a Mac that lists the `clone` feature.
+    func clone(_ path: String, modified: Double, hash: String, replaces: String?) async throws
+    /// Sends the bytes of `file` after its first `prefix` bytes, whose content hash is `prefixHash`. The Mac puts them
+    /// after a clone of the start of a file of its folder with that prefix identity, with the checks of `upload`. Only
+    /// for a Mac that lists the `tail` feature.
+    func uploadTail(_ path: String, from file: URL, prefix: Int64, prefixHash: String, modified: Double, hash: String, replaces: String?) async throws
     /// The Mac moves its file at `path` to the Trash, unless it no longer has the hash `hash`.
     func delete(_ path: String, hash: String) async throws
     /// The Mac renames its file at `path`, unless it no longer has the hash `hash` or a file is at `to`.
@@ -820,17 +888,82 @@ enum SyncRun {
         // The hash that each path had on both sides when a copy between them succeeded.
         var transferred: [String: String] = [:]
 
+        // The files of each side by content hash and by prefix identity, kept up to date as files are copied: a file that
+        // the receiving side has already, under another path or with other tags, is cloned there, and only the bytes
+        // that differ travel. An album and its deluxe edition often arrive in the same sync.
+        var here = SyncIndex(scan.files)
+        var there = SyncIndex(listing.files)
+        let macClones = listing.features?.contains("clone") == true
+        let macTails = listing.features?.contains("tail") == true
+
         func send(_ path: String, _ mine: SyncEntry, replaces: String?) async throws {
             guard let file = LocalFolder.resolve(path, in: root) else { throw SyncFailure.changed }
             guard try LocalFolder.currentHash(file) == mine.hash else { throw SyncFailure.changed }
+            // Any failure of these falls back to sending the whole file.
+            if macClones, there.path(hash: mine.hash, other: path) != nil {
+                do {
+                    try await remote.clone(path, modified: mine.modified, hash: mine.hash, replaces: replaces)
+                    return
+                } catch let error where !Task.isCancelled {
+                    log.info("sync: the Mac couldn't clone a file, sending it whole: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+            if macTails, there.base(for: mine) != nil, let prefix = mine.prefix, let prefixHash = mine.prefixHash {
+                do {
+                    try await remote.uploadTail(path, from: file, prefix: prefix, prefixHash: prefixHash, modified: mine.modified, hash: mine.hash,
+                                                replaces: replaces)
+                    return
+                } catch let error where !Task.isCancelled {
+                    log.info("sync: the Mac couldn't take the end of a file, sending it whole: \(error.localizedDescription, privacy: .public)")
+                }
+            }
             try await remote.upload(path, from: file, modified: mine.modified, hash: mine.hash, replaces: replaces)
         }
 
         func fetch(_ path: String, _ theirs: SyncEntry, replacing previous: String?) async throws {
             guard let target = LocalFolder.resolve(path, in: root) else { throw SyncFailure.changed }
-            let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("sync-\(UUID().uuidString)")
-            defer { try? FileManager.default.removeItem(at: temporary) }
-            try await remote.download(path, to: temporary)
+            let fm = FileManager.default
+            let temporary = fm.temporaryDirectory.appendingPathComponent("sync-\(UUID().uuidString)")
+            let tail = temporary.appendingPathExtension("tail")
+            defer {
+                try? fm.removeItem(at: temporary)
+                try? fm.removeItem(at: tail)
+            }
+            /// The file at `temporary` is the one that the Mac listed. Read from the disk each time, unlike the size of a
+            /// URL, which the URL keeps after the first read.
+            func whole() -> Bool {
+                let size = (try? fm.attributesOfItem(atPath: temporary.path))?[.size] as? NSNumber
+                return size?.int64Value == theirs.size && ContentHash.of(temporary) == theirs.hash
+            }
+            var ready = false
+            // The same file under another path of the iPhone: a clone, which takes no transfer and no storage.
+            if let source = here.path(hash: theirs.hash, other: path), let url = LocalFolder.resolve(source, in: root) {
+                ready = (try? FileClone.clone(url, to: temporary)) != nil && whole()
+                if !ready { try? fm.removeItem(at: temporary) }
+            }
+            // Another version of the song with other tags: the start that a tag edit leaves as it is comes from a clone of
+            // the iPhone's file, and only the rest from the Mac.
+            if !ready, let base = here.base(for: theirs), let url = LocalFolder.resolve(base, in: root), let prefix = theirs.prefix,
+               let prefixHash = theirs.prefixHash
+            {
+                do {
+                    try FileClone.clonePrefix(url, to: temporary, length: prefix, hash: prefixHash)
+                    if try await remote.downloadTail(path, from: prefix, to: tail) {
+                        try FileClone.append(tail, to: temporary)
+                    } else {
+                        try fm.removeItem(at: temporary)
+                        try fm.moveItem(at: tail, to: temporary)
+                    }
+                    ready = whole()
+                } catch {
+                    log.info("sync: the start of a file couldn't be cloned, downloading it whole: \(error.localizedDescription, privacy: .public)")
+                }
+                if !ready {
+                    try? fm.removeItem(at: temporary)
+                    try? fm.removeItem(at: tail)
+                }
+            }
+            if !ready { try await remote.download(path, to: temporary) }
             try LocalFolder.place(temporary, at: target, size: theirs.size, hash: theirs.hash, modified: theirs.modified, replacing: previous,
                                   recycle: recycle)
         }
@@ -843,17 +976,21 @@ enum SyncRun {
                     guard let mine = l[path] else { continue }
                     try await send(path, mine, replaces: r[path]?.hash)
                     transferred[path] = mine.hash
+                    there.add(mine)
                 case let .download(path):
                     guard let theirs = r[path] else { continue }
                     try await fetch(path, theirs, replacing: l[path]?.hash)
                     transferred[path] = theirs.hash
+                    here.add(theirs)
                 case let .deleteLocal(path):
                     guard let mine = l[path], let file = LocalFolder.resolve(path, in: root) else { continue }
                     guard try LocalFolder.currentHash(file) == mine.hash else { throw SyncFailure.changed }
                     _ = try recycle(file)
+                    here.remove(path)
                 case let .deleteRemote(path):
                     guard let theirs = r[path] else { continue }
                     try await remote.delete(path, hash: theirs.hash)
+                    there.remove(path)
                     // Done its job: a file that comes back to the Mac later comes down again.
                     state.tombstones[path] = nil
                 case let .conflict(path, keptAs):
@@ -861,10 +998,14 @@ enum SyncRun {
                     try await remote.move(path, to: keptAs, hash: theirs.hash)
                     var kept = theirs
                     kept.path = keptAs
+                    there.remove(path)
+                    there.add(kept)
                     try await fetch(keptAs, kept, replacing: nil)
                     transferred[keptAs] = theirs.hash
+                    here.add(kept)
                     try await send(path, mine, replaces: nil)
                     transferred[path] = mine.hash
+                    there.add(mine)
                 }
             } catch {
                 report.failures.append((action, error))

@@ -933,6 +933,11 @@ struct WebNotes: Encodable {
             // file), so a file that arrived in part or one that changed on the Mac since is never written over.
             let hash = request.headers["x-content-hash"].flatMap(Self.separationHash)
             let replaces = request.headers["x-replaces"].flatMap { $0 == "none" ? $0 : Self.separationHash($0) }
+            // Only the end of the file, for a Mac that lists the `tail` feature: the Mac has a file that starts with the
+            // same bytes, the length and the content hash of which these name, and puts the end after a clone of them.
+            let prefix = request.headers["x-prefix"].flatMap(Int64.init)
+            let prefixHash = request.headers["x-prefix-hash"].flatMap(Self.separationHash)
+            guard prefix == nil || prefixHash != nil && hash != nil else { return .text("The start of the file isn't named", status: 400) }
             // A small file arrives in the request instead of a file of its own; its length must be the one announced.
             var upload = request.bodyFile
             if upload == nil {
@@ -951,13 +956,32 @@ struct WebNotes: Encodable {
             guard let upload else { return .text("No file", status: 400) }
             do {
                 let file = try await Task.detached(priority: .userInitiated) {
-                    try WebSync.receive(upload, at: path, modified: modified, hash: hash, replaces: replaces)
+                    if let prefix, let prefixHash, let hash {
+                        return try WebSync.receiveTail(upload, prefix: prefix, prefixHash: prefixHash, at: path, modified: modified, hash: hash,
+                                                       replaces: replaces)
+                    }
+                    return try WebSync.receive(upload, at: path, modified: modified, hash: hash, replaces: replaces)
                 }.value
                 // The file moved into the Synced folder, and the folder that it arrived in is empty.
                 try? FileManager.default.removeItem(at: upload.deletingLastPathComponent())
                 return json(file)
             } catch {
                 try? FileManager.default.removeItem(at: upload.deletingLastPathComponent())
+                return .text(error.localizedDescription, status: 409)
+            }
+        case "api/sync" where request.method == "POST" && id == "clone":
+            // A file that the Mac has under another path, which it clones in place of receiving the same bytes again.
+            guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let path = body["path"],
+                  let hash = Self.separationHash(body["hash"])
+            else { return .text("No path", status: 400) }
+            let replaces = body["replaces"].flatMap { $0 == "none" ? $0 : Self.separationHash($0) }
+            let modified = body["modified"].flatMap(Double.init)
+            do {
+                let file = try await Task.detached(priority: .userInitiated) {
+                    try WebSync.receiveClone(hash: hash, at: path, modified: modified, replaces: replaces)
+                }.value
+                return json(file)
+            } catch {
                 return .text(error.localizedDescription, status: 409)
             }
         case "api/sync" where reads && id == "folders":

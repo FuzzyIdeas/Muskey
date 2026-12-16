@@ -93,15 +93,131 @@ enum FileClone {
     /// there since. False when either file is shorter, or the disk doesn't say where its blocks are.
     static func sharesBlock(_ a: URL, _ b: URL, at offset: Int64) -> Bool {
         guard let first = physicalOffset(a, offset), let second = physicalOffset(b, offset) else { return false }
+        // Two disks can have a block at the same offset, so the files must also be on the same disk.
         return first == second
     }
 
-    private static func physicalOffset(_ url: URL, _ offset: Int64) -> Int64? {
+    private static func physicalOffset(_ url: URL, _ offset: Int64) -> (device: dev_t, offset: Int64)? {
         let fd = open(url.path, O_RDONLY)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, offset >= 0, offset < info.st_size else { return nil }
         var place = log2phys(l2p_flags: 0, l2p_contigbytes: 4096, l2p_devoffset: offset)
         guard fcntl(fd, F_LOG2PHYS_EXT, &place) == 0 else { return nil }
-        return place.l2p_devoffset
+        return (info.st_dev, place.l2p_devoffset)
+    }
+
+    // MARK: Clones with tags of their own
+
+    /// The prefix of a clone didn't match: the base file changed or isn't the start of the same song.
+    struct PrefixMismatch: LocalizedError {
+        var errorDescription: String? { "The file to clone from changed" }
+    }
+
+    /// Files that may be MP4 by their extension, which the folder sync gives a prefix identity.
+    static func isMP4(_ path: String) -> Bool {
+        ["m4a", "m4b", "mp4"].contains((path as NSString).pathExtension.lowercased())
+    }
+
+    /// The prefix identity of an MP4 file whose `moov` atom is its last top-level atom: the length of the bytes before
+    /// `moov`, and their content hash, which is the `ContentHash` of the file cut to that length. A tag write rewrites
+    /// only `moov`, so the clones of one song with tags of their own have the same prefix identity, and only the bytes
+    /// after it differ. Nil for any other file.
+    static func prefix(of url: URL) -> (length: Int64, hash: String)? {
+        guard let atoms = atoms(of: url), atoms.count >= 2, let last = atoms.last, last.type == "moov",
+              atoms.contains(where: { $0.type == "mdat" }), let hash = ContentHash.of(url, length: last.offset)
+        else { return nil }
+        return (last.offset, hash)
+    }
+
+    /// A place inside the audio of a file, where the clones of one song share their blocks even after their tags
+    /// were written: the middle of the `mdat` atom of an MP4 file, or else the middle of the file, at the start of its
+    /// block. Nil for an empty file.
+    static func audioOffset(_ url: URL) -> Int64? {
+        var middle: Int64
+        if let mdat = atoms(of: url)?.first(where: { $0.type == "mdat" }) {
+            middle = mdat.offset + mdat.size / 2
+        } else {
+            var info = stat()
+            guard stat(url.path, &info) == 0, info.st_size > 0 else { return nil }
+            middle = Int64(info.st_size) / 2
+        }
+        middle -= middle % 4096
+        return middle
+    }
+
+    /// Clones `base` to `target`, which must not exist, and cuts the clone to its first `length` bytes, which must have
+    /// the content hash `hash`. The clone is then the start of another version of the same song, and the rest of that
+    /// version comes from the other device.
+    static func clonePrefix(_ base: URL, to target: URL, length: Int64, hash: String) throws {
+        try clone(base, to: target)
+        let handle = try FileHandle(forWritingTo: target)
+        defer { try? handle.close() }
+        // A shorter file would be padded with zeros by the truncate.
+        guard length >= 0, try handle.seekToEnd() >= UInt64(length) else { throw PrefixMismatch() }
+        try handle.truncate(atOffset: UInt64(length))
+        guard ContentHash.of(target) == hash else { throw PrefixMismatch() }
+    }
+
+    /// Writes the bytes of `file` from `offset` to its end into `target`, which must not exist.
+    static func copyTail(of file: URL, from offset: Int64, to target: URL) throws {
+        let source = try FileHandle(forReadingFrom: file)
+        defer { try? source.close() }
+        guard FileManager.default.createFile(atPath: target.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+        let output = try FileHandle(forWritingTo: target)
+        defer { try? output.close() }
+        try source.seek(toOffset: UInt64(max(0, offset)))
+        while let chunk = try source.read(upToCount: 1 << 20), !chunk.isEmpty {
+            try output.write(contentsOf: chunk)
+        }
+    }
+
+    /// Adds the bytes of `tail` at the end of `file`.
+    static func append(_ tail: URL, to file: URL) throws {
+        let source = try FileHandle(forReadingFrom: tail)
+        defer { try? source.close() }
+        let output = try FileHandle(forWritingTo: file)
+        defer { try? output.close() }
+        try output.seekToEnd()
+        while let chunk = try source.read(upToCount: 1 << 20), !chunk.isEmpty {
+            try output.write(contentsOf: chunk)
+        }
+    }
+
+    /// The top-level atoms of an MP4 file, which start with `ftyp` and fill the file exactly. Nil for any other file.
+    private static func atoms(of url: URL) -> [(type: String, offset: Int64, size: Int64)]? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let end = try? handle.seekToEnd(), end <= UInt64(Int64.max) else { return nil }
+        let size = Int64(end)
+        var atoms: [(type: String, offset: Int64, size: Int64)] = []
+        var offset: Int64 = 0
+        while offset < size {
+            // A real file has a handful of top-level atoms.
+            guard atoms.count < 1000, (try? handle.seek(toOffset: UInt64(offset))) != nil,
+                  let header = try? handle.read(upToCount: 16), header.count >= 8
+            else { return nil }
+            let bytes = [UInt8](header)
+            let type = String(decoding: bytes[4 ..< 8], as: UTF8.self)
+            var length = bytes[0 ..< 4].reduce(Int64(0)) { $0 << 8 | Int64($1) }
+            var headerLength: Int64 = 8
+            if length == 1 {
+                // A 64-bit size follows the type.
+                guard bytes.count >= 16 else { return nil }
+                let large = bytes[8 ..< 16].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+                guard large <= UInt64(Int64.max) else { return nil }
+                length = Int64(large)
+                headerLength = 16
+            } else if length == 0 {
+                // The last atom, up to the end of the file.
+                length = size - offset
+            }
+            guard length >= headerLength, length <= size - offset else { return nil }
+            if atoms.isEmpty, type != "ftyp" { return nil }
+            atoms.append((type, offset, length))
+            offset += length
+        }
+        return atoms
     }
 }

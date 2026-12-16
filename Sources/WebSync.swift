@@ -142,6 +142,11 @@ enum WebSync {
         /// the hash of the last listing still holds: a tag editor that keeps the date still changes them.
         var changed: Double?
         var inode: UInt64?
+        /// For an M4A, the length of the bytes before its `moov` atom when that atom is the last one, and their content
+        /// hash (`FileClone.prefix`), which the clones of one song with tags of their own share. 0 and no hash for an
+        /// M4A laid out otherwise; nil for other files and for an M4A that a listing didn't look at yet.
+        var prefix: Int64?
+        var prefixHash: String?
     }
 
     struct Tombstone: Codable, Sendable {
@@ -172,7 +177,12 @@ enum WebSync {
         /// The moves of the last 30 days, oldest first, so the iPhone renames its copy instead of removing it and
         /// downloading it again. The old path still gets its tombstone, for iPhone apps that don't read the moves.
         let moves: [Move]
+        /// What this Mac can do beyond the first sync: `clone` (`receiveClone`) and `tail` (`receiveTail`). The iPhone
+        /// sends whole files to a Mac that doesn't list them.
+        let features: [String]
     }
+
+    static let features = ["clone", "tail"]
 
     /// The files as the last listing found them, which tells the removed ones apart, and the tombstones.
     private struct State: Codable {
@@ -257,7 +267,8 @@ enum WebSync {
             state.moves = state.moves?.filter { now.timeIntervalSince1970 - $0.date < tombstoneAge }
             saveState(state)
             return Listing(name: folder.lastPathComponent, id: state.id ?? "", files: scan.files.values.sorted { $0.path < $1.path },
-                           tombstones: state.tombstones.values.sorted { $0.path < $1.path }, held: scan.held.sorted(), moves: state.moves ?? [])
+                           tombstones: state.tombstones.values.sorted { $0.path < $1.path }, held: scan.held.sorted(), moves: state.moves ?? [],
+                           features: features)
         }
     }
 
@@ -395,9 +406,9 @@ enum WebSync {
             if let entry = known[path], entry.size == size, entry.modified == modified, entry.changed != nil, entry.changed == changed,
                entry.inode == inode
             {
-                result.files[path] = entry
+                result.files[path] = withPrefix(entry, url)
             } else if let hash = ContentHash.of(url) {
-                result.files[path] = File(path: path, size: size, modified: modified, hash: hash, changed: changed, inode: inode)
+                result.files[path] = withPrefix(File(path: path, size: size, modified: modified, hash: hash, changed: changed, inode: inode), url)
             } else {
                 result.held.append(path)
             }
@@ -406,6 +417,16 @@ enum WebSync {
         if errors.paths.contains("") { throw Failure("The synced folder can't be read") }
         result.held += errors.paths
         return result
+    }
+
+    /// An M4A with its prefix identity, read once: an entry of the last listing keeps it while the file stays the same.
+    static func withPrefix(_ file: File, _ url: URL) -> File {
+        guard file.prefix == nil, FileClone.isMP4(file.path) else { return file }
+        var file = file
+        let prefix = FileClone.prefix(of: url)
+        file.prefix = prefix?.length ?? 0
+        file.prefixHash = prefix?.hash
+        return file
     }
 
     /// Paths that a listing couldn't read, which hold everything inside them too.
@@ -484,58 +505,110 @@ enum WebSync {
     /// made before these checks, the file is still written whole and the old one still goes to the Trash.
     static func receive(_ upload: URL, at relative: String, modified: Double?, hash: String? = nil, replaces: String? = nil) throws -> File {
         try lock.withLock {
-            guard let folder, let target = resolve(relative) else { throw Failure("That path isn't in the synced folder") }
-            let fm = FileManager.default
+            guard folder != nil, resolve(relative) != nil else { throw Failure("That path isn't in the synced folder") }
             if let hash, ContentHash.of(upload) != hash { throw Failure("The file didn't arrive whole") }
-            let existing = try currentHash(target)
-            switch replaces {
-            case "none"?:
-                guard existing == nil else { throw Failure(changedText) }
-            case let expected?:
-                guard existing == expected else { throw Failure(changedText) }
-            case nil:
-                break
+            return try put(at: relative, modified: modified, hash: hash, replaces: replaces) { temporary in
+                try FileManager.default.moveItem(at: upload, to: temporary)
             }
-            var state = loadState(folder)
-            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let temporary = target.deletingLastPathComponent().appending(path: ".muskey-sync-\(UUID().uuidString)")
-            do {
-                try fm.moveItem(at: upload, to: temporary)
-            } catch {
-                try? fm.removeItem(at: temporary)
-                throw error
+        }
+    }
+
+    /// Puts a clone of a file of the folder that has the content hash `hash` at `relative`, for an iPhone that has the
+    /// same song under another path, so the iPhone sends no bytes. The checks are those of `receive`. Throws when no
+    /// file of the last listing still has that hash.
+    static func receiveClone(hash: String, at relative: String, modified: Double?, replaces: String?) throws -> File {
+        try lock.withLock {
+            guard let folder else { throw Failure("No synced folder on the Mac") }
+            let paths = loadState(folder).files.values.filter { $0.hash == hash && $0.path != relative }.map(\.path).sorted()
+            guard let source = paths.lazy.compactMap({ resolve($0) }).first(where: { (try? currentHash($0)) == hash }) else {
+                throw Failure("No file with that content on the Mac")
             }
-            if let hash, ContentHash.of(temporary) != hash {
-                try? fm.removeItem(at: temporary)
-                throw Failure("The file didn't arrive whole")
+            let file = try put(at: relative, modified: modified, hash: hash, replaces: replaces) { temporary in
+                try FileClone.clone(source, to: temporary)
             }
-            if let modified, modified.isFinite, modified > 0 {
-                try? fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: modified)], ofItemAtPath: temporary.path)
-            }
-            var trashed: URL?
-            if existing != nil {
-                do {
-                    trashed = try moveToTrash(target)
-                } catch {
-                    try? fm.removeItem(at: temporary)
-                    throw error
-                }
-            }
-            do {
-                try renameExclusive(temporary, to: target)
-            } catch {
-                // The old file goes back in its place.
-                if let trashed { try? renameExclusive(trashed, to: target) }
-                try? fm.removeItem(at: temporary)
-                throw error
-            }
-            let file = try entry(target, path: relative)
-            state.files[relative] = file
-            state.tombstones[relative] = nil
-            saveState(state)
-            log.info("sync: received a file of \(file.size) bytes")
+            log.info("sync: cloned a file that the synced folder has under another path")
             return file
         }
+    }
+
+    /// Puts at `relative` another version of a song that the folder has, which differs only after its first `prefix`
+    /// bytes, like an M4A with other tags: a file of the last listing whose prefix identity is `prefix` and
+    /// `prefixHash` is cloned and cut to that length, and `tail`, the rest of the iPhone's file, is added after it.
+    /// The file at `relative` itself is tried first, since a tag edit keeps the path. The result must have the
+    /// content hash `hash`, and the other checks are those of `receive`.
+    static func receiveTail(_ tail: URL, prefix: Int64, prefixHash: String, at relative: String, modified: Double?, hash: String,
+                            replaces: String?) throws -> File {
+        try lock.withLock {
+            guard let folder else { throw Failure("No synced folder on the Mac") }
+            let paths = loadState(folder).files.values.filter { $0.prefix == prefix && $0.prefixHash == prefixHash }.map(\.path)
+                .sorted { a, b in (a == relative) != (b == relative) ? a == relative : a < b }
+            guard prefix > 0, let base = paths.lazy.compactMap({ resolve($0) }).first(where: {
+                (try? currentHash($0)) != nil && ContentHash.of($0, length: prefix) == prefixHash
+            }) else {
+                throw Failure("No file on the Mac starts like that one")
+            }
+            let file = try put(at: relative, modified: modified, hash: hash, replaces: replaces) { temporary in
+                try FileClone.clonePrefix(base, to: temporary, length: prefix, hash: prefixHash)
+                try FileClone.append(tail, to: temporary)
+            }
+            log.info("sync: received the tail of a file that shares its start with another file of the synced folder")
+            return file
+        }
+    }
+
+    /// What `receive`, `receiveClone` and `receiveTail` share, with the lock held. `fill` writes the new file under a
+    /// hidden name next to its place, and the file is checked against `hash` before it is renamed into place.
+    private static func put(at relative: String, modified: Double?, hash: String?, replaces: String?, fill: (URL) throws -> Void) throws -> File {
+        guard let folder, let target = resolve(relative) else { throw Failure("That path isn't in the synced folder") }
+        let fm = FileManager.default
+        let existing = try currentHash(target)
+        switch replaces {
+        case "none"?:
+            guard existing == nil else { throw Failure(changedText) }
+        case let expected?:
+            guard existing == expected else { throw Failure(changedText) }
+        case nil:
+            break
+        }
+        var state = loadState(folder)
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let temporary = target.deletingLastPathComponent().appending(path: ".muskey-sync-\(UUID().uuidString)")
+        do {
+            try fill(temporary)
+        } catch {
+            try? fm.removeItem(at: temporary)
+            throw error
+        }
+        if let hash, ContentHash.of(temporary) != hash {
+            try? fm.removeItem(at: temporary)
+            throw Failure("The file didn't arrive whole")
+        }
+        if let modified, modified.isFinite, modified > 0 {
+            try? fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: modified)], ofItemAtPath: temporary.path)
+        }
+        var trashed: URL?
+        if existing != nil {
+            do {
+                trashed = try moveToTrash(target)
+            } catch {
+                try? fm.removeItem(at: temporary)
+                throw error
+            }
+        }
+        do {
+            try renameExclusive(temporary, to: target)
+        } catch {
+            // The old file goes back in its place.
+            if let trashed { try? renameExclusive(trashed, to: target) }
+            try? fm.removeItem(at: temporary)
+            throw error
+        }
+        let file = try entry(target, path: relative)
+        state.files[relative] = file
+        state.tombstones[relative] = nil
+        saveState(state)
+        log.info("sync: received a file of \(file.size) bytes")
+        return file
     }
 
     /// Moves a file removed on the iPhone to the Trash, so nothing the iPhone removes is lost for good, and keeps its
@@ -645,7 +718,7 @@ enum WebSync {
     private static func entry(_ url: URL, path: String) throws -> File {
         let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .attributeModificationDateKey, .fileIdentifierKey])
         guard let hash = ContentHash.of(url) else { throw Failure("The file can't be read") }
-        return File(path: path, size: Int64(values.fileSize ?? 0), modified: values.contentModificationDate?.timeIntervalSince1970 ?? 0,
-                    hash: hash, changed: values.attributeModificationDate?.timeIntervalSince1970, inode: values.fileIdentifier)
+        return withPrefix(File(path: path, size: Int64(values.fileSize ?? 0), modified: values.contentModificationDate?.timeIntervalSince1970 ?? 0,
+                               hash: hash, changed: values.attributeModificationDate?.timeIntervalSince1970, inode: values.fileIdentifier), url)
     }
 }

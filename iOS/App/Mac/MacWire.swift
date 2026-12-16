@@ -284,6 +284,9 @@ enum MacWire {
         var held: [String]?
         /// Files that the Mac moved after edits of their tags in the last 30 days, oldest first. Missing from older Macs.
         var moves: [SyncMove]?
+        /// What the Mac can do beyond the first sync: `clone` a file that it has under another path, and receive only the
+        /// `tail` of a file that starts like one of its files. Missing from older Macs, which get whole files.
+        var features: [String]?
     }
 }
 
@@ -292,16 +295,22 @@ enum MacWire {
 enum ContentHash {
     static let edge = 256 * 1024
 
-    static func of(_ url: URL) -> String? {
+    /// With `length`, the hash of the file as if it ended after that many bytes, which is how FileClone gives the start
+    /// of a song its own hash. Nil when the file is shorter.
+    static func of(_ url: URL, length: Int64? = nil) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
-        guard let size = try? handle.seekToEnd() else { return nil }
+        guard var size = try? handle.seekToEnd() else { return nil }
+        if let length {
+            guard length >= 0, UInt64(length) <= size else { return nil }
+            size = UInt64(length)
+        }
         var hasher = SHA256()
         hasher.update(data: Data("\(size)\n".utf8))
         do {
             try handle.seek(toOffset: 0)
             if size <= UInt64(edge * 2) {
-                hasher.update(data: try handle.readToEnd() ?? Data())
+                hasher.update(data: try (length == nil ? handle.readToEnd() : handle.read(upToCount: Int(size))) ?? Data())
             } else {
                 hasher.update(data: try handle.read(upToCount: edge) ?? Data())
                 try handle.seek(toOffset: size - UInt64(edge))

@@ -237,18 +237,24 @@ final class LocalFolderTests: XCTestCase {
 /// test can make any request fail before or after the Mac acts on it, or send half a file.
 @MainActor
 final class LoopbackRemote: SyncRemote {
-    enum Kind { case list, download, upload, delete, move }
+    enum Kind { case list, download, upload, delete, move, clone, downloadTail, uploadTail }
     enum Fault { case before, after, truncated }
 
     var now: () -> Date = { Date() }
     /// Runs before each request, where a test changes the folders as a person would while a sync runs.
     var before: ((Kind) -> Void)?
     var fault: ((Kind) -> Fault?)?
+    /// A Mac from before clones and tails: its listing has no features and no prefix identities.
+    var oldMac = false
+    /// The requests of each kind, and the bytes of files that crossed the network either way.
+    var counts: [Kind: Int] = [:]
+    var bytes: Int64 = 0
     let uploads: URL
 
     init(uploads: URL) { self.uploads = uploads }
 
     private func start(_ kind: Kind) throws -> Fault? {
+        counts[kind, default: 0] += 1
         before?(kind)
         let fault = fault?(kind)
         if fault == .before { throw URLError(.networkConnectionLost) }
@@ -258,7 +264,15 @@ final class LoopbackRemote: SyncRemote {
     func list() async throws -> MacWire.SyncListing {
         if try start(.list) != nil { throw URLError(.timedOut) }
         let listing = try WebSync.list(now: now())
-        return try JSONDecoder().decode(MacWire.SyncListing.self, from: JSONEncoder().encode(listing))
+        var decoded = try JSONDecoder().decode(MacWire.SyncListing.self, from: JSONEncoder().encode(listing))
+        if oldMac {
+            decoded.features = nil
+            for k in decoded.files.indices {
+                decoded.files[k].prefix = nil
+                decoded.files[k].prefixHash = nil
+            }
+        }
+        return decoded
     }
 
     func download(_ path: String, to destination: URL) async throws {
@@ -267,7 +281,52 @@ final class LoopbackRemote: SyncRemote {
         var data = try Data(contentsOf: url)
         // A transfer cut short that the network didn't notice.
         if fault == .truncated { data = data.prefix(data.count / 2) }
+        bytes += Int64(data.count)
         try data.write(to: destination)
+        if fault == .after { throw URLError(.networkConnectionLost) }
+    }
+
+    func downloadTail(_ path: String, from offset: Int64, to destination: URL) async throws -> Bool {
+        let fault = try start(.downloadTail)
+        guard let url = WebSync.resolve(path), FileManager.default.fileExists(atPath: url.path) else { throw URLError(.fileDoesNotExist) }
+        var data = try Data(contentsOf: url)
+        guard offset < data.count else { throw URLError(.badServerResponse) }
+        data = data.suffix(from: Int(offset))
+        if fault == .truncated { data = data.prefix(data.count / 2) }
+        bytes += Int64(data.count)
+        try data.write(to: destination)
+        if fault == .after { throw URLError(.networkConnectionLost) }
+        return true
+    }
+
+    func clone(_ path: String, modified: Double, hash: String, replaces: String?) async throws {
+        let fault = try start(.clone)
+        // An old Mac answers 404 to a route that it doesn't know.
+        if oldMac { throw URLError(.badServerResponse) }
+        _ = try WebSync.receiveClone(hash: hash, at: path, modified: modified, replaces: replaces ?? "none")
+        if fault == .after { throw URLError(.networkConnectionLost) }
+    }
+
+    func uploadTail(_ path: String, from file: URL, prefix: Int64, prefixHash: String, modified: Double, hash: String, replaces: String?) async throws {
+        let fault = try start(.uploadTail)
+        let folder = uploads.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let body = folder.appendingPathComponent("sync-upload")
+        try FileClone.copyTail(of: file, from: prefix, to: body)
+        if fault == .truncated {
+            let handle = try FileHandle(forWritingTo: body)
+            try handle.truncate(atOffset: try handle.seekToEnd() / 2)
+            try handle.close()
+        }
+        bytes += Int64((try? body.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+        // An old Mac takes the end for the whole file, which doesn't have the hash.
+        if oldMac {
+            _ = try WebSync.receive(body, at: path, modified: modified, hash: hash, replaces: replaces ?? "none")
+        } else {
+            _ = try WebSync.receiveTail(body, prefix: prefix, prefixHash: prefixHash, at: path, modified: modified, hash: hash,
+                                        replaces: replaces ?? "none")
+        }
         if fault == .after { throw URLError(.networkConnectionLost) }
     }
 
@@ -279,6 +338,7 @@ final class LoopbackRemote: SyncRemote {
         let body = folder.appendingPathComponent("sync-upload")
         var data = try Data(contentsOf: file)
         if fault == .truncated { data = data.prefix(data.count / 2) }
+        bytes += Int64(data.count)
         try data.write(to: body)
         _ = try WebSync.receive(body, at: path, modified: modified, hash: hash, replaces: replaces)
         if fault == .after { throw URLError(.networkConnectionLost) }
@@ -707,6 +767,294 @@ final class FolderSyncTests: XCTestCase {
         XCTAssertEqual(world.contents(world.mac).count, 1)
         XCTAssertEqual(world.contents(world.mac).values.first, "accents 2")
         XCTAssertEqual(world.contents(world.macTrash).values.first, "accents")
+    }
+
+    // MARK: Clones and tails
+
+    private func atom(_ type: String, _ body: Data) -> Data {
+        var data = Data()
+        withUnsafeBytes(of: UInt32(body.count + 8).bigEndian) { data.append(contentsOf: $0) }
+        return data + Data(type.utf8) + body
+    }
+
+    /// An M4A as the folder sync sees it: `ftyp`, the audio in `mdat`, and the index with the tags in `moov` at the end,
+    /// as Muskey writes its downloads. The audio is long enough that the content hash reads only its ends.
+    private func m4a(seed: UInt64, tags: String) -> Data {
+        var random = HistoryRandom(seed: seed)
+        var audio = [UInt8](repeating: 0, count: 700 * 1024)
+        for i in audio.indices { audio[i] = UInt8(truncatingIfNeeded: random.nextValue()) }
+        return atom("ftyp", Data("M4A isom".utf8)) + atom("mdat", Data(audio)) + atom("moov", Data(tags.utf8))
+    }
+
+    @discardableResult
+    private func put(_ side: URL, _ path: String, _ data: Data) throws -> URL {
+        let url = side.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url)
+        return url
+    }
+
+    /// A clone of `from` at `to` on one side, as one song stored once in two albums.
+    @discardableResult
+    private func clone(_ side: URL, _ from: String, _ to: String) throws -> URL {
+        let target = side.appendingPathComponent(to)
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        XCTAssertTrue(try FileClone.clone(side.appendingPathComponent(from), to: target), "the temporary folder is on a disk that clones")
+        return target
+    }
+
+    /// A tag write on an M4A whose index is last: the bytes before `moov` stay, and a new `moov` takes the place of the
+    /// old one. Gives the length of the new `moov`.
+    @discardableResult
+    private func writeTags(_ url: URL, _ tags: String) throws -> Int64 {
+        let prefix = try XCTUnwrap(FileClone.prefix(of: url)).length
+        let moov = atom("moov", Data(tags.utf8))
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: UInt64(prefix))
+        try handle.seekToEnd()
+        try handle.write(contentsOf: moov)
+        try handle.close()
+        return Int64(moov.count)
+    }
+
+    private func sharesAudio(_ a: URL, _ b: URL) throws -> Bool {
+        FileClone.sharesBlock(a, b, at: try XCTUnwrap(FileClone.audioOffset(a)))
+    }
+
+    private func resetCounts() {
+        world.remote.counts = [:]
+        world.remote.bytes = 0
+    }
+
+    func testPrefixIdentity() throws {
+        let head = atom("ftyp", Data("M4A isom".utf8)) + atom("mdat", Data(count: 600 * 1024))
+        let song = try put(world.phone, "a.m4a", head + atom("moov", Data("tags".utf8)))
+        let prefix = try XCTUnwrap(FileClone.prefix(of: song))
+        XCTAssertEqual(prefix.length, Int64(head.count))
+        let start = try put(world.base, "start.m4a", head)
+        XCTAssertEqual(prefix.hash, ContentHash.of(start), "the hash of the prefix is the content hash of the file cut there")
+        XCTAssertEqual(ContentHash.of(song, length: prefix.length), prefix.hash)
+        // A 64-bit size, as an export writes for its audio.
+        var large = Data([0, 0, 0, 1]) + Data("mdat".utf8)
+        withUnsafeBytes(of: UInt64(16 + 600 * 1024).bigEndian) { large.append(contentsOf: $0) }
+        large += Data(count: 600 * 1024)
+        let wide = try put(world.base, "wide.m4a", atom("ftyp", Data("M4A isom".utf8)) + large + atom("moov", Data("tags".utf8)))
+        XCTAssertEqual(FileClone.prefix(of: wide)?.length, Int64(16 + large.count))
+        // The index first, something after the index, and a file that isn't an MP4: no prefix identity.
+        let first = try put(world.base, "first.m4a", atom("ftyp", Data("M4A isom".utf8)) + atom("moov", Data("tags".utf8)) + atom("mdat", Data(count: 1024)))
+        XCTAssertNil(FileClone.prefix(of: first))
+        let after = try put(world.base, "after.m4a", head + atom("moov", Data("tags".utf8)) + atom("free", Data(count: 8)))
+        XCTAssertNil(FileClone.prefix(of: after))
+        XCTAssertNil(FileClone.prefix(of: try put(world.base, "text.m4a", Data("not an mp4 file".utf8))))
+
+        // The iPhone's listing and the Mac's give the same prefix identity, each with its own copy of the hash.
+        world.write(world.phone, "b.mp3", "an mp3")
+        try put(world.phone, "c.m4a", Data("not an mp4 file".utf8))
+        let listing = try XCTUnwrap(LocalFolder.scan(world.phone, known: [:]))
+        let entries = Dictionary(uniqueKeysWithValues: listing.files.map { ($0.path, $0) })
+        XCTAssertEqual(entries["a.m4a"]?.prefix, prefix.length)
+        XCTAssertEqual(entries["a.m4a"]?.prefixHash, prefix.hash)
+        XCTAssertNil(entries["b.mp3"]?.prefix, "only M4A files get a prefix identity")
+        XCTAssertEqual(entries["c.m4a"]?.prefix, 0, "an M4A laid out otherwise was looked at, and has none")
+        XCTAssertNil(entries["c.m4a"]?.prefixHash)
+        try put(world.mac, "a.m4a", head + atom("moov", Data("tags".utf8)))
+        let mac = try WebSync.list(now: Date()).files.first { $0.path == "a.m4a" }
+        XCTAssertEqual(mac?.prefix, prefix.length)
+        XCTAssertEqual(mac?.prefixHash, entries["a.m4a"]?.prefixHash)
+
+        // An entry of an older listing, without the identity, gets it once, and keeps it while the file stays the same.
+        var old = try XCTUnwrap(entries["a.m4a"])
+        old.prefix = nil
+        old.prefixHash = nil
+        let again = try XCTUnwrap(LocalFolder.scan(world.phone, known: ["a.m4a": old])).files.first { $0.path == "a.m4a" }
+        XCTAssertEqual(again?.prefixHash, prefix.hash)
+        let kept = try XCTUnwrap(LocalFolder.scan(world.phone, known: entries)).files
+        XCTAssertEqual(kept, listing.files)
+    }
+
+    func testAFileThatTheIPhoneHasUnderAnotherPathIsClonedInsteadOfDownloaded() async throws {
+        let song = m4a(seed: 1, tags: "Lanterns")
+        try put(world.mac, "Ada Brook/Lanterns/01 Ember.m4a", song)
+        try await world.sync()
+        try clone(world.mac, "Ada Brook/Lanterns/01 Ember.m4a", "Ada Brook/Lanterns (Deluxe)/01 Ember.m4a")
+        resetCounts()
+        let report = try await world.sync()
+        XCTAssertTrue(report.failures.isEmpty, "\(report.failures)")
+        XCTAssertEqual(report.actions, [.download("Ada Brook/Lanterns (Deluxe)/01 Ember.m4a")])
+        XCTAssertNil(world.remote.counts[.download])
+        XCTAssertNil(world.remote.counts[.downloadTail])
+        XCTAssertEqual(world.remote.bytes, 0, "nothing crossed the network")
+        let album = world.phone.appendingPathComponent("Ada Brook/Lanterns/01 Ember.m4a")
+        let deluxe = world.phone.appendingPathComponent("Ada Brook/Lanterns (Deluxe)/01 Ember.m4a")
+        XCTAssertEqual(try Data(contentsOf: deluxe), song)
+        XCTAssertTrue(try sharesAudio(album, deluxe), "the iPhone's copies share their audio")
+
+        // An older Mac lists the hashes too, so the iPhone clones its own file for it as well.
+        world.remote.oldMac = true
+        try clone(world.mac, "Ada Brook/Lanterns/01 Ember.m4a", "Playlists/Evening/Ember.m4a")
+        resetCounts()
+        let old = try await world.sync()
+        XCTAssertTrue(old.failures.isEmpty, "\(old.failures)")
+        XCTAssertEqual(world.remote.bytes, 0)
+        XCTAssertEqual(try Data(contentsOf: world.phone.appendingPathComponent("Playlists/Evening/Ember.m4a")), song)
+    }
+
+    func testAFileThatTheMacHasUnderAnotherPathIsClonedOnTheMac() async throws {
+        let song = m4a(seed: 2, tags: "Lanterns")
+        try put(world.phone, "Ada Brook/Lanterns/01 Ember.m4a", song)
+        try await world.sync()
+        try clone(world.phone, "Ada Brook/Lanterns/01 Ember.m4a", "Ada Brook/Lanterns (Deluxe)/01 Ember.m4a")
+        resetCounts()
+        let report = try await world.sync()
+        XCTAssertTrue(report.failures.isEmpty, "\(report.failures)")
+        XCTAssertEqual(report.actions, [.upload("Ada Brook/Lanterns (Deluxe)/01 Ember.m4a")])
+        XCTAssertEqual(world.remote.counts[.clone], 1)
+        XCTAssertNil(world.remote.counts[.upload])
+        XCTAssertEqual(world.remote.bytes, 0, "nothing crossed the network")
+        let album = world.mac.appendingPathComponent("Ada Brook/Lanterns/01 Ember.m4a")
+        let deluxe = world.mac.appendingPathComponent("Ada Brook/Lanterns (Deluxe)/01 Ember.m4a")
+        XCTAssertEqual(try Data(contentsOf: deluxe), song)
+        XCTAssertTrue(try sharesAudio(album, deluxe), "the Mac's copies share their audio")
+    }
+
+    func testARetaggedCloneOnTheMacSendsOnlyItsTail() async throws {
+        try put(world.mac, "Ada Brook/Lanterns/01 Ember.m4a", m4a(seed: 3, tags: "Lanterns, track 1"))
+        try await world.sync()
+        let deluxe = try clone(world.mac, "Ada Brook/Lanterns/01 Ember.m4a", "Ada Brook/Lanterns (Deluxe)/05 Ember.m4a")
+        let moov = try writeTags(deluxe, "Lanterns (Deluxe), track 5")
+        let listed = try WebSync.list(now: Date()).files
+        XCTAssertEqual(Set(listed.map(\.prefixHash)).count, 1, "both versions list the same prefix identity")
+        resetCounts()
+        let report = try await world.sync()
+        XCTAssertTrue(report.failures.isEmpty, "\(report.failures)")
+        XCTAssertEqual(report.actions, [.download("Ada Brook/Lanterns (Deluxe)/05 Ember.m4a")])
+        XCTAssertEqual(world.remote.counts[.downloadTail], 1)
+        XCTAssertNil(world.remote.counts[.download])
+        XCTAssertEqual(world.remote.bytes, moov, "only the index with the new tags crossed the network")
+        let phoneDeluxe = world.phone.appendingPathComponent("Ada Brook/Lanterns (Deluxe)/05 Ember.m4a")
+        XCTAssertEqual(try Data(contentsOf: phoneDeluxe), try Data(contentsOf: deluxe))
+        XCTAssertTrue(try sharesAudio(world.phone.appendingPathComponent("Ada Brook/Lanterns/01 Ember.m4a"), phoneDeluxe))
+    }
+
+    func testATagEditOnTheMacSendsOnlyTheTail() async throws {
+        let song = try put(world.mac, "Ada Brook/Lanterns/01 Ember.m4a", m4a(seed: 4, tags: "Lanterns"))
+        try await world.sync()
+        let moov = try writeTags(song, "Lanterns, with a longer album name")
+        resetCounts()
+        let report = try await world.sync()
+        XCTAssertTrue(report.failures.isEmpty, "\(report.failures)")
+        XCTAssertEqual(report.actions, [.download("Ada Brook/Lanterns/01 Ember.m4a")])
+        XCTAssertEqual(world.remote.counts[.downloadTail], 1)
+        XCTAssertNil(world.remote.counts[.download])
+        XCTAssertEqual(world.remote.bytes, moov)
+        XCTAssertEqual(try Data(contentsOf: world.phone.appendingPathComponent("Ada Brook/Lanterns/01 Ember.m4a")), try Data(contentsOf: song))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: world.phoneTrash.path).count, 1, "the old version went to the Trash")
+    }
+
+    func testARetaggedCloneOnTheIPhoneSendsOnlyItsTail() async throws {
+        let album = try put(world.phone, "Ada Brook/Lanterns/01 Ember.m4a", m4a(seed: 5, tags: "Lanterns"))
+        try await world.sync()
+        let playlist = try clone(world.phone, "Ada Brook/Lanterns/01 Ember.m4a", "Playlists/Evening/01 Ember.m4a")
+        let moov = try writeTags(playlist, "Evening, track 1")
+        resetCounts()
+        let report = try await world.sync()
+        XCTAssertTrue(report.failures.isEmpty, "\(report.failures)")
+        XCTAssertEqual(world.remote.counts[.uploadTail], 1)
+        XCTAssertNil(world.remote.counts[.upload])
+        XCTAssertEqual(world.remote.bytes, moov, "only the index with the new tags crossed the network")
+        let macPlaylist = world.mac.appendingPathComponent("Playlists/Evening/01 Ember.m4a")
+        XCTAssertEqual(try Data(contentsOf: macPlaylist), try Data(contentsOf: playlist))
+        XCTAssertTrue(try sharesAudio(world.mac.appendingPathComponent("Ada Brook/Lanterns/01 Ember.m4a"), macPlaylist))
+
+        // A tag edit on the iPhone: the Mac's own copy at the path is the start.
+        let edit = try writeTags(album, "Lanterns, edited on the iPhone")
+        resetCounts()
+        let edited = try await world.sync()
+        XCTAssertTrue(edited.failures.isEmpty, "\(edited.failures)")
+        XCTAssertEqual(world.remote.counts[.uploadTail], 1)
+        XCTAssertEqual(world.remote.bytes, edit)
+        XCTAssertEqual(try Data(contentsOf: world.mac.appendingPathComponent("Ada Brook/Lanterns/01 Ember.m4a")), try Data(contentsOf: album))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: world.macTrash.path).count, 1, "the old version went to the Mac's Trash")
+    }
+
+    func testAnOldMacGetsWholeFiles() async throws {
+        world.remote.oldMac = true
+        try put(world.phone, "Ada Brook/Lanterns/01 Ember.m4a", m4a(seed: 6, tags: "Lanterns"))
+        try put(world.mac, "June Harlow/Tides/01 Salt.m4a", m4a(seed: 7, tags: "Tides"))
+        try await world.sync()
+        try clone(world.phone, "Ada Brook/Lanterns/01 Ember.m4a", "Ada Brook/Lanterns (Deluxe)/01 Ember.m4a")
+        try writeTags(try clone(world.phone, "Ada Brook/Lanterns/01 Ember.m4a", "Playlists/Evening/01 Ember.m4a"), "Evening")
+        try writeTags(try clone(world.mac, "June Harlow/Tides/01 Salt.m4a", "June Harlow/Live/01 Salt.m4a"), "Live")
+        resetCounts()
+        let report = try await world.sync()
+        XCTAssertTrue(report.failures.isEmpty, "\(report.failures)")
+        XCTAssertEqual(world.remote.counts[.upload], 2)
+        XCTAssertNil(world.remote.counts[.clone])
+        XCTAssertNil(world.remote.counts[.uploadTail])
+        XCTAssertEqual(world.remote.counts[.download], 1, "the Mac lists no prefix identities, so its retagged song comes whole")
+        XCTAssertNil(world.remote.counts[.downloadTail])
+        for path in ["Ada Brook/Lanterns (Deluxe)/01 Ember.m4a", "Playlists/Evening/01 Ember.m4a", "June Harlow/Live/01 Salt.m4a"] {
+            XCTAssertEqual(try Data(contentsOf: world.phone.appendingPathComponent(path)), try Data(contentsOf: world.mac.appendingPathComponent(path)), path)
+        }
+    }
+
+    func testClonesAndTailsThatFailFallBackToWholeFiles() async throws {
+        try put(world.phone, "Ada Brook/Lanterns/01 Ember.m4a", m4a(seed: 8, tags: "Lanterns"))
+        try await world.sync()
+        try clone(world.phone, "Ada Brook/Lanterns/01 Ember.m4a", "Ada Brook/Lanterns (Deluxe)/01 Ember.m4a")
+        try writeTags(try clone(world.phone, "Ada Brook/Lanterns/01 Ember.m4a", "Playlists/Evening/01 Ember.m4a"), "Evening")
+        try writeTags(try clone(world.mac, "Ada Brook/Lanterns/01 Ember.m4a", "Ada Brook/Live/01 Ember.m4a"), "Live")
+        // The clone fails before the Mac acts, and both tails arrive in part.
+        world.remote.fault = { kind in
+            switch kind {
+            case .clone: .before
+            case .uploadTail, .downloadTail: .truncated
+            default: nil
+            }
+        }
+        resetCounts()
+        let report = try await world.sync()
+        world.remote.fault = nil
+        XCTAssertTrue(report.failures.isEmpty, "\(report.failures)")
+        XCTAssertEqual(world.remote.counts[.clone], 1)
+        XCTAssertEqual(world.remote.counts[.uploadTail], 1)
+        XCTAssertEqual(world.remote.counts[.downloadTail], 1)
+        XCTAssertEqual(world.remote.counts[.upload], 2)
+        XCTAssertEqual(world.remote.counts[.download], 1)
+        for path in ["Ada Brook/Lanterns (Deluxe)/01 Ember.m4a", "Playlists/Evening/01 Ember.m4a", "Ada Brook/Live/01 Ember.m4a"] {
+            XCTAssertEqual(try Data(contentsOf: world.phone.appendingPathComponent(path)), try Data(contentsOf: world.mac.appendingPathComponent(path)), path)
+        }
+        for folder in [world.phone, world.mac] {
+            let leftovers = (FileManager.default.subpaths(atPath: folder.path) ?? []).filter { $0.contains(".muskey-sync") }
+            XCTAssertTrue(leftovers.isEmpty, "\(leftovers)")
+        }
+    }
+
+    func testTheMacRefusesACloneOrATailThatDoesNotMatch() throws {
+        let song = try put(world.mac, "Ada Brook/Lanterns/01 Ember.m4a", m4a(seed: 9, tags: "Lanterns"))
+        let listed = try XCTUnwrap(try WebSync.list(now: Date()).files.first)
+        let prefix = try XCTUnwrap(listed.prefix), prefixHash = try XCTUnwrap(listed.prefixHash)
+        let other = String(repeating: "0", count: 32)
+        XCTAssertThrowsError(try WebSync.receiveClone(hash: other, at: "Deluxe/01 Ember.m4a", modified: nil, replaces: "none"),
+                             "no file of the Mac has that content")
+        // The tail of another version, and the content hash of that version.
+        let version = try put(world.base, "version.m4a", try Data(contentsOf: song))
+        try writeTags(version, "Lanterns (Deluxe)")
+        let tail = world.base.appendingPathComponent("tail")
+        try FileClone.copyTail(of: version, from: prefix, to: tail)
+        let hash = try XCTUnwrap(ContentHash.of(version))
+        XCTAssertThrowsError(try WebSync.receiveTail(tail, prefix: prefix, prefixHash: prefixHash, at: "Deluxe/01 Ember.m4a", modified: nil, hash: other,
+                                                     replaces: "none"), "the result doesn't have the hash that the iPhone named")
+        // The Mac's song changed at its start since the listing.
+        let handle = try FileHandle(forWritingTo: song)
+        try handle.seek(toOffset: 100)
+        try handle.write(contentsOf: Data("changed".utf8))
+        try handle.close()
+        XCTAssertThrowsError(try WebSync.receiveTail(tail, prefix: prefix, prefixHash: prefixHash, at: "Deluxe/01 Ember.m4a", modified: nil, hash: hash,
+                                                     replaces: "none"), "no file starts like that one any more")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: world.mac.appendingPathComponent("Deluxe/01 Ember.m4a").path))
+        let leftovers = (FileManager.default.subpaths(atPath: world.mac.path) ?? []).filter { $0.contains(".muskey-sync") }
+        XCTAssertTrue(leftovers.isEmpty, "\(leftovers)")
     }
 
     // MARK: Random histories

@@ -1792,6 +1792,43 @@ final class MacLink: MacService {
             }
         }
 
+        func downloadTail(_ path: String, from offset: Int64, to destination: URL) async throws -> Bool {
+            let link = link, mac = mac
+            let (result, _) = try await link.transfer(mac, asks: true) { route in
+                var request = link.makeRequest("/api/sync/file", query: [URLQueryItem(name: "path", value: path)], mac: mac, route: route)
+                request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range")
+                return try await MacTransfer.download(request, to: destination)
+            }
+            if result.response.statusCode == 200 { return false }
+            // Another part of the file is of no use.
+            guard result.response.statusCode == 206, result.response.value(forHTTPHeaderField: "Content-Range")?.hasPrefix("bytes \(offset)-") == true
+            else { throw SyncFailure.incomplete }
+            return true
+        }
+
+        func clone(_ path: String, modified: Double, hash: String, replaces: String?) async throws {
+            try await link.post("/api/sync/clone", ["path": path, "hash": hash, "modified": String(modified), "replaces": replaces ?? "none"], mac: mac,
+                                asks: true)
+        }
+
+        func uploadTail(_ path: String, from file: URL, prefix: Int64, prefixHash: String, modified: Double, hash: String, replaces: String?) async throws {
+            let tail = FileManager.default.temporaryDirectory.appendingPathComponent("sync-tail-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: tail) }
+            try FileClone.copyTail(of: file, from: prefix, to: tail)
+            let link = link, mac = mac
+            _ = try await link.transfer(mac, asks: true) { route in
+                var request = link.makeRequest("/api/sync/file", method: "PUT", mac: mac, route: route)
+                request.setValue(path.addingPercentEncoding(withAllowedCharacters: Self.headerSafe) ?? path, forHTTPHeaderField: "x-sync-path")
+                request.setValue(String(modified), forHTTPHeaderField: "x-modified")
+                request.setValue(hash, forHTTPHeaderField: "x-content-hash")
+                request.setValue(replaces ?? "none", forHTTPHeaderField: "x-replaces")
+                request.setValue(String(prefix), forHTTPHeaderField: "x-prefix")
+                request.setValue(prefixHash, forHTTPHeaderField: "x-prefix-hash")
+                request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+                return try await MacTransfer.upload(request, from: tail)
+            }
+        }
+
         func delete(_ path: String, hash: String) async throws {
             try await link.post("/api/sync/delete", ["path": path, "hash": hash], mac: mac, asks: true)
         }

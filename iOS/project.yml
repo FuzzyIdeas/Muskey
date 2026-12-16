@@ -321,6 +321,8 @@ targets:
         group: Mac
       - path: ../Sources/MusicFolderApps.swift
         group: Mac
+      - path: ../Sources/FileClone.swift
+        group: Mac
     dependencies:
       - target: Muskey
     settings:
@@ -353,6 +355,8 @@ targets:
       - path: ../Sources/ContentHash.swift
         group: Mac
       - path: ../Sources/MusicFolderApps.swift
+        group: Mac
+      - path: ../Sources/FileClone.swift
         group: Mac
     dependencies:
       - target: MuskeyAppStore
