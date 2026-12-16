@@ -108,6 +108,9 @@ targets:
         group: Mac
       - path: ../Sources/PlaylistFeed.swift
         group: Mac
+      # The artist and the title that the language model reads from a downloaded video's title, the same as on the Mac.
+      - path: ../Sources/TitleModel.swift
+        group: Mac
       - path: ../Sources/FileClone.swift
         group: Mac
       # Which songs go in an artist's Singles and Live, the same in the Mac's library.

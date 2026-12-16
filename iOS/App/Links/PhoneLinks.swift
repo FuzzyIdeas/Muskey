@@ -77,15 +77,19 @@ final class PhoneLinks: PhoneLinkService {
     /// and the download asks for it, so a song keeps downloading while another app is in front.
     /// With `keeping`, the audio downloads into that folder, which a download that stops leaves as it is, and the next
     /// download of the same song goes on from the part that it holds. With `lookups` (the Noiseblend integration setting of
-    /// the paired Mac), Noiseblend is asked for the year of the song's album.
+    /// the paired Mac), Noiseblend is asked for the year of the song's album. With `askModel`, the language model names a
+    /// song that `names` doesn't name while it downloads; an album names its songs before they download.
     func timedDownload(link: URL, names: MacWire.LinkNames?, into destination: URL? = nil, addToLibrary: Bool = true, keeping: URL? = nil,
-                       lookups: Bool = OnlineLinks.allowed, progress: @Sendable @escaping (Double) -> Void) async throws -> PhoneDownload {
+                       lookups: Bool = OnlineLinks.allowed, askModel: Bool = true, progress: @Sendable @escaping (Double) -> Void) async throws -> PhoneDownload {
         let started = Date()
         let background = UIApplication.shared.beginBackgroundTask(withName: "Download a song") {}
         defer { if background != .invalid { UIApplication.shared.endBackgroundTask(background) } }
         progress(0)
         var (page, _) = try await YTDLP.shared.audio(of: link)
         guard var audio = page.audio else { throw YTDLP.Failure.unsupported("no audio") }
+        // The model reads the title while the song downloads, so the download rarely waits for its answer.
+        let video = askModel && names?.title == nil && names?.artist == nil ? YTDLPParse.video(page) : nil
+        let modelNames = video.map { video in Task.detached(priority: .utility) { await TitleModel.names(for: video) } }
         let folder = keeping ?? FileManager.default.temporaryDirectory.appending(path: "link-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { if keeping == nil { try? FileManager.default.removeItem(at: folder) } }
@@ -120,7 +124,7 @@ final class PhoneLinks: PhoneLinkService {
             bytes = Int64((try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         }
 
-        var named = Self.names(names, page: page, link: link)
+        var named = Self.names(names, page: page, link: link, model: await modelNames?.value)
         let own = (try? await TagEdit.read(source))?.year
         named.year = await LinkYear.resolve(own: own, title: named.title, artist: named.artist, album: named.album, duration: page.duration ?? audio.duration,
                                             page: page.dates, online: lookups)
@@ -150,9 +154,25 @@ final class PhoneLinks: PhoneLinkService {
                   sync: PlaylistAlbumSync?, progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus {
         let entries = sync.map { $0.entries(of: details.entries ?? []) } ?? details.entries ?? []
         let plain = AlbumNames.kind(of: link.absoluteString) != .youtubePlaylist
-        let songs = entries.map { entry -> (title: String, artist: String?) in
+        var songs = entries.map { entry -> (title: String, artist: String?) in
             if entry.artist?.isEmpty == false { return (AlbumNames.cleanTitle(entry.title), entry.artist) }
             return AlbumNames.song(title: entry.title, channel: nil, plain: plain)
+        }
+        // The language model names the songs of a playlist, whose videos name them in any way, before the album's
+        // artist and the files' names are taken from them.
+        if !plain {
+            let asked = entries.indices.filter { entries[$0].video?.isEmpty == false }
+            let answers = await TitleModel.names(for: asked.map { TitleModel.Video(title: entries[$0].video ?? "", channel: entries[$0].channel) })
+            for (index, names) in zip(asked, answers) {
+                if let names { songs[index] = (names.title, names.artist) }
+            }
+            // A song that the add wrote before it stopped keeps the title of its file, which the model may only have
+            // answered about now.
+            if sync == nil, let tracks = previous?.tracks {
+                for index in songs.indices where tracks.indices.contains(index) && tracks[index].state == .done && tracks[index].link == entries[index].link {
+                    songs[index].title = tracks[index].title
+                }
+            }
         }
         let album = sync?.album ?? (AlbumNames.albumTitle(details.title).isEmpty ? "Unknown Album" : AlbumNames.albumTitle(details.title))
         let albumArtist = sync?.artist ?? AlbumNames.albumArtist(songs.map(\.artist), owner: details.artist)
@@ -222,7 +242,8 @@ final class PhoneLinks: PhoneLinkService {
             let from = run.status.tracks?[index].progress ?? 0
             run.downloading(index)
             do {
-                let song = try await timedDownload(link: url, names: nil, into: work, addToLibrary: false, keeping: keeping, lookups: false) { part in
+                let song = try await timedDownload(link: url, names: nil, into: work, addToLibrary: false, keeping: keeping, lookups: false,
+                                                   askModel: false) { part in
                     Task { @MainActor in run.part(index, max(part, from)) }
                 }
                 if kind != .youtubePlaylist, albumYear == nil { albumYear = song.dates?.released }
@@ -324,10 +345,12 @@ final class PhoneLinks: PhoneLinkService {
         return nil
     }
 
-    /// A Spotify song keeps the names that Spotify gives it; a video is named from its page, as on the Mac. The file
-    /// keeps the link that it was downloaded from, or the Spotify page that `given` names for a song from a search.
-    nonisolated static func names(_ given: MacWire.LinkNames?, page: YTDLPPage, link: URL? = nil) -> LinkFile.Names {
-        let named = YTDLPParse.song(page)
+    /// A Spotify song keeps the names that Spotify gives it; a video is named from its page, as on the Mac, or by the
+    /// language model's names for its title (`model`). The file keeps the link that it was downloaded from, or the
+    /// Spotify page that `given` names for a song from a search.
+    nonisolated static func names(_ given: MacWire.LinkNames?, page: YTDLPPage, link: URL? = nil, model: TitleModel.Names? = nil) -> LinkFile.Names {
+        let rules = YTDLPParse.song(page)
+        let named = model.map { (title: Optional($0.title), artist: $0.artist) } ?? rules
         let title = given?.title ?? named.title.map(YTDLPParse.plainTitle) ?? page.title ?? "Song"
         let links = SourceLinks.Pair(song: given?.source ?? link?.absoluteString, album: given?.albumSource)
         return LinkFile.Names(title: title, artist: given?.artist ?? named.artist, album: given?.album ?? page.album,

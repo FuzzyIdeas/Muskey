@@ -152,6 +152,10 @@ enum MacWire {
             var link: String
             /// A Spotify song's URI. Its download is named as on Spotify, not as the video it comes from.
             var uri: String?
+            /// The video's title and channel as the site gives them, which Add Album on the iPhone asks the language
+            /// model to name the song from. Nil in a Mac's answer, and for a song that the site names.
+            var video: String? = nil
+            var channel: String? = nil
 
             var id: String { link }
         }

@@ -121,8 +121,10 @@ enum YTDLPParse {
             guard let url = entry.url ?? entry.webpageURL, url.hasPrefix("https://") || url.hasPrefix("http://"),
                   let raw = entry.title, !hidden(raw) else { return nil }
             let named = song(entry)
+            let asked = video(entry)
             return MacWire.LinkDetails.Entry(title: named.title ?? raw, artist: named.artist, duration: entry.duration,
-                                             cover: cover(entry.thumbnails, fallback: entry.thumbnail), link: url)
+                                             cover: cover(entry.thumbnails, fallback: entry.thumbnail), link: url,
+                                             video: asked?.title, channel: asked?.channel)
         }
         guard !songs.isEmpty else { return nil }
         var title = page.title ?? site
@@ -163,6 +165,13 @@ enum YTDLPParse {
         guard let title = page.title else { return (nil, nil) }
         let named = AlbumNames.song(title: title, channel: page.uploader ?? page.channel)
         return (named.title, named.artist)
+    }
+
+    /// The video for the language model, nil when the site names the track and the artist.
+    static func video(_ page: YTDLPPage) -> TitleModel.Video? {
+        guard let title = page.title, !title.isEmpty else { return nil }
+        let video = TitleModel.Video(title: title, channel: page.uploader ?? page.channel, track: page.track, artist: page.artist)
+        return video.named ? nil : video
     }
 
     /// `Artist - Topic`, `ArtistVEVO` and `Artist Official` name the artist.
