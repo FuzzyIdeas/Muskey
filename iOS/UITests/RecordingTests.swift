@@ -507,6 +507,30 @@ final class RecordingTransportTests: RecordingTestCase {
         shot("session-from-track")
     }
 
+    func testArrowOfALaterSessionTrackScrollsToIt() {
+        app = XCUIApplication.mock(["--scenario=library", "--session-track=3", "--studio=session"])
+        app.launch()
+        let open = app.buttons["open-session"]
+        XCTAssertTrue(open.appears(within: 8))
+        open.tap()
+        let playhead = app.descendants(matching: .any)["session-playhead"]
+        XCTAssertTrue(playhead.appears(within: 6), "The session view opens")
+        XCTAssertTrue(poll(4) { playhead.label != "Playhead, 0:00" }, playhead.label)
+        XCTAssertTrue(poll(3) { playhead.isHittable }, "the lines scroll to the track")
+        shot("session-from-later-track")
+    }
+
+    func testArrowOfASavedRecordingOpensItsSession() {
+        app = XCUIApplication.mock(["--scenario=library", "--session-recording", "--studio=session"])
+        app.launch()
+        let open = app.buttons["open-session"]
+        XCTAssertTrue(open.appears(within: 8), "A recording saved from the recording screen has the session button")
+        open.tap()
+        let playhead = app.descendants(matching: .any)["session-playhead"]
+        XCTAssertTrue(playhead.appears(within: 6), "The session view opens")
+        XCTAssertEqual(playhead.label, "Playhead, 0:00", "a saved recording opens at its start")
+    }
+
     func testOneLayerHasNoLayersButton() {
         launch(["--studio=paused", "--recording-session"])
         showSessionControls()

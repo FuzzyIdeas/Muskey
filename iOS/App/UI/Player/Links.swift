@@ -36,7 +36,7 @@ struct OpenInButton: View {
     var song: Song?
 
     var body: some View {
-        if let song, song.session != nil {
+        if let song, song.session != nil || SessionSourceButton.savedName(of: song) != nil {
             SessionSourceButton(song: song, style: style, subjects: subjects)
         } else {
             links
@@ -106,7 +106,9 @@ private struct SessionSourceButton: View {
             if let recording {
                 let button = Button {
                     Haptics.tap()
-                    model.openSession(recording, track: song.source.path.map { ($0 as NSString).lastPathComponent })
+                    // A track of a session album shows where it came from; a saved recording is the whole recording.
+                    let track = song.session != nil ? song.source.path.map { ($0 as NSString).lastPathComponent } : nil
+                    model.openSession(recording, track: track)
                 } label: {
                     OpenInButton.glyph(style)
                 }
@@ -124,9 +126,22 @@ private struct SessionSourceButton: View {
         .task(id: song.id) { recording = await Self.recording(of: song) }
     }
 
-    /// The id of the recording that the track was saved from, nil once its project is gone.
+    /// The file name of a song that Save wrote from the recording screen, which has no session tag.
+    static func savedName(of song: Song) -> String? {
+        guard case .local(let path) = song.source, path.hasPrefix("Recordings/") else { return nil }
+        return (path as NSString).lastPathComponent
+    }
+
+    /// The id of the recording that the song was saved from, nil once its project is gone.
     static func recording(of song: Song) async -> String? {
-        guard let session = song.session else { return nil }
+        guard let session = song.session else {
+            guard let name = savedName(of: song) else { return nil }
+            if ProcessInfo.processInfo.arguments.contains("--mock") {
+                return name == MockRecordingStudio.sessionRow.name + ".m4a" ? MockRecordingStudio.sessionRow.id : nil
+            }
+            let projects = StudioFolders.live.projects
+            return await Task.detached(priority: .utility) { StudioLibrary.project(savedAs: name, in: projects)?.id.uuidString }.value
+        }
         if ProcessInfo.processInfo.arguments.contains("--mock") {
             // The mock's session albums have no project; the one of the mock studio's session opens.
             return session == MockRecordingStudio.sessionRow.id ? session : nil
