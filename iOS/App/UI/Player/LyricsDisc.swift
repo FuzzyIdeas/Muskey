@@ -28,11 +28,12 @@ struct LyricsDisc: View {
                 ui.discZoomPoint = nil
             }
             .simultaneousGesture(
-                DragGesture(minimumDistance: 10)
+                DragGesture(minimumDistance: 10, coordinateSpace: .global)
                     .onChanged { _ in ui.lyricsDraggedAt = .now }
                     .onEnded { value in
                         ui.lyricsDraggedAt = .now
-                        guard !ui.pinching else { return }
+                        // A swipe from a side of the screen turns the page back to the albums instead.
+                        guard !ui.pinching, !EdgeSwipe.inBand(value.startLocation.x) else { return }
                         let dx = value.translation.width, dy = value.translation.height
                         // Without lines to scroll, a swipe up or down turns the page to the songs.
                         if abs(dy) > abs(dx) * 1.3, !hasLines, abs(dy) > 50 || abs(value.predictedEndTranslation.height) > 120 {

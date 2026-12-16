@@ -147,8 +147,10 @@ struct TrackListDisc: View {
         .shadow(color: .black.opacity(0.22), radius: 18, y: 8)
         .contentShape(shape)
         .simultaneousGesture(
-            DragGesture(minimumDistance: 24)
+            DragGesture(minimumDistance: 24, coordinateSpace: .global)
                 .onEnded { value in
+                    // A swipe from a side of the screen turns the page back to the albums instead.
+                    guard !EdgeSwipe.inBand(value.startLocation.x) else { return }
                     let dx = value.translation.width, dy = value.translation.height
                     guard abs(dx) > abs(dy) * 1.3, abs(dx) > 50 || abs(value.predictedEndTranslation.width) > 120 else { return }
                     ui.showTracks(false, of: model)
