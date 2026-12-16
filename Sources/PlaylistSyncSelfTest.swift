@@ -136,6 +136,11 @@ enum PlaylistSyncSelfTest {
         report(added && first.status.error == nil, "the playlist was added as an album (\(first.status.error ?? "no error"))")
         report(names() == ["01 Song One.m4a", "02 Song Two.m4a", "03 Song Three.m4a"], "the album has the playlist's three songs: \(names())")
 
+        // An album of an earlier run is found by its playlist link, also in its other form.
+        let found = await syncer.findAlbum("https://music.youtube.com/playlist?list=PLsyncselftest0000")
+        report(found?.folder == "Mira Vale/Harbour Lights" && found?.album == "Harbour Lights" && found?.artist == "Mira Vale",
+               "the album is found by its playlist link: \(String(describing: found))")
+
         // Sync on: nothing new yet.
         let enabled = syncer.enable(link: link, album: "Harbour Lights", artist: "Mira Vale", folder: "Mira Vale/Harbour Lights", shown: false)
         report(enabled != nil, "sync turned on for the album")

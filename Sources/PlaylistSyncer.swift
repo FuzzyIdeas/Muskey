@@ -191,6 +191,28 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "PlaylistSync")
 
     func isSyncing(_ link: String) -> Bool { running.contains(link) }
 
+    /// The album of the synced folder that was added from a playlist: the `Artist/Album` folder whose first song names
+    /// the playlist as its album's link, with the album's name and artist from that song's tags.
+    func findAlbum(_ link: String) async -> (album: String, artist: String, folder: String)? {
+        guard let id = PlaylistFeed.playlistID(of: link), let root = Self.testRoot ?? WebSync.folder else { return nil }
+        let fm = FileManager.default
+        let folders = { (url: URL) in
+            ((try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? [])
+                .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+        }
+        for artist in folders(root) {
+            for album in folders(artist) {
+                guard let first = AlbumNames.songFiles(in: album).first,
+                      let source = await SourceLinks.read(file: first).album, PlaylistFeed.playlistID(of: source) == id,
+                      let tags = try? await TagEdit.read(first)
+                else { continue }
+                return (tags.album ?? album.lastPathComponent, tags.albumArtist ?? tags.artist ?? artist.lastPathComponent,
+                        artist.lastPathComponent + "/" + album.lastPathComponent)
+            }
+        }
+        return nil
+    }
+
     /// The synced albums as `/api/playlists` answers, with the ones that sync now marked.
     var answer: PlaylistSyncList {
         PlaylistSyncList(playlists: playlists.map { playlist in
