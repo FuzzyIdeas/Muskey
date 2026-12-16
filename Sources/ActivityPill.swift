@@ -181,6 +181,10 @@ struct ActivityPillView: View {
             done(inDownloads ? "\(quotedName(name)) added to Downloads" : "\(quotedName(name)) added", detail: inLibrary > 0 ? "\(inLibrary) already in library" : nil) {
                 button(inDownloads ? "Show in Finder" : "Show in Library", action: model.reveal)
             }
+        case let .playlistSynced(name, songs):
+            done(songs == 0 ? "No new songs in \(quotedName(name))" : "Added \(songs) \(songs == 1 ? "song" : "songs") to \(quotedName(name))") {
+                button("Show in Library", action: model.reveal)
+            }
         case let .albumFailed(name):
             failure("Adding \(quotedName(name)) failed") { button("Retry", action: model.retry) }
         case let .addingSong(name, progress, queued):

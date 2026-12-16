@@ -31,6 +31,22 @@ enum PlaylistFeed {
         return list
     }
 
+    /// The id of the video of a YouTube or YouTube Music page: `v` of a watch page, the path of a `youtu.be` link or of
+    /// a Shorts page.
+    static func videoID(of link: String?) -> String? {
+        guard let link, let components = URLComponents(string: link.contains("://") ? link : "https://" + link) else { return nil }
+        let host = (components.host ?? "").lowercased()
+        var id: String?
+        if host.hasSuffix("youtu.be") {
+            id = components.path.split(separator: "/").first.map(String.init)
+        } else if host.hasSuffix("youtube.com") {
+            let parts = components.path.split(separator: "/")
+            id = components.queryItems?.first(where: { $0.name == "v" })?.value ?? (parts.first == "shorts" && parts.count > 1 ? String(parts[1]) : nil)
+        }
+        guard let id, id.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil else { return nil }
+        return id
+    }
+
     static func url(_ playlist: String) -> URL? {
         var components = URLComponents(string: "https://www.youtube.com/feeds/videos.xml")
         components?.queryItems = [URLQueryItem(name: "playlist_id", value: playlist)]

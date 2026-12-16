@@ -276,6 +276,26 @@ enum AlbumNames {
         return safeName(number + title) + "." + ext
     }
 
+    /// The song files of an album's folder, without the hidden files that a write leaves while it runs.
+    static func songFiles(in folder: URL) -> [URL] {
+        let audio: Set<String> = ["m4a", "mp4", "mp3", "aac", "flac", "wav", "aif", "aiff", "opus", "ogg"]
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        return files.filter { audio.contains($0.pathExtension.lowercased()) }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    /// The highest track number of an album's folder, read from the names of its files (`07 Song.m4a`, `2-07 Song.m4a`),
+    /// or the number of songs when no file has one.
+    static func lastTrack(in folder: URL) -> Int {
+        let files = songFiles(in: folder)
+        let numbers = files.compactMap { file -> Int? in
+            let name = file.lastPathComponent
+            guard let match = name.range(of: "^([0-9]+-)?[0-9]{1,3} ", options: .regularExpression) else { return nil }
+            let number = name[match].split(separator: "-").last.map { $0.trimmingCharacters(in: .whitespaces) }
+            return number.flatMap { Int($0) }
+        }
+        return numbers.max() ?? files.count
+    }
+
     /// The folder of an album inside the synced folder: `Artist/Album`.
     static func folder(albumArtist: String, album: String) -> String {
         safeName(albumArtist.isEmpty ? "Unknown Artist" : albumArtist) + "/" + safeName(album.isEmpty ? "Unknown Album" : album)

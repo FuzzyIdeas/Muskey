@@ -584,6 +584,15 @@ struct WebNotes: Encodable {
             guard let status else { return .notFound }
             log.info("remote: an album was stopped with \(end == "keep" ? "Keep" : "Delete", privacy: .public)")
             return json(status)
+        case "api/playlists" where reads && parts.count == 2:
+            // The albums made from playlists that get the songs added to the playlist later.
+            return json(await MainActor.run { PlaylistSyncer.shared.answer })
+        case "api/playlists" where request.method == "POST" && parts.count == 2:
+            // Sync on or off for an album, Sync Now, and the videos that the iPhone added when no Mac answered.
+            guard let body = try? JSONDecoder().decode(PlaylistSyncRequest.self, from: request.body) else { return .text("Unreadable request", status: 400) }
+            let failure = await MainActor.run { PlaylistSyncer.shared.handle(body, shown: WebRemote.headless != true) }
+            if let failure { return .text(failure, status: 400) }
+            return json(await MainActor.run { PlaylistSyncer.shared.answer })
         case "api/upload" where request.method == "POST" && parts.count == 2:
             guard let file = request.bodyFile else { return .text("Send the song as the body", status: 400) }
             let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0

@@ -73,6 +73,9 @@ enum OpenActivity: Equatable {
     /// Downloads, and Show in Finder shows its folder there. `inLibrary` counts the songs that were left out because
     /// the library has them.
     case albumAdded(name: String, inDownloads: Bool, inLibrary: Int = 0)
+    /// Sync Now of an album made from a playlist ended, with the songs that it added. Show in Library opens the vinyl
+    /// cabinet on the album.
+    case playlistSynced(name: String, songs: Int)
     /// Some songs of the album couldn't be downloaded, and Retry adds the ones that are missing.
     case albumFailed(name: String)
     /// The link hotkey downloads a song into the library, named `song` until the page names it, with the number of

@@ -102,7 +102,7 @@ enum AlbumReader {
 
     /// Reads the album of a link: a YouTube or YouTube Music playlist with yt-dlp, or a Spotify album through
     /// Noiseblend, whose songs are then looked for in the same album on YouTube Music.
-    static func plan(for link: String, downloader: URL) async throws -> AlbumPlan {
+    static func plan(for link: String, downloader: URL, limit: Int = LinkParse.maxEntries) async throws -> AlbumPlan {
         guard let kind = AlbumNames.kind(of: link) else { throw Failure("That isn't a link to an album") }
         if kind == .spotifyAlbum {
             let session = URLSession(configuration: .ephemeral)
@@ -118,7 +118,7 @@ enum AlbumReader {
             }
             return plan
         }
-        let arguments = ["--ignore-config", "--no-warnings", "--dump-single-json", "--flat-playlist", "--playlist-items", "1:\(LinkParse.maxEntries)", "--", link]
+        let arguments = ["--ignore-config", "--no-warnings", "--dump-single-json", "--flat-playlist", "--playlist-items", "1:\(limit)", "--", link]
         let result = await LinkReader.run(downloader, arguments, seconds: 60)
         guard result.status == 0 else {
             log.error("yt-dlp couldn't read an album: \(result.error, privacy: .public)")
@@ -388,12 +388,19 @@ final class AlbumJob: @unchecked Sendable {
     /// The songs that the add wrote before a retry of it, which Delete during the retry leaves in the album.
     fileprivate var earlier: Set<Int> = []
 
-    init(link: String, quiet: Bool, into: URL? = nil, library: Bool = false, review: Bool = false) {
+    /// A sync of a playlist album, which adds only the songs that the album lacks. Nil for every other add.
+    let sync: AlbumSyncPlan?
+    /// The songs of the whole playlist, for a sync, before the ones that the album has were left out.
+    fileprivate(set) var listed: Int?
+    fileprivate var syncReported = false
+
+    init(link: String, quiet: Bool, into: URL? = nil, library: Bool = false, review: Bool = false, sync: AlbumSyncPlan? = nil) {
         self.link = link
         self.quiet = quiet
         self.into = into
         self.library = library
         self.review = review
+        self.sync = sync
         status = AlbumStatus(id: id, link: link)
     }
 }
@@ -462,9 +469,10 @@ private struct AlbumContext {
     /// Adds the album of a link after the albums that are being added already, into the synced folder or into
     /// `folder`, which is a folder of the library with `library`. A link that is being added into the same place gives
     /// the job that adds it.
-    func add(_ link: String, quiet: Bool = false, into folder: URL? = nil, library: Bool = false, review: Bool = false) -> AlbumJob {
+    @discardableResult
+    func add(_ link: String, quiet: Bool = false, into folder: URL? = nil, library: Bool = false, review: Bool = false, sync: AlbumSyncPlan? = nil) -> AlbumJob {
         if let running = jobs.values.first(where: { $0.link == link && $0.into == folder && !$0.status.done && !$0.cancelled }) { return running }
-        let job = AlbumJob(link: link, quiet: quiet, into: folder, library: library, review: review)
+        let job = AlbumJob(link: link, quiet: quiet, into: folder, library: library, review: review, sync: sync)
         // An album that was added is asked about for a while after, by a phone that was in the background.
         jobs = jobs.filter { Date().timeIntervalSince(finished[$0.key] ?? Date()) < 3600 }
         jobs[job.id] = job
@@ -518,6 +526,10 @@ private struct AlbumContext {
     private func update(_ job: AlbumJob, _ change: (inout AlbumStatus) -> Void) {
         change(&job.status)
         onChange(job)
+        if job.sync != nil, job.status.done, !job.syncReported {
+            job.syncReported = true
+            PlaylistSyncer.shared.ended(job)
+        }
     }
 
     private func end(_ job: AlbumJob, error: String? = nil) {
@@ -730,13 +742,30 @@ private struct AlbumContext {
         update(job) { _ in }
         guard !job.cancelled else { return halt(job) }
         guard let downloader = Downloader.find() else { return end(job, error: "Adding an album needs yt-dlp. Install it from the HUD with Open URL") }
-        let plan: AlbumPlan
+        var plan: AlbumPlan
         do {
-            plan = try await AlbumReader.plan(for: job.link, downloader: downloader)
+            // A synced playlist is listed whole, since the songs added to it come at its end.
+            plan = try await AlbumReader.plan(for: job.link, downloader: downloader, limit: job.sync == nil ? LinkParse.maxEntries : 5000)
         } catch {
             return end(job, error: error.localizedDescription)
         }
         guard !job.cancelled else { return halt(job) }
+        if let sync = job.sync {
+            job.listed = plan.songs.count
+            plan = sync.apply(to: plan)
+            log.info("a synced playlist has \(plan.songs.count) songs that the album lacks")
+            guard !plan.songs.isEmpty else {
+                job.plan = plan
+                update(job) {
+                    $0.title = plan.title
+                    $0.artist = plan.artist
+                    $0.folder = sync.relative
+                    $0.synced = true
+                    $0.list([])
+                }
+                return end(job)
+            }
+        }
         job.plan = plan
         Self.save(job) {
             $0.title = plan.title
@@ -744,7 +773,9 @@ private struct AlbumContext {
         }
         let root = job.into ?? destination()
         let folder: URL
-        if let root {
+        if let sync = job.sync {
+            folder = sync.folder
+        } else if let root {
             folder = root.appending(path: AlbumNames.folder(albumArtist: plan.artist, album: plan.title))
         } else {
             folder = downloads.appending(path: AlbumNames.downloadsFolder(albumArtist: plan.artist, album: plan.title))
@@ -755,7 +786,7 @@ private struct AlbumContext {
             $0.artist = plan.artist
             $0.total = plan.songs.count
             $0.synced = root != nil && job.into == nil
-            $0.folder = root != nil ? AlbumNames.folder(albumArtist: plan.artist, album: plan.title) : folder.lastPathComponent
+            $0.folder = job.sync?.relative ?? (root != nil ? AlbumNames.folder(albumArtist: plan.artist, album: plan.title) : folder.lastPathComponent)
             $0.progress = 0
         }
         log.info("adding an album of \(plan.songs.count) songs into \(root != nil ? "the synced folder" : "Downloads", privacy: .public)")
@@ -813,7 +844,9 @@ private struct AlbumContext {
             year = await NoiseblendMatch.shared.releaseYear(album: plan.title, artist: LyricsFinder.firstArtistName(plan.artist))
         }
         if year == nil, kind != .youtubePlaylist { year = AlbumNames.albumYear(downloaded.values.map { $0.info?.dates }) }
-        let art = await cover
+        var art = await cover
+        // The songs added to a synced album take the cover of its songs.
+        if job.sync != nil, let first = AlbumNames.songFiles(in: folder).first { art = await TagEdit.cover(of: first) ?? art }
         context.year = year
         context.art = art
         job.context = context

@@ -2038,6 +2038,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if TestFlags.has("--jump-selftest") { exit(JumpSelfTest.run()) }
         // The ✕ of downloads: songs of links, the queue, and Keep and Delete of albums, with a stand-in for yt-dlp.
         if TestFlags.has("--download-cancel-selftest") { DownloadCancelSelfTest.run() }
+        if TestFlags.has("--playlist-sync-selftest") { PlaylistSyncSelfTest.run() }
         // The duplicate finder on songs made in a temporary folder: copies, re-encodes, edits, other songs and the Trash.
         if TestFlags.has("--duplicates-selftest") { exit(DuplicatesSelfTest.run()) }
         // `--duplicates-scan <folder> [--duplicates-cache <folder>]`: the duplicates of a folder, without the app.
@@ -4348,6 +4349,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         filePlayer.onActivity = { [weak self] in self?.openActivity = $0 }
         MainActor.assumeIsolated {
             AlbumAdder.shared.onChange = { [weak self] in self?.albumChanged($0) }
+            PlaylistSyncer.shared.start()
             LinkAdder.shared.onActivity = { [weak self] in self?.linkActivity = $0 }
             LinkAdder.shared.onChange = { ActiveDownloads.shared.refreshLinks() }
             LinkAdder.shared.showInLibrary = { [weak self] in self?.showInLibrary($0) }
@@ -4432,6 +4434,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if self?.saveActivity == nil, case let .albumAdded(_, inDownloads, _) = self?.albumActivity, let folder = self?.albumShown?.folder {
                 if inDownloads { NSWorkspace.shared.activateFileViewerSelecting([folder]) } else { self?.showInLibrary(folder) }
+                self?.albumActivity = nil
+                return
+            }
+            if self?.saveActivity == nil, case .playlistSynced = self?.albumActivity, let folder = self?.albumShown?.folder {
+                self?.showInLibrary(folder)
                 self?.albumActivity = nil
                 return
             }
@@ -9111,6 +9118,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         } else if s.error != nil {
             albumActivity = .albumFailed(name: name)
+        } else if job.sync != nil {
+            let songs = (s.tracks ?? []).filter { $0.state == .done || $0.file != nil }.count
+            albumActivity = .playlistSynced(name: name, songs: songs)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                guard self?.albumShown === job, case .playlistSynced = self?.albumActivity else { return }
+                self?.albumActivity = nil
+            }
         } else {
             // An album that `muskey --add -o` wrote into a folder of its own is neither synced nor in Downloads.
             albumActivity = waits ? .albumWaiting(name: name) : .albumAdded(name: name, inDownloads: !s.synced && job.into == nil, inLibrary: s.skipped)
@@ -13204,6 +13218,7 @@ extension EnvironmentValues {
         ("pill-album-adding", .addingAlbum(name: "Harbour Lights", detail: "3 of 12", progress: 0.27, finished: 3)),
         ("pill-album-adding-first", .addingAlbum(name: "Harbour Lights", detail: "0 of 12", progress: 0.04)),
         ("pill-album-added", .albumAdded(name: "Harbour Lights", inDownloads: false)),
+        ("pill-playlist-synced", .playlistSynced(name: "Road Trip", songs: 2)),
         ("pill-album-downloads", .albumAdded(name: "Harbour Lights", inDownloads: true)),
         ("pill-album-in-library", .albumAdded(name: "Harbour Lights", inDownloads: false, inLibrary: 3)),
         ("pill-song-in-library", .songInLibrary(name: "Paper Lanterns")),
