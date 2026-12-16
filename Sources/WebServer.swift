@@ -459,7 +459,28 @@ private final class WebConnection: @unchecked Sendable {
     }
 
     private func finish(keepAlive: Bool) {
-        keepAlive ? receive() : close()
+        guard !keepAlive else { return receive() }
+        // A cancel right after the last send drops what TLS hasn't written yet, which cut a long answer to a client that
+        // asked for `Connection: close`. The final message ends the stream once the answer is written, and the connection
+        // is cancelled when the client has read it and closed its side, or after a few seconds.
+        connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
+        let timer = DispatchWorkItem { [weak self] in self?.close() }
+        idleTimer?.cancel()
+        idleTimer = timer
+        queue.asyncAfter(deadline: .now() + Self.linger, execute: timer)
+        drainUntilClosed()
+    }
+
+    /// How long a connection that answered its last request waits for the client to close it.
+    private static let linger: TimeInterval = 5
+
+    /// Reads and drops what the client still sends, until it closes the connection.
+    private func drainUntilClosed() {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] _, _, complete, error in
+            guard let self, !closed else { return }
+            if error != nil || complete { return close() }
+            drainUntilClosed()
+        }
     }
 
     private static func reason(_ status: Int) -> String {
