@@ -196,6 +196,8 @@ final class SongsState {
     var addingAlbum: AlbumAdding? {
         didSet { if addingAlbum != oldValue { keepAlbum(oldValue) } }
     }
+    /// Playlist links whose Sync with Playlist was turned on in the link row before the album was added.
+    var syncOnAdd: Set<URL> = []
     /// The album that the grid or the vinyl cabinet brings into view next, after it was added.
     var revealAlbumID: String?
     var nowPlaying: Song?
@@ -1293,6 +1295,7 @@ final class SongsState {
         addingAlbum?.status = status
         addingAlbum?.failed = status.error != nil
         guard status.error == nil, status.synced else { return }
+        if syncOnAdd.contains(url) { turnOnSync(url, status: status) }
         Task { await showAdded(url, status: status) }
     }
 
@@ -1399,6 +1402,58 @@ final class SongsState {
     var albumReminder: AlbumAdding? {
         guard let adding = addingAlbum, adding.failed, linkInQuery != adding.url else { return nil }
         return adding
+    }
+
+    // MARK: Synced playlist albums
+
+    /// The link row's Sync with Playlist: on for an album that syncs, and for one that will once Add Album added it.
+    func linkSyncs(_ url: URL) -> Bool {
+        syncOnAdd.contains(url) || PlaylistSyncs.shared.playlist(link: url.absoluteString) != nil
+    }
+
+    /// The link row's Sync with Playlist: sync turns on for the album once it is added, or at once after it was.
+    func setLinkSync(_ url: URL, on: Bool) {
+        Haptics.tick()
+        if on {
+            if let adding = addingAlbum, adding.url == url, adding.added, let status = adding.status {
+                turnOnSync(url, status: status)
+            } else {
+                syncOnAdd.insert(url)
+            }
+        } else {
+            syncOnAdd.remove(url)
+            if let entry = PlaylistSyncs.shared.playlist(link: url.absoluteString) { PlaylistSyncs.shared.turnOff(entry.link) }
+        }
+    }
+
+    /// Sync turns on for an album that Add Album added from a playlist, under the names and in the folder that the add
+    /// gave it.
+    private func turnOnSync(_ url: URL, status: AlbumStatus) {
+        syncOnAdd.remove(url)
+        guard status.synced, let folder = status.folder, let album = status.title else { return }
+        PlaylistSyncs.shared.turnOn(link: url.absoluteString, album: album, artist: status.artist ?? "", folder: folder)
+    }
+
+    /// Sync with Playlist in an album's More menu.
+    func setPlaylistSync(_ album: Album, on: Bool) {
+        Haptics.tick()
+        let syncs = PlaylistSyncs.shared
+        if on {
+            guard let link = album.playlistLink, let folder = album.muskeyFolder else { return }
+            syncs.turnOn(link: link, album: album.title, artist: album.artist, folder: folder)
+        } else if let entry = syncs.playlist(for: album) {
+            syncs.turnOff(entry.link)
+        }
+    }
+
+    /// The Sync button beside an album's artist, and its Retry. A pill says how the sync went.
+    func syncPlaylist(_ album: Album) {
+        guard let entry = PlaylistSyncs.shared.playlist(for: album), PlaylistSyncs.shared.activity[entry.link] == nil else { return }
+        Haptics.tap()
+        Task {
+            guard let text = await PlaylistSyncs.shared.syncNow(entry.link) else { return }
+            show(SongsToast(text: text))
+        }
     }
 
     /// Songs that are downloaded ahead of the one that plays. Each one takes seconds to a minute, and a whole playlist

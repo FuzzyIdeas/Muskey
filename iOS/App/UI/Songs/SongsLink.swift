@@ -77,6 +77,11 @@ struct SongsLinkSections: View {
                         SongsLinkEntryRow(entry: song, details: details, pasted: url, state: state)
                     } else {
                         SongsLinkListHeader(url: url, details: details, state: state)
+                        #if !APPSTORE
+                            if PlaylistFeed.playlistID(of: url.absoluteString) != nil, state.canAddAlbum(url) {
+                                SongsLinkSyncRow(url: url, state: state)
+                            }
+                        #endif
                         ForEach(Array((details.entries ?? []).enumerated()), id: \.offset) { index, entry in
                             SongsLinkEntryRow(entry: entry, details: details, number: index + 1, list: url, state: state)
                         }

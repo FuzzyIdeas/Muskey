@@ -352,6 +352,7 @@ struct SongsOpenAlbumHeader: View {
     var body: some View {
         HStack(spacing: 8) {
             SongsArtistPlay(album: album, state: state)
+            SongsPlaylistSyncButton(album: album, state: state)
             Spacer(minLength: 0)
             SongsAlbumActions(album: album, state: state)
         }
@@ -437,6 +438,7 @@ struct SongsAlbumActions: View {
                     model.keys.analyze(album.songs)
                 } label: { Label("Analyze Keys", systemImage: "waveform") }
             }
+            SongsPlaylistSyncToggle(album: album, state: state)
             Divider()
             if queueInMore {
                 Button { state.queueAlbum(album) } label: {
@@ -731,6 +733,7 @@ struct SongsAlbumTitle: View {
             }
             HStack(spacing: 8) {
                 SongsArtistPlay(album: album, state: state)
+                SongsPlaylistSyncButton(album: album, state: state)
                 Spacer(minLength: 0)
                 SongsAlbumActions(album: album, state: state, actions: Array(all.dropLast(raised)))
             }
