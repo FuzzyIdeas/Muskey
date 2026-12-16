@@ -422,7 +422,8 @@ final class PlayerLyricsTests: PlayerFaceTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Relative key'")).firstMatch.tap()
         waitFor { self.value("ring") == "C♯ minor, +12" }
         point(on: ring, slot: 0).press(forDuration: 1.0)
-        let reset = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reset key'")).firstMatch
+        // The menu's row, not the reset button under the record, which has the same name.
+        let reset = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reset key' AND identifier != 'resetKey'")).firstMatch
         XCTAssertTrue(reset.appears(within: 3))
         reset.tap()
         waitFor { self.value("ring") == "E major, 0" }
