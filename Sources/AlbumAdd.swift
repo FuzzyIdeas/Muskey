@@ -17,6 +17,11 @@ struct AlbumPlan {
         /// The song's page on Spotify for a Spotify album, which the file keeps in place of the video that it downloads
         /// from, as the link hotkey keeps a Spotify song's link.
         var page: String? = nil
+        /// The video's title and channel, which the language model names the song from, for a playlist whose videos
+        /// name their songs in any way. Nil for the songs of an album, which the site names.
+        var video: TitleModel.Video? = nil
+        /// The artist that the video names, nil when the album's artist stands in for it.
+        var videoArtist: String? = nil
     }
 
     var title: String
@@ -24,6 +29,8 @@ struct AlbumPlan {
     /// The addresses of the cover, the best first.
     var covers: [String]
     var songs: [Song]
+    /// The channel of the playlist, which is the album's artist when its songs share none.
+    var owner: String? = nil
 }
 
 // MARK: Reading an album
@@ -75,7 +82,9 @@ enum AlbumReader {
         let songs = listed.enumerated().map { index, item in
             AlbumPlan.Song(tags: AlbumTags(title: item.1.title, artist: item.1.artist ?? albumArtist, album: album.isEmpty ? "Unknown Album" : album,
                                            albumArtist: albumArtist, track: index + 1, tracks: listed.count),
-                           link: item.0.url, duration: item.0.duration)
+                           link: item.0.url, duration: item.0.duration,
+                           video: kind == .youtubePlaylist ? item.0.title.map { TitleModel.Video(title: $0, channel: item.0.uploader ?? item.0.channel) } : nil,
+                           videoArtist: item.1.artist)
         }
         let square = (page.thumbnails ?? []).filter { t in
             guard let width = t.width, let height = t.height, width > 0 else { return false }
@@ -83,7 +92,34 @@ enum AlbumReader {
         }.sorted { ($0.width ?? 0) > ($1.width ?? 0) }.map(\.url)
         let video = (listed.first?.0.id ?? listed.first.flatMap { URLComponents(string: $0.0.url ?? "")?.queryItems?.first { $0.name == "v" }?.value })
             .map { id in ["maxresdefault", "hq720", "sddefault", "hqdefault"].map { "https://i.ytimg.com/vi/\(id)/\($0).jpg" } } ?? []
-        return AlbumPlan(title: album.isEmpty ? "Unknown Album" : album, artist: albumArtist, covers: square + video, songs: songs)
+        return AlbumPlan(title: album.isEmpty ? "Unknown Album" : album, artist: albumArtist, covers: square + video, songs: songs,
+                         owner: page.uploader ?? page.channel)
+    }
+
+    /// The plan with the names that the language model reads from the titles of the playlist's videos. The album's
+    /// artist is taken again from the songs' artists, unless the album has one already, as a synced playlist does.
+    static func named(_ plan: AlbumPlan, keepingArtist: Bool) async -> AlbumPlan {
+        let asked = plan.songs.indices.filter { plan.songs[$0].video != nil }
+        guard !asked.isEmpty else { return plan }
+        let answers = await TitleModel.names(for: asked.compactMap { plan.songs[$0].video })
+        var plan = plan
+        var answered = Set<Int>()
+        for (index, names) in zip(asked, answers) {
+            guard let names else { continue }
+            plan.songs[index].tags.title = names.title
+            plan.songs[index].videoArtist = names.artist
+            answered.insert(index)
+        }
+        guard !answered.isEmpty else { return plan }
+        if !keepingArtist {
+            plan.artist = AlbumNames.albumArtist(plan.songs.map(\.videoArtist), owner: plan.owner)
+            for index in plan.songs.indices { plan.songs[index].tags.albumArtist = plan.artist }
+        }
+        // The songs without an artist of their own take the album's artist, which can be another one now.
+        for index in plan.songs.indices where answered.contains(index) || (!keepingArtist && plan.songs[index].videoArtist == nil) {
+            plan.songs[index].tags.artist = plan.songs[index].videoArtist ?? plan.artist
+        }
+        return plan
     }
 
     /// The album of a Spotify link, named as on Spotify, in Spotify's order. The songs have no pages yet.
@@ -773,6 +809,12 @@ private struct AlbumContext {
                 }
                 return end(job)
             }
+        }
+        // The language model names the songs of a playlist, whose videos name them in any way, before they are matched
+        // with the library and their files are named.
+        if plan.songs.contains(where: { $0.video != nil }) {
+            plan = await AlbumReader.named(plan, keepingArtist: job.sync != nil)
+            guard !job.cancelled else { return halt(job) }
         }
         job.plan = plan
         Self.save(job) {

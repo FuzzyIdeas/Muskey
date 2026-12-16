@@ -936,6 +936,13 @@ final class LinkDownload: NSObject, URLSessionDownloadDelegate {
         return FilePlayer.Song(path: "", title: SongName.title(title), artist: info.song.artist)
     }
 
+    /// Asks the language model about the page's title while the song downloads, so that its answer is ready, or
+    /// nearly, by the time the song is named.
+    static func askModel(_ json: String) {
+        guard let video = (try? JSONDecoder().decode(PageInfo.self, from: Data(json.utf8)))?.video else { return }
+        Task.detached(priority: .utility) { _ = await TitleModel.names(for: video) }
+    }
+
     /// yt-dlp downloads the audio alone, in a format that AVFoundation plays. With ffmpeg, it converts any audio to
     /// M4A. The link comes after `--`, so a link can't pass options, and no config file is read. Of a link that is only
     /// a list, like a playlist or a YouTube search for a Spotify song, only the first song downloads.
@@ -987,7 +994,9 @@ final class LinkDownload: NSObject, URLSessionDownloadDelegate {
                     pending.removeSubrange(pending.startIndex ... end)
                     lastLine = Date()
                     if line.hasPrefix(Self.titleTag) {
-                        self.title = Self.named(String(line.dropFirst(Self.titleTag.count)))
+                        let json = String(line.dropFirst(Self.titleTag.count))
+                        self.title = Self.named(json)
+                        Self.askModel(json)
                         self.onProgress(.downloading, self.title, nil)
                     } else if line.hasPrefix(Self.convertTag) {
                         // The download is whole: ffmpeg takes the audio out of it, and then Muskey writes its M4A.
@@ -1082,7 +1091,7 @@ final class LinkDownload: NSObject, URLSessionDownloadDelegate {
         // Read apart from the names, so a date of an unexpected type never loses the title and the cover.
         song.dates = infoData.flatMap(PageDates.read)
         if let info {
-            let named = info.song
+            let named = await info.namedSong()
             song.title = named.title.map(SongName.title)
             song.artist = named.artist
             song.album = info.album
@@ -1150,6 +1159,19 @@ final class LinkDownload: NSObject, URLSessionDownloadDelegate {
             guard let title else { return (nil, nil) }
             let named = AlbumNames.song(title: title, channel: uploader ?? channel)
             return (named.title, named.artist)
+        }
+
+        /// The video for the language model, nil when the site names the track and the artist.
+        var video: TitleModel.Video? {
+            guard let title, !title.isEmpty else { return nil }
+            let video = TitleModel.Video(title: title, channel: uploader ?? channel, track: track, artist: artist)
+            return video.named ? nil : video
+        }
+
+        /// The names that the language model reads from the title when it answers in time, `song` otherwise.
+        func namedSong() async -> (title: String?, artist: String?) {
+            if let video, let names = await TitleModel.names(for: video) { return (names.title, names.artist) }
+            return song
         }
 
         /// `Artist - Topic`, `ArtistVEVO` and `Artist Official` name the artist.
