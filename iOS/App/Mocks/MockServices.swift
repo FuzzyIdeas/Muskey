@@ -51,6 +51,12 @@ enum MockServices {
             model.dockOpen = true
         default: break
         }
+        // `--songs=N` keeps only the first N songs of the iPhone and none of the Mac's, for a library that just started.
+        if let count = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--songs=") }).flatMap({ Int($0.dropFirst(8)) }) {
+            model.library.localSongs = Array(model.library.localSongs.prefix(count))
+            model.library.macSongs = []
+            (model.mac as? MockMac)?.songList = []
+        }
         if ProcessInfo.processInfo.arguments.contains("--synced-folder") { syncedFolder(model) }
         if ProcessInfo.processInfo.arguments.contains("--shelves") { shelves(model) }
         MockPlaylistSync.setUp(model)

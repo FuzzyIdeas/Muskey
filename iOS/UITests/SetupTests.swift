@@ -255,11 +255,15 @@ final class LiveSetupTests: XCTestCase {
         // Time for the log to show that browsing waits.
         RunLoop.current.run(until: Date().addingTimeInterval(3))
         app.buttons["setup-skip"].tap()
-        let controls = app.buttons["songs-controls"]
-        XCTAssertTrue(controls.waitForExistence(timeout: 10))
+        // A new install has no songs, so Settings shows from the start, without the glass button.
+        let settings = app.buttons["Settings"]
+        if !settings.waitForExistence(timeout: 10) {
+            let controls = app.buttons["songs-controls"]
+            XCTAssertTrue(controls.waitForExistence(timeout: 5))
+            controls.tap()
+        }
         RunLoop.current.run(until: Date().addingTimeInterval(3))
-        controls.tap()
-        app.buttons["Settings"].tap()
+        settings.tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
         let pair = app.buttons["Pair a Mac"]
         XCTAssertTrue(pair.waitForExistence(timeout: 3))

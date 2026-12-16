@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The songs face's controls in one Liquid Glass button at the bottom right, beside the playing record, with Record
-/// beside it at all times. A tap grows Search and Settings out of it, and over the vinyl cabinet the album order (with
+/// beside it at all times. With fewer than five songs, Search and Settings show from the start, since the songs leave
+/// the bottom of the face free, and the button isn't there. Otherwise a tap grows Search and Settings out of it, and over the vinyl cabinet the album order (with
 /// Shuffle in Smart and Random) above them, with the glass morphing between the shapes. Search turns into the search
 /// bar at the bottom, which rides over the keyboard.
 /// The Mac and its pairing live in Settings, and the button gets a red dot while the Mac doesn't answer or refuses the
@@ -52,7 +53,8 @@ struct SongsFloatingControls: View {
     // MARK: Controls
 
     private var controls: some View {
-        let open = state.controlsOpen
+        let pinned = state.controlsPinned
+        let open = state.controlsOpen || pinned
         return VStack(alignment: .trailing, spacing: Self.spacing) {
             if open, riffle, state.path.isEmpty {
                 HStack(spacing: Self.spacing) {
@@ -69,7 +71,8 @@ struct SongsFloatingControls: View {
                 // Always beside the toggle, so recording is one tap away and the button never moves when the others
                 // grow out.
                 if model.studio != nil { recordButton }
-                toggle
+                // Nothing to hide while the controls stay open for a few songs.
+                if !pinned { toggle }
             }
         }
     }

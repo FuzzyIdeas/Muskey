@@ -22,7 +22,8 @@ class SongsFaceTestCase: XCTestCase {
     func launch(_ scenario: String, _ extra: [String] = []) {
         app = XCUIApplication.mock(["--scenario=\(scenario)"] + extra)
         app.launch()
-        XCTAssertTrue(controls.appears(within: 8))
+        // With fewer than five songs, Search shows from the start in place of the glass button.
+        XCTAssertTrue(poll(8) { self.controls.exists || self.app.buttons["songs-search"].exists })
         // Scenarios with nothing playing open on the player face. Right after launch the glass button can exist before
         // it takes a touch, so the Songs button is only tapped once the player face shows.
         if poll(3, { self.songsFaceUp || self.songsButtonHittable }), !songsFaceUp {

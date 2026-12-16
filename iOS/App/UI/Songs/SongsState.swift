@@ -225,6 +225,12 @@ final class SongsState {
     var path: [FolderRef] = []
     /// The glass button at the bottom right shows its controls.
     var controlsOpen = false
+    /// The library has so few songs that Search and Settings show from the start, without a tap on the glass button:
+    /// the songs leave the bottom of the face free. On the top level only, and not while searching.
+    var controlsPinned: Bool {
+        path.isEmpty && !searching && model.library.visibleSongs.count < Self.fewSongs
+    }
+    static let fewSongs = 5
     /// The search bar at the bottom is open, which it also is while the query has text.
     var searching = false
     /// Rows whose swipe buttons show, by row and edge. The record and the glass button at the bottom right fade out

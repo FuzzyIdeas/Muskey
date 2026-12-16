@@ -22,13 +22,15 @@ final class LiveLinkTests: XCTestCase {
         app = XCUIApplication()
         app.launch()
         let controls = app.buttons["songs-controls"]
-        XCTAssertTrue(controls.waitForExistence(timeout: 10))
-        if !controls.isHittable, app.buttons["Songs"].exists {
+        let searchButton = app.buttons["songs-search"]
+        // A library of fewer than five songs shows Search from the start, without the glass button.
+        XCTAssertTrue(poll(10) { controls.exists || searchButton.exists })
+        if !controls.isHittable, !searchButton.isHittable, app.buttons["Songs"].exists {
             app.buttons["Songs"].tap()
             RunLoop.current.run(until: Date().addingTimeInterval(0.7))
         }
-        controls.tap()
-        app.buttons["songs-search"].tap()
+        if !searchButton.exists { controls.tap() }
+        searchButton.tap()
         let search = app.textFields["search"]
         XCTAssertTrue(search.waitForExistence(timeout: 3))
         search.typeText("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
