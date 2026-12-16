@@ -1439,8 +1439,7 @@ final class SongsState {
         Haptics.tick()
         let syncs = PlaylistSyncs.shared
         if on {
-            guard let link = album.playlistLink, let folder = album.muskeyFolder else { return }
-            syncs.turnOn(link: link, album: album.title, artist: album.artist, folder: folder)
+            syncs.turnOn(album)
         } else if let entry = syncs.playlist(for: album) {
             syncs.turnOff(entry.link)
         }

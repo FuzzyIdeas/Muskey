@@ -107,6 +107,24 @@ final class PlaylistSyncs {
         Task { _ = await run(link) { await self.firstSync(link) } }
     }
 
+    /// Sync with Playlist in an album's More menu. The names come from the tags of the album's first file, because
+    /// the library lists an album of several artists under each song's artist, and its new songs need the album
+    /// artist that its files have.
+    func turnOn(_ album: Album) {
+        guard let link = album.playlistLink, let folder = album.muskeyFolder else { return }
+        Task {
+            let tags = await Self.albumTags(in: Library.folder.appending(path: folder))
+            let artist = [tags?.albumArtist, tags?.artist].compactMap { $0 }.first { !$0.isEmpty } ?? album.artist
+            let name = tags?.album.flatMap { $0.isEmpty ? nil : $0 } ?? album.title
+            turnOn(link: link, album: name, artist: artist, folder: folder)
+        }
+    }
+
+    nonisolated static func albumTags(in folder: URL) async -> TagEdit.Tags? {
+        guard let file = AlbumNames.songFiles(in: folder).first else { return nil }
+        return try? await TagEdit.read(file)
+    }
+
     /// Sync with Playlist turned off: a sync that runs on the iPhone stops, and the Mac is told.
     func turnOff(_ link: String) {
         running[link]?.cancel()

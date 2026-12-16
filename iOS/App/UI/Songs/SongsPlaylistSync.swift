@@ -19,6 +19,9 @@ struct SongsPlaylistSyncButton: View {
             HStack(spacing: 8) {
                 Button { state.syncPlaylist(album) } label: { label(activity, failed: failed) }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Sync with Playlist")
+                    .accessibilityValue(value(activity))
+                    .accessibilityIdentifier("album-sync")
                     .overlay(alignment: .topTrailing) {
                         if failed {
                             Button { syncs.dismissFailure(link) } label: {
@@ -36,9 +39,6 @@ struct SongsPlaylistSyncButton: View {
                             .accessibilityIdentifier("album-sync-dismiss")
                         }
                     }
-                    .accessibilityLabel("Sync with Playlist")
-                    .accessibilityValue(value(activity))
-                    .accessibilityIdentifier("album-sync")
                 if failed {
                     SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText, height: 26) { state.syncPlaylist(album) }
                         .accessibilityIdentifier("album-sync-retry")

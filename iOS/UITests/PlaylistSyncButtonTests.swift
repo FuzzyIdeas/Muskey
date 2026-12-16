@@ -9,8 +9,9 @@ final class PlaylistSyncButtonTests: SongsFaceTestCase {
         let more = reveal(app.buttons["album-more"])
         XCTAssertFalse(app.buttons["album-sync"].exists, "sync is off")
         more.tap()
-        // A toggle in a menu shows as a button or a switch, depending on the system.
-        let toggle = app.descendants(matching: .any)["Sync with Playlist"].firstMatch
+        // A toggle in a menu shows as a button or a switch, and keeps its label but not always its identifier.
+        let toggle = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == 'album-playlist-sync' OR label == 'Sync with Playlist'")).firstMatch
         XCTAssertTrue(toggle.appears(within: 3))
         shot("playlist-sync-menu")
         toggle.tap()

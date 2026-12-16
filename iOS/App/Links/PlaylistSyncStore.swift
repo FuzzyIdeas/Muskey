@@ -112,7 +112,7 @@ struct PlaylistSyncStore: Codable, Equatable, Sendable {
             var entry = remote
             if let local = playlist(remote.link) {
                 entry.videos = Self.union(remote.videos, local.videos)
-                // The Mac's sync of a whole playlist records only when it listed it, so both of its times count.
+                // A Mac that last listed the playlist, without reading its feed after, checked it then.
                 if local.by == Self.iPhone, (local.checked ?? 0) > Self.lastCheck(remote) {
                     entry.error = local.error
                     entry.added = local.added
