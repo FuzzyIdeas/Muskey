@@ -679,6 +679,10 @@ final class Player {
     /// How far the download of the Instruments model got, from 0 to 1, while it downloads for the first separation on
     /// this device. It shows as `stemsState`'s progress, as a Mac's does.
     private(set) var modelDownload: Double?
+    /// The song's separation began with the download of the Instruments model, which fills the first part of its
+    /// progress, so that the ring keeps going forward when the separation starts after it.
+    private var startedWithDownload = false
+    private static let downloadShare = 0.25
     /// How far the separation got toward the moment that the changed instruments are heard, from 0 to 1, while the
     /// instruments are separated: the stems that the restart waits for, or a Mac's progress when it gets there first.
     private(set) var separationProgress: Double?
@@ -744,6 +748,7 @@ final class Player {
         restartsFromBeginning = false
         model?.stopMacStems()
         macStems = nil
+        startedWithDownload = modelDownload != nil
         stemsState = .none
         let remembered = memory[song] ?? SongMemory()
         semitones = remembered.semitones
@@ -1136,6 +1141,7 @@ final class Player {
     func setModelDownload(_ progress: Double?) {
         guard modelDownload != progress else { return }
         modelDownload = progress
+        if progress != nil { startedWithDownload = true }
         refresh()
     }
 
@@ -1329,7 +1335,7 @@ final class Player {
         if streaming, keyPending, let key = model?.macPlayback?.key.flatMap(MusicKey.init) { keyFound(key) }
         // A Mac that separates, also after the iPhone failed and the retry went to the Mac, or the Instruments model
         // that downloads before the iPhone separates.
-        if let waiting = macStems ?? modelDownload {
+        if let waiting = macStems ?? modelDownload.map({ $0 * Self.downloadShare }) {
             switch stemsState {
             case .none, .failed: stemsState = .separating(progress: waiting)
             case .separating, .ready: break
@@ -1337,7 +1343,10 @@ final class Player {
         }
         var progress: Double?
         if case let .separating(whole) = stemsState {
-            progress = streaming ? whole : max(engine.stemsWaitProgress ?? whole, macStems ?? modelDownload ?? 0)
+            progress = streaming ? whole : max(engine.stemsWaitProgress ?? whole, macStems ?? 0)
+            if !streaming, startedWithDownload, let separated = progress {
+                progress = modelDownload.map { $0 * Self.downloadShare } ?? Self.downloadShare + (1 - Self.downloadShare) * separated
+            }
         }
         if progress != separationProgress { separationProgress = progress }
         if separated, let song { model?.voice.stemsReady(for: song) }
