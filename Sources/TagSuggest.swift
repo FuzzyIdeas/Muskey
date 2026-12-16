@@ -153,9 +153,14 @@ enum TagSuggest {
                 title = named.title
                 if artist.isEmpty { artist = named.artist ?? "" }
             }
-            guard !title.isEmpty, let names = await TitleModel.suggestion(for: TitleModel.Video(title: title, channel: artist.isEmpty ? nil : artist))
-            else { return nil }
-            return (names.title, names.artist)
+            guard !title.isEmpty else { return nil }
+            if let names = await TitleModel.suggestion(for: TitleModel.Video(title: title, channel: artist.isEmpty ? nil : artist)) {
+                return (names.title, names.artist)
+            }
+            // The rules that name a download when the model's answer was refused, so a wand still tidies the title.
+            let song = AlbumNames.song(title: title, channel: artist.isEmpty ? nil : artist)
+            guard !song.title.isEmpty, song.title != title || (song.artist ?? "") != artist else { return nil }
+            return (song.title, song.artist)
         #endif
     }
 
