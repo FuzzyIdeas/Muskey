@@ -254,8 +254,8 @@ extension AppModel {
 /// for and its size, and nothing is downloaded until Download is pressed.
 struct ModelRequest: Identifiable {
     let kind: ModelKind
-    let accept: @MainActor () -> Void
-    let decline: @MainActor () -> Void
+    var accept: @MainActor () -> Void = {}
+    var decline: @MainActor () -> Void = {}
 
     var id: String { kind.rawValue }
     var title: String { "Download the \(kind.longName) (\(kind.megabytes) MB)?" }

@@ -47,7 +47,8 @@ struct RootView: View {
 
     var body: some View {
         pages
-        // The recording screen asks from its own alert while it covers the faces.
+        // Not while the recording screen covers the faces: SwiftUI would close the screen to show the alert. A
+        // recording session asks from its own alert.
         .modelRequestAlert(shown: !recordingShown)
         // Record on the songs face opens the recording screen over both faces, and stays open while an iPad's window
         // changes from one layout to the other.
@@ -55,7 +56,6 @@ struct RootView: View {
                                               set: { if !$0 { model.recordingScreen = false } })) {
             if let studio = model.studio {
                 RecordingScreen(studio: studio)
-                    .modelRequestAlert(shown: true)
                     .environment(model)
                     .testAnimationsOff()
             }

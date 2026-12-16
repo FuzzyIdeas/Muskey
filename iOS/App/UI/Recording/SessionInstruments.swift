@@ -80,7 +80,7 @@ struct SessionInstrumentsRow: View {
                 failure
             case .modelMissing:
                 capsule("Download", identifier: "session-instruments") {
-                    model.modelRequest = ModelRequest(kind: .instruments, accept: { downloadModel() }, decline: {})
+                    model.modelRequest = ModelRequest(kind: .instruments, accept: { downloadModel() })
                 }
                     .accessibilityLabel("Download instruments separation model")
             case .idle where heard.isEmpty:
