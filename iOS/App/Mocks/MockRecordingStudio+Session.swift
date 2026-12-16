@@ -88,12 +88,21 @@ extension MockRecordingStudio {
     func partName(_ range: ClosedRange<TimeInterval>) -> String? { StudioSound.partName(range, names: names) }
 
     func play(only ranges: [ClosedRange<TimeInterval>], from time: TimeInterval?) {
+        play(ranges, kept: false, repeats: false, from: time)
+    }
+
+    func playKept(from time: TimeInterval?) {
+        let now = StudioSound.keptPlay(kept: kept, loop: loop)
+        play(now.ranges, kept: true, repeats: now.repeats, from: time)
+    }
+
+    private func play(_ ranges: [ClosedRange<TimeInterval>], kept: Bool, repeats: Bool, from time: TimeInterval?) {
         let ranges = ranges.filter { $0.upperBound > $0.lowerBound }.sorted { $0.lowerBound < $1.lowerBound }
         guard let first = ranges.first else { return }
         if state == .recording || state == .preRoll { pause() }
         var start = first.lowerBound
         if let time, let range = ranges.first(where: { time < $0.upperBound }) { start = max(time, range.lowerBound) }
-        playRanges = ranges
+        rangePlay = (ranges, kept, repeats)
         anchor = start
         startPlaying()
     }

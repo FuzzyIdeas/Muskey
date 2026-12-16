@@ -253,6 +253,10 @@ protocol RecordingStudio: AnyObject, Observable, SessionAlbumStudio {
     /// Plays only `ranges` (sorted) one after the other, without the time between them, and stops at the end of the
     /// last one: from `time` when it is inside one of them or before one, from the start of the first one otherwise.
     func play(only ranges: [ClosedRange<TimeInterval>], from time: TimeInterval?)
+    /// Plays the kept parts as `play(only:from:)` does, and with a loop only the kept time inside it, over and over (the
+    /// whole loop when none of it is kept). What plays changes with the edits and the loop while it plays: a playhead
+    /// in time that is no longer kept moves on to the next kept part.
+    func playKept(from time: TimeInterval?)
 
     // MARK: Transport
 

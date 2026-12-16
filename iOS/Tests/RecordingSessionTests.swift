@@ -347,6 +347,111 @@ final class RecordingSessionTests: XCTestCase {
         studio.pause()
     }
 
+    /// The loudest sample of each block rendered over `seconds`, while the studio plays.
+    private func peaks(_ studio: LiveRecordingStudio, seconds: Double) -> [Float] {
+        var peaks: [Float] = []
+        for _ in 0 ..< Int(seconds * rate) / block where studio.state == .playing {
+            let (_, samples) = studio.manualRender(block)
+            peaks.append(samples.map(abs).max() ?? 0)
+        }
+        return peaks
+    }
+
+    /// A recording of three parts told apart by their loudness, with the first and the last kept.
+    private func keptRecording() async throws -> (LiveRecordingStudio, UUID) {
+        let studio = await makeStudio()
+        record(studio, [(2, 0.6), (2, 0.2), (2, 0.35)])
+        let lane = try XCTUnwrap(studio.lanes.first?.id)
+        studio.setPart(of: lane, 0 ... 6, kept: false)
+        studio.setPart(of: lane, 0 ... 2, kept: true)
+        studio.setPart(of: lane, 4 ... 6, kept: true)
+        assertRanges(studio.kept, [0 ... 2, 4 ... 6])
+        return (studio, lane)
+    }
+
+    func testAnEndMovedWhilePlayingSkipsTheTimeLeftOut() async throws {
+        let (studio, lane) = try await keptRecording()
+        studio.playKept(from: 0)
+        XCTAssertEqual(studio.state, .playing)
+        XCTAssertTrue(peaks(studio, seconds: 1).allSatisfy { $0 > 0.5 }, "the first part plays")
+        // The end of the first part moves before the playhead: playback goes on at the next kept part.
+        studio.moveEdge(of: lane, part: 0 ... 2, start: false, to: 0.5)
+        let after = peaks(studio, seconds: 4)
+        XCTAssertEqual(studio.state, .paused, "playback stops after the last part")
+        XCTAssertEqual(Double(after.count * block) / rate, 2, accuracy: 0.1, "only the last part plays")
+        XCTAssertEqual(after.dropFirst().filter { $0 > 0.5 }.count, 0, "the time left out never plays: \(after.prefix(8))")
+    }
+
+    func testASeekIntoTimeLeftOutWhilePlayingGoesOnAtTheNextPart() async throws {
+        let (studio, lane) = try await keptRecording()
+        studio.playKept(from: 0)
+        _ = peaks(studio, seconds: 0.2)
+        studio.moveEdge(of: lane, part: 0 ... 2, start: false, to: 1)
+        studio.seek(to: 1.5)
+        let after = peaks(studio, seconds: 0.5)
+        XCTAssertEqual(after.dropFirst().filter { $0 > 0.5 }.count, 0, "the playhead skips 1 to 2 s: \(after.prefix(8))")
+        XCTAssertEqual(studio.position, 4.5, accuracy: 0.05)
+        studio.pause()
+    }
+
+    func testTheLoopPlaysItsKeptTimeOverAndOver() async throws {
+        let (studio, lane) = try await keptRecording()
+        studio.loop = 1 ... 5
+        studio.playKept(from: 0)
+        // The kept time inside the loop: 1 to 2 s and 4 to 5 s, again and again.
+        let looped = peaks(studio, seconds: 6)
+        XCTAssertEqual(studio.state, .playing, "the loop never ends")
+        XCTAssertEqual(Double(looped.filter { $0 > 0.5 }.count * block) / rate, 3, accuracy: 0.2, "three passes of 1 to 2 s")
+        XCTAssertEqual(looped.filter { $0 > 0.1 && $0 < 0.25 }.count, 0, "the part left out never plays")
+        // A loop over time that is all left out plays whole.
+        studio.loop = 2.5 ... 3.5
+        let middle = peaks(studio, seconds: 2)
+        XCTAssertEqual(studio.state, .playing)
+        XCTAssertGreaterThan(middle.dropFirst(2).filter { $0 > 0.1 && $0 < 0.25 }.count, middle.count / 2)
+        // Without the loop, playback goes on to the end of the kept parts and stops.
+        studio.loop = nil
+        _ = peaks(studio, seconds: 5)
+        XCTAssertEqual(studio.state, .paused)
+        // Nothing kept while playing: playback stops.
+        studio.playKept(from: 0)
+        XCTAssertEqual(studio.state, .playing)
+        studio.setPart(of: lane, 0 ... 6, kept: false)
+        XCTAssertEqual(studio.state, .paused)
+    }
+
+    func testRepeatingRangesWrapAndEmptyOnesEnd() {
+        let transport = StudioTransport(rate: rate)
+        transport.schedule(StudioProgram(generation: 1, running: true, start: 0, loop: nil, stopAt: 100, ranges: [0 ..< 100], repeats: true,
+                                         lanes: [], clips: []))
+        transport.render(nil, count: 512, host: 0)
+        XCTAssertFalse(transport.position.ended)
+        XCTAssertEqual(transport.position.pass, 5)
+        XCTAssertEqual(transport.position.frame, 12)
+        // Ranges that hold no frames end playback instead of looping forever.
+        transport.schedule(StudioProgram(generation: 2, running: true, start: 0, loop: nil, stopAt: 10, ranges: [10 ..< 10], repeats: true,
+                                         lanes: [], clips: []))
+        transport.render(nil, count: 512, host: 0)
+        XCTAssertTrue(transport.position.ended)
+        // New ranges that leave out the frame playing: it moves on to the next one, in the same generation.
+        transport.schedule(StudioProgram(generation: 3, running: true, start: 0, loop: nil, stopAt: 2000, ranges: [0 ..< 1000], lanes: [],
+                                         clips: []))
+        transport.render(nil, count: 100, host: 0)
+        transport.schedule(StudioProgram(generation: nil, running: true, start: 0, loop: nil, stopAt: 2000, ranges: [0 ..< 50, 500 ..< 1000],
+                                         lanes: [], clips: []))
+        transport.render(nil, count: 10, host: 0)
+        XCTAssertEqual(transport.position.frame, 510)
+        XCTAssertEqual(transport.position.generation, 3)
+    }
+
+    func testKeptPlayInsideTheLoop() {
+        let kept: [ClosedRange<Double>] = [0 ... 2, 4 ... 6]
+        XCTAssertEqual(StudioSound.keptPlay(kept: kept, loop: nil).ranges, kept)
+        XCTAssertFalse(StudioSound.keptPlay(kept: kept, loop: nil).repeats)
+        XCTAssertEqual(StudioSound.keptPlay(kept: kept, loop: 1 ... 5).ranges, [1 ... 2, 4 ... 5])
+        XCTAssertTrue(StudioSound.keptPlay(kept: kept, loop: 1 ... 5).repeats)
+        XCTAssertEqual(StudioSound.keptPlay(kept: kept, loop: 2.5 ... 3).ranges, [2.5 ... 3], "a loop over time left out plays whole")
+    }
+
     func testKindsJoinsAndNamesAreSaved() async throws {
         let studio = await makeStudio()
         record(studio, [(35, 0.6), (12, 0.2), (35, 0.6)])

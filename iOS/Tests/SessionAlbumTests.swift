@@ -1,4 +1,5 @@
 @testable import Muskey
+import AVFoundation
 import XCTest
 
 /// The album made of a long recording: the rows of Export, the files it writes and their tags, and the Sessions shelf.
@@ -238,5 +239,31 @@ final class SessionAlbumTests: XCTestCase {
         let saved = try XCTUnwrap(RecordingProjectFile.load(folders.project(try XCTUnwrap(UUID(uuidString: studio.recordingID ?? "")))))
         XCTAssertEqual(saved.album?.tracks.count, 1)
         XCTAssertFalse(saved.state.lanes.isEmpty)
+    }
+
+    func testSaveWritesOnlyTheTimeThatAMovedEndLeavesEnabled() async throws {
+        let studio = LiveRecordingStudio(output: .manual, folders: folders)
+        await studio.startup?.value
+        studio.preRoll = 0
+        record(studio, [(30, 0.6), (20, 0.2), (30, 0.6)])
+        await studio.settleSound()
+        let lane = try XCTUnwrap(studio.lanes.first?.id)
+        let first = try XCTUnwrap(studio.kept.first)
+        XCTAssertEqual(first.upperBound - first.lowerBound, 30, accuracy: 1, "\(studio.kept)")
+        // The end of the first jam moves 10 seconds in, as a handle does.
+        studio.moveEdge(of: lane, part: first, start: false, to: first.upperBound - 10)
+        let rows = studio.exportRows()
+        XCTAssertEqual(rows.first?.parts.last?.upperBound ?? 0, first.upperBound - 10, accuracy: 0.01, "\(rows)")
+        let album = try await studio.exportAlbum(SessionExportRequest(name: "Moved end", rows: rows, sleeve: SessionSleeve(style: .stripes, seed: 1),
+                                                                      cover: nil, place: nil, photos: [],
+                                                                      format: SessionFormat(codec: .alac, kbps: 192))) { _, _ in }
+        let track = root.appending(path: album.folder).appending(path: album.tracks[0].file)
+        let file = try AVAudioFile(forReading: track)
+        XCTAssertEqual(Double(file.length) / file.processingFormat.sampleRate, first.upperBound - first.lowerBound - 10, accuracy: 0.1)
+        // The recording in Recordings holds only the enabled time too.
+        let saved = try await studio.save(name: "Moved end")
+        let whole = try AVAudioFile(forReading: saved)
+        let kept = studio.kept.reduce(0) { $0 + $1.upperBound - $1.lowerBound }
+        XCTAssertEqual(Double(whole.length) / whole.processingFormat.sampleRate, kept, accuracy: 0.1, "\(studio.kept)")
     }
 }

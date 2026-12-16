@@ -226,9 +226,24 @@ final class SessionState {
         guard let current = drag else { return }
         drag = nil
         let edge = current.start ? current.region.lowerBound : current.region.upperBound
-        guard current.time != edge, let lane, !pinchedLately else { return }
-        studio.moveEdge(of: lane, part: current.region, start: current.start, to: current.time)
+        guard current.time != edge, !pinchedLately else { return }
+        moveEdge(of: current.region, start: current.start, to: current.time)
         loupe = .part(start: current.start, time: current.time)
+    }
+
+    /// Moves an end of an enabled part. An end of the loop on that end moves with it, so a looped part loops as it is
+    /// now.
+    func moveEdge(of region: ClosedRange<Double>, start: Bool, to time: Double) {
+        guard let lane else { return }
+        let edge = start ? region.lowerBound : region.upperBound
+        if let loop = studio.loop {
+            if start, abs(loop.lowerBound - edge) < 1e-6, time < loop.upperBound {
+                studio.loop = time ... loop.upperBound
+            } else if !start, abs(loop.upperBound - edge) < 1e-6, time > loop.lowerBound {
+                studio.loop = loop.lowerBound ... time
+            }
+        }
+        studio.moveEdge(of: lane, part: region, start: start, to: time)
     }
 
     /// Picks up an end of the range.
@@ -458,7 +473,9 @@ final class SessionState {
 
     // MARK: Playing
 
-    func togglePlay(kept: [ClosedRange<Double>]) {
+    /// Play plays the enabled parts as they are while they play, or everything with Play disabled parts. With a loop,
+    /// it plays the loop over and over.
+    func togglePlay() {
         if studio.state == .playing {
             studio.pause()
             playing = nil
@@ -468,9 +485,8 @@ final class SessionState {
             studio.play()
             playing = .all
         } else {
-            guard !kept.isEmpty else { return }
-            studio.play(only: kept, from: studio.position)
-            playing = .enabled
+            studio.playKept(from: studio.position)
+            playing = studio.state == .playing ? .enabled : nil
         }
     }
 
@@ -486,19 +502,41 @@ final class SessionState {
         playing = .track(track.id)
     }
 
-    func play(from time: Double, kept: [ClosedRange<Double>]) {
+    func play(from time: Double) {
         Haptics.tap()
         if studio.state == .playing { studio.pause() }
         studio.seek(to: time)
         playing = nil
-        togglePlay(kept: kept)
+        togglePlay()
+    }
+
+    func looped(_ part: RecordingAnalysis.Piece) -> Bool {
+        guard let loop = studio.loop else { return false }
+        return abs(loop.lowerBound - part.range.lowerBound) < 1e-6 && abs(loop.upperBound - part.range.upperBound) < 1e-6
+    }
+
+    /// Loop part: the loop is the part, and the part plays over and over, from the playhead when it plays inside the
+    /// part, from the part's start otherwise. On a part that loops, the loop goes and playback goes on.
+    func loop(part: RecordingAnalysis.Piece) {
+        Haptics.tap()
+        guard !looped(part) else {
+            studio.loop = nil
+            return
+        }
+        let position = studio.position
+        let inside = studio.state == .playing && part.range.lowerBound <= position && position < part.range.upperBound
+        studio.loop = part.range
+        if studio.state == .playing { studio.pause() }
+        studio.seek(to: inside ? position : part.range.lowerBound)
+        playing = nil
+        togglePlay()
     }
 
     /// Next for a kind: the playhead moves to the start of the next part of that kind, and keeps playing from there
     /// when it played.
     func jump(to time: Double) {
         if studio.state == .playing {
-            play(from: time, kept: studio.kept)
+            play(from: time)
         } else {
             Haptics.tap()
             studio.seek(to: time)
@@ -948,7 +986,7 @@ private struct SessionBottomRow: View {
             }
             .accessibilityIdentifier("session-time")
             Button {
-                state.togglePlay(kept: studio.kept)
+                state.togglePlay()
             } label: {
                 Image(systemName: studio.state == .playing ? "pause.fill" : "play.fill")
                     .symbolFont(20, .semibold)
@@ -1099,6 +1137,7 @@ private struct SessionLine: View {
             Canvas { context, _ in
                 draw(&context, pieces: pieces, peaks: peaks, columns: columns, drag: drag, range: range, markers: markers.map { $0.marker },
                      parts: parts, from: from, to: to)
+                if let loop = state.studio.loop { drawLoop(&context, loop, from: from, to: to) }
             }
             ForEach(parts, id: \.range) { part in
                 partTarget(part, from: from, to: to)
@@ -1155,7 +1194,7 @@ private struct SessionLine: View {
             let entrances = shownEntrances(markers: markers)
             ForEach(entrances, id: \.entrances.first) { mark in
                 SessionEntranceMark(entrances: mark.entrances) { time in
-                    state.play(from: time, kept: state.studio.kept)
+                    state.play(from: time)
                 }
                 .position(x: mark.x, y: state.barTop - 10)
             }
@@ -1248,6 +1287,36 @@ private struct SessionLine: View {
         }
     }
 
+    /// The loop: a honey outline around its time, the colour of the loop's tabs on the recording screen, open on the side
+    /// where it goes on from the line before or to the line after.
+    private func drawLoop(_ context: inout GraphicsContext, _ loop: ClosedRange<Double>, from: Double, to: Double) {
+        let map = snapshot.map
+        let a = map.shown(loop.lowerBound), b = map.shown(loop.upperBound)
+        guard b > from + 1e-9, a < to - 1e-9 else { return }
+        let starts = a >= from - 1e-9, ends = b <= to + 1e-9
+        let x0 = state.shownX(max(a, from), line: line) - (starts ? 2 : 0)
+        let x1 = state.shownX(min(b, to), line: line) + (ends ? 2 : 0)
+        let top = state.barTop - 7, bottom = state.baseline + 4
+        let r = min(6, max(0, (x1 - x0) / 2))
+        var path = Path()
+        path.move(to: CGPoint(x: starts ? x0 + r : x0, y: top))
+        path.addLine(to: CGPoint(x: ends ? x1 - r : x1, y: top))
+        if ends {
+            path.addArc(tangent1End: CGPoint(x: x1, y: top), tangent2End: CGPoint(x: x1, y: top + r), radius: r)
+            path.addLine(to: CGPoint(x: x1, y: bottom - r))
+            path.addArc(tangent1End: CGPoint(x: x1, y: bottom), tangent2End: CGPoint(x: x1 - r, y: bottom), radius: r)
+        } else {
+            path.move(to: CGPoint(x: x1, y: bottom))
+        }
+        path.addLine(to: CGPoint(x: starts ? x0 + r : x0, y: bottom))
+        if starts {
+            path.addArc(tangent1End: CGPoint(x: x0, y: bottom), tangent2End: CGPoint(x: x0, y: bottom - r), radius: r)
+            path.addLine(to: CGPoint(x: x0, y: top + r))
+            path.addArc(tangent1End: CGPoint(x: x0, y: top), tangent2End: CGPoint(x: x0 + r, y: top), radius: r)
+        }
+        context.stroke(path, with: .color(Color(Theme.honey)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+    }
+
     // MARK: Parts
 
     /// A tap enables or disables the part, or moves the nearer end of the range there while one shows, and a long press
@@ -1258,7 +1327,8 @@ private struct SessionLine: View {
         let x1 = state.shownX(min(map.shown(part.range.upperBound), to), line: line)
         let own = state.studio.partName(part.range)
         let name = own ?? StudioSound.markerName(part.range, markers: state.studio.markers)
-        let label = "\(name ?? part.kind.title), \(part.included ? "enabled" : "disabled"), \(timeText(part.range.lowerBound)) to \(timeText(part.range.upperBound))"
+        let looped = state.looped(part) ? ", looped" : ""
+        let label = "\(name ?? part.kind.title), \(part.included ? "enabled" : "disabled")\(looped), \(timeText(part.range.lowerBound)) to \(timeText(part.range.upperBound))"
         return Color.clear
             .frame(width: max(1, x1 - x0), height: state.baseline + 8 - (state.barTop - 10))
             .contentShape(Rectangle())
@@ -1277,8 +1347,9 @@ private struct SessionLine: View {
             .gesture(SessionHoldDrag(holds: false) { phase, location in slide(phase, location) })
             .contextMenu {
                 Button("Play part", systemImage: "play.fill") { state.play(part: part) }
+                Toggle("Loop part", systemImage: "repeat", isOn: Binding(get: { state.looped(part) }, set: { _ in state.loop(part: part) }))
                 Button("Play from here", systemImage: "forward.end.fill") {
-                    state.play(from: part.range.lowerBound, kept: state.studio.kept)
+                    state.play(from: part.range.lowerBound)
                 }
                 Button(own == nil ? "Name part" : "Rename part", systemImage: "character.cursor.ibeam") {
                     state.editing = SessionEditing(track: false, time: part.range.lowerBound, text: own ?? "")
@@ -1306,6 +1377,7 @@ private struct SessionLine: View {
                 state.studio.setPart(of: lane, part.range, kept: !part.included)
             }
             .accessibilityAction(named: "Play part") { state.play(part: part) }
+            .accessibilityAction(named: "Loop part") { state.loop(part: part) }
             .accessibilityAction(named: "Select range") { state.startRange(part) }
     }
 
@@ -1496,7 +1568,7 @@ private struct SessionLine: View {
                     state.editing = SessionEditing(track: false, time: marker.time, text: marker.name ?? "", marker: marker.id)
                 }
                 Button("Play from here", systemImage: "forward.end.fill") {
-                    state.play(from: marker.time, kept: state.studio.kept)
+                    state.play(from: marker.time)
                 }
             } label: {
                 Text("\(number)")
@@ -2173,8 +2245,8 @@ private struct SessionLoupeCard: View {
     private func commit(_ target: (start: Bool, time: Double, region: ClosedRange<Double>?), to time: Double) {
         let time = min(snapshot.duration, max(0, SessionState.snap(time)))
         if let region = target.region {
-            guard let lane = state.lane, time != (target.start ? region.lowerBound : region.upperBound) else { return }
-            state.studio.moveEdge(of: lane, part: region, start: target.start, to: time)
+            guard time != (target.start ? region.lowerBound : region.upperBound) else { return }
+            state.moveEdge(of: region, start: target.start, to: time)
             state.loupe = .part(start: target.start, time: time)
         } else if let range = state.range {
             let moved = SessionState.moved(range, start: target.start, to: time)

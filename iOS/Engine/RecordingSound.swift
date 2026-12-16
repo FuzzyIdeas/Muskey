@@ -118,6 +118,17 @@ enum StudioSound {
     }
 
     /// What Save keeps: the time where any lane keeps a part, inside `bounds`, sorted and merged.
+    /// What Play plays of the kept parts: all of them, or with a loop only the kept time inside it, over and over. A loop
+    /// over time that is left out plays whole, as a part that is asked for by name does.
+    static func keptPlay(kept: [ClosedRange<Double>], loop: ClosedRange<Double>?) -> (ranges: [ClosedRange<Double>], repeats: Bool) {
+        guard let loop, loop.upperBound > loop.lowerBound else { return (kept, false) }
+        let inside = kept.compactMap { range -> ClosedRange<Double>? in
+            let lower = max(range.lowerBound, loop.lowerBound), upper = min(range.upperBound, loop.upperBound)
+            return upper - lower > 1e-9 ? lower ... upper : nil
+        }
+        return (inside.isEmpty ? [loop] : inside, true)
+    }
+
     static func kept(_ lanes: [RecordingAnalysis], in bounds: ClosedRange<Double>) -> [ClosedRange<Double>] {
         merge(lanes.flatMap { $0.regions() }).compactMap { range in
             let lower = max(range.lowerBound, bounds.lowerBound), upper = min(range.upperBound, bounds.upperBound)

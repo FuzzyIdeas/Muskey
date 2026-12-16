@@ -106,18 +106,21 @@ final class StudioProgram: @unchecked Sendable {
     /// Only these frames play, sorted, and the frames between them are skipped: the parts of a track, or the kept
     /// parts. Playback stops at the end of the last one. Nil plays everything.
     let ranges: [Range<Int64>]?
+    /// After the last of `ranges`, playback starts again at the first one instead of stopping.
+    let repeats: Bool
     let lanes: [RenderLane]
     /// The mapped files of the pieces, kept alive while the render thread reads them.
     let clips: [ClipData]
 
     init(generation: Int?, running: Bool, start: Int64, loop: Range<Int64>?, stopAt: Int64?, ranges: [Range<Int64>]? = nil,
-         lanes: [RenderLane], clips: [ClipData]) {
+         repeats: Bool = false, lanes: [RenderLane], clips: [ClipData]) {
         self.generation = generation
         self.running = running
         self.start = start
         self.loop = loop
         self.stopAt = stopAt
         self.ranges = ranges
+        self.repeats = repeats
         self.lanes = lanes
         self.clips = clips
     }
@@ -231,8 +234,16 @@ final class StudioTransport: @unchecked Sendable {
         var done = 0
         while advancing, done < count {
             if let ranges = program?.ranges {
-                // The frames between the ranges are skipped, and the ranges end playback.
-                guard let next = ranges.first(where: { frame < $0.upperBound }) else {
+                // The frames between the ranges are skipped, and the ranges end playback, or start it again from the
+                // first one that isn't empty, so the loop always plays some frames.
+                var found = ranges.first(where: { frame < $0.upperBound })
+                if found == nil, program?.repeats == true, let first = ranges.first(where: { !$0.isEmpty }) {
+                    frame = first.lowerBound
+                    pass += 1
+                    mark(host: host &+ UInt64(Double(done) * ticksPerFrame))
+                    found = first
+                }
+                guard let next = found else {
                     advancing = false
                     ended = true
                     mark(host: host &+ UInt64(Double(done) * ticksPerFrame))

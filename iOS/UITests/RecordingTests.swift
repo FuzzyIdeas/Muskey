@@ -472,6 +472,26 @@ final class RecordingTransportTests: RecordingTestCase {
         XCTAssertTrue(poll(3) { self.enabledParts().contains("Music, enabled, 0:34 to 0:57") }, "\(enabledParts())")
     }
 
+    func testLoopPartLoopsThePartAndASecondTapStopsIt() {
+        launch(["--studio=paused", "--recording-session"])
+        let part = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Music, enabled, 0:34 to 0:57'")).firstMatch
+        XCTAssertTrue(part.appears(within: 4))
+        part.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 1)
+        let loop = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Loop part'")).firstMatch
+        XCTAssertTrue(loop.appears(within: 3))
+        shot("session-loop-menu")
+        loop.tap()
+        let looped = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Music, enabled, looped, 0:34 to 0:57'")).firstMatch
+        XCTAssertTrue(looped.appears(within: 3), "\(enabledParts())")
+        XCTAssertTrue(app.buttons["Pause"].appears(within: 3), "Loop part plays the part")
+        shot("session-loop")
+        looped.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 1)
+        XCTAssertTrue(loop.appears(within: 3))
+        loop.tap()
+        XCTAssertTrue(part.appears(within: 3), "\(enabledParts())")
+        XCTAssertTrue(app.buttons["Pause"].exists, "playback goes on without the loop")
+    }
+
     func testOneLayerHasNoLayersButton() {
         launch(["--studio=paused", "--recording-session"])
         showSessionControls()

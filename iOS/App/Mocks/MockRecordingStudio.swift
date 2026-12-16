@@ -71,7 +71,9 @@ final class MockRecordingStudio: RecordingStudio {
     /// How far listening for the long session's instruments got (MockRecordingStudio+Instruments.swift).
     var instrumentListening: InstrumentListening = .idle
     @ObservationIgnored weak var macs: MacService?
-    @ObservationIgnored var playRanges: [ClosedRange<Double>]?
+    /// What `play(only:from:)` and `playKept(from:)` play: sorted ranges, the kept parts that change with the edits and
+    /// the loop, and whether they play over and over.
+    @ObservationIgnored var rangePlay: (ranges: [ClosedRange<Double>], kept: Bool, repeats: Bool)?
 
     // The clock: the playhead was at `anchor` when `since` was.
     @ObservationIgnored var anchor: TimeInterval = 0
@@ -368,7 +370,7 @@ final class MockRecordingStudio: RecordingStudio {
 
     func pause() {
         tick?.cancel()
-        playRanges = nil
+        rangePlay = nil
         let now = position
         finishPass()
         active = nil
@@ -379,12 +381,12 @@ final class MockRecordingStudio: RecordingStudio {
     func play() {
         finishPass()
         active = nil
-        playRanges = nil
+        rangePlay = nil
         if anchor >= storedDuration - 0.05 { anchor = loop?.lowerBound ?? 0 }
         startPlaying()
     }
 
-    /// Runs the clock from the playhead, skipping what `playRanges` leaves out.
+    /// Runs the clock from the playhead, skipping what `rangePlay` leaves out, with the kept parts as they are now.
     func startPlaying() {
         tick?.cancel()
         since = Date()
@@ -393,16 +395,25 @@ final class MockRecordingStudio: RecordingStudio {
         tick = Task { [weak self] in
             while let self, !Task.isCancelled, state == .playing {
                 try? await Task.sleep(for: .milliseconds(50))
-                if let ranges = playRanges {
+                if var play = rangePlay {
+                    if play.kept {
+                        let now = StudioSound.keptPlay(kept: self.kept, loop: loop)
+                        play.ranges = now.ranges.filter { $0.upperBound > $0.lowerBound }
+                        play.repeats = now.repeats
+                        rangePlay = play
+                    }
                     let now = position
-                    if let next = ranges.first(where: { now < $0.upperBound }) {
+                    if let next = play.ranges.first(where: { now < $0.upperBound }) {
                         if now < next.lowerBound {
                             anchor = next.lowerBound
                             since = Date()
                         }
+                    } else if play.repeats, let first = play.ranges.first {
+                        anchor = first.lowerBound
+                        since = Date()
                     } else {
-                        anchor = ranges.last?.upperBound ?? now
-                        playRanges = nil
+                        anchor = play.ranges.last?.upperBound ?? now
+                        rangePlay = nil
                         state = .paused
                     }
                 } else if let loop, position >= loop.upperBound {
