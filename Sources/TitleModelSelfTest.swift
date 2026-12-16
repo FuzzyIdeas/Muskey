@@ -77,6 +77,9 @@ extension TitleModel {
             // A song from a show's channel that the model calls no song, or names by the channel, is named by the rules.
             (session, Guess(artist: "Northside TV", title: "Low Tide (Harbour Sessions)", song: false), nil),
             (Video(title: "June Harlow - Slow Signal (Acoustic)", channel: "Northside TV"), Guess(artist: "Northside TV", title: "Slow Signal (Acoustic)", song: true), nil),
+            // The artist's own channel names a live version that the rules read as "Song - Artist".
+            (Video(title: "Night Ferry - Live at the Dome", channel: "Mira Vale"), Guess(artist: "Mira Vale", title: "Night Ferry (Live at the Dome)", song: true),
+             Names(title: "Night Ferry (Live at the Dome)", artist: "Mira Vale", song: true, model: "test")),
             (vevo, Guess(artist: "Mira Vale", title: "Low Tide (Official Video)", song: true), Names(title: "Low Tide", artist: "Mira Vale", song: true, model: "test")),
             (vevo, Guess(artist: "MiraValeVEVO", title: "Low Tide", song: true), Names(title: "Low Tide", artist: "MiraVale", song: true, model: "test")),
             (featured, Guess(artist: "Mira Vale", title: "Night Ferry (feat. June Harlow)", song: true),

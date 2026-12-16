@@ -188,9 +188,11 @@ enum TitleModel {
         // The channel as the artist loses its `VEVO` or ` - Topic`, as the rules write it.
         if let raw = video.channel, artist.caseInsensitiveCompare(raw.trimmingCharacters(in: .whitespaces)) == .orderedSame, let channel { artist = channel }
         // The model names a show's channel at times when the title names the performer, as in "Artist - Song", and the
-        // rules name those.
+        // rules name those. A performer that the answer has in its title, as the rules read "Song - Live at the Dome"
+        // from the artist's channel, leaves the answer as it is.
         if let channel, LyricsFinder.sameArtist(artist, channel),
-           let ruled = AlbumNames.song(title: video.title, channel: video.channel).artist, !LyricsFinder.sameArtist(ruled, channel) {
+           let ruled = AlbumNames.song(title: video.title, channel: video.channel).artist, !LyricsFinder.sameArtist(ruled, channel),
+           !Set(words(ruled)).isSubset(of: words(title) + words(artist)) {
             return nil
         }
         return Names(title: title, artist: AlbumNames.knownArtist(artist) ?? cased(artist), song: true, model: model)
