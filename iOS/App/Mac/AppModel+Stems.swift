@@ -107,7 +107,7 @@ extension AppModel {
             if case .failed = player.engine.stemsState {
                 // Stems of another version of the song: the iPhone separates this one.
                 Self.forgetMacStems(of: song)
-                player.engine.separateStems()
+                separateHere(on: player)
             }
             player.setMacStems(nil)
             return
@@ -197,7 +197,7 @@ extension AppModel {
             log.error("stems: \(candidate.mac.name, privacy: .public) didn't separate the song: \(error.localizedDescription, privacy: .public)")
             if backup, player.song?.id == song.id { player.setMacStems(nil) }
             guard !backup, player.song?.id == song.id, !player.streaming else { return }
-            player.engine.separateStems()
+            separateHere(on: player)
             player.setMacStems(nil)
         }
     }
