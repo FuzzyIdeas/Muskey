@@ -51,4 +51,31 @@ final class PlaylistSyncTests: XCTestCase {
         XCTAssertEqual(PlaylistFeed.url("PLexample0000000000")?.absoluteString,
                        "https://www.youtube.com/feeds/videos.xml?playlist_id=PLexample0000000000")
     }
+
+    func testTheVideoOfASongLinkIsKnown() {
+        XCTAssertEqual(PlaylistFeed.videoID(of: "https://www.youtube.com/watch?v=aaaaaaaaaa1&list=PLexample0000000000"), "aaaaaaaaaa1")
+        XCTAssertEqual(PlaylistFeed.videoID(of: "https://music.youtube.com/watch?v=bbbbbbbbbb2"), "bbbbbbbbbb2")
+        XCTAssertEqual(PlaylistFeed.videoID(of: "https://youtu.be/ccccccccc_3?si=abc"), "ccccccccc_3")
+        XCTAssertEqual(PlaylistFeed.videoID(of: "https://www.youtube.com/shorts/ddddddddd-4"), "ddddddddd-4")
+        XCTAssertNil(PlaylistFeed.videoID(of: "https://www.youtube.com/playlist?list=PLexample0000000000"), "a playlist isn't a song")
+        XCTAssertNil(PlaylistFeed.videoID(of: "https://example.com/watch?v=aaaaaaaaaa1"), "only YouTube links name a video")
+        XCTAssertNil(PlaylistFeed.videoID(of: nil))
+    }
+
+    func testNewSongsAreNumberedAfterTheAlbumsLastSong() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "playlist-tracks-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        XCTAssertEqual(AlbumNames.lastTrack(in: folder), 0, "an empty album")
+        for name in ["01 One.m4a", "02 Two.mp3", "07 Seven.m4a", "cover.jpg", ".hidden 09 Nine.m4a"] {
+            try Data().write(to: folder.appending(path: name))
+        }
+        XCTAssertEqual(AlbumNames.lastTrack(in: folder), 7, "the highest number, with gaps left by deleted songs")
+        try Data().write(to: folder.appending(path: "2-12 Twelve.m4a"))
+        XCTAssertEqual(AlbumNames.lastTrack(in: folder), 12, "a number after a disc")
+        let loose = folder.appending(path: "loose")
+        try FileManager.default.createDirectory(at: loose, withIntermediateDirectories: true)
+        for name in ["Song A.m4a", "Song B.m4a"] { try Data().write(to: loose.appending(path: name)) }
+        XCTAssertEqual(AlbumNames.lastTrack(in: loose), 2, "songs without numbers count as the album's tracks")
+    }
 }
