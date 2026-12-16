@@ -157,13 +157,15 @@ enum MockServices {
         }
         // `--long-titles` gives the first song a title and an artist too long for one line, which scroll.
         let long = ProcessInfo.processInfo.arguments.contains("--long-titles")
+        // `--long-album` gives the first album a name too long for one line, for the heading of the track list.
+        let lowTide = ProcessInfo.processInfo.arguments.contains("--long-album") ? "Low Tide Sessions, Recorded Live at the Harbour Hall" : "Low Tide"
         return [
             long
-                ? song(1, "Paper Lanterns on the Water (Live at the Harbour Hall, Remastered)", "Ada Vale and the Night Ferry Orchestra", "Low Tide", "E", 96)
-                : song(1, "Paper Lanterns", "Ada Vale", "Low Tide", "E", 96),
-            song(2, "Salt and Cedar", "Ada Vale", "Low Tide", "C#m", 104),
-            song(3, "Northbound", "Ada Vale", "Low Tide", "A", 120),
-            song(4, "Glass Orchard", "Ada Vale", "Low Tide", "F#m", 88),
+                ? song(1, "Paper Lanterns on the Water (Live at the Harbour Hall, Remastered)", "Ada Vale and the Night Ferry Orchestra", lowTide, "E", 96)
+                : song(1, "Paper Lanterns", "Ada Vale", lowTide, "E", 96),
+            song(2, "Salt and Cedar", "Ada Vale", lowTide, "C#m", 104),
+            song(3, "Northbound", "Ada Vale", lowTide, "A", 120),
+            song(4, "Glass Orchard", "Ada Vale", lowTide, "F#m", 88),
             song(1, "Copper Sky", "The Wending", "Field Notes", "G", 110, local: false),
             song(2, "Small Hours", "The Wending", "Field Notes", "Em", 72, local: false),
             song(3, "Wireless", "The Wending", "Field Notes", "D", 128, local: false),

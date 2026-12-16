@@ -168,6 +168,24 @@ final class PlayerRecordTests: PlayerFaceTestCase {
         waitFor { !self.element("tracks").exists }
     }
 
+    /// The list's name takes the whole width over the buttons, and a long one wraps to a second line instead of scrolling.
+    func testTracksHeadingNameTakesTheWholeWidth() {
+        launch("--tracks", "--keys-missing")
+        let name = element("tracksName")
+        let analyze = element("analyze")
+        XCTAssertTrue(analyze.appears(within: 3))
+        Thread.sleep(forTimeInterval: 3)
+        shot("tracks-heading-short")
+        XCTAssertLessThanOrEqual(name.frame.maxY, analyze.frame.minY + 1, "the name has a line of its own over Analyze")
+        launch("--tracks", "--keys-missing", "--long-album")
+        XCTAssertTrue(analyze.appears(within: 3))
+        Thread.sleep(forTimeInterval: 3)
+        shot("tracks-heading-long")
+        XCTAssertEqual(name.label, "Low Tide Sessions, Recorded Live at the Harbour Hall")
+        XCTAssertGreaterThan(name.frame.height, 30, "a long name wraps to two lines")
+        XCTAssertLessThanOrEqual(name.frame.maxY, analyze.frame.minY + 1)
+    }
+
     func testTapOnTrackPlaysItAndTurnsBack() {
         launch("--tracks")
         XCTAssertTrue(element("tracks").appears(within: 3))
@@ -1159,6 +1177,13 @@ extension PlayerFaceTestCase {
 
     func element(_ identifier: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
+    func shot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     func value(_ identifier: String) -> String {

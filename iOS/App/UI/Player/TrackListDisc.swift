@@ -174,37 +174,50 @@ struct TrackListDisc: View {
         count >= 100 ? 26 : count >= 10 ? 18 : 10
     }
 
-    /// The name of the list on the left, with the album's artist under it, and the length of the whole list on the
-    /// right, over the column of lengths.
+    /// The name of the list across the whole width, with the album's artist under it, and on the artist's line the
+    /// length of the whole list on the right, over the column of lengths. The name and the artist don't scroll: a long
+    /// name wraps to a second line and a long artist is cut, so the only text that moves on the disc is the title of
+    /// the song that plays.
     private func header(_ list: TrackList) -> some View {
         let total = list.songs.reduce(0) { $0 + max(0, $1.duration) }
-        return HStack(alignment: .lastTextBaseline, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Marquee {
-                    Text(list.name)
-                        .font(Theme.font(17, .heavy))
-                        .foregroundStyle(Theme.ink)
-                }
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(list.name)
+                .font(Theme.font(17, .heavy))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("tracksName")
-                if let artist = list.artist {
-                    Marquee {
-                        Text(artist)
-                            .font(Theme.font(13, .semibold))
-                            .foregroundStyle(Theme.muted.opacity(0.85))
-                    }
-                }
+            // On a small disc the length of the list gives way first, so the artist keeps its whole name beside the
+            // buttons, and only an artist too long for what is left gets cut.
+            ViewThatFits(in: .horizontal) {
+                artistLine(list, total: total, cutsArtist: false)
+                artistLine(list, total: nil, cutsArtist: false)
+                artistLine(list, total: nil, cutsArtist: true)
             }
-            .lineLimit(1)
+        }
+    }
+
+    /// The artist on the left, and Open in, Analyze and the length of the list on the right.
+    private func artistLine(_ list: TrackList, total: TimeInterval?, cutsArtist: Bool) -> some View {
+        HStack(alignment: .lastTextBaseline, spacing: 10) {
+            if let artist = list.artist {
+                Text(artist)
+                    .font(Theme.font(13, .semibold))
+                    .foregroundStyle(Theme.muted.opacity(0.85))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: !cutsArtist, vertical: false)
+            }
             Spacer(minLength: 0)
             // Level with the text of Analyze and the length beside it.
             OpenInButton(subjects: list.subjects)
                 .alignmentGuide(.lastTextBaseline) { $0[VerticalAlignment.center] + 4 }
             SongsAnalyzeButton(songs: list.songs)
-            if total > 0 {
+            if let total, total > 0 {
                 Text(timeText(total))
                     .font(Theme.font(12, .bold))
                     .monospacedDigit()
                     .foregroundStyle(Theme.muted.opacity(0.8))
+                    .fixedSize()
                     .accessibilityLabel("Total length \(timeText(total))")
             }
         }
