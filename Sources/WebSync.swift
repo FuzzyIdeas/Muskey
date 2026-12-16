@@ -540,8 +540,11 @@ enum WebSync {
                             replaces: String?) throws -> File {
         try lock.withLock {
             guard let folder else { throw Failure("No synced folder on the Mac") }
-            let paths = loadState(folder).files.values.filter { $0.prefix == prefix && $0.prefixHash == prefixHash }.map(\.path)
-                .sorted { a, b in (a == relative) != (b == relative) ? a == relative : a < b }
+            let candidates = loadState(folder).files.values.filter { $0.prefix == prefix && $0.prefixHash == prefixHash }
+            let paths: [String] = candidates.map(\.path).sorted { a, b in
+                if (a == relative) != (b == relative) { return a == relative }
+                return a < b
+            }
             guard prefix > 0, let base = paths.lazy.compactMap({ resolve($0) }).first(where: {
                 (try? currentHash($0)) != nil && ContentHash.of($0, length: prefix) == prefixHash
             }) else {

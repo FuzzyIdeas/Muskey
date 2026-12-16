@@ -11,5 +11,6 @@ enum MacWire {
         var tombstones: [SyncTombstone]
         var held: [String]?
         var moves: [SyncMove]?
+        var features: [String]?
     }
 }

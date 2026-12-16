@@ -46,6 +46,25 @@ let fm = FileManager.default
         _ = try WebSync.receive(body, at: path, modified: modified, hash: hash, replaces: replaces ?? "none")
     }
 
+    func downloadTail(_ path: String, from offset: Int64, to destination: URL) async throws -> Bool {
+        guard let url = WebSync.resolve(path) else { throw URLError(.fileDoesNotExist) }
+        try Data(contentsOf: url).dropFirst(Int(offset)).write(to: destination)
+        return true
+    }
+
+    func clone(_ path: String, modified: Double, hash: String, replaces: String?) async throws {
+        _ = try WebSync.receiveClone(hash: hash, at: path, modified: modified, replaces: replaces ?? "none")
+    }
+
+    func uploadTail(_ path: String, from file: URL, prefix: Int64, prefixHash: String, modified: Double, hash: String, replaces: String?) async throws {
+        let folder = uploads.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: folder) }
+        let tail = folder.appendingPathComponent("sync-tail")
+        try FileClone.copyTail(of: file, from: prefix, to: tail)
+        _ = try WebSync.receiveTail(tail, prefix: prefix, prefixHash: prefixHash, at: path, modified: modified, hash: hash, replaces: replaces ?? "none")
+    }
+
     func delete(_ path: String, hash: String) async throws { try WebSync.delete(path, hash: hash) }
     func move(_ path: String, to: String, hash: String) async throws { _ = try WebSync.move(path, to: to, hash: hash) }
     /// The next move after a tag edit goes through on the Mac, and its answer is lost.
