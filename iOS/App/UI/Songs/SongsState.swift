@@ -232,7 +232,12 @@ final class SongsState {
     }
     static let fewSongs = 5
     /// The search bar at the bottom is open, which it also is while the query has text.
-    var searching = false
+    var searching = false {
+        didSet { if !searching { linkMode = false } }
+    }
+    /// The search bar is open as Add a Link: it takes a pasted link, and a card above it says what a link adds, in place
+    /// of the songs and the results.
+    var linkMode = false
     /// Rows whose swipe buttons show, by row and edge. The record and the glass button at the bottom right fade out
     /// meanwhile, so they don't cover the buttons of a row at their height.
     private(set) var openSwipes: Set<String> = []
@@ -809,9 +814,20 @@ final class SongsState {
     func openSearch() {
         controlsOpen = false
         path = []
+        linkMode = false
         searching = true
         // An add that stopped shows again with its link, where Resume is.
         if query.isEmpty, let reminder = albumReminder { query = reminder.url.absoluteString }
+    }
+
+    /// Add a Link, from its button beside Search and from the empty library: the search bar opens for a link, without
+    /// the keyboard, since the card above it has the Paste button.
+    func openLinkBar() {
+        controlsOpen = false
+        path = []
+        query = ""
+        searching = true
+        linkMode = true
     }
 
     /// The search bar's close button, or a tap on the sleeves while it is open and empty: the text goes and the keyboard

@@ -17,12 +17,16 @@ struct SongsFloatingControls: View {
     @FocusState private var focused: Bool
     /// A long press on Record just opened the recordings, so the tap that UIKit sends when the finger lifts does nothing.
     @State private var pressedLong = false
+    /// The width that the controls can take, which decides whether Add a Link fits in the row beside Search.
+    @State private var width: CGFloat = 0
 
     /// The side of a round control, and the space between two of them.
     static let size: CGFloat = 48
     static let spacing: CGFloat = 10
     /// Room under the last rows of a list for the glass button, while no record floats beside it.
     static let room: CGFloat = size + 32
+    /// The symbol of Add a Link, on its button and on the card it opens.
+    static let linkSymbol = "arrow.down.to.line"
 
     private var morph: Animation { reduceMotion ? .easeInOut(duration: 0.2) : .bouncy(duration: 0.42, extraBounce: 0.05) }
 
@@ -47,6 +51,8 @@ struct SongsFloatingControls: View {
         .animation(.spring(duration: 0.35), value: toast)
         .animation(.spring(duration: 0.35), value: song)
         .animation(.spring(duration: 0.4, bounce: 0.1), value: focused)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
         .songsFadeForSwipes(state)
     }
 
@@ -63,8 +69,19 @@ struct SongsFloatingControls: View {
                     if model.settings.songsAlbums.draws { shuffleButton }
                 }
             }
+            // Add a Link goes before Search, or above it when the row wouldn't fit beside the record, as on a small
+            // iPhone while a song plays.
+            let others = (open ? 2 : 0) + (model.studio != nil ? 1 : 0) + (pinned ? 0 : 1)
+            let beside = model.player.song != nil ? SongsMiniPlayer.outer + Self.spacing : 0
+            let row = CGFloat(others + 1) * Self.size + CGFloat(others) * Self.spacing
+            let fits = width == 0 || 32 + beside + row <= width
+            if open, !fits {
+                linkButton
+                    .alignmentGuide(.trailing) { $0[.trailing] + CGFloat(others - 1) * (Self.size + Self.spacing) }
+            }
             HStack(spacing: Self.spacing) {
                 if open {
+                    if fits { linkButton }
                     searchButton
                     settingsButton
                 }
@@ -75,6 +92,21 @@ struct SongsFloatingControls: View {
                 if !pinned { toggle }
             }
         }
+    }
+
+    /// Add a Link: the search bar opens for a pasted link, with a card above it that says what a link adds.
+    private var linkButton: some View {
+        Button {
+            Haptics.tap()
+            withAnimation(morph) { state.openLinkBar() }
+        } label: {
+            glyph(Self.linkSymbol)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .glassEffectID("link", in: glass)
+        .accessibilityLabel("Add a Link")
+        .accessibilityIdentifier("songs-add-link")
     }
 
     private func setOpen(_ open: Bool) {
@@ -264,21 +296,28 @@ struct SongsFloatingControls: View {
     // MARK: Search bar
 
     /// The search bar at the bottom, which Search morphs into. Its close button clears it and goes back to the
-    /// controls, and so does the keyboard going down while it has no text.
+    /// controls, and so does the keyboard going down while it has no text. Add a Link opens it for a link, without the
+    /// keyboard, and only its close button closes it then.
     private var searchBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
+        let link = state.linkMode
+        return HStack(spacing: 8) {
+            Image(systemName: link ? Self.linkSymbol : "magnifyingglass")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(Theme.muted.opacity(0.6))
-            TextField("Search", text: $state.query)
+            TextField(link ? "Paste a link" : "Search", text: $state.query)
                 .font(Theme.font(17))
                 .foregroundStyle(Theme.ink)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .submitLabel(.search)
+                .keyboardType(link ? .URL : .default)
+                .submitLabel(link ? .done : .search)
                 .focused($focused)
                 .onSubmit {
-                    if state.query.isEmpty { withAnimation(morph) { state.closeSearch() } } else { state.playFirstResult() }
+                    if state.query.isEmpty {
+                        withAnimation(morph) { state.closeSearch() }
+                    } else if !link {
+                        state.playFirstResult()
+                    }
                 }
                 .accessibilityIdentifier("search")
             Button {
@@ -292,7 +331,7 @@ struct SongsFloatingControls: View {
                     .contentShape(.circle)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Close search")
+            .accessibilityLabel(link ? "Close Add a Link" : "Close search")
             .accessibilityIdentifier("search-close")
         }
         .padding(.leading, 16)
@@ -300,15 +339,16 @@ struct SongsFloatingControls: View {
         .frame(height: Self.size)
         .frame(maxWidth: .infinity)
         .glassEffect(.regular.interactive(), in: .capsule)
-        .glassEffectID("search", in: glass)
+        .glassEffectID(link ? "link" : "search", in: glass)
         .task {
-            // Search opens with the keyboard up. A link from the Share sheet fills the bar without it.
-            guard state.searching, state.query.isEmpty else { return }
+            // Search opens with the keyboard up. A link from the Share sheet fills the bar without it, and so does Add a
+            // Link, whose card has the Paste button.
+            guard state.searching, state.query.isEmpty, !link else { return }
             try? await Task.sleep(for: .milliseconds(60))
             focused = true
         }
         .onChange(of: focused) { _, now in
-            if !now, state.query.isEmpty, state.searching { withAnimation(morph) { state.searching = false } }
+            if !now, state.query.isEmpty, state.searching, !state.linkMode { withAnimation(morph) { state.searching = false } }
         }
     }
 }

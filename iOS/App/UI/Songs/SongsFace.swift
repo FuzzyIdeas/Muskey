@@ -24,7 +24,7 @@ struct SongsFace: View {
             }
             state.prepared = true
             // With mocks, `--sheet=settings|pairing`, `--query=text`, `--queue-select=0,2` (Select on, with those rows
-            // picked), `--controls-open`, `--search-open` and `--open-album=Title` (the album's sheet over the vinyl
+            // picked), `--controls-open`, `--search-open`, `--link-open` (Add a Link) and `--open-album=Title` (the album's sheet over the vinyl
             // cabinet) open a screen for a screenshot without a UI test.
             if SongsTestProbe.enabled {
                 let args = ProcessInfo.processInfo.arguments
@@ -38,6 +38,7 @@ struct SongsFace: View {
                 }
                 state.controlsOpen = args.contains("--controls-open")
                 state.searching = args.contains("--search-open")
+                if args.contains("--link-open") { state.openLinkBar() }
             }
             // The tour shows on the first launch of an iPhone that no Mac was paired with. One that has a Mac from an
             // earlier version was set up already and skips it. Settings > Help opens the tour again.
@@ -90,7 +91,9 @@ private struct SongsFaceContent: View {
         let riffle = riffle
         NavigationStack(path: $state.path) {
             Group {
-                if riffle, state.query.isEmpty {
+                if state.linkMode, state.linkInQuery == nil {
+                    SongsLinkPrompt(state: state)
+                } else if riffle, state.query.isEmpty {
                     let (shelf, albums) = state.shelvedAlbums()
                     SongsSleeveFlow(albums: shelf + albums, shelf: shelf.count, state: state)
                 } else if empty {

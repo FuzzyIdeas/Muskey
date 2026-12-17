@@ -220,9 +220,8 @@ private struct SongsEmptyChoices: View {
             }
             .accessibilityIdentifier("empty-open-files")
             divider
-            SongsChoiceRow(title: "Add a Link", subtitle: "Play or download songs to your library from a YouTube or Spotify link",
-                           systemImage: "link") {
-                state.openSearch()
+            SongsChoiceRow(title: "Add a Link", subtitle: SongsLinkPrompt.subtitle, systemImage: "link") {
+                state.openLinkBar()
             }
             .accessibilityIdentifier("empty-add-link")
             if !paired {

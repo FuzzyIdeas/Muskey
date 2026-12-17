@@ -1941,10 +1941,26 @@ final class SongsPhoneLinkTests: SongsFaceTestCase {
         launch("empty")
         XCTAssertTrue(app.buttons["empty-choose-folder"].appears(within: 4))
         XCTAssertTrue(app.buttons["empty-open-files"].exists)
-        // Add a Link opens the search bar, where a link can be pasted.
+        // Add a Link opens the search bar for a link, with the card that has the Paste button.
         app.buttons["empty-add-link"].tap()
         XCTAssertTrue(app.textFields["search"].appears(within: 3))
+        XCTAssertTrue(app.buttons["link-paste"].exists)
         shot("empty")
+    }
+
+    func testAddALinkBesideSearch() {
+        launch("library")
+        openControls()
+        XCTAssertTrue(app.buttons["songs-add-link"].exists)
+        app.buttons["songs-add-link"].tap()
+        XCTAssertTrue(app.otherElements["link-prompt"].appears(within: 3) || app.buttons["link-paste"].appears(within: 1))
+        XCTAssertTrue(app.textFields["search"].exists)
+        // Text without a link keeps the card, and says so.
+        app.textFields["search"].tap()
+        app.textFields["search"].typeText("not a link")
+        XCTAssertTrue(app.staticTexts["link-none"].appears(within: 3))
+        app.buttons["search-close"].tap()
+        XCTAssertTrue(app.buttons["link-paste"].disappears(within: 3))
     }
 }
 
