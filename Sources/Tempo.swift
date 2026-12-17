@@ -8,8 +8,8 @@ struct SongTempo: Equatable {
     let read: Double
     /// Noiseblend's tempo, which no listen found yet.
     var online = false
-    /// Half or double the tempo that was read, as a swipe on the phone's BPM set it for a tempo read at the wrong
-    /// octave: 0.5, 2, 4… Only the tempo shown changes, never the one that plays.
+    /// Half or double the tempo that was read, as the phone's tempo menu set it for a tempo read at the wrong octave:
+    /// 0.5, 2, 4… Only the tempo shown changes, never the one that plays.
     var scale: Double = 1
 
     init(song: [String?]?, bpm: Double, online: Bool = false, scale: Double = 1) {
