@@ -61,7 +61,7 @@ struct LinkJob: Equatable {
 struct CopiedLink: Equatable {
     var url: URL
     var details: MacWire.LinkDetails
-    /// Its download or its Add Album started from the pill, which shows the progress until it ends.
+    /// Its download started from the pill, which shows the progress until it ends.
     var started = false
 
     /// The link of what downloads: the song's own page for a song, the pasted link for a list.
@@ -1012,21 +1012,16 @@ final class SongsState {
         }
     }
 
-    /// The pill's tap: a song of the library plays, a song downloads, and a list is added as an album. A downloaded
-    /// song plays only while nothing else plays. A list that can't be added opens in Add a Link instead.
+    /// The pill's tap: a song of the library plays and another song downloads, which plays only while nothing else
+    /// plays. A list opens in Add a Link, where Sync with Playlist can be turned on before Add Album.
     func downloadCopied() {
         guard var copied = copiedLink else { return }
-        if let song = copied.details.song {
-            if let inLibrary = librarySong(for: song) {
-                playFromLibrary(inLibrary)
-                return dismissCopied()
-            }
-            download(copied.target, names: .download(song, in: copied.details), play: !model.player.isPlaying)
-        } else if canAddAlbum(copied.url) {
-            addAlbum(copied.details, from: copied.url)
-        } else {
-            return openCopied()
+        guard let song = copied.details.song else { return openCopied() }
+        if let inLibrary = librarySong(for: song) {
+            playFromLibrary(inLibrary)
+            return dismissCopied()
         }
+        download(copied.target, names: .download(song, in: copied.details), play: !model.player.isPlaying)
         copied.started = true
         copiedLink = copied
         dismissedLink = copied.url

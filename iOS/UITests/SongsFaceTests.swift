@@ -1992,6 +1992,27 @@ final class SongsPhoneLinkTests: SongsFaceTestCase {
         XCTAssertTrue(pill.disappears(within: 12))
     }
 
+    func testCopiedPlaylistPillOpensAddALink() {
+        #if !APPSTORE
+            launch("songs", ["--playlist-sync=off", "--copied-link=https://www.youtube.com/playlist?list=PLroadtripexample01"])
+            let pill = app.buttons["copied-download"]
+            XCTAssertTrue(pill.appears(within: 5))
+            XCTAssertTrue(pill.label.hasPrefix("Show"), pill.label)
+            shot("copied-playlist-pill")
+            pill.tap()
+            // The playlist shows in Add a Link with its Sync with Playlist and Add Album, and nothing downloads yet.
+            XCTAssertTrue(pill.disappears(within: 3))
+            let sync = app.switches["link-playlist-sync"]
+            XCTAssertTrue(sync.appears(within: 8))
+            XCTAssertEqual(sync.value as? String, "0")
+            XCTAssertTrue(app.buttons["link-add-album"].exists)
+            sync.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+            XCTAssertTrue(poll(3) { (sync.value as? String) == "1" })
+            XCTAssertTrue(app.buttons["link-add-album"].exists)
+            shot("copied-playlist-opens")
+        #endif
+    }
+
     func testCopiedLinkPillDismisses() {
         launch("library", ["--copied-link=https://www.youtube.com/playlist?list=PLnight"])
         XCTAssertTrue(app.buttons["copied-download"].appears(within: 5))
