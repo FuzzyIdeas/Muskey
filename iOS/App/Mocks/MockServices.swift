@@ -11,10 +11,13 @@ enum MockServices {
         // Every mock launch and every test starts with no remembered key shifts, so one test can't leave a song shifted for the next.
         let memoryFile = FileManager.default.temporaryDirectory.appendingPathComponent("mock-memory.json")
         try? FileManager.default.removeItem(at: memoryFile)
+        // Nor with songs deleted from Voice range detection, so a test that deletes one can't leave it out for the next.
+        let voiceFile = FileManager.default.temporaryDirectory.appendingPathComponent("mock-voice.json")
+        for file in [voiceFile, MyVoice.removedURL(for: voiceFile)] { try? FileManager.default.removeItem(at: file) }
         let model = AppModel(engine: engine(), mac: MockMac(), lyrics: MockLyrics(), analyzer: nil,
                              models: MockModels(), recorder: MockRecorder(), studio: MockRecordingStudio(), notes: MockNotes(),
                              settings: AppSettings(defaults: defaults),
-                             memory: SongMemoryStore(url: memoryFile), links: MockPhoneLinks.make())
+                             memory: SongMemoryStore(url: memoryFile), voice: MyVoice(url: voiceFile), links: MockPhoneLinks.make())
         // Every mock launch starts without the keys that Analyze found in another one.
         SongAnalysisStore.shared.reset()
         model.keys.readFile = { song, _ in await foundKey(song) }

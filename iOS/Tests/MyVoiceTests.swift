@@ -30,6 +30,14 @@ final class MyVoiceTests: XCTestCase {
         XCTAssertEqual(MyVoice.samples(memories: memories, melodies: melodies), [Range(low: 48, high: 60), Range(low: 43, high: 58)])
     }
 
+    func testDeletedSongsGiveNoSampleAtTheirSavedShift() {
+        let memories: [String: SongMemory] = ["a": SongMemory(semitones: -2), "b": SongMemory(semitones: 3)]
+        let melodies = ["a": MyVoice.Melody(Range(low: 50, high: 62)), "b": MyVoice.Melody(Range(low: 40, high: 55))]
+        XCTAssertEqual(MyVoice.sampled(memories: memories, melodies: melodies, removed: ["a": -2]).map(\.id), ["b"])
+        // A shift saved after the song was deleted is a new sample.
+        XCTAssertEqual(Set(MyVoice.sampled(memories: memories, melodies: melodies, removed: ["a": 1]).map(\.id)), ["a", "b"])
+    }
+
     func testRangeIsTheMiddleOfAtLeastThreeSamples() {
         XCTAssertNil(MyVoice.range(of: []))
         XCTAssertNil(MyVoice.range(of: [Range(low: 45, high: 60), Range(low: 47, high: 62)]))
@@ -122,6 +130,66 @@ final class MyVoiceTests: XCTestCase {
         // The melody range of the iPhone song is kept for the next launch.
         let relaunched = MyVoice(url: folder.appending(path: "melodies.json"))
         XCTAssertEqual(relaunched.melodies[e.memoryKey]?.range, Range(low: 52, high: 69))
+    }
+
+    /// A song deleted from the list leaves the range, which is worked out again from the songs that are left, and it
+    /// stays out when it plays again and after a relaunch, until a different shift is saved on it.
+    func testDeletedSongLeavesTheRange() async throws {
+        let melodiesURL = folder.appending(path: "melodies.json"), memoryURL = folder.appending(path: "memory.json")
+        let memory = SongMemoryStore(url: memoryURL)
+        let voice = MyVoice(url: melodiesURL)
+        let defaults = UserDefaults(suiteName: "voice-tests")!
+        let model = AppModel(engine: MockEngine(), mac: nil, lyrics: nil, analyzer: nil, settings: AppSettings(defaults: defaults), memory: memory,
+                             voice: voice)
+        let a = song("a", melody: 50 ... 62), b = song("b", melody: 52 ... 66), c = song("c", melody: 45 ... 58)
+        let d = song("d", melody: 52 ... 63)
+        model.library.localSongs = [a, b, c, d]
+        memory.save(SongMemory(semitones: -2, saved: Date(timeIntervalSince1970: 1)), for: a)
+        memory.save(SongMemory(semitones: -5, saved: Date(timeIntervalSince1970: 2)), for: b)
+        memory.save(SongMemory(semitones: 2, saved: Date(timeIntervalSince1970: 3)), for: c)
+        voice.refresh()
+        XCTAssertEqual(voice.range, Range(low: 47, high: 60))
+        await model.player.play(d, context: .single)
+        XCTAssertEqual(model.suggestedShift, -3)
+
+        let sample = try XCTUnwrap(voice.sampled.first { $0.id == a.memoryKey })
+        voice.remove(sample)
+        XCTAssertEqual(voice.sampled.map(\.title), ["c", "b"])
+        XCTAssertNil(voice.range)
+        XCTAssertNil(voice.rangeText)
+        XCTAssertNil(model.suggestedShift)
+        // The song keeps its saved shift.
+        XCTAssertEqual(memory[a]?.semitones, -2)
+
+        // Playing it again and saving its shift again don't bring it back, and it still keeps its melody range.
+        await model.player.play(a, context: .single)
+        XCTAssertEqual(voice.melodies[a.memoryKey]?.range, Range(low: 50, high: 62))
+        XCTAssertEqual(voice.sampleCount, 2)
+        memory.save(SongMemory(semitones: -2, speed: 0.9), for: a)
+        voice.refresh()
+        XCTAssertEqual(voice.sampleCount, 2)
+
+        // Nor does a relaunch.
+        let relaunchedMemory = SongMemoryStore(url: memoryURL)
+        let relaunched = MyVoice(url: melodiesURL)
+        let relaunchedModel = AppModel(engine: MockEngine(), mac: nil, lyrics: nil, analyzer: nil, settings: AppSettings(defaults: defaults),
+                                       memory: relaunchedMemory, voice: relaunched)
+        relaunchedModel.library.localSongs = [a, b, c, d]
+        relaunched.refresh()
+        XCTAssertEqual(relaunched.sampled.map(\.title), ["c", "b"])
+        XCTAssertNil(relaunched.range)
+
+        // A different shift is a new sample.
+        relaunchedMemory.save(SongMemory(semitones: -1), for: a)
+        relaunched.refresh()
+        XCTAssertEqual(relaunched.sampleCount, 3)
+        XCTAssertNil(relaunched.removed[a.memoryKey])
+        XCTAssertNotNil(relaunched.range)
+
+        // With every song deleted, nothing is listed.
+        for sample in relaunched.sampled { relaunched.remove(sample) }
+        XCTAssertTrue(relaunched.sampled.isEmpty)
+        XCTAssertNil(relaunched.rangeText)
     }
 
     /// A file saved before titles were kept holds only the low and high notes: it still decodes, and the song's title,

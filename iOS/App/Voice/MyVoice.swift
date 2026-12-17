@@ -10,6 +10,9 @@ import Observation
 ///
 /// Mac songs carry their melody range from the Mac's analysis. iPhone songs get one from their vocals once the
 /// instruments are separated, kept here by `Song.memoryKey`.
+///
+/// A song deleted from the list in Settings stays out of the range while its saved shift stays the same. Its melody
+/// range is kept, so it still gets a suggestion, and a different shift saved on it later gives a new sample.
 @MainActor @Observable
 final class MyVoice {
     /// The lowest and highest sung notes, as MIDI pitches.
@@ -65,11 +68,22 @@ final class MyVoice {
     @ObservationIgnored weak var model: AppModel?
     /// Melody ranges of songs by `Song.memoryKey`, saved so that a Mac song keeps its sample when the Mac is away.
     @ObservationIgnored private(set) var melodies: [String: Melody] = [:]
+    /// The shift that was saved on each song deleted from the list, by `Song.memoryKey`. It is kept in a file of its own,
+    /// since every song listed rewrites its `Melody`.
+    @ObservationIgnored private(set) var removed: [String: Int] = [:]
     @ObservationIgnored private let url: URL
+    @ObservationIgnored private let removedURL: URL
 
     init(url: URL = URL.applicationSupportDirectory.appending(path: "melody-ranges.json")) {
         self.url = url
+        removedURL = Self.removedURL(for: url)
         if let data = try? Data(contentsOf: url), let saved = try? JSONDecoder().decode([String: Melody].self, from: data) { melodies = saved }
+        if let data = try? Data(contentsOf: removedURL), let saved = try? JSONDecoder().decode([String: Int].self, from: data) { removed = saved }
+    }
+
+    /// "melody-ranges-removed.json" beside "melody-ranges.json".
+    static func removedURL(for url: URL) -> URL {
+        url.deletingLastPathComponent().appending(path: url.deletingPathExtension().lastPathComponent + "-removed.json")
     }
 
     // MARK: Hooks
@@ -90,10 +104,26 @@ final class MyVoice {
         }
     }
 
+    /// Deletes a song from the list: the range is worked out again from the songs that are left.
+    func remove(_ sample: Sample) {
+        removed[sample.id] = sample.shift
+        write(removed, to: removedURL)
+        sampled.removeAll { $0.id == sample.id }
+        range = Self.range(of: sampled.map(\.range))
+        refresh()
+    }
+
     /// Works out the range from the saved shifts again, and the suggestion for the song that plays. Called when a
     /// song starts, after a shift is saved and when a melody range arrives.
     func refresh() {
         guard let model else { return }
+        let memories = model.player.memory.entries
+        // A deleted song whose shift was changed since gives a new sample, and its old shift no longer keeps it out.
+        let changed = removed.filter { key, shift in memories[key].map { $0.semitones != 0 && $0.semitones != shift } ?? false }
+        if !changed.isEmpty {
+            for key in changed.keys { removed[key] = nil }
+            write(removed, to: removedURL)
+        }
         var known = melodies
         var named = false
         for song in model.library.allSongs {
@@ -114,7 +144,7 @@ final class MyVoice {
             }
         }
         if named { write() }
-        let sampled = Self.sampled(memories: model.player.memory.entries, melodies: known)
+        let sampled = Self.sampled(memories: memories, melodies: known, removed: removed)
         if self.sampled != sampled { self.sampled = sampled }
         range = Self.range(of: sampled.map(\.range))
         let suggestion: Int? = if let song = model.player.song, let range, let melody = known[song.memoryKey]?.range ?? Self.melody(of: song) {
@@ -125,11 +155,18 @@ final class MyVoice {
         if model.suggestedShift != suggestion { model.suggestedShift = suggestion }
     }
 
-    /// A song's file changed with an edit of its tags, and its melody range follows it to its new key.
+    /// A song's file changed with an edit of its tags, and its melody range follows it to its new key, with its deletion
+    /// from the list.
     func rekey(from old: String, to new: String) {
-        guard old != new, let melody = melodies.removeValue(forKey: old) else { return }
-        if melodies[new] == nil { melodies[new] = melody }
-        write()
+        guard old != new else { return }
+        if let melody = melodies.removeValue(forKey: old) {
+            if melodies[new] == nil { melodies[new] = melody }
+            write()
+        }
+        if let shift = removed.removeValue(forKey: old) {
+            if removed[new] == nil { removed[new] = shift }
+            write(removed, to: removedURL)
+        }
     }
 
     private func keep(_ melody: Range, for song: Song) {
@@ -137,10 +174,12 @@ final class MyVoice {
         write()
     }
 
-    private func write() {
+    private func write() { write(melodies, to: url) }
+
+    private func write(_ value: some Encodable, to url: URL) {
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(melodies).write(to: url, options: .atomic)
+            try JSONEncoder().encode(value).write(to: url, options: .atomic)
         } catch {}
     }
 
@@ -160,11 +199,12 @@ final class MyVoice {
         }
     }
 
-    /// The samples with the songs that gave them, the last shift saved first. A song whose title isn't known, from a
-    /// Mac that is away since before titles were kept, is listed as "Unknown song".
-    static func sampled(memories: [String: SongMemory], melodies: [String: Melody]) -> [Sample] {
+    /// The samples with the songs that gave them, the last shift saved first, without the songs deleted from the list
+    /// at the shift that is saved. A song whose title isn't known, from a Mac that is away since before titles were
+    /// kept, is listed as "Unknown song".
+    static func sampled(memories: [String: SongMemory], melodies: [String: Melody], removed: [String: Int] = [:]) -> [Sample] {
         memories.compactMap { key, memory -> Sample? in
-            guard memory.semitones != 0, let melody = melodies[key] else { return nil }
+            guard memory.semitones != 0, removed[key] != memory.semitones, let melody = melodies[key] else { return nil }
             let shift = Double(memory.semitones)
             return Sample(id: key, title: melody.title ?? "Unknown song", artist: melody.artist, key: melody.key.flatMap(MusicKey.init),
                           shift: memory.semitones, range: Range(low: melody.low + shift, high: melody.high + shift), saved: memory.saved)

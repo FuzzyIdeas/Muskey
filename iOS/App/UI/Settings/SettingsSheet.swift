@@ -243,6 +243,7 @@ struct SettingsSheet: View {
     // MARK: Voice range detection
 
     /// The range once three songs gave one, and every song that gave one with its own range and the key it is sung in.
+    /// The minus at the start of a row, or a swipe left, deletes the song from the list.
     private var voiceSection: some View {
         let voice = model.voice
         return Section {
@@ -255,7 +256,13 @@ struct SettingsSheet: View {
                 .id("voice")
             }
             ForEach(voice.sampled) { sample in
-                SettingsVoiceRow(sample: sample)
+                SettingsVoiceRow(sample: sample) { remove(sample) }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button(role: .destructive) { remove(sample) } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                        .tint(SongsTints.remove)
+                    }
                     .listRowBackground(Theme.card)
                     .id(sample.id)
             }
@@ -271,6 +278,13 @@ struct SettingsSheet: View {
         } header: {
             SongsHeader("Voice range detection")
         }
+    }
+
+    /// Deleted at once, as the Hidden rows' Show and the models' Remove act: the row and, below three songs, the Range
+    /// row go away.
+    private func remove(_ sample: MyVoice.Sample) {
+        Haptics.tap()
+        withAnimation(.easeOut(duration: 0.2)) { model.voice.remove(sample) }
     }
 
     // MARK: Models
@@ -487,12 +501,36 @@ struct SettingsMenuPicker<Value: Hashable, Choices: View>: View {
     }
 }
 
-/// A song that gave Voice range detection a sample: its title and artist, the range it is sung in and its key moved by
-/// the saved shift.
+/// A song that gave Voice range detection a sample: a minus that deletes it, its title and artist, the range it is sung
+/// in and its key moved by the saved shift.
 private struct SettingsVoiceRow: View {
     let sample: MyVoice.Sample
+    let delete: () -> Void
 
     var body: some View {
+        HStack(spacing: 6) {
+            // Outside the row's combined element, so VoiceOver and UI tests find it, and with a plain style, so a tap
+            // elsewhere on the row doesn't press it.
+            Button(action: delete) {
+                Image(systemName: "minus.circle.fill")
+                    .symbolFont(20, .semibold)
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(Theme.redText, Theme.redTint)
+                    .frame(width: 28, height: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Delete \(sample.title)")
+            .accessibilityIdentifier("voice-delete.\(sample.title)")
+            details
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("voice-song.\(sample.title)")
+                .accessibilityAction(named: "Delete", delete)
+        }
+        .frame(minHeight: 44)
+    }
+
+    private var details: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(sample.title)
@@ -518,9 +556,6 @@ private struct SettingsVoiceRow: View {
                     .fixedSize()
             }
         }
-        .frame(minHeight: 44)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("voice-song.\(sample.title)")
     }
 }
 

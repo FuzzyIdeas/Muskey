@@ -2156,6 +2156,28 @@ final class SongsSettingsTests: SongsFaceTestCase {
         shot("settings-voice-range")
     }
 
+    /// The minus at the start of a row deletes the song from the list, and the Range row goes with it below three
+    /// songs. A swipe left deletes too.
+    func testSettingsVoiceRangeDeletesASong() {
+        launch("library", ["--voice-learned"])
+        openSettings()
+        reveal(app.staticTexts["voice-range"])
+        let salt = app.descendants(matching: .any)["voice-song.Salt and Cedar"]
+        reveal(salt)
+        let minus = app.buttons["voice-delete.Salt and Cedar"]
+        XCTAssertTrue(minus.exists)
+        minus.tap()
+        XCTAssertTrue(salt.disappears(within: 2))
+        XCTAssertTrue(app.staticTexts["voice-range"].disappears(within: 2))
+        let copper = app.descendants(matching: .any)["voice-song.Copper Sky"]
+        XCTAssertTrue(copper.exists)
+        shot("settings-voice-deleted")
+
+        swipeAndTap(copper, right: false, action: "Delete")
+        XCTAssertTrue(copper.disappears(within: 2))
+        XCTAssertTrue(app.descendants(matching: .any)["voice-song.Night Ferry"].exists)
+    }
+
     func testSettingsForgetMac() {
         launch("songs")
         openSettings()
