@@ -565,7 +565,12 @@ final class MockMac: MacService {
         if MockServices.failing.contains("later-downloads"), downloadedNames.count > 1 { throw URLError(.cannotConnectToHost) }
         return URL(fileURLWithPath: "/mock/\(names?.title ?? MockLinks.title(for: link) ?? "link").m4a")
     }
-    func sync() async throws {}
+    /// `--slow-sync` takes three seconds, for a shot of the Sync button while it turns, and `--fail=sync` fails it as a
+    /// Mac that doesn't answer.
+    func sync() async throws {
+        if ProcessInfo.processInfo.arguments.contains("--slow-sync") { try await Task.sleep(for: .seconds(3)) }
+        if MockServices.failing.contains("sync") { throw URLError(.cannotConnectToHost) }
+    }
 
     /// The first mock Mac, unless `--no-sync-mac` stands for an iPhone that synced with a Mac that was forgotten.
     private(set) var syncMac: MacInfo?

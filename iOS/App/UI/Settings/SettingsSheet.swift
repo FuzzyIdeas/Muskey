@@ -172,7 +172,8 @@ struct SettingsSheet: View {
                     let _ = state.version
                     let current = mac.current?.id == info.id
                     SettingsMacRow(info: info, current: current, status: mac.status(of: info),
-                                   reminder: current ? state.macReminder : nil, select: { state.select(info) }) { failure in
+                                   reminder: current ? state.macReminder : nil, syncs: holdsSyncedFolder(info, on: mac),
+                                   synced: { state.version += 1 }, select: { state.select(info) }) { failure in
                         failureActions(failure)
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -245,6 +246,12 @@ struct SettingsSheet: View {
             Spacer(minLength: 0)
         }
         .padding(.bottom, 4)
+    }
+
+    /// The Mac that the folder syncs with, once a folder is known on either side.
+    private func holdsSyncedFolder(_ info: MacInfo, on mac: MacService) -> Bool {
+        guard mac.syncMac?.id == info.id else { return false }
+        return mac.syncFolderName(of: info)?.isEmpty == false || model.settings.syncedFolder?.isEmpty == false
     }
 
     private func forget(_ info: MacInfo, from mac: MacService) {
@@ -740,45 +747,115 @@ private struct SettingsMacRow<Actions: View>: View {
     let current: Bool
     let status: MacStatus
     let reminder: SongsFailure?
+    /// Whether this Mac holds the synced folder, which puts a Sync button at the end of its row.
+    var syncs = false
+    var synced: () -> Void = {}
     let select: () -> Void
     @ViewBuilder let actions: (SongsFailure) -> Actions
+    @Environment(AppModel.self) private var model
+    @State private var syncing = false
+    @State private var syncFailed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button(action: select) {
-                HStack(spacing: 10) {
-                    Text(info.name)
-                        .themeFont(16, .semibold)
-                        .foregroundStyle(Theme.ink)
-                        .lineLimit(1)
-                    if current {
-                        Image(systemName: "checkmark")
-                            .symbolFont(13, .bold)
-                            .foregroundStyle(Theme.honeyText)
-                            .accessibilityHidden(true)
+            HStack(spacing: 10) {
+                Button(action: select) {
+                    HStack(spacing: 10) {
+                        Text(info.name)
+                            .themeFont(16, .semibold)
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                        if current {
+                            Image(systemName: "checkmark")
+                                .symbolFont(13, .bold)
+                                .foregroundStyle(Theme.honeyText)
+                                .accessibilityHidden(true)
+                        }
+                        Spacer(minLength: 6)
+                        // The pill keeps its width and the name is cut short instead, and beside the Sync button the
+                        // pill takes its height.
+                        SettingsMacStatusPill(status: status, height: syncs ? 30 : nil)
+                            .fixedSize()
                     }
-                    Spacer(minLength: 6)
-                    SettingsMacStatusPill(status: status)
+                    .frame(minHeight: 40)
+                    .contentShape(.rect)
                 }
-                .frame(minHeight: 40)
+                .buttonStyle(SongsPressStyle())
+                .accessibilityAddTraits(current ? .isSelected : [])
+                .accessibilityIdentifier("settings-mac.\(info.name)")
+                if syncs { syncButton }
             }
-            .buttonStyle(SongsPressStyle())
-            .accessibilityAddTraits(current ? .isSelected : [])
-            .accessibilityIdentifier("settings-mac.\(info.name)")
             if let reminder { actions(reminder) }
+            if syncs, syncFailed, !syncing { syncReminder }
+        }
+        .animation(.snappy(duration: 0.25), value: syncFailed)
+    }
+
+    /// The title stays the same while a sync runs, so the row keeps its width, and the turning symbol shows the sync.
+    private var syncButton: some View {
+        Button(action: sync) {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 12, weight: .bold))
+                    .symbolEffect(.rotate, options: .repeat(.continuous), isActive: syncing)
+                Text("Sync").themeFont(14, .bold)
+            }
+            .fixedSize()
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .background(Theme.fill, in: .capsule)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(syncing ? "Syncing" : "")
+        .accessibilityIdentifier("settings-mac-sync")
+    }
+
+    private var syncReminder: some View {
+        HStack(spacing: 8) {
+            Pill(text: "Sync failed", tint: Theme.redTint, textColor: Theme.redText, height: 30)
+                .accessibilityIdentifier("settings-mac-sync-failed")
+            SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { sync() }
+                .accessibilityIdentifier("settings-mac-sync-retry")
+            SongsDismissButton { syncFailed = false }
+            Spacer(minLength: 0)
+        }
+        .padding(.bottom, 4)
+    }
+
+    /// A press during a sync that runs on its own waits for that sync. A Mac without a synced folder clears the
+    /// folder's name, and a sync that stopped before removing many files shows its reminder under Synced folder, so
+    /// neither counts as a failure here.
+    private func sync() {
+        guard let mac = model.mac, !syncing else { return }
+        Haptics.tap()
+        syncing = true
+        syncFailed = false
+        Task {
+            do {
+                try await mac.sync()
+            } catch MacLink.Failure.noSyncedFolder {
+            } catch SyncFailure.stopped {
+            } catch {
+                syncFailed = true
+            }
+            syncing = false
+            synced()
         }
     }
 }
 
 private struct SettingsMacStatusPill: View {
     let status: MacStatus
+    var height: CGFloat?
 
     var body: some View {
         switch status {
-        case .connected: Pill(text: "Connected", tint: Theme.sageTint, textColor: Theme.sageText)
-        case .connecting: Pill(text: "Connecting", tint: Theme.honeyTint, textColor: Theme.honeyText)
-        case .unreachable: Pill(text: "Not reachable", tint: Theme.redTint, textColor: Theme.redText)
-        case .refused: Pill(text: "Pair again", tint: Theme.redTint, textColor: Theme.redText)
+        case .connected: Pill(text: "Connected", tint: Theme.sageTint, textColor: Theme.sageText, height: height)
+        case .connecting: Pill(text: "Connecting", tint: Theme.honeyTint, textColor: Theme.honeyText, height: height)
+        case .unreachable: Pill(text: "Not reachable", tint: Theme.redTint, textColor: Theme.redText, height: height)
+        case .refused: Pill(text: "Pair again", tint: Theme.redTint, textColor: Theme.redText, height: height)
         }
     }
 }

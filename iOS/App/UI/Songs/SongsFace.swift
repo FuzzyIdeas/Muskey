@@ -57,6 +57,8 @@ struct SongsFace: View {
             if SongsTestProbe.enabled, let title = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--open-album=") })?.dropFirst(13) {
                 state.expandedAlbumID = model.library.artists.lazy.flatMap(\.albums).first { $0.title == title }?.id
             }
+            // `--settings-open` opens Settings at launch, for a screenshot without a UI test.
+            if SongsTestProbe.enabled, ProcessInfo.processInfo.arguments.contains("--settings-open") { state.showSettings = true }
             SongsState.kept = state
         }
     }

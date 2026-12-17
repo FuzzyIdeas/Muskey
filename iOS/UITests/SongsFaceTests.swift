@@ -1253,6 +1253,23 @@ final class SongsPageTests: SongsFaceTestCase {
         waitForProbe("mac=Laptop|syncmac=|")
     }
 
+    /// Only the Mac that the folder syncs with has a Sync button on its row. A sync that fails shows Sync failed under
+    /// the row with Retry and ✕, and ✕ puts the reminder away.
+    func testSyncButtonIsOnTheMacWithTheSyncedFolder() {
+        launch("library", ["--synced-folder", "--fail=sync"])
+        openSettings()
+        let sync = app.buttons["settings-mac-sync"]
+        XCTAssertTrue(sync.appears(within: 3))
+        XCTAssertEqual(app.buttons.matching(identifier: "settings-mac-sync").count, 1)
+        shot("settings-mac-sync")
+        sync.tap()
+        XCTAssertTrue(app.staticTexts["settings-mac-sync-failed"].appears(within: 3))
+        XCTAssertTrue(app.buttons["settings-mac-sync-retry"].exists)
+        shot("settings-mac-sync-failed")
+        app.buttons["Dismiss"].firstMatch.tap()
+        XCTAssertFalse(app.staticTexts["settings-mac-sync-failed"].waitForExistence(timeout: 1))
+    }
+
     /// The folder of the Synced folder row opens the Mac's folders at its home folder, which can't be picked. A tap goes
     /// into a folder, the back button goes up, and Use This Folder asks which side's files to keep. A choice shows
     /// Syncing until the picked folder syncs.
