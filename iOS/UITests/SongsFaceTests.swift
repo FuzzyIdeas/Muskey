@@ -1843,7 +1843,9 @@ final class SongsLinkRowTests: SongsFaceTestCase {
         shot("link-spotify-no-mac")
         // The library's song is the last of the list, under the keyboard.
         let inLibrary = app.buttons["link-entry.Salt and Cedar"]
-        for _ in 0 ..< 4 where !inLibrary.isHittable {
+        // The row counts as hittable while the search bar at the bottom covers it, so it scrolls until it is above the bar.
+        let bar = app.textFields["search"]
+        for _ in 0 ..< 4 where !inLibrary.isHittable || (bar.exists && inLibrary.frame.maxY > bar.frame.minY) {
             app.swipeUp()
         }
         XCTAssertTrue(inLibrary.exists)
@@ -1983,13 +1985,15 @@ final class SongsPhoneLinkTests: SongsFaceTestCase {
     }
 
     func testCopiedLinkPillDownloads() {
-        launch("library", ["--copied-link=https://www.youtube.com/watch?v=lighthouse"])
-        let pill = app.buttons["copied-download"]
-        XCTAssertTrue(pill.appears(within: 5))
-        XCTAssertTrue(pill.label.contains("Lighthouse Keeper"))
-        pill.tap()
-        // The mock download takes a few seconds, then the song plays and the pill goes.
-        XCTAssertTrue(pill.disappears(within: 12))
+        #if !APPSTORE
+            launch("library", ["--copied-link=https://www.youtube.com/watch?v=lighthouse"])
+            let pill = app.buttons["copied-download"]
+            XCTAssertTrue(pill.appears(within: 5))
+            XCTAssertTrue(pill.label.contains("Lighthouse Keeper"))
+            pill.tap()
+            // The mock download takes a few seconds, then the song plays and the pill goes.
+            XCTAssertTrue(pill.disappears(within: 12))
+        #endif
     }
 
     func testCopiedPlaylistPillOpensAddALink() {
@@ -2014,12 +2018,14 @@ final class SongsPhoneLinkTests: SongsFaceTestCase {
     }
 
     func testCopiedLinkPillDismisses() {
-        launch("library", ["--copied-link=https://www.youtube.com/playlist?list=PLnight"])
-        XCTAssertTrue(app.buttons["copied-download"].appears(within: 5))
-        // The ✕ is drawn off the pill's corner, and a plain tap() aims where SwiftUI laid the button out, inside the
-        // pill, so the tap goes to the middle of the frame that it reports.
-        app.buttons["copied-dismiss"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(app.buttons["copied-download"].disappears(within: 3))
+        #if !APPSTORE
+            launch("library", ["--copied-link=https://www.youtube.com/playlist?list=PLnight"])
+            XCTAssertTrue(app.buttons["copied-download"].appears(within: 5))
+            // The ✕ is drawn off the pill's corner, and a plain tap() aims where SwiftUI laid the button out, inside the
+            // pill, so the tap goes to the middle of the frame that it reports.
+            app.buttons["copied-dismiss"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(app.buttons["copied-download"].disappears(within: 3))
+        #endif
     }
 }
 
