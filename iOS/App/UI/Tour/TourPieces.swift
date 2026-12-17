@@ -95,8 +95,8 @@ struct TourLyricsPiece: View {
         var gesture: LocalizedStringKey {
             switch self {
             case .show: "Slide down on the record"
-            case .full: "Pinch open on the lyrics"
-            case .close: "Pinch closed on the lyrics"
+            case .full: "Pinch (zoom in)"
+            case .close: "Pinch (zoom out)"
             case .hide: "Slide up from below the lyrics"
             }
         }
@@ -116,20 +116,25 @@ struct TourLyricsPiece: View {
 
     var body: some View {
         let ui = demo.ui
-        // The full screen lyrics cover the room above the rows, so the rows stay in sight while they are open.
-        let lyrics = CGSize(width: room.width, height: max(180, room.height - Self.rowsHeight - 12))
-        let size = min(lyrics.width - 48, lyrics.height - 16, 380)
+        let full = ui.lyricsFull && demo.model.discFace == .lyrics
+        // The full screen lyrics cover the room above the rows, so the rows stay in sight while they are open. The rows
+        // already done step aside then, and the row left sits at the bottom, so the lyrics take most of the card.
+        let rowsHeight = full ? TourChecklist.height(1) : Self.rowsHeight
+        let lyrics = CGSize(width: room.width, height: max(180, room.height - rowsHeight - 12))
+        // The record keeps its size from the room that it has with all the rows.
+        let size = min(room.width - 48, max(180, room.height - Self.rowsHeight - 12) - 16, 380)
         VStack(spacing: 12) {
-            LyricsZoom(ui: ui, progress: ui.zoomHold ?? (ui.lyricsFull && demo.model.discFace == .lyrics ? 1 : 0),
+            LyricsZoom(ui: ui, progress: ui.zoomHold ?? (full ? 1 : 0),
                        pinch: ui.pinch,
                        disc: Disc(ui: ui, size: size).frame(width: lyrics.width, height: lyrics.height),
                        full: FullLyrics(ui: ui))
                 .frame(width: lyrics.width, height: lyrics.height)
             TourChecklist(rows: Move.allCases.map { TourChecklist.Row(id: "\($0)", gesture: $0.gesture, result: $0.result) },
-                          progress: demo.lyricsRows, identifier: "tour-lyrics", width: min(room.width - 40, 360))
-                .frame(height: Self.rowsHeight, alignment: .top)
+                          progress: demo.lyricsRows, identifier: "tour-lyrics", width: min(room.width - 40, 360), hidesDone: full)
+                .frame(height: rowsHeight, alignment: .top)
         }
         .frame(width: room.width, height: room.height)
+        .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.4, bounce: 0), value: full)
         // The tour turns the disc back to the record whenever the cards change, which happens while this card isn't
         // shown, so only the person's gestures tick the rows.
         .onChange(of: demo.model.discFace) { old, face in

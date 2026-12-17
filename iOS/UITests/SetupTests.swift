@@ -281,6 +281,7 @@ final class SetupTests: SongsFaceTestCase {
     /// iPhone only shows Choose Folder and Open Files, and Pair with a Mac pairs with the button under the cards.
     /// The Lyrics card's rows tick one after another: a slide down on the record shows the lyrics, a pinch open and a
     /// pinch closed zoom into the full screen lyrics and out again, and a slide up from under the lyrics hides them.
+    /// The rows already done step aside while the full screen lyrics are open.
     func testLyricsRowsTick() {
         launchTour(["--setup-page=lyrics"])
         XCTAssertTrue(poll(3) { self.title == "Lyrics" })
@@ -298,11 +299,16 @@ final class SetupTests: SongsFaceTestCase {
         let lyrics = page.descendants(matching: .any)["lyrics"]
         XCTAssertTrue(lyrics.appears(within: 3))
         lyrics.pinch(withScale: 2.2, velocity: 2)
-        XCTAssertTrue(poll(3) { done("full") }, "the pinch open didn't open the full screen lyrics")
         let full = page.descendants(matching: .any)["lyricsFull"]
-        XCTAssertTrue(full.appears(within: 3))
+        XCTAssertTrue(full.appears(within: 3), "the pinch open didn't open the full screen lyrics")
+        // While the full screen lyrics are open, the rows already done step aside and only the zoom out row shows.
+        let row = { (name: String) in self.app.descendants(matching: .any)["tour-lyrics.\(name)"] }
+        XCTAssertTrue(poll(3) { !row("show").exists && !row("full").exists && row("close").exists },
+                      "the rows done didn't step aside for the full screen lyrics")
+        shot("tour-lyrics-full")
         full.pinch(withScale: 0.4, velocity: -2)
         XCTAssertTrue(poll(3) { done("close") }, "the pinch closed didn't close the full screen lyrics")
+        XCTAssertTrue(done("full"), "the rows done didn't come back with the record")
         XCTAssertFalse(done("hide"))
         // Under the lyrics on the disc, where the player's slide up hides them.
         _ = poll(2) { !full.exists }

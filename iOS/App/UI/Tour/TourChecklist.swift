@@ -40,6 +40,8 @@ struct TourChecklist: View {
     /// Each row's accessibility identifier is this, a dot and the row's id.
     let identifier: String
     let width: CGFloat
+    /// Only the rows left show: the rows already done step aside.
+    var hidesDone = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The height of `count` rows, kept free from the start, so what is above them stays still as they come in.
@@ -48,8 +50,9 @@ struct TourChecklist: View {
     }
 
     var body: some View {
+        let shown = Array(rows.prefix(progress.shown).enumerated()).filter { !hidesDone || $0.offset >= progress.done }
         VStack(alignment: .leading, spacing: 4) {
-            ForEach(Array(rows.prefix(progress.shown).enumerated()), id: \.element.id) { index, row in
+            ForEach(shown, id: \.element.id) { index, row in
                 self.row(row, ticked: progress.done > index)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -10)))
             }
@@ -58,6 +61,8 @@ struct TourChecklist: View {
         .padding(.vertical, 10)
         .frame(width: width)
         .tourGlass(corner: 24)
+        // Between a row that ticked and the next one coming in, with the rows done hidden, there is no row to show.
+        .opacity(shown.isEmpty ? 0 : 1)
     }
 
     private func row(_ row: Row, ticked: Bool) -> some View {
