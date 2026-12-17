@@ -10,3 +10,4 @@ Sources/FeedbackKey.swift
 iOS/*.xcodeproj/
 iOS/build/
 iOS/PushRelay.json
+iOS/App/TourDemo/

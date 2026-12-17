@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Settings > Help > Setup: the topics of the first launch's Setup on one page, each with what it does.
+/// Settings > Help > Setup: pairing, the songs on the device, the Synced folder, Mac songs, the album view and links,
+/// each with what it does.
 struct HelpSetupPage: View {
     let state: SongsState
     @Environment(AppModel.self) private var model

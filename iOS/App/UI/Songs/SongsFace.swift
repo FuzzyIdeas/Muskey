@@ -39,8 +39,8 @@ struct SongsFace: View {
                 state.controlsOpen = args.contains("--controls-open")
                 state.searching = args.contains("--search-open")
             }
-            // Setup shows on the first launch of an iPhone that no Mac was paired with. One that has a Mac from an
-            // earlier version was set up already and skips it. Settings > Help has the same topics for both.
+            // The tour shows on the first launch of an iPhone that no Mac was paired with. One that has a Mac from an
+            // earlier version was set up already and skips it. Settings > Help opens the tour again.
             if !model.settings.setupShown {
                 if model.mac?.macs.isEmpty ?? true || SongsTestProbe.enabled {
                     state.showSetup = true
@@ -123,7 +123,7 @@ private struct SongsFaceContent: View {
             PairingSheet(state: state).environment(model).testAnimationsOff()
         }
         .fullScreenCover(isPresented: $state.showSetup) {
-            SetupScreen(state: state).environment(model).testAnimationsOff()
+            TourScreen(state: state).environment(model).testAnimationsOff()
         }
         .sheet(item: albumSheet(riffle)) { album in
             SongsAlbumSheet(album: album, state: state).environment(model).testAnimationsOff()

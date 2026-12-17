@@ -1,8 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-// The topics of Setup, which the first launch shows one a page and Settings > Help > Setup shows together. Each one
-// does what it explains: Pair a Mac opens the pairing sheet, Choose Folder opens Files, Sync Now syncs.
+// The topics of Settings > Help > Setup. Each one does what it explains: Pair a Mac opens the pairing sheet, Choose
+// Folder opens Files, Sync Now syncs.
 
 /// A sentence of Setup, in the muted text colour.
 struct SetupText: View {
@@ -285,59 +285,6 @@ struct SetupSyncedTopic: View {
 }
 
 // MARK: Mac songs
-
-/// Download first or Stream directly for the songs of the Mac's Music folders, as two cards with what each one means.
-struct SetupMacSongsChoice: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        VStack(spacing: 10) {
-            card(.download, line: "Copied to the iPhone as they play, and kept for a week", symbol: "arrow.down.circle")
-            card(.stream, line: "Played from the Mac, nothing stored on the iPhone", symbol: "dot.radiowaves.left.and.right")
-        }
-    }
-
-    private func card(_ mode: MacSongs, line: String, symbol: String) -> some View {
-        let selected = model.settings.macSongs == mode
-        return Button {
-            Haptics.tick()
-            model.settings.macSongs = mode
-        } label: {
-            HStack(spacing: 14) {
-                Image(systemName: symbol)
-                    .symbolFont(20, .medium)
-                    .foregroundStyle(Theme.muted.opacity(0.8))
-                    .frame(width: 40, height: 40)
-                    .background(Theme.fill, in: .rect(cornerRadius: 10, style: .continuous))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(mode.name)
-                        .themeFont(17, .semibold)
-                        .foregroundStyle(Theme.ink)
-                    Text(line)
-                        .themeFont(14)
-                        .foregroundStyle(Theme.muted.opacity(0.85))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 4)
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .symbolFont(22)
-                    .foregroundStyle(selected ? Theme.honeyText : Theme.muted.opacity(0.35))
-            }
-            .padding(14)
-            .background(Theme.card, in: .rect(cornerRadius: 16, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(selected ? SongsPalette.honey : Theme.cardLine, lineWidth: selected ? 2 : 0.5)
-            }
-            .contentShape(.rect)
-        }
-        .buttonStyle(SongsPressStyle())
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityIdentifier("setup-mac-songs.\(mode.rawValue)")
-        .animation(.easeOut(duration: 0.2), value: selected)
-    }
-}
 
 /// The segmented Download first or Stream directly of Settings and Help.
 struct MacSongsPicker: View {
