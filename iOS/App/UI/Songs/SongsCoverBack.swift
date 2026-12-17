@@ -79,6 +79,11 @@ private struct SleeveFlowBackContent: View {
                 .scrollIndicators(.hidden)
                 .environment(\.defaultMinListRowHeight, 40)
                 .contentMargins(.vertical, 6, for: .scrollContent)
+                // A short list doesn't scroll, so a swipe across the empty part under it turns the cover.
+                .scrollBounceBehavior(.basedOnSize)
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.contentOffset.y } action: { _, end in
+                    flow.backSongsEnd = end
+                }
                 .mask {
                     LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.04),
                                            .init(color: .black, location: 0.9), .init(color: .clear, location: 1)],

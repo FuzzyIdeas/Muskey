@@ -620,6 +620,25 @@ final class SongsCoverBackTests: SongsFaceTestCase {
         XCTAssertTrue(coverBackTitle.appears(within: 3))
     }
 
+    /// Under a short list, a swipe across the empty part of the back turns the cover back, as one across its heading
+    /// does.
+    func testSwipeUnderAShortListTurnsTheCoverBack() {
+        launch("library", ["--albums=40", "--album-order=random"])
+        XCTAssertTrue(sleeveFlow.appears(within: 4))
+        waitForProbe("cover=front")
+        swipe(from: point(0.25, 0.45), to: point(0.85, 0.45))
+        waitForProbe("cover=back")
+        XCTAssertTrue(albumSongs.firstMatch.appears(within: 3))
+        let last = albumSongs.element(boundBy: albumSongs.count - 1)
+        let back = app.descendants(matching: .any)["cover-back"].frame
+        XCTAssertGreaterThan(back.maxY - last.frame.maxY, 40, "no empty part under the songs")
+        let y = (last.frame.maxY + back.maxY) / 2
+        let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: back.minX + back.width * 0.2, dy: y))
+        swipe(from: start, to: start.withOffset(CGVector(dx: back.width * 0.6, dy: 0)))
+        waitForProbe("cover=front")
+        XCTAssertTrue(coverBackTitle.disappears(within: 3))
+    }
+
     /// While the front cover shows its back, a riffle from the stacks brings another album to the front, which shows its
     /// cover. A tap on a stacked sleeve does the same.
     func testRiffleFromTheStackWhileTurnedShowsTheNewFront() {

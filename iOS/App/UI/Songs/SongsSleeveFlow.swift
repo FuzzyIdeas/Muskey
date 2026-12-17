@@ -171,6 +171,9 @@ final class SleeveFlowModel {
     private(set) var backReady = false
     /// The height of the heading on the back, where a swipe across the cover turns it back to its front.
     @ObservationIgnored var backHeading: CGFloat = 0
+    /// Where the songs on the back end, from the top of their list. Under a short list, a swipe across the empty part
+    /// of the cover turns it back too, as there is no song there to show its buttons.
+    @ObservationIgnored var backSongsEnd: CGFloat = .infinity
     @ObservationIgnored private(set) var flip = CoverFlipMotion()
     @ObservationIgnored private(set) var motion = SleeveFlowMotion(count: 0)
     /// The draw of the albums that the flow last stood for, so a new draw starts at its first album.
@@ -587,14 +590,18 @@ struct SongsSleeveFlow: View {
     }
 
     /// What a touch that starts at `point` can do: turn the front cover over while the flow stands on it, turn the
-    /// turned cover back from its heading, scroll or play the list under that heading, or riffle from the stacks. A cover
-    /// still on its way over can be caught anywhere, since its list doesn't take touches yet.
+    /// turned cover back from its heading or from the empty part under a short list, scroll or play the list under that
+    /// heading, or riffle from the stacks. A cover still on its way over can be caught anywhere, since its list doesn't
+    /// take touches yet.
     private func zone(at point: CGPoint, layout: SleeveFlowLayout) -> SleeveFlowZone {
         let rect = layout.front
         // The rail's covers never turn over, so a touch anywhere riffles.
         guard rect.contains(point), rail == nil else { return .outside }
         if flow.flippedID != nil {
-            return !flow.backReady || point.y - rect.minY < flow.backHeading ? .backHeading : .back
+            let y = point.y - rect.minY
+            // The list starts under the heading's line, 1 point tall, and its last song's row ends at `backSongsEnd`.
+            let empty = y > flow.backHeading + 1 + flow.backSongsEnd
+            return !flow.backReady || y < flow.backHeading || empty ? .backHeading : .back
         }
         // The Recordings box has no back, so a drag across it riffles.
         return flow.front >= 0 && abs(flow.pos - Double(flow.front)) < 0.3 ? .front : .outside
