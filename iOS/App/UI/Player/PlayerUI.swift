@@ -91,6 +91,8 @@ final class PlayerUI {
     @ObservationIgnored var leavingRoom: CGSize?
     /// Holds the zoom between the disc and the full screen part of the way, for screenshots (`--zoom-hold`).
     var zoomHold: CGFloat?
+    /// Holds the ring of keys open part of the way, with the record in place, for screenshots (`--ring-open`).
+    var ringHold: RingPose?
     /// Settings that screenshots and UI tests freeze in place (see PlayerTestHooks).
     @ObservationIgnored var frozenShare = false
 

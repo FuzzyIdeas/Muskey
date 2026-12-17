@@ -20,6 +20,8 @@ import UIKit
 ///     --slide-down-hold=60 (the record held where a finger slid it down, in points, with the lyrics peeking in; past
 ///     40 the lyrics would open when the finger lifts)   --slide-down-demo (a short slide down that springs back and a
 ///     longer one that opens the lyrics, twice, for a recording)
+///     --ring-open=0.35 (the ring of keys held open that far, with its ends eaten away; -0.35 opens it on the left,
+///     and `,0` after the value smears the ends as for a slow slide instead of a fly-off)
 @MainActor
 enum PlayerTestHooks {
     private static let arguments = ProcessInfo.processInfo.arguments
@@ -155,6 +157,20 @@ enum PlayerTestHooks {
         if flag("lyrics-full") {
             model.discFace = .lyrics
             ui.lyricsFull = true
+        }
+        // `--ring-open=0.35` holds the ring of keys open as a record that slides or flies sideways opens it (RingPose):
+        // a part of half a turn gone on each side of the record, from 0 whole to 1 gone, with the band thinned to a
+        // line and the ends eaten away (RingArc), while the record stays in place. Its look can then be screenshot
+        // without timing a swipe. A positive value opens the gap on the right, as a skip to the previous song does, and
+        // a negative one on the left, as a skip to the next song does. A second value after a comma is how fast the
+        // record moves (`RingPose.motion`), from 0 for a slow slide to 1 for the fastest of a fly-off, which is what
+        // the bare flag shows: `--ring-open=-0.5,0`.
+        if let hold = value("ring-open") {
+            let parts = hold.split(separator: ",").compactMap { Double($0) }
+            if let open = parts.first {
+                ui.ringHold = RingPose(open: min(1, abs(open)), side: open < 0 ? -1 : 1, band: RingPose.line,
+                                       motion: parts.count > 1 ? min(1, max(0, parts[1])) : 1)
+            }
         }
         if let slide = value("slide-hold").flatMap(Double.init) {
             // After the face has laid out, so that the fade is worked out against its width.

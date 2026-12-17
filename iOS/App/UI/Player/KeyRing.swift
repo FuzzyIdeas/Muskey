@@ -29,10 +29,16 @@ struct KeyRing: View {
         // with the next song (`RingPose`). The timeline only runs during a skip and while a slide springs back.
         TimelineView(.animation(paused: flight == nil && slide.back == nil)) { context in
             let distance = size * Disc.record * SkipFlight.recordDistance
-            let flown = flight?.pose(of: .record, at: context.date, distance: distance, smear: 0) ?? .rest
-            let x = flown.x + (slide.active ? slide.x(at: context.date) : 0)
+            let flown = flight?.pose(of: .record, at: context.date, distance: distance, smear: 1) ?? .rest
+            let slid = slide.active ? slide.x(at: context.date) : 0
+            let x = flown.x + slid
+            // The ends of the open ring smear as much as the record does, as a part of its longest smear (FlightEffect).
+            let dragged = slide.active ? SkipDrag.pose(x: slid, fade: SkipDrag.fade(x: slid, reach: reach), smear: 1).smear : 0
+            let motion = Double(max(flown.smear, dragged))
             // The ring is gone before a record that flies off is, also on a face wider than the record's flight.
-            let arc = RingArc(RingPose.around(x: x, unit: unit, reach: min(reach, distance), leaving: flown.leaving))
+            let pose = ui.ringHold
+                ?? RingPose.around(x: x, unit: unit, reach: min(reach, distance), leaving: flown.leaving, motion: motion)
+            let arc = RingArc(pose, still: reduceMotion)
             // While the record that leaves is still on its way out, the ring keeps the keys of its song, which already
             // changed.
             let old = flown.leaving ? flight : nil
@@ -56,9 +62,12 @@ struct KeyRing: View {
                         .accessibilityHidden(true)
                 }
             }
+            .frame(width: size, height: size)
+            .modifier(RingEndsEffect(arc: arc, size: size, unit: unit))
             .opacity(arc.opacity)
         }
         .frame(width: size, height: size)
+        .task { await RingEndsShader.compile() }
         .contentShape(Annulus(inner: 111 * unit, outer: 155 * unit), eoFill: true)
         .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local).updating($touching) { _, touching, _ in touching = true }
             .onChanged(changed).onEnded(ended))
@@ -317,11 +326,13 @@ private struct RingSlot: View {
     var body: some View {
         let shown = look(second: relatives)
         // The slice squeezes into what is left of the ring and thins towards a point with it, and the name shrinks
-        // with the slice and fades well before the ring is a point.
+        // with the slice and fades well before the ring is a point. Near an end of what is left, the slice narrows
+        // to nothing with the band.
         let angle = arc.turn(of: step)
         let band = RingArc.band * arc.thickness
         let middle = RingArc.middle * unit
-        let slice = SliceShape(pieces: arc.pieces(of: step), inner: middle - band * unit, outer: middle + band * unit)
+        let slice = SliceShape(pieces: arc.pieces(of: step), inner: middle - band * unit, outer: middle + band * unit,
+                               taper: arc.taper)
         ZStack {
             slice.fill(fill(shown))
             if pressed { slice.fill(Color.black.opacity(0.07)) }
@@ -413,6 +424,12 @@ private struct CardFlip<Back: View>: ViewModifier, Animatable {
 /// the twelve slices squeeze into the rest, each keeping its share of it, so the keys turn towards the far side as the
 /// gap grows and turn back into place as it closes. The slice that the record breaks through splits in two, one half
 /// at each end.
+///
+/// The two ends look eaten away while the ring is open: the band narrows to nothing over a short stretch at each end
+/// (`taper`), and RingEnds.metal fades the ends out and smears them along the circle (`RingEndsEffect`). All of it
+/// grows with how far the ring opened, starts only once the keys' names have faded from the thinning band, and is gone
+/// at rest, where the ring is drawn as it always was. The smear grows with how fast the record moves too, and Reduce
+/// Motion leaves it out.
 struct RingArc {
     /// The slot in the middle of what is left: on the far side from the record.
     let centre: Int
@@ -420,16 +437,54 @@ struct RingArc {
     let left: Double
     /// How thick the band is, as a part of its whole width (`RingPose.band`).
     let band: Double
+    /// How much the ends look eaten away, from 0 at rest to 1 once the band is a line and the gap opened a little.
+    let eaten: Double
+    /// The longest smear at an end, how far into the arc the smear reaches, how far into the arc the fade reaches, and
+    /// how far past the end into the gap, all as angles.
+    let smear: Double
+    let smearWindow: Double
+    let fade: Double
+    let fadePast: Double
+    /// Where the band narrows to nothing at the ends.
+    let taper: RingTaper
 
-    init(_ pose: RingPose) {
+    /// `still` leaves the smear out, for Reduce Motion.
+    init(_ pose: RingPose, still: Bool = false) {
         centre = pose.side < 0 ? 3 : 9
         left = 1 - pose.open
         band = pose.band
+        // The names are gone once the band is down to 0.3 of its width (`nameOpacity`), and it is a line soon after.
+        let thinned = min(1, max(0, (0.3 - pose.band) / (0.3 - RingPose.line)))
+        let opened = min(1, max(0, pose.open / Self.eatenBy))
+        eaten = thinned * opened * opened * (3 - 2 * opened)
+        let half = Double.pi * left
+        let taperAngle = min(eaten * Self.taperLength / Double(Self.middle), 0.45 * half)
+        let smearLength = Self.slowSmear + Self.fastSmear * min(1, max(0, pose.motion))
+        smear = still ? 0 : min(eaten * smearLength / Double(Self.middle), half)
+        smearWindow = min(Self.windowShare * smear, 0.6 * half)
+        fade = min(Self.fadeShare * taperAngle, 0.5 * half)
+        fadePast = Self.pastShare * smear
+        taper = RingTaper(from: Double(centre) * Self.slot - half, to: Double(centre) * Self.slot + half, length: taperAngle)
     }
 
     /// The radius in the middle of the band and half its width, in units of the ring.
     static let middle: CGFloat = 132
     static let band: CGFloat = 19
+
+    /// How far the ring opens until its ends look fully eaten away (`RingPose.open`).
+    static let eatenBy = 0.15
+    /// How long the stretch is over which the band narrows to nothing at each end, in units of the ring along the
+    /// middle of the band.
+    static let taperLength = 30.0
+    /// The longest smear on each side of a pixel at an end, in units of the ring: `slowSmear` while the record stands
+    /// still, and `fastSmear` more at the fastest of a fly-off.
+    static let slowSmear = 10.0
+    static let fastSmear = 26.0
+    /// How far into the arc the smear reaches, and how far past the end, against the longest smear.
+    static let windowShare = 2.0
+    static let pastShare = 0.6
+    /// How far into the arc the ends fade, against the stretch over which the band narrows.
+    static let fadeShare = 0.8
 
     private static let slot = Double.pi / 6
 
@@ -440,6 +495,10 @@ struct RingArc {
 
     /// Where the middle of a slot is drawn, clockwise from the top.
     func turn(of step: Int) -> Double { angle(Double(place(of: step))) }
+
+    /// The middle of what is left, clockwise from the top, and half the angle that it spans.
+    var middleTurn: Double { Double(centre) * Self.slot }
+    var halfSpan: Double { Double.pi * left }
 
     /// The arcs that a slot's slice covers, as angles clockwise from the top: two halves for the slice that the record
     /// breaks through once the ring opened.
@@ -468,30 +527,107 @@ struct RingArc {
     var opacity: Double { min(1, left / 0.06) }
 }
 
-/// A key's slice of the ring: arcs of the ring between two radii, as angles clockwise from the top.
+/// The band narrowing to nothing at the two ends of what is left of the ring, `from` and `to`, over `length` at each,
+/// all as angles clockwise from the top. A length of 0 leaves the band as thick as it is everywhere.
+struct RingTaper {
+    var from = 0.0
+    var to = 0.0
+    var length = 0.0
+
+    /// Whether the stretch from `from` to `to` comes within `length` of an end.
+    func touches(from start: Double, to end: Double) -> Bool {
+        length > 0 && (start < from + length || end > to - length)
+    }
+
+    /// How thick the band is at `turn`, as a part of its thickness away from the ends: 0 at an end, rising steeply at
+    /// first and flattening out, so each end comes to a point.
+    func scale(at turn: Double) -> CGFloat {
+        guard length > 0 else { return 1 }
+        let x = min(1, max(0, min(turn - from, to - turn) / length))
+        return CGFloat(x * (2 - x))
+    }
+}
+
+/// A key's slice of the ring: arcs of the ring between two radii, as angles clockwise from the top. The band narrows
+/// to nothing towards the ends of what is left of the ring (`taper`).
 struct SliceShape: Shape {
     let pieces: [(from: Double, to: Double)]
     let inner: CGFloat
     let outer: CGFloat
+    var taper = RingTaper()
 
     func path(in rect: CGRect) -> Path {
         let center = CGPoint(x: rect.midX, y: rect.midY)
         func point(_ radius: CGFloat, _ turn: Double) -> CGPoint {
             CGPoint(x: center.x + sin(turn) * radius, y: center.y - cos(turn) * radius)
         }
+        let middle = (inner + outer) / 2, half = (outer - inner) / 2
+        func radius(outside: Bool, at turn: Double) -> CGFloat {
+            guard taper.length > 0 else { return outside ? outer : inner }
+            let width = half * taper.scale(at: turn)
+            return outside ? middle + width : middle - width
+        }
         var path = Path()
         for piece in pieces where piece.to > piece.from {
-            let steps = max(2, Int(16 * (piece.to - piece.from) / (Double.pi / 6)))
+            let span = piece.to - piece.from
+            var steps = max(2, Int(16 * span / (Double.pi / 6)))
+            // Near an end, enough points for the band to narrow smoothly instead of in straight steps.
+            if taper.touches(from: piece.from, to: piece.to) { steps = max(steps, min(48, Int(10 * span / taper.length) + 2)) }
             for i in 0 ... steps {
-                let turn = piece.from + (piece.to - piece.from) * Double(i) / Double(steps)
-                i == 0 ? path.move(to: point(outer, turn)) : path.addLine(to: point(outer, turn))
+                let turn = piece.from + span * Double(i) / Double(steps)
+                let at = point(radius(outside: true, at: turn), turn)
+                i == 0 ? path.move(to: at) : path.addLine(to: at)
             }
             for i in 0 ... steps {
-                path.addLine(to: point(inner, piece.to - (piece.to - piece.from) * Double(i) / Double(steps)))
+                let turn = piece.to - span * Double(i) / Double(steps)
+                path.addLine(to: point(radius(outside: false, at: turn), turn))
             }
             path.closeSubpath()
         }
         return path
+    }
+}
+
+/// Eats the ends of what is left of the ring away while it is open (`RingArc`), with RingEnds.metal. The ring is padded
+/// first, so that the suggested key's dot outside the band isn't cut off while the effect draws the ring. At rest, the
+/// effect is off and the ring is drawn as it is.
+struct RingEndsEffect: ViewModifier {
+    let arc: RingArc
+    let size: CGFloat
+    let unit: CGFloat
+
+    /// The room around the ring, past the suggested key's dot, in units of the ring.
+    private static let room: CGFloat = 14
+
+    func body(content: Content) -> some View {
+        let pad = Self.room * unit
+        let centre = size / 2 + pad
+        // Every sample lies on the circle through its pixel, at most the longest smear away along it.
+        let reach = ceil(CGFloat(RingArc.slowSmear + RingArc.fastSmear) * unit * (RingArc.middle + RingArc.band) / RingArc.middle)
+        let radii = (middle: RingArc.middle * unit, band: RingArc.band * arc.thickness * unit + 2)
+        content
+            .padding(pad)
+            .layerEffect(
+                ShaderLibrary.ringEnds(
+                    .float2(centre, centre), .float2(radii.middle, radii.band), .float2(arc.middleTurn, arc.halfSpan),
+                    .float4(arc.smear, arc.smearWindow, arc.fade, arc.fadePast)
+                ),
+                maxSampleOffset: CGSize(width: reach, height: reach),
+                isEnabled: arc.eaten > 0.002
+            )
+            .padding(-pad)
+    }
+}
+
+/// The first skip after an install would stall while the shader of the ring's ends is compiled, so it is compiled as
+/// soon as the ring shows, as the lyrics' zoom blur is (`LyricsZoomShader`).
+@MainActor enum RingEndsShader {
+    private static var compiled = false
+
+    static func compile() async {
+        guard !compiled else { return }
+        compiled = true
+        try? await ShaderLibrary.ringEnds(.float2(0, 0), .float2(0, 0), .float2(0, 0), .float4(0, 0, 0, 0)).compile(as: .layerEffect)
     }
 }
 

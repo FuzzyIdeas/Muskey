@@ -7,8 +7,9 @@ import UIKit
 /// like a spring with heavy damping.
 ///
 /// The ring of keys opens for the record (`RingPose`): it breaks where the record touches it and draws back to the
-/// other side until only a point is left there. The next song's ring grows back from a point on the far side of the
-/// record that comes in, around it, with its keys turning into place.
+/// other side until only a point is left there, with its two ends fading and smearing along the circle as they go. The
+/// next song's ring grows back from a point on the far side of the record that comes in, around it, with its keys
+/// turning into place.
 ///
 /// The flight is worked out from the time that passed since it started, in the timelines that draw the title, the
 /// record and the ring, rather than with SwiftUI's animations: the song changes a moment after the skip starts, and the
@@ -173,6 +174,10 @@ struct FlightPose {
 /// half the ring is gone once the record moved a little, and the rest closes up into a point on the far side and
 /// vanishes before the record reaches the edge of the screen. A record that comes in from the other side opens it the
 /// same way, and the ring grows back around it as it settles in the middle, thickening back into the band last.
+///
+/// While it is open, the two ends of what is left look eaten away (`RingArc`): the line narrows to nothing over a short
+/// stretch at each end, fades there, and smears along the circle, more the further it opened and the faster the record
+/// moves. At rest, and while the keys' names still show on a band that is still thinning, none of it shows.
 struct RingPose {
     /// How much of the ring is gone, as a part of half a turn on each side of the record: 0 whole, 0.5 half a circle,
     /// 1 nothing left.
@@ -183,6 +188,9 @@ struct RingPose {
     var leaving = false
     /// How thick the band is, as a part of its whole width: 1 at rest, `line` once the record moved a little.
     var band: Double = 1
+    /// How fast the record moves, as the motion blur that it is drawn with shows it (`FlightPose.smear` for a smear of
+    /// 1): 0 still, 1 at the fastest of a fly-off. The ends of the ring smear further the faster it moves.
+    var motion: Double = 0
 
     static let rest = RingPose()
 
@@ -197,8 +205,8 @@ struct RingPose {
     static let thinBy = 12.0
 
     /// The ring around a record that is `x` points from the middle, in a ring whose unit is `unit` points. `reach` is
-    /// the distance from the middle of the face to its edge.
-    static func around(x: CGFloat, unit: CGFloat, reach: CGFloat, leaving: Bool = false) -> RingPose {
+    /// the distance from the middle of the face to its edge, and `motion` is how fast the record moves.
+    static func around(x: CGFloat, unit: CGFloat, reach: CGFloat, leaving: Bool = false, motion: Double = 0) -> RingPose {
         guard abs(x) > 0.2 else { return RingPose(leaving: leaving) }
         let d = Double(abs(x) / max(unit, 0.01))
         // The band thins much faster than the gap opens, and eases in and out so that it starts and ends without a jump.
@@ -215,7 +223,7 @@ struct RingPose {
         // Half the ring is gone a fifth of the way to the edge, and the rest by nine tenths of the way.
         let p = min(1, Double(abs(x) / max(reach * 0.9, 1)))
         let along = p < 0.2 ? 0.5 * pow(p / 0.2, 1.5) : 0.5 + 0.5 * (p - 0.2) / 0.8
-        return RingPose(open: max(touch, along), side: x < 0 ? -1 : 1, leaving: leaving, band: band)
+        return RingPose(open: max(touch, along), side: x < 0 ? -1 : 1, leaving: leaving, band: band, motion: motion)
     }
 }
 
