@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// Settings > Synced folder: one row, `[folder ▾] on [Mac ▾]`. The folder opens the folders of the Mac from its home
-/// folder, and the Mac is a menu of the paired Macs and None. Another folder or another Mac merges nothing: a sheet
+/// Settings > Macs > Synced folder: a row with `[folder ▾] on [Mac ▾]` on its right, at the bottom of the card under the
+/// Macs. The folder opens the folders of the Mac from its home folder, and the Mac is a menu of the paired Macs and None. Another folder or another Mac merges nothing: a sheet
 /// asks which side's files to keep, with a backup of the other side first if picked, and the Replace runs once picked.
 /// A stopped sync and a failed Replace show their reminders under the row. The text follows the List's font.
-struct SyncedFolderSection: View {
+struct SyncedFolderRows: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
     @State private var sheet: SyncSheet?
@@ -33,28 +33,24 @@ struct SyncedFolderSection: View {
 
     var body: some View {
         let _ = state.version
-        Section {
-            // The sheets hang from the row, not the Section, which would hand them to each of its rows. One sheet
-            // modifier shows both, so the question waits until the folders are gone.
-            row
-                .sheet(item: $sheet, onDismiss: {
-                    if let picked {
-                        self.picked = nil
-                        sheet = .replace(picked)
-                    }
-                }) { sheet in
-                    switch sheet {
-                    case .folders: browser
-                    case let .replace(choice): SyncReplaceSheet(choice: choice) { source, backup in run(choice, from: source, backup: backup) }
-                    }
+        // The sheets hang from the row, not the Section, which would hand them to each of its rows. One sheet modifier
+        // shows both, so the question waits until the folders are gone.
+        row
+            .sheet(item: $sheet, onDismiss: {
+                if let picked {
+                    self.picked = nil
+                    sheet = .replace(picked)
                 }
-                .task { await openForScreenshot() }
-            if let mac = model.mac {
-                replaceReminder(mac)
-                if let stop = mac.syncStop { syncStopRow(stop, replacing: mac.syncReplace != nil) }
+            }) { sheet in
+                switch sheet {
+                case .folders: browser
+                case let .replace(choice): SyncReplaceSheet(choice: choice) { source, backup in run(choice, from: source, backup: backup) }
+                }
             }
-        } header: {
-            SongsHeader("Synced folder")
+            .task { await openForScreenshot() }
+        if let mac = model.mac {
+            replaceReminder(mac)
+            if let stop = mac.syncStop { syncStopRow(stop, replacing: mac.syncReplace != nil) }
         }
     }
 
@@ -91,6 +87,37 @@ struct SyncedFolderSection: View {
     // MARK: The row
 
     private var row: some View {
+        // The pickers sit on the right of the label, without their folder and Mac symbols on a narrow screen, and under
+        // the label where even that doesn't fit (long names).
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                label
+                Spacer(minLength: 0)
+                pickers(symbols: true).fixedSize()
+            }
+            HStack(spacing: 12) {
+                label
+                Spacer(minLength: 0)
+                pickers(symbols: false).fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                label
+                pickers(symbols: true)
+            }
+            .padding(.vertical, 4)
+        }
+        .frame(minHeight: 40)
+        .listRowBackground(Theme.card)
+    }
+
+    private var label: some View {
+        Text("Synced folder")
+            .foregroundStyle(Theme.ink)
+            .lineLimit(1)
+            .fixedSize()
+    }
+
+    private func pickers(symbols: Bool) -> some View {
         let mac = model.mac
         let syncMac = mac?.syncMac
         return HStack(spacing: 8) {
@@ -98,7 +125,7 @@ struct SyncedFolderSection: View {
                 Haptics.tap()
                 sheet = .folders
             } label: {
-                SyncPickerLabel(symbol: "folder", text: folderName)
+                SyncPickerLabel(symbol: symbols ? "folder" : nil, text: folderName)
             }
             .buttonStyle(SongsPressStyle())
             .disabled(syncMac == nil)
@@ -119,16 +146,13 @@ struct SyncedFolderSection: View {
                     .pickerStyle(.inline)
                 }
             } label: {
-                SyncPickerLabel(symbol: syncMac.flatMap { mac?.kind(of: $0) }.map(\.symbol), text: syncMac?.name ?? "None")
+                SyncPickerLabel(symbol: symbols ? syncMac.flatMap { mac?.kind(of: $0) }.map(\.symbol) : nil, text: syncMac?.name ?? "None")
             }
             .disabled(mac?.macs.isEmpty ?? true)
             .accessibilityLabel("Mac")
             .accessibilityValue(syncMac?.name ?? "None")
             .accessibilityIdentifier("sync-mac")
-            Spacer(minLength: 0)
         }
-        .frame(minHeight: 40)
-        .listRowBackground(Theme.card)
     }
 
     /// Another Mac with a folder asks first. A Mac without a synced folder has nothing to replace, and None stops the
@@ -240,7 +264,7 @@ struct SyncedFolderSection: View {
 /// sheet instead of a confirmation dialog, because the dialog cuts each choice to one line and drops the middle of it.
 /// The two choices that replace without a backup first are red, since files go to the Trash on the side they replace.
 private struct SyncReplaceSheet: View {
-    let choice: SyncedFolderSection.SyncChoice
+    let choice: SyncedFolderRows.SyncChoice
     let run: (SyncSource, Bool) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var height: CGFloat = 360

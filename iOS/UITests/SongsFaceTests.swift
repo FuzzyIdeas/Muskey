@@ -2000,7 +2000,7 @@ final class SongsPhoneLinkTests: SongsFaceTestCase {
             XCTAssertTrue(pill.label.hasPrefix("Show"), pill.label)
             shot("copied-playlist-pill")
             pill.tap()
-            // The playlist shows in Add a Link with its Sync with Playlist and Add Album, and nothing downloads yet.
+            // The playlist shows in Add a Link with its Sync from YouTube Playlist and Add Album, and nothing downloads yet.
             XCTAssertTrue(pill.disappears(within: 3))
             let sync = app.switches["link-playlist-sync"]
             XCTAssertTrue(sync.appears(within: 8))
@@ -2286,7 +2286,7 @@ final class SongsSettingsTests: SongsFaceTestCase {
     func testFailedPairingShowsRetry() {
         launch("songs", ["--fail=pair"])
         openSettings()
-        app.buttons["Pair a Mac"].tap()
+        app.buttons["settings-pair"].tap()
         let field = app.textFields["pairing-link"]
         XCTAssertTrue(field.appears(within: 4))
         field.tap()
@@ -2300,7 +2300,7 @@ final class SongsSettingsTests: SongsFaceTestCase {
     func testPairingWithAnotherCodeSaysSo() {
         launch("songs", ["--fail=code"])
         openSettings()
-        app.buttons["Pair a Mac"].tap()
+        app.buttons["settings-pair"].tap()
         let field = app.textFields["pairing-link"]
         XCTAssertTrue(field.appears(within: 4))
         field.tap()

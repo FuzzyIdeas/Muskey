@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The gear's sheet: Macs, Synced folder, Mac songs, Hidden, Song title, Album view, Models, Noiseblend integration,
+/// The gear's sheet: Macs with the Synced folder, Mac songs, Hidden, Song title, Album view, Models, Noiseblend integration,
 /// Voice range detection, Lyrics in the car, and Help with the tour, Setup and Gestures.
 struct SettingsSheet: View {
     let state: SongsState
@@ -19,7 +19,6 @@ struct SettingsSheet: View {
                 // Grouped by what each part covers: the Macs and how their songs play, the folder that syncs with one,
                 // how the faces look, what is asked of other apps and services, and the on-device models.
                 macsSection
-                syncedSection
                 Section {
                     // The picture tiles sit in the card with their names on the left, as the pickers under them.
                     VStack(alignment: .leading, spacing: 10) {
@@ -207,6 +206,12 @@ struct SettingsSheet: View {
             .accessibilityIdentifier("settings-pair")
             .buttonStyle(SongsPressStyle())
             .listRowBackground(Theme.card)
+        } header: {
+            SongsHeader("Macs")
+        }
+        // The settings for the Macs go in a card of their own right under the Macs, so the pair button ends the list of
+        // Macs instead of running into Playback.
+        Section {
             MacSongsPicker()
                 .listRowBackground(Theme.card)
             // The limit is checked for each song: songs up to it are downloaded before they play, bigger ones play
@@ -218,9 +223,9 @@ struct SettingsSheet: View {
                 .accessibilityIdentifier("size-limit")
                 .listRowBackground(Theme.card)
             }
-        } header: {
-            SongsHeader("Macs")
+            SyncedFolderRows(state: state)
         }
+        .listSectionSpacing(8)
     }
 
     /// Retry while the Mac doesn't answer, Scan once it refuses the pairing key, and ✕ to put the reminder away.
@@ -247,12 +252,6 @@ struct SettingsSheet: View {
         mac.forget(info)
         if mac.current?.id == info.id { mac.current = mac.macs.first }
         state.version += 1
-    }
-
-    // MARK: Synced folder
-
-    private var syncedSection: some View {
-        SyncedFolderSection(state: state)
     }
 
     // MARK: Hidden
