@@ -252,7 +252,15 @@ final class SetupTests: SongsFaceTestCase {
         next()
         XCTAssertTrue(poll(3) { self.title == "Gestures" })
         let record = app.descendants(matching: .any)["tour-gesture-record"]
-        record.swipeLeft()
+        // The card's album loads as the card comes in, and a swipe on a record that is still sliding in can miss it:
+        // drag a set distance once the first song shows and the record stopped moving.
+        let page = app.descendants(matching: .any)["tour-page-gestures"]
+        XCTAssertTrue(page.staticTexts["Paper Lanterns"].appears(within: 4))
+        let left = record.frame.minX
+        _ = poll(2) { abs(record.frame.minX - left) < 1 && record.isHittable }
+        let middle = record.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        middle.press(forDuration: 0.01, thenDragTo: middle.withOffset(CGVector(dx: -180, dy: 0)), withVelocity: .fast,
+                     thenHoldForDuration: 0.05)
         XCTAssertTrue(poll(3) { self.app.descendants(matching: .any)["tour-gesture.next"].value as? String == "Done" })
         record.swipeUp()
         // The name of the list, on its heading. The player under the tour has a list with the same identifier, so the one
