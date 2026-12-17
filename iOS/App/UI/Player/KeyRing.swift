@@ -572,7 +572,7 @@ struct SliceShape: Shape {
             let span = piece.to - piece.from
             var steps = max(2, Int(16 * span / (Double.pi / 6)))
             // Near an end, enough points for the band to narrow smoothly instead of in straight steps.
-            if taper.touches(from: piece.from, to: piece.to) { steps = max(steps, min(48, Int(10 * span / taper.length) + 2)) }
+            if taper.touches(from: piece.from, to: piece.to) { steps = max(steps, Int(min(48, 10 * span / taper.length + 2))) }
             for i in 0 ... steps {
                 let turn = piece.from + span * Double(i) / Double(steps)
                 let at = point(radius(outside: true, at: turn), turn)
