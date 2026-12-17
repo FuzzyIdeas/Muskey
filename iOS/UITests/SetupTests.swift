@@ -198,12 +198,23 @@ final class SetupTests: SongsFaceTestCase {
     /// A swipe sideways over the title turns the cards both ways.
     func testSwipeTurnsTheCards() {
         launchTour()
-        app.staticTexts["tour-title"].swipeLeft()
+        swipeTitle(left: true)
         XCTAssertTrue(poll(3) { self.title == "Key" })
-        app.staticTexts["tour-title"].swipeLeft()
+        swipeTitle(left: true)
         XCTAssertTrue(poll(3) { self.title == "Tempo" })
-        app.staticTexts["tour-title"].swipeRight()
+        swipeTitle(left: false)
         XCTAssertTrue(poll(3) { self.title == "Key" })
+    }
+
+    /// Swipes over the shown card's title once the card stopped sliding: the title changes as the slide starts, and a
+    /// swipe that lands while the card is still moving can miss it.
+    private func swipeTitle(left: Bool) {
+        let shown = app.staticTexts["tour-title"]
+        let middle = app.frame.midX
+        _ = poll(2) { abs(shown.frame.midX - middle) < 2 }
+        let from = shown.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 0.01, thenDragTo: from.withOffset(CGVector(dx: left ? -160 : 160, dy: 0)),
+                   withVelocity: .fast, thenHoldForDuration: 0.05)
     }
 
     /// The pieces work on the demo song: a key on the ring changes the key, Vocals mutes, the record slides to the
@@ -211,7 +222,8 @@ final class SetupTests: SongsFaceTestCase {
     func testPiecesWork() {
         launchTour(["--setup-page=key"])
         XCTAssertTrue(poll(3) { self.title == "Key" })
-        let ring = app.descendants(matching: .any)["ring"]
+        // The cards beside the shown one stay in the tree, and the welcome card has a ring too.
+        let ring = app.descendants(matching: .any)["tour-page-key"].descendants(matching: .any)["ring"]
         XCTAssertTrue(ring.appears(within: 3))
         // The slice to the right of the top one.
         ring.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.12)).tap()
@@ -236,7 +248,13 @@ final class SetupTests: SongsFaceTestCase {
         let heading = app.descendants(matching: .any)["tour-track-heading"]
         XCTAssertTrue(heading.appears(within: 3))
         shot("tour-track-list")
-        heading.swipeDown()
+        // The heading is short, so a swipe on it can end under the 40 points that close the list: drag a set distance
+        // once the list stopped moving.
+        let top = heading.frame.minY
+        _ = poll(2) { abs(heading.frame.minY - top) < 1 && heading.isHittable }
+        let grip = heading.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        grip.press(forDuration: 0.01, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: 160)), withVelocity: .fast,
+                   thenHoldForDuration: 0.05)
         XCTAssertTrue(poll(3) { self.app.descendants(matching: .any)["tour-gesture.close"].value as? String == "Done" })
         next()
         next()

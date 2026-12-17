@@ -48,6 +48,9 @@ struct TourScreen: View {
                         .frame(width: width, height: geo.size.height)
                         .offset(x: CGFloat(i - index) * width + slide)
                         .accessibilityHidden(i != index)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("tour-page-\(Self.pages[i].rawValue)")
+                        .environment(\.tourPageShown, i == index)
                         .allowsHitTesting(i == index)
                 }
             }
@@ -373,9 +376,16 @@ struct TourCardText {
     }
 }
 
+extension EnvironmentValues {
+    /// False on the cards beside the one shown, which stay drawn for the slide. The UI tests still list the elements of
+    /// a card that `accessibilityHidden` hides, so only the shown card's title takes the `tour-title` identifier.
+    @Entry var tourPageShown = true
+}
+
 struct TourCardTitle: View {
     let text: TourCardText
     var large = false
+    @Environment(\.tourPageShown) private var shown
 
     var body: some View {
         VStack(spacing: 8) {
@@ -383,7 +393,7 @@ struct TourCardTitle: View {
                 .font(Theme.font(large ? 44 : 26, .bold))
                 .foregroundStyle(Theme.ink)
                 .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("tour-title")
+                .accessibilityIdentifier(shown ? "tour-title" : "tour-title-beside")
             if !text.line.isEmpty {
                 Text(text.line)
                     .font(Theme.font(17, .medium))
@@ -398,6 +408,7 @@ struct TourCardTitle: View {
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity)
+        .accessibilityHidden(!shown)
     }
 }
 
