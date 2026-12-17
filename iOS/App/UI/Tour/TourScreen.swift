@@ -28,6 +28,8 @@ struct TourScreen: View {
     @State private var pairing = false
     @State private var cellular: CellularQuestion?
     @State private var pageWidth: CGFloat = 0
+    /// The height of each card's title, line and hint, which the working piece leaves free under it.
+    @State private var titleHeights: [TourPage: CGFloat] = [:]
 
     private static let pages = TourPage.allCases
 
@@ -131,8 +133,9 @@ struct TourScreen: View {
     /// A feature: its working piece, then its title, line and hint under it.
     private func featureCard(_ page: TourPage, size: CGSize) -> some View {
         let text = TourCardText.of(page)
-        // The title, the line and the hint take about this much under the piece.
-        let room = CGSize(width: size.width, height: max(160, size.height - (text.hint == nil ? 104 : 128)))
+        // The line and the hint wrap on a narrow screen, and the piece gets the height that they leave.
+        let title = titleHeights[page] ?? (text.hint == nil ? 92 : 150)
+        let room = CGSize(width: size.width, height: max(160, size.height - title - 24))
         return VStack(spacing: 0) {
             piece(page, room: room)
                 .frame(width: room.width, height: room.height)
@@ -143,6 +146,7 @@ struct TourScreen: View {
             TourCardTitle(text: text, large: page == .welcome)
                 .padding(.horizontal, 28)
                 .frame(maxWidth: 520)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeights[page] = $0 }
             Spacer(minLength: 12)
         }
     }
@@ -151,7 +155,7 @@ struct TourScreen: View {
         if let demo {
             Group {
                 switch page {
-                case .welcome: TourWelcomePiece(demo: demo, room: room)
+                case .welcome: TourWelcomePiece(demo: demo, room: room) { go(by: 1) }
                 case .key: TourKeyPiece(demo: demo, room: room)
                 case .tempo: TourTempoPiece(demo: demo, room: room)
                 case .instruments: TourInstrumentsPiece(demo: demo, room: room)
@@ -171,6 +175,8 @@ struct TourScreen: View {
         pieceFrame = .zero
         guard let demo else { return }
         if page == .key || page == .lyrics { demo.model.discFace = .record }
+        // Full screen lyrics left open close with the card, as they do on the player when the record comes back.
+        if page != .lyrics, demo.ui.lyricsFull { demo.ui.lyricsFull = false }
         if page.plays {
             Task { await demo.start() }
         } else {
@@ -357,22 +363,63 @@ struct CellularQuestion: Identifiable {
 struct TourCardText {
     let title: String
     let line: String
-    var hint: String?
+    var hint: TourHintText?
 
     static func of(_ page: TourPage) -> TourCardText {
         switch page {
-        case .welcome: TourCardText(title: "Muskey", line: "Play any song in your key")
-        case .key: TourCardText(title: "Key", line: "Tap a key on the ring", hint: "Flick the ring for the relative keys")
-        case .tempo: TourCardText(title: "Tempo", line: "Slow a song down without changing its key")
-        case .instruments: TourCardText(title: "Instruments", line: "Tap an instrument to mute it", hint: "Mute Vocals to sing along")
-        case .lyrics: TourCardText(title: "Lyrics", line: "Slide down on the record", hint: "Tap a line to play from it")
+        case .welcome:
+            TourCardText(title: "Muskey", line: "Play any song in your key",
+                         hint: TourHintText(text: "Sound will play on the next screen for demo purposes", symbol: "speaker.wave.2.fill",
+                                            tint: Theme.redText))
+        case .key:
+            TourCardText(title: "Key", line: "Tap a key on the ring to pitch the song",
+                         hint: TourHintText(text: "Flick the ring up for relative keys", symbol: "arrow.up.circle"))
+        case .tempo:
+            TourCardText(title: "Tempo", line: "Slow down songs without altering pitch",
+                         hint: TourHintText(text: "Slide horizontally on BPM to smoothly change tempo", symbol: "arrow.left.and.right"))
+        case .instruments:
+            TourCardText(title: "Instruments", line: "Tap an instrument to mute it, long press to solo",
+                         hint: TourHintText(text: "Slide up and down to adjust instrument volume", symbol: "arrow.up.and.down"))
+        case .lyrics:
+            TourCardText(title: "Lyrics", line: "Slide down on the record to show lyrics",
+                         hint: TourHintText(text: "Pinch to zoom for fullscreen lyrics", symbol: "hand.pinch"))
         case .gestures: TourCardText(title: "Gestures", line: "")
-        case .albums: TourCardText(title: "Albums", line: "Swipe through your albums and tap one to play it",
-                                   hint: "Swipe a cover sideways for its songs")
-        case .recordings: TourCardText(title: "Recordings", line: "Tap the red dot to record")
+        case .albums:
+            TourCardText(title: "Albums", line: "Thumb through your albums and tap one to play it",
+                         hint: TourHintText(text: "Flip the album sideways to see its tracks", symbol: "rotate.3d"))
+        case .recordings:
+            TourCardText(title: "Recordings", line: "Tap the red dot to record your own music",
+                         hint: TourHintText(text: "Detect key and sample instruments on the go", symbol: "waveform"))
         case .songs: TourCardText(title: "Your songs", line: "")
         case .models: TourCardText(title: "Models", line: "")
         }
+    }
+}
+
+/// A hint under a card's line: a symbol for what it says and its words, on a faint tint of their colour.
+struct TourHintText {
+    let text: String
+    let symbol: String
+    var tint: Color = Theme.honeyText
+}
+
+struct TourHint: View {
+    let hint: TourHintText
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Image(systemName: hint.symbol)
+                .font(.system(size: 13, weight: .semibold))
+            Text(hint.text)
+                .font(Theme.font(14, .semibold))
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(hint.tint)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(hint.tint.opacity(0.12), in: .rect(cornerRadius: 12, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -400,9 +447,8 @@ struct TourCardTitle: View {
                     .foregroundStyle(Theme.muted)
             }
             if let hint = text.hint {
-                Text(hint)
-                    .font(Theme.font(14, .semibold))
-                    .foregroundStyle(Theme.muted.opacity(0.8))
+                TourHint(hint: hint)
+                    .padding(.top, 4)
             }
         }
         .multilineTextAlignment(.center)

@@ -4,16 +4,24 @@ import SwiftUI
 // own views on the demo's model; the gestures, the albums and the recording are small stand-ins that answer the same
 // gestures as the screens that they show.
 
-/// The first card: the record in the ring of keys, turning slowly, out of reach of a finger.
+/// The first card: the record in the ring of keys. A tap on it plays the song, which starts on the next card, so the tap
+/// turns to it as Next does. The ring's keys don't answer here.
 struct TourWelcomePiece: View {
     let demo: TourDemo
     let room: CGSize
+    let play: () -> Void
 
     var body: some View {
         let size = min(room.width - 72, room.height - 24, 360)
         Disc(ui: demo.ui, size: size)
             .allowsHitTesting(false)
-            .accessibilityHidden(true)
+            .contentShape(.circle)
+            .onTapGesture { play() }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Play")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { play() }
+            .accessibilityIdentifier("tour-welcome-record")
             .frame(width: room.width, height: room.height)
     }
 }
@@ -71,14 +79,18 @@ struct TourInstrumentsPiece: View {
     }
 }
 
-/// The record in the ring, where a slide down brings the lyrics onto the disc.
+/// The record in the ring, where a slide down brings the lyrics onto the disc, and a pinch on them zooms into the full
+/// screen lyrics over the whole card, as on the player.
 struct TourLyricsPiece: View {
     let demo: TourDemo
     let room: CGSize
 
     var body: some View {
         let size = min(room.width - 48, room.height - 16, 380)
-        Disc(ui: demo.ui, size: size)
+        let ui = demo.ui
+        LyricsZoom(ui: ui, progress: ui.zoomHold ?? (ui.lyricsFull && demo.model.discFace == .lyrics ? 1 : 0), pinch: ui.pinch,
+                   disc: Disc(ui: ui, size: size).frame(width: room.width, height: room.height),
+                   full: FullLyrics(ui: ui))
             .frame(width: room.width, height: room.height)
     }
 }

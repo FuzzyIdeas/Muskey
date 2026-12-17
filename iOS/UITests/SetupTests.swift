@@ -195,6 +195,16 @@ final class SetupTests: SongsFaceTestCase {
         XCTAssertTrue(poll(3) { self.title == "Recordings" })
     }
 
+    /// A tap on the record of the first card turns to the Key card, as Next does.
+    func testRecordTapGoesNext() {
+        launchTour()
+        let record = app.descendants(matching: .any)["tour-welcome-record"]
+        XCTAssertTrue(record.appears(within: 3))
+        record.tap()
+        XCTAssertTrue(poll(3) { self.title == "Key" })
+        XCTAssertEqual(dots, "Page 2 of 10")
+    }
+
     /// A swipe sideways over the title turns the cards both ways.
     func testSwipeTurnsTheCards() {
         launchTour()
@@ -265,7 +275,7 @@ final class SetupTests: SongsFaceTestCase {
         XCTAssertTrue(poll(3) { self.app.descendants(matching: .any)["tour-recording-pill"].label.contains("BPM") })
     }
 
-    /// iPhone only shows Choose Folder and Open Files, and Paired with a Mac pairs with the button under the cards.
+    /// iPhone only shows Choose Folder and Open Files, and Pair with a Mac pairs with the button under the cards.
     func testYourSongs() {
         launchTour(["--setup-page=songs"])
         XCTAssertTrue(poll(3) { self.title == "Your songs" })
@@ -295,7 +305,7 @@ final class SetupTests: SongsFaceTestCase {
         shot("tour-songs-mac")
         next()
         XCTAssertTrue(poll(3) { self.title == "Models" })
-        XCTAssertTrue(app.staticTexts["Optional when a Mac is paired"].exists)
+        XCTAssertTrue(app.staticTexts["Run operations on-device when the Mac is not available"].exists)
         app.buttons["tour-later"].tap()
         XCTAssertTrue(app.staticTexts["tour-title"].disappears(within: 4))
         waitForProbe("mac=Studio Mac")

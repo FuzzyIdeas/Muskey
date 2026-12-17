@@ -7,7 +7,7 @@ enum TourChoice: String {
     case mac, phone
 }
 
-/// Your songs: Paired with a Mac or iPhone only, as two cards to pick from. The Mac's card pairs with the button under
+/// Your songs: Pair with a Mac or iPhone only, as two cards to pick from. The Mac's card pairs with the button under
 /// it; the iPhone's card has Choose Folder and Open Files once picked.
 struct TourSongsPage: View {
     let state: SongsState
@@ -43,8 +43,9 @@ struct TourSongsPage: View {
         VStack(alignment: .leading, spacing: 16) {
             TourCardTitle(text: TourCardText.of(.songs))
                 .padding(.bottom, 4)
-            option(.mac, symbol: "laptopcomputer", name: "Paired with a Mac",
-                   lines: ["Songs from the Mac's Synced folder", "Instrument separation on the Mac", "Lyrics timing on the Mac"]) {
+            option(.mac, symbol: "laptopcomputer", name: "Pair with a Mac",
+                   lines: ["Sync and stream music from the Mac's library", "Run compute heavy operations on the Mac"],
+                   pills: ["Instrument separation", "Lyrics timing", "Transcribing"]) {
                 if let paired {
                     Pill(text: "Paired with \(paired)", tint: Theme.sageTint, textColor: Theme.sageText)
                         .lineLimit(1)
@@ -52,7 +53,8 @@ struct TourSongsPage: View {
                 }
             }
             option(.phone, symbol: Self.device == "iPad" ? "ipad" : "iphone", name: "\(Self.device) only",
-                   lines: ["Songs in the Files app", "Songs from pasted links"]) {
+                   lines: ["Play local music saved in Files", "Play songs from pasted links",
+                           "Run compute heavy operations on the \(Self.device)"]) {
                 if choice == .phone {
                     HStack(spacing: 10) {
                         SongsCapsuleButton(title: "Choose Folder", systemImage: "folder", tint: SongsPalette.honey,
@@ -70,7 +72,7 @@ struct TourSongsPage: View {
                     if copy.status != nil { FolderCopyStatus(copy: copy) }
                 }
             }
-            Text("Change it later in Settings")
+            Text("You can change it later in Settings")
                 .font(Theme.font(14, .medium))
                 .foregroundStyle(Theme.muted)
                 .frame(maxWidth: .infinity)
@@ -81,7 +83,7 @@ struct TourSongsPage: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func option(_ id: TourChoice, symbol: String, name: String, lines: [String],
+    private func option(_ id: TourChoice, symbol: String, name: String, lines: [String], pills: [String] = [],
                         @ViewBuilder extra: () -> some View) -> some View {
         let selected = choice == id
         return VStack(alignment: .leading, spacing: 12) {
@@ -115,6 +117,11 @@ struct TourSongsPage: View {
                                     .foregroundStyle(Theme.muted)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
+                        }
+                        if !pills.isEmpty {
+                            TourPillRow(texts: pills)
+                                .padding(.leading, 15)
+                                .padding(.top, 2)
                         }
                     }
                 }
@@ -155,7 +162,7 @@ struct TourModelsPage: View {
         VStack(spacing: 14) {
             VStack(spacing: 4) {
                 TourCardTitle(text: TourCardText.of(.models))
-                Text(paired ? "Optional when a Mac is paired" : "Download now, or when a feature first needs one")
+                Text(paired ? "Run operations on-device when the Mac is not available" : "On-device instrument separation and transcribing")
                     .font(Theme.font(16, .medium))
                     .foregroundStyle(Theme.muted)
                     .multilineTextAlignment(.center)
@@ -170,6 +177,8 @@ struct TourModelsPage: View {
                     tile(.notes)
                 }
             }
+            // Each row as tall as its taller tile, rather than the tiles filling the screen.
+            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -181,8 +190,8 @@ struct TourModelsPage: View {
         switch kind {
         case .instruments: "For Vocals and the instrument buttons"
         case .winds: "For the Winds button: woodwind and brass"
-        case .lyricsTiming: "For lyrics without timestamps"
-        case .notes: "For Transcribe"
+        case .lyricsTiming: "For syncing lyrics to the song"
+        case .notes: "For transcribing sheet and tabs"
         }
     }
 
@@ -195,25 +204,23 @@ struct TourModelsPage: View {
             Haptics.tick()
             if on { picked.remove(kind) } else { picked.insert(kind) }
         } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top) {
-                    TourModelPicture(kind: kind)
-                        .frame(width: 44, height: 44)
-                        .background(Theme.fill, in: .rect(cornerRadius: 12, style: .continuous))
-                    Spacer(minLength: 4)
-                    if downloaded {
-                        Pill(text: "Downloaded", tint: Theme.sageTint, textColor: Theme.sageText)
-                            .fixedSize()
-                    } else {
-                        TourSwitch(on: on)
-                    }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    TourModelIcon(kind: kind)
+                    Text(kind.name)
+                        .font(Theme.font(15, .bold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.7)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
                 }
-                Text(kind.name)
-                    .font(Theme.font(16, .bold))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Pill(text: "\(kind.megabytes) MB").fixedSize()
+                // Downloaded and the size share a line, smaller where the tile is narrow.
+                ViewThatFits(in: .horizontal) {
+                    status(kind, downloaded: downloaded, on: on, font: 13, padding: 9)
+                    status(kind, downloaded: downloaded, on: on, font: 12, padding: 7)
+                    status(kind, downloaded: downloaded, on: on, font: 11, padding: 6)
+                }
                 Text(use(kind))
                     .font(Theme.font(13, .medium))
                     .foregroundStyle(Theme.muted)
@@ -238,6 +245,60 @@ struct TourModelsPage: View {
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("tour-model.\(kind.rawValue)")
     }
+
+    /// The line under the name: Downloaded and the size, or the size and the switch.
+    private func status(_ kind: ModelKind, downloaded: Bool, on: Bool, font: CGFloat, padding: CGFloat) -> some View {
+        HStack(spacing: 6) {
+            if downloaded {
+                TourTilePill(text: "Downloaded", font: font, padding: padding, tint: Theme.sageTint, textColor: Theme.sageText)
+            }
+            TourTilePill(text: "\(kind.megabytes) MB", font: font, padding: padding)
+            Spacer(minLength: 0)
+            if !downloaded { TourSwitch(on: on) }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A pill of a model tile, in the size that lets its line fit the tile.
+private struct TourTilePill: View {
+    let text: String
+    let font: CGFloat
+    let padding: CGFloat
+    var tint: Color = Theme.fill
+    var textColor: Color = Theme.ink
+
+    var body: some View {
+        Text(text)
+            .monospacedDigit()
+            .font(Theme.font(font, .semibold))
+            .foregroundStyle(textColor)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, padding)
+            .padding(.vertical, 5)
+            .background(tint, in: .capsule)
+    }
+}
+
+/// Pills that stay on one row, in the largest size that fits it.
+struct TourPillRow: View {
+    let texts: [String]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach([13.0, 12, 11, 10], id: \.self) { size in
+                HStack(spacing: 5) {
+                    ForEach(texts, id: \.self) { text in
+                        TourTilePill(text: text, font: size, padding: size < 12 ? 6 : 8, textColor: Theme.muted)
+                    }
+                }
+                .fixedSize()
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
 }
 
 /// A switch drawn small, for a tile that is itself the button.
@@ -254,54 +315,30 @@ private struct TourSwitch: View {
     }
 }
 
-/// The small picture of the part of the player that uses a model.
-private struct TourModelPicture: View {
+/// The symbol of a model on a muted square: its corners follow the tile's, set in by the tile's padding, and a fine
+/// light edge lifts it off the glass.
+private struct TourModelIcon: View {
     let kind: ModelKind
-    @Environment(\.colorScheme) private var scheme
 
-    var body: some View {
-        let dark = scheme == .dark
+    private var symbol: String {
         switch kind {
-        case .instruments:
-            Grid(horizontalSpacing: 3, verticalSpacing: 3) {
-                GridRow { dot(.bass, dark); dot(.drums, dark); dot(.guitar, dark) }
-                GridRow { dot(.piano, dark); dot(.vocals, dark); dot(.other, dark) }
-            }
-        case .winds:
-            Image(systemName: Stem.winds.symbol)
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(Color(white: 0.15))
-                .frame(width: 26, height: 26)
-                .background(tone(.winds, dark), in: .circle)
-        case .lyricsTiming:
-            VStack(alignment: .leading, spacing: 4) {
-                Capsule().fill(Theme.ink.opacity(0.3)).frame(width: 26, height: 3)
-                Capsule().fill(SongsPalette.honey).frame(width: 26, height: 4)
-                Capsule().fill(Theme.ink.opacity(0.3)).frame(width: 18, height: 3)
-            }
-        case .notes:
-            ZStack(alignment: .topLeading) {
-                VStack(spacing: 5) {
-                    ForEach(0 ..< 4, id: \.self) { _ in Rectangle().fill(Theme.ink.opacity(0.35)).frame(width: 28, height: 1) }
-                }
-                ForEach(Array([(2.0, 7.0), (10.0, 2.0), (18.0, 9.0)].enumerated()), id: \.offset) { i, note in
-                    Ellipse()
-                        .fill(i == 2 ? SongsPalette.honey : Theme.ink)
-                        .frame(width: 6, height: 4.5)
-                        .offset(x: note.0, y: note.1)
-                }
-            }
-            .frame(width: 28, height: 16)
+        case .instruments: "square.3.layers.3d"
+        case .winds: Stem.winds.symbol
+        case .lyricsTiming: "text.line.first.and.arrowtriangle.forward"
+        case .notes: "music.note.list"
         }
     }
 
-    private func tone(_ stem: Stem, _ dark: Bool) -> Color {
-        let t = dark ? stem.tone.dark : stem.tone.light
-        return Color(Theme.oklch(t.l, t.c, t.h))
-    }
-
-    private func dot(_ stem: Stem, _ dark: Bool) -> some View {
-        Circle().fill(tone(stem, dark)).frame(width: 9, height: 9)
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        Image(systemName: symbol)
+            .font(.system(size: 17, weight: .medium))
+            .symbolRenderingMode(.hierarchical)
+            .foregroundStyle(Theme.muted)
+            .frame(width: 38, height: 38)
+            .background(Theme.fill, in: shape)
+            .overlay(shape.strokeBorder(Theme.rim, lineWidth: 1))
+            .accessibilityHidden(true)
     }
 }
 
