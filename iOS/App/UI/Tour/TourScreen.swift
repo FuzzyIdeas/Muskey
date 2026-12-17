@@ -364,6 +364,8 @@ struct TourCardText {
     let title: String
     let line: String
     var hint: TourHintText?
+    /// The line and the hint stay on one line each, smaller where the screen is narrow, instead of wrapping.
+    var oneLine = false
 
     static func of(_ page: TourPage) -> TourCardText {
         switch page {
@@ -376,10 +378,11 @@ struct TourCardText {
                          hint: TourHintText(text: "Flick the ring up for relative keys", symbol: "arrow.up.circle"))
         case .tempo:
             TourCardText(title: "Tempo", line: "Slow down songs without altering pitch",
-                         hint: TourHintText(text: "Slide horizontally on BPM to smoothly change tempo", symbol: "arrow.left.and.right"))
+                         hint: TourHintText(text: "Slide horizontally on the BPM field to smoothly adjust tempo up and down", symbol: "arrow.left.and.right"))
         case .instruments:
             TourCardText(title: "Instruments", line: "Tap an instrument to mute it, long press to solo",
-                         hint: TourHintText(text: "Slide up and down to adjust instrument volume", symbol: "arrow.up.and.down"))
+                         hint: TourHintText(text: "Slide up and down to adjust instrument volume", symbol: "arrow.up.and.down"),
+                         oneLine: true)
         case .lyrics:
             TourCardText(title: "Lyrics", line: "Slide down on the record to show lyrics",
                          hint: TourHintText(text: "Pinch to zoom for fullscreen lyrics", symbol: "hand.pinch"))
@@ -405,6 +408,7 @@ struct TourHintText {
 
 struct TourHint: View {
     let hint: TourHintText
+    var oneLine = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
@@ -413,7 +417,9 @@ struct TourHint: View {
             Text(hint.text)
                 .font(Theme.font(14, .semibold))
                 .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(oneLine ? 1 : nil)
+                .minimumScaleFactor(oneLine ? 0.6 : 1)
+                .fixedSize(horizontal: false, vertical: !oneLine)
         }
         .foregroundStyle(hint.tint)
         .padding(.horizontal, 12)
@@ -445,9 +451,11 @@ struct TourCardTitle: View {
                 Text(text.line)
                     .font(Theme.font(17, .medium))
                     .foregroundStyle(Theme.muted)
+                    .lineLimit(text.oneLine ? 1 : nil)
+                    .minimumScaleFactor(text.oneLine ? 0.6 : 1)
             }
             if let hint = text.hint {
-                TourHint(hint: hint)
+                TourHint(hint: hint, oneLine: text.oneLine)
                     .padding(.top, 4)
             }
         }
