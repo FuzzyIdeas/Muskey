@@ -567,7 +567,14 @@ final class MockMac: MacService {
     }
     /// `--slow-sync` takes three seconds, for a shot of the Sync button while it turns, and `--fail=sync` fails it as a
     /// Mac that doesn't answer.
+    private(set) var syncing = false
     func sync() async throws {
+        syncing = true
+        onChange?()
+        defer {
+            syncing = false
+            onChange?()
+        }
         if ProcessInfo.processInfo.arguments.contains("--slow-sync") { try await Task.sleep(for: .seconds(3)) }
         if MockServices.failing.contains("sync") { throw URLError(.cannotConnectToHost) }
     }

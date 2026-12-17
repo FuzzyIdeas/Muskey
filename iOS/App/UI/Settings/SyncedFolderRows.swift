@@ -185,30 +185,25 @@ struct SyncedFolderRows: View {
 
     // MARK: Reminders
 
-    /// While a Replace runs, a Syncing pill. After it failed, a red pill with Retry and ✕.
+    /// While a Replace runs, a Syncing status. After it failed, a red status with Retry. The Replace waits for the next
+    /// sync either way, so there is nothing to put away.
     @ViewBuilder private func replaceReminder(_ mac: MacService) -> some View {
         if mac.syncReplace != nil, mac.replacing || mac.syncReplaceFailure != nil {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 if let failure = mac.syncReplaceFailure {
-                    Pill(text: failure == .backup ? "Backup failed" : "Sync failed", tint: Theme.redTint, textColor: Theme.redText)
-                        .accessibilityIdentifier("replace-failed")
-                    SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) {
+                    SettingsStatus(text: failure == .backup ? "Backup failed" : "Sync failed", color: Theme.redText, id: "replace-failed")
+                    SettingsRetryButton {
                         Haptics.tap()
                         mac.retrySyncReplace()
                         state.version += 1
                     }
                     .accessibilityIdentifier("replace-retry")
-                    SongsDismissButton {
-                        Haptics.tap()
-                        mac.dismissSyncReplaceFailure()
-                        state.version += 1
-                    }
                 } else {
-                    Pill(text: "Syncing", tint: Theme.honeyTint, textColor: Theme.honeyText)
-                        .accessibilityIdentifier("replace-running")
+                    SettingsStatus(text: "Syncing", color: Theme.honeyText, id: "replace-running")
                 }
                 Spacer(minLength: 0)
             }
+            .frame(minHeight: 30)
             .padding(.vertical, 4)
             .listRowBackground(Theme.card)
         }
@@ -219,13 +214,16 @@ struct SyncedFolderRows: View {
     /// back and merge the two folders.
     private func syncStopRow(_ stop: SyncStop, replacing: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Pill(text: "Sync stopped", tint: Theme.redTint, textColor: Theme.redText)
+            SettingsStatus(text: "Sync stopped", color: Theme.redText)
                 .padding(.top, 4)
+            // Plain values, as in the other rows, so that only the buttons under them are filled.
             LabeledContent("Files to delete") {
-                HStack(spacing: 6) {
-                    if !stop.onIPhone.isEmpty { Pill(text: "\(spacedCount(stop.onIPhone.count)) on \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")") }
-                    if !stop.onMac.isEmpty { Pill(text: "\(spacedCount(stop.onMac.count)) on \(model.mac?.syncMac?.name ?? "Mac")") }
+                VStack(alignment: .trailing, spacing: 2) {
+                    if !stop.onIPhone.isEmpty { Text("\(spacedCount(stop.onIPhone.count)) on \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")") }
+                    if !stop.onMac.isEmpty { Text("\(spacedCount(stop.onMac.count)) on \(model.mac?.syncMac?.name ?? "Mac")") }
                 }
+                .monospacedDigit()
+                .foregroundStyle(Theme.muted)
             }
             HStack(spacing: 8) {
                 SongsCapsuleButton(title: stop.count == 1 ? "Delete 1 File" : "Delete \(spacedCount(stop.count)) Files", tint: Theme.redTint,
@@ -235,11 +233,13 @@ struct SyncedFolderRows: View {
                     SongsCapsuleButton(title: "Keep Files") { answerSyncStop(remove: false) }
                         .accessibilityIdentifier("sync-keep")
                 }
-                SongsDismissButton {
+                // The sync stays stopped for these files, and the reminder shows again for other files.
+                SongsCapsuleButton(title: "Not Now") {
                     Haptics.tap()
                     model.mac?.dismissSyncStop()
                     state.version += 1
                 }
+                .accessibilityIdentifier("sync-not-now")
                 Spacer(minLength: 0)
             }
             .disabled(answeringSync)
@@ -418,9 +418,9 @@ private struct SyncFolderPage: View {
                     .accessibilityIdentifier("mac-folder.\(folder.name)")
                 }
             } else if let failure {
-                HStack(spacing: 8) {
-                    Pill(text: failure, tint: Theme.redTint, textColor: Theme.redText)
-                    SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) {
+                HStack(spacing: 10) {
+                    SettingsStatus(text: failure, color: Theme.redText)
+                    SettingsRetryButton {
                         Haptics.tap()
                         attempt += 1
                     }

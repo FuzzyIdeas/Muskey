@@ -1544,6 +1544,8 @@ final class MacLink: MacService {
 
     // MARK: Folder sync
 
+    var syncing: Bool { syncTask != nil }
+
     func sync() async throws {
         if let syncTask { return try await syncTask.value }
         let task = Task {
@@ -1552,8 +1554,11 @@ final class MacLink: MacService {
             try await runSync()
         }
         syncTask = task
+        // The Sync button in Settings turns while any sync runs.
+        onChange?()
         defer {
             syncTask = nil
+            onChange?()
             // The songs that the sync brought may be copies of songs that the iPhone has.
             CopySharing.syncEnded(root: Library.folder)
         }

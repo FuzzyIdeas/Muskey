@@ -144,6 +144,9 @@ struct SettingsSheet: View {
         }
         // A step smaller than the faces, here and on the Help pages, so more rows fit on a screen.
         .environment(\.compactText, true)
+        // The dot on the gear leads here, where the Mac's row shows Not reachable with Retry for as long as it lasts, so
+        // the dot goes away once Settings was opened. A refused key keeps it until the Mac is paired again.
+        .onAppear { if state.macReminder == .notReachable { state.dismissMacFailure() } }
         .sheet(isPresented: $pairing) {
             PairingSheet(state: state).environment(model).testAnimationsOff()
         }
@@ -171,11 +174,11 @@ struct SettingsSheet: View {
                     // read nothing observable kept its old checkmark and buttons after another Mac was picked.
                     let _ = state.version
                     let current = mac.current?.id == info.id
-                    SettingsMacRow(info: info, current: current, status: mac.status(of: info),
-                                   reminder: current ? state.macReminder : nil, syncs: holdsSyncedFolder(info, on: mac),
-                                   synced: { state.version += 1 }, select: { state.select(info) }) { failure in
-                        failureActions(failure)
-                    }
+                    // A key that the Mac refused for a song shows as Pair again before the Mac's next answer says so.
+                    let status = current && state.macReminder == .pairAgain ? .refused : mac.status(of: info)
+                    SettingsMacRow(info: info, current: current, status: status, syncs: holdsSyncedFolder(info, on: mac),
+                                   syncing: mac.syncing, retry: { retry(info, on: mac) }, scan: { Haptics.tap(); pairing = true },
+                                   synced: { state.version += 1 }, select: { state.select(info) })
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                         Button(role: .destructive) { forget(info, from: mac) } label: {
                             Label("Forget", systemImage: "trash")
@@ -230,22 +233,14 @@ struct SettingsSheet: View {
     }
 
     /// Retry while the Mac doesn't answer, Scan once it refuses the pairing key, and ✕ to put the reminder away.
-    private func failureActions(_ failure: SongsFailure) -> some View {
-        HStack(spacing: 8) {
-            if failure == .pairAgain {
-                SongsCapsuleButton(title: "Scan", tint: Theme.redTint, textColor: Theme.redText) {
-                    Haptics.tap()
-                    pairing = true
-                }
-                .accessibilityIdentifier("mac-scan")
-            } else {
-                SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { state.retryMac() }
-                    .accessibilityIdentifier("mac-retry")
-            }
-            SongsDismissButton { state.dismissMacFailure() }
-            Spacer(minLength: 0)
+    /// The browsed Mac is asked again with its songs, and another Mac only for its answer.
+    private func retry(_ info: MacInfo, on mac: MacService) {
+        if mac.current?.id == info.id { return state.retryMac() }
+        Haptics.tap()
+        Task {
+            _ = await mac.check(info)
+            state.version += 1
         }
-        .padding(.bottom, 4)
     }
 
     /// The Mac that the folder syncs with, once a folder is known on either side.
@@ -396,22 +391,22 @@ private struct SettingsOnlineRow: View {
                     .accessibilityIdentifier("toggle.online")
             }
             .frame(minHeight: 44)
-            // The pill sits under the title with Retry and ✕, which leaves the title on one line beside the switch.
+            // The status sits under the title with Retry, which leaves the title on one line beside the switch.
             if failure != nil || away {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     if let failure {
-                        Pill(text: failure.text, tint: Theme.redTint, textColor: Theme.redText)
+                        SettingsStatus(text: failure.text, color: Theme.redText)
                         // A refused pairing key needs a new scan, which the Mac's row in Macs offers.
                         if failure != .pairAgain, let failedValue {
-                            SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { change(to: failedValue) }
+                            SettingsRetryButton { change(to: failedValue) }
                                 .accessibilityIdentifier("online-retry")
                         }
-                        SongsDismissButton { self.failure = nil }
                     } else if let status {
-                        SettingsMacStatusPill(status: status)
+                        SettingsMacStatus(status: status)
                     }
                     Spacer(minLength: 0)
                 }
+                .frame(minHeight: 30)
             }
             // Without a Mac, the iPhone asks Noiseblend only for its own lookups: keys and tempos come from a Mac.
             // A Mac that is away dims the details as much as the switch being off does, not twice as much.
@@ -706,9 +701,8 @@ private struct SettingsModelRow: View {
                 .animation(.linear(duration: 0.15), value: progress)
                 .accessibilityIdentifier("model-progress.\(kind.rawValue)")
             } else if state.failedModels.contains(kind) {
-                Pill(text: "Download failed", tint: Theme.redTint, textColor: Theme.redText)
-                SongsCapsuleButton(title: "Retry", tint: Theme.fill, textColor: Theme.ink) { download(store) }
-                SongsDismissButton { state.failedModels.remove(kind) }
+                SettingsStatus(text: "Download failed", color: Theme.redText)
+                SettingsRetryButton { download(store) }
             } else if store.outdated(kind) {
                 SongsCapsuleButton(title: "Update", systemImage: "arrow.down", tint: Theme.honeyTint, textColor: Theme.honeyText) {
                     download(store)
@@ -740,55 +734,76 @@ private struct SettingsModelRow: View {
     }
 }
 
-/// A paired Mac in Settings: its name, a checkmark on the current one and its status, with the reminder's buttons
-/// under the current Mac while it doesn't answer or refused the pairing key.
-private struct SettingsMacRow<Actions: View>: View {
+/// A paired Mac in Settings: its name, a checkmark on the current one, its status as coloured text and, at the end, the
+/// one button that acts on it: Retry for a Mac that doesn't answer, Scan for a refused key, and Sync on the Mac that
+/// holds the synced folder.
+private struct SettingsMacRow: View {
     let info: MacInfo
     let current: Bool
     let status: MacStatus
-    let reminder: SongsFailure?
     /// Whether this Mac holds the synced folder, which puts a Sync button at the end of its row.
     var syncs = false
+    /// A sync runs, from this button or on its own.
+    var syncing = false
+    let retry: () -> Void
+    let scan: () -> Void
     var synced: () -> Void = {}
     let select: () -> Void
-    @ViewBuilder let actions: (SongsFailure) -> Actions
     @Environment(AppModel.self) private var model
-    @State private var syncing = false
     @State private var syncFailed = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Button(action: select) {
-                    HStack(spacing: 10) {
-                        Text(info.name)
-                            .themeFont(16, .semibold)
-                            .foregroundStyle(Theme.ink)
-                            .lineLimit(1)
-                        if current {
-                            Image(systemName: "checkmark")
-                                .symbolFont(13, .bold)
-                                .foregroundStyle(Theme.honeyText)
-                                .accessibilityHidden(true)
-                        }
-                        Spacer(minLength: 6)
-                        // The pill keeps its width and the name is cut short instead, and beside the Sync button the
-                        // pill takes its height.
-                        SettingsMacStatusPill(status: status, height: syncs ? 30 : nil)
-                            .fixedSize()
+        HStack(spacing: 10) {
+            Button(action: select) {
+                HStack(spacing: 10) {
+                    Text(info.name)
+                        .themeFont(16, .semibold)
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                    if current {
+                        Image(systemName: "checkmark")
+                            .symbolFont(13, .bold)
+                            .foregroundStyle(Theme.honeyText)
+                            .accessibilityHidden(true)
                     }
-                    .frame(minHeight: 40)
-                    .contentShape(.rect)
+                    Spacer(minLength: 6)
+                    // The status keeps its width and the name is cut short instead.
+                    if syncFailed, status == .connected {
+                        SettingsStatus(text: "Sync failed", color: Theme.redText, id: "settings-mac-sync-failed")
+                    } else {
+                        SettingsMacStatus(status: status)
+                    }
                 }
-                .buttonStyle(SongsPressStyle())
-                .accessibilityAddTraits(current ? .isSelected : [])
-                .accessibilityIdentifier("settings-mac.\(info.name)")
-                if syncs { syncButton }
+                .frame(minHeight: 44)
+                .contentShape(.rect)
             }
-            if let reminder { actions(reminder) }
-            if syncs, syncFailed, !syncing { syncReminder }
+            .buttonStyle(SongsPressStyle())
+            .accessibilityAddTraits(current ? .isSelected : [])
+            .accessibilityIdentifier("settings-mac.\(info.name)")
+            action
         }
         .animation(.snappy(duration: 0.25), value: syncFailed)
+    }
+
+    @ViewBuilder private var action: some View {
+        switch status {
+        case .refused:
+            SongsCapsuleButton(title: "Scan", systemImage: "qrcode.viewfinder", action: scan)
+                .accessibilityLabel("Scan")
+                .accessibilityIdentifier("mac-scan")
+        case .unreachable:
+            SettingsRetryButton(action: retry)
+                .accessibilityIdentifier("mac-retry")
+        case .connected, .connecting:
+            if syncs {
+                if syncFailed, !syncing {
+                    SettingsRetryButton(action: sync)
+                        .accessibilityIdentifier("settings-mac-sync-retry")
+                } else {
+                    syncButton
+                }
+            }
+        }
     }
 
     /// The title stays the same while a sync runs, so the row keeps its width, and the turning symbol shows the sync.
@@ -808,54 +823,75 @@ private struct SettingsMacRow<Actions: View>: View {
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Sync")
         .accessibilityValue(syncing ? "Syncing" : "")
         .accessibilityIdentifier("settings-mac-sync")
     }
 
-    private var syncReminder: some View {
-        HStack(spacing: 8) {
-            Pill(text: "Sync failed", tint: Theme.redTint, textColor: Theme.redText, height: 30)
-                .accessibilityIdentifier("settings-mac-sync-failed")
-            SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { sync() }
-                .accessibilityIdentifier("settings-mac-sync-retry")
-            SongsDismissButton { syncFailed = false }
-            Spacer(minLength: 0)
-        }
-        .padding(.bottom, 4)
-    }
-
     /// A press during a sync that runs on its own waits for that sync. A Mac without a synced folder clears the
     /// folder's name, and a sync that stopped before removing many files shows its reminder under Synced folder, so
-    /// neither counts as a failure here.
+    /// neither counts as a failure here. A sync that works puts the failure away.
     private func sync() {
         guard let mac = model.mac, !syncing else { return }
         Haptics.tap()
-        syncing = true
-        syncFailed = false
         Task {
             do {
                 try await mac.sync()
+                syncFailed = false
             } catch MacLink.Failure.noSyncedFolder {
+                syncFailed = false
             } catch SyncFailure.stopped {
+                syncFailed = false
             } catch {
                 syncFailed = true
             }
-            syncing = false
             synced()
         }
     }
 }
 
-private struct SettingsMacStatusPill: View {
+/// A state in Settings: a dot and the state's name in its colour, with no background, so that it never reads as a
+/// button. Buttons are filled capsules.
+struct SettingsStatus: View {
+    let text: String
+    var color: Color = Theme.muted
+    var id: String?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(color)
+                .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+            Text(text)
+                .themeFont(14, .semibold)
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .accessibilityIdentifier(id ?? text)
+        }
+        .fixedSize()
+    }
+}
+
+/// Retry after something failed, in the red of the failure.
+struct SettingsRetryButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        SongsCapsuleButton(title: "Retry", systemImage: "arrow.clockwise", tint: Theme.redTint, textColor: Theme.redText, action: action)
+            .accessibilityLabel("Retry")
+    }
+}
+
+private struct SettingsMacStatus: View {
     let status: MacStatus
-    var height: CGFloat?
 
     var body: some View {
         switch status {
-        case .connected: Pill(text: "Connected", tint: Theme.sageTint, textColor: Theme.sageText, height: height)
-        case .connecting: Pill(text: "Connecting", tint: Theme.honeyTint, textColor: Theme.honeyText, height: height)
-        case .unreachable: Pill(text: "Not reachable", tint: Theme.redTint, textColor: Theme.redText, height: height)
-        case .refused: Pill(text: "Pair again", tint: Theme.redTint, textColor: Theme.redText, height: height)
+        case .connected: SettingsStatus(text: "Connected", color: Theme.sageText)
+        case .connecting: SettingsStatus(text: "Connecting", color: Theme.honeyText)
+        case .unreachable: SettingsStatus(text: "Not reachable", color: Theme.redText)
+        case .refused: SettingsStatus(text: "Pair again", color: Theme.redText)
         }
     }
 }

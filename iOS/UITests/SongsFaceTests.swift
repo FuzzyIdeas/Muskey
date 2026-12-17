@@ -1253,21 +1253,22 @@ final class SongsPageTests: SongsFaceTestCase {
         waitForProbe("mac=Laptop|syncmac=|")
     }
 
-    /// Only the Mac that the folder syncs with has a Sync button on its row. A sync that fails shows Sync failed under
-    /// the row with Retry and ✕, and ✕ puts the reminder away.
+    /// Only the Mac that the folder syncs with has a Sync button on its row. A sync that fails turns the row's status to
+    /// Sync failed and the button to Retry, with nothing to put away, and the Mac that doesn't answer has its own Retry.
     func testSyncButtonIsOnTheMacWithTheSyncedFolder() {
         launch("library", ["--synced-folder", "--fail=sync"])
         openSettings()
         let sync = app.buttons["settings-mac-sync"]
         XCTAssertTrue(sync.appears(within: 3))
         XCTAssertEqual(app.buttons.matching(identifier: "settings-mac-sync").count, 1)
+        XCTAssertTrue(app.buttons["mac-retry"].exists)
         shot("settings-mac-sync")
         sync.tap()
         XCTAssertTrue(app.staticTexts["settings-mac-sync-failed"].appears(within: 3))
         XCTAssertTrue(app.buttons["settings-mac-sync-retry"].exists)
+        XCTAssertFalse(sync.exists)
+        XCTAssertFalse(app.buttons["Dismiss"].exists)
         shot("settings-mac-sync-failed")
-        app.buttons["Dismiss"].firstMatch.tap()
-        XCTAssertFalse(app.staticTexts["settings-mac-sync-failed"].waitForExistence(timeout: 1))
     }
 
     /// The folder of the Synced folder row opens the Mac's folders at its home folder, which can't be picked. A tap goes
@@ -1493,11 +1494,9 @@ final class SongsGlassControlsTests: SongsFaceTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["settings-badge"].exists)
         XCTAssertEqual(app.buttons["Settings"].value as? String, "Not reachable")
         shot("mac-unreachable")
+        // Opening Settings puts the dot away, and the Mac's row keeps Retry for as long as the Mac doesn't answer.
         openSettings()
-        retry.tap()
         XCTAssertTrue(retry.appears(within: 3))
-        app.buttons["Dismiss"].tap()
-        XCTAssertTrue(retry.disappears(within: 1))
         app.buttons["Close"].tap()
         XCTAssertTrue(badge.disappears(within: 1))
     }
@@ -2181,8 +2180,8 @@ final class SongsSettingsTests: SongsFaceTestCase {
         XCTAssertEqual(reveal(app.switches["toggle.online"]).value as? String, "1")
     }
 
-    /// While the Mac doesn't answer, the row is dimmed with Not reachable, a flip goes back with Retry and ✕, and ✕
-    /// puts Retry away.
+    /// While the Mac doesn't answer, the row is dimmed with Not reachable, and a flip goes back with Retry, which stays
+    /// while the Mac doesn't answer.
     func testOnlineKeyLookupWithTheMacAwaySaysNotReachable() {
         launch("songs", ["--mac-offline"])
         openSettings()
@@ -2200,8 +2199,7 @@ final class SongsSettingsTests: SongsFaceTestCase {
         retry.tap()
         XCTAssertTrue(retry.appears(within: 4))
         XCTAssertEqual(toggle.value as? String, "0")
-        row.buttons["Dismiss"].tap()
-        XCTAssertTrue(retry.disappears(within: 2))
+        XCTAssertFalse(row.buttons["Dismiss"].exists)
     }
 
     /// A Mac that answers the change with an error, as a Mac with an older Muskey does.

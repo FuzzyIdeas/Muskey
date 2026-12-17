@@ -273,6 +273,8 @@ protocol MacService: AnyObject {
     func download(link: URL, names: MacWire.LinkNames?, progress: @Sendable @escaping (Double) -> Void) async throws -> URL
     /// Two-way sync of the Mac's Synced folder with the iPhone's Muskey folder, with `syncMac`.
     func sync() async throws
+    /// A sync runs, from a button or on its own.
+    var syncing: Bool { get }
     /// The Mac that the sync runs with, picked apart from `current` in Settings > Synced folder.
     var syncMac: MacInfo? { get }
     /// Settings > Synced folder > Mac: the Mac that the next sync runs with, or nil for no sync.
