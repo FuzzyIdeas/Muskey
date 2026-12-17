@@ -664,7 +664,7 @@ struct SongsAlbumOrderControls: View {
 
 /// The vinyl cabinet or the grid, as two glyphs beside the album order, on the grid's first heading and in the glass
 /// controls over the cabinet. A tap sets the Album view setting to the one that it shows, for every order, until
-/// Settings sets it back to Automatic.
+/// Settings sets it back to Adaptive.
 struct AlbumViewSwitch: View {
     let state: SongsState
     /// The height of the capsule: 26 on the grid's heading, the glass controls' 48 over the cabinet.

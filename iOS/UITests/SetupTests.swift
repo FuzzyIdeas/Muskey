@@ -52,7 +52,7 @@ final class SongsAlbumViewTests: SongsFaceTestCase {
         openSettings()
         reveal(app.buttons["album-view-tile.cabinet"])
         XCTAssertTrue(app.buttons["album-view-tile.cabinet"].isSelected)
-        XCTAssertEqual(app.staticTexts["album-view-line"].label, "Vinyl cabinet in every order")
+        XCTAssertFalse(app.staticTexts["album-view-line"].exists, "Vinyl cabinet has a line under the tiles")
     }
 
     func testCabinetInEveryOrder() {
@@ -79,7 +79,8 @@ final class SongsAlbumViewTests: SongsFaceTestCase {
         }
     }
 
-    /// Automatic follows the order, and the tiles in Settings switch the view of the same order.
+    /// Adaptive follows the order, and the tiles in Settings switch the view of the same order. Only Adaptive has a
+    /// line under the tiles.
     func testSettingsTilesSwitchTheView() {
         launch("library", ["--albums=30", "--album-order=random"])
         waitForProbe("view=automatic")
@@ -91,7 +92,7 @@ final class SongsAlbumViewTests: SongsFaceTestCase {
         shot("settings-album-view")
         grid.tap()
         XCTAssertTrue(poll(2) { grid.isSelected })
-        XCTAssertEqual(app.staticTexts["album-view-line"].label, "Grid in every order")
+        XCTAssertTrue(app.staticTexts["album-view-line"].disappears(within: 2), "Grid has a line under the tiles")
         app.buttons["Close"].tap()
         waitForProbe("view=grid")
         XCTAssertTrue(sleeveFlow.disappears(within: 3))

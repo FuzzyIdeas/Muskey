@@ -1,7 +1,7 @@
 import Foundation
 
 /// How the songs face shows its albums, in every order: as a grid of sleeves, or as the vinyl cabinet, the riffle of
-/// sleeves that fills the face. Automatic shows the grid in A–Z and the vinyl cabinet in the other orders.
+/// sleeves that fills the face. Adaptive shows the grid in A–Z and the vinyl cabinet in the other orders.
 enum AlbumView: String, CaseIterable, Identifiable, Sendable {
     case automatic, grid, cabinet
 
@@ -9,7 +9,7 @@ enum AlbumView: String, CaseIterable, Identifiable, Sendable {
 
     var name: String {
         switch self {
-        case .automatic: "Automatic"
+        case .automatic: "Adaptive"
         case .grid: "Grid"
         case .cabinet: "Vinyl cabinet"
         }

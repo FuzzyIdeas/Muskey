@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Settings > Album view and its Setup page: a picture tile for the grid, the vinyl cabinet and Automatic, which shows
-/// half of each.
+/// Settings > Album view: a picture tile for the grid, the vinyl cabinet and Adaptive, which shows half of each.
 struct AlbumViewTiles: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
@@ -46,18 +45,15 @@ struct AlbumViewTiles: View {
         .animation(.easeOut(duration: 0.2), value: selection)
     }
 
-    /// Where each view shows, under the tiles, since Automatic's choice isn't in its picture alone.
-    static func line(_ view: AlbumView) -> String {
-        switch view {
-        case .automatic: "Grid in A–Z, vinyl cabinet in Smart and Random"
-        case .grid: "Grid in every order"
-        case .cabinet: "Vinyl cabinet in every order"
-        }
+    /// Where Adaptive shows each view, under the tiles, since its choice isn't in its picture alone. The grid and the
+    /// vinyl cabinet show in every order, as their names say, and get no line.
+    static func line(_ view: AlbumView) -> String? {
+        view == .automatic ? "Grid in A–Z, vinyl cabinet in Smart and Random" : nil
     }
 }
 
 /// A 120 × 84 drawing of the albums: rows of small sleeves for the grid, a large sleeve in front of the thin edges of
-/// the others for the vinyl cabinet, and for Automatic the grid's left half beside the cabinet's right half.
+/// the others for the vinyl cabinet, and for Adaptive the grid's left half beside the cabinet's right half.
 struct AlbumViewPicture: View {
     let view: AlbumView
 

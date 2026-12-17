@@ -26,10 +26,12 @@ struct SettingsSheet: View {
                         Text("Album view")
                         AlbumViewTiles(state: state)
                             .padding(.horizontal, -4)
-                        Text(AlbumViewTiles.line(settings.albumView))
-                            .themeFont(13)
-                            .foregroundStyle(Theme.muted.opacity(0.7))
-                            .accessibilityIdentifier("album-view-line")
+                        if let line = AlbumViewTiles.line(settings.albumView) {
+                            Text(line)
+                                .themeFont(13)
+                                .foregroundStyle(Theme.muted.opacity(0.7))
+                                .accessibilityIdentifier("album-view-line")
+                        }
                     }
                     .padding(.vertical, 6)
                     .listRowBackground(Theme.card)
