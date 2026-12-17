@@ -1781,12 +1781,14 @@ private struct ModelRow: View {
                 case .idle where download.installed:
                     Pill(text: "Installed", color: .green)
                     if download.outdated {
-                        Button("Update (\(size))") { download.start() }
+                        Pill(text: size, color: .secondary)
+                        Button("Update") { download.start() }
                     }
                     Button("Remove") { download.remove() }
                 case .idle:
                     Pill(text: "Not installed", color: .secondary)
-                    Button("Download (\(size))") { download.start() }
+                    Pill(text: size, color: .secondary)
+                    Button("Download") { download.start() }
                 }
             }
         }

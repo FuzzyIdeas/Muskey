@@ -1945,8 +1945,15 @@ struct NotesStemPicker: View {
                 }
             }
             HStack {
-                if picking.available, picking.missing != nil || picking.downloading != nil || picking.failed {
-                    // The download button needs the whole row.
+                if picking.available, let missing = picking.missing, picking.downloading == nil, !picking.failed {
+                    // The size is the state of the download, beside the button that starts it.
+                    Text("Download size · \(NotesStemPicker.megabytes(missing))")
+                        .foregroundStyle(palette.muted)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    button
+                } else if picking.available, picking.missing != nil || picking.downloading != nil || picking.failed {
+                    // The download's progress and Retry need the whole row.
                     button.frame(maxWidth: .infinity)
                 } else if picking.available, picking.transcribesRegion {
                     // The row above names the region and its length.
@@ -1985,6 +1992,10 @@ struct NotesStemPicker: View {
                 palette: palette)
         }
         .frame(width: width)
+    }
+
+    static func megabytes(_ bytes: Int) -> String {
+        "\(Int((Double(bytes) / 1e6).rounded())) MB"
     }
 
     /// A song from another app that Muskey heard only part of, so it can be heard to its end first. A region loop was
@@ -2077,8 +2088,8 @@ struct NotesStemPicker: View {
                     Text("Downloading \(Int((fraction * 100).rounded()))%").monospacedDigit()
                 } else if picking.failed {
                     Text("Retry")
-                } else if let missing = picking.missing {
-                    Text("Download and Transcribe · \(Int((Double(missing) / 1e6).rounded())) MB")
+                } else if picking.missing != nil {
+                    Text("Download and Transcribe")
                 } else {
                     // Part of a song from another app names the time that gets transcribed.
                     Text("Transcribe \(picking.selected.name)" + (partlyHeard ? " · \(NotesTime.time(picking.heard ?? 0))" : ""))
