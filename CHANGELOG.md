@@ -1,3 +1,10 @@
+# 2.2.1
+
+**[Download Muskey 2.2.1 →](https://files.lowtechguys.com/releases/Muskey-2.2.1.dmg)**
+## Fixes
+
+- Fix renamed or edited songs coming back under their old names in Apple Music
+
 # 2.2.0
 
 **[Download Muskey 2.2.0 →](https://files.lowtechguys.com/releases/Muskey-2.2.0.dmg)**

@@ -311,8 +311,10 @@ ifeq (, $(BETA))
 	$(MAKE) sentry
 endif
 
+# The GitHub release takes the same notes as the updater, with those of INCLUDE_RELEASES under them.
 release:
-	gh release create v$(VERSION) -F ReleaseNotes/$(VERSION).md "Releases/$(APP)-$(VERSION).dmg#$(APP).dmg"
+	{ cat ReleaseNotes/$(VERSION).md; for v in $(subst /, ,$(INCLUDE_RELEASES)); do echo; echo "## From v$$v"; echo; cat "ReleaseNotes/$$v.md"; done; } > /tmp/$(APP)-$(VERSION)-notes.md
+	gh release create v$(VERSION) -F /tmp/$(APP)-$(VERSION)-notes.md "Releases/$(APP)-$(VERSION).dmg#$(APP).dmg"
 	git fetch --tags
 
 # Sentry
