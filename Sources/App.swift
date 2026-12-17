@@ -3625,7 +3625,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if model.tempo != known { model.tempo = known }
     }
 
-    /// Half or double the tempo read for a song, by `KeyCache.id`, as a swipe up or down on the phone's BPM chose it.
+    /// Half or double the tempo read for a song, by `KeyCache.id`, as the phone's tempo menu chose it.
     private var bpmScales: [String: Double] {
         get { UserDefaults.standard.dictionary(forKey: "bpmScales") as? [String: Double] ?? [:] }
         set { UserDefaults.standard.set(newValue, forKey: "bpmScales") }
@@ -3638,9 +3638,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return tempo
     }
 
-    /// A swipe up on the phone's BPM doubles the tempo shown for the song that plays, and a swipe down halves it, for a
-    /// tempo that was read at the wrong octave. Kept for the song, so the HUD and the phone show the same; the tempo
-    /// that plays stays. Answers the tempo shown from then on, or nil without one.
+    /// Double time in the phone's tempo menu doubles the tempo shown for the song that plays, and half time halves it,
+    /// for a tempo that was read at the wrong octave. Kept for the song, so the HUD and the phone show the same; the
+    /// tempo that plays stays. Answers the tempo shown from then on, or nil without one.
     @MainActor private func remoteScaleBPM(up: Bool) -> Double? {
         guard let tempo = model.tempo else { return nil }
         let scale = tempo.scale * (up ? 2 : 0.5)

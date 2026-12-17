@@ -1045,14 +1045,14 @@ html[data-song-title="cover"] .record .spindle { display: none; }
 .out-row { color: inherit; text-decoration: none; }
 .out-row .icon { width: 15px; height: 15px; color: var(--muted); }
 
-/* Tempo: one capsule with steps of 1% and 5% on each side of the tempo, which a slide changes smoothly */
+/* Tempo: one capsule with steps of 1% and 5% on each side of the tempo, which a slide up or down changes smoothly */
 .wide-step { display: flex; align-items: center; height: 52px; padding: 4px; gap: 3px; border-radius: 18px; background: var(--fill); }
 .wide-step button { flex: 1; height: 44px; border-radius: 14px; font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .wide-step .down { background: var(--slower-tint); color: var(--slower-text); }
 .wide-step .up { background: var(--faster-tint); color: var(--faster-text); }
 .wide-step button:disabled { opacity: 0.35; }
 .wide-step button:not(:disabled):active { filter: brightness(0.94); }
-.tempo-value { flex: 1.7; height: 44px; display: flex; align-items: baseline; justify-content: center; gap: 4px; padding-top: 9px; border-radius: 14px; touch-action: none; cursor: ew-resize; }
+.tempo-value { flex: 1.7; height: 44px; display: flex; align-items: baseline; justify-content: center; gap: 4px; padding-top: 9px; border-radius: 14px; touch-action: none; cursor: ns-resize; }
 .tempo-value b { font-size: 24px; font-weight: 850; line-height: 1; font-variant-numeric: tabular-nums; }
 .tempo-value span { font-size: 12px; font-weight: 750; color: color-mix(in srgb, var(--muted) 80%, transparent); }
 .tempo-value[data-tone="slower"] b { color: var(--slower-text); }
@@ -1376,7 +1376,8 @@ html[data-song-title="cover"] .repeat-badge { top: 73%; }
 .tag-release[aria-expanded="true"] { background: var(--fill-2); color: var(--ink); }
 /* The menus open in the top layer, so the rounded block of the fields doesn't cut them off. */
 .menu.tag-release-menu, .menu.tag-suggest-menu { position: fixed; inset: auto; bottom: auto; left: auto; margin: 0; min-width: 190px; color: var(--ink); }
-/* The key's menu, which a long press on the ring opens: rows with the key that they pick under their name. */
+/* The key's menu and the tempo's menu, which a long press on the ring or on the BPM opens: rows with the key or the BPM
+   that they pick under their name. */
 .menu.key-menu { position: fixed; inset: auto; right: auto; bottom: auto; margin: 0; min-width: 220px; max-height: calc(100dvh - 16px); overflow-y: auto; color: var(--ink); }
 .menu.key-menu button.no-icon { padding-left: 42px; }
 .menu.key-menu .check { color: var(--honey-text); }

@@ -2911,8 +2911,61 @@
     /** "A minor", as a menu row writes a key under its name. */
     const longKeyName = (key) => `${tonic(key)} ${key.minor ? "minor" : "major"}`;
 
-    /** A row of the key's menu. A row that opens or closes the list of keys leaves the menu open. */
-    function keyMenuItem(symbolName, title, value, enabled, action, staysOpen = false) {
+    /**
+     * A menu that a long press opens beside the finger: the key's menu and the tempo's menu. It opens while the finger
+     * is still down, and a popover that closes by itself would close again when that finger lifts outside it. So this
+     * one closes on the next touch outside it, or on Escape.
+     */
+    function holdMenu(label) {
+        const menu = document.createElement("div");
+        menu.className = "menu key-menu";
+        menu.popover = "manual";
+        menu.setAttribute("role", "menu");
+        menu.setAttribute("aria-label", label);
+        const outside = (event) => {
+            if (!menu.contains(event.target)) menu.hidePopover();
+        };
+        const escape = (event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            menu.hidePopover();
+        };
+        menu.addEventListener("toggle", (event) => {
+            if (event.newState === "open") {
+                addEventListener("pointerdown", outside, true);
+                addEventListener("keydown", escape, true);
+            } else {
+                removeEventListener("pointerdown", outside, true);
+                removeEventListener("keydown", escape, true);
+            }
+        });
+        menu.addEventListener("keydown", (event) => {
+            const items = [...menu.querySelectorAll("button:not(:disabled)")];
+            const index = items.indexOf(document.activeElement);
+            const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: items.length - 1 }[event.key];
+            if (next === undefined) return;
+            event.preventDefault();
+            items[Math.max(0, Math.min(items.length - 1, next))]?.focus({ preventScroll: true });
+        });
+        document.body.append(menu);
+        return menu;
+    }
+
+    /** Opens a menu of `holdMenu` beside the finger, inside the page's margins, and above it when it doesn't fit under it. */
+    function showHoldMenu(menu, x, y) {
+        menu.style.left = "8px";
+        menu.style.top = "8px";
+        menu.showPopover();
+        const { width, height } = menu.getBoundingClientRect();
+        const page = document.documentElement.clientWidth;
+        menu.style.left = `${Math.max(8, Math.min(x - width / 2, page - 8 - width))}px`;
+        menu.style.top = `${y + 16 + height > innerHeight - 8 ? Math.max(8, y - 16 - height) : y + 16}px`;
+        menu.querySelector("button:not(:disabled)")?.focus({ preventScroll: true });
+    }
+
+    /** A row of a menu of `holdMenu`, with its value under its name. A row that opens or closes a list leaves the menu open. */
+    function holdMenuItem(menu, symbolName, title, value, enabled, action, staysOpen = false) {
         const item = document.createElement("button");
         item.type = "button";
         item.setAttribute("role", "menuitem");
@@ -2932,12 +2985,15 @@
         else item.classList.add("no-icon");
         item.append(text);
         item.onclick = () => {
-            if (!staysOpen) keyMenu.hidePopover();
+            if (!staysOpen) menu.hidePopover();
             action();
             navigator.vibrate?.(10);
         };
         return item;
     }
+
+    /** A row of the key's menu. A row that opens or closes the list of keys leaves the menu open. */
+    const keyMenuItem = (...row) => holdMenuItem(keyMenu, ...row);
 
     /**
      * An octave up or down, while the key stays within an octave of the song's key as on the Mac, the relative of the
@@ -2945,53 +3001,10 @@
      */
     function openKeyMenu(x, y) {
         if (!state) return;
-        if (!keyMenu) {
-            keyMenu = document.createElement("div");
-            keyMenu.className = "menu key-menu";
-            // The menu opens while the finger is still down, and a popover that closes by itself would close again
-            // when that finger lifts outside it. So this one closes on the next touch outside it, or on Escape.
-            keyMenu.popover = "manual";
-            keyMenu.setAttribute("role", "menu");
-            keyMenu.setAttribute("aria-label", "Key");
-            const outside = (event) => {
-                if (!keyMenu.contains(event.target)) keyMenu.hidePopover();
-            };
-            const escape = (event) => {
-                if (event.key !== "Escape") return;
-                event.preventDefault();
-                event.stopPropagation();
-                keyMenu.hidePopover();
-            };
-            keyMenu.addEventListener("toggle", (event) => {
-                if (event.newState === "open") {
-                    addEventListener("pointerdown", outside, true);
-                    addEventListener("keydown", escape, true);
-                } else {
-                    removeEventListener("pointerdown", outside, true);
-                    removeEventListener("keydown", escape, true);
-                }
-            });
-            keyMenu.addEventListener("keydown", (event) => {
-                const items = [...keyMenu.querySelectorAll("button:not(:disabled)")];
-                const index = items.indexOf(document.activeElement);
-                const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: items.length - 1 }[event.key];
-                if (next === undefined) return;
-                event.preventDefault();
-                items[Math.max(0, Math.min(items.length - 1, next))]?.focus({ preventScroll: true });
-            });
-            document.body.append(keyMenu);
-        }
+        keyMenu ??= holdMenu("Key");
         if (keyMenu.matches(":popover-open")) keyMenu.hidePopover();
         drawKeyMenu(false);
-        // Beside the finger, inside the page's margins, and above it when the menu doesn't fit under it.
-        keyMenu.style.left = "8px";
-        keyMenu.style.top = "8px";
-        keyMenu.showPopover();
-        const { width, height } = keyMenu.getBoundingClientRect();
-        const page = document.documentElement.clientWidth;
-        keyMenu.style.left = `${Math.max(8, Math.min(x - width / 2, page - 8 - width))}px`;
-        keyMenu.style.top = `${y + 16 + height > innerHeight - 8 ? Math.max(8, y - 16 - height) : y + 16}px`;
-        keyMenu.querySelector("button:not(:disabled)")?.focus({ preventScroll: true });
+        showHoldMenu(keyMenu, x, y);
     }
 
     /**
@@ -3130,6 +3143,27 @@
         }
         drawSpeed();
         drawNow();
+    }
+
+    /** The tempo's menu, under a long press on the BPM. */
+    let tempoMenu = null;
+
+    /**
+     * Half time and double time, for a tempo that was read at the wrong octave. Each row shows the BPM that it sets, at
+     * the speed that plays, and a row that would leave 20 to 500 BPM is dimmed. Only for a song with a BPM.
+     */
+    function openTempoMenu(x, y) {
+        const bpm = state?.bpm;
+        if (!bpm) return;
+        tempoMenu ??= holdMenu("Tempo");
+        if (tempoMenu.matches(":popover-open")) tempoMenu.hidePopover();
+        const row = (up, symbolName, title) => {
+            const next = bpm * (up ? 2 : 0.5);
+            const allowed = next >= 20 && next <= 500;
+            return holdMenuItem(tempoMenu, symbolName, title, allowed ? `${Math.round(next * speed)} BPM` : null, allowed, () => scaleBPM(up));
+        };
+        tempoMenu.replaceChildren(row(false, "arrow.down", "Half time"), row(true, "arrow.up", "Double time"));
+        showHoldMenu(tempoMenu, x, y);
     }
 
     function setSpeed(value) {
@@ -3761,46 +3795,55 @@
     }
 
     /**
-     * A slide left or right on the BPM changes the tempo by 1% every 6 points, and a double tap sets it back to 100%. A
-     * swipe up on the BPM doubles the number and a swipe down halves it, for a tempo that was read at the wrong octave;
-     * the tempo that plays stays. The way the finger goes first decides between the two.
+     * A slide up or down on the BPM changes the tempo by 1% every 6 points, and a slide right or left does the same,
+     * with up and right for faster. The way the finger goes first decides the axis for the rest of the slide. A double
+     * tap sets the tempo back to 100%, and a touch held still opens the tempo's menu, with half time and double time.
      */
     function tempoSlider() {
         const value = $("speed-value");
         let slide = null;
         let lastTap = 0;
+        // A touch held still opens the tempo's menu, and its end is no tap.
+        let holdTimer = 0;
+        let held = false;
+        const hold = (x, y) => {
+            held = true;
+            slide = null;
+            value.classList.remove("sliding");
+            openTempoMenu(x, y);
+        };
         value.addEventListener("pointerdown", (event) => {
+            if (!event.isPrimary) return;
+            held = false;
             if (event.button > 0) return;
             value.setPointerCapture(event.pointerId);
-            slide = { x: event.clientX, y: event.clientY, speed, moved: false, vertical: false, at: event.timeStamp };
+            slide = { x: event.clientX, y: event.clientY, speed, axis: null };
             value.classList.add("sliding");
+            clearTimeout(holdTimer);
+            holdTimer = setTimeout(() => {
+                if (!slide || slide.axis || !state?.bpm) return;
+                navigator.vibrate?.(10);
+                hold(slide.x, slide.y);
+            }, 450);
         });
         value.addEventListener("pointermove", (event) => {
-            if (!slide || slide.vertical) return;
+            if (!slide) return;
             const dx = event.clientX - slide.x, dy = event.clientY - slide.y;
-            if (!slide.moved && Math.hypot(dx, dy) > 6) {
-                if (state?.bpm && Math.abs(dy) > Math.abs(dx)) {
-                    slide.vertical = true;
-                    return;
-                }
-                slide.moved = true;
+            if (!slide.axis) {
+                if (Math.hypot(dx, dy) <= 6) return;
+                clearTimeout(holdTimer);
+                slide.axis = Math.abs(dy) > Math.abs(dx) ? "y" : "x";
             }
-            if (slide.moved) setSpeed(slide.speed + dx / 600);
+            setSpeed(slide.speed + (slide.axis === "y" ? -dy : dx) / 600);
         });
         const end = () => {
+            clearTimeout(holdTimer);
             slide = null;
             value.classList.remove("sliding");
         };
         value.addEventListener("pointerup", (event) => {
-            const ended = slide;
-            const tapped = slide && !slide.moved && !slide.vertical;
+            const tapped = slide && !slide.axis && !held;
             end();
-            if (ended?.vertical) {
-                // A short flick counts as well as a longer swipe.
-                const dy = event.clientY - ended.y, fast = Math.abs(dy) / Math.max(1, event.timeStamp - ended.at) > 0.3;
-                if (Math.abs(dy) > 20 || (fast && Math.abs(dy) > 8)) scaleBPM(dy < 0);
-                return;
-            }
             if (!tapped) return;
             if (event.timeStamp - lastTap < 350) {
                 lastTap = 0;
@@ -3808,6 +3851,14 @@
             } else lastTap = event.timeStamp;
         });
         value.addEventListener("pointercancel", end);
+        // A right click, and a long press where the browser sends one, opens the menu too.
+        value.addEventListener("contextmenu", (event) => {
+            event.preventDefault();
+            if (held || slide?.axis || !state?.bpm) return;
+            clearTimeout(holdTimer);
+            const box = value.getBoundingClientRect();
+            hold(event.clientX || box.left + box.width / 2, event.clientY || box.top + box.height / 2);
+        });
         value.addEventListener("keydown", (event) => {
             const step = { ArrowLeft: -0.01, ArrowDown: -0.01, ArrowRight: 0.01, ArrowUp: 0.01 }[event.key];
             if (!step) return;

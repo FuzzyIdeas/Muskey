@@ -52,8 +52,8 @@ struct WebNotes: Encodable {
     var volume: (Stem, Double) -> Void = { _, _ in }
     /// The phone changes the instruments, before the change itself: the steps back of their stems fade.
     var phoneStems: () -> Void = {}
-    /// A swipe up or down on the phone's BPM doubles or halves the tempo shown for the song that plays. Answers the
-    /// tempo shown from then on, or nil without a tempo.
+    /// Double time or half time in the phone's tempo menu doubles or halves the tempo shown for the song that plays.
+    /// Answers the tempo shown from then on, or nil without a tempo.
     var scaleBPM: (Bool) -> Double? = { _ in nil }
     /// The waveform of the song that plays, as the HUD draws it.
     var waveform: () -> SongWaveform? = { nil }
