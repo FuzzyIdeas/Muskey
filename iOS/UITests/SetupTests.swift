@@ -295,6 +295,9 @@ final class SetupTests: SongsFaceTestCase {
         let done = { (row: String) in self.app.descendants(matching: .any)["tour-lyrics.\(row)"].value as? String == "Done" }
         let record = page.descendants(matching: .any)["record"]
         XCTAssertTrue(record.appears(within: 4))
+        // A drag while the card still moves in can start off the record.
+        let top = record.frame.minY
+        _ = poll(2) { abs(record.frame.minY - top) < 1 && record.isHittable }
         let middle = record.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         middle.press(forDuration: 0.01, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: 180)), withVelocity: .fast,
                      thenHoldForDuration: 0.05)
