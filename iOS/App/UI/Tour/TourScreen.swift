@@ -12,6 +12,12 @@ enum TourPage: String, CaseIterable {
 /// song, with the player's own pieces working on it, then the choice between a paired Mac and this device alone, then
 /// the models. Swipe sideways or Next for the next card; Skip ends it on any card, and it doesn't show again by itself.
 struct TourScreen: View {
+    #if DEBUG
+        private static let pageFlagAllowed = true
+    #else
+        private static var pageFlagAllowed: Bool { SongsTestProbe.enabled }
+    #endif
+
     let state: SongsState
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -77,8 +83,9 @@ struct TourScreen: View {
             if model.player.isPlaying { model.player.pause() }
             if demo == nil { demo = TourDemo() }
             if pairedMac != nil { choice = .mac }
-            // A test or a screenshot opens a card with `--setup-page=key|tempo|…|models` (mock launches only).
-            if SongsTestProbe.enabled,
+            // A test or a screenshot opens a card with `--setup-page=key|tempo|…|models` (mock launches, and any
+            // launch of a Debug build, which plays the real demo song).
+            if Self.pageFlagAllowed,
                let name = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--setup-page=") })?.dropFirst(13),
                let start = TourPage(rawValue: String(name)) {
                 page = start

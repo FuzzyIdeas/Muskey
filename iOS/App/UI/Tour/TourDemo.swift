@@ -29,6 +29,9 @@ final class TourDemo {
         let key: String?
         let bpm: Double?
         let lyrics: [Line]
+        /// Seconds: where the tour starts the song, at its first sung line, and how long the whole song is.
+        let start: Double?
+        let duration: Double?
     }
 
     let model: AppModel
@@ -82,7 +85,7 @@ final class TourDemo {
         let lines = info?.lyrics.map { LyricLine(time: $0.time, text: $0.text) } ?? MockServices.lyrics
         song = Song(id: "tour-demo", source: .local(path: "tour-demo.m4a"), title: info?.title ?? "Paper Lanterns",
                     artist: info?.artist ?? "Muskey", album: info?.album ?? "Tour", trackNumber: 1, discNumber: 1,
-                    duration: lines.last.map { $0.time + 4 } ?? 30, size: 0, key: info?.key ?? "Am", bpm: info?.bpm ?? 92)
+                    duration: info?.duration ?? lines.last.map { $0.time + 4 } ?? 30, size: 0, key: info?.key ?? "Am", bpm: info?.bpm ?? 92)
         model.lyrics = .ready(lines: lines, credit: nil, estimated: false)
         // Decoded once here: an image read from a JPEG file stays compressed, and the record's label, which is drawn again
         // on every frame while it turns, would decode it again each time on the main thread.
@@ -109,6 +112,10 @@ final class TourDemo {
         player.demoFile = mix ?? URL(filePath: "/tour-demo.m4a")
         player.demoHolds = true
         await player.play(song, context: .single)
+        // The whole song comes with the app: the tour starts it where the singing starts, and plays it again from
+        // the top when it ends, so it never stops while a card is up.
+        player.repeatSong = true
+        if live, let start = Self.info?.start, start > 0 { player.seek(to: start) }
         player.demoHolds = false
         if live {
             putStems()
@@ -167,22 +174,25 @@ final class TourDemo {
 
     private nonisolated static func writeStems(mix: URL, to target: URL) -> Bool {
         do {
+            // The stems file holds as many frames as the song has at the engine's rate, whatever the mix's rate. A
+            // stem at another rate is left out, and stays silent.
             let mixFile = try AVAudioFile(forReading: mix)
-            guard mixFile.processingFormat.sampleRate == engineRate else {
-                log.error("tour: the song isn't at \(Int(engineRate)) Hz")
-                return false
-            }
-            let frames = Int(mixFile.length)
+            let frames = Int((Double(mixFile.length) * engineRate / mixFile.processingFormat.sampleRate).rounded())
             let file = try StemsCacheFile(creating: target, frames: frames)
             for stem in Stem.allCases {
                 // A missing stem stays silent.
                 guard let url = stemURL(stem) else { continue }
                 let source = try AVAudioFile(forReading: url)
                 guard source.processingFormat.sampleRate == engineRate,
-                      let buffer = AVAudioPCMBuffer(pcmFormat: source.processingFormat, frameCapacity: 65536) else { continue }
+                      let buffer = AVAudioPCMBuffer(pcmFormat: source.processingFormat, frameCapacity: 65536) else {
+                    log.error("tour: the \(String(describing: stem), privacy: .public) stem isn't at \(Int(engineRate)) Hz")
+                    continue
+                }
+                // A stem can end a few frames before the mix, and reading past its end throws.
+                let length = min(frames, Int(source.length))
                 var at = 0
-                while at < frames {
-                    try source.read(into: buffer)
+                while at < length {
+                    try source.read(into: buffer, frameCount: AVAudioFrameCount(min(65536, length - at)))
                     let count = Int(buffer.frameLength)
                     guard count > 0, let channels = buffer.floatChannelData else { break }
                     let stereo = buffer.format.channelCount > 1
