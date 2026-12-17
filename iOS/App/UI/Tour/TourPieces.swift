@@ -210,10 +210,6 @@ struct TourGesturesPiece: View {
         .frame(width: room.width, height: room.height)
         .environment(model)
         .task { await shelf.prepare() }
-        .onAppear {
-            // The card comes into view on the record, also after it was left turned over to the tracks.
-            if model.discFace != .record { model.discFace = .record }
-        }
         .onChange(of: room.width, initial: true) { ui.reach = room.width / 2 }
         .onChange(of: shown, initial: true) { shelf.turn(shown) }
         .onChange(of: model.player.isPlaying, initial: true) { shelf.spin() }
@@ -350,32 +346,37 @@ struct TourAlbumsPiece: View {
     @State private var plays = 0
 
     var body: some View {
-        SongsSleeveFlow(albums: shelf.albums, state: shelf.state, edgeBlur: false)
-            .frame(width: room.width, height: room.height)
-            // The stacks fade out toward the card's top and bottom, which aren't the screen's edges that the app blurs.
-            .mask {
-                LinearGradient(stops: [
-                    .init(color: .clear, location: 0),
-                    .init(color: .black, location: 0.12),
-                    .init(color: .black, location: 0.88),
-                    .init(color: .clear, location: 1),
-                ], startPoint: .top, endPoint: .bottom)
+        ZStack {
+            if shelf.covered {
+                SongsSleeveFlow(albums: shelf.albums, state: shelf.state, edgeBlur: false)
+                    .transition(.opacity)
             }
-            .overlay { playGlyph }
-            .environment(shelf.model)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("tour-albums")
-            .task { await shelf.prepare() }
-            .onChange(of: shelf.model.face) { _, face in
-                // A tap that plays an album, or a song on its back, turns the app's songs face to the player.
-                guard face == .player else { return }
-                shelf.model.face = .songs
-                showPlayed()
-            }
-            .onChange(of: shelf.state.expandedAlbumID) { _, id in
-                // A long press opens the album's songs in a sheet of the songs face, which the tour doesn't have.
-                if id != nil { shelf.state.expandedAlbumID = nil }
-            }
+        }
+        .frame(width: room.width, height: room.height)
+        // The stacks fade out toward the card's top and bottom, which aren't the screen's edges that the app blurs.
+        .mask {
+            LinearGradient(stops: [
+                .init(color: .clear, location: 0),
+                .init(color: .black, location: 0.12),
+                .init(color: .black, location: 0.88),
+                .init(color: .clear, location: 1),
+            ], startPoint: .top, endPoint: .bottom)
+        }
+        .overlay { playGlyph }
+        .environment(shelf.model)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("tour-albums")
+        .task { await shelf.prepare() }
+        .onChange(of: shelf.model.face) { _, face in
+            // A tap that plays an album, or a song on its back, turns the app's songs face to the player.
+            guard face == .player else { return }
+            shelf.model.face = .songs
+            showPlayed()
+        }
+        .onChange(of: shelf.state.expandedAlbumID) { _, id in
+            // A long press opens the album's songs in a sheet of the songs face, which the tour doesn't have.
+            if id != nil { shelf.state.expandedAlbumID = nil }
+        }
     }
 
     private var playGlyph: some View {

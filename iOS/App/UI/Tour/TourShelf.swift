@@ -37,6 +37,8 @@ final class TourShelf {
     /// moment after the gesture before it ticks.
     var gesturesDone = 0
     var gesturesShown = 1
+    /// Every album has its cover. The vinyl cabinet waits for it, since a sleeve that found no cover doesn't ask again.
+    private(set) var covered = false
 
     /// A song of each album, with the cover that its album gets.
     @ObservationIgnored private var covers: [(song: Song, draw: () -> UIImage?)] = []
@@ -112,6 +114,7 @@ final class TourShelf {
             await Task.yield()
         }
         covers = []
+        covered = true
         guard let gestures, let first = gestures.songs.first else { return }
         await player.play(first, context: .album(id: gestures.id))
         loaded = true
