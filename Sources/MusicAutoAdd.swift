@@ -22,6 +22,11 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "MusicAutoAdd")
 /// would end up there twice, so it is moved to that place first, unless another file is there. A song outside the
 /// media folder is copied in, as Add to Library does.
 ///
+/// A copy waits in that folder until Music runs, which can be days later. When its song is renamed, edited or removed
+/// meanwhile, by Muskey or by a sync app that carries an edit made on another Mac, the copy is taken back: Music would
+/// file it at the place its old tags give, so a renamed song would come back under its old name and a song edited in
+/// place would lose the edit. A song that is still there is handed over again as it is now.
+///
 /// The songs that were in the folders when the setting was turned on, or when a folder was added, are never handed
 /// over: only the ones that arrive after.
 @MainActor final class MusicAutoAdd: ObservableObject {
@@ -40,6 +45,18 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "MusicAutoAdd")
         var roots: [String] = []
         /// Every song that was seen, by its path in the form that `key` gives.
         var known: Set<String> = []
+        /// The copies in the Automatically Add folder that Music hasn't taken yet, by their file name there. Nil in the
+        /// state of a version that didn't follow its copies.
+        var handed: [String: Handed]?
+    }
+
+    /// A copy in the Automatically Add folder: the song it was copied from, with the size and date that the song had
+    /// then, and the song's new path after Muskey moved it.
+    private struct Handed: Codable {
+        var song: String
+        var size: Int
+        var modified: Double
+        var movedTo: String?
     }
 
     private var state = State()
@@ -124,6 +141,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "MusicAutoAdd")
             if !opened.isEmpty { log.info("remembered \(before.count) songs that were in the Music folders before") }
             for root in fresh where !opened.contains(root) { log.info("a Music folder can't be read: \(root, privacy: .public)") }
             self.watch(old + opened, add: add)
+            if self.state.handed == nil { await self.followOldCopies(in: add, songs: before + now) }
+            guard run == self.generation else { return }
             let arrived = now.filter { !self.state.known.contains(Self.key($0)) }
             if !arrived.isEmpty { log.info("\(arrived.count) songs arrived while Muskey wasn't running") }
             for path in arrived { self.noticed(path) }
@@ -200,7 +219,10 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "MusicAutoAdd")
     /// A sync app or a download writes a song for a while, so a song is handed over once its size and date stayed
     /// the same for a few seconds.
     private func tick() {
-        if let add { countWaiting(in: add) }
+        if let add {
+            withdrawStale(in: add)
+            countWaiting(in: add)
+        }
         guard !settling.isEmpty else { return }
         for (path, seen) in settling {
             guard let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
@@ -258,7 +280,14 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "MusicAutoAdd")
         dirty = true
         saveState()
         do {
-            try Self.copy(song, into: add)
+            let name = try Self.copy(song, into: add)
+            if let stamp = Self.stamp(of: song) {
+                var handed = state.handed ?? [:]
+                handed[name] = Handed(song: song.path, size: stamp.size, modified: stamp.modified)
+                state.handed = handed
+                dirty = true
+                saveState()
+            }
             log.info("handed to Music: \(song.path, privacy: .public)")
         } catch {
             log.error("couldn't hand a song to Music: \(error.localizedDescription, privacy: .public)")
@@ -269,7 +298,16 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "MusicAutoAdd")
     /// Muskey moved a song itself, after an edit of its tags or a move from the iPhone. A song that was seen at its old
     /// place stays known at the new one, so it isn't handed to Music a second time.
     func moved(from: String, to: String) {
-        guard state.known.contains(Self.key(from)) || state.known.contains(Self.key(realPath(from))) else { return }
+        // A copy of the song that waits for Music still has the tags that gave it the old place.
+        if var handed = state.handed {
+            let old = [Self.key(from), Self.key(realPath(from))]
+            for (name, copy) in handed where old.contains(Self.key(copy.song)) || copy.movedTo.map({ old.contains(Self.key($0)) }) == true {
+                handed[name]?.movedTo = to
+            }
+            state.handed = handed
+            dirty = true
+        }
+        guard state.known.contains(Self.key(from)) || state.known.contains(Self.key(realPath(from))) else { return saveState() }
         state.known.insert(Self.key(to))
         state.known.insert(Self.key(realPath(to)))
         settling[to] = nil
@@ -280,7 +318,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "MusicAutoAdd")
     /// Copies a song into the Automatically Add folder in one step, so Music never takes a file that is half written:
     /// the copy is made with the song's date in a temporary folder on the same disk, then moved in. The temporary
     /// folder is outside the Music folder, which a sync app may be watching.
-    nonisolated static func copy(_ url: URL, into add: URL) throws {
+    /// Gives the name of the copy in the Automatically Add folder.
+    @discardableResult nonisolated static func copy(_ url: URL, into add: URL) throws -> String {
         let fm = FileManager.default
         let scratch = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: add, create: true)
         defer { try? fm.removeItem(at: scratch) }
@@ -296,12 +335,91 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "MusicAutoAdd")
             n += 1
         }
         try fm.moveItem(at: temporary, to: add.appending(path: name))
+        return name
     }
 
     private func countWaiting(in add: URL) {
-        let files = (try? FileManager.default.contentsOfDirectory(at: add, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
-        let count = files.filter { Self.formats.contains($0.pathExtension.lowercased()) }.count
+        let count = Self.waitingNames(in: add).count
         if count != waiting { waiting = count }
+    }
+
+    // MARK: Copies that wait for Music
+
+    /// Takes back the copies whose song changed, moved or went away after it was handed over, and hands the song over
+    /// again where it is now. Copies that Music took are forgotten.
+    private func withdrawStale(in add: URL) {
+        guard var handed = state.handed, !handed.isEmpty else { return }
+        let names = Self.waitingNames(in: add)
+        let taken = handed.keys.filter { !names.contains($0) }
+        for name in taken { handed[name] = nil }
+        var changed = !taken.isEmpty
+        for (name, copy) in handed {
+            let now = copy.movedTo ?? copy.song
+            let stamp = Self.stamp(of: URL(fileURLWithPath: now))
+            if copy.movedTo == nil, let stamp, stamp.size == copy.size, abs(stamp.modified - copy.modified) < 0.001 { continue }
+            withdraw(name, in: add)
+            handed[name] = nil
+            changed = true
+            // Handed over again once it stays the same for a few seconds, like a song that arrives.
+            if stamp != nil, settling[now] == nil { settling[now] = (-1, .distantPast, Date()) }
+        }
+        guard changed else { return }
+        state.handed = handed
+        dirty = true
+        saveState()
+    }
+
+    /// Copies that a version which didn't follow its copies left in the Automatically Add folder. A copy is followed
+    /// from now on while a song of the folders still has its size and date, which the copy was given. Otherwise its
+    /// song changed or went away, and the copy is taken back. Files that aren't Muskey's downloads are left alone.
+    private func followOldCopies(in add: URL, songs: [String]) async {
+        let names = Self.waitingNames(in: add)
+        var found: [String: Handed] = [:]
+        if !names.isEmpty {
+            let index = await Task.detached { () -> [String: String] in
+                var index: [String: String] = [:]
+                for path in songs {
+                    if let stamp = Self.stamp(of: URL(fileURLWithPath: path)) { index[stamp.key] = path }
+                }
+                return index
+            }.value
+            for name in names.sorted() where state.handed?[name] == nil {
+                let url = add.appending(path: name)
+                guard let tags = await MusicPlace.read(url), tags.fromMuskey, let stamp = Self.stamp(of: url) else { continue }
+                if let song = index[stamp.key] {
+                    found[name] = Handed(song: song, size: stamp.size, modified: stamp.modified)
+                } else {
+                    withdraw(name, in: add)
+                }
+            }
+        }
+        state.handed = (state.handed ?? [:]).merging(found) { recorded, _ in recorded }
+        dirty = true
+        saveState()
+    }
+
+    /// Moves a copy to the Trash, unless Music took it already.
+    private func withdraw(_ name: String, in add: URL) {
+        do {
+            try FileManager.default.trashItem(at: add.appending(path: name), resultingItemURL: nil)
+            log.info("took back a copy that waited for Music, its song changed or went away: \(name, privacy: .public)")
+        } catch {
+            log.info("a copy that waited for Music is gone already: \(name, privacy: .public)")
+        }
+    }
+
+    /// The songs in the Automatically Add folder, by file name.
+    nonisolated static func waitingNames(in add: URL) -> Set<String> {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: add.path)) ?? []
+        return Set(names.filter { !$0.hasPrefix(".") && formats.contains(($0 as NSString).pathExtension.lowercased()) })
+    }
+
+    /// A file's size and date, and a key made of both.
+    nonisolated static func stamp(of url: URL) -> (size: Int, modified: Double, key: String)? {
+        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]), let size = values.fileSize,
+              let modified = values.contentModificationDate?.timeIntervalSince1970
+        else { return nil }
+        return (size, modified, "\(size):\(Int((modified * 1000).rounded()))")
     }
 
     // MARK: Helpers
