@@ -729,6 +729,9 @@ final class Player {
     var demoFile: URL?
     /// Files of the tour's other songs, by the song's id. A song without one plays `demoFile`.
     var demoFiles: [String: URL] = [:]
+    /// The tour's song that plays when another one ends, by the id of the song that ended. A song without one plays
+    /// again from the start.
+    var demoNext: [String: Song] = [:]
     /// The tour's song loads without playing, for the first card, which shows it still.
     var demoHolds = false
     private var demo: Bool { demoFile != nil }
@@ -1318,6 +1321,10 @@ final class Player {
 
     private func songEnded() {
         if demo {
+            if let ended = song, let after = demoNext[ended.id] {
+                Task { await play(after, context: context) }
+                return
+            }
             engine.seek(to: 0)
             engine.play()
             return

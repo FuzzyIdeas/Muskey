@@ -434,6 +434,8 @@ struct TourAlbumsPiece: View {
 /// key and tempo that a recording gets. The microphone isn't used.
 struct TourRecordingPiece: View {
     let room: CGSize
+    /// Record was pressed, which stops the tour's song.
+    var recordPressed: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var startedAt: Date?
     @State private var recorded = false
@@ -472,6 +474,7 @@ struct TourRecordingPiece: View {
                 } else {
                     startedAt = .now
                     recorded = false
+                    recordPressed()
                 }
             }
         } label: {

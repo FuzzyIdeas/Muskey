@@ -187,6 +187,33 @@ final class SetupTests: SongsFaceTestCase {
         XCTAssertTrue(poll(3) { self.title == "Recordings" })
     }
 
+    /// The tour's song plays on every card after Welcome until Record is pressed on the Recordings card. From then on
+    /// the Recordings card and the cards after it stay silent, and the cards before it play the song again.
+    func testSongPlaysUntilRecord() {
+        launchTour(["--setup-page=gestures"])
+        XCTAssertTrue(poll(3) { self.title == "Gestures" })
+        let probe = app.staticTexts["tour-probe"]
+        let playing = { probe.exists && probe.label.hasPrefix("playing=true") }
+        XCTAssertTrue(poll(5) { playing() }, "the song didn't play on Gestures")
+        next()
+        XCTAssertTrue(poll(3) { self.title == "Albums" })
+        XCTAssertFalse(poll(1) { !playing() }, "the song stopped on Albums")
+        next()
+        XCTAssertTrue(poll(3) { self.title == "Recordings" })
+        XCTAssertFalse(poll(1) { !playing() }, "the song stopped on Recordings")
+        app.buttons["tour-record"].tap()
+        XCTAssertTrue(poll(3) { !playing() }, "Record didn't stop the song")
+        next()
+        XCTAssertTrue(poll(3) { self.title == "Your Music Library" })
+        XCTAssertFalse(poll(1) { playing() }, "the song played again after Record")
+        app.buttons["tour-back"].tap()
+        XCTAssertTrue(poll(3) { self.title == "Recordings" })
+        XCTAssertFalse(poll(1) { playing() }, "the song played again on Recordings")
+        app.buttons["tour-back"].tap()
+        XCTAssertTrue(poll(3) { self.title == "Albums" })
+        XCTAssertTrue(poll(3) { playing() }, "the song didn't play again on the cards before Recordings")
+    }
+
     /// A tap on the record of the first card turns to the Key card, as Next does.
     func testRecordTapGoesNext() {
         launchTour()

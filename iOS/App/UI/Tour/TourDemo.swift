@@ -142,6 +142,7 @@ final class TourDemo {
         loaded = true
         player.demoFile = mix ?? URL(filePath: "/tour-demo.m4a")
         if let nextFile { player.demoFiles = [next.id: nextFile] }
+        player.demoNext = [next.id: song]
         offerNext(false)
         player.demoHolds = true
         // The whole song comes with the app. The tour's player plays a song again from the top when it ends, so it
@@ -158,20 +159,42 @@ final class TourDemo {
 
     /// Plays the song from where it paused. On the Gestures card the album's next song is there for a slide left. The
     /// other cards play the tour's song with its stems, from the top if the Gestures card moved on to the next song.
-    func start(gestures: Bool = false) async {
+    /// Record was pressed on the Recordings card: the song stopped there, and that card and the ones after it stay
+    /// silent.
+    private(set) var recorded = false
+
+    /// Whether the song plays on a card: on every card after Welcome, until Record is pressed.
+    func plays(on page: TourPage) -> Bool {
+        guard page != .welcome else { return false }
+        guard recorded, let at = TourPage.allCases.firstIndex(of: page),
+              let recordings = TourPage.allCases.firstIndex(of: .recordings) else { return true }
+        return at < recordings
+    }
+
+    func start(for page: TourPage) async {
         await prepare()
-        if gestures {
+        switch page {
+        case .gestures:
             // A record that went to the last song from its track list, before the slide left was done, starts the
             // album again.
             if gestureRows.done == 0, player.song?.id == next.id { await player.play(song, context: albumContext) }
             offerNext(true)
-        } else {
+        case .albums, .recordings, .songs, .models:
+            // The cards after Gestures don't use the song, so the next song plays on until it ends into the song.
+            break
+        default:
             offerNext(false)
             if player.song?.id != song.id { await player.play(song, context: albumContext) }
             if player.stemsState == .none { placeStems() }
         }
         if !player.isPlaying { player.togglePlay() }
         spin()
+    }
+
+    /// Record was pressed on the Recordings card: the song stops, and stays stopped from that card on.
+    func recordPressed() {
+        recorded = true
+        pause()
     }
 
     func pause() {

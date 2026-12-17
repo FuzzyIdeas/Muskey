@@ -3,9 +3,6 @@ import SwiftUI
 /// The pages of the tour, in order.
 enum TourPage: String, CaseIterable {
     case welcome, key, tempo, instruments, lyrics, gestures, albums, recordings, songs, models
-
-    /// The cards whose song plays: the others are silent.
-    var plays: Bool { [.key, .tempo, .instruments, .lyrics, .gestures].contains(self) }
 }
 
 /// The tour on the first launch, and from Settings > Help > Tour: one feature a card over the blurred cover of the demo
@@ -73,6 +70,7 @@ struct TourScreen: View {
             // on the player. The piece keeps its touches, since the pan never sees them.
             .gesture(TourPan(blocked: page == .welcome ? .zero : pieceFrame, changed: slid, ended: { released($0, speed: $1) }))
             .overlay(alignment: .top) { topBar }
+            .overlay(alignment: .topLeading) { probe }
             .overlay(alignment: .bottom) { bottomBar }
         }
         .background { TourBackdrop(image: demo?.cover ?? SongsEmpty.cover) }
@@ -104,7 +102,8 @@ struct TourScreen: View {
             if face == .tracks, page != .gestures { demo?.model.discFace = .record }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { demo?.pause() } else if page.plays { Task { await demo?.start(gestures: page == .gestures) } }
+            guard let demo else { return }
+            if phase != .active { demo.pause() } else if demo.plays(on: page) { Task { await demo.start(for: page) } }
         }
         .sheet(isPresented: $pairing) {
             PairingSheet(state: state).environment(model).testAnimationsOff()
@@ -172,7 +171,7 @@ struct TourScreen: View {
                 case .lyrics: TourLyricsPiece(demo: demo, room: room)
                 case .gestures: TourGesturesPiece(demo: demo, room: room)
                 case .albums: TourAlbumsPiece(shelf: demo.shelf, room: room)
-                case .recordings: TourRecordingPiece(room: room)
+                case .recordings: TourRecordingPiece(room: room) { demo.recordPressed() }
                 case .songs, .models: EmptyView()
                 }
             }
@@ -189,8 +188,8 @@ struct TourScreen: View {
         if demo.model.discFace != .record { demo.model.discFace = .record }
         // Full screen lyrics left open close with the card, as they do on the player when the record comes back.
         if page != .lyrics, demo.ui.lyricsFull { demo.ui.lyricsFull = false }
-        if page.plays {
-            Task { await demo.start(gestures: page == .gestures) }
+        if demo.plays(on: page) {
+            Task { await demo.start(for: page) }
         } else {
             demo.pause()
             Task { await demo.prepare() }
@@ -241,6 +240,21 @@ struct TourScreen: View {
     private static let topRoom: CGFloat = 52
     private static let bottomRoom: CGFloat = 104
     private static let bottomRoomWithLater: CGFloat = 164
+
+    /// What the tour's song does, for the UI tests, which can't hear it.
+    @ViewBuilder private var probe: some View {
+        if SongsTestProbe.enabled, let demo {
+            let text = "playing=\(demo.player.isPlaying)|song=\(demo.player.song?.title ?? "")"
+            Text(verbatim: text)
+                .font(.system(size: 1))
+                .frame(width: 2, height: 2)
+                .clipped()
+                .opacity(0.02)
+                .allowsHitTesting(false)
+                .accessibilityLabel(Text(verbatim: text))
+                .accessibilityIdentifier("tour-probe")
+        }
+    }
 
     private var topBar: some View {
         HStack {
