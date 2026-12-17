@@ -1,15 +1,29 @@
 import SwiftUI
 
-/// Tempo: one capsule with steps of 1% and 5% on each side of the BPM, which a slide left or right changes smoothly,
-/// 1% every 6 points, and a double tap sets back to 1x. A swipe up on the BPM doubles the number and a swipe down
-/// halves it, for a tempo that was read at the wrong octave; the tempo that plays stays. The speed shows in a pill at
-/// the top right, with the reset before it.
+/// Tempo: one capsule with steps of 1% and 5% on each side of the BPM. A slide up or down on the BPM changes the speed
+/// smoothly, 1% every 6 points, and a slide right or left does the same, with up and right for faster. A double tap
+/// sets it back to 1x. A long press opens the tempo's menu (`TempoMenuItems`), with half time and double time for a
+/// tempo that was read at the wrong octave. The speed shows in a pill at the top right, with the reset before it.
 struct TempoSection: View {
     @Environment(AppModel.self) private var model
-    /// The speed when a slide on the readout started, or nil for a swipe up or down.
-    @State private var slide: (x: CGFloat, speed: Double)?
-    /// The finger moved up or down first, so the drag halves or doubles the BPM instead of changing the speed.
-    @State private var vertical = false
+    /// A slide on the readout, from the moment it started.
+    @State private var slide: Slide?
+    /// A finger slides on the readout. The tempo's menu cancels the touch without an end, which would leave the slide lit
+    /// and its start speed in place until this goes back to false.
+    @GestureState private var sliding = false
+
+    private struct Slide {
+        /// The speed when the slide started.
+        var speed: Double
+        /// The finger went up or down first, so the slide counts only up and down from then on.
+        var vertical: Bool
+        /// Where along its axis the slide counts from, in points of the drag, with up and right positive.
+        var anchor: CGFloat
+    }
+
+    /// How far a finger goes before a slide starts: as far as a long press may move before it gives up, so a touch that
+    /// opens the tempo's menu never changes the speed, and a slide never opens the menu.
+    private static let slop: CGFloat = 10
 
     var body: some View {
         let player = model.player
@@ -126,41 +140,39 @@ struct TempoSection: View {
             Haptics.tick()
         }
         .gesture(
-            DragGesture(minimumDistance: 6)
+            DragGesture(minimumDistance: Self.slop)
+                .updating($sliding) { _, sliding, _ in sliding = true }
                 .onChanged { drag in
-                    if slide == nil, !vertical {
-                        // The way the finger went first decides: up or down for the BPM, sideways for the speed.
-                        if bpm != nil, abs(drag.translation.height) > abs(drag.translation.width) {
-                            vertical = true
-                            return
-                        }
-                        slide = (drag.startLocation.x, player.speed)
+                    let up = -drag.translation.height, right = drag.translation.width
+                    if slide == nil {
+                        // The way the finger went first decides the axis for the rest of the slide. It counts from the
+                        // slop on, so the speed doesn't jump when the slide starts.
+                        let vertical = abs(up) > abs(right)
+                        let along = vertical ? up : right
+                        slide = Slide(speed: player.speed, vertical: vertical, anchor: max(-Self.slop, min(Self.slop, along)))
                     }
                     guard let current = slide else { return }
-                    let next = (max(0.5, min(1.5, current.speed + drag.translation.width / 600)) * 100).rounded() / 100
+                    let moved = (current.vertical ? up : right) - current.anchor
+                    let next = (max(0.5, min(1.5, current.speed + moved / 600)) * 100).rounded() / 100
                     if abs(next - player.speed) > 0.001 {
                         player.setSpeed(next)
                         Haptics.tick()
                     }
                 }
-                .onEnded { drag in
-                    defer {
-                        slide = nil
-                        vertical = false
-                    }
-                    guard vertical else { return }
-                    let dy = drag.translation.height, predicted = drag.predictedEndTranslation.height
-                    guard abs(dy) > 20 || abs(predicted) > 60 else { return }
-                    withAnimation(.snappy(duration: 0.25)) { player.scaleBPM(up: dy < 0) }
-                    Haptics.tick()
-                }
+                .onEnded { _ in slide = nil }
         )
+        .onChange(of: sliding) { _, sliding in if !sliding { slide = nil } }
+        // A long press opens the tempo's menu, only for a song with a BPM.
+        .contentShape(.contextMenuPreview, .rect(cornerRadius: 14, style: .continuous))
+        .contextMenu {
+            if bpm != nil { TempoMenuItems() }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Tempo")
         .accessibilityValue(bpm.map { "\(Int(($0 * speed).rounded())) BPM, \(Self.times(speed))" } ?? Self.times(speed))
         .accessibilityIdentifier("tempo")
-        .accessibilityAction(named: "Double BPM") { player.scaleBPM(up: true) }
-        .accessibilityAction(named: "Half BPM") { player.scaleBPM(up: false) }
+        .accessibilityAction(named: "Half time") { player.scaleBPM(up: false) }
+        .accessibilityAction(named: "Double time") { player.scaleBPM(up: true) }
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: player.setSpeed(player.speed + 0.01)
@@ -168,6 +180,32 @@ struct TempoSection: View {
             @unknown default: break
             }
         }
+    }
+}
+
+/// The tempo's menu, which a long press on the BPM opens: half time and double time, for a tempo that was read at the
+/// wrong octave. Each row shows the BPM that it sets, at the speed that plays, and the tempo that plays stays. A row
+/// that would leave 20 to 500 BPM is dimmed.
+struct TempoMenuItems: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let player = model.player
+        row("Half time", up: false, systemImage: "arrow.down", player: player)
+        row("Double time", up: true, systemImage: "arrow.up", player: player)
+    }
+
+    private func row(_ title: LocalizedStringKey, up: Bool, systemImage: String, player: Player) -> some View {
+        let scaled = player.scaledBPM(up: up)
+        return Button {
+            withAnimation(.snappy(duration: 0.25)) { player.scaleBPM(up: up) }
+            Haptics.tick()
+        } label: {
+            Text(title)
+            if let scaled { Text("\(Int((scaled * player.speed).rounded())) BPM") }
+            Image(systemName: systemImage)
+        }
+        .disabled(scaled == nil)
     }
 }
 

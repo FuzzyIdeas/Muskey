@@ -114,9 +114,9 @@ struct GestureGroup: Identifiable {
             GestureLine("Tap the strip under it", "Seek in the whole song", "only while zoomed in"),
         ]),
         GestureGroup(title: "Tempo and instruments", lines: [
-            GestureLine("Drag the tempo sideways", "Change the tempo"),
+            GestureLine("Slide up or down on the tempo", "Change the tempo"),
             GestureLine("Double tap the tempo", "Original tempo"),
-            GestureLine("Swipe up or down on the tempo", "Double or halve the BPM", "only for songs with a BPM"),
+            GestureLine("Long press the tempo", "Half time or double time", "only for songs with a BPM"),
             GestureLine("Tap an instrument", "Mute or unmute"),
             GestureLine("Slide an instrument up or down", "Change its volume"),
             GestureLine("Hold an instrument", "Solo"),

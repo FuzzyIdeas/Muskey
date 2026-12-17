@@ -132,7 +132,7 @@ struct SongMemory: Codable, Equatable, Sendable {
     var speed: Double = 1
     var volumes: [Int: Float] = [:]
     var saved: Date = .now
-    /// Half or double the detected BPM, as a swipe on the BPM set it (0.5, 2, 4…). Optional, so older files decode.
+    /// Half or double the detected BPM, as the tempo's menu set it (0.5, 2, 4…). Optional, so older files decode.
     var bpmScale: Double?
 
     var isDefault: Bool {
@@ -660,8 +660,8 @@ final class Player {
     /// A long press on Vocals: once the stems are separated, the song fades out and starts from its beginning instead
     /// of from the moment that played when the vocals were turned off.
     private(set) var restartsFromBeginning = false
-    /// The detected BPM halved or doubled by a swipe, for a song whose tempo was read at the wrong octave. It changes
-    /// only the number shown, never the tempo that plays.
+    /// The detected BPM halved or doubled in the tempo's menu, for a song whose tempo was read at the wrong octave. It
+    /// changes only the number shown, never the tempo that plays.
     private(set) var bpmScale: Double = 1
     private(set) var volumes: [Stem: Float] = Dictionary(uniqueKeysWithValues: Stem.allCases.map { ($0, 1) })
     /// Lock Key: the key that every next song is moved to, from the key heard when it was turned on and from every
@@ -1052,15 +1052,21 @@ final class Player {
         remember()
     }
 
-    /// The song's BPM as read, with the half or double that a swipe chose.
+    /// The song's BPM as read, with the half or double that the tempo's menu chose.
     var bpm: Double? { song?.bpm.map { $0 * bpmScale } }
+
+    /// The BPM shown after half time (`up` false) or double time, or nil for a song without a BPM or when it would
+    /// leave 20 to 500 BPM.
+    func scaledBPM(up: Bool) -> Double? {
+        guard let bpm, bpm > 0 else { return nil }
+        let next = bpm * (up ? 2 : 0.5)
+        return (20 ... 500).contains(next) ? next : nil
+    }
 
     /// Halves or doubles the BPM shown for the song, kept for the song. The tempo that plays doesn't change.
     func scaleBPM(up: Bool) {
-        guard let read = song?.bpm, read > 0 else { return }
-        let next = bpmScale * (up ? 2 : 0.5)
-        guard (20...500).contains(read * next) else { return }
-        bpmScale = next
+        guard scaledBPM(up: up) != nil else { return }
+        bpmScale *= up ? 2 : 0.5
         remember()
     }
 

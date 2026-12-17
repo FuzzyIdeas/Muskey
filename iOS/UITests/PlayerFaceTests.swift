@@ -861,20 +861,36 @@ final class PlayerInstrumentTests: PlayerFaceTestCase {
         waitFor { self.speed() > 1.04 }
         element("resetTempo").tap()
         waitFor { self.value("tempo") == "96 BPM, 1x" }
+        // A slide up or down changes the speed as a slide sideways does. The finger rests a moment first, as on the
+        // instruments, since the dock's scroll view takes a drag up or down that moves at once.
+        drag(tempo, by: CGVector(dx: 0, dy: -60), press: 0.2)
+        waitFor { self.speed() > 1.04 }
+        let faster = speed()
+        drag(tempo, by: CGVector(dx: 0, dy: 120), press: 0.2)
+        waitFor { self.speed() < faster - 0.1 }
+        element("resetTempo").tap()
+        waitFor { self.value("tempo") == "96 BPM, 1x" }
     }
 
-    /// A swipe up on the BPM doubles the reading and a swipe down halves it, with the speed and the dock left as they
-    /// were.
-    func testSwipeOnBPMDoublesAndHalves() {
+    /// A long press on the BPM opens the tempo's menu: Double time doubles the reading and Half time halves it, with the
+    /// speed and the dock left as they were.
+    func testTempoMenuHalvesAndDoubles() {
         launch("--scenario=dock")
         let tempo = element("tempo")
         XCTAssertTrue(tempo.appears(within: 3))
         waitFor { self.value("tempo") == "96 BPM, 1x" }
-        drag(tempo, by: CGVector(dx: 0, dy: -50))
+        let row = { (name: String) in self.app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch }
+        tempo.press(forDuration: 1.0)
+        XCTAssertTrue(row("Double time").appears(within: 3))
+        row("Double time").tap()
         waitFor { self.value("tempo") == "192 BPM, 1x" }
-        drag(tempo, by: CGVector(dx: 0, dy: 50))
+        tempo.press(forDuration: 1.0)
+        XCTAssertTrue(row("Half time").appears(within: 3))
+        row("Half time").tap()
         waitFor { self.value("tempo") == "96 BPM, 1x" }
-        drag(tempo, by: CGVector(dx: 0, dy: 50))
+        tempo.press(forDuration: 1.0)
+        XCTAssertTrue(row("Half time").appears(within: 3))
+        row("Half time").tap()
         waitFor { self.value("tempo") == "48 BPM, 1x" }
         XCTAssertEqual(value("dockHandle"), "Open")
     }
