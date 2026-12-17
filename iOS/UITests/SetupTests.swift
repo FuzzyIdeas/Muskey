@@ -286,6 +286,37 @@ final class SetupTests: SongsFaceTestCase {
     }
 
     /// iPhone only shows Choose Folder and Open Files, and Pair with a Mac pairs with the button under the cards.
+    /// The Lyrics card's rows tick one after another: a slide down on the record shows the lyrics, a pinch open and a
+    /// pinch closed zoom into the full screen lyrics and out again, and a slide up from under the lyrics hides them.
+    func testLyricsRowsTick() {
+        launchTour(["--setup-page=lyrics"])
+        XCTAssertTrue(poll(3) { self.title == "Lyrics" })
+        let page = app.descendants(matching: .any)["tour-page-lyrics"]
+        let done = { (row: String) in self.app.descendants(matching: .any)["tour-lyrics.\(row)"].value as? String == "Done" }
+        let record = page.descendants(matching: .any)["record"]
+        XCTAssertTrue(record.appears(within: 4))
+        let middle = record.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        middle.press(forDuration: 0.01, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: 180)), withVelocity: .fast,
+                     thenHoldForDuration: 0.05)
+        XCTAssertTrue(poll(3) { done("show") }, "the slide down didn't show the lyrics")
+        let lyrics = page.descendants(matching: .any)["lyrics"]
+        XCTAssertTrue(lyrics.appears(within: 3))
+        lyrics.pinch(withScale: 2.2, velocity: 2)
+        XCTAssertTrue(poll(3) { done("full") }, "the pinch open didn't open the full screen lyrics")
+        let full = page.descendants(matching: .any)["lyricsFull"]
+        XCTAssertTrue(full.appears(within: 3))
+        full.pinch(withScale: 0.4, velocity: -2)
+        XCTAssertTrue(poll(3) { done("close") }, "the pinch closed didn't close the full screen lyrics")
+        XCTAssertFalse(done("hide"))
+        // Under the lyrics on the disc, where the player's slide up hides them.
+        _ = poll(2) { !full.exists }
+        let foot = lyrics.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: -10))
+        foot.press(forDuration: 0.01, thenDragTo: foot.withOffset(CGVector(dx: 0, dy: -150)), withVelocity: .fast,
+                   thenHoldForDuration: 0.05)
+        XCTAssertTrue(poll(3) { done("hide") }, "the slide up didn't hide the lyrics")
+        shot("tour-lyrics-rows")
+    }
+
     func testYourSongs() {
         launchTour(["--setup-page=songs"])
         XCTAssertTrue(poll(3) { self.title == "Your Music Library" })

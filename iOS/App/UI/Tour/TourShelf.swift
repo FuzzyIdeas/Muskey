@@ -33,10 +33,8 @@ final class TourShelf {
     let albums: [Album]
     /// The album whose songs the Gestures card's record skips through and its disc lists.
     let gestures: Album?
-    /// How many of the Gestures card's gestures were made, in order, and how many of its rows show. A row shows a
-    /// moment after the gesture before it ticks.
-    var gesturesDone = 0
-    var gesturesShown = 1
+    /// How far the person got through the Gestures card's rows.
+    let gestureRows = TourChecklistProgress(count: TourGesturesPiece.Move.allCases.count)
     /// Every album has its cover. The vinyl cabinet waits for it, since a sleeve that found no cover doesn't ask again.
     private(set) var covered = false
 
@@ -128,7 +126,7 @@ final class TourShelf {
         player.demoHolds = !on
         guard loaded else { return }
         if on, let gestures, let first = gestures.songs.first,
-           !gestures.songs.contains(where: { $0.id == player.song?.id }) || (gesturesDone == 0 && !player.hasNext) {
+           !gestures.songs.contains(where: { $0.id == player.song?.id }) || (gestureRows.done == 0 && !player.hasNext) {
             // A tap on an album of the Albums card plays it on this model too. The record comes back to its album, where
             // a slide left has a song to skip to.
             Task { await player.play(first, context: .album(id: gestures.id)) }

@@ -80,61 +80,92 @@ struct TourInstrumentsPiece: View {
     }
 }
 
-/// The record in the ring, where a slide down brings the lyrics onto the disc, and a pinch on them zooms into the full
-/// screen lyrics over the whole card, as on the player.
+/// The record in the ring, where a slide down brings the lyrics onto the disc, a pinch on them zooms into the full
+/// screen lyrics over the card, and a slide up from under them hides them, as on the player. The rows under it show
+/// one gesture at a time, and each one ticks once it was made.
 struct TourLyricsPiece: View {
     let demo: TourDemo
     let room: CGSize
+    @Environment(\.tourPageShown) private var shown
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    enum Move: Int, CaseIterable {
+        case show, full, close, hide
+
+        var gesture: LocalizedStringKey {
+            switch self {
+            case .show: "Slide down on the record"
+            case .full: "Pinch open on the lyrics"
+            case .close: "Pinch closed on the lyrics"
+            case .hide: "Slide up from below the lyrics"
+            }
+        }
+
+        var result: LocalizedStringKey {
+            switch self {
+            case .show: "Show the lyrics"
+            case .full: "Show fullscreen lyrics"
+            case .close: "Close fullscreen lyrics"
+            case .hide: "Hide the lyrics"
+            }
+        }
+    }
+
+    /// The height of the rows once all four show, kept free from the start, so the disc stays still as they come in.
+    private static let rowsHeight = TourChecklist.height(Move.allCases.count)
 
     var body: some View {
-        let size = min(room.width - 48, room.height - 16, 380)
         let ui = demo.ui
-        LyricsZoom(ui: ui, progress: ui.zoomHold ?? (ui.lyricsFull && demo.model.discFace == .lyrics ? 1 : 0), pinch: ui.pinch,
-                   disc: Disc(ui: ui, size: size).frame(width: room.width, height: room.height),
-                   full: FullLyrics(ui: ui))
-            .frame(width: room.width, height: room.height)
+        // The full screen lyrics cover the room above the rows, so the rows stay in sight while they are open.
+        let lyrics = CGSize(width: room.width, height: max(180, room.height - Self.rowsHeight - 12))
+        let size = min(lyrics.width - 48, lyrics.height - 16, 380)
+        VStack(spacing: 12) {
+            LyricsZoom(ui: ui, progress: ui.zoomHold ?? (ui.lyricsFull && demo.model.discFace == .lyrics ? 1 : 0),
+                       pinch: ui.pinch,
+                       disc: Disc(ui: ui, size: size).frame(width: lyrics.width, height: lyrics.height),
+                       full: FullLyrics(ui: ui))
+                .frame(width: lyrics.width, height: lyrics.height)
+            TourChecklist(rows: Move.allCases.map { TourChecklist.Row(id: "\($0)", gesture: $0.gesture, result: $0.result) },
+                          progress: demo.lyricsRows, identifier: "tour-lyrics", width: min(room.width - 40, 360))
+                .frame(height: Self.rowsHeight, alignment: .top)
+        }
+        .frame(width: room.width, height: room.height)
+        // The tour turns the disc back to the record whenever the cards change, which happens while this card isn't
+        // shown, so only the person's gestures tick the rows.
+        .onChange(of: demo.model.discFace) { old, face in
+            guard shown else { return }
+            if face == .lyrics { tick(.show) } else if old == .lyrics, face == .record, !ui.lyricsFull { tick(.hide) }
+        }
+        .onChange(of: ui.lyricsFull) { _, full in
+            guard shown else { return }
+            tick(full ? .full : .close)
+        }
+    }
+
+    private func tick(_ move: Move) {
+        demo.lyricsRows.tick(move.rawValue, reduceMotion: reduceMotion)
     }
 }
 
 // MARK: Record
 
-/// A record with the cover as its label, as the player draws it, without the player's gestures.
+/// A record with the cover as its label, as the player draws it, without the player's gestures. It stands still on a
+/// card that isn't shown.
 struct TourRecord: View {
     let image: UIImage?
     let size: CGFloat
     var spin = RecordSpin()
     var turning = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.pageCovered) private var covered
 
     var body: some View {
+        // The face is built outside the timeline, so each frame only turns it, and SwiftUI keeps the grooves that it
+        // drew as long as the size and the cover stay the same.
+        let face = TourRecordFace(image: image, size: size)
+        let turning = turning && !covered
         TimelineView(.animation(paused: !turning || reduceMotion)) { context in
-            ZStack {
-                Canvas { context, box in
-                    let center = CGPoint(x: box.width / 2, y: box.height / 2)
-                    context.fill(Path(ellipseIn: CGRect(origin: .zero, size: box)), with: .color(Theme.vinyl))
-                    var grooves = Path()
-                    var r: CGFloat = 2
-                    while r < box.width / 2 - 0.4 {
-                        grooves.addEllipse(in: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
-                        r += 2.4
-                    }
-                    context.stroke(grooves, with: .color(Theme.groove), lineWidth: 0.8)
-                }
-                Group {
-                    if let image {
-                        Image(uiImage: image).resizable().scaledToFill()
-                    } else {
-                        Theme.groove
-                    }
-                }
-                .frame(width: size * 0.54, height: size * 0.54)
-                .clipShape(.circle)
-                Circle()
-                    .fill(Color(white: 0.95))
-                    .frame(width: 8, height: 8)
-            }
-            .frame(width: size, height: size)
-            .rotationEffect(.degrees(spin.angle(at: turning ? context.date : .now)))
+            face.rotationEffect(.degrees(spin.angle(at: turning ? context.date : .now)))
         }
         .frame(width: size, height: size)
         .clipShape(.circle)
@@ -152,6 +183,41 @@ struct TourRecord: View {
             }
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// The vinyl, its grooves and the cover in the middle of the tour's record, which stay the same while it turns.
+private struct TourRecordFace: View {
+    let image: UIImage?
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            Canvas { context, box in
+                let center = CGPoint(x: box.width / 2, y: box.height / 2)
+                context.fill(Path(ellipseIn: CGRect(origin: .zero, size: box)), with: .color(Theme.vinyl))
+                var grooves = Path()
+                var r: CGFloat = 2
+                while r < box.width / 2 - 0.4 {
+                    grooves.addEllipse(in: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
+                    r += 2.4
+                }
+                context.stroke(grooves, with: .color(Theme.groove), lineWidth: 0.8)
+            }
+            Group {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    Theme.groove
+                }
+            }
+            .frame(width: size * 0.54, height: size * 0.54)
+            .clipShape(.circle)
+            Circle()
+                .fill(Color(white: 0.95))
+                .frame(width: 8, height: 8)
+        }
+        .frame(width: size, height: size)
     }
 }
 
@@ -187,7 +253,7 @@ struct TourGesturesPiece: View {
     }
 
     /// The height of the rows once all three show, kept free from the start, so the disc stays still as they come in.
-    private static let rowsHeight: CGFloat = 3 * 48 + 2 * 4 + 20
+    private static let rowsHeight = TourChecklist.height(Move.allCases.count)
     /// The title and the artist under the disc, as the player shows them.
     private static let titleHeight: CGFloat = 56
 
@@ -227,62 +293,12 @@ struct TourGesturesPiece: View {
     }
 
     private var rows: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(Move.allCases.prefix(shelf.gesturesShown), id: \.self) { move in
-                row(move)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -10)))
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .frame(width: min(room.width - 40, 360))
-        .tourGlass(corner: 24)
+        TourChecklist(rows: Move.allCases.map { TourChecklist.Row(id: "\($0)", gesture: $0.gesture, result: $0.result) },
+                      progress: shelf.gestureRows, identifier: "tour-gesture", width: min(room.width - 40, 360))
     }
 
-    /// The gesture that the rows ask for was made: its row ticks, and the next row comes in a moment later. A gesture
-    /// made before its row shows doesn't count, so the rows tick in their order.
     private func tick(_ move: Move) {
-        guard shelf.gesturesDone == move.rawValue else { return }
-        withAnimation(.snappy(duration: 0.25)) { shelf.gesturesDone += 1 }
-        guard shelf.gesturesShown < Move.allCases.count else { return }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(450))
-            withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.4, bounce: 0)) {
-                shelf.gesturesShown = max(shelf.gesturesShown, min(Move.allCases.count, shelf.gesturesDone + 1))
-            }
-        }
-    }
-
-    private func row(_ move: Move) -> some View {
-        let ticked = shelf.gesturesDone > move.rawValue
-        return HStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .strokeBorder(Theme.ink.opacity(ticked ? 0 : 0.25), lineWidth: 1.5)
-                if ticked {
-                    Circle().fill(SongsPalette.honey)
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(SongsPalette.honeyInk)
-                }
-            }
-            .frame(width: 22, height: 22)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(move.gesture)
-                    .font(Theme.font(15, .semibold))
-                    .foregroundStyle(Theme.ink)
-                Text(move.result)
-                    .font(Theme.font(13, .medium))
-                    .foregroundStyle(Theme.muted)
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
-            Spacer(minLength: 0)
-        }
-        .frame(height: 48)
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(ticked ? "Done" : "")
-        .accessibilityIdentifier("tour-gesture.\(move)")
+        shelf.gestureRows.tick(move.rawValue, reduceMotion: reduceMotion)
     }
 }
 
@@ -298,7 +314,7 @@ private struct TourGestureHint: View {
         let ui = shelf.ui
         let still = ui.flight == nil && !ui.recordRaised && shelf.model.discFace == .record
         ZStack {
-            if shown, !reduceMotion, still, let move = TourGesturesPiece.Move(rawValue: shelf.gesturesDone), move != .close {
+            if shown, !reduceMotion, still, let move = TourGesturesPiece.Move(rawValue: shelf.gestureRows.done), move != .close {
                 TourFingerHint(move: move, size: size)
                     .transition(.opacity)
             }

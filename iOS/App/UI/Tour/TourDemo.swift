@@ -39,6 +39,8 @@ final class TourDemo {
     let live: Bool
     /// The made-up albums of the Gestures and Albums cards, on a silent model of their own.
     let shelf: TourShelf
+    /// How far the person got through the Lyrics card's rows.
+    let lyricsRows = TourChecklistProgress(count: TourLyricsPiece.Move.allCases.count)
     private(set) var loaded = false
 
     private let mix: URL?
@@ -82,7 +84,11 @@ final class TourDemo {
                     artist: info?.artist ?? "Muskey", album: info?.album ?? "Tour", trackNumber: 1, discNumber: 1,
                     duration: lines.last.map { $0.time + 4 } ?? 30, size: 0, key: info?.key ?? "Am", bpm: info?.bpm ?? 92)
         model.lyrics = .ready(lines: lines, credit: nil, estimated: false)
-        let image = Bundle.main.url(forResource: "tour-demo-cover", withExtension: "jpg").flatMap { UIImage(contentsOfFile: $0.path) }
+        // Decoded once here: an image read from a JPEG file stays compressed, and the record's label, which is drawn again
+        // on every frame while it turns, would decode it again each time on the main thread.
+        let image = Bundle.main.url(forResource: "tour-demo-cover", withExtension: "jpg")
+            .flatMap { UIImage(contentsOfFile: $0.path) }
+            .map { $0.preparingForDisplay() ?? $0 }
         cover = (live ? image : nil) ?? SongsEmpty.cover
         shelf = TourShelf(demo: live ? song : nil, demoCover: cover)
         ui.cover = cover

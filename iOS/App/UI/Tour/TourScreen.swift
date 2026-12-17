@@ -53,6 +53,9 @@ struct TourScreen: View {
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("tour-page-\(Self.pages[i].rawValue)")
                         .environment(\.tourPageShown, i == index)
+                        // A card that isn't shown stops its records, glows and level meters, as the player does under
+                        // another page. While a finger drags the cards, the ones beside it show and keep moving.
+                        .environment(\.pageCovered, i != index && slide == 0)
                         .allowsHitTesting(i == index)
                 }
             }
@@ -174,7 +177,9 @@ struct TourScreen: View {
         // Only a card with a working piece sets it again.
         pieceFrame = .zero
         guard let demo else { return }
-        if page == .key || page == .lyrics { demo.model.discFace = .record }
+        // Every card change turns the disc back to the record, also when the Lyrics card is left: the card then opens
+        // on the record without a change that its rows would count as hiding the lyrics.
+        if demo.model.discFace != .record { demo.model.discFace = .record }
         // Full screen lyrics left open close with the card, as they do on the player when the record comes back.
         if page != .lyrics, demo.ui.lyricsFull { demo.ui.lyricsFull = false }
         if page.plays {
@@ -378,14 +383,13 @@ struct TourCardText {
                          hint: TourHintText(text: "Flick the ring up for relative keys", symbol: "arrow.up.circle"))
         case .tempo:
             TourCardText(title: "Tempo", line: "Slow down songs without altering pitch",
-                         hint: TourHintText(text: "Slide horizontally on the BPM field to smoothly adjust tempo up and down", symbol: "arrow.left.and.right"))
+                         hint: TourHintText(text: "Slide up and down on the BPM field to smoothly adjust tempo", symbol: "arrow.up.and.down"))
         case .instruments:
             TourCardText(title: "Instruments", line: "Tap an instrument to mute it, long press to solo",
                          hint: TourHintText(text: "Slide up and down to adjust instrument volume", symbol: "arrow.up.and.down"),
                          oneLine: true)
         case .lyrics:
-            TourCardText(title: "Lyrics", line: "Slide down on the record to show lyrics",
-                         hint: TourHintText(text: "Pinch to zoom for fullscreen lyrics", symbol: "hand.pinch"))
+            TourCardText(title: "Lyrics", line: "")
         case .gestures: TourCardText(title: "Gestures", line: "")
         case .albums:
             TourCardText(title: "Albums", line: "Thumb through your albums and tap one to play it",
