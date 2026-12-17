@@ -19,6 +19,8 @@ struct SongsCopiedPill: View {
             return Double(status.completed) / Double(status.total)
         }
         let done = copied.started && !failed && job == nil && (adding == nil || adding?.added == true)
+        // A song that the library has plays from there.
+        let inLibrary = copied.details.song.flatMap { state.librarySong(for: $0) } != nil
         let cover: CGFloat = wide ? 48 : 36
         // The whole pill downloads: a tap starts the download that its button stands for.
         Button { state.downloadCopied() } label: {
@@ -27,7 +29,7 @@ struct SongsCopiedPill: View {
                     .overlay(alignment: .bottomTrailing) {
                         // The closed pill has the room of one title, so its download mark sits on the cover.
                         if !wide {
-                            mark(progress: progress, failed: failed, side: 20)
+                            mark(progress: progress, failed: failed, inLibrary: inLibrary, side: 20)
                                 .offset(x: 5, y: 5)
                         }
                     }
@@ -45,7 +47,7 @@ struct SongsCopiedPill: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if wide { mark(progress: progress, failed: failed, side: 36) }
+                if wide { mark(progress: progress, failed: failed, inLibrary: inLibrary, side: 36) }
             }
             .padding(.leading, wide ? 8 : 6)
             .padding(.trailing, wide ? 6 : 12)
@@ -61,9 +63,12 @@ struct SongsCopiedPill: View {
             Button("Dismiss", systemImage: "xmark") { state.dismissCopied() }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text("\(failed ? "Retry" : "Download") \(copied.details.title)"))
+        .accessibilityLabel(Text("\(failed ? "Retry" : inLibrary ? "Play" : "Download") \(copied.details.title)"))
         .accessibilityIdentifier("copied-download")
-        .overlay(alignment: .topLeading) { dismiss }
+        // An album that adds keeps its Stop in Add a Link, where its Keep and Delete question shows.
+        .overlay(alignment: .topLeading) {
+            if adding?.running != true || !copied.started { dismiss }
+        }
         .onChange(of: done) { _, done in
             if done { state.dismissCopied() }
         }
@@ -80,8 +85,9 @@ struct SongsCopiedPill: View {
         return parts.joined(separator: " · ")
     }
 
-    /// The honey circle with the Add a Link symbol, a ring while the download runs, and a red Retry after it failed.
-    private func mark(progress: Double?, failed: Bool, side: CGFloat) -> some View {
+    /// The honey circle with the Add a Link symbol, or Play for a song of the library, a ring while the download runs,
+    /// and a red Retry after it failed.
+    private func mark(progress: Double?, failed: Bool, inLibrary: Bool, side: CGFloat) -> some View {
         let line: CGFloat = side < 30 ? 2.5 : 3
         return ZStack {
             if let progress {
@@ -94,7 +100,7 @@ struct SongsCopiedPill: View {
                     .animation(.linear(duration: 0.2), value: progress)
             } else {
                 Circle().fill(failed ? Theme.redTint : SongsPalette.honey)
-                Image(systemName: failed ? "arrow.clockwise" : side < 30 ? "arrow.down" : SongsFloatingControls.linkSymbol)
+                Image(systemName: failed ? "arrow.clockwise" : inLibrary ? "play.fill" : side < 30 ? "arrow.down" : SongsFloatingControls.linkSymbol)
                     .font(.system(size: side * 0.45, weight: .bold))
                     .foregroundStyle(failed ? Theme.redText : SongsPalette.honeyInk)
             }

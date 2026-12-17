@@ -16,46 +16,32 @@ struct SettingsSheet: View {
         NavigationStack {
             ScrollViewReader { proxy in
             List {
+                // Grouped by what each part covers: the Macs and how their songs play, the folder that syncs with one,
+                // how the faces look, what is asked of other apps and services, and the on-device models.
                 macsSection
                 syncedSection
                 Section {
-                    MacSongsPicker()
-                        .listRowBackground(Theme.card)
-                    // The limit is checked for each song: songs up to it are downloaded before they play, bigger ones
-                    // play from the stream while they download. Stream directly downloads none.
-                    if settings.macSongs == .download {
-                        SettingsMenuPicker(title: "Stream if larger than", selection: $settings.sizeLimitMB, value: "\(settings.sizeLimitMB) MB") {
-                            ForEach(sizeChoices, id: \.self) { mb in Text("\(mb) MB").tag(mb) }
-                        }
-                        .accessibilityIdentifier("size-limit")
-                        .listRowBackground(Theme.card)
+                    // The picture tiles sit in the card with their names on the left, as the pickers under them.
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Album view")
+                        AlbumViewTiles(state: state)
+                            .padding(.horizontal, -4)
+                        Text(AlbumViewTiles.line(settings.albumView))
+                            .themeFont(13)
+                            .foregroundStyle(Theme.muted.opacity(0.7))
+                            .accessibilityIdentifier("album-view-line")
                     }
-                } header: {
-                    SongsHeader("Mac songs")
-                }
-                hiddenSection
-                Section {
-                    SongTitleTiles(selection: $settings.songTitle)
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                        .id("title")
-                } header: {
-                    SongsHeader("Song title")
-                }
-                Section {
-                    AlbumViewTiles(state: state)
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                        .id("albums")
-                } header: {
-                    SongsHeader("Album view")
-                } footer: {
-                    Text(AlbumViewTiles.line(settings.albumView))
-                        .themeFont(13)
-                        .foregroundStyle(Theme.muted.opacity(0.7))
-                        .accessibilityIdentifier("album-view-line")
-                }
-                Section {
+                    .padding(.vertical, 6)
+                    .listRowBackground(Theme.card)
+                    .id("albums")
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Song title")
+                        SongTitleTiles(selection: $settings.songTitle)
+                            .padding(.horizontal, -4)
+                    }
+                    .padding(.vertical, 6)
+                    .listRowBackground(Theme.card)
+                    .id("title")
                     SettingsMenuPicker(title: "Transitions", selection: $settings.pageTurn, value: settings.pageTurn.name) {
                         ForEach(PageTurnStyle.allCases) { style in Text(style.name).tag(style) }
                     }
@@ -66,16 +52,15 @@ struct SettingsSheet: View {
                     }
                     .accessibilityIdentifier("skip-buttons")
                     .listRowBackground(Theme.card)
+                } header: {
+                    SongsHeader("Appearance")
                 }
-                modelsSection
+                hiddenSection
                 Section {
                     SettingsOnlineRow(state: state)
                         .listRowBackground(Theme.card)
                         .id("online")
-                }
-                voiceSection
-                Section {
-                    Toggle("Copied links", isOn: $settings.copiedLinks)
+                    Toggle("Detect music links in pasteboard", isOn: $settings.copiedLinks)
                         .listRowBackground(Theme.card)
                         .accessibilityIdentifier("toggle.copied-links")
                         .id("links")
@@ -98,8 +83,10 @@ struct SettingsSheet: View {
                         .accessibilityIdentifier("paste-settings")
                     }
                 } header: {
-                    SongsHeader("Links")
+                    SongsHeader("Integrations")
                 }
+                modelsSection
+                voiceSection
                 #if !APPSTORE
                 Section {
                     Toggle("Lyrics screen", isOn: $settings.lyricsScreen)
@@ -117,9 +104,6 @@ struct SettingsSheet: View {
                         .foregroundStyle(Theme.ink)
                         .listRowBackground(Theme.card)
                         .accessibilityIdentifier("help-tour-row")
-                    NavigationLink { HelpSetupPage(state: state) } label: { Text("Setup") }
-                        .listRowBackground(Theme.card)
-                        .accessibilityIdentifier("help-setup-row")
                     NavigationLink { GesturesPage() } label: { Text("Gestures") }
                         .listRowBackground(Theme.card)
                         .accessibilityIdentifier("help-gestures-row")
@@ -139,7 +123,7 @@ struct SettingsSheet: View {
             .task {
                 // Shifts saved since the last song change count towards the range.
                 model.voice.refresh()
-                // With mocks, `--settings-scroll=title|voice|links` shows the lower sections for a screenshot.
+                // With mocks, `--settings-scroll=title|albums|voice|links` shows the lower sections for a screenshot.
                 guard SongsTestProbe.enabled,
                       let id = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--settings-scroll=") })?.dropFirst(18)
                 else { return }
@@ -207,6 +191,17 @@ struct SettingsSheet: View {
             }
             .buttonStyle(SongsPressStyle())
             .listRowBackground(Theme.card)
+            MacSongsPicker()
+                .listRowBackground(Theme.card)
+            // The limit is checked for each song: songs up to it are downloaded before they play, bigger ones play
+            // from the stream while they download. Stream directly downloads none.
+            if model.settings.macSongs == .download {
+                SettingsMenuPicker(title: "Stream if larger than", selection: Bindable(model.settings).sizeLimitMB, value: "\(model.settings.sizeLimitMB) MB") {
+                    ForEach(sizeChoices, id: \.self) { mb in Text("\(mb) MB").tag(mb) }
+                }
+                .accessibilityIdentifier("size-limit")
+                .listRowBackground(Theme.card)
+            }
         } header: {
             SongsHeader("Macs")
         }
@@ -270,9 +265,16 @@ struct SettingsSheet: View {
 
     /// The range once three songs gave one, and every song that gave one with its own range and the key it is sung in.
     /// The minus at the start of a row, or a swipe left, deletes the song from the list.
-    private var voiceSection: some View {
+    @ViewBuilder private var voiceSection: some View {
         let voice = model.voice
-        return Section {
+        // Nothing to show before a song was sung along with.
+        if !voice.sampled.isEmpty {
+            voiceRows(voice)
+        }
+    }
+
+    private func voiceRows(_ voice: MyVoice) -> some View {
+        Section {
             if let range = voice.rangeText {
                 LabeledContent("Range") {
                     Pill(text: range)
@@ -291,15 +293,6 @@ struct SettingsSheet: View {
                     }
                     .listRowBackground(Theme.card)
                     .id(sample.id)
-            }
-            if voice.sampled.isEmpty {
-                Text("Shift the key of songs you sing")
-                    .themeFont(14)
-                    .foregroundStyle(Theme.muted.opacity(0.8))
-                    .frame(minHeight: 40)
-                    .listRowBackground(Theme.card)
-                    .accessibilityIdentifier("voice-empty")
-                    .id("voice")
             }
         } header: {
             SongsHeader("Voice range detection")

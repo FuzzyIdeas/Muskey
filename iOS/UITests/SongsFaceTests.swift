@@ -1991,9 +1991,9 @@ final class SongsSettingsTests: SongsFaceTestCase {
         openSettings()
         shot("settings-top")
         #if APPSTORE
-            let sections = ["Macs", "Synced folder", "Mac songs", "Song title", "Models", "Noiseblend integration", "Voice range detection"]
+            let sections = ["Macs", "Synced folder", "Appearance", "Integrations", "Noiseblend integration", "Models", "Voice range detection"]
         #else
-            let sections = ["Macs", "Synced folder", "Mac songs", "Song title", "Models", "Noiseblend integration", "Voice range detection",
+            let sections = ["Macs", "Synced folder", "Appearance", "Integrations", "Noiseblend integration", "Models", "Voice range detection",
                             "Lyrics in the car"]
         #endif
         for label in sections {
@@ -2003,8 +2003,8 @@ final class SongsSettingsTests: SongsFaceTestCase {
             XCTAssertTrue(header.exists, "no \(label) section")
         }
         #if APPSTORE
-            // Setup follows Voice range detection, with no section between them.
-            let setup = app.descendants(matching: .any)["help-setup-row"]
+            // Help follows Voice range detection, with no section between them.
+            let setup = app.descendants(matching: .any)["help-tour-row"]
             var down = 0
             while !setup.exists, down < 4 { app.swipeUp(velocity: .slow); down += 1 }
             XCTAssertTrue(setup.exists)

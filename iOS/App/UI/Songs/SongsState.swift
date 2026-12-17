@@ -222,6 +222,8 @@ final class SongsState {
     /// The clipboard's change count when it was last looked at, so the same copy is read once while Muskey runs.
     @ObservationIgnored private var clipboardCount = -1
     @ObservationIgnored private var checkingClipboard = false
+    /// The copied link that was dismissed or downloaded, which doesn't show again while Muskey runs.
+    @ObservationIgnored private var dismissedLink: URL?
     /// Play all of a pasted list, while its first song downloads or after it failed. The url is the pasted link.
     var playingAll: LinkJob?
     var addingAlbum: AlbumAdding? {
@@ -931,12 +933,12 @@ final class SongsState {
 
     // MARK: Copied links
 
-    /// Looks at the clipboard when Muskey comes to the front, with Copied links on: a link that something can read and
-    /// download is read, and the pill offers it. Asking whether the clipboard holds a link shows no alert; reading the
-    /// link shows iOS's Allow Paste alert, unless Muskey's Paste from Other Apps is set to Allow.
+    /// Looks at the clipboard when Muskey comes to the front, with Detect music links in pasteboard on: a link that
+    /// something can read and download is read, and the pill offers it. Asking whether the clipboard holds a link shows
+    /// no alert; reading the link shows iOS's Allow Paste alert, unless Muskey's Paste from Other Apps is set to Allow.
     func checkClipboard() async {
         // Screenshots and tests pass the copied text with `--copied-link=`, which skips the clipboard, whose Allow
-        // Paste alert would cover the face, and stands for Copied links turned on.
+        // Paste alert would cover the face, and stands for the setting turned on.
         let testText = SongsTestProbe.enabled
             ? ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--copied-link=") }.map { String($0.dropFirst("--copied-link=".count)) }
             : nil
@@ -948,27 +950,33 @@ final class SongsState {
         checkingClipboard = true
         defer { checkingClipboard = false }
         let text: String
+        var count: Int?
         if let testText {
             text = testText
         } else {
+            // The clipboard answers only while Muskey is in front: the check at launch waits for the app to be active.
+            guard UIApplication.shared.applicationState == .active else { return }
             let board = UIPasteboard.general
-            let count = board.changeCount
+            let changeCount = board.changeCount
             // A copy that was dismissed, downloaded or held no link isn't read again after a relaunch, which would
             // show the Allow Paste alert for nothing.
-            guard count != clipboardCount, count != UserDefaults.standard.integer(forKey: Self.copiedCountKey) else { return }
-            clipboardCount = count
-            guard await Self.clipboardHasLink() else { return }
-            guard let read = board.hasURLs ? board.url?.absoluteString : board.string else { return }
+            guard changeCount != clipboardCount, changeCount != UserDefaults.standard.integer(forKey: Self.copiedCountKey) else { return }
+            // A detection that failed is tried again the next time Muskey comes to the front.
+            guard let hasLink = await Self.clipboardHasLink() else { return }
+            clipboardCount = changeCount
+            count = changeCount
+            guard hasLink, let read = board.hasURLs ? board.url?.absoluteString : board.string else { return settleClipboard(count) }
             text = read
         }
-        guard let url = LinkFinder.find(in: text) else { return settleClipboard() }
+        guard let url = LinkFinder.find(in: text) else { return settleClipboard(count) }
         #if APPSTORE
-            guard AudioLinks.isAudioFile(url) else { return settleClipboard() }
+            guard AudioLinks.isAudioFile(url) else { return settleClipboard(count) }
             let spotify = false
         #else
             let spotify = LinkFinder.isSpotify(url)
         #endif
-        guard copiedLink?.url != url, url.absoluteString != UserDefaults.standard.string(forKey: Self.copiedDismissedKey) else { return }
+        guard copiedLink?.url != url, dismissedLink != url else { return }
+        // Nothing can read the link now, without a Mac or the iPhone's downloader: it is read after the next launch.
         guard spotify || model.mac?.current != nil || model.links != nil else { return }
         do {
             #if APPSTORE
@@ -982,33 +990,38 @@ final class SongsState {
             if !model.player.isPlaying, !model.recordingScreen { model.face = .songs }
         } catch {
             downloadLog.notice("a copied link couldn't be read: \(error.localizedDescription, privacy: .public)")
-            settleClipboard()
+            // A link that the network or a Mac that went away kept from being read is read after the next launch.
+            if !(error is URLError), !Self.macAway(error) { settleClipboard(count) }
         }
     }
 
-    private static let copiedDismissedKey = "copiedLinkDismissed"
     private static let copiedCountKey = "copiedLinkCount"
 
-    /// The clipboard's copy is done with: it isn't read again, even after a relaunch.
-    private func settleClipboard() {
-        guard !SongsTestProbe.enabled else { return }
-        UserDefaults.standard.set(UIPasteboard.general.changeCount, forKey: Self.copiedCountKey)
+    /// The clipboard's copy is done with: it isn't read again, even after a relaunch. Test runs have no count.
+    private func settleClipboard(_ count: Int?) {
+        guard let count, count >= 0 else { return }
+        UserDefaults.standard.set(count, forKey: Self.copiedCountKey)
     }
 
-    private static func clipboardHasLink() async -> Bool {
+    /// Whether the clipboard holds a web link, without reading it, or nil when iOS couldn't tell.
+    private static func clipboardHasLink() async -> Bool? {
         await withCheckedContinuation { continuation in
             UIPasteboard.general.detectPatterns(for: [.probableWebURL]) { result in
-                continuation.resume(returning: (try? result.get())?.contains(.probableWebURL) == true)
+                continuation.resume(returning: (try? result.get()).map { $0.contains(.probableWebURL) })
             }
         }
     }
 
-    /// The pill's download button: the song downloads and plays, or the list is added as an album. A list that can't
-    /// be added opens in Add a Link instead.
+    /// The pill's tap: a song of the library plays, a song downloads, and a list is added as an album. A downloaded
+    /// song plays only while nothing else plays. A list that can't be added opens in Add a Link instead.
     func downloadCopied() {
         guard var copied = copiedLink else { return }
         if let song = copied.details.song {
-            download(copied.target, names: .download(song, in: copied.details))
+            if let inLibrary = librarySong(for: song) {
+                playFromLibrary(inLibrary)
+                return dismissCopied()
+            }
+            download(copied.target, names: .download(song, in: copied.details), play: !model.player.isPlaying)
         } else if canAddAlbum(copied.url) {
             addAlbum(copied.details, from: copied.url)
         } else {
@@ -1016,11 +1029,11 @@ final class SongsState {
         }
         copied.started = true
         copiedLink = copied
-        UserDefaults.standard.set(copied.url.absoluteString, forKey: Self.copiedDismissedKey)
-        settleClipboard()
+        dismissedLink = copied.url
+        settleClipboard(clipboardCount)
     }
 
-    /// The rest of the pill: Add a Link opens with the link in its bar, where its songs show.
+    /// The context menu's Show in Add a Link: the bar opens with the link, where its songs show.
     func openCopied() {
         guard let copied = copiedLink else { return }
         dismissCopied()
@@ -1028,10 +1041,14 @@ final class SongsState {
         query = copied.url.absoluteString
     }
 
-    /// The pill's ✕, or its download once it ended: the same copy doesn't show again.
+    /// The pill's ✕, or its download once it ended: the same copy doesn't show again. The ✕ of a song that downloads
+    /// stops it.
     func dismissCopied() {
-        if let copied = copiedLink { UserDefaults.standard.set(copied.url.absoluteString, forKey: Self.copiedDismissedKey) }
-        settleClipboard()
+        if let copied = copiedLink {
+            dismissedLink = copied.url
+            if link?.url == copied.target, link?.failed == false { stopLink() }
+        }
+        settleClipboard(clipboardCount)
         withAnimation(.snappy(duration: 0.3)) { copiedLink = nil }
     }
 
@@ -1176,7 +1193,7 @@ final class SongsState {
 
     /// Downloads a link's song on the Mac, or on the iPhone while no Mac answers, then plays it. A Spotify song comes
     /// with the names that Spotify gives it, which its file is tagged with.
-    func download(_ url: URL, names: MacWire.LinkNames? = nil) {
+    func download(_ url: URL, names: MacWire.LinkNames? = nil, play playAfter: Bool = true) {
         guard canDownload else { return }
         Haptics.tap()
         link = LinkJob(url: url, progress: 0)
@@ -1192,6 +1209,8 @@ final class SongsState {
                 if Task.isCancelled { return discardStopped(file) }
                 let song = await importFile(file)
                 link = nil
+                // A copied link's download leaves the playing song and the search bar alone.
+                guard playAfter else { return show(SongsToast(text: "Downloaded \(quotedName(song.title))")) }
                 query = ""
                 play(song, .single)
             } catch {

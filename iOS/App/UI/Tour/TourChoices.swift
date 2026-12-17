@@ -44,7 +44,7 @@ struct TourSongsPage: View {
             TourCardTitle(text: TourCardText.of(.songs))
                 .padding(.bottom, 4)
             option(.mac, symbol: "laptopcomputer", name: "Pair with a Mac",
-                   lines: ["Sync and stream music from the Mac's library", "Run compute heavy operations on the Mac"],
+                   lines: ["Sync music library with a Mac", "Run compute heavy operations on the Mac"],
                    pills: ["Instrument separation", "Lyrics timing", "Transcribing"]) {
                 if let paired {
                     Pill(text: "Paired with \(paired)", tint: Theme.sageTint, textColor: Theme.sageText)

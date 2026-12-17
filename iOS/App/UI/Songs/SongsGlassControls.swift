@@ -71,8 +71,14 @@ struct SongsFloatingControls: View {
             }
             // A copied link's pill: above the buttons while they are open, beside Record and the glass button while
             // they are closed.
-            // Above the row, the pill also takes the column of the record, which stays beside the row.
-            if open, let copied = state.copiedLink {
+            // Above the row, the pill also takes the column of the record, which stays beside the row. Closed, it goes
+            // beside Record and the glass button while a title fits there, as on most iPhones, and above them
+            // otherwise.
+            let closedButtons = (model.studio != nil ? 1 : 0) + (pinned ? 0 : 1)
+            let closedRoom = width - 32 - (model.player.song != nil ? SongsMiniPlayer.outer + Self.spacing : 0)
+                - CGFloat(closedButtons) * (Self.size + Self.spacing)
+            let pillBeside = !open && (width == 0 || closedRoom >= 200)
+            if !pillBeside, let copied = state.copiedLink {
                 let record = model.player.song != nil && !focused ? SongsMiniPlayer.outer + Self.spacing : 0
                 SongsCopiedPill(copied: copied, state: state, wide: true, glass: glass)
                     .frame(maxWidth: 560 + record)
@@ -89,7 +95,7 @@ struct SongsFloatingControls: View {
                     .alignmentGuide(.trailing) { $0[.trailing] + CGFloat(others - 1) * (Self.size + Self.spacing) }
             }
             HStack(spacing: Self.spacing) {
-                if !open, let copied = state.copiedLink {
+                if pillBeside, let copied = state.copiedLink {
                     SongsCopiedPill(copied: copied, state: state, wide: false, glass: glass)
                         .frame(maxWidth: 560)
                 }

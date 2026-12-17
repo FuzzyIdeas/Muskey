@@ -117,7 +117,7 @@ final class SongsHelpTests: SongsFaceTestCase {
         waitForProbe("playback=stream")
     }
 
-    func testHelpHasSetupAndGestures() {
+    func testHelpHasTourAndGestures() {
         launch("library")
         openSettings()
         reveal(app.descendants(matching: .any)["help-gestures-row"])
@@ -127,15 +127,7 @@ final class SongsHelpTests: SongsFaceTestCase {
         XCTAssertTrue(poll(5) { self.app.staticTexts["tour-title"].exists && self.app.staticTexts["tour-title"].label == "Muskey" })
         app.buttons["tour-skip"].tap()
         XCTAssertTrue(app.staticTexts["tour-title"].disappears(within: 4))
-        app.descendants(matching: .any)["help-setup-row"].tap()
-        XCTAssertTrue(app.navigationBars["Setup"].appears(within: 3))
-        XCTAssertTrue(app.buttons["setup-pair"].exists)
-        XCTAssertTrue(app.buttons["setup-choose-folder"].exists)
-        XCTAssertEqual(app.descendants(matching: .any)["setup-paired"].label, "Paired with Studio Mac")
-        shot("help-setup")
-        reveal(app.segmentedControls["mac-songs-picker"])
-        shot("help-setup-bottom")
-        app.navigationBars["Setup"].buttons.element(boundBy: 0).tap()
+        XCTAssertFalse(app.descendants(matching: .any)["help-setup-row"].exists)
         let gestures = app.descendants(matching: .any)["help-gestures-row"]
         XCTAssertTrue(gestures.appears(within: 3))
         gestures.tap()
