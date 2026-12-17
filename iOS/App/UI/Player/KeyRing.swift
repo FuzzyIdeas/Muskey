@@ -336,7 +336,10 @@ private struct RingSlot: View {
         ZStack {
             slice.fill(fill(shown))
             if pressed { slice.fill(Color.black.opacity(0.07)) }
-            slice.stroke(shown == .partner ? Color(Theme.honey).opacity(0.75) : Theme.ink.opacity(0.1), lineWidth: shown == .partner ? 1.5 : 0.75)
+            // Round joins: where the band narrows to a point, the outline turns back on itself, and a mitred corner there
+            // drew a straight spike out of the ring inside the effect that eats its ends.
+            slice.stroke(shown == .partner ? Color(Theme.honey).opacity(0.75) : Theme.ink.opacity(0.1),
+                         style: StrokeStyle(lineWidth: shown == .partner ? 1.5 : 0.75, lineJoin: .round))
             face(second: false)
                 .modifier(CardFlip(angle: relatives ? 180 : 0, axis: (x: cos(angle), y: sin(angle), z: 0),
                                    lift: CGSize(width: sin(angle) * 7 * unit, height: -cos(angle) * 7 * unit),
@@ -580,6 +583,9 @@ struct SliceShape: Shape {
             }
             for i in 0 ... steps {
                 let turn = piece.to - span * Double(i) / Double(steps)
+                // At a point of the band the inner edge starts and ends where the outer edge is, and the same point
+                // twice would leave an outline segment with no direction.
+                if (i == 0 || i == steps), taper.length > 0, taper.scale(at: turn) == 0 { continue }
                 path.addLine(to: point(radius(outside: false, at: turn), turn))
             }
             path.closeSubpath()
