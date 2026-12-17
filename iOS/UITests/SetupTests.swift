@@ -244,10 +244,11 @@ final class SetupTests: SongsFaceTestCase {
         next()
         XCTAssertTrue(poll(3) { self.title == "Gestures" })
         let record = app.descendants(matching: .any)["tour-gesture-record"]
-        // The card's album loads as the card comes in, and a swipe on a record that is still sliding in can miss it:
-        // drag a set distance once the first song shows and the record stopped moving.
+        // A swipe on a record that is still sliding in can miss it: drag a set distance once the tour's song shows and
+        // the record stopped moving. The song is the one in the tour's folder, or the stand-in without that folder.
         let page = app.descendants(matching: .any)["tour-page-gestures"]
-        XCTAssertTrue(page.staticTexts["Paper Lanterns"].appears(within: 4))
+        let song = page.staticTexts.matching(NSPredicate(format: "label IN %@", ["Night Ferry", "Paper Lanterns"])).firstMatch
+        XCTAssertTrue(song.appears(within: 4))
         let left = record.frame.minX
         _ = poll(2) { abs(record.frame.minX - left) < 1 && record.isHittable }
         let middle = record.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
