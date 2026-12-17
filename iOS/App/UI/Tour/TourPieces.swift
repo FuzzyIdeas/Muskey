@@ -220,8 +220,9 @@ struct TourGesturesPiece: View {
         .onChange(of: model.player.speed) { shelf.spin() }
         .task(id: model.player.song?.id) { await shelf.songChanged() }
         .onChange(of: model.player.song?.id) { old, new in
-            // A slide left, a double tap on the right of the record, or its Next song action.
-            if shown, old != nil, new != nil, model.discFace == .record { tick(.next) }
+            // The song after it on the album: a slide left, a double tap on the right of the record, or its Next song
+            // action.
+            if shown, shelf.isNext(new, after: old) { tick(.next) }
         }
         .onChange(of: model.discFace) { old, face in
             guard shown else { return }

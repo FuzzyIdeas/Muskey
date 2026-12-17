@@ -123,8 +123,21 @@ final class TourShelf {
     func turn(_ on: Bool) {
         turning = on
         player.demoHolds = !on
-        guard loaded, player.isPlaying != on else { return }
-        player.togglePlay()
+        guard loaded else { return }
+        if on, let gestures, let first = gestures.songs.first,
+           !gestures.songs.contains(where: { $0.id == player.song?.id }) || (gesturesDone == 0 && !player.hasNext) {
+            // A tap on an album of the Albums card plays it on this model too. The record comes back to its album, where
+            // a slide left has a song to skip to.
+            Task { await player.play(first, context: .album(id: gestures.id)) }
+            return
+        }
+        if player.isPlaying != on { player.togglePlay() }
+    }
+
+    /// Whether the song `id` comes right after the song `before` on the Gestures card's album, as a skip plays it.
+    func isNext(_ id: String?, after before: String?) -> Bool {
+        guard let songs = gestures?.songs, let i = songs.firstIndex(where: { $0.id == before }), i + 1 < songs.count else { return false }
+        return songs[i + 1].id == id
     }
 
     /// Keeps the record turning with the song, as the player face does.
