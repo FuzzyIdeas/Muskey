@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The songs face while the library has no songs and nothing plays: the cover flow with one sleeve in front, and the
-/// ways to add songs as four square buttons over the whole of it. The `--empty-look=grid` flag puts the same buttons in
-/// front of a blurred grid of blank sleeves and records instead, for comparing the two in screenshots.
+/// ways to add songs as a glass list over its lower half. The `--empty-look=grid` flag puts the same list in front of a
+/// blurred grid of blank sleeves and records instead, for comparing the two in screenshots.
 struct SongsEmpty: View {
     let state: SongsState
 
@@ -24,8 +24,8 @@ struct SongsEmpty: View {
 // MARK: Cover
 
 /// The cover flow as the albums show it in portrait: the sleeve with the cover in front, as wide as the screen, one
-/// blank sleeve above it and one below, and the ways to add songs over the whole cover. In a row, as in landscape, the
-/// blank sleeves stand left and right.
+/// blank sleeve above it and one below, and the ways to add songs over the lower half of the cover. In a row, as in
+/// landscape, the blank sleeves stand left and right.
 private struct SongsEmptyCover: View {
     let state: SongsState
 
@@ -51,8 +51,9 @@ private struct SongsEmptyCover: View {
                 .offset(x: layout.front.minX, y: layout.front.minY)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-                SongsEmptyChoices(state: state, inset: 12)
-                    .frame(width: side, height: side)
+                SongsEmptyChoices(state: state)
+                    .padding(10)
+                    .frame(width: side, height: side, alignment: .bottom)
                     .offset(x: layout.front.minX, y: layout.front.minY)
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
@@ -95,8 +96,6 @@ private struct SongsEmptyGrid: View {
             let layout = SongsSleeveLayout(width: width)
             let rowHeight = layout.sleeve + 30
             let rows = Int(geo.size.height / (rowHeight + 14)) + 1
-            // The square of buttons in the middle of the room above Search, Settings and Record.
-            let choices = min(width, 380, geo.size.height - SongsEmpty.controls - 80)
             ZStack {
                 VStack(alignment: .leading, spacing: 14) {
                     // A shelf of sleeves with their records, then a shelf of records out of their sleeves.
@@ -112,15 +111,15 @@ private struct SongsEmptyGrid: View {
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                 .clipped()
                 // One layer, so the records stay behind their sleeves when the grid fades, on a plane far behind the
-                // buttons: smaller, out of focus and faded.
+                // list: smaller, out of focus and faded.
                 .compositingGroup()
                 .scaleEffect(0.92)
                 .blur(radius: 9)
                 .opacity(colorScheme == .dark ? 0.55 : 0.75)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-                SongsEmptyChoices(state: state, inset: 0)
-                    .frame(width: choices, height: choices)
+                SongsEmptyChoices(state: state)
+                    .frame(maxWidth: min(width, 400))
                     .padding(.bottom, SongsEmpty.controls)
             }
         }
@@ -189,13 +188,11 @@ private struct SongsBlankSleeve: View {
 
 // MARK: Choices
 
-/// The ways to add songs, as square buttons in two rows that fill the square they are given: copy a folder from Files,
-/// open the Muskey folder in Files, paste a link in the search bar, or pair a Mac. With a Mac paired, Add a Link takes
-/// the whole second row. The state of a folder copy shows under the square.
+/// The ways to add songs, as rows on one sheet of glass: copy a folder from Files, open the Muskey folder in Files,
+/// paste a link in the search bar, or pair a Mac (while no Mac is paired). The state of a folder copy shows under the
+/// sheet.
 private struct SongsEmptyChoices: View {
     let state: SongsState
-    /// The room between the buttons and the edges of the square, which is the sleeve's cover in the cover flow.
-    let inset: CGFloat
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @State private var copy = FolderCopy()
@@ -208,39 +205,42 @@ private struct SongsEmptyChoices: View {
     }
 
     var body: some View {
-        Grid(horizontalSpacing: 10, verticalSpacing: 10) {
-            GridRow {
-                SongsChoiceTile(title: "Choose Folder", systemImage: "folder", primary: true) {
-                    Haptics.tap()
-                    choosing = true
-                }
-                .disabled(copy.copying)
-                .accessibilityIdentifier("empty-choose-folder")
-                SongsChoiceTile(title: "Open Files", systemImage: "folder.badge.gearshape") {
-                    FolderCopy.openFiles(openURL)
-                }
-                .accessibilityIdentifier("empty-open-files")
+        VStack(spacing: 0) {
+            SongsChoiceRow(title: "Choose Folder", subtitle: "Import a folder of songs into Muskey\u{2019}s library",
+                           systemImage: "folder", primary: true) {
+                Haptics.tap()
+                choosing = true
             }
-            GridRow {
-                SongsChoiceTile(title: "Add a Link", systemImage: "link") {
-                    state.openSearch()
+            .disabled(copy.copying)
+            .accessibilityIdentifier("empty-choose-folder")
+            divider
+            SongsChoiceRow(title: "Open Files", subtitle: "Drop songs into Muskey\u{2019}s folder through the Files app",
+                           systemImage: "folder.badge.gearshape") {
+                FolderCopy.openFiles(openURL)
+            }
+            .accessibilityIdentifier("empty-open-files")
+            divider
+            SongsChoiceRow(title: "Add a Link", subtitle: "Play or download songs to your library from a YouTube or Spotify link",
+                           systemImage: "link") {
+                state.openSearch()
+            }
+            .accessibilityIdentifier("empty-add-link")
+            if !paired {
+                divider
+                SongsChoiceRow(title: "Pair a Mac", subtitle: "Sync and stream songs from the Muskey library of a Mac device",
+                               systemImage: "qrcode.viewfinder") {
+                    Haptics.tap()
+                    state.showPairing = true
                 }
-                .gridCellColumns(paired ? 2 : 1)
-                .accessibilityIdentifier("empty-add-link")
-                if !paired {
-                    SongsChoiceTile(title: "Pair a Mac", systemImage: "qrcode.viewfinder") {
-                        Haptics.tap()
-                        state.showPairing = true
-                    }
-                    .accessibilityIdentifier("empty-pair")
-                }
+                .accessibilityIdentifier("empty-pair")
             }
         }
-        .padding(inset)
+        .padding(.vertical, 4)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(alignment: .bottom) {
             if copy.status != nil {
                 FolderCopyStatus(copy: copy)
-                    .alignmentGuide(.bottom) { $0[.top] - 14 }
+                    .alignmentGuide(.bottom) { $0[.top] - 24 }
             }
         }
         .animation(.snappy(duration: 0.25), value: copy.status)
@@ -249,36 +249,60 @@ private struct SongsEmptyChoices: View {
             copy.copy(folder, model: model)
         }
     }
+
+    /// A hairline between rows, starting where the text starts.
+    private var divider: some View {
+        Theme.separator.frame(height: 0.5).padding(.leading, 64)
+    }
 }
 
-/// A square glass button with a large symbol over its title. Choose Folder is the honey one.
-private struct SongsChoiceTile: View {
+/// A row of the list: a round symbol, the name with what it does under it, and a chevron. Choose Folder has the honey
+/// symbol.
+private struct SongsChoiceRow: View {
     let title: LocalizedStringKey
+    let subtitle: LocalizedStringKey
     let systemImage: String
     var primary = false
     let action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         Button(action: action) {
-            VStack(spacing: 10) {
+            HStack(spacing: 14) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 30, weight: .medium))
-                    .frame(height: 34)
-                Text(title)
-                    .themeFont(16, .bold)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(primary ? SongsPalette.honeyInk : Theme.ink)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(primary ? AnyShapeStyle(SongsPalette.honey) : AnyShapeStyle(Theme.fill)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .themeFont(16, .bold)
+                        .foregroundStyle(Theme.ink)
+                    Text(subtitle)
+                        .themeFont(13)
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.muted.opacity(0.6))
             }
-            .foregroundStyle(primary ? SongsPalette.honeyInk : Theme.ink)
             .opacity(isEnabled ? 1 : 0.45)
-            .padding(10)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(shape)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.tint(primary ? SongsPalette.honey : Theme.card.opacity(0.6)).interactive(), in: shape)
+        .buttonStyle(SongsChoicePress())
+    }
+}
+
+/// A faint wash over the row while it is held.
+private struct SongsChoicePress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(Theme.ink.opacity(configuration.isPressed ? 0.08 : 0))
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
