@@ -1976,7 +1976,9 @@ final class SongsPhoneLinkTests: SongsFaceTestCase {
     func testCopiedLinkPillDismisses() {
         launch("library", ["--copied-link=https://www.youtube.com/playlist?list=PLnight"])
         XCTAssertTrue(app.buttons["copied-download"].appears(within: 5))
-        app.buttons["copied-dismiss"].tap()
+        // The ✕ is drawn off the pill's corner, and a plain tap() aims where SwiftUI laid the button out, inside the
+        // pill, so the tap goes to the middle of the frame that it reports.
+        app.buttons["copied-dismiss"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.buttons["copied-download"].disappears(within: 3))
     }
 }

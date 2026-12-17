@@ -56,6 +56,8 @@ struct SongsLinkPrompt: View {
         .onTapGesture {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
+        // A container of its own, or SwiftUI hands its identifier to every child and the Paste button loses its own.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("link-prompt")
     }
 }
