@@ -71,7 +71,7 @@ struct TourInstrumentsPiece: View {
         VStack(spacing: 26) {
             TourRecord(image: demo.cover, size: record, spin: demo.ui.spin, turning: demo.player.isPlaying)
             InstrumentsSection(ui: demo.ui)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 20)
                 .padding(.vertical, 14)
                 .frame(width: min(room.width - 32, 400))
                 .tourGlass()

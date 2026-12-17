@@ -389,11 +389,13 @@ struct TourCardText {
         case .gestures: TourCardText(title: "Gestures", line: "")
         case .albums:
             TourCardText(title: "Albums", line: "Thumb through your albums and tap one to play it",
-                         hint: TourHintText(text: "Flip the album sideways to see its tracks", symbol: "rotate.3d"))
+                         hint: TourHintText(text: "Flip the album sideways to see its tracks", symbol: "rotate.3d"),
+                         oneLine: true)
         case .recordings:
             TourCardText(title: "Recordings", line: "Tap the red dot to record your own music",
-                         hint: TourHintText(text: "Detect key and sample instruments on the go", symbol: "waveform"))
-        case .songs: TourCardText(title: "Your songs", line: "")
+                         hint: TourHintText(text: "Detect key and sample instruments on the go", symbol: "waveform"),
+                         oneLine: true)
+        case .songs: TourCardText(title: "Your Music Library", line: "")
         case .models: TourCardText(title: "Models", line: "")
         }
     }

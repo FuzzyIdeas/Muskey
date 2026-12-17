@@ -184,7 +184,7 @@ final class SetupTests: SongsFaceTestCase {
     /// Next goes through the cards in order, each with Skip, and Back goes to the one before.
     func testCardsInOrder() {
         launchTour()
-        for (i, expected) in ["Key", "Tempo", "Instruments", "Lyrics", "Gestures", "Albums", "Recordings", "Your songs"].enumerated() {
+        for (i, expected) in ["Key", "Tempo", "Instruments", "Lyrics", "Gestures", "Albums", "Recordings", "Your Music Library"].enumerated() {
             next()
             XCTAssertTrue(poll(3) { self.title == expected }, "no \(expected) card")
             XCTAssertEqual(dots, "Page \(i + 2) of 10")
@@ -288,7 +288,7 @@ final class SetupTests: SongsFaceTestCase {
     /// iPhone only shows Choose Folder and Open Files, and Pair with a Mac pairs with the button under the cards.
     func testYourSongs() {
         launchTour(["--setup-page=songs"])
-        XCTAssertTrue(poll(3) { self.title == "Your songs" })
+        XCTAssertTrue(poll(3) { self.title == "Your Music Library" })
         XCTAssertFalse(app.buttons["tour-next"].isEnabled)
         XCTAssertFalse(app.buttons["tour-choose-folder"].exists)
         app.buttons["tour-choice.phone"].tap()

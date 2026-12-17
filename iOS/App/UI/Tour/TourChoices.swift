@@ -7,7 +7,7 @@ enum TourChoice: String {
     case mac, phone
 }
 
-/// Your songs: Pair with a Mac or iPhone only, as two cards to pick from. The Mac's card pairs with the button under
+/// Your Music Library: Pair with a Mac or iPhone only, as two cards to pick from. The Mac's card pairs with the button under
 /// it; the iPhone's card has Choose Folder and Open Files once picked.
 struct TourSongsPage: View {
     let state: SongsState
@@ -54,7 +54,8 @@ struct TourSongsPage: View {
             }
             option(.phone, symbol: Self.device == "iPad" ? "ipad" : "iphone", name: "\(Self.device) only",
                    lines: ["Play local music saved in Files", "Play songs from pasted links",
-                           "Run compute heavy operations on the \(Self.device)"]) {
+                           "Run audio operations on device"],
+                   pills: ["Instrument separation", "Lyrics timing", "Transcribing"]) {
                 if choice == .phone {
                     HStack(spacing: 10) {
                         SongsCapsuleButton(title: "Choose Folder", systemImage: "folder", tint: SongsPalette.honey,
