@@ -186,11 +186,25 @@ struct SettingsSheet: View {
                 }
             }
             Button { pairing = true } label: {
-                Label("Pair a Mac", systemImage: "plus")
-                    .themeFont(16, .semibold)
-                    .foregroundStyle(Theme.honeyText)
-                    .frame(minHeight: 40)
+                let another = model.mac?.macs.isEmpty == false
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(another ? "Pair another Mac" : "Pair a Mac")
+                        // What a second Mac adds: the iPhone lists one Mac's library at a time.
+                        if another {
+                            Text("Allows you to switch between music libraries of each Mac")
+                                .themeFont(13)
+                                .foregroundStyle(Theme.muted)
+                        }
+                    }
+                } icon: {
+                    Image(systemName: "plus")
+                }
+                .themeFont(16, .semibold)
+                .foregroundStyle(Theme.honeyText)
+                .frame(minHeight: 40)
             }
+            .accessibilityIdentifier("settings-pair")
             .buttonStyle(SongsPressStyle())
             .listRowBackground(Theme.card)
             MacSongsPicker()

@@ -2244,7 +2244,13 @@ final class SongsSettingsTests: SongsFaceTestCase {
     func testPairingWithPastedLink() {
         launch("songs")
         openSettings()
-        app.buttons["Pair a Mac"].tap()
+        // Two Macs are paired already.
+        let pairButton = app.buttons["settings-pair"]
+        XCTAssertTrue(pairButton.appears(within: 3))
+        XCTAssertTrue(pairButton.label.hasPrefix("Pair another Mac"), pairButton.label)
+        XCTAssertTrue(pairButton.label.contains("Allows you to switch between music libraries of each Mac"), pairButton.label)
+        shot("settings-pair-another")
+        pairButton.tap()
         XCTAssertTrue(app.navigationBars["Pair a Mac"].appears(within: 4))
         XCTAssertTrue(app.staticTexts["No camera"].appears(within: 3))
         let field = app.textFields["pairing-link"]
