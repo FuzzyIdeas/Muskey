@@ -122,6 +122,11 @@ final class SongsHelpTests: SongsFaceTestCase {
         openSettings()
         reveal(app.descendants(matching: .any)["help-gestures-row"])
         shot("settings-help")
+        // The tour opens again over Settings, and Skip closes it without changing anything.
+        app.buttons["help-tour-row"].tap()
+        XCTAssertTrue(poll(5) { self.app.staticTexts["tour-title"].exists && self.app.staticTexts["tour-title"].label == "Muskey" })
+        app.buttons["tour-skip"].tap()
+        XCTAssertTrue(app.staticTexts["tour-title"].disappears(within: 4))
         app.descendants(matching: .any)["help-setup-row"].tap()
         XCTAssertTrue(app.navigationBars["Setup"].appears(within: 3))
         XCTAssertTrue(app.buttons["setup-pair"].exists)
@@ -147,66 +152,118 @@ final class SongsHelpTests: SongsFaceTestCase {
     }
 }
 
-/// Setup on the first launch: Skip, and the pages for an iPhone without a Mac and with one.
+/// The tour on the first launch: Skip, the cards in order, a swipe, the working pieces on the demo song, the choice of
+/// songs, and the models with the question before a download over cellular.
 final class SetupTests: SongsFaceTestCase {
 
-    private func launchSetup(_ extra: [String] = []) {
+    private func launchTour(_ extra: [String] = []) {
         app = XCUIApplication.mock(["--scenario=songs", "--setup", "--no-mac"] + extra)
         app.launch()
-        XCTAssertTrue(app.staticTexts["setup-title"].appears(within: 8), "Setup didn't show")
+        XCTAssertTrue(app.staticTexts["tour-title"].appears(within: 8), "The tour didn't show")
     }
 
-    private var title: String { app.staticTexts["setup-title"].label }
+    private var title: String { app.staticTexts["tour-title"].label }
+    private var dots: String { app.descendants(matching: .any)["tour-dots"].label }
 
     private func next() {
-        app.buttons["setup-continue"].tap()
+        app.buttons["tour-next"].tap()
     }
 
-    func testSkipEndsSetupForGood() {
-        launchSetup()
-        XCTAssertEqual(title, "Muskey on a Mac")
-        XCTAssertEqual(app.buttons["setup-continue"].label, "Continue Without a Mac")
-        XCTAssertEqual(app.descendants(matching: .any)["setup-dots"].label, "Step 1 of 3")
-        shot("setup-mac")
-        app.buttons["setup-skip"].tap()
-        XCTAssertTrue(app.staticTexts["setup-title"].disappears(within: 4))
+    func testSkipEndsTheTourForGood() {
+        launchTour()
+        XCTAssertEqual(title, "Muskey")
+        XCTAssertEqual(dots, "Page 1 of 10")
+        XCTAssertFalse(app.buttons["tour-back"].exists)
+        shot("tour-welcome")
+        app.buttons["tour-skip"].tap()
+        XCTAssertTrue(app.staticTexts["tour-title"].disappears(within: 4))
         XCTAssertTrue(controls.appears(within: 4))
         waitForProbe("setup=true")
     }
 
-    /// Without a Mac: Songs has only the iPhone's folder, there's no Mac songs page, and the album view picked on the
-    /// last page holds after Done.
-    func testPagesWithoutAMac() {
-        launchSetup()
-        next()
-        XCTAssertTrue(poll(3) { self.title == "Songs" })
-        XCTAssertTrue(app.buttons["setup-choose-folder"].exists)
-        XCTAssertTrue(app.buttons["setup-open-files"].exists)
-        XCTAssertFalse(app.buttons["setup-sync"].exists)
-        shot("setup-songs-phone")
-        next()
-        XCTAssertTrue(poll(3) { self.title == "Album view" })
-        XCTAssertEqual(app.descendants(matching: .any)["setup-dots"].label, "Step 3 of 3")
-        XCTAssertEqual(app.buttons["setup-continue"].label, "Done")
-        app.buttons["album-view-tile.cabinet"].tap()
-        XCTAssertTrue(poll(2) { self.app.staticTexts["setup-album-view-line"].label == "Vinyl cabinet in every order" })
-        shot("setup-albums")
-        // Back goes to the page before.
-        app.buttons["setup-back"].tap()
-        XCTAssertTrue(poll(3) { self.title == "Songs" })
-        next()
-        XCTAssertTrue(poll(3) { self.title == "Album view" })
-        next()
-        XCTAssertTrue(app.staticTexts["setup-title"].disappears(within: 4))
-        waitForProbe("view=cabinet")
-        waitForProbe("setup=true")
+    /// Next goes through the cards in order, each with Skip, and Back goes to the one before.
+    func testCardsInOrder() {
+        launchTour()
+        for (i, expected) in ["Key", "Tempo", "Instruments", "Lyrics", "Gestures", "Albums", "Recordings", "Your songs"].enumerated() {
+            next()
+            XCTAssertTrue(poll(3) { self.title == expected }, "no \(expected) card")
+            XCTAssertEqual(dots, "Page \(i + 2) of 10")
+            XCTAssertTrue(app.buttons["tour-skip"].exists, "no Skip on \(expected)")
+            shot("tour-\(expected.lowercased().replacingOccurrences(of: " ", with: "-"))")
+        }
+        app.buttons["tour-back"].tap()
+        XCTAssertTrue(poll(3) { self.title == "Recordings" })
     }
 
-    /// Pair a Mac opens the pairing sheet, and once a Mac is paired, Songs shows its Synced folder and the Mac songs
-    /// page comes after it.
-    func testPairingAddsTheMacPages() {
-        launchSetup()
-        app.buttons["setup-pair"].tap()
+    /// A swipe sideways over the title turns the cards both ways.
+    func testSwipeTurnsTheCards() {
+        launchTour()
+        app.staticTexts["tour-title"].swipeLeft()
+        XCTAssertTrue(poll(3) { self.title == "Key" })
+        app.staticTexts["tour-title"].swipeLeft()
+        XCTAssertTrue(poll(3) { self.title == "Tempo" })
+        app.staticTexts["tour-title"].swipeRight()
+        XCTAssertTrue(poll(3) { self.title == "Key" })
+    }
+
+    /// The pieces work on the demo song: a key on the ring changes the key, Vocals mutes, the record slides to the
+    /// next song and up to the track list, and the red dot records.
+    func testPiecesWork() {
+        launchTour(["--setup-page=key"])
+        XCTAssertTrue(poll(3) { self.title == "Key" })
+        let ring = app.descendants(matching: .any)["ring"]
+        XCTAssertTrue(ring.appears(within: 3))
+        // The slice to the right of the top one.
+        ring.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.12)).tap()
+        XCTAssertTrue(app.buttons["resetKey"].appears(within: 3), "the key didn't change")
+        shot("tour-key-changed")
+        next()
+        next()
+        XCTAssertTrue(poll(3) { self.title == "Instruments" })
+        let vocals = app.descendants(matching: .any)["stem-vocals"]
+        XCTAssertTrue(vocals.appears(within: 3))
+        vocals.tap()
+        XCTAssertTrue(poll(4) { vocals.value as? String == "0%" }, "Vocals didn't mute")
+        XCTAssertTrue(app.buttons["playAllInstruments"].appears(within: 3))
+        shot("tour-vocals-muted")
+        next()
+        next()
+        XCTAssertTrue(poll(3) { self.title == "Gestures" })
+        let record = app.descendants(matching: .any)["tour-gesture-record"]
+        record.swipeLeft()
+        XCTAssertTrue(poll(3) { self.app.descendants(matching: .any)["tour-gesture.next"].value as? String == "Done" })
+        record.swipeUp()
+        let heading = app.descendants(matching: .any)["tour-track-heading"]
+        XCTAssertTrue(heading.appears(within: 3))
+        shot("tour-track-list")
+        heading.swipeDown()
+        XCTAssertTrue(poll(3) { self.app.descendants(matching: .any)["tour-gesture.close"].value as? String == "Done" })
+        next()
+        next()
+        XCTAssertTrue(poll(3) { self.title == "Recordings" })
+        app.buttons["tour-record"].tap()
+        XCTAssertTrue(poll(3) { self.app.buttons["tour-record"].label == "Stop" })
+        app.buttons["tour-record"].tap()
+        XCTAssertTrue(poll(3) { self.app.descendants(matching: .any)["tour-recording-pill"].label.contains("BPM") })
+    }
+
+    /// iPhone only shows Choose Folder and Open Files, and Paired with a Mac pairs with the button under the cards.
+    func testYourSongs() {
+        launchTour(["--setup-page=songs"])
+        XCTAssertTrue(poll(3) { self.title == "Your songs" })
+        XCTAssertFalse(app.buttons["tour-next"].isEnabled)
+        XCTAssertFalse(app.buttons["tour-choose-folder"].exists)
+        app.buttons["tour-choice.phone"].tap()
+        XCTAssertTrue(app.buttons["tour-choose-folder"].appears(within: 3))
+        XCTAssertTrue(app.buttons["tour-open-files"].exists)
+        XCTAssertTrue(app.buttons["tour-next"].isEnabled)
+        shot("tour-songs-phone")
+        app.buttons["tour-choice.mac"].tap()
+        XCTAssertFalse(app.buttons["tour-choose-folder"].waitForExistence(timeout: 1))
+        let pair = app.buttons["tour-pair"]
+        XCTAssertTrue(pair.appears(within: 3))
+        XCTAssertEqual(pair.label, "Pair with a Mac")
+        pair.tap()
         let link = app.textFields["pairing-link"]
         XCTAssertTrue(link.appears(within: 5))
         link.tap()
@@ -214,35 +271,45 @@ final class SetupTests: SongsFaceTestCase {
         app.buttons["Pair"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["paired"].appears(within: 5))
         app.buttons["Done"].tap()
-        let paired = app.descendants(matching: .any)["setup-paired"]
+        let paired = app.descendants(matching: .any)["tour-paired"]
         XCTAssertTrue(paired.appears(within: 4))
         XCTAssertEqual(paired.label, "Paired with Studio Mac")
-        XCTAssertEqual(app.buttons["setup-continue"].label, "Continue")
-        XCTAssertEqual(app.descendants(matching: .any)["setup-dots"].label, "Step 1 of 4")
-        shot("setup-mac-paired")
+        shot("tour-songs-mac")
         next()
-        XCTAssertTrue(poll(3) { self.title == "Songs" })
-        XCTAssertTrue(app.buttons["setup-sync"].exists)
-        XCTAssertEqual(app.descendants(matching: .any)["setup-synced-folder"].label, "None")
-        shot("setup-songs-mac")
-        next()
-        XCTAssertTrue(poll(3) { self.title == "Mac songs" })
-        let stream = app.buttons["setup-mac-songs.stream"]
-        XCTAssertFalse(stream.isSelected)
-        XCTAssertTrue(app.buttons["setup-mac-songs.download"].isSelected)
-        stream.tap()
-        XCTAssertTrue(poll(2) { stream.isSelected })
-        shot("setup-mac-songs")
-        next()
-        XCTAssertTrue(poll(3) { self.title == "Album view" })
-        next()
-        XCTAssertTrue(app.staticTexts["setup-title"].disappears(within: 4))
-        waitForProbe("playback=stream")
+        XCTAssertTrue(poll(3) { self.title == "Models" })
+        XCTAssertTrue(app.staticTexts["Optional when a Mac is paired"].exists)
+        app.buttons["tour-later"].tap()
+        XCTAssertTrue(app.staticTexts["tour-title"].disappears(within: 4))
         waitForProbe("mac=Studio Mac")
+    }
+
+    /// Instrument separation is on from the start, and Download over cellular asks first with the size.
+    func testModelsAskOverCellular() {
+        launchTour(["--setup-page=models", "--cellular", "--no-models"])
+        XCTAssertTrue(poll(3) { self.title == "Models" })
+        let instruments = app.descendants(matching: .any)["tour-model.instruments"]
+        XCTAssertEqual(instruments.value as? String, "On")
+        XCTAssertEqual(app.descendants(matching: .any)["tour-model.winds"].value as? String, "Off")
+        XCTAssertFalse(app.buttons["tour-skip"].exists)
+        XCTAssertTrue(app.buttons["tour-later"].exists)
+        shot("tour-models")
+        app.buttons["tour-next"].tap()
+        let question = app.alerts["Download the instrument separation model (328 MB) over cellular?"]
+        XCTAssertTrue(question.appears(within: 3))
+        shot("tour-models-cellular")
+        question.buttons["Cancel"].tap()
+        XCTAssertTrue(poll(3) { self.title == "Models" }, "Cancel closed the tour")
+        // With every tile off, the button only ends the tour.
+        instruments.tap()
+        XCTAssertTrue(poll(2) { instruments.value as? String == "Off" })
+        XCTAssertEqual(app.buttons["tour-next"].label, "Continue")
+        app.buttons["tour-next"].tap()
+        XCTAssertTrue(app.staticTexts["tour-title"].disappears(within: 4))
+        waitForProbe("setup=true")
     }
 }
 
-/// The real app on an iPhone that no Mac was paired with: Setup shows, Skip ends it, and Pair a Mac in Settings opens
+/// The real app on an iPhone that no Mac was paired with: the tour shows, Skip ends it, and Pair a Mac in Settings opens
 /// the pairing sheet. Bonjour browsing, which makes iOS ask for Local Network access, starts only with that sheet; the
 /// MacLink lines of the simulator's log show it. It runs only with `TEST_RUNNER_MUSKEY_LIVE_SETUP=1`, on a new
 /// simulator, and never pairs.
@@ -251,10 +318,10 @@ final class LiveSetupTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["MUSKEY_LIVE_SETUP"] == "1" else { throw XCTSkip("set TEST_RUNNER_MUSKEY_LIVE_SETUP=1") }
         let app = XCUIApplication()
         app.launch()
-        XCTAssertTrue(app.staticTexts["setup-title"].waitForExistence(timeout: 15), "Setup didn't show")
+        XCTAssertTrue(app.staticTexts["tour-title"].waitForExistence(timeout: 15), "The tour didn't show")
         // Time for the log to show that browsing waits.
         RunLoop.current.run(until: Date().addingTimeInterval(3))
-        app.buttons["setup-skip"].tap()
+        app.buttons["tour-skip"].tap()
         // A new install has no songs, so Settings shows from the start, without the glass button.
         let settings = app.buttons["Settings"]
         if !settings.waitForExistence(timeout: 10) {

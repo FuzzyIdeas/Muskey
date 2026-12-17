@@ -795,7 +795,8 @@ final class MockMac: MacService {
 
 @MainActor
 final class MockModels: ModelStore {
-    private var present: Set<ModelKind> = [.instruments, .lyricsTiming]
+    /// `--no-models` starts with no model downloaded, as on a new install.
+    private var present: Set<ModelKind> = ProcessInfo.processInfo.arguments.contains("--no-models") ? [] : [.instruments, .lyricsTiming]
     /// `--downloading=winds:0.01,notes:0.6` holds downloads at those points for screenshots.
     private(set) var downloading: [ModelKind: Double] = {
         guard let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--downloading=") }) else { return [:] }
