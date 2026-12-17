@@ -1779,14 +1779,16 @@ private struct ModelRow: View {
                     Pill(text: "Download failed", color: .red)
                     Button("Retry") { download.start() }
                 case .idle where download.installed:
-                    Pill(text: "Installed", color: .green)
+                    // Beside Update, the size of the download is the state: Remove already says that it is installed.
                     if download.outdated {
                         Pill(text: size, color: .secondary)
                         Button("Update") { download.start() }
+                    } else {
+                        Pill(text: "Installed", color: .green)
                     }
                     Button("Remove") { download.remove() }
                 case .idle:
-                    Pill(text: "Not installed", color: .secondary)
+                    // The size of the download is the state, and the Download button says that it isn't installed.
                     Pill(text: size, color: .secondary)
                     Button("Download") { download.start() }
                 }
