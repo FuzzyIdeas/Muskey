@@ -5,7 +5,7 @@ enum TourPage: String, CaseIterable {
     case welcome, key, tempo, instruments, lyrics, gestures, albums, recordings, songs, models
 
     /// The cards whose song plays: the others are silent.
-    var plays: Bool { [.key, .tempo, .instruments, .lyrics].contains(self) }
+    var plays: Bool { [.key, .tempo, .instruments, .lyrics, .gestures].contains(self) }
 }
 
 /// The tour on the first launch, and from Settings > Help > Tour: one feature a card over the blurred cover of the demo
@@ -100,11 +100,11 @@ struct TourScreen: View {
         .onChange(of: demo?.player.isPlaying) { demo?.spin() }
         .onChange(of: demo?.player.speed) { demo?.spin() }
         .onChange(of: demo?.model.discFace) { _, face in
-            // The demo has no list for the record to turn over to.
-            if face == .tracks { demo?.model.discFace = .record }
+            // Only the Gestures card's record turns over to the album's list.
+            if face == .tracks, page != .gestures { demo?.model.discFace = .record }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { demo?.pause() } else if page.plays { Task { await demo?.start() } }
+            if phase != .active { demo?.pause() } else if page.plays { Task { await demo?.start(gestures: page == .gestures) } }
         }
         .sheet(isPresented: $pairing) {
             PairingSheet(state: state).environment(model).testAnimationsOff()
@@ -170,7 +170,7 @@ struct TourScreen: View {
                 case .tempo: TourTempoPiece(demo: demo, room: room)
                 case .instruments: TourInstrumentsPiece(demo: demo, room: room)
                 case .lyrics: TourLyricsPiece(demo: demo, room: room)
-                case .gestures: TourGesturesPiece(shelf: demo.shelf, room: room)
+                case .gestures: TourGesturesPiece(demo: demo, room: room)
                 case .albums: TourAlbumsPiece(shelf: demo.shelf, room: room)
                 case .recordings: TourRecordingPiece(room: room)
                 case .songs, .models: EmptyView()
@@ -190,7 +190,7 @@ struct TourScreen: View {
         // Full screen lyrics left open close with the card, as they do on the player when the record comes back.
         if page != .lyrics, demo.ui.lyricsFull { demo.ui.lyricsFull = false }
         if page.plays {
-            Task { await demo.start() }
+            Task { await demo.start(gestures: page == .gestures) }
         } else {
             demo.pause()
             Task { await demo.prepare() }

@@ -723,10 +723,12 @@ final class Player {
     let library: Library
     let memory: SongMemoryStore
     weak var model: AppModel?
-    /// The file that the tour's player plays its one song from. The tour's player leaves no trace: no Recents, no
-    /// Queue, no memory of the song, no Voice range detection, no lyrics search and no separation of its own, and its
-    /// song plays again from the start when it ends.
+    /// The file that the tour's player plays its song from. The tour's player leaves no trace: no Recents, no Queue, no
+    /// memory of the song, no Voice range detection, no lyrics search and no separation of its own, and its song plays
+    /// again from the start when it ends.
     var demoFile: URL?
+    /// Files of the tour's other songs, by the song's id. A song without one plays `demoFile`.
+    var demoFiles: [String: URL] = [:]
     /// The tour's song loads without playing, for the first card, which shows it still.
     var demoHolds = false
     private var demo: Bool { demoFile != nil }
@@ -777,7 +779,7 @@ final class Player {
         if !demo { applyKept(to: song) }
         do {
             if let demoFile {
-                duration = try await engine.load(demoFile)
+                duration = try await engine.load(demoFiles[song.id] ?? demoFile)
                 streaming = false
             } else {
                 try await model?.open(song, on: self)

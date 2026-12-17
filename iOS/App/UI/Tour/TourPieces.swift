@@ -223,11 +223,11 @@ private struct TourRecordFace: View {
 
 // MARK: Gestures
 
-/// The player's record and track list on a made-up album: a slide left skips to the next song, a slide up turns the
-/// disc over to the album's tracks, and a slide down on the list's heading turns it back. The rows under it show one
-/// gesture at a time, and each one ticks once it was made.
+/// The player's record and track list on the tour's song, which plays on from the card before: a slide left skips to
+/// the next song of its album, a slide up turns the disc over to the album's tracks, and a slide down on the list's
+/// heading turns it back. The rows under it show one gesture at a time, and each one ticks once it was made.
 struct TourGesturesPiece: View {
-    let shelf: TourShelf
+    let demo: TourDemo
     let room: CGSize
     @Environment(\.tourPageShown) private var shown
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -258,12 +258,12 @@ struct TourGesturesPiece: View {
     private static let titleHeight: CGFloat = 56
 
     var body: some View {
-        let model = shelf.model
-        let ui = shelf.ui
+        let model = demo.model
+        let ui = demo.gesturesUI
         let size = max(150, min(room.width - 48, room.height - Self.rowsHeight - Self.titleHeight - 32, 380))
         VStack(spacing: 0) {
             Disc(ui: ui, size: size)
-                .overlay { TourGestureHint(shelf: shelf, size: size * Disc.record) }
+                .overlay { TourGestureHint(demo: demo, size: size * Disc.record) }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("tour-gesture-record")
             SongTitle(ui: ui, place: .below)
@@ -275,16 +275,14 @@ struct TourGesturesPiece: View {
         }
         .frame(width: room.width, height: room.height)
         .environment(model)
-        .task { await shelf.prepare() }
         .onChange(of: room.width, initial: true) { ui.reach = room.width / 2 }
-        .onChange(of: shown, initial: true) { shelf.turn(shown) }
-        .onChange(of: model.player.isPlaying, initial: true) { shelf.spin() }
-        .onChange(of: model.player.speed) { shelf.spin() }
-        .task(id: model.player.song?.id) { await shelf.songChanged() }
+        .onChange(of: model.player.isPlaying, initial: true) { demo.spin() }
+        .onChange(of: model.player.speed) { demo.spin() }
         .onChange(of: model.player.song?.id) { old, new in
+            ui.songChanged()
             // The song after it on the album: a slide left, a double tap on the right of the record, or its Next song
             // action.
-            if shown, shelf.isNext(new, after: old) { tick(.next) }
+            if shown, demo.isNext(new, after: old) { tick(.next) }
         }
         .onChange(of: model.discFace) { old, face in
             guard shown else { return }
@@ -294,27 +292,27 @@ struct TourGesturesPiece: View {
 
     private var rows: some View {
         TourChecklist(rows: Move.allCases.map { TourChecklist.Row(id: "\($0)", gesture: $0.gesture, result: $0.result) },
-                      progress: shelf.gestureRows, identifier: "tour-gesture", width: min(room.width - 40, 360))
+                      progress: demo.gestureRows, identifier: "tour-gesture", width: min(room.width - 40, 360))
     }
 
     private func tick(_ move: Move) {
-        shelf.gestureRows.tick(move.rawValue, reduceMotion: reduceMotion)
+        demo.gestureRows.tick(move.rawValue, reduceMotion: reduceMotion)
     }
 }
 
 /// The fingertip over the record for the gesture that the rows ask for, while nothing else moves the record. The list's
 /// heading has none, since the list is all that shows then.
 private struct TourGestureHint: View {
-    let shelf: TourShelf
+    let demo: TourDemo
     let size: CGFloat
     @Environment(\.tourPageShown) private var shown
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let ui = shelf.ui
-        let still = ui.flight == nil && !ui.recordRaised && shelf.model.discFace == .record
+        let ui = demo.gesturesUI
+        let still = ui.flight == nil && !ui.recordRaised && demo.model.discFace == .record
         ZStack {
-            if shown, !reduceMotion, still, let move = TourGesturesPiece.Move(rawValue: shelf.gestureRows.done), move != .close {
+            if shown, !reduceMotion, still, let move = TourGesturesPiece.Move(rawValue: demo.gestureRows.done), move != .close {
                 TourFingerHint(move: move, size: size)
                     .transition(.opacity)
             }
