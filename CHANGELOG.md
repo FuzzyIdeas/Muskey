@@ -1,3 +1,25 @@
+# 2.2.0
+
+**[Download Muskey 2.2.0 →](https://files.lowtechguys.com/releases/Muskey-2.2.0.dmg)**
+## Features
+
+- **Playlist sync** for albums made from YouTube playlists
+- **Song names** from Apple's on-device language model for downloads
+- **Title and artist cleanup** with a wand in the tag sheet
+- **Artist pictures** from Noiseblend as covers for Singles and Live
+- **Key menu** in the web remote
+
+## Fixes
+
+- Fix a freeze when turning off *Send error reports*
+
+## Improvements
+
+- Songs saved in several albums share their disk space
+- Albums are grouped by their album artist
+- Up and down slides on the web remote's BPM change the tempo
+- Only the song that plays scrolls its title in the web remote
+
 # 2.1.0
 
 **[Download Muskey 2.1.0 →](https://files.lowtechguys.com/releases/Muskey-2.1.0.dmg)**
