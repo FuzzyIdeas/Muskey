@@ -713,6 +713,13 @@ final class Player {
     let library: Library
     let memory: SongMemoryStore
     weak var model: AppModel?
+    /// The file that the tour's player plays its one song from. The tour's player leaves no trace: no Recents, no
+    /// Queue, no memory of the song, no Voice range detection, no lyrics search and no separation of its own, and its
+    /// song plays again from the start when it ends.
+    var demoFile: URL?
+    /// The tour's song loads without playing, for the first card, which shows it still.
+    var demoHolds = false
+    private var demo: Bool { demoFile != nil }
     private var saveTask: Task<Void, Never>?
     private var ticker: Task<Void, Never>?
 
@@ -737,27 +744,34 @@ final class Player {
         if activity?.failed == true { activity = nil }
         // Another album, artist or folder starts without the songs queued before it, which would otherwise take over as
         // soon as its first song ends. The next song of the same album keeps the Queue.
-        if context.startsAfresh, context != self.context, !library.queueIDs.isEmpty { library.queueIDs = [] }
+        if !demo, context.startsAfresh, context != self.context, !library.queueIDs.isEmpty { library.queueIDs = [] }
         // A song played from further down the Queue skips the songs before it, which leave the Queue.
-        if context == .queue, let i = library.queueIDs.firstIndex(of: song.id), i > 0 { dropQueue(before: i) }
+        if !demo, context == .queue, let i = library.queueIDs.firstIndex(of: song.id), i > 0 { dropQueue(before: i) }
         self.song = song
         self.context = context
-        model?.voice.songChanged(song)
-        library.addRecent(song)
+        if !demo {
+            model?.voice.songChanged(song)
+            library.addRecent(song)
+        }
         loop = nil
         restartsFromBeginning = false
         model?.stopMacStems()
         macStems = nil
         startedWithDownload = modelDownload != nil
         stemsState = .none
-        let remembered = memory[song] ?? SongMemory()
+        let remembered = demo ? SongMemory() : memory[song] ?? SongMemory()
         semitones = remembered.semitones
         speed = remembered.speed
         bpmScale = remembered.bpmScale ?? 1
         volumes = Dictionary(uniqueKeysWithValues: Stem.allCases.map { ($0, remembered.volumes[$0.rawValue] ?? 1) })
-        applyKept(to: song)
+        if !demo { applyKept(to: song) }
         do {
-            try await model?.open(song, on: self)
+            if let demoFile {
+                duration = try await engine.load(demoFile)
+                streaming = false
+            } else {
+                try await model?.open(song, on: self)
+            }
         } catch {
             // A Mac that doesn't answer is named as the reason; another failure shows the song, and Retry plays it again.
             activity = Activity(title: Self.unreachable(error) ? "Not reachable" : song.title, progress: nil, failed: true)
@@ -772,7 +786,7 @@ final class Player {
                 separateStems()
                 engine.setStemVolumes(volumes)
             }
-            engine.play()
+            if !(demo && demoHolds) { engine.play() }
         }
         startTicker()
         refresh()
@@ -1129,7 +1143,8 @@ final class Player {
     /// Separates the song's instruments where the stems play soonest: on the iPhone, or on a paired Mac. After a
     /// failure, it tries again.
     func separateStems() {
-        guard !streaming else { return }
+        // The tour's stems come with the app; nothing separates them.
+        guard !streaming, !demo else { return }
         switch stemsState {
         case .none, .failed: break
         case .separating, .ready: return
@@ -1160,7 +1175,7 @@ final class Player {
     }
 
     private func remember() {
-        guard let song else { return }
+        guard let song, !demo else { return }
         // What the song only got from Keep stays out of its memory, which keeps what it had for it.
         let saved = memory[song] ?? SongMemory()
         let memo = SongMemory(semitones: fromKeep.contains(.key) ? saved.semitones : semitones,
@@ -1284,6 +1299,11 @@ final class Player {
     }
 
     private func songEnded() {
+        if demo {
+            engine.seek(to: 0)
+            engine.play()
+            return
+        }
         if repeatSong, streaming {
             model?.sendToMac(.seek(0))
             model?.sendToMac(.play)
@@ -1355,7 +1375,7 @@ final class Player {
             }
         }
         if progress != separationProgress { separationProgress = progress }
-        if separated, let song { model?.voice.stemsReady(for: song) }
+        if separated, !demo, let song { model?.voice.stemsReady(for: song) }
         model?.playerChanged()
     }
 

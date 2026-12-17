@@ -94,6 +94,8 @@ final class LiveEngine: AudioEngine {
     private var quietSince: Date?
     private var published: (playing: Bool, stems: StemsState, duration: TimeInterval) = (false, .none, 0)
     private var observers: [NSObjectProtocol] = []
+    /// `shutDownForGood` ran: nothing plays or polls again.
+    private var shutDown = false
 
     var onEnd: (() -> Void)?
     var onChange: (() -> Void)?
@@ -286,7 +288,7 @@ final class LiveEngine: AudioEngine {
         me_set_stems(core.pointer, nil)
         guard let old = stems else { return }
         stems = nil
-        StemsIndex.setLive(nil, for: nil)
+        StemsIndex.dropLive(old)
         old.stop()
         let core = core
         Task.detached {
@@ -295,10 +297,30 @@ final class LiveEngine: AudioEngine {
         }
     }
 
+    /// Stops the engine before it is let go, as the tour's engine is when the tour ends: the output, the poller and the
+    /// observers of the audio session end, and the song and its stems are freed once no render reads them. The audio
+    /// session stays active for the app's own engine.
+    func shutDownForGood() {
+        guard !shutDown else { return }
+        pause()
+        shutDown = true
+        poller?.cancel()
+        poller = nil
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        observers = []
+        engine?.stop()
+        engine = nil
+        stopStream()
+        retireStems()
+        let old = song
+        song = nil
+        retire(old)
+    }
+
     // MARK: Playing
 
     func play() {
-        guard song != nil || reader != nil else { return }
+        guard !shutDown, song != nil || reader != nil else { return }
         if let song, song.finished, currentTime >= song.duration - 0.05 { seek(to: 0) }
         wantsPlay = true
         me_play(core.pointer, 1)
@@ -718,7 +740,7 @@ final class LiveEngine: AudioEngine {
     }
 
     private func wakePoller() {
-        guard pollerSleepsLong else { return }
+        guard pollerSleepsLong, !shutDown else { return }
         pollerSleepsLong = false
         poller?.cancel()
         startPolling()
@@ -835,6 +857,12 @@ enum StemsIndex {
 
     static func setLive(_ controller: StemsController?, for audio: URL?) {
         lock.withLock { live = controller.flatMap { c in audio.map { (key($0), c) } } }
+    }
+
+    /// Forgets the stems that the iPhone separates now, when they are `controller`'s, so that a second engine never
+    /// forgets the first one's.
+    static func dropLive(_ controller: StemsController) {
+        lock.withLock { if live?.controller === controller { live = nil } }
     }
 
     /// The stems of `audio` with every stem separated from frame `from` up to `to`: the whole file, or the one that the
