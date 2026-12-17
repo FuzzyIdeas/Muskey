@@ -1,12 +1,13 @@
 import SwiftUI
 
 /// The gear's sheet: Macs, Synced folder, Mac songs, Hidden, Song title, Album view, Models, Noiseblend integration,
-/// Voice range detection, Lyrics in the car, and Help with Setup and Gestures.
+/// Voice range detection, Lyrics in the car, and Help with the tour, Setup and Gestures.
 struct SettingsSheet: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var pairing = false
+    @State private var touring = false
 
     static let sizeLimits = [5, 10, 25, 50, 100]
 
@@ -86,6 +87,10 @@ struct SettingsSheet: View {
                 }
                 #endif
                 Section {
+                    Button("Tour") { touring = true }
+                        .foregroundStyle(Theme.ink)
+                        .listRowBackground(Theme.card)
+                        .accessibilityIdentifier("help-tour-row")
                     NavigationLink { HelpSetupPage(state: state) } label: { Text("Setup") }
                         .listRowBackground(Theme.card)
                         .accessibilityIdentifier("help-setup-row")
@@ -130,6 +135,10 @@ struct SettingsSheet: View {
         .environment(\.compactText, true)
         .sheet(isPresented: $pairing) {
             PairingSheet(state: state).environment(model).testAnimationsOff()
+        }
+        // From the sheet itself, since the songs face can't show a cover while the sheet is up.
+        .fullScreenCover(isPresented: $touring) {
+            TourScreen(state: state).environment(model).environment(\.compactText, false).testAnimationsOff()
         }
         .presentationBackground(Theme.background)
         .presentationDragIndicator(.visible)
