@@ -1962,6 +1962,23 @@ final class SongsPhoneLinkTests: SongsFaceTestCase {
         app.buttons["search-close"].tap()
         XCTAssertTrue(app.buttons["link-paste"].disappears(within: 3))
     }
+
+    func testCopiedLinkPillDownloads() {
+        launch("library", ["--copied-link=https://www.youtube.com/watch?v=lighthouse"])
+        let pill = app.buttons["copied-download"]
+        XCTAssertTrue(pill.appears(within: 5))
+        XCTAssertTrue(pill.label.contains("Lighthouse Keeper"))
+        pill.tap()
+        // The mock download takes a few seconds, then the song plays and the pill goes.
+        XCTAssertTrue(pill.disappears(within: 12))
+    }
+
+    func testCopiedLinkPillDismisses() {
+        launch("library", ["--copied-link=https://www.youtube.com/playlist?list=PLnight"])
+        XCTAssertTrue(app.buttons["copied-download"].appears(within: 5))
+        app.buttons["copied-dismiss"].tap()
+        XCTAssertTrue(app.buttons["copied-download"].disappears(within: 3))
+    }
 }
 
 // MARK: Settings

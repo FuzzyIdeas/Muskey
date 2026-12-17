@@ -24,7 +24,7 @@ struct SongsFace: View {
             }
             state.prepared = true
             // With mocks, `--sheet=settings|pairing`, `--query=text`, `--queue-select=0,2` (Select on, with those rows
-            // picked), `--controls-open`, `--search-open`, `--link-open` (Add a Link) and `--open-album=Title` (the album's sheet over the vinyl
+            // picked), `--controls-open`, `--search-open`, `--link-open` (Add a Link), `--copied-link=URL` (the copied link pill) and `--open-album=Title` (the album's sheet over the vinyl
             // cabinet) open a screen for a screenshot without a UI test.
             if SongsTestProbe.enabled {
                 let args = ProcessInfo.processInfo.arguments
@@ -39,6 +39,7 @@ struct SongsFace: View {
                 state.controlsOpen = args.contains("--controls-open")
                 state.searching = args.contains("--search-open")
                 if args.contains("--link-open") { state.openLinkBar() }
+                if args.contains(where: { $0.hasPrefix("--copied-link=") }) { model.settings.copiedLinks = true }
             }
             // The tour shows on the first launch of an iPhone that no Mac was paired with. One that has a Mac from an
             // earlier version was set up already and skips it. Settings > Help opens the tour again.
@@ -135,6 +136,11 @@ private struct SongsFaceContent: View {
         .songsTagEditor(state: state, active: !(riffle && state.expandedAlbumID != nil))
         .task(id: macID) { await state.loadMacSongs() }
         .task(id: state.linkInQuery) { await state.readLink() }
+        // A link copied in another app, each time Muskey comes to the front, while Copied links is on.
+        .task(id: model.settings.copiedLinks) { await state.checkClipboard() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            Task { await state.checkClipboard() }
+        }
         .onChange(of: model.sharedLink, initial: true) { _, link in
             guard let link else { return }
             model.sharedLink = nil

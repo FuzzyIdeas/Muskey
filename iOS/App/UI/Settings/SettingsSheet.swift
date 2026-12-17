@@ -74,6 +74,32 @@ struct SettingsSheet: View {
                         .id("online")
                 }
                 voiceSection
+                Section {
+                    Toggle("Copied links", isOn: $settings.copiedLinks)
+                        .listRowBackground(Theme.card)
+                        .accessibilityIdentifier("toggle.copied-links")
+                        .id("links")
+                    // Reading a copied link shows iOS's Allow Paste alert each time, unless Muskey's Paste from Other
+                    // Apps is set to Allow in the Settings app.
+                    if settings.copiedLinks {
+                        Button {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                        } label: {
+                            HStack {
+                                Text("Paste from Other Apps")
+                                Spacer()
+                                Image(systemName: "arrow.up.forward")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(Theme.muted.opacity(0.6))
+                            }
+                        }
+                        .foregroundStyle(Theme.ink)
+                        .listRowBackground(Theme.card)
+                        .accessibilityIdentifier("paste-settings")
+                    }
+                } header: {
+                    SongsHeader("Links")
+                }
                 #if !APPSTORE
                 Section {
                     Toggle("Lyrics screen", isOn: $settings.lyricsScreen)
@@ -113,7 +139,7 @@ struct SettingsSheet: View {
             .task {
                 // Shifts saved since the last song change count towards the range.
                 model.voice.refresh()
-                // With mocks, `--settings-scroll=title|voice` shows the lower sections for a screenshot.
+                // With mocks, `--settings-scroll=title|voice|links` shows the lower sections for a screenshot.
                 guard SongsTestProbe.enabled,
                       let id = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--settings-scroll=") })?.dropFirst(18)
                 else { return }

@@ -26,7 +26,7 @@ struct SongsFloatingControls: View {
     /// Room under the last rows of a list for the glass button, while no record floats beside it.
     static let room: CGFloat = size + 32
     /// The symbol of Add a Link, on its button and on the card it opens.
-    static let linkSymbol = "arrow.down.to.line"
+    static let linkSymbol = "arrow.down.circle.dotted"
 
     private var morph: Animation { reduceMotion ? .easeInOut(duration: 0.2) : .bouncy(duration: 0.42, extraBounce: 0.05) }
 
@@ -69,6 +69,15 @@ struct SongsFloatingControls: View {
                     if model.settings.songsAlbums.draws { shuffleButton }
                 }
             }
+            // A copied link's pill: above the buttons while they are open, beside Record and the glass button while
+            // they are closed.
+            // Above the row, the pill also takes the column of the record, which stays beside the row.
+            if open, let copied = state.copiedLink {
+                let record = model.player.song != nil && !focused ? SongsMiniPlayer.outer + Self.spacing : 0
+                SongsCopiedPill(copied: copied, state: state, wide: true, glass: glass)
+                    .frame(maxWidth: 560 + record)
+                    .padding(.trailing, -record)
+            }
             // Add a Link goes before Search, or above it when the row wouldn't fit beside the record, as on a small
             // iPhone while a song plays.
             let others = (open ? 2 : 0) + (model.studio != nil ? 1 : 0) + (pinned ? 0 : 1)
@@ -80,6 +89,10 @@ struct SongsFloatingControls: View {
                     .alignmentGuide(.trailing) { $0[.trailing] + CGFloat(others - 1) * (Self.size + Self.spacing) }
             }
             HStack(spacing: Self.spacing) {
+                if !open, let copied = state.copiedLink {
+                    SongsCopiedPill(copied: copied, state: state, wide: false, glass: glass)
+                        .frame(maxWidth: 560)
+                }
                 if open {
                     if fits { linkButton }
                     searchButton

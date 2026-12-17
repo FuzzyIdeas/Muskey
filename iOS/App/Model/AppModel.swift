@@ -71,6 +71,8 @@ final class AppSettings {
     var sizeLimitMB: Int { didSet { save("sizeLimitMB", sizeLimitMB) } }
     var lyricsScreen: Bool { didSet { save("lyricsScreen", lyricsScreen) } }
     var dashboardLiveActivity: Bool { didSet { save("dashboardLiveActivity", dashboardLiveActivity) } }
+    /// A link copied in another app is read when Muskey comes to the front, and the songs face offers to download it.
+    var copiedLinks: Bool { didSet { save("copiedLinks", copiedLinks) } }
     /// Path of the Mac folder that syncs with the Muskey folder, as the Mac names it.
     var syncedFolder: String? { didSet { save("syncedFolder", syncedFolder) } }
     /// The order of the albums in CarPlay's grids, which hold fewer albums than most libraries have.
@@ -109,6 +111,7 @@ final class AppSettings {
         sizeLimitMB = defaults.object(forKey: "sizeLimitMB") as? Int ?? 10
         lyricsScreen = defaults.object(forKey: "lyricsScreen") as? Bool ?? true
         dashboardLiveActivity = defaults.object(forKey: "dashboardLiveActivity") as? Bool ?? true
+        copiedLinks = defaults.object(forKey: "copiedLinks") as? Bool ?? false
         syncedFolder = defaults.string(forKey: "syncedFolder")
         carPlayAlbums = AlbumOrder(rawValue: defaults.string(forKey: "carPlayAlbums") ?? "") ?? .smart
         songsAlbums = AlbumOrder(rawValue: defaults.string(forKey: "songsAlbums") ?? "") ?? .alphabetical
