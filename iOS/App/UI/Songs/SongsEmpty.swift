@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The songs face while the library has no songs and nothing plays: a record sleeve with a glowing cover, and the ways
-/// to add songs on a glass panel over its lower half. The `--empty-look=grid` flag puts the same panel over a grid of
-/// blank sleeves instead, for comparing the two in screenshots.
+/// The songs face while the library has no songs and nothing plays: the cover flow with one sleeve in front, and the
+/// ways to add songs on a glass panel over its lower half. The `--empty-look=grid` flag puts the same panel over a grid of
+/// blank sleeves and records instead, for comparing the two in screenshots.
 struct SongsEmpty: View {
     let state: SongsState
 
@@ -23,40 +23,48 @@ struct SongsEmpty: View {
 
 // MARK: Cover
 
+/// The cover flow as the albums show it in portrait: the sleeve with the cover in front, as wide as the screen, and
+/// blank sleeves stacked above and below it, with the ways to add songs over its lower half. In a row, as in landscape,
+/// the stacks go left and right.
 private struct SongsEmptyCover: View {
     let state: SongsState
-    @Environment(\.colorScheme) private var colorScheme
-
-    /// The share of the sleeve's width that the record shows beside it.
-    private let peek: CGFloat = 0.1
 
     var body: some View {
         GeometryReader { geo in
-            let side = min((geo.size.width - 40) / (1 + peek), (geo.size.height - SongsEmpty.controls) * 0.8, 440)
-            let disc = side * 0.94
-            VStack(spacing: 0) {
-                Spacer(minLength: 12)
-                ZStack(alignment: .leading) {
-                    SongsDisc(size: disc, image: SongsEmpty.cover)
-                        .modifier(SongsShadow(on: true, radius: disc * 0.04, y: disc * 0.03))
-                        .offset(x: side * (1 + peek) - disc)
-                    sleeve(side)
-                        .overlay(alignment: .bottom) {
-                            SongsEmptyPanel(state: state).padding(10)
-                        }
+            let layout = SleeveFlowLayout(size: geo.size, vertical: geo.size.height >= geo.size.width, insets: geo.safeAreaInsets)
+            let geometry = layout.geometry
+            let side = layout.side
+            let count = Int(geometry.range.rounded(.down))
+            ZStack(alignment: .topLeading) {
+                ZStack {
+                    ForEach(Array(-count ... count).filter { $0 != 0 }, id: \.self) { d in
+                        let placement = geometry.place(Double(d))
+                        SongsBlankSleeve(index: d + count, side: side, radius: layout.radius)
+                            .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade)) }
+                            .projectionEffect(ProjectionTransform(placement.transform))
+                            .opacity(placement.opacity)
+                            .zIndex(placement.zIndex)
+                    }
+                    sleeve(side, radius: layout.radius)
+                        .zIndex(geometry.place(0).zIndex)
                 }
-                .frame(width: side * (1 + peek), height: side, alignment: .leading)
-                .background { glow(side) }
-                Spacer(minLength: 12)
-                Color.clear.frame(height: SongsEmpty.controls)
+                .frame(width: side, height: side)
+                .offset(x: layout.front.minX, y: layout.front.minY)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                SongsEmptyPanel(state: state)
+                    .padding(10)
+                    .frame(width: side, height: side, alignment: .bottom)
+                    .offset(x: layout.front.minX, y: layout.front.minY)
             }
-            .frame(width: geo.size.width, height: geo.size.height)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
+        .ignoresSafeArea()
     }
 
-    /// The cover printed on a sleeve, lit like the sleeves of the albums.
-    private func sleeve(_ side: CGFloat) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+    /// The cover printed on the sleeve in front, lit like the sleeves of the albums.
+    private func sleeve(_ side: CGFloat, radius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         return cover
             .frame(width: side, height: side)
             .clipShape(shape)
@@ -64,21 +72,8 @@ private struct SongsEmptyCover: View {
                 LinearGradient(stops: [.init(color: .white.opacity(0.1), location: 0), .init(color: .clear, location: 0.45)],
                                startPoint: .leading, endPoint: .trailing)
                     .clipShape(shape)
-                    .allowsHitTesting(false)
             }
             .overlay { shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.75) }
-            .modifier(SongsShadow(on: true, radius: side * 0.035, y: side * 0.025))
-    }
-
-    /// The cover's colours spread out behind the sleeve, as the record's glow on the player.
-    private func glow(_ side: CGFloat) -> some View {
-        cover
-            .frame(width: side * 1.3, height: side * 1.3)
-            .saturation(1.5)
-            .blur(radius: side * 0.2)
-            .opacity(colorScheme == .dark ? 0.7 : 0.95)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
     }
 
     @ViewBuilder private var cover: some View {
@@ -104,10 +99,11 @@ private struct SongsEmptyGrid: View {
             let rows = Int(geo.size.height / (rowHeight + 14)) + 1
             ZStack {
                 VStack(alignment: .leading, spacing: 14) {
+                    // A shelf of sleeves with their records, then a shelf of records out of their sleeves.
                     ForEach(0 ..< rows, id: \.self) { row in
                         HStack(alignment: .top, spacing: SongsSleeveLayout.gutter) {
                             ForEach(0 ..< layout.columns, id: \.self) { column in
-                                SongsBlankTile(index: row * layout.columns + column, layout: layout)
+                                SongsBlankTile(index: row * layout.columns + column, layout: layout, vinyl: row % 2 == 1)
                             }
                         }
                     }
@@ -129,40 +125,63 @@ private struct SongsEmptyGrid: View {
     }
 }
 
-/// A sleeve with nothing printed on it but a sunset, and a record peeking out, where an album would be.
+/// A sleeve with nothing printed on it but a sunset, with its record pulled out, or the record alone with a sunset on its
+/// label, where an album would be.
 private struct SongsBlankTile: View {
     let index: Int
     let layout: SongsSleeveLayout
-
-    /// The hues at the top and bottom of each sleeve: dusk skies over warm horizons.
-    private static let skies: [(top: Double, bottom: Double)] = [(300, 40), (20, 70), (260, 10), (74, 30), (330, 60), (230, 330)]
+    let vinyl: Bool
 
     var body: some View {
-        let sky = Self.skies[(index * 5) % Self.skies.count]
-        let disc = layout.sleeve * 0.92
-        let shape = RoundedRectangle(cornerRadius: SongsSleeve.radius, style: .continuous)
         VStack(alignment: .leading, spacing: 5) {
-            ZStack(alignment: .leading) {
-                Circle()
-                    .fill(Theme.vinyl)
-                    .frame(width: disc, height: disc)
-                    .offset(x: layout.sleeve * (1 + SongsSleeveLayout.restingPeek) - disc)
-                LinearGradient(colors: [Color(Theme.oklch(0.82, 0.07, sky.top)), Color(Theme.oklch(0.8, 0.11, sky.bottom))],
-                               startPoint: .top, endPoint: .bottom)
-                    .overlay(alignment: .bottom) {
-                        Circle()
-                            .fill(.white.opacity(0.35))
-                            .frame(width: layout.sleeve * 0.36)
-                            .offset(y: layout.sleeve * 0.06)
-                    }
+            if vinyl {
+                let sky = SongsBlankSleeve.sky(index)
+                // About as wide as a sleeve, as a record is, in the middle of the room that a sleeve and its record take.
+                SongsDisc(size: layout.sleeve, image: nil, blank: [sky.top, sky.bottom])
                     .frame(width: layout.sleeve, height: layout.sleeve)
-                    .clipShape(shape)
+                    .frame(width: layout.tile)
+            } else {
+                let disc = layout.sleeve * 0.92
+                ZStack(alignment: .leading) {
+                    SongsDisc(size: disc, image: nil, blank: [SongsBlankSleeve.sky(index + 3).top, SongsBlankSleeve.sky(index + 3).bottom])
+                        .frame(width: disc, height: disc)
+                        .offset(x: layout.sleeve * (1 + SongsSleeveLayout.pulledPeek) - disc)
+                    SongsBlankSleeve(index: index, side: layout.sleeve, radius: SongsSleeve.radius)
+                }
+                .frame(width: layout.tile, height: layout.sleeve, alignment: .leading)
             }
-            .frame(width: layout.tile, height: layout.sleeve, alignment: .leading)
             Capsule().fill(Theme.fill).frame(width: layout.tile * 0.7, height: 9)
             Capsule().fill(Theme.fill).frame(width: layout.tile * 0.45, height: 8)
         }
         .frame(width: layout.tile, alignment: .leading)
+    }
+}
+
+/// A sleeve with nothing printed on it but a sunset and a pale sun.
+private struct SongsBlankSleeve: View {
+    let index: Int
+    let side: CGFloat
+    let radius: CGFloat
+
+    /// The hues at the top and bottom of each sleeve: dusk skies over warm horizons.
+    private static let skies: [(top: Double, bottom: Double)] = [(300, 40), (20, 70), (260, 10), (74, 30), (330, 60), (230, 330)]
+
+    static func sky(_ index: Int) -> (top: Color, bottom: Color) {
+        let sky = skies[((index * 5) % skies.count + skies.count) % skies.count]
+        return (Color(Theme.oklch(0.82, 0.07, sky.top)), Color(Theme.oklch(0.8, 0.11, sky.bottom)))
+    }
+
+    var body: some View {
+        let sky = Self.sky(index)
+        LinearGradient(colors: [sky.top, sky.bottom], startPoint: .top, endPoint: .bottom)
+            .overlay(alignment: .bottom) {
+                Circle()
+                    .fill(.white.opacity(0.35))
+                    .frame(width: side * 0.36)
+                    .offset(y: side * 0.06)
+            }
+            .frame(width: side, height: side)
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
 }
 

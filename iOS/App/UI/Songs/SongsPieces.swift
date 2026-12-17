@@ -116,6 +116,8 @@ struct SongsRecord: View {
 struct SongsDisc: View, Equatable {
     let size: CGFloat
     let image: UIImage?
+    /// The colours of a label with nothing printed on it, top to bottom, used when there is no image.
+    var blank: [Color] = []
 
     var body: some View {
         ZStack {
@@ -149,13 +151,15 @@ struct SongsDisc: View, Equatable {
     @ViewBuilder private var label: some View {
         if let image {
             Image(uiImage: image).resizable().scaledToFill()
+        } else if !blank.isEmpty {
+            LinearGradient(colors: blank, startPoint: .top, endPoint: .bottom)
         } else {
             // A plain honey label, like the record in the Song title pictures, when the song has no cover.
             SongsPalette.honey
         }
     }
 
-    static func == (a: SongsDisc, b: SongsDisc) -> Bool { a.size == b.size && a.image === b.image }
+    static func == (a: SongsDisc, b: SongsDisc) -> Bool { a.size == b.size && a.image === b.image && a.blank == b.blank }
 }
 
 /// The key of a song, as the HUD writes it: the tonic, its sharp or flat faded, and a small m for minor.
