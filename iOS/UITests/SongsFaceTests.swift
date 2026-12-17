@@ -1146,7 +1146,7 @@ final class SongsPageTests: SongsFaceTestCase {
 
     func testNoMiniPlayerWithNothingLoaded() {
         launch("empty")
-        XCTAssertTrue(app.staticTexts["empty-line"].appears(within: 4))
+        XCTAssertTrue(app.buttons["empty-choose-folder"].appears(within: 4))
         XCTAssertFalse(app.buttons["miniPlayer"].exists)
     }
 
@@ -1939,8 +1939,8 @@ final class SongsPhoneLinkTests: SongsFaceTestCase {
 
     func testEmptyStateSaysWhatToDo() {
         launch("empty")
-        XCTAssertTrue(app.staticTexts["empty-line"].appears(within: 4))
-        XCTAssertTrue(app.buttons["empty-choose-folder"].exists)
+        XCTAssertTrue(app.buttons["empty-choose-folder"].appears(within: 4))
+        XCTAssertTrue(app.buttons["empty-open-files"].exists)
         // Add a Link opens the search bar, where a link can be pasted.
         app.buttons["empty-add-link"].tap()
         XCTAssertTrue(app.textFields["search"].appears(within: 3))

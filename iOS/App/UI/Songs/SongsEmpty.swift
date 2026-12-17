@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The songs face while the library has no songs and nothing plays: the cover flow with one sleeve in front, and the
-/// ways to add songs on a glass panel over its lower half. The `--empty-look=grid` flag puts the same panel over a grid of
-/// blank sleeves and records instead, for comparing the two in screenshots.
+/// ways to add songs as four square buttons over the whole of it. The `--empty-look=grid` flag puts the same buttons in
+/// front of a blurred grid of blank sleeves and records instead, for comparing the two in screenshots.
 struct SongsEmpty: View {
     let state: SongsState
 
@@ -23,9 +23,9 @@ struct SongsEmpty: View {
 
 // MARK: Cover
 
-/// The cover flow as the albums show it in portrait: the sleeve with the cover in front, as wide as the screen, and
-/// blank sleeves stacked above and below it, with the ways to add songs over its lower half. In a row, as in landscape,
-/// the stacks go left and right.
+/// The cover flow as the albums show it in portrait: the sleeve with the cover in front, as wide as the screen, one
+/// blank sleeve above it and one below, and the ways to add songs over the whole cover. In a row, as in landscape, the
+/// blank sleeves stand left and right.
 private struct SongsEmptyCover: View {
     let state: SongsState
 
@@ -34,12 +34,11 @@ private struct SongsEmptyCover: View {
             let layout = SleeveFlowLayout(size: geo.size, vertical: geo.size.height >= geo.size.width, insets: geo.safeAreaInsets)
             let geometry = layout.geometry
             let side = layout.side
-            let count = Int(geometry.range.rounded(.down))
             ZStack(alignment: .topLeading) {
                 ZStack {
-                    ForEach(Array(-count ... count).filter { $0 != 0 }, id: \.self) { d in
+                    ForEach([-1, 1], id: \.self) { d in
                         let placement = geometry.place(Double(d))
-                        SongsBlankSleeve(index: d + count, side: side, radius: layout.radius)
+                        SongsBlankSleeve(index: d + 1, side: side, radius: layout.radius)
                             .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade)) }
                             .projectionEffect(ProjectionTransform(placement.transform))
                             .opacity(placement.opacity)
@@ -52,9 +51,8 @@ private struct SongsEmptyCover: View {
                 .offset(x: layout.front.minX, y: layout.front.minY)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-                SongsEmptyPanel(state: state)
-                    .padding(10)
-                    .frame(width: side, height: side, alignment: .bottom)
+                SongsEmptyChoices(state: state, inset: 12)
+                    .frame(width: side, height: side)
                     .offset(x: layout.front.minX, y: layout.front.minY)
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
@@ -97,6 +95,8 @@ private struct SongsEmptyGrid: View {
             let layout = SongsSleeveLayout(width: width)
             let rowHeight = layout.sleeve + 30
             let rows = Int(geo.size.height / (rowHeight + 14)) + 1
+            // The square of buttons in the middle of the room above Search, Settings and Record.
+            let choices = min(width, 380, geo.size.height - SongsEmpty.controls - 80)
             ZStack {
                 VStack(alignment: .leading, spacing: 14) {
                     // A shelf of sleeves with their records, then a shelf of records out of their sleeves.
@@ -111,14 +111,16 @@ private struct SongsEmptyGrid: View {
                 .padding(.top, 12)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                 .clipped()
-                // One layer, so the records stay behind their sleeves when the grid fades.
+                // One layer, so the records stay behind their sleeves when the grid fades, on a plane far behind the
+                // buttons: smaller, out of focus and faded.
                 .compositingGroup()
-                .opacity(colorScheme == .dark ? 0.5 : 0.7)
-                .mask(LinearGradient(colors: [.black, .black.opacity(0.8), .black.opacity(0.15)], startPoint: .top, endPoint: .bottom))
+                .scaleEffect(0.92)
+                .blur(radius: 9)
+                .opacity(colorScheme == .dark ? 0.55 : 0.75)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-                SongsEmptyPanel(state: state)
-                    .frame(maxWidth: min(width, 420))
+                SongsEmptyChoices(state: state, inset: 0)
+                    .frame(width: choices, height: choices)
                     .padding(.bottom, SongsEmpty.controls)
             }
         }
@@ -185,12 +187,15 @@ private struct SongsBlankSleeve: View {
     }
 }
 
-// MARK: Panel
+// MARK: Choices
 
-/// The ways to add songs: copy a folder from Files, open the Muskey folder in Files, paste a link in the search bar,
-/// or pair a Mac.
-private struct SongsEmptyPanel: View {
+/// The ways to add songs, as square buttons in two rows that fill the square they are given: copy a folder from Files,
+/// open the Muskey folder in Files, paste a link in the search bar, or pair a Mac. With a Mac paired, Add a Link takes
+/// the whole second row. The state of a folder copy shows under the square.
+private struct SongsEmptyChoices: View {
     let state: SongsState
+    /// The room between the buttons and the edges of the square, which is the sleeve's cover in the cover flow.
+    let inset: CGFloat
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @State private var copy = FolderCopy()
@@ -203,55 +208,77 @@ private struct SongsEmptyPanel: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            // Two even lines on an iPhone, rather than a last line with two words.
-            Text("Add songs from the Files app,\na link or a Mac")
-                .font(Theme.font(15, .semibold))
-                .foregroundStyle(Theme.ink)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("empty-line")
-            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
-                GridRow {
-                    SongsCapsuleButton(title: "Choose Folder", systemImage: "folder", tint: SongsPalette.honey,
-                                       textColor: SongsPalette.honeyInk, height: 40, fill: true) {
-                        Haptics.tap()
-                        choosing = true
-                    }
-                    .disabled(copy.copying)
-                    .accessibilityIdentifier("empty-choose-folder")
-                    SongsCapsuleButton(title: "Open Files", systemImage: "folder.badge.gearshape", tint: Theme.card.opacity(0.8),
-                                       textColor: Theme.ink, height: 40, fill: true) {
-                        FolderCopy.openFiles(openURL)
-                    }
-                    .accessibilityIdentifier("empty-open-files")
+        Grid(horizontalSpacing: 10, verticalSpacing: 10) {
+            GridRow {
+                SongsChoiceTile(title: "Choose Folder", systemImage: "folder", primary: true) {
+                    Haptics.tap()
+                    choosing = true
                 }
-                GridRow {
-                    SongsCapsuleButton(title: "Add a Link", systemImage: "link", tint: Theme.card.opacity(0.8),
-                                       textColor: Theme.ink, height: 40, fill: true) {
-                        state.openSearch()
+                .disabled(copy.copying)
+                .accessibilityIdentifier("empty-choose-folder")
+                SongsChoiceTile(title: "Open Files", systemImage: "folder.badge.gearshape") {
+                    FolderCopy.openFiles(openURL)
+                }
+                .accessibilityIdentifier("empty-open-files")
+            }
+            GridRow {
+                SongsChoiceTile(title: "Add a Link", systemImage: "link") {
+                    state.openSearch()
+                }
+                .gridCellColumns(paired ? 2 : 1)
+                .accessibilityIdentifier("empty-add-link")
+                if !paired {
+                    SongsChoiceTile(title: "Pair a Mac", systemImage: "qrcode.viewfinder") {
+                        Haptics.tap()
+                        state.showPairing = true
                     }
-                    .gridCellColumns(paired ? 2 : 1)
-                    .accessibilityIdentifier("empty-add-link")
-                    if !paired {
-                        SongsCapsuleButton(title: "Pair a Mac", systemImage: "qrcode.viewfinder", tint: Theme.card.opacity(0.8),
-                                           textColor: Theme.ink, height: 40, fill: true) {
-                            Haptics.tap()
-                            state.showPairing = true
-                        }
-                        .accessibilityIdentifier("empty-pair")
-                    }
+                    .accessibilityIdentifier("empty-pair")
                 }
             }
-            if copy.status != nil { FolderCopyStatus(copy: copy) }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .padding(inset)
+        .overlay(alignment: .bottom) {
+            if copy.status != nil {
+                FolderCopyStatus(copy: copy)
+                    .alignmentGuide(.bottom) { $0[.top] - 14 }
+            }
+        }
         .animation(.snappy(duration: 0.25), value: copy.status)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
             guard case let .success(folder) = result else { return }
             copy.copy(folder, model: model)
         }
+    }
+}
+
+/// A square glass button with a large symbol over its title. Choose Folder is the honey one.
+private struct SongsChoiceTile: View {
+    let title: LocalizedStringKey
+    let systemImage: String
+    var primary = false
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        Button(action: action) {
+            VStack(spacing: 10) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 30, weight: .medium))
+                    .frame(height: 34)
+                Text(title)
+                    .themeFont(16, .bold)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(primary ? SongsPalette.honeyInk : Theme.ink)
+            .opacity(isEnabled ? 1 : 0.45)
+            .padding(10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.tint(primary ? SongsPalette.honey : Theme.card.opacity(0.6)).interactive(), in: shape)
     }
 }
