@@ -34,6 +34,9 @@ final class ArtworkStore {
     /// The artists' pictures at both sizes, by shelf and artist: every song of a shelf without cover art shows the same
     /// one, so it is decoded once and kept in the covers' caches at no cost.
     private var pictures: [String: (large: UIImage, small: UIImage)] = [:]
+    /// Covers given for songs that have no file or Mac to read one from, the tour's made-up albums, by cover id. They
+    /// stay for as long as the store, and nothing is written to disk for them.
+    private var given: [String: UIImage] = [:]
 
     init() {
         Task.detached(priority: .background) { Self.sweepDisk() }
@@ -62,7 +65,13 @@ final class ArtworkStore {
     /// The large cover, when it is in memory already.
     func cached(_ song: Song) -> UIImage? {
         forgetPicturesIfOff()
-        return large.object(forKey: song.coverID as NSString)
+        return given[song.coverID] ?? large.object(forKey: song.coverID as NSString)
+    }
+
+    /// Gives the songs of `song`'s cover id this cover, in place of one read from a file or a Mac.
+    func give(_ image: UIImage, for song: Song) {
+        given[song.coverID] = image
+        missing.remove(song.coverID)
     }
 
     /// The small cover, or the large one, when either is in memory already.
@@ -74,7 +83,7 @@ final class ArtworkStore {
     func image(for song: Song) async -> UIImage? {
         forgetPicturesIfOff()
         let key = song.coverID
-        if let image = large.object(forKey: key as NSString) { return image }
+        if let image = given[key] ?? large.object(forKey: key as NSString) { return image }
         if missing.contains(key) { return nil }
         if let task = pending[key] { return await task.value }
         let task = Task { [mac, shelf = library?.shelves[song.id]] () -> UIImage? in

@@ -422,6 +422,9 @@ struct SongsSleeveFlow: View {
     let state: SongsState
     /// In the rail beside Now Playing on an iPad: a flow of its own, always a column, whose covers don't turn over.
     var rail: SleeveFlowRail?
+    /// The blur where the stacks reach the screen's edges. Off where the flow stands inside a card, as on the tour,
+    /// whose edges aren't the screen's.
+    var edgeBlur = true
     @Environment(AppModel.self) private var model
     @Environment(\.turnPage) private var turnPage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -485,13 +488,15 @@ struct SongsSleeveFlow: View {
                                 flippedID: flipped == nil ? nil : flippedID, boxImage: boxImage)
                     .transaction { $0.animation = nil }
                 // In an overlay of a flexible view, so the layer effect never changes the size that the flow measures.
-                Color.clear
-                    .overlay(alignment: .topLeading) {
-                        SleeveFlowEdges(albums: albums, flow: flow, layout: layout, screenInsets: rail == nil ? screenInsets : EdgeInsets(),
-                                        boxImage: boxImage)
-                    }
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                if edgeBlur {
+                    Color.clear
+                        .overlay(alignment: .topLeading) {
+                            SleeveFlowEdges(albums: albums, flow: flow, layout: layout, screenInsets: rail == nil ? screenInsets : EdgeInsets(),
+                                            boxImage: boxImage)
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
                 // The search bar sits over the title while it is open, and the back of a turned cover has the title.
                 // A narrow rail has no room for them on its small sleeves.
                 SleeveFlowCaption(albums: albums, flow: flow, layout: layout, waitingID: waitingID)

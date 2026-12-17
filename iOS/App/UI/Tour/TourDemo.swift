@@ -37,6 +37,8 @@ final class TourDemo {
     let cover: UIImage?
     /// The song plays with sound, from the files that came with the app.
     let live: Bool
+    /// The made-up albums of the Gestures and Albums cards, on a silent model of their own.
+    let shelf: TourShelf
     private(set) var loaded = false
 
     private let mix: URL?
@@ -70,7 +72,8 @@ final class TourDemo {
         model = AppModel(engine: engine, mac: nil, lyrics: nil, analyzer: nil,
                          settings: defaults.map { AppSettings(defaults: $0) },
                          memory: SongMemoryStore(url: folder.appending(path: "memory.json")),
-                         voice: MyVoice(url: folder.appending(path: "voice.json")))
+                         voice: MyVoice(url: folder.appending(path: "voice.json")),
+                         library: Library(transient: true))
         // The instruments' levels only move while the dock is open.
         model.dockOpen = true
 
@@ -81,6 +84,7 @@ final class TourDemo {
         model.lyrics = .ready(lines: lines, credit: nil, estimated: false)
         let image = Bundle.main.url(forResource: "tour-demo-cover", withExtension: "jpg").flatMap { UIImage(contentsOfFile: $0.path) }
         cover = (live ? image : nil) ?? SongsEmpty.cover
+        shelf = TourShelf(demo: live ? song : nil, demoCover: cover)
         ui.cover = cover
         ui.glow = cover?.glowColors()
     }
@@ -133,6 +137,7 @@ final class TourDemo {
         (player.engine as? LiveEngine)?.shutDownForGood()
         try? FileManager.default.removeItem(at: folder)
         defaults?.removePersistentDomain(forName: Self.suite)
+        shelf.stop()
     }
 
     // MARK: Stems

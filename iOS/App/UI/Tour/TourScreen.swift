@@ -160,8 +160,8 @@ struct TourScreen: View {
                 case .tempo: TourTempoPiece(demo: demo, room: room)
                 case .instruments: TourInstrumentsPiece(demo: demo, room: room)
                 case .lyrics: TourLyricsPiece(demo: demo, room: room)
-                case .gestures: TourGesturesPiece(room: room)
-                case .albums: TourAlbumsPiece(demo: demo, room: room)
+                case .gestures: TourGesturesPiece(shelf: demo.shelf, room: room)
+                case .albums: TourAlbumsPiece(shelf: demo.shelf, room: room)
                 case .recordings: TourRecordingPiece(room: room)
                 case .songs, .models: EmptyView()
                 }

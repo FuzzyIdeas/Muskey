@@ -267,6 +267,10 @@ final class MockEngine: AudioEngine {
     func pause() {
         offset = currentTime
         start = nil
+        // Only a song that plays can end. The tour's silent player outlives its pauses, and a timer left running
+        // would fire for as long as the app runs.
+        endTimer?.invalidate()
+        endTimer = nil
         onChange?()
     }
 

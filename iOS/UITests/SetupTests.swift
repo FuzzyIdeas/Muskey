@@ -255,7 +255,9 @@ final class SetupTests: SongsFaceTestCase {
         record.swipeLeft()
         XCTAssertTrue(poll(3) { self.app.descendants(matching: .any)["tour-gesture.next"].value as? String == "Done" })
         record.swipeUp()
-        let heading = app.descendants(matching: .any)["tour-track-heading"]
+        // The name of the list, on its heading. The player under the tour has a list with the same identifier, so the one
+        // on the card is asked for.
+        let heading = app.descendants(matching: .any)["tour-page-gestures"].descendants(matching: .any)["tracksName"]
         XCTAssertTrue(heading.appears(within: 3))
         shot("tour-track-list")
         // The heading is short, so a swipe on it can end under the 40 points that close the list: drag a set distance

@@ -1,8 +1,9 @@
 import SwiftUI
 
 // The working pieces of the tour's cards. The key ring, the record, Tempo, Instruments and the lyrics are the player's
-// own views on the demo's model; the gestures, the albums and the recording are small stand-ins that answer the same
-// gestures as the screens that they show.
+// own views on the demo's model. The gestures and the albums are the player's record and track list and the vinyl
+// cabinet on made-up albums (TourShelf), and the recording is a small stand-in that answers the same taps as the
+// recording screen.
 
 /// The first card: the record in the ring of keys. A tap on it plays the song, which starts on the next card, so the tap
 /// turns to it as Next does. The ring's keys don't answer here.
@@ -156,202 +157,107 @@ struct TourRecord: View {
 
 // MARK: Gestures
 
-/// Songs of a made-up album, for the cards that show more than the demo song.
-struct TourAlbum: Identifiable {
-    let title: String
-    let artist: String
-    let songs: [String]
-    var cover: UIImage?
-
-    var id: String { title }
-
-    func image(side: CGFloat) -> UIImage { cover ?? MockCovers.cover(for: title, side: side) }
-
-    static let shelf: [TourAlbum] = [
-        TourAlbum(title: "Low Tide", artist: "Ada Vale", songs: ["Paper Lanterns", "Salt and Cedar", "Northbound", "Glass Orchard"]),
-        TourAlbum(title: "Field Notes", artist: "The Wending", songs: ["Copper Sky", "Small Hours", "Wireless"]),
-        TourAlbum(title: "Quiet Engines", artist: "Mira Os", songs: ["Harbour Lights", "Night Ferry", "Signal Fires"]),
-        TourAlbum(title: "Slow Rivers", artist: "June Harlow", songs: ["Morning Static", "Wide Water", "Lantern Road"]),
-        TourAlbum(title: "Paper Moons", artist: "Ola Brandt", songs: ["Half Light", "Tin Roof", "Long Way Home"]),
-        TourAlbum(title: "Night Drive", artist: "The Wending", songs: ["Exit Lights", "Sodium", "Overpass"]),
-    ]
-}
-
-/// The record's slides: left for the next song, up for the track list, and down on the list's heading for the record
-/// again. Each row ticks once its gesture was made.
+/// The player's record and track list on a made-up album: a slide left skips to the next song, a slide up turns the
+/// disc over to the album's tracks, and a slide down on the list's heading turns it back. The rows under it show one
+/// gesture at a time, and each one ticks once it was made.
 struct TourGesturesPiece: View {
+    let shelf: TourShelf
     let room: CGSize
+    @Environment(\.tourPageShown) private var shown
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var at = 0
-    @State private var drag: CGSize = .zero
-    @State private var listShown = false
-    @State private var listDrag: CGFloat = 0
-    @State private var done: Set<Move> = []
-    @State private var spin = RecordSpin(since: .now)
 
-    enum Move: CaseIterable { case next, list, close }
+    enum Move: Int, CaseIterable {
+        case next, list, close
 
-    private let album = TourAlbum.shelf[0]
+        var gesture: LocalizedStringKey {
+            switch self {
+            case .next: "Slide the record left"
+            case .list: "Flip the record up"
+            case .close: "Slide down on list header"
+            }
+        }
+
+        var result: LocalizedStringKey {
+            switch self {
+            case .next: "Skip to next song"
+            case .list: "Show the tracks"
+            case .close: "Hide the tracks"
+            }
+        }
+    }
+
+    /// The height of the rows once all three show, kept free from the start, so the disc stays still as they come in.
+    private static let rowsHeight: CGFloat = 3 * 48 + 2 * 4 + 20
+    /// The title and the artist under the disc, as the player shows them.
+    private static let titleHeight: CGFloat = 56
 
     var body: some View {
-        let rows: CGFloat = 3 * 52 + 20
-        let record = max(120, min(room.width * 0.6, room.height - rows - 70, 260))
-        VStack(spacing: 14) {
-            ZStack {
-                if listShown {
-                    trackList(width: min(room.width - 40, 360), height: record + 52)
-                        .offset(y: max(0, listDrag))
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else {
-                    VStack(spacing: 10) {
-                        recordView(size: record)
-                        VStack(spacing: 2) {
-                            Text(album.songs[at])
-                                .font(Theme.font(16, .bold))
-                                .foregroundStyle(Theme.ink)
-                            Text(album.artist)
-                                .font(Theme.font(14, .medium))
-                                .foregroundStyle(Theme.muted)
-                        }
-                        .lineLimit(1)
-                    }
-                    .transition(.opacity)
-                }
-            }
-            .frame(height: record + 52)
-            VStack(alignment: .leading, spacing: 4) {
-                row(.next, gesture: "Slide the record left", result: "Next song")
-                row(.list, gesture: "Slide the record up", result: "Show the track list")
-                row(.close, gesture: "Slide down on the heading", result: "Show the record")
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .frame(width: min(room.width - 40, 360))
-            .tourGlass(corner: 24)
+        let model = shelf.model
+        let ui = shelf.ui
+        let size = max(150, min(room.width - 48, room.height - Self.rowsHeight - Self.titleHeight - 32, 380))
+        VStack(spacing: 0) {
+            Disc(ui: ui, size: size)
+                .overlay { TourGestureHint(shelf: shelf, size: size * Disc.record) }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("tour-gesture-record")
+            SongTitle(ui: ui, place: .below)
+                .frame(width: min(room.width - 40, 360), height: Self.titleHeight)
+                .padding(.top, 6)
+            rows
+                .frame(height: Self.rowsHeight, alignment: .top)
+                .padding(.top, 12)
         }
         .frame(width: room.width, height: room.height)
+        .environment(model)
+        .task { await shelf.prepare() }
+        .onAppear {
+            // The card comes into view on the record, also after it was left turned over to the tracks.
+            if model.discFace != .record { model.discFace = .record }
+        }
+        .onChange(of: room.width, initial: true) { ui.reach = room.width / 2 }
+        .onChange(of: shown, initial: true) { shelf.turn(shown) }
+        .onChange(of: model.player.isPlaying, initial: true) { shelf.spin() }
+        .onChange(of: model.player.speed) { shelf.spin() }
+        .task(id: model.player.song?.id) { await shelf.songChanged() }
+        .onChange(of: model.player.song?.id) { old, new in
+            // A slide left, a double tap on the right of the record, or its Next song action.
+            if shown, old != nil, new != nil, model.discFace == .record { tick(.next) }
+        }
+        .onChange(of: model.discFace) { old, face in
+            guard shown else { return }
+            if face == .tracks { tick(.list) } else if old == .tracks, face == .record { tick(.close) }
+        }
     }
 
-    private func recordView(size: CGFloat) -> some View {
-        let next = (at + 1) % album.songs.count
-        return ZStack {
-            TourRecord(image: album.image(side: 300), size: size, spin: spin)
-                .offset(x: drag.width, y: min(0, drag.height))
-            if !reduceMotion, let move = Move.allCases.first(where: { !done.contains($0) }), move != .close {
-                TourFingerHint(move: move, size: size)
+    private var rows: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Move.allCases.prefix(shelf.gesturesShown), id: \.self) { move in
+                row(move)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -10)))
             }
         }
-        .contentShape(.circle)
-        .gesture(
-            DragGesture(minimumDistance: 8)
-                .onChanged { value in
-                    let dx = value.translation.width, dy = value.translation.height
-                    drag = abs(dx) > abs(dy) ? CGSize(width: dx, height: 0) : CGSize(width: 0, height: min(0, dy))
-                }
-                .onEnded { value in
-                    let dx = value.translation.width, dy = value.translation.height
-                    let px = value.predictedEndTranslation.width, py = value.predictedEndTranslation.height
-                    if abs(dx) > abs(dy), dx < -60 || px < -160 {
-                        skip(to: next, size: size, forward: true)
-                    } else if abs(dx) > abs(dy), dx > 60 || px > 160 {
-                        skip(to: (at - 1 + album.songs.count) % album.songs.count, size: size, forward: false)
-                    } else if abs(dy) > abs(dx), dy < -50 || py < -140 {
-                        Haptics.flip()
-                        drag = .zero
-                        withAnimation(.spring(duration: 0.35, bounce: 0)) { listShown = true }
-                        tick(.list)
-                    } else {
-                        withAnimation(.spring(duration: 0.3, bounce: 0.2)) { drag = .zero }
-                    }
-                }
-        )
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Record")
-        .accessibilityAction(named: "Next song") { skip(to: next, size: size, forward: true) }
-        .accessibilityAction(named: "Show the track list") {
-            withAnimation { listShown = true }
-            tick(.list)
-        }
-        .accessibilityIdentifier("tour-gesture-record")
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .frame(width: min(room.width - 40, 360))
+        .tourGlass(corner: 24)
     }
 
-    /// The record flies off the way the finger slid it, and the next one comes in from the other side.
-    private func skip(to target: Int, size: CGFloat, forward: Bool) {
-        Haptics.tick()
-        let away = (room.width + size) / 2 * (forward ? -1 : 1)
-        withAnimation(.easeIn(duration: 0.18)) { drag = CGSize(width: away, height: 0) }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(180))
-            at = target
-            drag = CGSize(width: -away, height: 0)
-            withAnimation(.spring(duration: 0.4, bounce: 0.1)) { drag = .zero }
-        }
-        if forward { tick(.next) }
-    }
-
+    /// The gesture that the rows ask for was made: its row ticks, and the next row comes in a moment later. A gesture
+    /// made before its row shows doesn't count, so the rows tick in their order.
     private func tick(_ move: Move) {
-        withAnimation(.snappy(duration: 0.25)) { _ = done.insert(move) }
-    }
-
-    private func trackList(width: CGFloat, height: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(spacing: 8) {
-                Capsule().fill(Theme.ink.opacity(0.3)).frame(width: 36, height: 5)
-                VStack(spacing: 2) {
-                    Text(album.title).font(Theme.font(17, .bold)).foregroundStyle(Theme.ink)
-                    Text(album.artist).font(Theme.font(13, .medium)).foregroundStyle(Theme.muted)
-                }
+        guard shelf.gesturesDone == move.rawValue else { return }
+        withAnimation(.snappy(duration: 0.25)) { shelf.gesturesDone += 1 }
+        guard shelf.gesturesShown < Move.allCases.count else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.4, bounce: 0)) {
+                shelf.gesturesShown = max(shelf.gesturesShown, min(Move.allCases.count, shelf.gesturesDone + 1))
             }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 8)
-            .padding(.bottom, 12)
-            .contentShape(.rect)
-            .gesture(
-                DragGesture(minimumDistance: 6)
-                    .onChanged { listDrag = $0.translation.height }
-                    .onEnded { value in
-                        if value.translation.height > 40 || value.predictedEndTranslation.height > 120 {
-                            Haptics.flip()
-                            withAnimation(.spring(duration: 0.35, bounce: 0)) {
-                                listShown = false
-                                listDrag = 0
-                            }
-                            tick(.close)
-                        } else {
-                            withAnimation(.spring(duration: 0.3, bounce: 0.2)) { listDrag = 0 }
-                        }
-                    }
-            )
-            .accessibilityElement(children: .combine)
-            .accessibilityAction(named: "Show the record") {
-                withAnimation { listShown = false }
-                tick(.close)
-            }
-            .accessibilityIdentifier("tour-track-heading")
-            ForEach(Array(album.songs.enumerated()), id: \.offset) { i, title in
-                HStack(spacing: 12) {
-                    Text("\(i + 1)")
-                        .font(Theme.font(13, .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(Theme.muted)
-                        .frame(width: 14)
-                    Text(title)
-                        .font(Theme.font(15, i == at ? .bold : .medium))
-                        .foregroundStyle(i == at ? Theme.honeyText : Theme.ink)
-                        .lineLimit(1)
-                    Spacer()
-                }
-                .padding(.horizontal, 18)
-                .frame(height: 40)
-            }
-            Spacer(minLength: 0)
         }
-        .frame(width: width, height: height)
-        .tourGlass(corner: 26)
     }
 
-    private func row(_ move: Move, gesture: String, result: String) -> some View {
-        let ticked = done.contains(move)
+    private func row(_ move: Move) -> some View {
+        let ticked = shelf.gesturesDone > move.rawValue
         return HStack(spacing: 12) {
             ZStack {
                 Circle()
@@ -365,10 +271,10 @@ struct TourGesturesPiece: View {
             }
             .frame(width: 22, height: 22)
             VStack(alignment: .leading, spacing: 1) {
-                Text(gesture)
+                Text(move.gesture)
                     .font(Theme.font(15, .semibold))
                     .foregroundStyle(Theme.ink)
-                Text(result)
+                Text(move.result)
                     .font(Theme.font(13, .medium))
                     .foregroundStyle(Theme.muted)
             }
@@ -380,6 +286,28 @@ struct TourGesturesPiece: View {
         .accessibilityElement(children: .combine)
         .accessibilityValue(ticked ? "Done" : "")
         .accessibilityIdentifier("tour-gesture.\(move)")
+    }
+}
+
+/// The fingertip over the record for the gesture that the rows ask for, while nothing else moves the record. The list's
+/// heading has none, since the list is all that shows then.
+private struct TourGestureHint: View {
+    let shelf: TourShelf
+    let size: CGFloat
+    @Environment(\.tourPageShown) private var shown
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let ui = shelf.ui
+        let still = ui.flight == nil && !ui.recordRaised && shelf.model.discFace == .record
+        ZStack {
+            if shown, !reduceMotion, still, let move = TourGesturesPiece.Move(rawValue: shelf.gesturesDone), move != .close {
+                TourFingerHint(move: move, size: size)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: still)
+        .allowsHitTesting(false)
     }
 }
 
@@ -410,149 +338,72 @@ private struct TourFingerHint: View {
 
 // MARK: Albums
 
-/// The vinyl cabinet's riffle: the sleeve in the middle lies flat and the others fold back above and below it. A slide
-/// up or down riffles through them, a swipe sideways on the front cover turns it over to its songs, and a tap plays it.
+/// The app's vinyl cabinet on the made-up albums: a slide up or down riffles through them, a swipe sideways on the front
+/// cover turns it over to its tracks, and a tap plays it. The album plays on the shelf's silent model, so a play glyph
+/// over the cover shows the tap instead of the player that the app turns to.
 struct TourAlbumsPiece: View {
-    let demo: TourDemo
+    let shelf: TourShelf
     let room: CGSize
-    @State private var at: Double = 0
-    @State private var start: Double?
-    @State private var flipped = false
-    @State private var played: String?
-
-    private var albums: [TourAlbum] {
-        var albums = TourAlbum.shelf
-        // The demo song's album leads, with its own cover, when the song came with the app.
-        if demo.live { albums.insert(TourAlbum(title: demo.song.album, artist: demo.song.artist, songs: [demo.song.title], cover: demo.cover), at: 0) }
-        return albums
-    }
+    /// The play glyph that shows after a tap, by the count of taps, so that each one shows it again.
+    @State private var played: Int?
+    @State private var plays = 0
 
     var body: some View {
-        let albums = albums
-        let side = max(120, min(room.width * 0.62, room.height * 0.5, 280))
-        let front = min(albums.count - 1, max(0, Int(at.rounded())))
-        VStack(spacing: 14) {
-            ZStack {
-                ForEach(Array(albums.enumerated()), id: \.element.id) { i, album in
-                    sleeve(album, index: i, side: side, front: front)
-                }
+        SongsSleeveFlow(albums: shelf.albums, state: shelf.state, edgeBlur: false)
+            .frame(width: room.width, height: room.height)
+            // The stacks fade out toward the card's top and bottom, which aren't the screen's edges that the app blurs.
+            .mask {
+                LinearGradient(stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .black, location: 0.12),
+                    .init(color: .black, location: 0.88),
+                    .init(color: .clear, location: 1),
+                ], startPoint: .top, endPoint: .bottom)
             }
-            .frame(width: room.width, height: room.height - 60)
-            .contentShape(.rect)
-            .gesture(
-                DragGesture(minimumDistance: 8)
-                    .onChanged { value in
-                        guard abs(value.translation.height) > abs(value.translation.width) else { return }
-                        if start == nil {
-                            start = at
-                            if flipped { withAnimation(.snappy) { flipped = false } }
-                        }
-                        at = min(Double(albums.count - 1), max(0, (start ?? at) - value.translation.height / 70))
-                    }
-                    .onEnded { value in
-                        defer { start = nil }
-                        let dx = value.translation.width, dy = value.translation.height
-                        if start == nil, abs(dx) > abs(dy), abs(dx) > 40 || abs(value.predictedEndTranslation.width) > 120 {
-                            Haptics.flip()
-                            withAnimation(.spring(duration: 0.45, bounce: 0)) { flipped.toggle() }
-                            return
-                        }
-                        let target = ((start ?? at) - value.predictedEndTranslation.height / 70).rounded()
-                        let landed = min(Double(albums.count - 1), max(0, target))
-                        if Int(landed) != front { Haptics.tick() }
-                        withAnimation(.spring(duration: 0.4, bounce: 0)) { at = landed }
-                    }
-            )
-            VStack(spacing: 2) {
-                Text(albums[front].title)
-                    .font(Theme.font(16, .bold))
-                    .foregroundStyle(Theme.ink)
-                Text(albums[front].artist)
-                    .font(Theme.font(14, .medium))
-                    .foregroundStyle(Theme.muted)
+            .overlay { playGlyph }
+            .environment(shelf.model)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("tour-albums")
+            .task { await shelf.prepare() }
+            .onChange(of: shelf.model.face) { _, face in
+                // A tap that plays an album, or a song on its back, turns the app's songs face to the player.
+                guard face == .player else { return }
+                shelf.model.face = .songs
+                showPlayed()
             }
-            .lineLimit(1)
-            .frame(height: 46)
-        }
-        .frame(width: room.width, height: room.height)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("tour-albums")
+            .onChange(of: shelf.state.expandedAlbumID) { _, id in
+                // A long press opens the album's songs in a sheet of the songs face, which the tour doesn't have.
+                if id != nil { shelf.state.expandedAlbumID = nil }
+            }
     }
 
-    private func sleeve(_ album: TourAlbum, index: Int, side: CGFloat, front: Int) -> some View {
-        let d = Double(index) - at
-        let near = min(1, abs(d))
-        let sign: Double = d < 0 ? -1 : 1
-        let y = abs(d) <= 1 ? d * (side * 0.5 + 12) : sign * (side * 0.5 + 12 + (abs(d) - 1) * 20)
-        let isFront = index == front
-        let turned = isFront && flipped
+    private var playGlyph: some View {
+        let side = max(64, min(96, min(room.width - 24, room.height * 0.62) * 0.3))
         return ZStack {
-            Image(uiImage: album.image(side: 400))
-                .resizable()
-                .scaledToFill()
-                .frame(width: side, height: side)
-                .clipShape(.rect(cornerRadius: 5, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(.white.opacity(0.22), lineWidth: 0.75))
-                .overlay {
-                    if played == album.id, isFront {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: side * 0.16, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(side * 0.08)
-                            .background(.black.opacity(0.35), in: .circle)
-                            .transition(.scale.combined(with: .opacity))
-                    }
-                }
-                .opacity(turned ? 0 : 1)
-            back(album, side: side)
-                .opacity(turned ? 1 : 0)
-                .rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
-        }
-        .rotation3DEffect(.degrees(turned ? 180 : 0), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
-        .shadow(color: Theme.shadow, radius: 12, y: 8)
-        .brightness(-0.28 * near)
-        .rotation3DEffect(.degrees(-sign * 68 * near), axis: (x: 1, y: 0, z: 0), perspective: 0.6)
-        .offset(y: y)
-        .zIndex(-abs(d))
-        .opacity(abs(d) > 5 ? 0 : 1)
-        .onTapGesture {
-            guard isFront else {
-                withAnimation(.spring(duration: 0.4, bounce: 0)) { at = Double(index) }
-                return
-            }
-            Haptics.tap()
-            withAnimation(.snappy) { played = album.id }
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(1.2))
-                withAnimation(.easeOut) { if played == album.id { played = nil } }
+            if let played {
+                Image(systemName: "play.fill")
+                    .font(.system(size: side * 0.4, weight: .bold))
+                    .foregroundStyle(.white)
+                    .offset(x: side * 0.03)
+                    .frame(width: side, height: side)
+                    .background(.black.opacity(0.4), in: .circle)
+                    .id(played)
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(album.title)
-        .accessibilityHidden(abs(d) > 0.5)
-        .accessibilityAction(named: "Songs") { withAnimation { flipped.toggle() } }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
-    /// The back of the sleeve: the album's songs.
-    private func back(_ album: TourAlbum, side: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: side * 0.035) {
-            Text(album.title)
-                .font(Theme.font(max(13, side * 0.07), .bold))
-                .foregroundStyle(Theme.ink)
-            ForEach(Array(album.songs.enumerated()), id: \.offset) { i, title in
-                HStack(spacing: 8) {
-                    Text("\(i + 1)").monospacedDigit().foregroundStyle(Theme.muted)
-                    Text(title).foregroundStyle(Theme.ink)
-                }
-                .font(Theme.font(max(12, side * 0.055), .medium))
-                .lineLimit(1)
-            }
-            Spacer(minLength: 0)
+    private func showPlayed() {
+        Haptics.tap()
+        plays += 1
+        let id = plays
+        withAnimation(.snappy(duration: 0.25)) { played = id }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.1))
+            if played == id { withAnimation(.easeOut(duration: 0.3)) { played = nil } }
         }
-        .padding(side * 0.08)
-        .frame(width: side, height: side, alignment: .topLeading)
-        .background(Theme.card, in: .rect(cornerRadius: 5, style: .continuous))
-        .accessibilityIdentifier("tour-sleeve-back")
     }
 }
 

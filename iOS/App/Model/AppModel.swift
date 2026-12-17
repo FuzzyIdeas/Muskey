@@ -198,26 +198,26 @@ final class Library {
     /// the songs that were downloaded one at a time before it and have no number of their own.
     var trackHints: [String: [String: Int]] = [:] {
         didSet {
-            UserDefaults.standard.set(trackHints, forKey: "albumTrackHints")
+            if !transient { UserDefaults.standard.set(trackHints, forKey: "albumTrackHints") }
             songsChanged()
         }
     }
     /// What the last scan read from each file of the Muskey folder, by path.
     @ObservationIgnored private var index: [String: ScannedFile]?
     /// Ids of recently played songs, newest first.
-    var recentIDs: [String] = [] { didSet { UserDefaults.standard.set(recentIDs, forKey: "recents") } }
+    var recentIDs: [String] = [] { didSet { if !transient { UserDefaults.standard.set(recentIDs, forKey: "recents") } } }
     /// How many songs of each album started playing, by album id, counted on this iPhone.
-    var albumPlays: [String: Int] = [:] { didSet { UserDefaults.standard.set(albumPlays, forKey: "albumPlays") } }
+    var albumPlays: [String: Int] = [:] { didSet { if !transient { UserDefaults.standard.set(albumPlays, forKey: "albumPlays") } } }
     /// When each album played last and its plays counted with less weight the older they are, as `[score, last]` with
     /// the score as it was at `last` (seconds since 1970), for the Smart order.
     @ObservationIgnored var albumPlayTimes: [String: [Double]] = [:] {
-        didSet { UserDefaults.standard.set(albumPlayTimes, forKey: "albumPlayTimes") }
+        didSet { if !transient { UserDefaults.standard.set(albumPlayTimes, forKey: "albumPlayTimes") } }
     }
     /// The albums put on the top shelf or taken off it, by album id: when each was put there (seconds since 1970), or 0
     /// for an album taken off. A saved recording's album is on the shelf until it is taken off.
-    var topShelf: [String: Double] = [:] { didSet { UserDefaults.standard.set(topShelf, forKey: "topShelf") } }
+    var topShelf: [String: Double] = [:] { didSet { if !transient { UserDefaults.standard.set(topShelf, forKey: "topShelf") } } }
     /// Ids in the Queue, in play order.
-    var queueIDs: [String] = [] { didSet { UserDefaults.standard.set(queueIDs, forKey: "queue") } }
+    var queueIDs: [String] = [] { didSet { if !transient { UserDefaults.standard.set(queueIDs, forKey: "queue") } } }
     var scanning = false
     /// Bumped each time the songs change, for lists that keep what they found among them until they do.
     private(set) var generation = 0
@@ -236,7 +236,13 @@ final class Library {
         return artists
     }
 
-    init() {
+    /// A library of songs made up for the tour. It starts empty, keeps Recents, the Queue, the plays, the top shelf and
+    /// the track hints in memory only, and looks up no genres for its made-up artists.
+    let transient: Bool
+
+    init(transient: Bool = false) {
+        self.transient = transient
+        guard !transient else { return }
         recentIDs = UserDefaults.standard.stringArray(forKey: "recents") ?? []
         albumPlays = UserDefaults.standard.dictionary(forKey: "albumPlays") as? [String: Int] ?? [:]
         albumPlayTimes = UserDefaults.standard.dictionary(forKey: "albumPlayTimes") as? [String: [Double]] ?? [:]
@@ -282,6 +288,7 @@ final class Library {
         artists = Self.artists(of: hidden.isEmpty ? shown : shown.filter { !hides($0) }, shelves: shelves, hints: trackHints)
         generation += 1
         // The genres of new artists, for the Smart order's albums like the music played lately.
+        guard !transient else { return }
         let names = artists.flatMap(\.albums).filter { !$0.untagged }.map(\.artist)
         Task { @MainActor in
             // Artists that came with a picture give their Singles and Live songs without cover art a cover.
@@ -1468,10 +1475,11 @@ final class AppModel {
 
     init(engine: AudioEngine, mac: MacService?, lyrics: LyricsService?, analyzer: SongAnalyzer?,
          models: ModelStore? = nil, recorder: MicRecorder? = nil, studio: RecordingStudio? = nil, notes: NotesTranscriber? = nil,
-         settings: AppSettings? = nil, memory: SongMemoryStore? = nil, voice: MyVoice? = nil, links: PhoneLinkService? = nil) {
+         settings: AppSettings? = nil, memory: SongMemoryStore? = nil, voice: MyVoice? = nil, links: PhoneLinkService? = nil,
+         library given: Library? = nil) {
         self.settings = settings ?? AppSettings()
         self.voice = voice ?? MyVoice()
-        library = Library()
+        library = given ?? Library()
         library.hidden = HiddenSet(self.settings.hidden)
         player = Player(engine: engine, library: library, memory: memory ?? SongMemoryStore())
         self.mac = mac

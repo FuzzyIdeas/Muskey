@@ -52,6 +52,8 @@ final class PlayerUI {
     @ObservationIgnored private var armed = false
     /// A finger slides the record down, and the lyrics peek in from above (`LyricsPull`).
     var pull = LyricsPull()
+    /// A slide down on the record brings the lyrics. Off on the tour's Gestures card, whose made-up songs have none.
+    @ObservationIgnored var slideOpensLyrics = true
     /// Counts the changes to the slide down, so that a pause that ends one only ends the one that it was started for.
     @ObservationIgnored private var pullRun = 0
     /// A finger slides the record sideways or down, or it springs back after one, so it is drawn over the ring.
@@ -119,6 +121,7 @@ final class PlayerUI {
     /// rail shows the lyrics already. The record only follows a finger that slides it down where the slide does
     /// something, so this answers both.
     func slideDown(of model: AppModel, pad: PadPlayer?) -> SlideDown? {
+        guard slideOpensLyrics else { return nil }
         guard pad?.lyricsBeside == true else {
             return model.player.song != nil && model.discFace != .lyrics ? .disc : nil
         }
