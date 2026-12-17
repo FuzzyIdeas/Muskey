@@ -369,7 +369,7 @@ struct TourCardText {
         switch page {
         case .welcome:
             TourCardText(title: "Muskey", line: "Play any song in your key",
-                         hint: TourHintText(text: "Sound will play on the next screen for demo purposes", symbol: "speaker.wave.2.fill",
+                         hint: TourHintText(text: "Sound will play on the next screen", symbol: "speaker.wave.2.fill",
                                             tint: Theme.redText))
         case .key:
             TourCardText(title: "Key", line: "Tap a key on the ring to pitch the song",
