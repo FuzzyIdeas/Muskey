@@ -67,7 +67,14 @@ final class LiveEngine: AudioEngine {
     let playhead = Playhead()
     let output: Output
     private var engine: AVAudioEngine?
-    private var outputVolume: Float = 1
+    private var outputVolume: Float = LiveEngine.silent ? 0 : 1
+    /// A Debug build launched with `MUSKEY_SILENT_OUTPUT=1` in its environment plays every song at volume 0, with all
+    /// of the work behind it still done, so a performance test in the simulator stays quiet on the Mac that runs it.
+    #if DEBUG
+        nonisolated static let silent = ProcessInfo.processInfo.environment["MUSKEY_SILENT_OUTPUT"] == "1"
+    #else
+        nonisolated static let silent = false
+    #endif
     private(set) var song: SongBuffer? {
         // The scale of the waveform is kept by the song's identity, which a later song can take over.
         didSet { if song !== oldValue { waveScale = nil } }
@@ -695,7 +702,7 @@ final class LiveEngine: AudioEngine {
     }
 
     func setOutputVolume(_ volume: Float) {
-        outputVolume = max(0, min(1, volume))
+        outputVolume = Self.silent ? 0 : max(0, min(1, volume))
         engine?.mainMixerNode.outputVolume = outputVolume
     }
 
