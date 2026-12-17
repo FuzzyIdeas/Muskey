@@ -1,6 +1,6 @@
 import XCTest
 
-/// Sync with Playlist on the page of Road Trip, a mock album made from a YouTube playlist (`--playlist-sync`).
+/// Sync from YouTube Playlist on the page of Road Trip, a mock album made from a YouTube playlist (`--playlist-sync`).
 final class PlaylistSyncButtonTests: SongsFaceTestCase {
     /// The More menu turns sync on, and the Sync button shows beside the artist.
     func testSyncWithPlaylistTurnsOnFromTheMoreMenu() {
@@ -11,7 +11,7 @@ final class PlaylistSyncButtonTests: SongsFaceTestCase {
         more.tap()
         // A toggle in a menu shows as a button or a switch, and keeps its label but not always its identifier.
         let toggle = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier == 'album-playlist-sync' OR label == 'Sync with Playlist'")).firstMatch
+            .matching(NSPredicate(format: "identifier == 'album-playlist-sync' OR label == 'Sync from YouTube Playlist'")).firstMatch
         XCTAssertTrue(toggle.appears(within: 3))
         shot("playlist-sync-menu")
         toggle.tap()
@@ -57,7 +57,7 @@ final class PlaylistSyncButtonTests: SongsFaceTestCase {
         XCTAssertTrue(app.buttons["album-sync"].exists)
     }
 
-    /// A pasted playlist offers Sync with Playlist under its head, before Add Album and while its songs download.
+    /// A pasted playlist offers Sync from YouTube Playlist under its head, before Add Album and while its songs download.
     func testAPastedPlaylistOffersSyncWhileItDownloads() {
         #if !APPSTORE
             launch("songs", ["--album-holds"])

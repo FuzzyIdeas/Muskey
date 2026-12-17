@@ -6453,29 +6453,37 @@
         drawSync?.();
     }
 
-    /** Sync with Playlist under a playlist's head, with a Sync button before its switch while it is on. The songs added
-     * to the playlist later download into the album that Add Album made. */
+    /** Sync from YouTube Playlist under a playlist's head, with a Sync button before its switch while it is on. The
+     * songs added to the playlist later download into the album that Add Album made. */
     function playlistSync(link, title, place) {
         const row = document.createElement("div");
         row.className = "row switch-row link-sync";
         row.id = "link-sync";
+        const text = document.createElement("span");
+        text.className = "grow";
         const label = document.createElement("span");
-        label.className = "grow row-label";
+        label.className = "row-label";
         label.id = "link-sync-label";
-        label.textContent = "Sync with Playlist";
+        label.textContent = "Sync from YouTube Playlist";
+        const sub = document.createElement("span");
+        sub.className = "row-sub";
+        sub.id = "link-sync-sub";
+        sub.textContent = "Periodically check and download new songs added to this playlist on YouTube";
+        text.append(label, sub);
         const toggle = document.createElement("button");
         toggle.className = "switch";
         toggle.id = "link-sync-switch";
         toggle.setAttribute("role", "switch");
         toggle.setAttribute("aria-labelledby", label.id);
-        row.append(label, toggle);
+        toggle.setAttribute("aria-describedby", sub.id);
+        row.append(text, toggle);
         const error = document.createElement("div");
         error.className = "error-line";
         error.hidden = true;
         const now = document.createElement("button");
         now.className = "button compact";
         now.id = "link-sync-now";
-        now.setAttribute("aria-label", "Sync with Playlist");
+        now.setAttribute("aria-label", "Sync from YouTube Playlist");
         const nowLabel = document.createElement("span");
         nowLabel.className = "label-text";
         nowLabel.textContent = "Sync";

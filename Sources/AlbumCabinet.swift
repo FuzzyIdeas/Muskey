@@ -924,7 +924,7 @@ struct LibraryArtist: Identifiable, Equatable {
         {
             let syncer = PlaylistSyncer.shared
             menu.addItem(.separator())
-            item("Sync with Playlist", #selector(CabinetMenuTarget.toggleSync))
+            item("Sync from YouTube Playlist", #selector(CabinetMenuTarget.toggleSync))
             menu.items.last?.state = syncer.playlist(link) != nil ? .on : .off
             if syncer.playlist(link) != nil {
                 item("Sync Now", #selector(CabinetMenuTarget.syncNow))

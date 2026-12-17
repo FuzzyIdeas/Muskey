@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The symbol of Sync with Playlist, on its toggles and on the Sync button.
+/// The symbol of Sync from YouTube Playlist, on its toggles and on the Sync button.
 let playlistSyncSymbol = "arrow.triangle.2.circlepath"
 
 /// The Sync button beside the artist's name on the page of an album that syncs with its playlist. The symbol turns
@@ -19,7 +19,7 @@ struct SongsPlaylistSyncButton: View {
             HStack(spacing: 8) {
                 Button { state.syncPlaylist(album) } label: { label(activity, failed: failed) }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Sync with Playlist")
+                    .accessibilityLabel("Sync from YouTube Playlist")
                     .accessibilityValue(value(activity))
                     .accessibilityIdentifier("album-sync")
                     .overlay(alignment: .topTrailing) {
@@ -78,7 +78,8 @@ struct SongsPlaylistSyncButton: View {
     }
 }
 
-/// Sync with Playlist in the More menu of an album made from a playlist whose songs change, while its songs sit in one
+/// Sync from YouTube Playlist in the More menu of an album made from a playlist whose songs change, while its songs sit
+/// in one
 /// folder of the Muskey folder.
 struct SongsPlaylistSyncToggle: View {
     let album: Album
@@ -87,23 +88,35 @@ struct SongsPlaylistSyncToggle: View {
     var body: some View {
         if album.playlistLink != nil, album.muskeyFolder != nil {
             Toggle(isOn: Binding(get: { PlaylistSyncs.shared.playlist(for: album) != nil }, set: { state.setPlaylistSync(album, on: $0) })) {
-                Label("Sync with Playlist", systemImage: playlistSyncSymbol)
+                Label("Sync from YouTube Playlist", systemImage: playlistSyncSymbol)
             }
             .accessibilityIdentifier("album-playlist-sync")
         }
     }
 }
 
-/// Sync with Playlist under a pasted playlist's head, which turns sync on for the album that Add Album makes of it.
+/// Sync from YouTube Playlist under a pasted playlist's head, which turns sync on for the album that Add Album makes of it.
 struct SongsLinkSyncRow: View {
     let url: URL
     let state: SongsState
 
     var body: some View {
         Toggle(isOn: Binding(get: { state.linkSyncs(url) }, set: { state.setLinkSync(url, on: $0) })) {
-            Label("Sync with Playlist", systemImage: playlistSyncSymbol)
-                .font(Theme.font(15, .semibold))
-                .foregroundStyle(Theme.ink)
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Sync from YouTube Playlist")
+                        .font(Theme.font(15, .semibold))
+                        .foregroundStyle(Theme.ink)
+                    Text("Periodically check and download new songs added to this playlist on YouTube")
+                        .font(Theme.font(13))
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } icon: {
+                Image(systemName: playlistSyncSymbol)
+                    .font(Theme.font(15, .semibold))
+                    .foregroundStyle(Theme.ink)
+            }
         }
         .tint(Theme.honeyText)
         .frame(minHeight: 44)

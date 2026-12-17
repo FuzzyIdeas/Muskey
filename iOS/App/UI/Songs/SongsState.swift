@@ -229,7 +229,7 @@ final class SongsState {
     var addingAlbum: AlbumAdding? {
         didSet { if addingAlbum != oldValue { keepAlbum(oldValue) } }
     }
-    /// Playlist links whose Sync with Playlist was turned on in the link row before the album was added.
+    /// Playlist links whose Sync from YouTube Playlist was turned on in the link row before the album was added.
     var syncOnAdd: Set<URL> = []
     /// The album that the grid or the vinyl cabinet brings into view next, after it was added.
     var revealAlbumID: String?
@@ -1013,7 +1013,7 @@ final class SongsState {
     }
 
     /// The pill's tap: a song of the library plays and another song downloads, which plays only while nothing else
-    /// plays. A list opens in Add a Link, where Sync with Playlist can be turned on before Add Album.
+    /// plays. A list opens in Add a Link, where Sync from YouTube Playlist can be turned on before Add Album.
     func downloadCopied() {
         guard var copied = copiedLink else { return }
         guard let song = copied.details.song else { return openCopied() }
@@ -1596,12 +1596,12 @@ final class SongsState {
 
     // MARK: Synced playlist albums
 
-    /// The link row's Sync with Playlist: on for an album that syncs, and for one that will once Add Album added it.
+    /// The link row's Sync from YouTube Playlist: on for an album that syncs, and for one that will once Add Album added it.
     func linkSyncs(_ url: URL) -> Bool {
         syncOnAdd.contains(url) || PlaylistSyncs.shared.playlist(link: url.absoluteString) != nil
     }
 
-    /// The link row's Sync with Playlist: sync turns on for the album once it is added, or at once after it was. An album
+    /// The link row's Sync from YouTube Playlist: sync turns on for the album once it is added, or at once after it was. An album
     /// that an earlier add made of the playlist, also before Muskey last quit, syncs at once as from its More menu.
     func setLinkSync(_ url: URL, on: Bool) {
         Haptics.tick()
@@ -1634,7 +1634,7 @@ final class SongsState {
         PlaylistSyncs.shared.turnOn(link: url.absoluteString, album: album, artist: status.artist ?? "", folder: folder)
     }
 
-    /// Sync with Playlist in an album's More menu.
+    /// Sync from YouTube Playlist in an album's More menu.
     func setPlaylistSync(_ album: Album, on: Bool) {
         Haptics.tick()
         let syncs = PlaylistSyncs.shared

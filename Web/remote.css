@@ -231,7 +231,7 @@ html.offline #output-button.phone { color: var(--failed); background: color-mix(
 .switch[aria-checked="true"] { background: var(--honey); }
 .switch[aria-checked="true"]::after { transform: translateX(20px); }
 .switch:disabled { opacity: 0.45; }
-/* Sync with Playlist under a pasted playlist: its Sync button sits before the switch. */
+/* Sync from YouTube Playlist under a pasted playlist: its Sync button sits before the switch. */
 .link-sync { gap: 10px; }
 /* Noiseblend integration: what it sends and what it turns on, under its switch, dimmed while it is off. */
 .noiseblend-card { margin-top: 20px; }

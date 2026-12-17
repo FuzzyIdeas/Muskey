@@ -97,7 +97,7 @@ final class PlaylistSyncs {
 
     // MARK: Sync on and off
 
-    /// Sync with Playlist turned on: the album is kept on the iPhone at once, and the Mac, which syncs it at once, is
+    /// Sync from YouTube Playlist turned on: the album is kept on the iPhone at once, and the Mac, which syncs it at once, is
     /// told. While no Mac answers, the iPhone checks it.
     func turnOn(link: String, album: String, artist: String, folder: String) {
         guard PlaylistFeed.playlistID(of: link) != nil, !folder.isEmpty else { return }
@@ -107,7 +107,7 @@ final class PlaylistSyncs {
         Task { _ = await run(link) { await self.firstSync(link) } }
     }
 
-    /// Sync with Playlist in an album's More menu. The names come from the tags of the album's first file, because
+    /// Sync from YouTube Playlist in an album's More menu. The names come from the tags of the album's first file, because
     /// the library lists an album of several artists under each song's artist, and its new songs need the album
     /// artist that its files have.
     func turnOn(_ album: Album) {
@@ -125,7 +125,7 @@ final class PlaylistSyncs {
         return try? await TagEdit.read(file)
     }
 
-    /// Sync with Playlist turned off: a sync that runs on the iPhone stops, and the Mac is told.
+    /// Sync from YouTube Playlist turned off: a sync that runs on the iPhone stops, and the Mac is told.
     func turnOff(_ link: String) {
         running[link]?.cancel()
         store.turnOff(link)
@@ -475,7 +475,7 @@ extension Album {
         return folder
     }
 
-    /// The playlist that Sync with Playlist syncs the album with: the link that its songs keep as their album's, when
+    /// The playlist that Sync from YouTube Playlist syncs the album with: the link that its songs keep as their album's, when
     /// it is a playlist whose songs change.
     var playlistLink: String? {
         guard let link = sourceLink, PlaylistFeed.playlistID(of: link) != nil else { return nil }
