@@ -215,6 +215,9 @@ targets:
       - path: App/Model/RecordingActivityAttributes.swift
       - path: App/Recording/RecordingActivityIntent.swift
       - path: App/Recording/RecordingStartIntent.swift
+      # The accurate separation's activity on a paired Mac, and the intents of its Stop and Resume buttons.
+      - path: App/Model/SeparationActivityAttributes.swift
+      - path: App/Mac/SeparationActivityIntent.swift
     settings:
       base:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) MUSKEY_LIVE_EXTENSION

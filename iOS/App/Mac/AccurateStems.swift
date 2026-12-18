@@ -105,7 +105,10 @@ extension MacLink {
 /// Run More Accurate Stem Separation on the iPhone and iPad. A paired Mac separates one song with its accurate model
 /// into twelve instruments and Other, which takes 10 to 30 minutes, in a process of its own that goes on after Muskey
 /// quits on either device. The iPhone keeps what it asked for between launches, asks the Mac how it goes while the app
-/// is open, and downloads the stems once they are done. From then on they play in place of the live stems for that song.
+/// runs (in front, in the background while a song plays, and in the background refresh that iOS gives it), and
+/// downloads the stems once they are done. From then on they play in place of the live stems for that song. The
+/// separation shows in the player of its song, in a pill on the songs face, and in a Live Activity
+/// (`SeparationActivity`) on the Lock Screen and in the Dynamic Island.
 @MainActor @Observable
 final class AccurateStems {
     /// What a Mac said last about the accurate separation.
@@ -166,7 +169,7 @@ final class AccurateStems {
     weak var model: AppModel?
     private(set) var macs: [String: MacState] = [:]
     private(set) var request: Request? { didSet { if request != oldValue { save() } } }
-    private(set) var phase: Phase?
+    private(set) var phase: Phase? { didSet { if phase != oldValue { SeparationActivity.shared.sync(self) } } }
     /// The Mac didn't answer the last question about the separation.
     private(set) var unreachable = false
     @ObservationIgnored private var poller: Task<Void, Never>?
@@ -193,13 +196,25 @@ final class AccurateStems {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if let song = self.model?.player.song { self.refresh(for: song, force: true) }
+                // An activity that iOS refused while the app was in the background starts now.
+                SeparationActivity.shared.sync(self)
                 self.poll()
             }
         }
+        SeparationActivity.shared.attach(self)
         poll()
     }
 
     private var link: MacLink? { model?.macLink }
+
+    /// The Mac that separates the song that was asked for.
+    var requestMac: MacInfo? { request.flatMap { request in link?.macs.first { $0.id == request.macID } } }
+
+    /// The song that was asked for, from the library, for the songs face's pill and its tap.
+    var requestSong: Song? {
+        guard let request, let library = model?.library else { return nil }
+        return library.song(id: request.songID) ?? library.allSongs.first { $0.memoryKey == request.memoryKey }
+    }
 
     /// The song's tags changed, which changes its id and key: the separation that runs for it keeps showing, and its
     /// stems are kept under the new key.
@@ -330,6 +345,7 @@ final class AccurateStems {
         let entry = link.libraryEntry(of: song, on: mac.id, hash: song.contentHash)
         var request = Request(macID: mac.id, songID: song.id, memoryKey: song.memoryKey, title: song.title, macSong: entry?.id,
                               hash: entry == nil ? song.contentHash : nil)
+        SeparationActivity.shared.began()
         self.request = request
         phase = .separating(progress: 0, secondsLeft: nil)
         unreachable = false
@@ -384,22 +400,25 @@ final class AccurateStems {
         }
     }
 
-    /// Retry after a failure, or after the Mac was busy.
+    /// Retry after a failure, or after the Mac was busy: from the player of the song, or from the songs face's pill
+    /// while another song plays.
     func retry() {
-        guard let request, let song = model?.player.song, request.songID == song.id || request.memoryKey == song.memoryKey,
-              let mac = link?.macs.first(where: { $0.id == request.macID }) ?? mac(for: song)
-        else { return }
+        guard let request else { return }
+        let playing = model?.player.song.flatMap { $0.id == request.songID || $0.memoryKey == request.memoryKey ? $0 : nil }
+        guard let song = playing ?? requestSong, let mac = link?.macs.first(where: { $0.id == request.macID }) ?? mac(for: song) else { return }
         run(song, on: mac)
     }
 
-    /// Resume Accurate Stem Separation: the Mac goes on from the last window that it finished.
-    func resume() {
-        guard var request, request.paused == true, let link, let mac = link.macs.first(where: { $0.id == request.macID }) else { return }
+    /// Resume Accurate Stem Separation: the Mac goes on from the last window that it finished. The task ends once the
+    /// Mac answered, which the Resume button of the Live Activity waits for.
+    @discardableResult
+    func resume() -> Task<Void, Never>? {
+        guard var request, request.paused == true, let link, let mac = link.macs.first(where: { $0.id == request.macID }) else { return nil }
         log.info("accurate: resuming \(request.title, privacy: .public) on \(mac.name, privacy: .public)")
         request.paused = nil
         self.request = request
         phase = .separating(progress: request.progress, secondsLeft: nil)
-        Task { @MainActor [weak self] in
+        return Task { @MainActor [weak self] in
             do {
                 try await link.resumeAccurate(on: mac)
             } catch {
@@ -411,18 +430,21 @@ final class AccurateStems {
         }
     }
 
-    /// Stop Accurate Stem Separation: the Mac stops and throws its progress away.
-    func stop() {
-        guard let request, let link, let mac = link.macs.first(where: { $0.id == request.macID }) else { return }
+    /// Stop Accurate Stem Separation: the Mac stops and throws its progress away. The task ends once the Mac answered,
+    /// which the Stop button of the Live Activity waits for, since iOS may suspend the app right after it.
+    @discardableResult
+    func stop() -> Task<Void, Never>? {
+        guard let request, let link, let mac = link.macs.first(where: { $0.id == request.macID }) else { return nil }
         log.info("accurate: stopping \(request.title, privacy: .public) on \(mac.name, privacy: .public)")
         let sending: Bool = if case .sending = phase { true } else { false }
         work?.cancel()
         work = nil
+        SeparationActivity.shared.finish(done: false)
         self.request = nil
         phase = nil
         // A song that is still being sent never started on the Mac.
-        guard !sending else { return }
-        Task { @MainActor [weak self] in
+        guard !sending else { return nil }
+        return Task { @MainActor [weak self] in
             do {
                 try await link.cancelAccurate(on: mac)
             } catch {
@@ -430,6 +452,13 @@ final class AccurateStems {
             }
             if let status = try? await link.accurate(on: mac) { self?.take(status, from: mac) }
         }
+    }
+
+    /// Dismiss, after a failure or a busy Mac: the songs face's pill goes away until the next separation.
+    func dismiss() {
+        guard let request, request.failure != nil || request.busyWith != nil else { return }
+        self.request = nil
+        phase = nil
     }
 
     private func fail(_ request: Request, _ message: String) {
@@ -442,18 +471,35 @@ final class AccurateStems {
 
     // MARK: Asking the Mac
 
-    /// Asks the Mac every few seconds how the separation goes while the app is in front, until its stems are here, it
-    /// fails or it is stopped.
+    /// Asks the Mac every few seconds how the separation goes while the app is in front, and every 30 seconds while it
+    /// runs in the background (as it does while a song plays), until its stems are here, it fails or it is stopped.
     func poll() {
         guard poller == nil, let request, request.failure == nil, request.busyWith == nil else { return }
         poller = Task { @MainActor [weak self] in
+            var lastAsked = Date.distantPast
             while let self, let request = self.request, request.failure == nil, request.busyWith == nil, !Task.isCancelled {
-                if UIApplication.shared.applicationState == .active, self.work == nil { await self.check(request) }
+                let active = UIApplication.shared.applicationState == .active
+                if self.work == nil, active || Date().timeIntervalSince(lastAsked) >= 30 {
+                    lastAsked = Date()
+                    await self.check(request)
+                }
                 try? await Task.sleep(for: .seconds(self.unreachable ? 6 : 4))
             }
             self?.poller = nil
         }
     }
+
+    /// The background refresh that iOS gives the app: the Mac is asked once, and stems that are done are downloaded.
+    /// True when the Mac answered.
+    func checkInBackground() async -> Bool {
+        guard let request, request.failure == nil, request.busyWith == nil, work == nil else { return false }
+        await check(request)
+        if let work { await work.value }
+        return !unreachable
+    }
+
+    /// A separation waits for its stems, which the background refresh asks about.
+    var waitsForMac: Bool { request.map { $0.failure == nil && $0.busyWith == nil } ?? false }
 
     private func check(_ request: Request) async {
         guard let link else { return }
@@ -503,6 +549,7 @@ final class AccurateStems {
             return fail(request, job.error ?? "The Mac couldn't separate the song")
         case .stopped:
             log.info("accurate: \(request.title, privacy: .public) was stopped on \(mac.name, privacy: .public)")
+            SeparationActivity.shared.finish(done: false)
             self.request = nil
             phase = nil
             return
@@ -540,6 +587,7 @@ final class AccurateStems {
                 guard let self else { return }
                 self.work = nil
                 if self.request?.songID == request.songID {
+                    SeparationActivity.shared.finish(done: true)
                     self.request = nil
                     self.phase = nil
                 }

@@ -9,6 +9,7 @@ struct MuskeyLiveBundle: WidgetBundle {
             LyricsLiveActivity()
         #endif
         RecordingLiveActivity()
+        SeparationLiveActivity()
         RecordControl()
         RecordWidget()
     }

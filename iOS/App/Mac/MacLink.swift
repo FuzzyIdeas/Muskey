@@ -1955,7 +1955,8 @@ final class MacLink: MacService {
 
     func scheduleBackgroundSync() {
         // Synced playlist albums are checked in the same background time, also on an iPhone without a Mac.
-        guard canSync && hasSyncedFolder || PlaylistSyncs.shared.hasAlbums else { return }
+        // So is a separation on a Mac, whose Live Activity the check corrects and whose stems it downloads.
+        guard canSync && hasSyncedFolder || PlaylistSyncs.shared.hasAlbums || AppModel.shared?.accurate.waitsForMac == true else { return }
         let request = BGAppRefreshTaskRequest(identifier: Self.syncTaskID)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
         Task { try? await BGTaskScheduler.shared.submitTaskRequest(request) }
@@ -1973,6 +1974,7 @@ final class MacLink: MacService {
                 // The synced playlist albums are checked beside the folder sync, and the songs that a check finds
                 // download in the same time. A cancel at the end of the time reaches both.
                 async let playlists = PlaylistSyncs.shared.checkInBackground()
+                async let separation = AppModel.shared?.accurate.checkInBackground() ?? false
                 var success: Bool
                 do {
                     try await link.sync()
@@ -1981,6 +1983,7 @@ final class MacLink: MacService {
                     success = false
                 }
                 if await playlists { success = true }
+                if await separation { success = true }
                 task.setTaskCompleted(success: success)
                 link.scheduleBackgroundSync()
             }
