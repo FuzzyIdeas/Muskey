@@ -395,6 +395,23 @@ enum MacSelfTest {
             log("route \(route?.base.absoluteString ?? "-") local \(route?.local ?? false)")
             log("songs \(try await link.songs().count)")
 
+        case "play":
+            // A song played and nothing else, for a test that goes on by hand: `--local-song=<file>` from the iPhone's
+            // Muskey folder, or `--mac-song=<title>`, copied first.
+            let picked: Song
+            if let name = value("--local-song=") {
+                await model.library.scanLocal()
+                guard let local = model.library.localSongs.first(where: { $0.source.path == name }) else { throw MacLink.Failure.mac("no local \(name)") }
+                picked = local
+            } else {
+                guard let title = value("--mac-song=") else { throw MacLink.Failure.mac("no --mac-song or --local-song") }
+                picked = try await song(title, model, link)
+                _ = try await link.copy(picked) { _ in }
+            }
+            if model.library.macSongs.isEmpty { await link.refreshSongs() }
+            await model.player.play(picked, context: .single)
+            log("playing " + describe(picked))
+
         case "stems":
             // A Mac song named by `--mac-song=`, copied and played on the iPhone, then Vocals off: where the planner
             // separates it, and how long the stems take to play.
