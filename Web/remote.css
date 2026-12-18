@@ -1140,8 +1140,12 @@ html[data-song-title="cover"] .record .spindle { display: none; }
 .accurate[hidden] { display: none; }
 .accurate .separating { min-width: 0; margin: 0; }
 .accurate .separating .label { overflow: hidden; white-space: nowrap; padding: 0 6px; font-variant-numeric: tabular-nums; }
-.accurate-stop, .accurate-retry { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; height: 22px; border-radius: 11px; }
-.accurate-stop::before, .accurate-retry::before { content: ""; position: absolute; inset: -10px 0; }
+.accurate-stop, .accurate-retry, .accurate-resume { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; height: 22px; border-radius: 11px; }
+.accurate-stop::before, .accurate-retry::before, .accurate-resume::before { content: ""; position: absolute; inset: -10px 0; }
+.accurate-resume { gap: 4px; padding: 0 8px; background: var(--honey-tint); color: var(--honey-text); font-size: 11px; font-weight: 700; white-space: nowrap; }
+.accurate-resume .icon { width: 9px; height: 9px; }
+/* A paused separation doesn't move, so its fill rests instead of pulsing. */
+.accurate[data-kind="paused"] .separating .fill { animation: none; opacity: 0.55; }
 .accurate-stop { width: 30px; background: var(--fill); color: var(--ink); }
 .accurate-retry { gap: 4px; padding: 0 8px; background: var(--red-tint); color: var(--red-text); font-size: 11px; font-weight: 700; white-space: nowrap; }
 .accurate-stop .icon, .accurate-retry .icon { width: 9px; height: 9px; }

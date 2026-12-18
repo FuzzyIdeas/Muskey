@@ -62,6 +62,8 @@ enum OpenActivity: Equatable {
     case separating(name: String, progress: Double?, left: TimeInterval?)
     case separated(name: String, instruments: Int)
     case separationFailed(name: String)
+    /// The separation's process ended before the song was done, and Resume goes on from where it was.
+    case separationPaused(name: String, progress: Double)
     case recording(name: String, left: String, progress: Double? = nil)
     /// The song was saved, and Show in Finder shows the file.
     case saved(name: String)

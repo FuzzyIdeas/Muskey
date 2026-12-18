@@ -135,6 +135,17 @@ struct InstrumentsSection: View {
                         Haptics.tick()
                     }
                     .accessibilityIdentifier("accurateStop")
+                case .paused:
+                    Button("Resume Accurate Stem Separation", systemImage: "play.fill") {
+                        model.accurate.resume()
+                        Haptics.tick()
+                    }
+                    .accessibilityIdentifier("accurateResume")
+                    Button("Stop Accurate Stem Separation", systemImage: "stop.fill") {
+                        model.accurate.stop()
+                        Haptics.tick()
+                    }
+                    .accessibilityIdentifier("accurateStop")
                 }
             } label: {
                 HStack(spacing: 3) {
@@ -281,8 +292,8 @@ private struct StemRows: Layout {
 }
 
 /// Run More Accurate Stem Separation in the Instruments header: a bar while the song is sent, separated on the Mac or
-/// downloaded, with Stop after it. A failure, a busy Mac or a Mac that doesn't answer is a coloured status, with Retry
-/// where trying again helps.
+/// downloaded, with Stop after it, and with Resume before Stop while it is paused. A failure, a busy Mac or a Mac that
+/// doesn't answer is a coloured status, with Retry where trying again helps.
 private struct AccurateStatus: View {
     @Environment(AppModel.self) private var model
     let phase: AccurateStems.Phase
@@ -303,6 +314,7 @@ private struct AccurateStatus: View {
                     status([mac.map { "\($0.name) not reachable" }, "Not reachable"].compactMap(\.self))
                 } else {
                     AccurateBar(phase: phase, mac: mac)
+                    if case .paused = phase { resume }
                     stop
                 }
             }
@@ -357,6 +369,32 @@ private struct AccurateStatus: View {
         .accessibilityIdentifier("accurateRetry")
     }
 
+    private var resume: some View {
+        Button {
+            model.accurate.resume()
+            Haptics.tick()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 9, weight: .bold))
+                Text("Resume")
+                    .font(Theme.font(11, .bold))
+            }
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(Theme.honeyText)
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(Theme.honeyTint, in: .capsule)
+            .padding(.vertical, 10)
+            .contentShape(.capsule)
+            .padding(.vertical, -10)
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("Resume accurate stem separation")
+        .accessibilityIdentifier("accurateResumeButton")
+    }
+
     private var stop: some View {
         Button {
             model.accurate.stop()
@@ -384,6 +422,8 @@ private struct AccurateBar: View {
 
     var body: some View {
         let progress = phase.progress
+        // A paused separation doesn't move, so its fill rests instead of pulsing.
+        let paused = if case .paused = phase { true } else { false }
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule().fill(Theme.fill)
@@ -391,7 +431,7 @@ private struct AccurateBar: View {
                     .fill(Theme.honeyTint)
                     .frame(width: max(proxy.size.height, proxy.size.width * min(1, max(0, progress))))
                     .phaseAnimator([false, true]) { fill, bright in
-                        fill.opacity(bright ? 1 : 0.55)
+                        fill.opacity(bright && !paused ? 1 : 0.55)
                     } animation: { _ in .easeInOut(duration: 1.4) }
                     .animation(.linear(duration: 0.3), value: progress)
                 ViewThatFits(in: .horizontal) {
@@ -431,7 +471,9 @@ private struct AccurateBar: View {
             guard let left else { return ["Separating \(count)", "Separating", percent] }
             return ["Separating \(count) · \(left)", "\(count) · \(left)", left, percent]
         case .waiting:
-            return [mac.map { "Paused on \($0.name)" }, "Paused", percent].compactMap(\.self)
+            return [mac.map { "Waiting on \($0.name)" }, "Waiting", percent].compactMap(\.self)
+        case .paused:
+            return ["Paused at \(percent)", "Paused", percent]
         case .sending:
             return [mac.map { "Sending to \($0.name)" }, "Sending", percent].compactMap(\.self)
         case .downloading:

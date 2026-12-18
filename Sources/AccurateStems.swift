@@ -167,8 +167,12 @@ final class AccurateDSP {
 /// opens.
 struct AccurateJob: Codable, Equatable {
     enum State: String, Codable {
-        case running, waiting, done, failed, stopped
+        /// `paused`: the process that separates ended before the song was done (a crash, the Mac restarted, the process
+        /// was quit), and Resume goes on from the last window. Muskey never starts it again without being asked.
+        case running, waiting, paused, done, failed, stopped
         var active: Bool { self == .running || self == .waiting }
+        /// The separation holds the Mac's one place for a separation: it runs, or it is paused and can go on.
+        var holds: Bool { active || self == .paused }
     }
 
     var path: String
@@ -189,8 +193,6 @@ struct AccurateJob: Codable, Equatable {
     var secondsPerWindow: Double?
     var pid: Int32?
     var error: String?
-    /// The times that Muskey started the separation again after its process ended early, since the last window.
-    var restarts = 0
     /// Muskey showed how the separation ended.
     var seen = false
 
@@ -271,7 +273,6 @@ enum AccurateWorker {
                 AccurateJob.read().map { $0.path == path && $0.state.active } ?? false
             }) { step in
                 update { job in
-                    if job.done != step.done { job.restarts = 0 }
                     job.windows = step.windows
                     job.done = step.done
                     job.state = step.waiting ? .waiting : .running
@@ -306,9 +307,9 @@ enum AccurateWorker {
     }
 }
 
-/// Muskey's side of the accurate separation: starts the process that separates, follows its job, starts it again when
-/// it ended early, and stops it. A separation that runs or ended while Muskey was closed is found at launch by
-/// `attach`.
+/// Muskey's side of the accurate separation: starts the process that separates, follows its job, pauses it when its
+/// process ended early, resumes it and stops it. A separation that runs or ended while Muskey was closed is found at
+/// launch by `attach`.
 final class AccurateSeparation {
     static let shared = AccurateSeparation()
 
@@ -319,6 +320,10 @@ final class AccurateSeparation {
     /// The song separated now.
     var path: String? { job?.state.active == true ? job?.path : nil }
     var running: Bool { path != nil }
+    /// The process that separated ended before the song was done, and Resume goes on from where it was.
+    var paused: Bool { job?.state == .paused }
+    /// The song that holds the Mac's one place for a separation: it is separated now, or paused.
+    var heldPath: String? { job?.state.holds == true ? job?.path : nil }
     /// The part done, from 0 to 1.
     var fraction: Double {
         guard let job, job.windows > 0 else { return 0 }
@@ -331,6 +336,8 @@ final class AccurateSeparation {
     }
 
     var progress: (Double) -> Void = { _ in }
+    /// The separation paused, because its process ended before the song was done.
+    var onPause: (AccurateJob) -> Void = { _ in }
     /// The song at the path has its accurate stems, or they couldn't be made: with the error, or a CancellationError once
     /// stopped.
     var onDone: (String, Error?) -> Void = { _, _ in }
@@ -355,8 +362,11 @@ final class AccurateSeparation {
     }
 
     /// Writes the job and starts the process that separates. The phone's `song` or `hash` names the song for the iPhone app.
+    /// A paused separation of the same song goes on instead, and one of another song holds the place until it is
+    /// resumed or stopped.
     func start(_ path: String, name: String, song: String? = nil, hash: String? = nil) {
-        guard !running, let url = StemsCache.accurateURL(for: path) else { return }
+        if paused, job?.path == path { return resume() }
+        guard heldPath == nil, let url = StemsCache.accurateURL(for: path) else { return }
         let now = Date()
         let job = AccurateJob(path: path, stems: url.path, name: name, state: .running, song: song, hash: hash, started: now, updated: now)
         AccurateJob.removeProgress(of: url.path)
@@ -369,8 +379,24 @@ final class AccurateSeparation {
         progress(0)
     }
 
+    /// Resume: the paused separation goes on from the last window that its process finished.
+    func resume() {
+        guard var job, job.state == .paused else { return }
+        job.state = .running
+        job.pid = nil
+        job.updated = Date()
+        job.write()
+        self.job = job
+        lastPath = job.path
+        log.notice("accurate stems: resuming \(job.path, privacy: .public) at \(job.done) of \(job.windows)")
+        spawn()
+        watch()
+        progress(fraction)
+    }
+
+    /// Stop: the separation ends, running or paused, and its progress is thrown away.
     func cancel() {
-        guard var job, job.state.active else { return }
+        guard var job, job.state.holds else { return }
         job.state = .stopped
         job.updated = Date()
         job.write()
@@ -401,6 +427,9 @@ final class AccurateSeparation {
         if read.state.active {
             watch()
             if before == nil || before?.done != read.done || before?.state != read.state || before?.windows != read.windows { progress(fraction) }
+        } else if read.state == .paused {
+            stopWatching()
+            if before?.state != .paused { onPause(read) }
         } else if !read.seen {
             finish(read)
         } else {
@@ -447,17 +476,15 @@ final class AccurateSeparation {
         // The process takes its lock a moment after it starts.
         guard ticks % 5 == 0, Date().timeIntervalSince(spawnedAt) > 10, !AccurateJob.workerRunning else { return }
         if let read = AccurateJob.read(), !read.state.active || read.path != job.path { return reload() }
-        guard job.restarts < 3 else {
-            job.state = .failed
-            job.error = "The separation stopped"
-            job.write()
-            return reload()
-        }
-        job.restarts += 1
+        // The process ended before the song was done: it crashed, the Mac restarted, or someone quit it. Muskey can't
+        // tell these apart, so the separation waits for Resume, with its windows kept.
+        job.state = .paused
+        job.pid = nil
+        job.updated = Date()
         job.write()
-        self.job = job
-        log.notice("accurate stems: the separation's process ended early, starting it again")
-        spawn()
+        AccurateJob.post()
+        log.notice("accurate stems: the separation's process ended at \(job.done) of \(job.windows), paused")
+        reload()
     }
 
     private func syncLive(_ now: Bool) {

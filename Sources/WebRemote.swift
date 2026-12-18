@@ -935,6 +935,10 @@ struct WebNotes: Encodable {
         case "api/accurate" where request.method == "POST" && id == "cancel":
             await MainActor.run { AccurateSeparation.shared.cancel() }
             return WebResponse(status: 204)
+        case "api/accurate" where request.method == "POST" && id == "resume":
+            // Resume: a paused separation goes on from the last window that its process finished.
+            await MainActor.run { AccurateSeparation.shared.resume() }
+            return WebResponse(status: 204)
         case "api/accurate" where reads && id == "file":
             // The stems of the accurate separation, as a stems file of version 2, or packed like `api/stems`.
             var path: String?
@@ -1455,8 +1459,11 @@ struct WebNotes: Encodable {
                                          playing: path == shared.playingFile() ? true : nil)
             return (status, false)
         }
-        if accurate.running {
-            return accurate.path == path ? (accurateStatus(), false) : (accurateStatus(error: "busy"), true)
+        // One separation at a time, also while it is paused. A paused one of the same song goes on.
+        if let held = accurate.heldPath {
+            guard held == path else { return (accurateStatus(error: "busy"), true) }
+            if accurate.paused { accurate.resume() }
+            return (accurateStatus(), false)
         }
         log.info("remote: a phone starts an accurate separation")
         accurate.start(path, name: name, song: song, hash: hash)

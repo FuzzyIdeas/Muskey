@@ -17,14 +17,17 @@ extension MacWire {
 
     struct AccurateJob: Codable, Equatable, Sendable {
         enum State: String, Sendable {
-            case running, waiting, done, failed, stopped
+            /// `paused`: the Mac's process ended before the song was done, and Resume goes on from where it was.
+            case running, waiting, paused, done, failed, stopped
+            /// The separation holds the Mac's one place for a separation.
+            var holds: Bool { self == .running || self == .waiting || self == .paused }
         }
 
         /// The song's id in the Mac's folders, or the content hash of a song that the iPhone sent.
         var song: String?
         var hash: String?
         var name: String
-        /// `running`, `waiting`, `done`, `failed` or `stopped`, kept as text so that a state that a newer Mac adds
+        /// `running`, `waiting`, `paused`, `done`, `failed` or `stopped`, kept as text so that a state that a newer Mac adds
         /// doesn't make the whole answer unreadable.
         var state: String
         var progress: Double
@@ -66,9 +69,14 @@ extension MacLink {
         }
     }
 
-    /// Stops the accurate separation that runs on a Mac, which throws its progress away.
+    /// Stops the accurate separation that runs or is paused on a Mac, which throws its progress away.
     func cancelAccurate(on mac: MacInfo) async throws {
         _ = try await call("/api/accurate/cancel", method: "POST", mac: mac, timeout: 8, asks: true)
+    }
+
+    /// Resumes a paused separation on a Mac, from the last window that it finished.
+    func resumeAccurate(on mac: MacInfo) async throws {
+        _ = try await call("/api/accurate/resume", method: "POST", mac: mac, timeout: 8, asks: true)
     }
 
     /// Sends a song of the iPhone to a Mac for the accurate separation. The Mac keeps it without separating it the
@@ -124,6 +132,8 @@ final class AccurateStems {
         var failure: String?
         /// The song that the Mac separated instead, when it was busy.
         var busyWith: String?
+        /// The Mac's process ended before the song was done, and the separation waits for Resume.
+        var paused: Bool?
     }
 
     enum Phase: Equatable {
@@ -131,8 +141,10 @@ final class AccurateStems {
         case sending(Double)
         /// The Mac separates the song: how far along, and the seconds left once the Mac knows them.
         case separating(progress: Double, secondsLeft: Double?)
-        /// The Mac paused the separation while it separates the song that it plays, or while its worker restarts.
+        /// The Mac waits while it separates the song that it plays, and goes on after it.
         case waiting(progress: Double)
+        /// The Mac's process ended before the song was done (a crash, a restart of the Mac), and Resume goes on.
+        case paused(progress: Double)
         /// The stems are downloaded to the iPhone.
         case downloading(Double)
         case failed(String)
@@ -142,7 +154,7 @@ final class AccurateStems {
         var progress: Double {
             switch self {
             case let .sending(value), let .downloading(value): value
-            case let .separating(value, _), let .waiting(value): value
+            case let .separating(value, _), let .waiting(value), let .paused(value): value
             case .failed, .busy: 0
             }
         }
@@ -169,7 +181,7 @@ final class AccurateStems {
         request = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Request.self, from: $0) }
         if let request {
             phase = request.failure.map { .failed($0) } ?? request.busyWith.map { .busy($0) }
-                ?? .separating(progress: request.progress, secondsLeft: request.secondsLeft)
+                ?? (request.paused == true ? .paused(progress: request.progress) : .separating(progress: request.progress, secondsLeft: request.secondsLeft))
         }
     }
 
@@ -232,17 +244,20 @@ final class AccurateStems {
         /// The Mac separates another song, named here.
         case busy(String)
         case stop
+        /// Resume and Stop for a paused separation.
+        case paused
     }
 
     func offer(for song: Song) -> Offer? {
         if let phase = phase(of: song) {
             switch phase {
             case .failed, .busy: break
+            case .paused: return unreachable ? nil : .paused
             case .sending, .separating, .waiting, .downloading: return unreachable ? nil : .stop
             }
         }
         guard let mac = mac(for: song), model?.macAnswers(mac.id) == true, let state = macs[mac.id], state.installed, !hasStems(song) else { return nil }
-        if let job = state.job, job.phase == .running || job.phase == .waiting, !matches(job, song: song, on: mac) { return .busy(job.name) }
+        if let job = state.job, job.phase.holds, !matches(job, song: song, on: mac) { return .busy(job.name) }
         return .run(mac)
     }
 
@@ -260,7 +275,7 @@ final class AccurateStems {
         Task { @MainActor [weak self] in
             guard let status = try? await link.accurate(on: mac) else { return }
             self?.take(status, from: mac)
-            guard let self, self.request == nil, let job = status.job, job.phase == .running || job.phase == .waiting,
+            guard let self, self.request == nil, let job = status.job, job.phase.holds,
                   self.model?.player.song?.id == song.id, self.matches(job, song: song, on: mac)
             else { return }
             log.info("accurate: \(mac.name, privacy: .public) separates \(song.title, privacy: .public), showing it")
@@ -377,6 +392,25 @@ final class AccurateStems {
         run(song, on: mac)
     }
 
+    /// Resume Accurate Stem Separation: the Mac goes on from the last window that it finished.
+    func resume() {
+        guard var request, request.paused == true, let link, let mac = link.macs.first(where: { $0.id == request.macID }) else { return }
+        log.info("accurate: resuming \(request.title, privacy: .public) on \(mac.name, privacy: .public)")
+        request.paused = nil
+        self.request = request
+        phase = .separating(progress: request.progress, secondsLeft: nil)
+        Task { @MainActor [weak self] in
+            do {
+                try await link.resumeAccurate(on: mac)
+            } catch {
+                log.error("accurate: \(mac.name, privacy: .public) didn't resume: \(error.localizedDescription, privacy: .public)")
+            }
+            guard let self, let request = self.request else { return }
+            await self.check(request)
+            self.poll()
+        }
+    }
+
     /// Stop Accurate Stem Separation: the Mac stops and throws its progress away.
     func stop() {
         guard let request, let link, let mac = link.macs.first(where: { $0.id == request.macID }) else { return }
@@ -455,8 +489,14 @@ final class AccurateStems {
         switch job.phase {
         case .running:
             phase = .separating(progress: job.progress, secondsLeft: job.secondsLeft)
+            request.paused = nil
         case .waiting:
             phase = .waiting(progress: job.progress)
+            request.paused = nil
+        case .paused:
+            if phase != .paused(progress: job.progress) { log.info("accurate: \(request.title, privacy: .public) paused on \(mac.name, privacy: .public)") }
+            phase = .paused(progress: job.progress)
+            request.paused = true
         case .done:
             return download(request, from: mac, missing: "The Mac has no stems for the song")
         case .failed:

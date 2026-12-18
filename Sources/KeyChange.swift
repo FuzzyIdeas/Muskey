@@ -1086,12 +1086,14 @@ struct Keycap: View {
 /// The menu bar item. Settings shows it always or only while a pitch change runs or Lock Key holds a key. It shows
 /// the key that the song plays in when Muskey knows it, and a turntable when it doesn't.
 /// What the menu bar item offers for the accurate separation of the song in Muskey Player: nothing while no song plays
-/// or its accurate stems play already, Run, or Stop while it runs.
+/// or its accurate stems play already, Run, Stop while it runs, or Resume and Stop while it is paused.
 enum AccurateMenu: Equatable {
     case hidden
     case available
     /// The song, the part done and the time left.
     case running(String)
+    /// The song and the part done when its process ended.
+    case paused(String)
 }
 
 final class StatusItem: NSObject {
@@ -1270,6 +1272,7 @@ final class StatusItem: NSObject {
     var onAddLocation: () -> Void = {}
     var onMiniPlayer: () -> Void = {}
     var onAccurate: () -> Void = {}
+    var onAccurateResume: () -> Void = {}
     /// The accurate separation of the song in Muskey Player, set before each `update`.
     var accurate = AccurateMenu.hidden
     private var item: NSStatusItem?
@@ -1367,6 +1370,11 @@ final class StatusItem: NSObject {
             let item = menuItem("Stop Accurate Stem Separation", #selector(runAccurate))
             item.subtitle = progress
             menu.addItem(item)
+        case let .paused(progress):
+            let resume = menuItem("Resume Accurate Stem Separation", #selector(resumeAccurate))
+            resume.subtitle = progress
+            menu.addItem(resume)
+            menu.addItem(menuItem("Stop Accurate Stem Separation", #selector(runAccurate)))
         }
         if savable { menu.addItem(menuItem("Save Song…", #selector(save), key: "s")) }
         if playing { menu.addItem(menuItem("Stop Playing", #selector(stopPlaying))) }
@@ -1404,6 +1412,7 @@ final class StatusItem: NSObject {
     @objc private func save() { onSave() }
     @objc private func playAllStems() { onPlayAllStems() }
     @objc private func runAccurate() { onAccurate() }
+    @objc private func resumeAccurate() { onAccurateResume() }
     @objc private func settings() { onSettings() }
     @objc private func openFile() { onOpenFile() }
     @objc private func openLocation() { onOpenLocation() }

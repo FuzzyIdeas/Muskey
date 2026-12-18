@@ -4113,6 +4113,8 @@
     /** The finer stems besides Other, which the Mac and the iPhone app name "12 instruments". */
     const ACCURATE_INSTRUMENTS = ACCURATE_ORDER.length - 1;
     const activeJob = (job) => (job?.state === "running" || job?.state === "waiting") && job.started !== accurate.stopped;
+    /** The job holds the Mac's one place for a separation: it runs, or it is paused and waits for Resume. */
+    const heldJob = (job) => (activeJob(job) || job?.state === "paused") && job.started !== accurate.stopped;
 
     /** "18 minutes", "1 hour 10 minutes", as the iPhone app writes the time of the accurate separation. */
     function accurateTime(seconds) {
@@ -4137,19 +4139,21 @@
         if (accurate.failure != null) return { kind: "failed", message: accurate.failure };
         if (accurate.busyWith != null) return { kind: "busy", name: accurate.busyWith };
         const job = accurate.status?.job;
-        if (job?.playing && activeJob(job)) return { kind: job.state, progress: job.progress || 0, secondsLeft: job.secondsLeft ?? null };
+        if (job?.playing && heldJob(job)) return { kind: job.state, progress: job.progress || 0, secondsLeft: job.secondsLeft ?? null };
         if (accurate.starting) return { kind: "running", progress: 0, secondsLeft: null };
         return null;
     }
 
-    /** What the menu on the Instruments name offers: Run, Run dimmed while the Mac separates another song, or Stop. */
+    /** What the menu on the Instruments name offers: Run, Run dimmed while the Mac separates another song, Stop, or
+     * Resume and Stop while the separation is paused. */
     function accurateOffer() {
         const phase = accuratePhase();
         if (phase?.kind === "running" || phase?.kind === "waiting") return accurate.unreachable || accurate.starting ? null : { stop: true };
+        if (phase?.kind === "paused") return accurate.unreachable ? null : { resume: true };
         const status = accurate.status;
         // The state names a song only while Muskey Player plays a file, and its accurate stems don't play yet.
         if (!state?.song || !status?.installed || Array.isArray(state.stems)) return null;
-        if (activeJob(status.job) && !status.job.playing) return { busy: status.job.name };
+        if (heldJob(status.job) && !status.job.playing) return { busy: status.job.name };
         return { run: true };
     }
 
@@ -4190,7 +4194,7 @@
      * on an iPhone. A failure stays until Retry or another song, and the stems or Stop end it quietly. */
     function noteAccurateJob(job) {
         if (!job?.playing || accurate.song !== state?.song) return;
-        if (activeJob(job)) {
+        if (heldJob(job)) {
             accurate.started = job.started;
             accurate.starting = false;
             accurate.failure = accurate.busyWith = null;
@@ -4232,10 +4236,27 @@
         }
     }
 
+    /** Resume Accurate Stem Separation: the Mac goes on from the last window that it finished. */
+    async function resumeAccurate() {
+        navigator.vibrate?.(10);
+        const job = accurate.status?.job;
+        if (job?.state === "paused") {
+            job.state = "running";
+            drawAccurate();
+        }
+        try {
+            await api("/api/accurate/resume", {});
+        } catch (error) {
+            report(`accurate: the Mac didn't resume: ${error.message}`, "info");
+        }
+        accurate.askedAt = 0;
+        refreshAccurate();
+    }
+
     /** Stop Accurate Stem Separation: the Mac stops and throws its progress away. */
     async function stopAccurate() {
         const job = accurate.status?.job;
-        if (job?.playing && activeJob(job)) accurate.stopped = job.started;
+        if (job?.playing && heldJob(job)) accurate.stopped = job.started;
         accurate.started = null;
         accurate.starting = false;
         drawAccurate();
@@ -4280,9 +4301,11 @@
             });
         }
         const busy = offer.busy != null ? `Busy with ${quotedName(offer.busy)}` : null;
-        instrumentsMenu.replaceChildren(offer.stop
-            ? holdMenuItem(instrumentsMenu, "stop.fill", "Stop Accurate Stem Separation", null, true, stopAccurate)
-            : holdMenuItem(instrumentsMenu, "wand.and.sparkles", "Run More Accurate Stem Separation", busy, !busy, askAccurate));
+        const stop = () => holdMenuItem(instrumentsMenu, "stop.fill", "Stop Accurate Stem Separation", null, true, stopAccurate);
+        instrumentsMenu.replaceChildren(...(offer.resume
+            ? [holdMenuItem(instrumentsMenu, "play.fill", "Resume Accurate Stem Separation", null, true, resumeAccurate), stop()]
+            : offer.stop ? [stop()]
+            : [holdMenuItem(instrumentsMenu, "wand.and.sparkles", "Run More Accurate Stem Separation", busy, !busy, askAccurate)]));
         const box = $("instruments-menu").getBoundingClientRect();
         showHoldMenu(instrumentsMenu, box.left + box.width / 2, box.bottom - 8);
     }
@@ -4304,17 +4327,19 @@
         const phase = $("separating").hidden ? accuratePhase() : null;
         const element = $("accurate");
         element.hidden = !phase;
-        const kind = !phase ? "" : phase.kind === "failed" || phase.kind === "busy" ? phase.kind : accurate.unreachable ? "unreachable" : "bar";
+        const kind = !phase ? "" : phase.kind === "failed" || phase.kind === "busy" ? phase.kind : accurate.unreachable ? "unreachable"
+            : phase.kind === "paused" ? "paused" : "bar";
         if (element.dataset.kind !== kind) {
             element.dataset.kind = kind;
             element.replaceChildren(...accurateParts(kind));
         }
         const mac = state?.mac;
-        if (kind === "bar") {
+        if (kind === "bar" || kind === "paused") {
             const percent = `${Math.round(Math.min(1, Math.max(0, phase.progress)) * 100)}%`;
             const left = phase.kind === "running" && phase.secondsLeft != null ? `${accurateTime(phase.secondsLeft)} left` : null;
             const count = `${ACCURATE_INSTRUMENTS} instruments`;
-            accurateTexts = phase.kind === "waiting" ? [mac && `Paused on ${mac}`, "Paused", percent]
+            accurateTexts = phase.kind === "paused" ? [`Paused at ${percent}`, "Paused", percent]
+                : phase.kind === "waiting" ? [mac && `Waiting on ${mac}`, "Waiting", percent]
                 : left ? [`Separating ${count} · ${left}`, `${count} · ${left}`, left, percent]
                 : [`Separating ${count}`, "Separating", percent];
             const bar = element.querySelector(".separating");
@@ -4350,7 +4375,7 @@
             };
             return element;
         };
-        if (kind === "bar") {
+        if (kind === "bar" || kind === "paused") {
             const bar = document.createElement("span");
             bar.className = "separating";
             bar.setAttribute("role", "progressbar");
@@ -4363,7 +4388,8 @@
             label.className = "label";
             label.setAttribute("aria-hidden", "true");
             bar.append(fill, label);
-            return [bar, button("accurate-stop", "Stop accurate stem separation", "stop.fill", null, stopAccurate)];
+            const stop = button("accurate-stop", "Stop accurate stem separation", "stop.fill", null, stopAccurate);
+            return kind === "paused" ? [bar, button("accurate-resume", "Resume accurate stem separation", "play.fill", "Resume", resumeAccurate), stop] : [bar, stop];
         }
         const status = document.createElement("span");
         status.className = "accurate-status";
@@ -4391,7 +4417,7 @@
     setInterval(() => {
         if (!open || document.visibilityState !== "visible" || !state?.song) return;
         const job = accurate.status?.job;
-        const following = accurate.started != null || (activeJob(job) && job.playing);
+        const following = accurate.started != null || (heldJob(job) && job.playing);
         const every = following ? (accurate.unreachable ? 6000 : 4000) : 30000;
         if (Date.now() - accurate.askedAt >= every) refreshAccurate();
     }, 1000);

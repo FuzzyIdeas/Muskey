@@ -170,6 +170,10 @@ struct ActivityPillView: View {
             done("\(quotedName(name)) separated into \(instruments) instruments") { EmptyView() }
         case let .separationFailed(name):
             failure("Accurate separation of \(quotedName(name)) failed") { button("Retry", action: model.retry) }
+        case let .separationPaused(name, progress):
+            done("Accurate separation of \(quotedName(name)) paused at \(Int((progress * 100).rounded(.down)))%", symbol: "pause.circle.fill") {
+                button("Resume", action: model.retry)
+            }
         case let .recording(name, left, progress):
             working("Recording \(quotedName(name))", progress: progress, detail: left)
         case let .saved(name):
@@ -309,11 +313,12 @@ struct ActivityPillView: View {
         }
     }
 
-    /// Work that finished, with the action that follows from it and a button that dismisses the pill.
-    private func done(_ text: String, detail: String? = nil, @ViewBuilder action: () -> some View) -> some View {
+    /// Work that finished, with the action that follows from it and a button that dismisses the pill. A paused separation
+    /// shows the same way with a pause `symbol`, in grey, since nothing went wrong and nothing is done yet.
+    private func done(_ text: String, detail: String? = nil, symbol: String = "checkmark.circle.fill", @ViewBuilder action: () -> some View) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(StripColors.text(.sage, colorScheme))
+            Image(systemName: symbol)
+                .foregroundStyle(symbol == "checkmark.circle.fill" ? StripColors.text(.sage, colorScheme) : Color.secondary)
             Text(text)
                 .lineLimit(1)
                 .truncationMode(.middle)

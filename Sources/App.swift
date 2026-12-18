@@ -4391,7 +4391,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         activityPill.onRetry = { [weak self] in
             guard let self else { return }
-            if pillShowsAccurate, let path = accurate.lastPath { return startAccurate(path) }
+            if pillShowsAccurate {
+                if accurate.paused { return accurate.resume() }
+                if let path = accurate.lastPath { return startAccurate(path) }
+            }
             if pillShowsLink { return MainActor.assumeIsolated { LinkAdder.shared.retry() } }
             if openActivity == nil, case .saveFailed = saveActivity { return retrySave() }
             if openActivity == nil, case .recordingFailed = saveActivity {
@@ -4572,6 +4575,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             accurateActivity = .separating(name: job.name, progress: part, left: accurate.secondsLeft)
             refreshStatus()
         }
+        accurate.onPause = { [weak self] job in
+            guard let self else { return }
+            accurateActivity = .separationPaused(name: job.name, progress: accurate.fraction)
+            refreshStatus()
+        }
         accurate.onDone = { [weak self] path, error in
             guard let self else { return }
             if error is CancellationError {
@@ -4587,6 +4595,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             refreshStatus()
         }
         statusItem.onAccurate = { [weak self] in self?.toggleAccurate() }
+        statusItem.onAccurateResume = { [weak self] in
+            self?.accurate.resume()
+            self?.refreshStatus()
+        }
         // A separation that runs on from before Muskey quit, or that ended meanwhile.
         accurate.attach()
         stemsCache.onDone = { [weak self] path, ok in
@@ -12282,9 +12294,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshStatus()
     }
 
-    /// Run More Accurate Stem Separation for the song in Muskey Player, or Stop while it runs.
+    /// Run More Accurate Stem Separation for the song in Muskey Player, or Stop while it runs or is paused.
     private func toggleAccurate() {
-        if accurate.running { return accurate.cancel() }
+        if accurate.running || accurate.paused { return accurate.cancel() }
         guard let path = filePlayer.current?.path else { return }
         startAccurate(path)
     }
@@ -12330,6 +12342,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if accurate.running, let job = accurate.job {
             let left = accurate.secondsLeft.map { " · \(AccurateSeparation.describe($0)) left" } ?? ""
             return .running("\(job.name) · \(Int((accurate.fraction * 100).rounded(.down)))%\(left)")
+        }
+        if accurate.paused, let job = accurate.job {
+            return .paused("\(job.name) · Paused at \(Int((accurate.fraction * 100).rounded(.down)))%")
         }
         guard AccurateModel.supported, let path = filePlayer.current?.path, filePlayer.hasSong else { return .hidden }
         return pitch.stemsFeed?.path == path && pitch.stemsFeed?.cache.accurate == true ? .hidden : .available
