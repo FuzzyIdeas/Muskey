@@ -2153,6 +2153,7 @@
         $("mac-name").textContent = state.mac;
         rememberMac(state.mac);
         drawNow();
+        drawSeparation();
         drawNowPlaying();
         // A recording that starts on the Mac takes the song view's place, as it takes the HUD's.
         if (open && state.mic) openRecord();
@@ -4094,6 +4095,8 @@
     const accurate = {
         /** The Mac's last answer on /api/accurate, about the song of the state when it was asked. */
         status: null,
+        /** The Mac's last job, of any song, which the card on the home view shows. Another song keeps it. */
+        job: null,
         askedAt: 0,
         asking: false,
         /** The song of the state that the rest belongs to. Another song clears it. */
@@ -4176,6 +4179,7 @@
         try {
             const status = await api("/api/accurate", undefined, 8000);
             accurate.unreachable = false;
+            accurate.job = status.job ?? null;
             // An answer about the song that played before is asked again.
             if (song !== (state?.song ?? null)) return (accurate.askedAt = 0);
             accurate.status = status;
@@ -4212,6 +4216,7 @@
         drawAccurate();
         try {
             const status = await api("/api/accurate", { playing: song, name: state.title || "" }, 15000);
+            accurate.job = status.job ?? null;
             if (accurate.song !== song) return;
             accurate.status = status;
             accurate.unreachable = false;
@@ -4224,6 +4229,7 @@
                 answer = JSON.parse(error.message);
             } catch {}
             if (answer?.error === "busy") {
+                accurate.job = answer.job ?? null;
                 accurate.status = answer;
                 accurate.busyWith = answer.job?.name || state?.mac || "";
             } else {
@@ -4236,14 +4242,14 @@
         }
     }
 
-    /** Resume Accurate Stem Separation: the Mac goes on from the last window that it finished. */
+    /** Resume Accurate Stem Separation: the Mac goes on from the last window that it finished. The Mac has one
+     * separation at a time, so Resume works from the header of the song that plays and from the home view's card. */
     async function resumeAccurate() {
         navigator.vibrate?.(10);
-        const job = accurate.status?.job;
-        if (job?.state === "paused") {
-            job.state = "running";
-            drawAccurate();
+        for (const job of new Set([accurate.status?.job, accurate.job])) {
+            if (job?.state === "paused") job.state = "running";
         }
+        drawAccurate();
         try {
             await api("/api/accurate/resume", {});
         } catch (error) {
@@ -4253,10 +4259,10 @@
         refreshAccurate();
     }
 
-    /** Stop Accurate Stem Separation: the Mac stops and throws its progress away. */
+    /** Stop Accurate Stem Separation: the Mac stops and throws its progress away, also for a song that doesn't play. */
     async function stopAccurate() {
-        const job = accurate.status?.job;
-        if (job?.playing && heldJob(job)) accurate.stopped = job.started;
+        const job = accurate.job ?? accurate.status?.job;
+        if (heldJob(job)) accurate.stopped = job.started;
         accurate.started = null;
         accurate.starting = false;
         drawAccurate();
@@ -4357,7 +4363,63 @@
         accurateTexts = kind ? accurateTexts.filter(Boolean) : [];
         fitAccurate();
         drawTranscribePill();
+        drawSeparation();
     }
+
+    /** The card under Now playing: the Mac's separation of any song, as the iPhone app shows it on its songs face, so a
+     * long separation can be followed and stopped from the home view also when another song plays. A failure of a
+     * separation that this page started shows until Retry or another song. */
+    function drawSeparation() {
+        const job = accurate.job;
+        const held = heldJob(job);
+        const failed = !held && accurate.failure != null && accurate.song != null && accurate.song === state?.song;
+        const section = $("separation-section");
+        section.hidden = !held && !failed;
+        if (section.hidden) return;
+        const remembered = state?.mac || rememberedMac();
+        const mac = remembered === "Mac" ? "the Mac" : remembered;
+        const progress = held ? Math.min(1, Math.max(0, job.progress || 0)) : 0;
+        const percent = `${Math.floor(progress * 100)}%`;
+        const kind = failed ? "failed" : accurate.unreachable ? "unreachable" : job.state;
+        const name = (held ? job.name : job?.name || state?.title) || "";
+        $("separation-title").textContent = name;
+        $("separation-text").textContent = kind === "failed" ? "Separation failed"
+            : kind === "unreachable" ? `${remembered} not reachable`
+            : kind === "paused" ? `Separation paused at ${percent}`
+            : kind === "waiting" ? `Waiting on ${mac} · ${percent}`
+            : job.secondsLeft != null ? `Separating on ${mac} · ${accurateTime(job.secondsLeft)} left`
+            : `Separating on ${mac} · ${percent}`;
+        const card = $("separation");
+        card.style.setProperty("--done", String(failed ? 100 : Math.max(2, progress * 100)));
+        if (card.dataset.kind !== kind) {
+            card.dataset.kind = kind;
+            const button = (className, label, symbolName, text, action) => {
+                const element = document.createElement("button");
+                element.type = "button";
+                element.className = className;
+                element.setAttribute("aria-label", label);
+                element.append(icon(symbolName));
+                if (text) element.append(text);
+                element.onclick = action;
+                return element;
+            };
+            $("separation-actions").replaceChildren(...(kind === "failed"
+                ? [button("separation-retry", "Retry", "arrow.clockwise", "Retry", () => {
+                    navigator.vibrate?.(10);
+                    runAccurate();
+                })]
+                : kind === "paused" ? [button("separation-resume", "Resume accurate stem separation", "play.fill", "Resume", resumeAccurate)]
+                : kind === "unreachable" ? []
+                : [button("separation-stop", "Stop accurate stem separation", "stop.fill", null, stopAccurate)]));
+        }
+        // The song view opens on the song while it plays, where the Instruments header has the same controls.
+        const opens = Boolean(held && job.playing && state?.title);
+        const body = $("separation-open");
+        body.disabled = !opens;
+        body.setAttribute("aria-label", `Accurate stem separation of ${quotedName(name)}`);
+        body.setAttribute("aria-description", opens ? "Opens the song" : "");
+    }
+    $("separation-open").onclick = () => openSong();
 
     /** The bar and Stop, or the dot with red words and Retry. */
     function accurateParts(kind) {
@@ -4414,10 +4476,12 @@
     }
     new ResizeObserver(fitAccurate).observe($("accurate"));
 
+    // The Mac is asked every 4 seconds while a separation runs or is paused, for the header of the song that plays and
+    // for the home view's card, and every 30 seconds otherwise, also while nothing plays.
     setInterval(() => {
-        if (!open || document.visibilityState !== "visible" || !state?.song) return;
+        if (document.visibilityState !== "visible") return;
         const job = accurate.status?.job;
-        const following = accurate.started != null || (heldJob(job) && job.playing);
+        const following = (open && state?.song && (accurate.started != null || (heldJob(job) && job.playing))) || heldJob(accurate.job);
         const every = following ? (accurate.unreachable ? 6000 : 4000) : 30000;
         if (Date.now() - accurate.askedAt >= every) refreshAccurate();
     }, 1000);
