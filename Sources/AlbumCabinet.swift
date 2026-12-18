@@ -3633,8 +3633,12 @@ private struct CabinetBackContent: View, Equatable {
         .onHover { hovered = $0 ? index : (hovered == index ? nil : hovered) }
         .contextMenu {
             if !renderingPreview {
-                menu.items(at: index)
-                OpenInMenu(subjects: OpenIn.song(song, in: album))
+                // A Mac menu shows a label's icon only with this style.
+                Group {
+                    menu.items(at: index)
+                    OpenInMenu(subjects: OpenIn.song(song, in: album))
+                }
+                .labelStyle(.titleAndIcon)
             }
         }
         .accessibilityAddTraits(highlighted ? .isSelected : [])
