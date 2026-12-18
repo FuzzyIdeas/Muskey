@@ -84,13 +84,13 @@ struct SongsFloatingControls: View {
                     .frame(maxWidth: 560 + record)
                     .padding(.trailing, -record)
             }
-            // The separation on a Mac takes the place beside the buttons, or goes above them while the copied link's
-            // pill or the open controls take that place.
-            let separation = SongsSeparationPill.shows(model)
-            let separationBeside = separation && pillBeside && state.copiedLink == nil
-            if separation, !separationBeside {
+            // The long operations take the place beside the buttons, or go above them while the copied link's pill or
+            // the open controls take that place.
+            let work = SongsWorkPill.shows(model, state)
+            let workBeside = work && pillBeside && state.copiedLink == nil
+            if work, !workBeside {
                 let record = model.player.song != nil && !focused ? SongsMiniPlayer.outer + Self.spacing : 0
-                SongsSeparationPill(state: state, glass: glass)
+                SongsWorkPill(state: state, glass: glass)
                     .frame(maxWidth: 560 + record)
                     .padding(.trailing, -record)
             }
@@ -109,8 +109,8 @@ struct SongsFloatingControls: View {
                     SongsCopiedPill(copied: copied, state: state, wide: false, glass: glass)
                         .frame(maxWidth: 560)
                 }
-                if separationBeside {
-                    SongsSeparationPill(state: state, glass: glass)
+                if workBeside {
+                    SongsWorkPill(state: state, glass: glass)
                         .frame(maxWidth: 560)
                 }
                 if open {

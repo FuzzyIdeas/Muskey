@@ -1,0 +1,173 @@
+import SwiftUI
+
+/// One long operation for the songs face's pill: something that takes minutes, on this iPhone or on a paired Mac, and
+/// that is otherwise shown only on the screen where it started (the player, the search results, an album's page, the
+/// recording screen or Settings). Work that runs by itself on the song that plays, like its live stems or the timing of
+/// its lyrics, is left out, since it starts again with every song.
+struct SongsWork: Identifiable, Equatable {
+    enum Kind: Hashable {
+        /// Run More Accurate Stem Separation on a Mac.
+        case separation
+        /// Add Album of a pasted link, on the iPhone or a Mac.
+        case album
+        /// New songs of a synced YouTube playlist, by its link.
+        case playlist(String)
+        /// The synced folder copied to or from the Mac, while the sync is large.
+        case sync
+        /// Analyze, over every list that it was asked for.
+        case analyze
+        case model(ModelKind)
+        /// Transcribe in the player, by song id.
+        case notes(String)
+        /// Detecting instruments after a recording stopped.
+        case instruments
+    }
+
+    /// The button at the end of the row.
+    enum Control: Equatable {
+        case none
+        case stop
+        /// The album add's Stop, a menu with Keep and Delete.
+        case albumStop(finished: Int)
+        case resume
+        case retry
+    }
+
+    let kind: Kind
+    var id: Kind { kind }
+    /// The song, album or model that the work is about.
+    var title: String
+    /// The step and how far it got: `Adding on Studio · 3 of 12`.
+    var line: String
+    /// From 0 to 1, nil while the part done isn't known.
+    var progress: Double?
+    var failed = false
+    var paused = false
+    var control: Control = .none
+    /// The song whose record stands for the work, else `symbol` on a disc.
+    var song: Song?
+    /// The cover of the pasted list that an album add downloads, shown as a disc.
+    var cover: URL?
+    var symbol = "ellipsis"
+    /// The ✕ in the row's menu: the failure goes away.
+    var dismissable = false
+
+    /// Failures first, since they wait for a person, then the work in the order of `Kind`.
+    @MainActor static func collect(_ model: AppModel, _ state: SongsState) -> [SongsWork] {
+        var items: [SongsWork] = []
+        if let separation = separation(model) { items.append(separation) }
+        if let album = album(state) { items.append(album) }
+        items += playlists(model)
+        if let analyze = analyze(model) { items.append(analyze) }
+        items += models(model)
+        items += notes(model)
+        if let instruments = instruments(model) { items.append(instruments) }
+        return items.filter(\.failed) + items.filter { !$0.failed }
+    }
+
+    // MARK: Sources
+
+    @MainActor private static func separation(_ model: AppModel) -> SongsWork? {
+        let accurate = model.accurate
+        guard let request = accurate.request, let phase = accurate.phase else { return nil }
+        if case .busy = phase { return nil }
+        let mac = accurate.requestMac?.name ?? "the Mac"
+        let percent = Self.percent(phase.progress)
+        var work = SongsWork(kind: .separation, title: request.title, line: "", progress: phase.progress, song: accurate.requestSong)
+        switch phase {
+        case .sending: (work.line, work.control) = ("Sending to \(mac) · \(percent)", .stop)
+        case let .separating(_, seconds?): (work.line, work.control) = ("Separating on \(mac) · \(AccurateTime.words(seconds)) left", .stop)
+        case .separating: (work.line, work.control) = ("Separating on \(mac) · \(percent)", .stop)
+        case .waiting: (work.line, work.control) = ("Waiting on \(mac) · \(percent)", .stop)
+        case .paused: (work.line, work.control, work.paused) = ("Separation paused at \(percent)", .resume, true)
+        case .downloading: (work.line, work.control) = ("Downloading \(AccurateStems.instruments) instruments · \(percent)", .stop)
+        case .failed: (work.line, work.control, work.failed, work.dismissable) = ("Separation failed", .retry, true, true)
+        case .busy: return nil
+        }
+        if accurate.unreachable, !work.failed {
+            work.line = "\(mac) not reachable"
+            work.control = .none
+        }
+        return work
+    }
+
+    @MainActor private static func album(_ state: SongsState) -> SongsWork? {
+        guard let adding = state.addingAlbum, !adding.added else { return nil }
+        let title = adding.status?.title ?? adding.details?.title ?? adding.url.host() ?? "Album"
+        var work = SongsWork(kind: .album, title: title, line: "", progress: adding.status?.progress,
+                             cover: adding.details?.cover.flatMap(URL.init(string:)), symbol: "square.stack")
+        if adding.failed {
+            work.line = adding.failure
+            work.failed = !adding.stopped
+            work.paused = adding.stopped
+            work.control = adding.details == nil ? .none : adding.stopped ? .resume : .retry
+            work.dismissable = true
+        } else if state.albumEnding(adding.url) {
+            work.line = "Stopping"
+        } else {
+            let place = adding.place == .mac ? "Adding on \(adding.mac ?? "the Mac")" : "Adding on this iPhone"
+            work.line = adding.count.map { "\(place) · \($0)" } ?? place
+            work.control = .albumStop(finished: adding.status?.added ?? 0)
+        }
+        return work
+    }
+
+    @MainActor private static func playlists(_ model: AppModel) -> [SongsWork] {
+        let syncs = PlaylistSyncs.shared
+        let albums = model.library.artists.flatMap(\.albums)
+        return syncs.store.playlists.compactMap { entry in
+            let link = entry.link
+            var work = SongsWork(kind: .playlist(link), title: entry.album, line: "", symbol: playlistSyncSymbol)
+            switch syncs.activity[link] {
+            case let .adding(completed, total)?:
+                work.line = "Downloading new songs · \(completed) of \(total)"
+                work.progress = total > 0 ? Double(completed) / Double(total) : nil
+            case .checking?:
+                // A check reads the playlist in seconds, and only the songs that it finds take long.
+                return nil
+            case nil:
+                guard let failure = syncs.failure(link) else { return nil }
+                work.line = failure
+                work.failed = true
+                work.dismissable = true
+                work.control = albums.contains { syncs.playlist(for: $0)?.link == link } ? .retry : .none
+            }
+            return work
+        }
+    }
+
+    @MainActor private static func analyze(_ model: AppModel) -> SongsWork? {
+        let keys = model.keys
+        guard let progress = keys.batchProgress, progress.total > 0 else { return nil }
+        let songs = keys.batch.count
+        return SongsWork(kind: .analyze, title: keys.batchAlbum ?? (songs == 1 ? "1 song" : "\(spacedCount(songs)) songs"),
+                         line: "Analyzing keys · \(progress.done) of \(progress.total)",
+                         progress: Double(progress.done) / Double(progress.total), control: .stop, symbol: "pianokeys")
+    }
+
+    @MainActor private static func models(_ model: AppModel) -> [SongsWork] {
+        guard let store = model.models else { return [] }
+        return ModelKind.allCases.compactMap { kind in
+            guard let progress = store.downloading[kind] else { return nil }
+            let total = Double(kind.size) / 1_000_000
+            return SongsWork(kind: .model(kind), title: "\(kind.name) model",
+                             line: "Downloading · \(Int((progress * total).rounded())) of \(Int(total.rounded())) MB",
+                             progress: progress, control: .stop, symbol: "arrow.down")
+        }
+    }
+
+    @MainActor private static func notes(_ model: AppModel) -> [SongsWork] {
+        model.background.jobs.filter { $0.kind == .notes }.map { job in
+            SongsWork(kind: .notes(job.key), title: job.song, line: "\(job.step) · \(percent(job.progress))", progress: job.progress,
+                      song: model.library.song(id: job.key))
+        }
+    }
+
+    @MainActor private static func instruments(_ model: AppModel) -> SongsWork? {
+        guard let studio = model.studio, case let .listening(fraction) = studio.instrumentListening else { return nil }
+        return SongsWork(kind: .instruments, title: studio.name, line: "Detecting instruments · \(percent(fraction))",
+                         progress: fraction, symbol: "waveform")
+    }
+
+    static func percent(_ progress: Double) -> String { "\(Int((min(1, max(0, progress)) * 100).rounded(.down)))%" }
+}

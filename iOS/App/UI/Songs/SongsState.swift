@@ -238,7 +238,11 @@ final class SongsState {
     /// Play all of a pasted list, while its first song downloads or after it failed. The url is the pasted link.
     var playingAll: LinkJob?
     var addingAlbum: AlbumAdding? {
-        didSet { if addingAlbum != oldValue { keepAlbum(oldValue) } }
+        didSet {
+            guard addingAlbum != oldValue else { return }
+            keepAlbum(oldValue)
+            AlbumActivity.shared.sync(addingAlbum, ending: addingAlbum.map { albumEnding($0.url) } ?? false)
+        }
     }
     /// Playlist links whose Sync from YouTube Playlist was turned on in the link row before the album was added.
     var syncOnAdd: Set<URL> = []
@@ -1620,6 +1624,16 @@ final class SongsState {
         guard changed || Date().timeIntervalSince(albumKept) > 3 else { return }
         albumKept = Date()
         AlbumAddStore.save(adding)
+    }
+
+    /// The songs face's pill: the add's link back in the search bar, where its songs and Stop show.
+    func showAlbumAdd() {
+        guard let adding = addingAlbum else { return }
+        controlsOpen = false
+        path = []
+        linkMode = false
+        searching = true
+        query = adding.url.absoluteString
     }
 
     /// A failed or stopped add whose link isn't in the search bar, which the glass button and Search mark with a red

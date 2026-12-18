@@ -1,0 +1,359 @@
+import SwiftUI
+
+/// The long operations of the app at the bottom of the songs face (`SongsWork`), wherever they started and also after
+/// iOS closed the app: the first one in a glass capsule, with a ring of the part done around its record or its symbol,
+/// its name, the step and how far it got, and its Stop, Resume or Retry. While more than one runs, a count sits on the
+/// ring, and a tap opens the list of all of them. With one, a tap goes where the work came from: the song's player, the
+/// add's link, the album, or Settings.
+struct SongsWorkPill: View {
+    let state: SongsState
+    let glass: Namespace.ID
+    @Environment(AppModel.self) private var model
+    @State private var listOpen = false
+
+    static func shows(_ model: AppModel, _ state: SongsState) -> Bool {
+        !SongsWork.collect(model, state).isEmpty
+    }
+
+    var body: some View {
+        let items = SongsWork.collect(model, state)
+        if let lead = items.first {
+            SongsWorkRow(work: lead, count: items.count, state: state) {
+                if items.count > 1 {
+                    Haptics.tap()
+                    listOpen = true
+                } else {
+                    SongsWorkActions.open(lead, model: model, state: state)
+                }
+            }
+            .padding(.leading, 4)
+            .padding(.trailing, 8)
+            .frame(height: SongsFloatingControls.size)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .glassEffectID("work", in: glass)
+            .popover(isPresented: $listOpen, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                SongsWorkList(state: state) { listOpen = false }
+                    .presentationCompactAdaptation(.popover)
+            }
+            .onChange(of: items.count) { _, count in if count < 2 { listOpen = false } }
+        }
+    }
+}
+
+/// Every long operation, one row each with its own button, from the pill's tap while more than one runs.
+struct SongsWorkList: View {
+    let state: SongsState
+    let close: () -> Void
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let items = SongsWork.collect(model, state)
+        VStack(spacing: 4) {
+            ForEach(items) { work in
+                SongsWorkRow(work: work, count: 1, state: state) {
+                    close()
+                    SongsWorkActions.open(work, model: model, state: state)
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 52)
+            }
+        }
+        .padding(.vertical, 8)
+        .frame(width: 360)
+        .accessibilityIdentifier("work-list")
+    }
+}
+
+/// One operation: its disc with the ring, its name and line, and its button. `count` above 1 puts the number of
+/// operations on the ring, for the pill.
+struct SongsWorkRow: View {
+    let work: SongsWork
+    let count: Int
+    let state: SongsState
+    let tap: () -> Void
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: tap) {
+                HStack(spacing: 10) {
+                    disc
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(work.title)
+                            .themeFont(15, .bold)
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                        Text(work.line)
+                            .themeFont(13)
+                            .monospacedDigit()
+                            .foregroundStyle(work.failed ? Theme.redText : Theme.muted)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(count > 1 ? "\(work.title), and \(count - 1) more" : work.title)
+            .accessibilityValue(work.line)
+            .accessibilityIdentifier(count > 1 ? "work-pill" : "work-\(identifier)")
+            control
+        }
+        .contextMenu { SongsWorkActions.menu(work, model: model, state: state) }
+    }
+
+    /// The song's record, the pasted list's cover or the work's symbol, inside a ring of the part done: honey while it
+    /// runs, dimmed while it is paused, red after a failure, and a quarter that turns while the part done isn't known.
+    private var disc: some View {
+        ZStack {
+            Circle().stroke(Theme.fill, lineWidth: 2.5)
+            if work.failed {
+                Circle().stroke(Theme.redText, lineWidth: 2.5)
+            } else if let progress = work.progress {
+                Circle()
+                    .trim(from: 0, to: max(0.02, min(1, progress)))
+                    .stroke(work.paused ? SongsPalette.honey.opacity(0.5) : SongsPalette.honey, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(.linear(duration: 0.3), value: progress)
+            } else {
+                SongsWorkSpinner()
+            }
+            inner
+        }
+        .frame(width: 40, height: 40)
+        .overlay(alignment: .topTrailing) {
+            if count > 1 {
+                Text(verbatim: "\(count)")
+                    .font(Theme.font(11, .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.honeyText)
+                    .padding(.horizontal, 5)
+                    .frame(minWidth: 18, minHeight: 18)
+                    .background(Theme.honeyTint, in: .capsule)
+                    .offset(x: 5, y: -3)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    @ViewBuilder private var inner: some View {
+        if let song = work.song {
+            SongsRecord(song: song, size: 30, shadow: false)
+        } else if let cover = work.cover {
+            AsyncImage(url: cover) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                symbolDisc
+            }
+            .frame(width: 30, height: 30)
+            .clipShape(.circle)
+        } else {
+            symbolDisc
+        }
+    }
+
+    private var symbolDisc: some View {
+        Image(systemName: work.symbol)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Theme.muted)
+            .frame(width: 30, height: 30)
+            .background(Theme.fill, in: .circle)
+    }
+
+    @ViewBuilder private var control: some View {
+        switch work.control {
+        case .none:
+            EmptyView()
+        case .stop:
+            stopButton { SongsWorkActions.stop(work, model: model, state: state) }
+        case let .albumStop(finished):
+            Menu {
+                Button("Keep currently downloaded songs (\(spacedCount(finished)))") { state.endAlbum(keep: true) }
+                    .disabled(finished == 0)
+                Button("Delete downloaded songs", role: .destructive) { state.endAlbum(keep: false) }
+            } label: {
+                stopGlyph
+            }
+            .accessibilityLabel("Stop adding the album")
+            .accessibilityIdentifier("work-\(identifier)-stop")
+        case .resume:
+            capsule("Resume", symbol: "play.fill", ink: Theme.honeyText, tint: Theme.honeyTint) {
+                SongsWorkActions.resume(work, model: model, state: state)
+            }
+        case .retry:
+            capsule("Retry", symbol: "arrow.clockwise", ink: Theme.redText, tint: Theme.redTint) {
+                SongsWorkActions.retry(work, model: model, state: state)
+            }
+        }
+    }
+
+    private var stopGlyph: some View {
+        Image(systemName: "stop.fill")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(Theme.ink)
+            .frame(width: 32, height: 32)
+            .background(Theme.fill, in: .circle)
+            .contentShape(.circle)
+    }
+
+    private func stopButton(action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            Haptics.tick()
+        } label: {
+            stopGlyph
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(SongsWorkActions.stopTitle(work))
+        .accessibilityIdentifier("work-\(identifier)-stop")
+    }
+
+    private func capsule(_ title: String, symbol: String, ink: Color, tint: Color, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            Haptics.tick()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10, weight: .bold))
+                Text(title)
+                    .themeFont(13, .bold)
+            }
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(ink)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(tint, in: .capsule)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityIdentifier("work-\(identifier)-\(title.lowercased())")
+    }
+
+    private var identifier: String {
+        switch work.kind {
+        case .separation: "separation"
+        case .album: "album"
+        case .playlist: "playlist"
+        case .sync: "sync"
+        case .analyze: "analyze"
+        case let .model(kind): "model-\(kind.rawValue)"
+        case .notes: "notes"
+        case .instruments: "instruments"
+        }
+    }
+}
+
+/// A quarter of the ring that turns, for work whose part done isn't known yet.
+private struct SongsWorkSpinner: View {
+    @State private var turning = false
+
+    var body: some View {
+        Circle()
+            .trim(from: 0, to: 0.25)
+            .stroke(SongsPalette.honey, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+            .rotationEffect(.degrees(turning ? 360 : 0))
+            .animation(.linear(duration: 1.2).repeatForever(autoreverses: false), value: turning)
+            .onAppear { turning = true }
+    }
+}
+
+/// What the pill's taps, buttons and menus do for each kind of work.
+@MainActor
+enum SongsWorkActions {
+    static func open(_ work: SongsWork, model: AppModel, state: SongsState) {
+        switch work.kind {
+        case .separation:
+            if let song = model.accurate.requestSong { state.play(song, .single) }
+        case .album:
+            state.showAlbumAdd()
+        case let .playlist(link):
+            if let album = album(of: link, model: model) { state.reveal(album) }
+        case .analyze:
+            if let name = model.keys.batchAlbum, let album = model.library.artists.flatMap(\.albums).first(where: { $0.title == name }) {
+                state.reveal(album)
+            }
+        case .sync, .model:
+            state.showSettings = true
+        case .notes:
+            state.flipToPlayer()
+        case .instruments:
+            break
+        }
+    }
+
+    static func stop(_ work: SongsWork, model: AppModel, state: SongsState) {
+        switch work.kind {
+        case .separation: model.accurate.stop()
+        case .analyze: model.keys.stopAll()
+        case let .model(kind): model.models?.remove(kind)
+        default: break
+        }
+    }
+
+    static func resume(_ work: SongsWork, model: AppModel, state: SongsState) {
+        switch work.kind {
+        case .separation: model.accurate.resume()
+        case .album: addAgain(state)
+        default: break
+        }
+    }
+
+    static func retry(_ work: SongsWork, model: AppModel, state: SongsState) {
+        switch work.kind {
+        case .separation: model.accurate.retry()
+        case .album: addAgain(state)
+        case let .playlist(link): if let album = album(of: link, model: model) { state.syncPlaylist(album) }
+        default: break
+        }
+    }
+
+    static func dismiss(_ work: SongsWork, model: AppModel, state: SongsState) {
+        switch work.kind {
+        case .separation: model.accurate.dismiss()
+        case .album: state.dismissAlbum()
+        case let .playlist(link): PlaylistSyncs.shared.dismissFailure(link)
+        default: break
+        }
+    }
+
+    static func stopTitle(_ work: SongsWork) -> String {
+        switch work.kind {
+        case .separation: "Stop Accurate Stem Separation"
+        case .analyze: "Stop Analyzing Keys"
+        case .model: "Stop Downloading"
+        default: "Stop"
+        }
+    }
+
+    @ViewBuilder
+    static func menu(_ work: SongsWork, model: AppModel, state: SongsState) -> some View {
+        switch work.kind {
+        case .separation where work.song != nil: Button("Play", systemImage: "play") { open(work, model: model, state: state) }
+        case .album: Button("Show Album Add", systemImage: "square.stack") { open(work, model: model, state: state) }
+        case .playlist, .analyze: Button("Show Album", systemImage: "square.stack") { open(work, model: model, state: state) }
+        case .sync, .model: Button("Show in Settings", systemImage: "gearshape") { open(work, model: model, state: state) }
+        default: EmptyView()
+        }
+        switch work.control {
+        case .stop: Button(stopTitle(work), systemImage: "stop.fill") { stop(work, model: model, state: state) }
+        case .resume: Button("Resume", systemImage: "play.fill") { resume(work, model: model, state: state) }
+        case .retry: Button("Retry", systemImage: "arrow.clockwise") { retry(work, model: model, state: state) }
+        case .albumStop, .none: EmptyView()
+        }
+        if work.dismissable {
+            Button("Dismiss", systemImage: "xmark") { dismiss(work, model: model, state: state) }
+        }
+    }
+
+    private static func addAgain(_ state: SongsState) {
+        guard let adding = state.addingAlbum, let details = adding.details else { return state.showAlbumAdd() }
+        state.addAlbum(details, from: adding.url, onIPhone: adding.place.onIPhone)
+    }
+
+    private static func album(of link: String, model: AppModel) -> Album? {
+        model.library.artists.flatMap(\.albums).first { PlaylistSyncs.shared.playlist(for: $0)?.link == link }
+    }
+}

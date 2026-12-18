@@ -218,6 +218,8 @@ targets:
       # The accurate separation's activity on a paired Mac, and the intents of its Stop and Resume buttons.
       - path: App/Model/SeparationActivityAttributes.swift
       - path: App/Mac/SeparationActivityIntent.swift
+      # The activity of an album that a paired Mac adds.
+      - path: App/Model/AlbumActivityAttributes.swift
     settings:
       base:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) MUSKEY_LIVE_EXTENSION

@@ -85,6 +85,8 @@ final class KeyQueue {
     private(set) var waiting: [String] = []
     /// Songs whose key is read now.
     private(set) var working: Set<String> = []
+    /// The songs of the lists that Analyze was asked for since the queue was last empty, for the songs face's pill.
+    private(set) var batch: [Song] = []
 
     @ObservationIgnored weak var model: AppModel?
     @ObservationIgnored private var queued: [String: (song: Song, source: AnalyzeSource)] = [:]
@@ -136,8 +138,26 @@ final class KeyQueue {
             added += 1
         }
         log.info("Analyze: \(added) songs queued, \(self.waiting.count) waiting")
+        if added > 0 {
+            let known = Set(batch.map(\.id))
+            batch += songs.filter { !known.contains($0.id) }
+        }
         pump()
     }
+
+    /// The pill's `3 of 12`: how far Analyze got in every list that it was asked for, while it runs.
+    var batchProgress: (done: Int, total: Int)? {
+        batch.isEmpty ? nil : progress(of: batch)
+    }
+
+    /// The pill's name for the songs that Analyze reads: their album when they all come from one, nil otherwise.
+    var batchAlbum: String? {
+        guard let album = batch.first?.album, !album.isEmpty, batch.allSatisfy({ $0.album == album }) else { return nil }
+        return album
+    }
+
+    /// The pill's Stop: every song that waits leaves the queue.
+    func stopAll() { stop(batch) }
 
     /// Stops the songs of a list: the ones that wait leave the queue, and the ones read now are given up.
     func stop(_ songs: [Song]) {
@@ -179,6 +199,7 @@ final class KeyQueue {
                 await self?.read(item.song, from: item.source, lane: lane)
             }
         }
+        if waiting.isEmpty, working.isEmpty, !batch.isEmpty { batch = [] }
     }
 
     private func read(_ song: Song, from source: AnalyzeSource, lane: Lane) async {
