@@ -2045,7 +2045,11 @@ final class MacLink: MacService {
                 task.setTaskCompleted(success: success)
                 link.scheduleBackgroundSync()
             }
-            task.expirationHandler = { work.cancel() }
+            // The sync runs in a task of its own, which the cancel of `work` doesn't reach.
+            task.expirationHandler = {
+                work.cancel()
+                Task { @MainActor in MacLink.shared.stopSync() }
+            }
         }
     }
 }

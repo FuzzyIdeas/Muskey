@@ -58,6 +58,7 @@ struct SongsWork: Identifiable, Equatable {
         if let separation = separation(model) { items.append(separation) }
         if let album = album(state) { items.append(album) }
         items += playlists(model)
+        if let sync = sync() { items.append(sync) }
         if let analyze = analyze(model) { items.append(analyze) }
         items += models(model)
         items += notes(model)
@@ -134,6 +135,22 @@ struct SongsWork: Identifiable, Equatable {
             }
             return work
         }
+    }
+
+    /// The folder sync shows once it is large (the first sync with a Mac, many files or a long run), and after a large or
+    /// manual sync failed. The small syncs that run every few minutes stay out of sight.
+    @MainActor private static func sync() -> SongsWork? {
+        let activity = SyncActivity.shared
+        if let run = activity.run {
+            guard run.large else { return nil }
+            let progress = run.bytesTotal > 0 ? Double(run.bytesDone) / Double(run.bytesTotal) : run.total > 0 ? Double(run.done) / Double(run.total) : nil
+            let line = run.total > 0 ? "Syncing with \(run.mac) · \(spacedCount(run.done)) of \(spacedCount(run.total)) files" : "Comparing folders with \(run.mac)"
+            return SongsWork(kind: .sync, title: "Synced folder", line: line,
+                             progress: run.total > 0 ? progress : nil, control: .stop, symbol: "arrow.triangle.2.circlepath")
+        }
+        guard let failure = activity.failure else { return nil }
+        return SongsWork(kind: .sync, title: "Synced folder", line: failure, failed: true, control: .retry, symbol: "arrow.triangle.2.circlepath",
+                         dismissable: true)
     }
 
     @MainActor private static func analyze(_ model: AppModel) -> SongsWork? {

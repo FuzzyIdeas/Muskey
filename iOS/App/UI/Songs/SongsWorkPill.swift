@@ -287,6 +287,7 @@ enum SongsWorkActions {
     static func stop(_ work: SongsWork, model: AppModel, state: SongsState) {
         switch work.kind {
         case .separation: model.accurate.stop()
+        case .sync: model.mac?.stopSync()
         case .analyze: model.keys.stopAll()
         case let .model(kind): model.models?.remove(kind)
         default: break
@@ -306,6 +307,7 @@ enum SongsWorkActions {
         case .separation: model.accurate.retry()
         case .album: addAgain(state)
         case let .playlist(link): if let album = album(of: link, model: model) { state.syncPlaylist(album) }
+        case .sync: Task { try? await model.mac?.sync(manual: true) }
         default: break
         }
     }
@@ -315,6 +317,7 @@ enum SongsWorkActions {
         case .separation: model.accurate.dismiss()
         case .album: state.dismissAlbum()
         case let .playlist(link): PlaylistSyncs.shared.dismissFailure(link)
+        case .sync: SyncActivity.shared.dismissFailure()
         default: break
         }
     }
@@ -322,6 +325,7 @@ enum SongsWorkActions {
     static func stopTitle(_ work: SongsWork) -> String {
         switch work.kind {
         case .separation: "Stop Accurate Stem Separation"
+        case .sync: "Stop Syncing"
         case .analyze: "Stop Analyzing Keys"
         case .model: "Stop Downloading"
         default: "Stop"

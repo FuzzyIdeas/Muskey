@@ -842,6 +842,11 @@ private struct SettingsMacRow: View {
                 syncFailed = false
             } catch SyncFailure.stopped {
                 syncFailed = false
+            } catch is CancellationError {
+                // Stopped from the songs face's pill.
+                syncFailed = false
+            } catch let error as URLError where error.code == .cancelled {
+                syncFailed = false
             } catch {
                 syncFailed = true
             }
