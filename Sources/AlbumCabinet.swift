@@ -3695,20 +3695,27 @@ struct SongListMenu: Equatable {
         let songs = model.songsFor(menuAt: index)
         let several = songs.count > 1
         if playlist {
-            Button(several ? "Take \(songs.count) Songs Out of Playlist" : "Take Out of Playlist") {
+            Button {
                 model.moveSongs(songs, of: album, to: nil, action: .takeOut)
+            } label: {
+                Label(several ? "Take \(songs.count) Songs Out of Playlist" : "Take Out of Playlist",
+                      systemImage: PlaylistSongs.Action.takeOut.icon)
             }
         }
         if !targets.isEmpty {
-            Menu(several ? "Add \(songs.count) Songs to Playlist" : "Add to Playlist") {
+            Menu {
                 ForEach(targets) { target in
                     Button(target.title) { model.moveSongs(songs, of: album, to: target, action: .add) }
                 }
+            } label: {
+                Label(several ? "Add \(songs.count) Songs to Playlist" : "Add to Playlist", systemImage: PlaylistSongs.Action.add.icon)
             }
-            Menu(several ? "Move \(songs.count) Songs to Playlist" : "Move to Playlist") {
+            Menu {
                 ForEach(targets) { target in
                     Button(target.title) { model.moveSongs(songs, of: album, to: target, action: .move) }
                 }
+            } label: {
+                Label(several ? "Move \(songs.count) Songs to Playlist" : "Move to Playlist", systemImage: PlaylistSongs.Action.move.icon)
             }
         }
         if playlist || !targets.isEmpty { Divider() }

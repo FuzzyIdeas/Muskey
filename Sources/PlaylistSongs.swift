@@ -17,6 +17,16 @@ enum PlaylistSongs {
         case takeOut
         case add
         case move
+
+        /// The SF Symbol of the action, the same in every menu and bar on the Mac and the iPhone. Each has a different
+        /// outline, since `text.badge.plus` and `text.badge.minus` look the same at the bar's 12 points.
+        nonisolated var icon: String {
+            switch self {
+            case .takeOut: "rectangle.portrait.and.arrow.right"
+            case .add: "plus.square.on.square"
+            case .move: "arrow.right.square"
+            }
+        }
     }
 
     // MARK: Take out

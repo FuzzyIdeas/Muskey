@@ -278,7 +278,7 @@ struct SongsSongMenu: View {
             Button { state.startSelecting(album, with: song) } label: { Label("Select", systemImage: "checkmark.circle") }
         }
         if let playlist = state.playlist(of: song) {
-            Button { state.takeOut([song], of: playlist) } label: { Label("Take Out of Playlist", systemImage: "arrow.up.right.square") }
+            Button { state.takeOut([song], of: playlist) } label: { Label("Take Out of Playlist", systemImage: PlaylistSongs.Action.takeOut.icon) }
         }
         let targets = state.playlists(for: [song], except: state.library.albumID(of: song))
         if !targets.isEmpty {
@@ -287,14 +287,14 @@ struct SongsSongMenu: View {
                     Button(target.title) { state.add([song], to: target) }
                 }
             } label: {
-                Label("Add to Playlist", systemImage: "text.badge.plus")
+                Label("Add to Playlist", systemImage: PlaylistSongs.Action.add.icon)
             }
             Menu {
                 ForEach(targets) { target in
                     Button(target.title) { state.move([song], to: target) }
                 }
             } label: {
-                Label("Move to Playlist", systemImage: "arrow.right.to.line")
+                Label("Move to Playlist", systemImage: PlaylistSongs.Action.move.icon)
             }
         }
     }
@@ -317,38 +317,38 @@ struct SongsSelectBar: View {
     private func bar(_ album: Album) -> some View {
         let songs = state.pickedSongs
         let targets = state.playlists(for: songs.isEmpty ? album.songs : songs, except: album.id)
-        let out = state.isPlaylist(album)
+        let actions = (state.isPlaylist(album) ? [PlaylistSongs.Action.takeOut] : []) + (targets.isEmpty ? [] : [.add, .move])
+        let first = actions.first
+        let rest = Array(actions.dropFirst())
+        // No row is left half empty. When everything fits in one row, the bar is only as wide as its buttons and sits
+        // in the middle. Otherwise the first action widens between the count and Done, and the others share the
+        // second row's whole width.
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                count(songs.count)
-                Spacer(minLength: 4)
-                playlistMenus(songs, targets: targets)
-                takeOut(songs, album: album, out: out)
+                count(songs.count).padding(.trailing, 6)
+                ForEach(actions, id: \.self) { action($0, songs: songs, album: album, targets: targets, fill: false) }
                 done
             }
             VStack(spacing: 8) {
-                HStack {
-                    count(songs.count)
-                    Spacer(minLength: 4)
-                    done
-                }
                 HStack(spacing: 8) {
-                    playlistMenus(songs, targets: targets)
-                    takeOut(songs, album: album, out: out)
+                    count(songs.count)
+                    if let first { action(first, songs: songs, album: album, targets: targets, fill: true) }
+                    done
                 }
-                .frame(maxWidth: .infinity, alignment: .trailing)
+                if !rest.isEmpty {
+                    HStack(spacing: 8) {
+                        ForEach(rest, id: \.self) { action($0, songs: songs, album: album, targets: targets, fill: true) }
+                    }
+                }
             }
-            // A narrow iPhone gives Take Out of Playlist a row of its own.
+            // Only when the count and the first action don't fit beside Done, such as with the largest text.
             VStack(spacing: 8) {
-                HStack {
+                HStack(spacing: 8) {
                     count(songs.count)
                     Spacer(minLength: 4)
                     done
                 }
-                HStack(spacing: 8) { playlistMenus(songs, targets: targets) }
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                HStack(spacing: 8) { takeOut(songs, album: album, out: out) }
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                ForEach(actions, id: \.self) { action($0, songs: songs, album: album, targets: targets, fill: true) }
             }
         }
         .padding(.horizontal, 14)
@@ -369,40 +369,46 @@ struct SongsSelectBar: View {
             .accessibilityIdentifier("select-count")
     }
 
-    @ViewBuilder private func playlistMenus(_ songs: [Song], targets: [Album]) -> some View {
-        if !targets.isEmpty {
-            playlistMenu("Add to Playlist", songs, targets: targets) { state.add(songs, to: $0) }
+    /// Take Out of Playlist as a button, Add to Playlist and Move to Playlist as menus of the playlists. With `fill`,
+    /// the capsule widens to its share of the row.
+    @ViewBuilder private func action(_ action: PlaylistSongs.Action, songs: [Song], album: Album, targets: [Album], fill: Bool) -> some View {
+        switch action {
+        case .takeOut:
+            SongsCapsuleButton(title: "Take Out of Playlist", systemImage: action.icon, fill: fill) { state.takeOut(songs, of: album) }
+                .disabled(songs.isEmpty)
+                .accessibilityIdentifier("select-take-out")
+        case .add:
+            playlistMenu("Add to Playlist", icon: action.icon, songs, targets: targets, fill: fill) { state.add(songs, to: $0) }
                 .accessibilityIdentifier("select-add")
-            playlistMenu("Move to Playlist", songs, targets: targets) { state.move(songs, to: $0) }
+        case .move:
+            playlistMenu("Move to Playlist", icon: action.icon, songs, targets: targets, fill: fill) { state.move(songs, to: $0) }
                 .accessibilityIdentifier("select-move")
         }
     }
 
-    private func playlistMenu(_ title: String, _ songs: [Song], targets: [Album], action: @escaping (Album) -> Void) -> some View {
+    /// A menu of the playlists, with a label drawn like `SongsCapsuleButton`.
+    private func playlistMenu(_ title: String, icon: String, _ songs: [Song], targets: [Album], fill: Bool,
+                              action: @escaping (Album) -> Void) -> some View {
         Menu {
             ForEach(targets) { target in
                 Button(target.title) { action(target) }
             }
         } label: {
-            Text(title)
-                .themeFont(14, .bold)
-                .foregroundStyle(Theme.ink)
-                .padding(.horizontal, 12)
-                .frame(height: 30)
-                .background(Theme.fill, in: .capsule)
-                .contentShape(.capsule)
-                .fixedSize()
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 12, weight: .bold))
+                Text(title).themeFont(14, .bold)
+            }
+            .fixedSize()
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: fill ? .infinity : nil)
+            .frame(height: 30)
+            .background(Theme.fill, in: .capsule)
+            .contentShape(.capsule)
         }
+        .fixedSize(horizontal: !fill, vertical: true)
         .disabled(songs.isEmpty)
         .opacity(songs.isEmpty ? 0.45 : 1)
-    }
-
-    @ViewBuilder private func takeOut(_ songs: [Song], album: Album, out: Bool) -> some View {
-        if out {
-            SongsCapsuleButton(title: "Take Out of Playlist") { state.takeOut(songs, of: album) }
-                .disabled(songs.isEmpty)
-                .accessibilityIdentifier("select-take-out")
-        }
     }
 
     private var done: some View {
