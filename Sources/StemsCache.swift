@@ -255,8 +255,11 @@ final class StemsCacheFile {
     let stems: [Stem]
     private let headerSize: Int
     private var samples: [Int16] = []
+    /// The partial file of an earlier process was opened as it was, to go on writing it.
+    let resumed: Bool
 
-    init(url: URL, frames: Int, stems: [Stem] = Stem.live) throws {
+    /// With `resume`, a partial file of the same size that an earlier separation left is written on from where it got.
+    init(url: URL, frames: Int, stems: [Stem] = Stem.live, resume: Bool = false) throws {
         self.url = url
         self.frames = frames
         self.stems = stems
@@ -264,6 +267,14 @@ final class StemsCacheFile {
         headerSize = accurate ? StemsCache.accurateHeaderSize : StemsCache.headerSize
         partial = url.appendingPathExtension("partial")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let length = UInt64(headerSize + stems.count * 2 * frames * 2)
+        if resume, (try? FileManager.default.attributesOfItem(atPath: partial.path)[.size] as? UInt64) == length,
+           let handle = try? FileHandle(forWritingTo: partial) {
+            self.handle = handle
+            resumed = true
+            return
+        }
+        resumed = false
         try? FileManager.default.removeItem(at: partial)
         guard FileManager.default.createFile(atPath: partial.path, contents: nil) else { throw SaveError(message: "The stems can't be written") }
         handle = try FileHandle(forWritingTo: partial)

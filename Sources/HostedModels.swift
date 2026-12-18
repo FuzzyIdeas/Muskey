@@ -35,7 +35,8 @@ struct HostedModel: Sendable {
     /// DeFormer-S, the model of the accurate separation on the Mac, as a zipped Core ML package of the network alone,
     /// without its STFT. Its code and weights are under CC BY-NC 4.0.
     static let accurate = HostedModel(url: URL(string: "https://files.lowtechguys.com/muskey/models/DeFormerS.mlpackage.zip")!,
-                                      sha256: "", size: 85_000_000)
+                                      sha256: "edd9041c240299db8fff6c2a640e786dbc30cede3417b03fe0b2484db6d7e3dc",
+                                      size: 85_605_389)
 
     /// The file that an install writes next to the model, with the name of the hosted file that the model came from.
     /// A model installed from an earlier file, or before installs wrote this, can then be offered as an update.

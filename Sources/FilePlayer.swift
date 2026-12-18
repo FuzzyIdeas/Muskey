@@ -59,7 +59,7 @@ enum OpenActivity: Equatable {
     case saving(name: String, progress: Double?)
     /// The accurate separation of a song in Muskey Player, which takes many minutes, and the instruments that it found.
     /// Retry starts a separation that failed again.
-    case separating(name: String, progress: Double?)
+    case separating(name: String, progress: Double?, left: TimeInterval?)
     case separated(name: String, instruments: Int)
     case separationFailed(name: String)
     case recording(name: String, left: String, progress: Double? = nil)

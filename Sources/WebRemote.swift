@@ -834,7 +834,8 @@ struct WebNotes: Encodable {
             do {
                 let kept = try await Task.detached(priority: .userInitiated) { try Self.keepSeparationUpload(file, hash: hash, name: name) }.value
                 // A file of windows for `api/instruments` is separated window by window by that job, never whole.
-                if request.headers["x-muskey-keep"] == "instruments" { return json(["kept": true]) }
+                // So is a song for the accurate separation, which `api/accurate` starts.
+                if ["instruments", "accurate"].contains(request.headers["x-muskey-keep"] ?? "") { return json(["kept": true]) }
                 return json(WebJob(await MainActor.run { CLIService.shared.separate(kept.path) }))
             } catch {
                 try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
@@ -888,6 +889,44 @@ struct WebNotes: Encodable {
             guard let path = await shared.file(of: song) else { return .text("No such song", status: 404) }
             let found = await WebLibrary.shared.key(of: path) { songs in await MainActor.run { shared.known(songs) } }
             return json(WebKey(key: found.key, bpm: found.bpm))
+        case "api/accurate" where reads && parts.count == 2:
+            // The accurate separation for the iPhone app: whether the Mac can run it, how long it takes, and the job.
+            let status = await MainActor.run { Self.accurateStatus() }
+            return json(await Self.namingSong(status))
+        case "api/accurate" where request.method == "POST" && parts.count == 2:
+            // Starts the accurate separation of a song of the folders, or of a song that the iPhone sent with
+            // `x-muskey-keep: accurate`. It runs in a process of its own on the Mac, one song at a time.
+            guard await MainActor.run(body: { AccurateModel.installed && AccurateModel.supported }) else {
+                return .text("The Mac doesn't have the accurate separation model", status: 503)
+            }
+            guard let body = try? JSONDecoder().decode([String: String].self, from: request.body) else { return .text("Unreadable request", status: 400) }
+            let song = body["song"], hash = Self.separationHash(body["hash"])
+            let path: String?
+            if let song {
+                path = await shared.libraryFile(song)
+            } else if let hash {
+                path = Self.separationUpload(hash)?.path
+            } else {
+                return .text("No song", status: 400)
+            }
+            guard let path else { return .text("Send the song", status: 404) }
+            let name = body["name"].flatMap { $0.isEmpty ? nil : $0 } ?? ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+            let (status, busy) = await MainActor.run { Self.startAccurate(path, name: name, song: song, hash: hash) }
+            let response = json(await Self.namingSong(status))
+            return busy ? WebResponse(status: 409, headers: response.headers, body: response.body) : response
+        case "api/accurate" where request.method == "POST" && id == "cancel":
+            await MainActor.run { AccurateSeparation.shared.cancel() }
+            return WebResponse(status: 204)
+        case "api/accurate" where reads && id == "file":
+            // The stems of the accurate separation, as a stems file of version 2, or packed like `api/stems`.
+            var path: String?
+            if let song = request.query["song"] {
+                path = await shared.libraryFile(song)
+            } else if let hash = Self.separationHash(request.query["hash"]) {
+                path = Self.separationUpload(hash)?.path
+            }
+            guard let path, let stems = StemsCache.accurateURL(for: path), FileManager.default.fileExists(atPath: stems.path) else { return .notFound }
+            return WebLinks.file(await stemsToSend(stems.path, request: request), request: request)
         case "api/job" where reads:
             guard let id else { return .notFound }
             return json(WebJob(await MainActor.run { CLIService.shared.handle(CLIRequest(command: .job, job: id)) }))
@@ -1349,6 +1388,73 @@ struct WebNotes: Encodable {
     struct WebKey: Encodable {
         let key: String?
         let bpm: Double?
+    }
+
+    /// `GET /api/accurate`: the accurate separation of this Mac, for the iPhone app.
+    struct WebAccurate: Encodable {
+        struct Job: Encodable {
+            var song: String?
+            var hash: String?
+            let name: String
+            let state: String
+            let progress: Double
+            let secondsLeft: Double?
+            let started: Double
+            let error: String?
+            /// The song's file on the Mac, which only names the song.
+            var path: String?
+
+            private enum CodingKeys: String, CodingKey { case song, hash, name, state, progress, secondsLeft, started, error }
+        }
+
+        let installed: Bool
+        let secondsPerSecond: Double
+        var job: Job?
+        var error: String?
+    }
+
+    @MainActor private static func accurateStatus(error: String? = nil) -> WebAccurate {
+        let accurate = AccurateSeparation.shared
+        let job = accurate.job.map { job in
+            WebAccurate.Job(song: job.song, hash: job.hash, name: job.name, state: job.state.rawValue,
+                            progress: job.state == .done ? 1 : accurate.fraction, secondsLeft: accurate.secondsLeft,
+                            started: job.started.timeIntervalSince1970, error: job.error, path: job.path)
+        }
+        return WebAccurate(installed: AccurateModel.installed && AccurateModel.supported, secondsPerSecond: AccurateSeparation.secondsPerSecond, job: job, error: error)
+    }
+
+    /// Starts the accurate separation, or gives the one that runs for this song, or the song's stems that are done. The
+    /// second value is true while another song is separated.
+    @MainActor private static func startAccurate(_ path: String, name: String, song: String?, hash: String?) -> (WebAccurate, Bool) {
+        let accurate = AccurateSeparation.shared
+        if let url = StemsCache.accurateURL(for: path), FileManager.default.fileExists(atPath: url.path) {
+            var status = accurateStatus()
+            status.job = WebAccurate.Job(song: song, hash: hash, name: name, state: "done", progress: 1, secondsLeft: nil,
+                                         started: Date().timeIntervalSince1970, error: nil, path: path)
+            return (status, false)
+        }
+        if accurate.running {
+            return accurate.path == path ? (accurateStatus(), false) : (accurateStatus(error: "busy"), true)
+        }
+        log.info("remote: the iPhone starts an accurate separation")
+        accurate.start(path, name: name, song: song, hash: hash)
+        return (accurateStatus(), false)
+    }
+
+    /// Names the song of a job that Muskey on the Mac started for the iPhone app: by the hash of a song that the iPhone
+    /// sent, or by its ID in the music folders.
+    nonisolated private static func namingSong(_ status: WebAccurate) async -> WebAccurate {
+        guard var job = status.job, job.song == nil, job.hash == nil, let path = job.path else { return status }
+        let folder = URL(fileURLWithPath: path).deletingLastPathComponent()
+        if folder.deletingLastPathComponent().path == uploads.path, folder.lastPathComponent.hasPrefix("separate-") {
+            job.hash = String(folder.lastPathComponent.dropFirst("separate-".count))
+        } else {
+            let index = await shared.folderIndex()
+            job.song = index.songs.first { $0.url.path == path }?.id
+        }
+        var status = status
+        status.job = job
+        return status
     }
 
     struct WebJob: Encodable {

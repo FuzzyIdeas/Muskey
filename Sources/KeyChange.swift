@@ -1090,7 +1090,8 @@ struct Keycap: View {
 enum AccurateMenu: Equatable {
     case hidden
     case available
-    case running(Double)
+    /// The song, the part done and the time left.
+    case running(String)
 }
 
 final class StatusItem: NSObject {
@@ -1362,7 +1363,10 @@ final class StatusItem: NSObject {
         switch accurate {
         case .hidden: break
         case .available: menu.addItem(menuItem("Run More Accurate Stem Separation", #selector(runAccurate)))
-        case .running: menu.addItem(menuItem("Stop Accurate Stem Separation", #selector(runAccurate)))
+        case let .running(progress):
+            let item = menuItem("Stop Accurate Stem Separation", #selector(runAccurate))
+            item.subtitle = progress
+            menu.addItem(item)
         }
         if savable { menu.addItem(menuItem("Save Song…", #selector(save), key: "s")) }
         if playing { menu.addItem(menuItem("Stop Playing", #selector(stopPlaying))) }

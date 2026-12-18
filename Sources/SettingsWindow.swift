@@ -1554,7 +1554,7 @@ private struct StemsPane: View {
                     ModelRow(title: "Lyrics timing model", download: alignerDownload)
                 }
                 // The accurate separation runs once for a song in Muskey Player, from the menu bar menu.
-                if stemDownload.installed || accurateDownload.installed {
+                if AccurateModel.supported, stemDownload.installed || accurateDownload.installed {
                     ModelRow(title: "Accurate separation model", download: accurateDownload)
                 }
             }

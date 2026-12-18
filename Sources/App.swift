@@ -2035,6 +2035,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let delegate = AppDelegate()
 
     static func main() {
+        // The process that separates a song with the accurate model, started by Muskey and left running when it quits.
+        if CommandLine.arguments.dropFirst().first == "--accurate-worker" { exit(AccurateWorker.run()) }
         if TestFlags.has("--selftest") { exit(PitchSelfTest.run()) }
         if TestFlags.has("--links-selftest") { exit(LinkDetailsSelfTest.run()) }
         if TestFlags.has("--jump-selftest") { exit(JumpSelfTest.run()) }
@@ -4566,8 +4568,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         CLIService.shared.stemsLive = { [separating = pitch.separatingLive] in separating.value }
         accurate.live = { [separating = pitch.separatingLive] in separating.value }
         accurate.progress = { [weak self] part in
-            guard let self, let path = accurate.path else { return }
-            accurateActivity = .separating(name: songName(path), progress: part)
+            guard let self, let job = accurate.job, job.state.active else { return }
+            accurateActivity = .separating(name: job.name, progress: part, left: accurate.secondsLeft)
+            refreshStatus()
         }
         accurate.onDone = { [weak self] path, error in
             guard let self else { return }
@@ -4584,6 +4587,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             refreshStatus()
         }
         statusItem.onAccurate = { [weak self] in self?.toggleAccurate() }
+        // A separation that runs on from before Muskey quit, or that ended meanwhile.
+        accurate.attach()
         stemsCache.onDone = { [weak self] path, ok in
             guard let self else { return }
             if !ok { stemsCacheFailed.insert(path) }
@@ -7860,6 +7865,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Quitting while the lyrics show keeps the words heard and the lines written so far, as closing the HUD does.
     func applicationWillTerminate(_: Notification) {
+        accurate.detach()
         // A recording keeps its samples on disk and becomes a song file at the next launch.
         // A recording that is being written as a song file already is on disk, and the next launch finishes it.
         if model.mic?.finishing != true { micRecorder?.flush() }
@@ -12259,10 +12265,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startAccurate(path)
     }
 
+    /// Asks first every time, with the time that the whole song takes on this Mac.
     private func startAccurate(_ path: String) {
         guard AccurateModel.installed else { return askForAccurateModel(path) }
-        accurateActivity = .separating(name: songName(path), progress: 0)
-        accurate.start(path)
+        let name = songName(path)
+        let alert = NSAlert()
+        alert.messageText = "Run More Accurate Stem Separation on \(quotedName(name))?"
+        let seconds = (try? AVAudioFile(forReading: URL(fileURLWithPath: path))).map { Double($0.length) / $0.fileFormat.sampleRate }
+        let estimate = seconds.map { "About \(AccurateSeparation.describe(AccurateSeparation.estimate(seconds: $0))) for the whole song. " } ?? ""
+        alert.informativeText = estimate + "The separation continues after Muskey quits."
+        alert.addButton(withTitle: "Separate")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        accurateActivity = .separating(name: name, progress: 0, left: nil)
+        accurate.start(path, name: name)
         refreshStatus()
     }
 
@@ -12288,8 +12305,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// What the menu bar item offers for the accurate separation of the song in Muskey Player.
     private var accurateMenu: AccurateMenu {
-        if accurate.running { return .running(accurate.fraction) }
-        guard let path = filePlayer.current?.path, filePlayer.hasSong else { return .hidden }
+        if accurate.running, let job = accurate.job {
+            let left = accurate.secondsLeft.map { " · \(AccurateSeparation.describe($0)) left" } ?? ""
+            return .running("\(job.name) · \(Int((accurate.fraction * 100).rounded(.down)))%\(left)")
+        }
+        guard AccurateModel.supported, let path = filePlayer.current?.path, filePlayer.hasSong else { return .hidden }
         return pitch.stemsFeed?.path == path && pitch.stemsFeed?.cache.accurate == true ? .hidden : .available
     }
 

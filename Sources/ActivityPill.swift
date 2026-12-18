@@ -161,8 +161,11 @@ struct ActivityPillView: View {
             failure(name) { EmptyView() }
         case let .saving(name, progress):
             working("Saving \(quotedName(name))", progress: progress)
-        case let .separating(name, progress):
-            working("Accurate separation of \(quotedName(name))", progress: progress, stop: "Stop the accurate separation")
+        case let .separating(name, progress, left):
+            // Many minutes, so the time left shows beside the part done.
+            let percent = "\(Int(((progress ?? 0) * 100).rounded(.down)))%"
+            working("Accurate separation of \(quotedName(name))", progress: progress,
+                    detail: left.map { "\(percent) · \(AccurateSeparation.describe($0)) left" } ?? percent, stop: "Stop the accurate separation")
         case let .separated(name, instruments):
             done("\(quotedName(name)) separated into \(instruments) instruments") { EmptyView() }
         case let .separationFailed(name):
