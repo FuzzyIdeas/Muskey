@@ -140,7 +140,7 @@ final class MacLink: MacService {
     private var answered: [String: Date] = [:]
     /// When the last probe of each Mac ended, by id.
     private var probed: [String: Date] = [:]
-    private var speeds: TransferSpeeds
+    private(set) var speeds: TransferSpeeds
     private var listings: [String: MacWire.Library] = [:]
     /// Noiseblend integration as each Mac answered it to the switch in Settings or to its refresh, with a count of those
     /// answers. A listing that was asked for before an answer and arrives after it carries the value from before.
@@ -529,7 +529,7 @@ final class MacLink: MacService {
     }
 
     /// The Mac answered a moment ago at its last address, and no probe asks it now, so a planner can count on it.
-    private func answers(_ mac: MacInfo) -> Route? {
+    func answers(_ mac: MacInfo) -> Route? {
         guard case let .route(route) = reach(mac, asks: false) else { return nil }
         return route
     }
@@ -886,7 +886,7 @@ final class MacLink: MacService {
     }
 
     /// A transfer that looks for the Mac again and tries once more when the address that worked last fails.
-    private func transfer(_ mac: MacInfo, asks: Bool = false, _ run: (Route) async throws -> MacTransfer.Result) async throws -> (MacTransfer.Result, Route) {
+    func transfer(_ mac: MacInfo, asks: Bool = false, _ run: (Route) async throws -> MacTransfer.Result) async throws -> (MacTransfer.Result, Route) {
         var attempt = 0
         while true {
             let route = try await route(for: mac, asks: asks)
@@ -957,7 +957,7 @@ final class MacLink: MacService {
 
     /// The Mac's entry of a song: the song itself for a song of that Mac, or a file with the same content, or with
     /// the same name and size while the Mac hasn't hashed it yet.
-    private func libraryEntry(of song: Song, on macID: String, hash: String?) -> MacWire.LibrarySong? {
+    func libraryEntry(of song: Song, on macID: String, hash: String?) -> MacWire.LibrarySong? {
         let songs = listings[macID]?.songs ?? []
         if case let .mac(id, path) = song.source, id == macID { return songs.first { $0.path == path } }
         if let hash = hash ?? song.contentHash, let found = songs.first(where: { $0.hash == hash }) { return found }
@@ -992,11 +992,11 @@ final class MacLink: MacService {
     }
 
     /// Asks a Mac to encode the stems that it sends as AAC. A Mac that can't sends the stems file itself.
-    private static let packedQuery = [URLQueryItem(name: "packed", value: "aac")]
+    static let packedQuery = [URLQueryItem(name: "packed", value: "aac")]
 
     /// Unpacks stems that a Mac packed into the stems file that the iPhone plays, at the same place, and remembers the
     /// part of the size that the packed stems took for the next estimates. Stems that weren't packed stay as they are.
-    private func unpackStems(at url: URL, bytes: Int64) async throws {
+    func unpackStems(at url: URL, bytes: Int64) async throws {
         guard StemsPack.isPacked(url) else { return }
         let unpacked = url.appendingPathExtension("unpacked")
         let start = Date()
@@ -1252,7 +1252,7 @@ final class MacLink: MacService {
         playback = MacPlayback(song: state.song, title: state.title, playing: state.playing, position: state.position, duration: state.duration,
                                speed: state.speed, shift: state.shift, separating: state.separating, key: key, at: Date())
         if let volumes = state.stemVolumes {
-            sentVolumes = Dictionary(uniqueKeysWithValues: Stem.allCases.map { ($0, Float(volumes[$0.name.lowercased()] ?? 1)) })
+            sentVolumes = Dictionary(uniqueKeysWithValues: Stem.live.map { ($0, Float(volumes[$0.name.lowercased()] ?? 1)) })
         }
         if var current = streaming, let expected = current.song {
             if state.song == expected { current.seen = true }
@@ -1338,7 +1338,7 @@ final class MacLink: MacService {
             pendingLive.speed = value
             sendLiveSoon(mac)
         case let .volumes(volumes):
-            for stem in Stem.allCases {
+            for stem in Stem.live {
                 let volume = volumes[stem] ?? 1
                 guard abs(volume - (sentVolumes[stem] ?? 1)) > 0.001 else { continue }
                 sentVolumes[stem] = volume

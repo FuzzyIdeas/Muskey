@@ -61,6 +61,8 @@ extension Stem {
 struct InstrumentsSection: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
+    /// The question before the accurate separation starts, with the time that it takes.
+    @State private var asking: AccurateQuestion?
 
     var body: some View {
         let player = model.player
@@ -89,6 +91,77 @@ struct InstrumentsSection: View {
             }
             .animation(.snappy(duration: 0.3), value: stems)
         }
+        .task(id: accurateCheck) {
+            if let song = player.song { model.accurate.refresh(for: song) }
+        }
+        .alert("Run More Accurate Stem Separation?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+               presenting: asking) { question in
+            Button("Cancel", role: .cancel) {}
+            Button("Run") {
+                model.accurate.run(question.song, on: question.mac)
+                Haptics.tick()
+            }
+            .accessibilityIdentifier("runAccurate")
+        } message: { question in
+            Text(question.message)
+        }
+    }
+
+    /// The song and whether its Mac answers: the Mac is asked again about the accurate model when either changes.
+    private var accurateCheck: String {
+        guard let song = model.player.song else { return "" }
+        let answers = model.accurate.mac(for: song).map { model.macAnswers($0.id) } ?? false
+        return "\(song.id)|\(answers)"
+    }
+
+    /// The name of the section, with a menu behind it while the paired Mac offers the accurate separation.
+    @ViewBuilder
+    private var name: some View {
+        if let song = model.player.song, !model.player.streaming, let offer = model.accurate.offer(for: song) {
+            Menu {
+                switch offer {
+                case let .run(mac):
+                    Button("Run More Accurate Stem Separation", systemImage: "wand.and.sparkles") { ask(song, on: mac) }
+                        .accessibilityIdentifier("accurateRun")
+                case let .busy(other):
+                    Button {} label: {
+                        Label("Run More Accurate Stem Separation", systemImage: "wand.and.sparkles")
+                        Text("Busy with \(quotedName(other))")
+                    }
+                    .disabled(true)
+                case .stop:
+                    Button("Stop Accurate Stem Separation", systemImage: "stop.fill") {
+                        model.accurate.stop()
+                        Haptics.tick()
+                    }
+                    .accessibilityIdentifier("accurateStop")
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    SectionLabel(text: "Instruments")
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(Theme.muted.opacity(0.6))
+                }
+                .padding(.vertical, 8)
+                .contentShape(.rect)
+                .padding(.vertical, -8)
+            }
+            .fixedSize()
+            .accessibilityLabel("Instruments menu")
+            .accessibilityIdentifier("instrumentsMenu")
+        } else {
+            SectionLabel(text: "Instruments")
+                .fixedSize()
+        }
+    }
+
+    private func ask(_ song: Song, on mac: MacInfo) {
+        let sends = model.accurate.sends(song, to: mac)
+        let time = model.accurate.estimate(for: song, on: mac).map { "About \(AccurateTime.words($0)) on \(mac.name) for the whole song" }
+        let message = [time.map { sends ? "\($0), with the time to send it." : "\($0)." }, "The Mac keeps going while Muskey is closed."]
+            .compactMap(\.self).joined(separator: " ")
+        asking = AccurateQuestion(song: song, mac: mac, message: message)
     }
 
     /// The name with Transcribe or the separation's progress after it, then Play all and Lock instruments at the end.
@@ -96,14 +169,16 @@ struct InstrumentsSection: View {
         let player = model.player
         return HStack(spacing: spacing) {
             HStack(spacing: spacing) {
-                SectionLabel(text: "Instruments")
-                    .fixedSize()
+                name
                 // The progress sits in the header, apart from the volume rings, which it would look like. It needs
                 // the room while it runs, and Transcribe waits for it anyway.
                 if player.instrumentsWaiting {
                     let place = model.stemsPlace
                     SeparatingBar(progress: player.separationProgress ?? 0, place: place,
                                   keepOpen: place == .here && !model.background.continues(model.stemsJob))
+                        .transition(.opacity)
+                } else if let song = player.song, !player.streaming, let phase = model.accurate.phase(of: song) {
+                    AccurateStatus(phase: phase, mac: model.accurate.mac(for: song), unreachable: model.accurate.unreachable)
                         .transition(.opacity)
                 } else if !ui.transcribeWide(volumes: model.player.volumes, shown: model.player.shownStems) {
                     transcribePill(named: named)
@@ -165,6 +240,13 @@ extension InstrumentsSection {
     }
 }
 
+/// The question before the accurate separation starts.
+private struct AccurateQuestion {
+    let song: Song
+    let mac: MacInfo
+    let message: String
+}
+
 /// The circles in rows of `columns` equal columns, each row centred, so a shorter last row sits in the middle.
 private struct StemRows: Layout {
     var columns: Int
@@ -192,6 +274,168 @@ private struct StemRows: Layout {
             let start = bounds.minX + (bounds.width - CGFloat(inRow) * cell) / 2
             subview.place(at: CGPoint(x: start + (CGFloat(column) + 0.5) * cell, y: bounds.minY + CGFloat(row) * (height + spacing)),
                           anchor: .top, proposal: ProposedViewSize(width: cell, height: height))
+        }
+    }
+}
+
+/// Run More Accurate Stem Separation in the Instruments header: a bar while the song is sent, separated on the Mac or
+/// downloaded, with Stop after it. A failure, a busy Mac or a Mac that doesn't answer is a coloured status, with Retry
+/// where trying again helps.
+private struct AccurateStatus: View {
+    @Environment(AppModel.self) private var model
+    let phase: AccurateStems.Phase
+    let mac: MacInfo?
+    let unreachable: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            switch phase {
+            case let .failed(message):
+                status(["Accurate separation failed", "Failed"], label: "Accurate separation failed, \(message)")
+                retry
+            case let .busy(other):
+                status(["Busy with \(quotedName(other))", "Busy"])
+                retry
+            default:
+                if unreachable {
+                    status([mac.map { "\($0.name) not reachable" }, "Not reachable"].compactMap(\.self))
+                } else {
+                    AccurateBar(phase: phase, mac: mac)
+                    stop
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// A dot and red words, the longest that fit.
+    private func status(_ texts: [String], label: String? = nil) -> some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(Theme.redText)
+                .frame(width: 6, height: 6)
+            ViewThatFits(in: .horizontal) {
+                ForEach(texts, id: \.self) { text in
+                    Text(text)
+                        .font(Theme.font(11, .bold))
+                        .foregroundStyle(Theme.redText)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label ?? texts[0])
+        .accessibilityIdentifier("accurateStatus")
+    }
+
+    private var retry: some View {
+        Button {
+            model.accurate.retry()
+            Haptics.tick()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 9, weight: .bold))
+                Text("Retry")
+                    .font(Theme.font(11, .bold))
+            }
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(Theme.redText)
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(Theme.redTint, in: .capsule)
+            .padding(.vertical, 10)
+            .contentShape(.capsule)
+            .padding(.vertical, -10)
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("Retry")
+        .accessibilityIdentifier("accurateRetry")
+    }
+
+    private var stop: some View {
+        Button {
+            model.accurate.stop()
+            Haptics.tick()
+        } label: {
+            Image(systemName: "stop.fill")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(Theme.ink)
+                .frame(width: 30, height: 22)
+                .background(Theme.fill, in: .capsule)
+                .padding(.vertical, 10)
+                .contentShape(.capsule)
+                .padding(.vertical, -10)
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("Stop Accurate Stem Separation")
+        .accessibilityIdentifier("accurateStopButton")
+    }
+}
+
+/// How far the Mac got with the accurate separation, as a bar like the live separation's, with the words that fit.
+private struct AccurateBar: View {
+    let phase: AccurateStems.Phase
+    let mac: MacInfo?
+
+    var body: some View {
+        let progress = phase.progress
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.fill)
+                Capsule()
+                    .fill(Theme.honeyTint)
+                    .frame(width: max(proxy.size.height, proxy.size.width * min(1, max(0, progress))))
+                    .phaseAnimator([false, true]) { fill, bright in
+                        fill.opacity(bright ? 1 : 0.55)
+                    } animation: { _ in .easeInOut(duration: 1.4) }
+                    .animation(.linear(duration: 0.3), value: progress)
+                ViewThatFits(in: .horizontal) {
+                    ForEach(texts, id: \.self) { text in
+                        Text(text)
+                            .font(Theme.font(11, .bold))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+                .foregroundStyle(Theme.honeyText)
+                .padding(.horizontal, 6)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .frame(height: 22)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Accurate stem separation")
+        .accessibilityValue([percent, left].compactMap(\.self).joined(separator: ", "))
+        .accessibilityIdentifier("accurateBar")
+    }
+
+    private var percent: String { "\(Int((phase.progress * 100).rounded()))%" }
+
+    private var left: String? {
+        guard case let .separating(_, seconds?) = phase else { return nil }
+        return "\(AccurateTime.words(seconds)) left"
+    }
+
+    /// From the whole line down to the percentage.
+    private var texts: [String] {
+        let count = "\(AccurateStems.instruments) instruments"
+        switch phase {
+        case .separating:
+            guard let left else { return ["Separating \(count)", "Separating", percent] }
+            return ["Separating \(count) · \(left)", "\(count) · \(left)", left, percent]
+        case .waiting:
+            return [mac.map { "Paused on \($0.name)" }, "Paused", percent].compactMap(\.self)
+        case .sending:
+            return [mac.map { "Sending to \($0.name)" }, "Sending", percent].compactMap(\.self)
+        case .downloading:
+            return ["Downloading \(count)", "Downloading", percent]
+        case .failed, .busy:
+            return []
         }
     }
 }

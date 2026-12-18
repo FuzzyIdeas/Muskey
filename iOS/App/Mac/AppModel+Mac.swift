@@ -96,7 +96,8 @@ extension AppModel {
         endMacStream()
         player.setDuration(try await player.engine.load(file))
         player.setStreaming(false)
-        if let stems = macLink?.cache.stems(for: song) { player.engine.useStems(at: stems) }
+        // The stems of the Mac's accurate separation win, and Player.play hands them over once the song is open.
+        if accurateStems(of: song) == nil, let stems = macLink?.cache.stems(for: song) { player.engine.useStems(at: stems) }
         fetchLyrics(song, audio: file)
     }
 
@@ -145,8 +146,12 @@ extension AppModel {
         player.streamOutput = nil
         player.engine.setSemitones(Double(player.semitones))
         player.engine.setSpeed(player.speed)
+        let accurate = useAccurateStems(for: song, on: player)
         if player.volumes.values.contains(where: { abs($0 - 1) > 0.001 }) {
-            if let stems = macLink?.cache.stems(for: song) { player.engine.useStems(at: stems) } else { player.separateStems() }
+            // With the accurate stems, the instruments row takes them at the refresh below, with the volumes carried over.
+            if !accurate {
+                if let stems = macLink?.cache.stems(for: song) { player.engine.useStems(at: stems) } else { player.separateStems() }
+            }
             player.engine.setStemVolumes(player.volumes)
         }
         if let loop = player.loop { player.engine.setLoop(loop) }

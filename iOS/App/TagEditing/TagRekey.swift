@@ -39,11 +39,12 @@ enum TagRekey {
         var macCache: MacCache?
         var player: Player?
         var artwork: ArtworkStore?
+        var accurate: AccurateStems?
 
         static func of(_ model: AppModel) -> Stores {
             Stores(library: model.library, settings: model.settings, memory: model.player.memory, voice: model.voice, analysis: .shared,
                    lyrics: (model.lyricsService as? LiveLyricsService)?.cache, stems: StemsCacheFile.folder, macCache: (model.mac as? MacLink)?.cache,
-                   player: model.player, artwork: model.artwork)
+                   player: model.player, artwork: model.artwork, accurate: model.accurate)
         }
     }
 
@@ -133,9 +134,13 @@ enum TagRekey {
             if old.memoryKey != new.memoryKey {
                 stores.memory?.rekey(from: old.memoryKey, to: new.memoryKey)
                 stores.voice?.rekey(from: old.memoryKey, to: new.memoryKey)
-                if let folder = stores.stems { renameStems(from: old.memoryKey, to: new.memoryKey, in: folder) }
+                if let folder = stores.stems {
+                    renameStems(from: old.memoryKey, to: new.memoryKey, in: folder)
+                    renameAccurateStems(from: old.memoryKey, to: new.memoryKey, in: folder)
+                }
                 rekeyMacStems(from: old.memoryKey, to: new.memoryKey)
             }
+            stores.accurate?.retagged(from: old, to: new)
             stores.analysis?.rekey(from: old, to: new)
             let oldLyrics = LyricsCache.key(LiveLyricsService.query(old)), newLyrics = LyricsCache.key(LiveLyricsService.query(new))
             stores.lyrics?.move(oldLyrics, to: newLyrics)
@@ -215,6 +220,15 @@ enum TagRekey {
             if (try? fm.moveItem(at: url, to: target)) != nil { renamed = true }
         }
         return renamed
+    }
+
+    /// The stems of the Mac's accurate separation are named by a hash of the song's key alone.
+    @discardableResult
+    static func renameAccurateStems(from old: String, to new: String, in folder: URL) -> Bool {
+        let fm = FileManager.default
+        let url = StemsCacheFile.accurateURL(key: old, in: folder), target = StemsCacheFile.accurateURL(key: new, in: folder)
+        guard fm.fileExists(atPath: url.path), !fm.fileExists(atPath: target.path) else { return false }
+        return (try? fm.moveItem(at: url, to: target)) != nil
     }
 
     /// The length in frames that a stems file's header gives.

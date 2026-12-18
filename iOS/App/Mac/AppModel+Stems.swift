@@ -109,6 +109,12 @@ extension AppModel {
     }
 
     private func planStems(for song: Song, on player: Player, link: MacLink) async {
+        // The stems of the Mac's accurate separation, which arrived after the song started.
+        if useAccurateStems(for: song, on: player) {
+            log.info("stems: the accurate separation of a Mac, kept on the iPhone")
+            player.setMacStems(nil)
+            return
+        }
         // Stems that a Mac separated for an earlier play of the song.
         if let kept = Self.keptMacStems(of: song) {
             log.info("stems: from a Mac, kept on the iPhone")

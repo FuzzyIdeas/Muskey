@@ -797,6 +797,7 @@ final class Player {
         self.context = context
         if !demo {
             model?.voice.songChanged(song)
+            model?.accurate.refresh(for: song)
             library.addRecent(song)
         }
         loop = nil
@@ -823,6 +824,8 @@ final class Player {
             activity = Activity(title: Self.unreachable(error) ? "Not reachable" : song.title, progress: nil, failed: true)
             return
         }
+        // The stems of the Mac's accurate separation, kept for the song, play in place of the live ones.
+        if !demo, !streaming, model?.useAccurateStems(for: song, on: self) == true { stemsState = engine.stemsState }
         show(streaming ? Stem.displayOrder : engine.accurateStems ?? Stem.displayOrder, arriving: false)
         if streaming {
             await model?.startedOnMac(song, remembered: memory[song], on: self)
@@ -1549,6 +1552,8 @@ final class AppModel {
     @ObservationIgnored var lyricsWriteProgress: Double?
     /// The task that keeps the iPhone's work on a song going in the background, and whether it covers each job.
     let background = BackgroundWork()
+    /// Run More Accurate Stem Separation on a paired Mac (AccurateStems.swift).
+    let accurate = AccurateStems()
     /// The Mac that separates the song's instruments for the iPhone, while one does (AppModel+Stems.swift).
     var stemsMac: MacInfo?
     /// The separation that runs on this device, as a job of `background`.
@@ -1598,6 +1603,7 @@ final class AppModel {
             }
         }
         macsChanged()
+        if mac is MacLink { accurate.start(self) }
     }
 
     /// Copies how each Mac answers from the Mac link.
