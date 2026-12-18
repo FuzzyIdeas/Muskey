@@ -199,6 +199,8 @@ struct LibraryArtist: Identifiable, Equatable {
     @Published private(set) var hiddenAlbums: [MacAlbum] = []
     /// Every album read, the hidden ones included.
     private var allAlbums: [MacAlbum] = []
+    /// The albums made from a YouTube playlist, by title, which Add to Playlist offers.
+    private var playlistAlbums: [MacAlbum] = []
     /// When each hidden album was hidden, by its id.
     private var hiddenIDs = HiddenAlbums.all
     /// Hidden albums whose songs a tag edit moved, by the path of a song after the edit, with when the album was hidden
@@ -226,7 +228,18 @@ struct LibraryArtist: Identifiable, Equatable {
     @Published var playing: URL?
     /// The song highlighted on the back of the turned cover, which ↑ and ↓ move and Return plays, or in the column of
     /// songs beside the grid of Albums, where ⌥↑ and ⌥↓ move it.
-    @Published private(set) var backSelection: Int?
+    @Published private(set) var backSelection: Int? {
+        didSet {
+            guard backSelection == nil, !backPicked.isEmpty || backAnchor != nil else { return }
+            backPicked = []
+            backAnchor = nil
+        }
+    }
+    /// The songs picked with ⌘-click, ⇧-click or ⇧ and the arrows, which Take Out of Playlist and Add to Playlist act
+    /// on. Empty while only the highlighted song is picked.
+    @Published private(set) var backPicked: Set<Int> = []
+    /// The song that ⇧-click and ⇧ with the arrows pick from.
+    private var backAnchor: Int?
     /// Counts the keys heard for songs, so the back of a turned cover shows a key found while it shows.
     @Published private(set) var keysHeard = 0
     /// Counts the times that Jump to, Show in Library or a song that a person played picked an album or an artist, so
@@ -287,6 +300,8 @@ struct LibraryArtist: Identifiable, Equatable {
     var queueable: () -> Bool = { false }
     var close: () -> Void = {}
     var openSettings: () -> Void = {}
+    /// Take Out of Playlist (no playlist) and Add to Playlist on songs of an album.
+    var onMoveSongs: (_ files: [URL], _ names: [String], _ from: MacAlbum, _ to: MacAlbum?) -> Void = { _, _, _, _ in }
     /// A menu of Albums opens or closes. While it shows, the keys over the HUD are let go, so Escape closes the menu
     /// instead of waiting for it to close and then closing Albums.
     var menuShown: (Bool) -> Void = { _ in }
@@ -529,6 +544,7 @@ struct LibraryArtist: Identifiable, Equatable {
         status = noFolders ? .noFolders : grouped.isEmpty ? (pending > 0 ? .loading : .noSongs) : .ready
         guard changed || grouped != allAlbums else { return }
         allAlbums = grouped
+        playlistAlbums = MacPlaylistSongs.playlists(grouped)
         moveHidden()
         // The genres of new artists, for the Smart order's albums like the music played lately.
         if changed {
@@ -886,17 +902,17 @@ struct LibraryArtist: Identifiable, Equatable {
     /// The keys of a turned cover: Escape and T turn it back, ↑ and ↓ move the highlight on its songs, and Return plays
     /// the album from the highlighted song. Returns false for the other keys, and for every key while no cover is turned.
     /// Beside the grid of Albums, the keys of its column of songs.
-    func handleBackKey(_ code: Int) -> Bool {
-        if listsSongs { return handleSongsKey(code) }
+    /// With `extend`, ⇧↑ and ⇧↓ pick every song from the one picked first to the highlighted one.
+    func handleBackKey(_ code: Int, extend: Bool = false) -> Bool {
+        if listsSongs { return extend ? false : handleSongsKey(code) }
         guard let album = flippedAlbum, flow.headsToBack else { return false }
+        if extend, code != kVK_UpArrow, code != kVK_DownArrow { return false }
         switch code {
         case kVK_Escape, kVK_ANSI_T:
             flow.showBack(false, id: nil)
         case kVK_UpArrow, kVK_DownArrow:
             guard !album.songs.isEmpty else { return true }
-            let down = code == kVK_DownArrow
-            let at = backSelection ?? (down ? -1 : album.songs.count)
-            backSelection = min(max(at + (down ? 1 : -1), 0), album.songs.count - 1)
+            moveHighlight(code == kVK_DownArrow ? 1 : -1, in: album, extend: extend)
         case kVK_Return, kVK_ANSI_KeypadEnter:
             // With no song highlighted, Return plays the album, as it does on the cover.
             guard let index = backSelection else { return false }
@@ -915,11 +931,72 @@ struct LibraryArtist: Identifiable, Equatable {
 
     /// ⌥↑ and ⌥↓ beside the grid of Albums, whose ↑ and ↓ step its rows: the highlight moves on the songs of the album
     /// picked, from the first or the last song while none is highlighted.
-    func stepSong(_ by: Int) {
+    /// With `extend`, ⌥⇧↑ and ⌥⇧↓ pick every song from the one picked first to the highlighted one.
+    func stepSong(_ by: Int, extend: Bool = false) {
         guard listsSongs, let album = frontAlbum, !album.songs.isEmpty else { return }
-        let at = backSelection ?? (by > 0 ? -1 : album.songs.count)
-        backSelection = min(max(at + by, 0), album.songs.count - 1)
+        moveHighlight(by, in: album, extend: extend)
     }
+
+    /// The highlight moves on the songs of `album`, from the first or the last song while none is highlighted. With
+    /// `extend` the songs from the one picked first to the highlighted one are picked, and without it only the
+    /// highlighted one.
+    private func moveHighlight(_ by: Int, in album: MacAlbum, extend: Bool) {
+        let at = backSelection ?? (by > 0 ? -1 : album.songs.count)
+        let next = min(max(at + by, 0), album.songs.count - 1)
+        let anchor = extend ? backAnchor ?? backSelection ?? next : nil
+        backSelection = next
+        backAnchor = anchor
+        backPicked = anchor.map { Set(min($0, next) ... max($0, next)) } ?? []
+    }
+
+    /// The songs that the menu of the song list acts on: the ones picked, or the highlighted one.
+    var pickedSongs: Set<Int> { backPicked.isEmpty ? backSelection.map { [$0] } ?? [] : backPicked }
+
+    /// ⌘-click picks a song or takes it out of the songs picked, ⇧-click picks every song from the last one clicked to
+    /// it, and ⇧⌘-click adds those to the songs picked. Neither plays.
+    func pickSong(_ index: Int, toggle: Bool, range: Bool) {
+        guard let album = songsAlbum, album.songs.indices.contains(index) else { return }
+        var picked = pickedSongs
+        var anchor = index
+        if range {
+            anchor = backAnchor ?? backSelection ?? index
+            let span = Set(min(anchor, index) ... max(anchor, index))
+            picked = toggle ? picked.union(span) : span
+        } else if picked.contains(index) {
+            picked.remove(index)
+        } else {
+            picked.insert(index)
+        }
+        guard !picked.isEmpty else {
+            backSelection = nil
+            return
+        }
+        backSelection = index
+        backPicked = picked
+        backAnchor = anchor
+        log("albums: \(picked.count) songs of \(album.title) picked")
+    }
+
+    /// The songs that a right-click on `index` acts on: the songs picked when it is one of them, else that song alone.
+    func songsFor(menuAt index: Int) -> [Int] {
+        let picked = pickedSongs
+        return picked.contains(index) ? picked.sorted() : [index]
+    }
+
+    /// The albums made from a YouTube playlist that Add to Playlist offers for the songs of `album`.
+    func playlists(except album: MacAlbum) -> [MacAlbum] { playlistAlbums.filter { $0.id != album.id } }
+
+    /// Take Out of Playlist (with no `to`) or Add to Playlist, on songs of the album whose songs show.
+    func moveSongs(_ indices: [Int], of album: MacAlbum, to playlist: MacAlbum?) {
+        let songs = indices.filter(album.songs.indices.contains).map { album.songs[$0] }
+        guard !songs.isEmpty else { return }
+        log("albums: \(songs.count) songs of \(album.title) \(playlist.map { "added to \($0.title)" } ?? "taken out of the playlist")")
+        onMoveSongs(songs.map(\.url), songs.map(\.title), album, playlist)
+        if playlist == nil { backSelection = nil }
+    }
+
+    /// Every album of the library, the hidden ones too, which Take Out of Playlist looks through for another copy.
+    var libraryAlbums: [MacAlbum] { allAlbums }
 
     /// The keys of the column of songs beside the grid of Albums while a song is highlighted: Return plays the album
     /// from it, and Escape takes the highlight away. Without a highlight, Return plays the album, as in the grid.
@@ -940,6 +1017,8 @@ struct LibraryArtist: Identifiable, Equatable {
     func playBackSong(_ index: Int) {
         guard let album = songsAlbum, album.songs.indices.contains(index) else { return }
         backSelection = index
+        backPicked = []
+        backAnchor = index
         log("albums: song \(index + 1) of \(album.title) plays from \(listsSongs ? "the column beside the grid" : "the back of its cover")")
         playSong(album, index)
     }
@@ -2277,7 +2356,8 @@ private struct AlbumSongs: View {
                 // The grid has the album's cover as a tile, and the riffle as a sleeve when it showed it last.
                 CabinetBackContent(album: album, cover: covers.tiles[album.id] ?? covers.clean[album.id], side: width,
                                    height: layout.size.height - 2 * margin, radius: layout.radius,
-                                   playing: model.playing?.standardizedFileURL.path, selection: model.backSelection, keysHeard: model.keysHeard,
+                                   playing: model.playing?.standardizedFileURL.path, selection: model.backSelection, picked: model.backPicked,
+                                   keysHeard: model.keysHeard, menu: SongListMenu(model: model, album: album),
                                    key: { [model] in model.songKey(album, $0)?.short },
                                    play: { [model] in model.playBackSong($0) }, heading: { _ in })
                     .equatable()
@@ -3160,7 +3240,8 @@ private struct CabinetStage: View {
             CATransform3DConcat(layout.geometry.turn(angle - 180), placement.transform)
         }
         return CabinetBackContent(album: album, cover: covers.clean[album.id] ?? covers.images[album.id], side: side, radius: layout.radius,
-                                  playing: model.playing?.standardizedFileURL.path, selection: model.backSelection, keysHeard: model.keysHeard,
+                                  playing: model.playing?.standardizedFileURL.path, selection: model.backSelection, picked: model.backPicked,
+                                  keysHeard: model.keysHeard, menu: SongListMenu(model: model, album: album),
                                   key: { [model] in model.songKey(album, $0)?.short },
                                   play: { [model] in model.playBackSong($0) }, heading: { [flow] in flow.backHeading = $0 })
             .equatable()
@@ -3397,8 +3478,11 @@ private struct CabinetBackContent: View, Equatable {
     /// The path of the file that Muskey Player plays.
     let playing: String?
     let selection: Int?
+    /// The songs picked with ⌘-click, ⇧-click or ⇧ and the arrows, which show highlighted in place of `selection`.
+    let picked: Set<Int>
     /// Changes when a key is heard for a song, which `key` then finds.
     let keysHeard: Int
+    let menu: SongListMenu
     /// The key known for a song, as the queue writes it.
     let key: (MacAlbum.Song) -> String?
     let play: (Int) -> Void
@@ -3410,7 +3494,7 @@ private struct CabinetBackContent: View, Equatable {
 
     static func == (a: Self, b: Self) -> Bool {
         a.album == b.album && a.cover === b.cover && a.side == b.side && a.height == b.height && a.radius == b.radius
-            && a.playing == b.playing && a.selection == b.selection && a.keysHeard == b.keysHeard
+            && a.playing == b.playing && a.selection == b.selection && a.picked == b.picked && a.keysHeard == b.keysHeard && a.menu == b.menu
     }
 
     var body: some View {
@@ -3498,9 +3582,14 @@ private struct CabinetBackContent: View, Equatable {
     private func row(_ song: MacAlbum.Song, at index: Int, key: String?, palette: Palette) -> some View {
         let current = song.url.standardizedFileURL.path == playing
         let lit = hovered == index
+        let highlighted = picked.isEmpty ? index == selection : picked.contains(index)
         // The ↗ takes the place of the key while the pointer rests on the row.
         let openIn = lit && !renderingPreview && !OpenIn.song(song, in: album).isEmpty
-        return Button { play(index) } label: {
+        return Button {
+            // ⌘-click and ⇧-click pick songs for the menu, and only a plain click plays.
+            let flags = NSEvent.modifierFlags.intersection([.command, .shift])
+            if flags.isEmpty { play(index) } else { menu.pick(index, flags.contains(.command), flags.contains(.shift)) }
+        } label: {
             HStack(spacing: 8) {
                 Group {
                     if current {
@@ -3530,7 +3619,7 @@ private struct CabinetBackContent: View, Equatable {
             .padding(.horizontal, 6)
             .frame(height: 26)
             .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(palette.ink.opacity(index == selection ? (lit ? 0.16 : 0.12) : lit ? 0.07 : 0)))
+                .fill(palette.ink.opacity(highlighted ? (lit ? 0.16 : 0.12) : lit ? 0.07 : 0)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -3542,7 +3631,13 @@ private struct CabinetBackContent: View, Equatable {
             }
         }
         .onHover { hovered = $0 ? index : (hovered == index ? nil : hovered) }
-        .contextMenu { if !renderingPreview { OpenInMenu(subjects: OpenIn.song(song, in: album)) } }
+        .contextMenu {
+            if !renderingPreview {
+                menu.items(at: index)
+                OpenInMenu(subjects: OpenIn.song(song, in: album))
+            }
+        }
+        .accessibilityAddTraits(highlighted ? .isSelected : [])
         .accessibilityLabel(song.title)
         .accessibilityValue(key ?? "")
     }
@@ -3570,6 +3665,48 @@ private struct CabinetBackContent: View, Equatable {
         .drawingGroup()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// Take Out of Playlist and Add to Playlist at the top of the menu of a song in a song list, for the songs picked when
+/// the song is one of them, or for that song alone.
+struct SongListMenu: Equatable {
+    let model: AlbumCabinetModel
+    let album: MacAlbum
+    /// The album is a playlist, whose songs can be taken out.
+    let playlist: Bool
+    /// The playlists that the songs can be added to.
+    let targets: [MacAlbum]
+
+    @MainActor init(model: AlbumCabinetModel, album: MacAlbum) {
+        self.model = model
+        self.album = album
+        playlist = MacPlaylistSongs.isPlaylist(album) && !album.songs.isEmpty
+        targets = model.playlists(except: album)
+    }
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.album.id == b.album.id && a.playlist == b.playlist && a.targets.map(\.id) == b.targets.map(\.id) && a.targets.map(\.title) == b.targets.map(\.title)
+    }
+
+    @MainActor func pick(_ index: Int, _ toggle: Bool, _ range: Bool) { model.pickSong(index, toggle: toggle, range: range) }
+
+    @MainActor @ViewBuilder func items(at index: Int) -> some View {
+        let songs = model.songsFor(menuAt: index)
+        let several = songs.count > 1
+        if playlist {
+            Button(several ? "Take \(songs.count) Songs Out of Playlist" : "Take Out of Playlist") {
+                model.moveSongs(songs, of: album, to: nil)
+            }
+        }
+        if !targets.isEmpty {
+            Menu(several ? "Add \(songs.count) Songs to Playlist" : "Add to Playlist") {
+                ForEach(targets) { target in
+                    Button(target.title) { model.moveSongs(songs, of: album, to: target) }
+                }
+            }
+        }
+        if playlist || !targets.isEmpty { Divider() }
     }
 }
 

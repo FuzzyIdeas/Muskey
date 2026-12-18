@@ -12,6 +12,7 @@ enum CabinetTurnSelfTest {
         model(report: report)
         upright(report: report)
         songsColumn(report: report)
+        pickedSongs(report: report)
         gridReveal(report: report)
         saved(report: report)
         hidden(report: report)
@@ -152,6 +153,50 @@ enum CabinetTurnSelfTest {
         model.layout = .riffle
         model.stepSong(1)
         report(!model.listsSongs && model.backSelection == nil, "songs column: the riffle has no column of songs")
+    }
+
+    /// ⌘-click, ⇧-click and ⇧ with the arrows pick songs without playing them, a plain ⌥↓ picks only the highlighted
+    /// song, and the menu acts on the songs picked, or on the song right-clicked when it isn't one of them. Albums made
+    /// from a YouTube playlist are the ones that Add to Playlist offers.
+    @MainActor private static func pickedSongs(report: (Bool, String) -> Void) {
+        var albums = made(by: "Kite", 3)
+        let mix = albums[1]
+        albums[1] = MacAlbum(id: MacAlbum.id(artist: "Kite", album: "Road Mix"), title: "Road Mix", artist: "Kite", songs: mix.songs, untagged: false,
+                             added: mix.added, source: "https://www.youtube.com/playlist?list=PLmuskeyselftest01")
+        let model = AlbumCabinetModel()
+        model.previewView(.albums)
+        model.layout = .grid
+        model.preview(albums: albums, status: .ready)
+        model.setOrder(.artist)
+        guard let first = model.shown.firstIndex(where: { $0.id == albums[0].id }) else { return report(false, "picked songs: album 1 shows") }
+        model.gridClick(first)
+        var played = false
+        model.playSong = { _, _ in played = true }
+        model.pickSong(1, toggle: true, range: false)
+        model.pickSong(3, toggle: true, range: false)
+        report(model.pickedSongs == [1, 3] && !played, "picked songs: ⌘-click picks songs 2 and 4 without playing (\(model.pickedSongs.sorted()))")
+        model.pickSong(0, toggle: false, range: true)
+        report(model.pickedSongs == [0, 1, 2, 3], "picked songs: ⇧-click on song 1 picks songs 1 to 4 (\(model.pickedSongs.sorted()))")
+        model.pickSong(2, toggle: true, range: false)
+        report(model.songsFor(menuAt: 1) == [0, 1, 3] && model.songsFor(menuAt: 2) == [2],
+               "picked songs: the menu acts on the songs picked, or on a song right-clicked outside them")
+        model.stepSong(1)
+        report(model.pickedSongs == [3], "picked songs: ⌥↓ without ⇧ picks only the highlighted song (\(model.pickedSongs.sorted()))")
+        model.stepSong(-1, extend: true)
+        model.stepSong(-1, extend: true)
+        report(model.pickedSongs == [1, 2, 3], "picked songs: ⌥⇧↑ twice picks songs 2 to 4 (\(model.pickedSongs.sorted()))")
+        report(model.handleBackKey(kVK_Escape) && model.pickedSongs.isEmpty, "picked songs: Escape takes every pick away")
+        let targets = model.playlists(except: albums[0]).map(\.title)
+        report(targets == ["Road Mix"] && model.playlists(except: albums[1]).isEmpty,
+               "picked songs: Add to Playlist offers the album made from a playlist, but not on its own songs (\(targets))")
+        var moved: (files: [URL], to: String?)?
+        model.onMoveSongs = { files, _, _, to in moved = (files, to?.title) }
+        model.moveSongs([0, 2], of: albums[0], to: albums[1])
+        report(moved?.files == [albums[0].songs[0].url, albums[0].songs[2].url] && moved?.to == "Road Mix",
+               "picked songs: Add to Playlist sends the files of the songs picked (\(moved?.files.count ?? 0))")
+        report(SongListMenu(model: model, album: albums[1]).playlist && !SongListMenu(model: model, album: albums[0]).playlist,
+               "picked songs: only the album made from a playlist offers Take Out of Playlist")
+        model.layout = .riffle
     }
 
     /// Albums of `artist` with four songs each, by title.

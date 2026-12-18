@@ -102,6 +102,12 @@ enum OpenActivity: Equatable {
     case noLibrary
     /// Keep wrote the songs of an album that had finished, and Show in Library opens the vinyl cabinet on them.
     case albumKept(name: String, songs: Int, inDownloads: Bool)
+    /// Take Out of Playlist asks Noiseblend for the album of each song: `Taking 3 songs out of “Backing tracks”`.
+    case songsMoving(String)
+    /// Songs were taken out of a playlist or added to one, and Show in Library opens the vinyl cabinet on the first
+    /// one (with `show`).
+    case songsMoved(String, show: Bool)
+    case songsFailed(String)
 }
 
 /// Plays the songs that Muskey opens: files, links to audio and video files, and pages that yt-dlp downloads from.

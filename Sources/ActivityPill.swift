@@ -177,6 +177,12 @@ struct ActivityPillView: View {
             done("\(songs) \(songs == 1 ? "song" : "songs") of \(quotedName(name)) added") {
                 button(inDownloads ? "Show in Finder" : "Show in Library", action: model.reveal)
             }
+        case let .songsMoving(text):
+            working(text, progress: nil)
+        case let .songsMoved(text, show):
+            done(text) { if show { button("Show in Library", action: model.reveal) } }
+        case let .songsFailed(text):
+            failure(text) { EmptyView() }
         case let .albumAdded(name, inDownloads, inLibrary):
             done(inDownloads ? "\(quotedName(name)) added to Downloads" : "\(quotedName(name)) added", detail: inLibrary > 0 ? "\(inLibrary) already in library" : nil) {
                 button(inDownloads ? "Show in Finder" : "Show in Library", action: model.reveal)

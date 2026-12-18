@@ -786,6 +786,15 @@ struct WebNotes: Encodable {
         case "api/tags" where reads && id == "suggest":
             guard let song = request.query["song"] else { return .text("No song", status: 400) }
             return json(await shared.suggestTags(song))
+        case "api/playlist-songs" where request.method == "POST" && parts.count == 2:
+            // `{songs, from, to}`: Take Out of Playlist without `to`, and Add to Playlist with the id of the playlist album
+            // in `to`. `from` is the album that the songs show in on the iPhone.
+            guard let body = try? JSONDecoder().decode(WebPlaylistSongs.self, from: request.body), !body.songs.isEmpty,
+                  body.songs.count <= Self.tagLimit
+            else {
+                return .text("Unreadable request", status: 400)
+            }
+            return json(await shared.movePlaylistSongs(body))
         case "api/songs" where reads && parts.count == 2:
             return json(await shared.songs().map(\.song))
         case "api/artists" where reads && parts.count == 2:
@@ -1513,6 +1522,21 @@ struct WebNotes: Encodable {
         let canUndo: Bool
     }
 
+    /// Take Out of Playlist and Add to Playlist from the iPhone.
+    struct WebPlaylistSongs: Decodable {
+        var songs: [String]
+        var from: String?
+        var to: String?
+    }
+
+    /// What the pill on the iPhone says afterwards, and how many songs went where.
+    struct WebPlaylistSongsResult: Encodable {
+        var text: String
+        var moved: Int
+        var already: Int
+        var failed: Int
+    }
+
     struct WebClean: Decodable {
         var title: String?
         var artist: String?
@@ -1539,6 +1563,43 @@ struct WebNotes: Encodable {
     }
 
     /// The files of songs of Recent songs and of Files, by their ids. A link plays from its download.
+    /// Takes songs of the music folders out of their playlist album, or adds them to one, as the vinyl cabinet's menu
+    /// does.
+    func movePlaylistSongs(_ body: WebPlaylistSongs) async -> WebPlaylistSongsResult {
+        let files = await tagFiles(body.songs)
+        let urls = body.songs.compactMap { files[$0] }
+        let missing = body.songs.count - urls.count
+        let index = await folderIndex()
+        let read = await WebLibrary.shared.albumTags(index)
+        let albums = await Task.detached(priority: .userInitiated) { MacAlbums.group(index, tags: read.tags) }.value
+        let paths = Set(urls.map { $0.standardizedFileURL.path })
+        let out = body.to == nil
+        let playlist = if let to = body.to {
+            albums.first { $0.id == to }
+        } else {
+            albums.first { $0.id == body.from && $0.songs.contains { paths.contains($0.url.standardizedFileURL.path) } }
+                ?? albums.first { $0.songs.contains { paths.contains($0.url.standardizedFileURL.path) } }
+        }
+        guard let playlist, MacPlaylistSongs.isPlaylist(playlist), !urls.isEmpty else {
+            let failed = PlaylistSongs.failed(body.songs.count, out: out, playlist: playlist?.title ?? "the playlist")
+            return WebPlaylistSongsResult(text: failed, moved: 0, already: 0, failed: body.songs.count)
+        }
+        let outcome = out ? await MacPlaylistSongs.takeOut(urls, of: playlist, library: albums) : await MacPlaylistSongs.add(urls, to: playlist)
+        let failed = outcome.failed + missing
+        let moved = outcome.files.count
+        let text: String
+        if moved == 0, outcome.already > 0 {
+            text = "Already in \(PlaylistSongs.quotedSong(playlist.title))"
+        } else if moved == 0 {
+            text = PlaylistSongs.failed(failed, out: out, playlist: playlist.title)
+        } else {
+            let done = PlaylistSongs.done(moved, name: nil, out: out, playlist: playlist.title)
+            text = failed > 0 ? done + ", \(failed) failed" : done
+        }
+        log.info("remote: \(moved) songs \(out ? "taken out of" : "added to", privacy: .public) a playlist from the iPhone")
+        return WebPlaylistSongsResult(text: text, moved: moved, already: outcome.already, failed: failed)
+    }
+
     private func tagFiles(_ ids: [String]) async -> [String: URL] {
         let recent = await songs()
         let index = await folderIndex()

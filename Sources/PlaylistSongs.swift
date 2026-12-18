@@ -1,0 +1,148 @@
+import Foundation
+
+/// Songs taken out of the albums that Muskey added from a YouTube playlist, and songs added to them, on the Mac and on
+/// the iPhone. The songs of such an album keep the playlist's link as their album's link (`TagEdit.albumLinkKey`), and
+/// that link marks the album as a playlist wherever its files go, also through the folder sync.
+enum PlaylistSongs {
+    /// A playlist album, as the songs of an album say it through the link that most of them keep: a YouTube playlist
+    /// that isn't an album of YouTube Music.
+    nonisolated static func isPlaylist(_ link: String?) -> Bool {
+        guard let link, !link.isEmpty else { return false }
+        return AlbumNames.kind(of: link) == .youtubePlaylist
+    }
+
+    // MARK: Take out
+
+    /// The change that takes a song out of its playlist. The playlist's album, album artist, numbers and link go, and so
+    /// does a Single, Live or Album mark, so the library's rule decides where the song goes: under the album that
+    /// Noiseblend knows the song from once the library has four of its songs, and on its artist's Singles or Live
+    /// otherwise, as a song downloaded alone does.
+    nonisolated static func takeOut(found: TagEdit.Change?) -> TagEdit.Change {
+        var change = TagEdit.Change(albumArtist: "", album: "", track: 0, trackCount: 0, disc: 0, discCount: 0, albumLink: "", shelf: "")
+        guard let album = found?.album?.trimmingCharacters(in: .whitespacesAndNewlines), !album.isEmpty else { return change }
+        change.album = album
+        if let track = found?.track, track > 0 { change.track = track }
+        if let count = found?.trackCount, count > 0 { change.trackCount = count }
+        if let disc = found?.disc, disc > 0 { change.disc = disc }
+        if let discs = found?.discCount, discs > 0 { change.discCount = discs }
+        return change
+    }
+
+    /// The album that a song of a playlist comes from, as Noiseblend matches it, while the Noiseblend integration is on.
+    /// The playlist's album, album artist and number stay out of the question, since they name the playlist.
+    static func foundAlbum(of url: URL, tags: TagEdit.Tags) async -> TagEdit.Change? {
+        guard OnlineLinks.allowed else { return nil }
+        var asked = tags
+        asked.album = nil
+        asked.albumArtist = nil
+        asked.track = nil
+        asked.trackCount = nil
+        let name = TagSuggest.fileName(url, track: nil).title
+        return await NoiseblendMatch.shared.match(tags: asked, page: nil, fileName: name)?.change
+    }
+
+    /// A song that the library keeps outside the playlist, which taking the playlist's copy out would put twice in the
+    /// same album. The playlist's copy is then moved to the Trash instead.
+    struct Copy: Sendable {
+        let url: URL
+        let title: String
+        let artist: String?
+        /// In seconds, 0 when unknown.
+        let duration: Double
+        /// The page that the song was downloaded from.
+        var link: String? = nil
+    }
+
+    /// The other copy of `song` among `others`: a clone that shares its audio with it on disk, a song downloaded from
+    /// the same page, or the same title and artist within a second of the same length.
+    nonisolated static func twin(of song: Copy, among others: [Copy]) -> URL? {
+        let path = song.url.standardizedFileURL.path
+        let offset = FileClone.audioOffset(song.url)
+        for other in others where other.url.standardizedFileURL.path != path {
+            if let link = song.link, !link.isEmpty, other.link == link { return other.url }
+            guard AlbumNames.sameSong((song.title, song.artist), (other.title, other.artist)) else { continue }
+            if let offset, FileClone.sharesBlock(song.url, other.url, at: offset) { return other.url }
+            if song.duration > 0, other.duration > 0, abs(song.duration - other.duration) <= 1 { return other.url }
+        }
+        return nil
+    }
+
+    // MARK: Add
+
+    /// The playlist that songs are added to.
+    struct Target: Sendable {
+        let title: String
+        /// The album artist that the playlist's songs keep: whoever made the playlist.
+        let artist: String
+        let link: String
+        let folder: URL
+    }
+
+    /// The tags of a song added to a playlist as the track after `last`: the playlist's album, album artist and link,
+    /// with the song's own title, artist, year and page. `tracks` is the playlist's new count.
+    nonisolated static func tags(of tags: TagEdit.Tags, file: URL, in playlist: Target, track: Int, tracks: Int) -> AlbumTags {
+        let title = tags.title.flatMap { $0.isEmpty ? nil : $0 } ?? TagSuggest.fileName(file, track: nil).title
+        return AlbumTags(title: title, artist: tags.artist.flatMap { $0.isEmpty ? nil : $0 }, album: playlist.title, albumArtist: playlist.artist,
+                         track: track, tracks: tracks, year: tags.year.flatMap { Int($0.prefix(4)) },
+                         links: SourceLinks.Pair(song: tags.link ?? "", album: playlist.link))
+    }
+
+    /// Adds songs to a playlist as clones that keep the playlist's tags and cover, numbered after its last track, so
+    /// the songs stay where they were too. A song that the playlist has already is skipped. Returns the files written,
+    /// and the songs that the playlist had already.
+    static func add(_ files: [URL], to playlist: Target, has: [Copy]) async -> (written: [URL], already: Int, failed: Int) {
+        let songs = AlbumNames.songFiles(in: playlist.folder)
+        var cover: Data?
+        if let first = songs.first { cover = await TagEdit.cover(of: first) }
+        var last = AlbumNames.lastTrack(in: playlist.folder)
+        var known = has
+        var written: [URL] = [], already = 0, failed = 0
+        for file in files {
+            guard let tags = try? await TagEdit.read(file) else {
+                failed += 1
+                continue
+            }
+            let copy = Copy(url: file, title: tags.title ?? TagSuggest.fileName(file, track: nil).title, artist: tags.artist, duration: tags.duration,
+                            link: tags.link)
+            if file.deletingLastPathComponent().standardizedFileURL.path == playlist.folder.standardizedFileURL.path || twin(of: copy, among: known) != nil {
+                already += 1
+                continue
+            }
+            let track = last + 1
+            let album = Self.tags(of: tags, file: file, in: playlist, track: track, tracks: last + files.count - already - failed)
+            let target = playlist.folder.appending(path: AlbumNames.fileName(title: album.title, track: track, ext: file.pathExtension.lowercased()))
+            guard let clone = await AlbumNames.clone(file, tags: album, cover: cover, to: target) else {
+                failed += 1
+                continue
+            }
+            last = track
+            written.append(clone)
+            known.append(Copy(url: clone, title: copy.title, artist: copy.artist, duration: copy.duration, link: copy.link))
+        }
+        return (written, already, failed)
+    }
+
+    // MARK: Words
+
+    /// `Took 3 songs out of “Backing tracks”`, `Added “Summer Groove” to “Road Trip”`, as the pills say it after the
+    /// action.
+    nonisolated static func done(_ count: Int, name: String?, out: Bool, playlist: String) -> String {
+        let songs = count == 1 ? name.map { quotedSong($0) } ?? "1 song" : "\(count) songs"
+        return out ? "Took \(songs) out of \(quotedSong(playlist))" : "Added \(songs) to \(quotedSong(playlist))"
+    }
+
+    /// `Taking 3 songs out of “Backing tracks”`, while Noiseblend is asked for the album of each.
+    nonisolated static func working(_ count: Int, name: String?, playlist: String) -> String {
+        let songs = count == 1 ? name.map { quotedSong($0) } ?? "1 song" : "\(count) songs"
+        return "Taking \(songs) out of \(quotedSong(playlist))"
+    }
+
+    /// `Couldn't take 2 songs out of “Backing tracks”`, `Couldn't add 2 songs to “Road Trip”`.
+    nonisolated static func failed(_ count: Int, out: Bool, playlist: String) -> String {
+        let songs = count == 1 ? "1 song" : "\(count) songs"
+        return out ? "Couldn't take \(songs) out of \(quotedSong(playlist))" : "Couldn't add \(songs) to \(quotedSong(playlist))"
+    }
+
+    /// A name inside a pill's sentence, in curly quotes.
+    nonisolated static func quotedSong(_ name: String) -> String { "“\(name)”" }
+}

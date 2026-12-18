@@ -113,6 +113,9 @@ targets:
         group: Mac
       - path: ../Sources/FileClone.swift
         group: Mac
+      # Take Out of Playlist and Add to Playlist, the same on the Mac.
+      - path: ../Sources/PlaylistSongs.swift
+        group: Mac
       # Which songs go in an artist's Singles and Live, the same in the Mac's library.
       - path: ../Sources/AlbumShelves.swift
         group: Mac

@@ -2304,6 +2304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 open(album.urls, start: index, follows: false)
             }
             albums.songKey = { [weak self] album, song in self?.knownKey(for: song.keyName ?? [song.title, album.artist, album.title])?.key }
+            albums.onMoveSongs = { [weak self] files, names, from, to in self?.moveSongs(files, names: names, from: from, to: to) }
             // The back of a turned cover marks the song that Muskey Player plays.
             model.$queue.combineLatest(model.$queueCurrent).map { queue, id in queue.first { $0.id == id }?.url }.removeDuplicates()
                 .sink { [weak albums] url in albums?.playing = url }
@@ -2985,12 +2986,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             // ⌥↑ and ⌥↓ step the column beside the grid, whose arrows move between its tiles: the upright riffle of
             // Artists, and the highlight on the songs of Albums.
-            if flags == .option {
+            // ⌥⇧↑ and ⌥⇧↓ pick the songs that the highlight passes.
+            if flags == .option || flags == [.option, .shift] {
                 guard albums.layout == .grid, code == kVK_UpArrow || code == kVK_DownArrow else { return false }
                 let by = code == kVK_UpArrow ? -1 : 1
                 switch albums.view {
-                case .artists: albums.step(by)
-                case .albums, .hidden: albums.stepSong(by)
+                case .artists where flags == .option: albums.step(by)
+                case .artists: return false
+                case .albums, .hidden: albums.stepSong(by, extend: flags.contains(.shift))
                 case .recents, .downloads, .recordings: return false
                 }
                 return true
@@ -2998,7 +3001,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard flags.isEmpty || flags == .shift else { return false }
             // A cover of the riffle turned over to its songs takes Escape, T, ↑, ↓ and Return first, and the songs beside
             // the grid of Albums take Return and Escape while one is highlighted.
-            if flags.isEmpty, albums.handleBackKey(code) { return true }
+            if albums.handleBackKey(code, extend: flags == .shift) { return true }
             if code == kVK_Escape {
                 // A window stays open on Escape, as other windows do.
                 if !inWindow { closeAlbums() }
@@ -4428,6 +4431,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onOpenCancel = { [weak self] in self?.cancelOpening() }
         model.onOpenBackground = { [weak self] in self?.continueOpeningInBackground() }
         activityPill.onReveal = { [weak self] in
+            if self?.saveActivity == nil, case .songsMoved = self?.songsActivity, let file = self?.songsShown {
+                self?.songsActivity = nil
+                self?.showInLibrary(file)
+                return
+            }
             if self?.pillShowsLink == true { return MainActor.assumeIsolated { LinkAdder.shared.reveal() } }
             if self?.saveActivity == nil, case .albumWaiting = self?.albumActivity {
                 self?.albumActivity = nil
@@ -5778,7 +5786,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The pill at the top right shows a song that opens only while the HUD doesn't, and a save once that is done.
     private func syncActivityPill() {
-        activityPill.show(pillOnHUD ? saveActivity ?? linkActivity ?? albumActivity : openActivity ?? saveActivity ?? linkActivity ?? albumActivity)
+        activityPill.show(pillOnHUD ? saveActivity ?? songsActivity ?? linkActivity ?? albumActivity
+            : openActivity ?? saveActivity ?? songsActivity ?? linkActivity ?? albumActivity)
     }
 
     /// The HUD shows the song that opens, so the pill leaves it out.
@@ -9093,6 +9102,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         didSet { if albumActivity != oldValue { syncActivityPill() } }
     }
     private var albumShown: AlbumJob?
+    /// Take Out of Playlist and Add to Playlist: the songs that move, or how many moved, and where Show in Library goes.
+    private var songsActivity: OpenActivity? {
+        didSet { if songsActivity != oldValue { syncActivityPill() } }
+    }
+    private var songsShown: URL?
+    private var songsMove = 0
+
+    /// Take Out of Playlist (with no `to`) or Add to Playlist, from the menu of a song list, with its progress and its
+    /// result in the pill.
+    private func moveSongs(_ files: [URL], names: [String], from: MacAlbum, to: MacAlbum?) {
+        songsMove += 1
+        let move = songsMove
+        let name = names.count == 1 ? names.first : nil
+        if to == nil { songsActivity = .songsMoving(PlaylistSongs.working(files.count, name: name, playlist: from.title)) }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let library = model.library.libraryAlbums
+            let outcome = if let to {
+                await MacPlaylistSongs.add(files, to: to)
+            } else {
+                await MacPlaylistSongs.takeOut(files, of: from, library: library)
+            }
+            guard move == songsMove else { return }
+            let playlist = to?.title ?? from.title
+            let moved = outcome.files.count
+            songsShown = outcome.files.first
+            if moved == 0, outcome.already > 0 {
+                songsActivity = .songsMoved("Already in \(PlaylistSongs.quotedSong(playlist))", show: false)
+            } else if moved == 0 {
+                songsActivity = .songsFailed(PlaylistSongs.failed(outcome.failed, out: to == nil, playlist: playlist))
+            } else {
+                let done = PlaylistSongs.done(moved, name: moved == files.count ? name : nil, out: to == nil, playlist: playlist)
+                songsActivity = .songsMoved(outcome.failed > 0 ? done + ", \(outcome.failed) failed" : done, show: true)
+            }
+            try? await Task.sleep(for: .seconds(8))
+            if move == songsMove { songsActivity = nil }
+        }
+    }
     /// The link hotkey: the song that it adds, or why it added nothing. It shows before Add Album, whose albums take
     /// minutes, and after a song that opens and a save.
     private var linkActivity: OpenActivity? {
