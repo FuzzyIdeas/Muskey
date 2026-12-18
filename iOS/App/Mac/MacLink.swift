@@ -93,7 +93,7 @@ final class MacLink: MacService {
         let running = syncTask
         Task {
             _ = try? await running?.value
-            try? await sync()
+            try? await sync(manual: true)
             onChange?()
         }
     }
@@ -1546,23 +1546,58 @@ final class MacLink: MacService {
 
     var syncing: Bool { syncTask != nil }
 
-    func sync() async throws {
+    /// A person asked for the sync that runs (Sync in Settings, an answer to a stopped sync, a Replace), so its
+    /// failure shows on the songs face even when it was small.
+    private var syncManual = false
+    /// iOS took back the time of a sync that ran in the background, which goes on once the app is open again.
+    private var syncCutShort = false
+
+    func sync(manual: Bool) async throws {
+        if manual { syncManual = true }
         if let syncTask { return try await syncTask.value }
         let task = Task {
             // A share of the folder's copies replaces files, so it ends before the sync lists the folder.
             await CopySharing.syncStarted()
-            try await runSync()
+            do {
+                try await runSync()
+                SyncActivity.shared.end(Task.isCancelled ? CancellationError() : nil, manual: syncManual)
+            } catch {
+                SyncActivity.shared.end(Task.isCancelled ? CancellationError() : error, manual: syncManual)
+                throw error
+            }
         }
         syncTask = task
         // The Sync button in Settings turns while any sync runs.
         onChange?()
         defer {
             syncTask = nil
+            syncManual = false
             onChange?()
             // The songs that the sync brought may be copies of songs that the iPhone has.
             CopySharing.syncEnded(root: Library.folder)
         }
         try await task.value
+    }
+
+    /// Stops the sync that runs, from the songs face's pill. The file that is being copied is left out, the files
+    /// copied before it stay, and the next sync goes on from there. A Replace stays picked and runs with the next sync.
+    func stopSync() {
+        guard let syncTask else { return }
+        log.info("sync: stopped")
+        syncTask.cancel()
+        SyncActivity.shared.stop()
+    }
+
+    /// iOS took back the background time of a large sync, or it was stopped from the Lock Screen.
+    private func expireSync() {
+        syncCutShort = true
+        stopSync()
+    }
+
+    /// Whether the iPhone never synced with `mac`, for the first sync's pill.
+    private static func neverSynced(with mac: MacInfo, state: SyncState) -> Bool {
+        let prefix = mac.id + "/"
+        return !state.lastSync.keys.contains { $0.hasPrefix(prefix) } && !state.bases.contains { $0.key.hasPrefix(prefix) && !$0.value.isEmpty }
     }
 
     /// A sync that stopped before removing many files, until Delete Files or Keep Files answers it, or another sync
@@ -1578,9 +1613,9 @@ final class MacLink: MacService {
     func answerSyncStop(remove: Bool) async throws {
         guard let stop = stoppedSync else { return }
         syncAnswer = remove ? .remove(stop) : .keep(stop)
-        try await sync()
+        try await sync(manual: true)
         // A sync that was already running when the answer came didn't take it.
-        if syncAnswer != nil { try await sync() }
+        if syncAnswer != nil { try await sync(manual: true) }
     }
 
     func dismissSyncStop() {
@@ -1594,12 +1629,15 @@ final class MacLink: MacService {
         // An iPhone that never synced syncs with the Mac that is browsed, which keeps the sync from then on.
         let first = syncMacID == nil && state.bases.isEmpty ? current : nil
         guard let mac = syncMac ?? first else { throw macs.isEmpty ? Failure.noMac : Failure.noSyncMac }
+        // A sync stopped while a share of the copies ended doesn't show.
+        try Task.checkCancellation()
         let answer = syncAnswer
         syncAnswer = nil
+        SyncActivity.shared.begin(mac: mac.name, first: Self.neverSynced(with: mac, state: state)) { [weak self] in self?.expireSync() }
         let report: SyncReport
         do {
             report = try await SyncRun.run(root: Library.folder, remote: SyncRequests(link: self, mac: mac), state: &state, macID: mac.id,
-                                           macName: mac.name, answer: answer)
+                                           macName: mac.name, answer: answer, progress: { SyncActivity.shared.update($0) })
         } catch Failure.mac(let text) where text.hasPrefix("No synced folder") {
             setHasSyncedFolder(false)
             AppModel.shared?.settings.syncedFolder = nil
@@ -1685,7 +1723,7 @@ final class MacLink: MacService {
         let running = syncTask
         Task {
             _ = try? await running?.value
-            try? await sync()
+            try? await sync(manual: true)
             onChange?()
         }
     }
@@ -1695,7 +1733,7 @@ final class MacLink: MacService {
         syncReplaceFailure = nil
         onChange?()
         Task {
-            try? await sync()
+            try? await sync(manual: true)
             onChange?()
         }
     }
@@ -1714,6 +1752,9 @@ final class MacLink: MacService {
             keepReplace(nil)
             throw Failure.noSyncMac
         }
+        try Task.checkCancellation()
+        // The steps before the files (the folder, the backup) show as a sync that compares the folders.
+        SyncActivity.shared.begin(mac: mac.name, first: Self.neverSynced(with: mac, state: SyncState.load())) { [weak self] in self?.expireSync() }
         var replace = picked
         var failure = SyncReplaceFailure.failed
         // Each step is kept only while no other choice took this one's place, and a run whose choice was replaced
@@ -1755,7 +1796,8 @@ final class MacLink: MacService {
             let answer = syncAnswer
             syncAnswer = nil
             let report = try await SyncRun.run(root: Library.folder, remote: SyncRequests(link: self, mac: mac), state: &state, macID: mac.id,
-                                               macName: mac.name, answer: answer, replacing: replace.source)
+                                               macName: mac.name, answer: answer, replacing: replace.source,
+                                               progress: { SyncActivity.shared.update($0) })
             setHasSyncedFolder(true)
             if AppModel.shared?.settings.syncedFolder != report.folder { AppModel.shared?.settings.syncedFolder = report.folder }
             if let stop = report.stop {
@@ -1780,8 +1822,9 @@ final class MacLink: MacService {
             throw SyncFailure.stopped
         } catch {
             log.error("sync: the replace failed: \(error.localizedDescription, privacy: .public)")
-            // Another choice made while this one ran takes its place, and this one's failure doesn't show on it.
-            if syncReplace == replace, !(error is CancellationError) {
+            // Another choice made while this one ran takes its place, and this one's failure doesn't show on it. A Replace
+            // that was stopped stays picked without a failure, and runs with the next sync.
+            if syncReplace == replace, !(error is CancellationError), !Task.isCancelled {
                 syncReplaceFailure = failure
                 onChange?()
             }
@@ -1802,16 +1845,26 @@ final class MacLink: MacService {
             try await link.get("/api/sync", mac: mac, asks: true)
         }
 
+        /// Reports the part of a file that crossed the network to SyncActivity, at most once for each percent.
+        private static func progress() -> @Sendable (Double) -> Void {
+            let token = SyncActivity.shared.transferToken
+            let gate = SyncProgressGate()
+            return { fraction in
+                guard gate.passes(fraction) else { return }
+                Task { @MainActor in SyncActivity.shared.transferred(fraction, token: token) }
+            }
+        }
+
         func download(_ path: String, to destination: URL) async throws {
-            let link = link, mac = mac
+            let link = link, mac = mac, progress = Self.progress()
             _ = try await link.transfer(mac, asks: true) { route in
                 try await MacTransfer.download(link.makeRequest("/api/sync/file", query: [URLQueryItem(name: "path", value: path)], mac: mac, route: route),
-                                               to: destination)
+                                               to: destination, progress: progress)
             }
         }
 
         func upload(_ path: String, from file: URL, modified: Double, hash: String, replaces: String?) async throws {
-            let link = link, mac = mac
+            let link = link, mac = mac, progress = Self.progress()
             _ = try await link.transfer(mac, asks: true) { route in
                 var request = link.makeRequest("/api/sync/file", method: "PUT", mac: mac, route: route)
                 request.setValue(path.addingPercentEncoding(withAllowedCharacters: Self.headerSafe) ?? path, forHTTPHeaderField: "x-sync-path")
@@ -1819,7 +1872,7 @@ final class MacLink: MacService {
                 request.setValue(hash, forHTTPHeaderField: "x-content-hash")
                 request.setValue(replaces ?? "none", forHTTPHeaderField: "x-replaces")
                 request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-                return try await MacTransfer.upload(request, from: file)
+                return try await MacTransfer.upload(request, from: file, progress: progress)
             }
         }
 
@@ -1935,6 +1988,11 @@ final class MacLink: MacService {
         probeAll()
         cache.sweep()
         Task { await refreshSongs() }
+        // A large sync that iOS stopped in the background goes on at once.
+        if syncCutShort {
+            syncCutShort = false
+            lastSync = nil
+        }
         syncIfDue(after: 60)
     }
 

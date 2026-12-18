@@ -836,7 +836,7 @@ private struct SettingsMacRow: View {
         Haptics.tap()
         Task {
             do {
-                try await mac.sync()
+                try await mac.sync(manual: true)
                 syncFailed = false
             } catch MacLink.Failure.noSyncedFolder {
                 syncFailed = false

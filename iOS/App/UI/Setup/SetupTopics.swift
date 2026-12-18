@@ -273,7 +273,7 @@ struct SetupSyncedTopic: View {
         failed = false
         Task {
             do {
-                try await mac.sync()
+                try await mac.sync(manual: true)
             } catch MacLink.Failure.noSyncedFolder {
             } catch {
                 if (mac.syncMac ?? mac.current).map({ mac.status(of: $0) }) != .connected { failed = true }

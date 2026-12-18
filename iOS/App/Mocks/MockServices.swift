@@ -480,6 +480,12 @@ final class MockMac: MacService {
                 self?.reachable = true
             }
         }
+        if Self.syncActivity == "failed" {
+            let mac = syncMac?.name ?? "Studio Mac"
+            SyncActivity.shared.mock(nil, failure: SyncActivity.failureText(URLError(.cannotConnectToHost), mac: mac, failedFiles: 0))
+        } else if Self.syncActivity != nil {
+            Task { @MainActor [weak self] in try? await self?.sync(manual: false) }
+        }
     }
 
     func status(of mac: MacInfo) -> MacStatus { statuses[mac.id] ?? .connected }
@@ -578,16 +584,73 @@ final class MockMac: MacService {
     }
     /// `--slow-sync` takes three seconds, for a shot of the Sync button while it turns, and `--fail=sync` fails it as a
     /// Mac that doesn't answer.
+    ///
+    /// `--sync-activity` stands for a first sync with the Studio Mac, from launch and from each sync, which compares the
+    /// folders for two seconds and then copies 480 files of 4 MB over a minute, for the songs face's pill. With
+    /// `=still` it stays at 120 of 480 files, for screenshots, and with `--fail=sync` the Studio Mac stops answering at
+    /// 200 files. `--sync-activity=failed` stands for a large sync that failed that way before launch, and
+    /// `--sync-background` for an iPhone where iOS keeps the sync going in the background.
     private(set) var syncing = false
-    func sync() async throws {
+    private var simulatedSync: Task<Void, Error>?
+
+    private static let syncActivity: String? = {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--sync-activity") { return "running" }
+        return args.first { $0.hasPrefix("--sync-activity=") }.map { String($0.dropFirst("--sync-activity=".count)) }
+    }()
+
+    func sync(manual: Bool) async throws {
+        if let simulatedSync { return try await simulatedSync.value }
         syncing = true
         onChange?()
         defer {
             syncing = false
             onChange?()
         }
+        if let mode = Self.syncActivity, mode != "failed" {
+            let task = Task { @MainActor [weak self] in
+                guard let self else { return }
+                try await self.simulateSync(still: mode == "still")
+            }
+            simulatedSync = task
+            defer { simulatedSync = nil }
+            do {
+                try await task.value
+                SyncActivity.shared.end(nil, manual: manual)
+            } catch {
+                SyncActivity.shared.end(error, manual: manual)
+                throw error
+            }
+            return
+        }
         if ProcessInfo.processInfo.arguments.contains("--slow-sync") { try await Task.sleep(for: .seconds(3)) }
         if MockServices.failing.contains("sync") { throw URLError(.cannotConnectToHost) }
+    }
+
+    func stopSync() {
+        guard let simulatedSync else { return }
+        simulatedSync.cancel()
+        SyncActivity.shared.stop()
+    }
+
+    private func simulateSync(still: Bool) async throws {
+        SyncActivity.shared.begin(mac: syncMac?.name ?? "Studio Mac", first: true) { [weak self] in self?.stopSync() }
+        try await Task.sleep(for: .seconds(2))
+        let total = 480, size: Int64 = 4_000_000
+        var progress = SyncProgress(total: total, bytesTotal: Int64(total) * size)
+        SyncActivity.shared.update(progress)
+        for _ in 0 ..< total {
+            progress.started += 1
+            progress.current = size
+            SyncActivity.shared.update(progress)
+            if still, progress.done == 120 { try await Task.sleep(for: .seconds(24 * 3600)) }
+            try await Task.sleep(for: .milliseconds(125))
+            if MockServices.failing.contains("sync"), progress.done == 200 { throw URLError(.cannotConnectToHost) }
+            progress.done += 1
+            progress.bytesDone += size
+            progress.current = 0
+            SyncActivity.shared.update(progress)
+        }
     }
 
     /// The first mock Mac, unless `--no-sync-mac` stands for an iPhone that synced with a Mac that was forgotten.

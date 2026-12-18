@@ -277,10 +277,14 @@ protocol MacService: AnyObject {
     func linkDetails(_ link: URL) async throws -> MacWire.LinkDetails
     /// Sends a link to the Mac, which downloads it with yt-dlp and returns the file, tagged with `names` when given.
     func download(link: URL, names: MacWire.LinkNames?, progress: @Sendable @escaping (Double) -> Void) async throws -> URL
-    /// Two-way sync of the Mac's Synced folder with the iPhone's Muskey folder, with `syncMac`.
-    func sync() async throws
+    /// Two-way sync of the Mac's Synced folder with the iPhone's Muskey folder, with `syncMac`. `manual` is for a sync
+    /// that a person asked for, whose failure shows on the songs face even when the sync was small (SyncActivity).
+    func sync(manual: Bool) async throws
     /// A sync runs, from a button or on its own.
     var syncing: Bool { get }
+    /// Stops the sync that runs, from the songs face's pill. The files copied so far stay, and the next sync goes on
+    /// from there.
+    func stopSync()
     /// The Mac that the sync runs with, picked apart from `current` in Settings > Synced folder.
     var syncMac: MacInfo? { get }
     /// Settings > Synced folder > Mac: the Mac that the next sync runs with, or nil for no sync.
@@ -366,6 +370,11 @@ protocol MacService: AnyObject {
 }
 
 extension MacService {
+    /// A sync that runs on its own, after a change or on a schedule.
+    func sync() async throws {
+        try await sync(manual: false)
+    }
+
     func instrumentsMac() -> MacInfo? { nil }
 
     func instruments(_ file: URL, window: Double, on mac: MacInfo, progress: @escaping @MainActor (Double) -> Void) async throws -> [[Float]] {
