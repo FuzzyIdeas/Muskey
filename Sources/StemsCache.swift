@@ -901,7 +901,9 @@ final class CachedStemsWriter {
         var mono = [Float](repeating: 0, count: span.length)
         samples.withUnsafeMutableBufferPointer { s in
             feed.cache.copy(planes, from: span.first, count: span.length, into: s.baseAddress!)
-            for p in planes { vDSP_vadd(mono, 1, s.baseAddress! + p * span.length, 1, &mono, 1, vDSP_Length(span.length)) }
+            // `copy` writes the planes one after another, so a plane's place is its index in the list. The accurate
+            // stems hold planes far past the list's length, and their numbers read past the end of `samples`.
+            for i in planes.indices { vDSP_vadd(mono, 1, s.baseAddress! + i * span.length, 1, &mono, 1, vDSP_Length(span.length)) }
         }
         var half: Float = 0.5
         vDSP_vsmul(mono, 1, &half, &mono, 1, vDSP_Length(span.length))
@@ -977,8 +979,8 @@ final class CachedStemsWriter {
         samples.withUnsafeMutableBufferPointer { s in
             feed.cache.copy(planes, from: span.first, count: span.length, into: s.baseAddress!)
             out.withUnsafeMutableBufferPointer { o in
-                reader.read(planes.map { UnsafePointer(s.baseAddress! + $0 * span.length) }, origin: span.first, length: span.length,
-                            from: position, count: count, into: planes.map { o.baseAddress! + $0 * count })
+                reader.read(planes.indices.map { UnsafePointer(s.baseAddress! + $0 * span.length) }, origin: span.first, length: span.length,
+                            from: position, count: count, into: planes.indices.map { o.baseAddress! + $0 * count })
             }
         }
         return out
