@@ -158,8 +158,10 @@ struct InstrumentsSection: View {
 
     private func ask(_ song: Song, on mac: MacInfo) {
         let sends = model.accurate.sends(song, to: mac)
-        let time = model.accurate.estimate(for: song, on: mac).map { "About \(AccurateTime.words($0)) on \(mac.name) for the whole song" }
-        let message = [time.map { sends ? "\($0), with the time to send it." : "\($0)." }, "The Mac keeps going while Muskey is closed."]
+        let time = model.accurate.estimate(for: song, on: mac).map {
+            "It will take about \(AccurateTime.words($0)) on \(mac.name) to \(sends ? "send and separate" : "separate") the whole song."
+        }
+        let message = [time, "The separation keeps going while Muskey is closed."]
             .compactMap(\.self).joined(separator: " ")
         asking = AccurateQuestion(song: song, mac: mac, message: message)
     }

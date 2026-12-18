@@ -12296,8 +12296,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let alert = NSAlert()
         alert.messageText = "Run more accurate stem separation on \(quotedName(name))?"
         let seconds = (try? AVAudioFile(forReading: URL(fileURLWithPath: path))).map { Double($0.length) / $0.fileFormat.sampleRate }
-        let estimate = seconds.map { "About \(AccurateSeparation.describe(AccurateSeparation.estimate(seconds: $0))) for the whole song. " } ?? ""
-        alert.informativeText = estimate + "The separation continues after Muskey quits."
+        let estimate = seconds.map { "It will take about \(AccurateSeparation.describe(AccurateSeparation.estimate(seconds: $0))) to separate the whole song. " } ?? ""
+        alert.informativeText = estimate + "The separation keeps going after Muskey quits."
         alert.addButton(withTitle: "Separate")
         alert.addButton(withTitle: "Cancel")
         guard runInFront(alert) == .alertFirstButtonReturn else { return }

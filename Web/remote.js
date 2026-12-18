@@ -4254,9 +4254,9 @@
         if (!state?.song) return;
         const perSecond = accurate.status?.secondsPerSecond;
         const time = state.duration > 0 && perSecond > 0
-            ? `About ${accurateTime(state.duration * perSecond)}${state.mac ? ` on ${state.mac}` : ""} for the whole song.`
+            ? `It will take about ${accurateTime(state.duration * perSecond)}${state.mac ? ` on ${state.mac}` : ""} to separate the whole song.`
             : null;
-        $("accurate-ask-message").textContent = [time, "The Mac keeps going while Muskey is closed."].filter(Boolean).join(" ");
+        $("accurate-ask-message").textContent = [time, "The separation keeps going while Muskey is closed."].filter(Boolean).join(" ");
         $("accurate-ask").showModal();
     }
     $("accurate-ask-cancel").onclick = () => $("accurate-ask").close();
