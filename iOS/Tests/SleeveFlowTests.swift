@@ -391,6 +391,19 @@ final class SleeveFlowTests: XCTestCase {
         XCTAssertEqual(m.pos, 49, accuracy: 1e-3)
     }
 
+    /// A flick that starts on the album at either stop passes it, so the shelf behind a stop takes one flick from there,
+    /// and only a flick from farther away stops at the album.
+    func testAFlickFromEitherStopPassesItToTheShelf() {
+        var top = shelved(at: 5)
+        swipe(&top, distance: -400, speed: 3000)
+        settle(&top)
+        XCTAssertLessThan(top.pos, 5)
+        var bottom = hidden(at: 49)
+        swipe(&bottom, distance: 400, speed: 3000)
+        settle(&bottom)
+        XCTAssertGreaterThan(bottom.pos, 49)
+    }
+
     /// Both shelves at once, with the albums between them, as the songs face has with a top and a bottom shelf.
     func testBothShelvesKeepTheirStops() {
         var m = motion(60)
