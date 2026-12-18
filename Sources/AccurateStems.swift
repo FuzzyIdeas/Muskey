@@ -507,9 +507,9 @@ final class AccurateSeparation {
     // MARK: Time
 
     private static let speedKey = "accurateSecondsPerWindow"
-    /// The seconds of a window on a Mac with 32 GPU cores, as a first guess before this Mac separated a song.
+    /// The seconds of a window on a Mac with 24 GPU cores, as a first guess before this Mac separated a song.
     private static let firstGuess = 12.0
-    private static let firstGuessCores = 32.0
+    private static let firstGuessCores = 24.0
     /// Loading the model and preparing it for the GPU, before the first window.
     static let startup: TimeInterval = 10
 

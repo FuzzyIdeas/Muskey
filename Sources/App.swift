@@ -12234,10 +12234,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Accurate separation
 
-    /// The title of a song in Muskey Player, or its file's name.
+    /// The title of a song in Muskey Player, or its file's name. A file that plays without a title from a download has
+    /// it in its tags, which Muskey Player reports through Now Playing.
     private func songName(_ path: String) -> String {
-        if filePlayer.current?.path == path, let title = filePlayer.current?.title, !title.isEmpty { return title }
+        if filePlayer.current?.path == path {
+            if let title = filePlayer.current?.title, !title.isEmpty { return title }
+            if let track = model.track, track.bundleID == FilePlayer.bundleID, let title = track.title, !title.isEmpty { return title }
+        }
         return ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+    }
+
+    /// Runs an alert in front of the other apps and above the HUD, which sits at the status bar's level. Without the
+    /// forced activation, an alert opened while another app was in front stayed behind its windows.
+    private func runInFront(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        let raised = NSApp.windows.filter { $0.isVisible && $0.level == .statusBar }
+        raised.forEach { $0.level = .floating }
+        NSApp.takeFocus()
+        alert.window.level = .modalPanel
+        dialogOpen = true
+        defer {
+            dialogOpen = false
+            raised.forEach { $0.level = .statusBar }
+        }
+        return alert.runModal()
     }
 
     /// The accurate stems that the HUD shows: the ones that play for at least 4 seconds within 20 dB of the song. The
@@ -12276,8 +12295,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = estimate + "The separation continues after Muskey quits."
         alert.addButton(withTitle: "Separate")
         alert.addButton(withTitle: "Cancel")
-        NSApp.activate()
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard runInFront(alert) == .alertFirstButtonReturn else { return }
         accurateActivity = .separating(name: name, progress: 0, left: nil)
         accurate.start(path, name: name)
         refreshStatus()
@@ -12290,8 +12308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.messageText = "Download the accurate separation model (\(download.size / 1_000_000) MB)?"
         alert.addButton(withTitle: "Download")
         alert.addButton(withTitle: "Cancel")
-        NSApp.activate()
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard runInFront(alert) == .alertFirstButtonReturn else { return }
         accurateWaiting = path
         MainActor.assumeIsolated {
             download.onInstalled = { [weak self] in
