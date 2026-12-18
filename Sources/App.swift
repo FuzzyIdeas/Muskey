@@ -12255,6 +12255,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         defer {
             dialogOpen = false
             raised.forEach { $0.level = .statusBar }
+            // The app that was in front gets the keyboard back, as after the save panel.
+            if !NSApp.windows.contains(where: { $0.isVisible && $0.styleMask.contains(.titled) && $0 != alert.window }),
+               let lastOtherApp, lastOtherApp != .current { frontAfterClose(lastOtherApp) }
         }
         return alert.runModal()
     }
