@@ -4458,8 +4458,8 @@
         const line = kind === "failed" ? "Separation failed"
             : kind === "paused" ? `Separation paused at ${percent}`
             : kind === "waiting" ? `Waiting on ${mac} · ${percent}`
-            : job.secondsLeft != null ? `Separating on ${mac} · ${accurateTime(job.secondsLeft)} left`
-            : `Separating on ${mac} · ${percent}`;
+            : job.secondsLeft != null ? `Separating · ${accurateTime(job.secondsLeft)} left`
+            : `Separating · ${percent}`;
         const actions = kind === "failed"
             ? [{ name: "retry", label: "Retry", run: () => {
                 navigator.vibrate?.(10);
