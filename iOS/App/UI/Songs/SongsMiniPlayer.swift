@@ -23,9 +23,9 @@ struct SongsMiniPlayer: View {
 
     var body: some View {
         ZStack {
-            // Taken out rather than only faded while a row's swipe buttons show, so it leaves VoiceOver and can't be
-            // tapped while hidden.
-            if let song = model.player.song, state.openSwipes.isEmpty {
+            // Taken out rather than only faded while a row's swipe buttons or the Select bar show, so it leaves
+            // VoiceOver and can't be tapped while hidden.
+            if let song = model.player.song, !state.bottomCleared {
                 Button {
                     Haptics.tap()
                     turnPage(.down)
@@ -50,9 +50,10 @@ struct SongsMiniPlayer: View {
 }
 
 extension View {
-    /// Fades out the bottom right corner while a row's swipe buttons show, and brings it back once they close.
+    /// Fades out the bottom right corner while a row's swipe buttons or the Select bar show, and brings it back once
+    /// they close.
     func songsFadeForSwipes(_ state: SongsState) -> some View {
-        let open = !state.openSwipes.isEmpty
+        let open = state.bottomCleared
         return opacity(open ? 0 : 1)
             .allowsHitTesting(!open)
             .animation(.easeOut(duration: 0.18), value: open)

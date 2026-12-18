@@ -39,8 +39,6 @@ struct SongsRow: View {
     var selected: Bool?
     var select: (() -> Void)?
     @Environment(AppModel.self) private var model
-    /// A long press opened the Edit sheet, so the tap that ends it doesn't also play the song.
-    @State private var longPressed = false
 
     private var isCurrent: Bool { model.player.song?.id == song.id }
 
@@ -63,24 +61,13 @@ struct SongsRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Button {
-                guard !longPressed else {
-                    longPressed = false
-                    return
-                }
                 if let select { select() } else { state.play(song, context) }
             } label: { content }
                 .buttonStyle(SongsPressStyle())
-                .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
-                    // A long press on a row of the queue starts a move of the row.
-                    guard select == nil, !song.isStream, context != .queue else { return }
-                    longPressed = true
-                    state.editTags(song)
-                    // A long press that ends off the row sends no tap, which would leave the next tap ignored.
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(1))
-                        longPressed = false
-                    }
-                })
+                // A long press on a row of the queue starts a move of the row, and Select takes taps only.
+                .songsRowMenu(select == nil && !song.isStream && context != .queue) {
+                    SongsSongMenu(song: song, context: context, state: state)
+                }
                 .accessibilityAction(named: "Edit tags") { state.editTags(song) }
                 .accessibilityAddTraits(selected == true ? .isSelected : [])
                 .accessibilityValue(waiting && state.rowFailures[song.id] == nil ? "Not reachable" : "")
@@ -152,7 +139,7 @@ struct SongsRow: View {
                 }
             }
             Spacer(minLength: 6)
-            if state.keeping.contains(song.id) || state.checking.contains(song.id) || state.working.contains(.song(song.id)) {
+            if state.keeping.contains(song.id) || state.checking.contains(song.id) || state.working.contains(.song(song.id)) || state.moving.contains(song.id) {
                 ProgressView().controlSize(.small)
             }
             if state.rowFailures[song.id] != nil {
@@ -193,6 +180,11 @@ struct SongsRow: View {
 }
 
 extension View {
+    /// The long-press menu of a song row, on the rows that have one.
+    @ViewBuilder func songsRowMenu(_ on: Bool, @ViewBuilder items: () -> some View) -> some View {
+        if on { contextMenu(menuItems: items) } else { self }
+    }
+
     /// Swipe right to queue; swipe left to delete the song (after the dialog), to hide it, or to keep a Mac song on the
     /// iPhone. Delete isn't a destructive role: the list would take the row away before the dialog asks.
     func songsSwipes(_ song: Song, state: SongsState) -> some View {

@@ -787,8 +787,8 @@ struct WebNotes: Encodable {
             guard let song = request.query["song"] else { return .text("No song", status: 400) }
             return json(await shared.suggestTags(song))
         case "api/playlist-songs" where request.method == "POST" && parts.count == 2:
-            // `{songs, from, to}`: Take Out of Playlist without `to`, and Add to Playlist with the id of the playlist album
-            // in `to`. `from` is the album that the songs show in on the iPhone.
+            // `{songs, from, to}`: Take Out of Playlist without `to`, and Add to Playlist with the playlist album in `to`.
+            // `from` is the playlist that the songs show in on the iPhone. Both take an album's id or its playlist link.
             guard let body = try? JSONDecoder().decode(WebPlaylistSongs.self, from: request.body), !body.songs.isEmpty,
                   body.songs.count <= Self.tagLimit
             else {
@@ -1574,11 +1574,18 @@ struct WebNotes: Encodable {
         let albums = await Task.detached(priority: .userInitiated) { MacAlbums.group(index, tags: read.tags) }.value
         let paths = Set(urls.map { $0.standardizedFileURL.path })
         let out = body.to == nil
+        // The iPhone names a playlist by its link, since its albums have ids of their own, and the Mac's by its id.
+        func named(_ album: MacAlbum, _ key: String?) -> Bool {
+            guard let key, MacPlaylistSongs.isPlaylist(album) else { return false }
+            if album.id == key { return true }
+            guard let id = PlaylistFeed.playlistID(of: key) else { return false }
+            return album.source.flatMap(PlaylistFeed.playlistID(of:)) == id
+        }
         let playlist = if let to = body.to {
-            albums.first { $0.id == to }
+            albums.first { named($0, to) }
         } else {
-            albums.first { $0.id == body.from && $0.songs.contains { paths.contains($0.url.standardizedFileURL.path) } }
-                ?? albums.first { $0.songs.contains { paths.contains($0.url.standardizedFileURL.path) } }
+            albums.first { named($0, body.from) && $0.songs.contains { paths.contains($0.url.standardizedFileURL.path) } }
+                ?? albums.first { MacPlaylistSongs.isPlaylist($0) && $0.songs.contains { paths.contains($0.url.standardizedFileURL.path) } }
         }
         guard let playlist, MacPlaylistSongs.isPlaylist(playlist), !urls.isEmpty else {
             let failed = PlaylistSongs.failed(body.songs.count, out: out, playlist: playlist?.title ?? "the playlist")

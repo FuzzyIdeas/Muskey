@@ -75,6 +75,9 @@ private struct SleeveFlowBackContent: View {
                         .listRowSeparatorTint(Theme.ink.opacity(0.1))
                 }
                 .listStyle(.plain)
+                .songsTwoFingerPick(state: state)
+                .onDisappear { if state.albumSelecting == album.id { state.stopSelecting() } }
+                .animation(.snappy(duration: 0.25), value: state.albumSelecting)
                 .scrollContentBackground(.hidden)
                 .scrollIndicators(.hidden)
                 .environment(\.defaultMinListRowHeight, 40)

@@ -71,6 +71,14 @@ struct SongsToastView: View {
     let state: SongsState
 
     var body: some View {
+        VStack(spacing: 0) {
+            toastPill
+            SongsSelectBar(state: state)
+        }
+        .animation(.snappy(duration: 0.25), value: state.albumSelecting)
+    }
+
+    private var toastPill: some View {
         ZStack {
             if let toast = state.toast {
                 HStack(spacing: 14) {

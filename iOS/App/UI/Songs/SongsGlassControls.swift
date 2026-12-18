@@ -40,8 +40,8 @@ struct SongsFloatingControls: View {
         GlassEffectContainer(spacing: Self.spacing) {
             if searchShown {
                 searchBar
-            } else if state.openSwipes.isEmpty {
-                // Taken out while a row's swipe buttons show, like the record beside it.
+            } else if !state.bottomCleared {
+                // Taken out while a row's swipe buttons or the Select bar show, like the record beside it.
                 controls
             }
         }

@@ -1,0 +1,460 @@
+import os
+import SwiftUI
+import UIKit
+
+private let playlistLog = Logger(subsystem: "com.lowtechguys.Muskey", category: "Playlists")
+
+/// Take Out of Playlist and Add to Playlist on the iPhone and iPad, and Select on an album's songs, which picks the
+/// songs for both. The iPhone's own files are written here with `PlaylistSongs`, and a Mac's songs by that Mac
+/// (`/api/playlist-songs`), the same way as from its own song lists.
+extension SongsState {
+    // MARK: Playlists
+
+    /// The album is made from a YouTube playlist: its songs keep the playlist's link as their album's.
+    func isPlaylist(_ album: Album) -> Bool { PlaylistSongs.isPlaylist(album.sourceLink) }
+
+    /// The playlist album that lists the song, which Take Out of Playlist takes it out of.
+    func playlist(of song: Song) -> Album? {
+        let id = library.albumID(of: song)
+        return library.playlistAlbums.first { $0.id == id }
+    }
+
+    /// The iPhone or the Mac that has every one of the songs. Nil for songs of both, and for a stream.
+    private static func place(of songs: [Song]) -> String? {
+        var place: String?
+        for song in songs {
+            let here: String? = switch song.source {
+            case .local: ""
+            case let .mac(macID, _): macID
+            case .macStream: nil
+            }
+            guard let here, place == nil || place == here else { return nil }
+            place = here
+        }
+        return place
+    }
+
+    /// The playlist albums that the songs can be added to: those on the same iPhone or Mac as the songs, by title,
+    /// except the album `except`.
+    func playlists(for songs: [Song], except: String? = nil) -> [Album] {
+        guard let place = Self.place(of: songs) else { return [] }
+        return library.playlistAlbums.filter { $0.id != except && Self.place(of: $0.songs) == place }
+    }
+
+    // MARK: Select
+
+    /// Select on a song's menu, or a two-finger drag over the songs: a tap on a song of the album picks it instead of
+    /// playing it, and the bar at the bottom acts on the songs picked.
+    func startSelecting(_ album: Album, with song: Song? = nil) {
+        Haptics.tick()
+        albumSelecting = album.id
+        albumPicked = song.map { [$0.id] } ?? []
+    }
+
+    func stopSelecting() {
+        guard albumSelecting != nil else { return }
+        albumSelecting = nil
+        albumPicked = []
+    }
+
+    func togglePicked(_ song: Song) {
+        Haptics.tick()
+        if let index = albumPicked.firstIndex(of: song.id) { albumPicked.remove(at: index) } else { albumPicked.append(song.id) }
+    }
+
+    /// The songs picked, in the album's order.
+    var pickedSongs: [Song] {
+        guard let id = albumSelecting, let album = library.album(id: id) else { return [] }
+        let picked = Set(albumPicked)
+        return album.songs.filter { picked.contains($0.id) }
+    }
+
+    // MARK: Take out and add
+
+    /// Takes songs out of their playlist album. A song that the library has in another album too goes to the Trash,
+    /// and the others lose the album's tags, so the library puts them in Singles, Live or the album that Noiseblend
+    /// finds for them.
+    func takeOut(_ songs: [Song], of playlist: Album) {
+        let songs = songs.filter { !moving.contains($0.id) && !$0.isStream }
+        guard !songs.isEmpty, let link = playlist.sourceLink else { return }
+        Haptics.tap()
+        stopSelecting()
+        let name = songs.count == 1 ? songs.first?.title : nil
+        moving.formUnion(songs.map(\.id))
+        show(SongsToast(text: PlaylistSongs.working(songs.count, name: name, playlist: playlist.title)))
+        Task {
+            var outcome = Outcome()
+            let local = songs.filter(\.isLocal)
+            if !local.isEmpty { outcome.add(await takeOutHere(local, of: playlist)) }
+            let fromMac = songs.filter { !$0.isLocal }
+            if !fromMac.isEmpty { outcome.add(await onMac(fromMac, from: link, to: nil)) }
+            // A later sync of the playlist leaves the songs out.
+            let videos = songs.compactMap { PlaylistFeed.videoID(of: $0.sourceLink) }
+            PlaylistSyncs.shared.takenOut(videos, of: link, folder: playlist.muskeyFolder)
+            moving.subtract(songs.map(\.id))
+            show(SongsToast(text: outcome.text(songs.count, name: name, out: true, playlist: playlist.title)))
+        }
+    }
+
+    /// Adds songs to a playlist album, as copies with the playlist's tags after its last song. The songs stay where
+    /// they were too.
+    func add(_ songs: [Song], to playlist: Album) {
+        let songs = songs.filter { !moving.contains($0.id) && !$0.isStream }
+        guard !songs.isEmpty, let link = playlist.sourceLink else { return }
+        Haptics.tap()
+        stopSelecting()
+        let name = songs.count == 1 ? songs.first?.title : nil
+        moving.formUnion(songs.map(\.id))
+        Task {
+            var outcome = Outcome()
+            if songs.allSatisfy(\.isLocal) {
+                outcome.add(await addHere(songs, to: playlist, link: link))
+            } else {
+                outcome.add(await onMac(songs, from: nil, to: link))
+            }
+            moving.subtract(songs.map(\.id))
+            show(SongsToast(text: outcome.text(songs.count, name: name, out: false, playlist: playlist.title)))
+        }
+    }
+
+    /// How many songs moved, were in the playlist already, or failed.
+    private struct Outcome {
+        var moved = 0
+        var already = 0
+        var failed = 0
+
+        mutating func add(_ other: Outcome) {
+            moved += other.moved
+            already += other.already
+            failed += other.failed
+        }
+
+        func text(_ count: Int, name: String?, out: Bool, playlist: String) -> String {
+            if moved == 0, already > 0 { return "Already in \(PlaylistSongs.quotedSong(playlist))" }
+            if moved == 0 { return PlaylistSongs.failed(max(failed, 1), out: out, playlist: playlist) }
+            let done = PlaylistSongs.done(moved, name: moved == count ? name : nil, out: out, playlist: playlist)
+            return failed > 0 ? "\(done), \(failed) failed" : done
+        }
+    }
+
+    private static func copy(_ song: Song) -> PlaylistSongs.Copy? {
+        guard case let .local(path) = song.source else { return nil }
+        return PlaylistSongs.Copy(url: Library.folder.appendingPathComponent(path), title: song.title, artist: song.artist, duration: song.duration,
+                                  link: song.sourceLink)
+    }
+
+    private func takeOutHere(_ songs: [Song], of playlist: Album) async -> Outcome {
+        // Another copy of a song is looked for among the iPhone's songs that no playlist lists.
+        let playlists = Set(library.playlistAlbums.map(\.id))
+        let others = library.localSongs.filter { !playlists.contains(library.albumID(of: $0)) }.compactMap(Self.copy)
+        var twins: [Song] = []
+        var edits: [(song: Song, change: TagEdit.Change)] = []
+        for song in songs {
+            guard let mine = Self.copy(song) else { continue }
+            let twin = await Task.detached(priority: .userInitiated) { PlaylistSongs.twin(of: mine, among: others) }.value
+            if twin != nil {
+                twins.append(song)
+                continue
+            }
+            let tags = (try? await TagEdit.read(mine.url)) ?? TagBackends.shown(song)
+            edits.append((song, PlaylistSongs.takeOut(found: await PlaylistSongs.foundAlbum(of: mine.url, tags: tags))))
+        }
+        var outcome = Outcome()
+        if !twins.isEmpty {
+            let trashed = await trash(twins, control: .album(playlist.id)) { [weak self] in self?.takeOut(twins, of: playlist) }
+            if trashed { outcome.moved += twins.count } else { outcome.failed += twins.count }
+        }
+        if !edits.isEmpty {
+            // Through the tag editor's save, so the iPhone's Undo has it and the Mac that syncs gets the new tags.
+            let saved = await model.tags.save(edits, order: nil, album: false)
+            outcome.failed += saved.failed.count
+            outcome.moved += edits.count - saved.failed.count
+            await library.scanLocal()
+        }
+        playlistLog.info("took \(outcome.moved) songs out of a playlist, \(twins.count) of them copies")
+        return outcome
+    }
+
+    private func addHere(_ songs: [Song], to playlist: Album, link: String) async -> Outcome {
+        guard let folder = playlist.muskeyFolder else { return Outcome(failed: songs.count) }
+        let target = PlaylistSongs.Target(title: playlist.title, artist: playlist.artist, link: link, folder: Library.folder.appending(path: folder))
+        let files = songs.compactMap(Self.copy).map(\.url)
+        let result = await PlaylistSongs.add(files, to: target, has: playlist.songs.compactMap(Self.copy))
+        if !result.written.isEmpty {
+            await library.scanLocal()
+            // The folder sync carries the new songs to the Mac.
+            if model.mac?.current != nil { try? await model.mac?.sync() }
+        }
+        playlistLog.info("added \(result.written.count) songs to a playlist, \(result.already) were there")
+        return Outcome(moved: result.written.count, already: result.already, failed: result.failed + songs.count - files.count)
+    }
+
+    /// The Mac's answer of `/api/playlist-songs`.
+    private struct MacAnswer: Decodable {
+        var moved: Int
+        var already: Int
+        var failed: Int
+    }
+
+    /// Songs of a Mac, which that Mac takes out of their playlist (with no `to`) or adds to the playlist `to`.
+    private func onMac(_ songs: [Song], from: String?, to: String?) async -> Outcome {
+        guard let link = model.mac as? MacLink, let macID = songs.first?.macID, let mac = link.mac(id: macID) else { return Outcome(failed: songs.count) }
+        var ids: [String] = []
+        for song in songs {
+            if let entry = await link.entry(of: song) { ids.append(entry.id) }
+        }
+        guard !ids.isEmpty else { return Outcome(failed: songs.count) }
+        var body: [String: Any] = ["songs": ids]
+        if let from { body["from"] = from }
+        if let to { body["to"] = to }
+        do {
+            let answer: MacAnswer = try await link.post("/api/playlist-songs", body, mac: mac, asks: true)
+            await loadMacSongs()
+            return Outcome(moved: answer.moved, already: answer.already, failed: answer.failed + songs.count - ids.count)
+        } catch {
+            playlistLog.error("the Mac didn't take songs of a playlist: \(error.localizedDescription, privacy: .public)")
+            return Outcome(failed: songs.count)
+        }
+    }
+}
+
+// MARK: Menu
+
+/// The menu of a song row's long press: Edit Song, Select in an album, and Take Out of Playlist and Add to Playlist.
+struct SongsSongMenu: View {
+    let song: Song
+    let context: PlaybackContext
+    let state: SongsState
+
+    var body: some View {
+        Button { state.editTags(song) } label: { Label("Edit Song", systemImage: "pencil") }
+        if case let .album(id) = context, let album = state.library.album(id: id) {
+            Button { state.startSelecting(album, with: song) } label: { Label("Select", systemImage: "checkmark.circle") }
+        }
+        if let playlist = state.playlist(of: song) {
+            Button { state.takeOut([song], of: playlist) } label: { Label("Take Out of Playlist", systemImage: "arrow.up.right.square") }
+        }
+        let targets = state.playlists(for: [song], except: state.library.albumID(of: song))
+        if !targets.isEmpty {
+            Menu {
+                ForEach(targets) { target in
+                    Button(target.title) { state.add([song], to: target) }
+                }
+            } label: {
+                Label("Add to Playlist", systemImage: "text.badge.plus")
+            }
+        }
+    }
+}
+
+// MARK: Select bar
+
+/// The bar at the bottom while Select is on for an album's songs: how many are picked, Add to Playlist, Take Out of
+/// Playlist in a playlist album, and Done.
+struct SongsSelectBar: View {
+    let state: SongsState
+
+    var body: some View {
+        if let id = state.albumSelecting, let album = state.library.album(id: id) {
+            bar(album)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    private func bar(_ album: Album) -> some View {
+        let songs = state.pickedSongs
+        let targets = state.playlists(for: songs.isEmpty ? album.songs : songs, except: album.id)
+        let out = state.isPlaylist(album)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                count(songs.count)
+                Spacer(minLength: 4)
+                actions(songs, album: album, targets: targets, out: out)
+                done
+            }
+            VStack(spacing: 8) {
+                HStack {
+                    count(songs.count)
+                    Spacer(minLength: 4)
+                    done
+                }
+                HStack(spacing: 8) { actions(songs, album: album, targets: targets, out: out) }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 10)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("select-bar")
+    }
+
+    private func count(_ picked: Int) -> some View {
+        Text("\(spacedCount(picked)) \(picked == 1 ? "song" : "songs")")
+            .font(Theme.font(15, .semibold))
+            .foregroundStyle(Theme.ink)
+            .lineLimit(1)
+            .fixedSize()
+            .accessibilityIdentifier("select-count")
+    }
+
+    @ViewBuilder private func actions(_ songs: [Song], album: Album, targets: [Album], out: Bool) -> some View {
+        if !targets.isEmpty {
+            Menu {
+                ForEach(targets) { target in
+                    Button(target.title) { state.add(songs, to: target) }
+                }
+            } label: {
+                Text("Add to Playlist")
+                    .themeFont(14, .bold)
+                    .foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(Theme.fill, in: .capsule)
+                    .contentShape(.capsule)
+                    .fixedSize()
+            }
+            .disabled(songs.isEmpty)
+            .opacity(songs.isEmpty ? 0.45 : 1)
+            .accessibilityIdentifier("select-add")
+        }
+        if out {
+            SongsCapsuleButton(title: "Take Out of Playlist") { state.takeOut(songs, of: album) }
+                .disabled(songs.isEmpty)
+                .accessibilityIdentifier("select-take-out")
+        }
+    }
+
+    private var done: some View {
+        SongsCapsuleButton(title: "Done") {
+            Haptics.tick()
+            withAnimation(.snappy(duration: 0.25)) { state.stopSelecting() }
+        }
+        .accessibilityIdentifier("select-done")
+    }
+}
+
+// MARK: Two-finger drag
+
+/// Where each song row of an album's list sits on screen, which the two-finger drag finds the song under the fingers
+/// with. Kept outside the observed state, since the rows write it on every frame of a scroll.
+@MainActor final class SongsRowFrames {
+    var frames: [String: (frame: CGRect, album: String)] = [:]
+
+    /// The song under `point`, of the album `album` when one is given.
+    func song(at point: CGPoint, album: String?) -> (id: String, album: String)? {
+        frames.first { entry in
+            (album == nil || entry.value.album == album) && entry.value.frame.minY <= point.y && point.y < entry.value.frame.maxY
+                && entry.value.frame.insetBy(dx: -40, dy: 0).minX <= point.x && point.x <= entry.value.frame.maxX + 40
+        }.map { ($0.key, $0.value.album) }
+    }
+}
+
+extension View {
+    /// The row reports where it is to the two-finger drag of its list.
+    func songsPickFrame(_ song: Song, album: Album, state: SongsState) -> some View {
+        onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { state.rowFrames.frames[song.id] = ($0, album.id) }
+            .onDisappear { state.rowFrames.frames[song.id] = nil }
+    }
+
+    /// A drag with two fingers over an album's songs starts Select and picks the songs that it passes, as in Mail and
+    /// Files. A drag that starts on a picked song unpicks the songs instead.
+    func songsTwoFingerPick(state: SongsState) -> some View {
+        gesture(SongsTwoFingerPick(state: state))
+    }
+}
+
+/// The two-finger drag of `songsTwoFingerPick`. The list stops scrolling with two fingers, so that the drag gets them.
+struct SongsTwoFingerPick: UIGestureRecognizerRepresentable {
+    let state: SongsState
+
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        let frames: SongsRowFrames
+        /// The album and the song that the drag started on, the songs picked before it, and whether it unpicks.
+        var album: String?
+        var anchor: Int?
+        var before: [String] = []
+        var unpicks = false
+
+        init(frames: SongsRowFrames) { self.frames = frames }
+
+        /// Only a drag over the songs of an album picks songs. The global space of SwiftUI is the window's.
+        private func overSong(_ point: CGPoint) -> Bool { frames.song(at: point, album: nil) != nil }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard overSong(touch.location(in: nil)) else { return false }
+            // The list would take a drag with two fingers as a scroll.
+            var view = touch.view
+            while let current = view {
+                if let scroll = current as? UIScrollView {
+                    if scroll.panGestureRecognizer.maximumNumberOfTouches != 1 { scroll.panGestureRecognizer.maximumNumberOfTouches = 1 }
+                    break
+                }
+                view = current.superview
+            }
+            return true
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            overSong(gestureRecognizer.location(in: nil))
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            false
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator(frames: state.rowFrames) }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.minimumNumberOfTouches = 2
+        pan.maximumNumberOfTouches = 2
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        let point = context.converter.location(in: .global)
+        let coordinator = context.coordinator
+        switch recognizer.state {
+        case .began:
+            guard let found = state.rowFrames.song(at: point, album: nil), let album = state.library.album(id: found.album),
+                  let index = album.songs.firstIndex(where: { $0.id == found.id })
+            else {
+                coordinator.album = nil
+                return
+            }
+            if state.albumSelecting != album.id { state.startSelecting(album) }
+            coordinator.album = album.id
+            coordinator.anchor = index
+            coordinator.before = state.albumPicked
+            coordinator.unpicks = state.albumPicked.contains(found.id)
+            pick(through: index, album: album, coordinator: coordinator)
+        case .changed:
+            guard let id = coordinator.album, let album = state.library.album(id: id),
+                  let found = state.rowFrames.song(at: point, album: id), let index = album.songs.firstIndex(where: { $0.id == found.id })
+            else { return }
+            pick(through: index, album: album, coordinator: coordinator)
+        default:
+            coordinator.album = nil
+        }
+    }
+
+    /// The songs from the one that the drag started on to `index`, added to the songs picked before the drag, or taken
+    /// from them.
+    private func pick(through index: Int, album: Album, coordinator: Coordinator) {
+        guard let anchor = coordinator.anchor else { return }
+        let range = album.songs[min(anchor, index) ... max(anchor, index)].map(\.id)
+        let picked: [String] = if coordinator.unpicks {
+            coordinator.before.filter { !range.contains($0) }
+        } else {
+            coordinator.before + range.filter { !coordinator.before.contains($0) }
+        }
+        guard picked != state.albumPicked else { return }
+        Haptics.tick()
+        state.albumPicked = picked
+    }
+}

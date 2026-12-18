@@ -187,7 +187,10 @@ final class SongsState {
     let model: AppModel
 
     var query = ""
-    var expandedAlbumID: String?
+    var expandedAlbumID: String? {
+        // Select ends with the album that it picks songs of.
+        didSet { if albumSelecting != nil, albumSelecting == oldValue, expandedAlbumID != oldValue { stopSelecting() } }
+    }
     /// The album ids of the last Smart or Random draw, which the grid keeps until the shuffle button or another order
     /// asks for a new one. Albums added after the draw come after it.
     @ObservationIgnored private var drawnAlbums: [String] = []
@@ -209,6 +212,14 @@ final class SongsState {
     /// Select is on for the Queue, and the rows picked by their place in it.
     var queueSelecting = false
     var queueSelection: Set<Int> = []
+    /// Select is on for the songs of this album, and the songs picked by id, in the order that they were picked
+    /// (SongsPlaylistSongs.swift).
+    var albumSelecting: String?
+    var albumPicked: [String] = []
+    /// Songs that are being taken out of a playlist album or added to one, which show a spinner.
+    var moving: Set<String> = []
+    /// Where the song rows of albums sit on screen, for the two-finger drag that picks songs.
+    @ObservationIgnored let rowFrames = SongsRowFrames()
     var toast: SongsToast?
     /// The Edit sheet of a song or an album, and the iPad's tag table in a wide window (SongsTagEditing.swift).
     var tagSheet: TagEditor?
@@ -719,53 +730,59 @@ final class SongsState {
     /// everything as it was, with Not reachable and Retry on the control that was used.
     func delete(_ pending: PendingDelete) {
         if pendingDelete?.id == pending.id { pendingDelete = nil }
-        let control = pending.control
-        clearFailure(control)
+        clearFailure(pending.control)
         Haptics.tap()
         let songs = pending.songs
+        Task {
+            guard await trash(songs, control: pending.control, retry: { [weak self] in self?.delete(pending) }) else { return }
+            show(SongsToast(text: songs.count == 1 ? "1 song deleted" : "\(spacedCount(songs.count)) songs deleted"))
+        }
+    }
+
+    /// Moves songs to the Trash, on the Mac for its songs, and on the Mac that syncs for the iPhone's songs with a copy
+    /// there. False when the Mac didn't take them, and the control then shows why with `retry`.
+    func trash(_ songs: [Song], control: SongsControl, retry: @escaping @MainActor () -> Void) async -> Bool {
         let local = songs.filter(\.isLocal)
         let fromMac = songs.filter(Self.onMac)
         let syncs = syncsWithMac
-        Task {
-            var copies: [Song] = []
-            if let mac = model.mac, !fromMac.isEmpty || syncs && !local.isEmpty {
-                working.insert(control)
-                let syncMac = syncs ? mac.syncMac : nil
-                if let macID = syncMac?.id, let root = model.syncedRoot(macID: macID) {
-                    copies = library.syncedCopies(of: local, macID: macID, synced: root)
+        var copies: [Song] = []
+        if let mac = model.mac, !fromMac.isEmpty || syncs && !local.isEmpty {
+            working.insert(control)
+            let syncMac = syncs ? mac.syncMac : nil
+            if let macID = syncMac?.id, let root = model.syncedRoot(macID: macID) {
+                copies = library.syncedCopies(of: local, macID: macID, synced: root)
+            }
+            do {
+                if let syncMac, syncMac.id != mac.current?.id {
+                    // The Mac that syncs moves its copies of the iPhone songs to its Trash, and the Mac that is
+                    // browsed its own songs.
+                    if !local.isEmpty { _ = try await mac.trash(local, on: syncMac) }
+                    if !fromMac.isEmpty { _ = try await mac.trash(fromMac, on: nil) }
+                } else {
+                    _ = try await mac.trash(syncs ? songs : fromMac, on: nil)
                 }
-                do {
-                    if let syncMac, syncMac.id != mac.current?.id {
-                        // The Mac that syncs moves its copies of the iPhone songs to its Trash, and the Mac that is
-                        // browsed its own songs.
-                        if !local.isEmpty { _ = try await mac.trash(local, on: syncMac) }
-                        if !fromMac.isEmpty { _ = try await mac.trash(fromMac, on: nil) }
-                    } else {
-                        _ = try await mac.trash(syncs ? songs : fromMac, on: nil)
-                    }
-                } catch {
-                    working.remove(control)
-                    failed(control, error, fallback: .deleteFailed) { [weak self] in self?.delete(pending) }
-                    return
-                }
+            } catch {
                 working.remove(control)
+                failed(control, error, fallback: .deleteFailed, retry: retry)
+                return false
             }
-            let fm = FileManager.default
-            for song in local {
-                guard case let .local(path) = song.source else { continue }
-                // To the Trash, as the sync removes files, since the removal syncs to the Mac too.
-                let url = Library.folder.appendingPathComponent(path)
-                if (try? LocalFolder.recycle(url)) == nil { try? fm.removeItem(at: url) }
-            }
-            let gone = Set(songs.map(\.id) + copies.map(\.id))
-            if !local.isEmpty { library.localSongs.removeAll { gone.contains($0.id) } }
-            if !fromMac.isEmpty || !copies.isEmpty { library.macSongs.removeAll { gone.contains($0.id) } }
-            let queue = library.queueIDs.filter { !gone.contains($0) }
-            if queue != library.queueIDs { library.queueIDs = queue }
-            closeWhatLeft()
-            show(SongsToast(text: songs.count == 1 ? "1 song deleted" : "\(spacedCount(songs.count)) songs deleted"))
-            if !fromMac.isEmpty || syncs && !local.isEmpty { await loadMacSongs() }
+            working.remove(control)
         }
+        let fm = FileManager.default
+        for song in local {
+            guard case let .local(path) = song.source else { continue }
+            // To the Trash, as the sync removes files, since the removal syncs to the Mac too.
+            let url = Library.folder.appendingPathComponent(path)
+            if (try? LocalFolder.recycle(url)) == nil { try? fm.removeItem(at: url) }
+        }
+        let gone = Set(songs.map(\.id) + copies.map(\.id))
+        if !local.isEmpty { library.localSongs.removeAll { gone.contains($0.id) } }
+        if !fromMac.isEmpty || !copies.isEmpty { library.macSongs.removeAll { gone.contains($0.id) } }
+        let queue = library.queueIDs.filter { !gone.contains($0) }
+        if queue != library.queueIDs { library.queueIDs = queue }
+        closeWhatLeft()
+        if !fromMac.isEmpty || syncs && !local.isEmpty { Task { await loadMacSongs() } }
+        return true
     }
 
     // MARK: Remove a Mac's folder
@@ -849,6 +866,10 @@ final class SongsState {
         if showsCabinet { expandedAlbumID = nil }
         query = link.absoluteString
     }
+
+    /// The bottom right corner of the face is cleared of the record and the glass buttons, for a row's swipe buttons or
+    /// the Select bar.
+    var bottomCleared: Bool { !openSwipes.isEmpty || albumSelecting != nil }
 
     func swipesShown(_ key: String, _ shown: Bool) {
         if shown { openSwipes.insert(key) } else { openSwipes.remove(key) }

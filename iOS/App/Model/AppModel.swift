@@ -189,6 +189,8 @@ final class Library {
     /// The albums hidden as albums, newest first, which the bottom shelf of the songs face shows after the others. Their
     /// songs that are hidden in another way too, by themselves, by their artist or by their folder, are left out.
     private(set) var hiddenAlbums: [Album] = []
+    /// The albums made from a YouTube playlist, by title, which Add to Playlist offers (SongsPlaylistSongs.swift).
+    private(set) var playlistAlbums: [Album] = []
     /// Every song by id, local songs first, rebuilt with `artists`.
     private var byID: [String: Song] = [:]
     /// The id of the Singles or Live that lists each song in one, by song id, rebuilt with `artists`.
@@ -293,6 +295,8 @@ final class Library {
         aloneIDs = AlbumShelves.aloneIDs(of: shown)
         artists = Self.artists(of: hidden.isEmpty ? shown : shown.filter { !hides($0) }, shelves: shelves, hints: trackHints)
         hiddenAlbums = hidden.hasAlbums ? hiddenAlbums(of: shown, shelves: shelves) : []
+        playlistAlbums = (artists.flatMap(\.albums) + hiddenAlbums).filter { PlaylistSongs.isPlaylist($0.sourceLink) }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         generation += 1
         // The genres of new artists, for the Smart order's albums like the music played lately.
         guard !transient else { return }

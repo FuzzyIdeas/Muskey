@@ -232,6 +232,8 @@ private struct SongsList: View {
         .scrollDismissesKeyboard(.immediately)
         .songsMiniPlayerRoom(model.player.song)
         .songsPullToFlip(song: model.player.song)
+        .songsTwoFingerPick(state: state)
+        .animation(.snappy(duration: 0.25), value: state.albumSelecting)
         .animation(.snappy(duration: 0.3), value: library.queueIDs)
         .animation(.snappy(duration: 0.25), value: state.queueSelecting)
         .animation(.snappy(duration: 0.3), value: state.expandedAlbumID)

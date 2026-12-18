@@ -68,6 +68,14 @@ final class PlaylistSyncs {
 
     var hasAlbums: Bool { !store.playlists.isEmpty }
 
+    /// Songs taken out of a synced album stay out: their videos count as the album's, so the next sync doesn't add
+    /// them again. The Mac is told about them with the album's other videos.
+    func takenOut(_ videos: [String], of link: String, folder: String?) {
+        guard !videos.isEmpty, let playlist = store.playlist(link: link, folder: folder) else { return }
+        store.added(videos, to: playlist.link)
+        save()
+    }
+
     /// Checks the albums each time the app comes to the front, which it also does after launch.
     func start(_ model: AppModel) {
         guard self.model == nil else { return }

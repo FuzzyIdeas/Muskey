@@ -733,7 +733,10 @@ struct SongsAlbumSheet: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 40)
+        .songsTwoFingerPick(state: state)
+        .animation(.snappy(duration: 0.25), value: state.albumSelecting)
         .overlay(alignment: .bottom) { SongsToastView(state: state) }
+        .onDisappear { if state.albumSelecting == album.id { state.stopSelecting() } }
         .songsDeleteDialogs(state: state)
         .songsTagEditor(state: state)
         .presentationDetents([.medium, .large])
@@ -811,10 +814,13 @@ struct SongsAlbumSongs: View {
             // A track of a session album shows its length, tempo and marks under its name, and a song of an album of
             // several artists shows its own artist.
             let file = song.source.path.map { ($0 as NSString).lastPathComponent } ?? ""
+            let selecting = state.albumSelecting == album.id
             SongsRow(song: song, context: .album(id: album.id), leading: .track,
                      subtitle: album.session ? SessionAlbumInfo.trackLine(song, marks: marks[file]) : album.otherArtist(of: song),
-                     state: state, testID: "album")
+                     state: state, testID: "album", selected: selecting ? state.albumPicked.contains(song.id) : nil,
+                     select: selecting ? { state.togglePicked(song) } : nil)
                 .songsSwipes(song, state: state)
+                .songsPickFrame(song, album: album, state: state)
                 .listRowBackground(rowBackground)
                 // Only the first row loads the marks of a session album's tracks.
                 .task(id: album.session && song.id == album.songs.first?.id ? album.id : "") {

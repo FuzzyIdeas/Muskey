@@ -139,8 +139,11 @@ final class SongsTagEditorTests: SongsFaceTestCase {
         launch("songs")
         openAlbum("Low Tide")
         reveal(app.buttons["album.Northbound"]).press(forDuration: 0.8)
+        let edit = app.buttons["Edit Song"]
+        XCTAssertTrue(edit.appears(within: 3), "a long press shows the song's menu")
+        edit.tap()
         let title = field("tag-title")
-        XCTAssertTrue(title.appears(within: 5), "a long press opens the Edit sheet")
+        XCTAssertTrue(title.appears(within: 5), "Edit Song opens the Edit sheet")
         title.tap()
         let next = app.buttons["tag-next"]
         XCTAssertTrue(next.appears(within: 3))
