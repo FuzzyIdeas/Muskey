@@ -7717,6 +7717,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// registers again, so the login item opens this copy.
     private func updateLoginItem(_ enabled: Bool) {
         let path = Bundle.main.bundlePath
+        // Only Muskey.app registers itself. macOS keys a login item by the code signature of the process that
+        // registers it, so a copy of this binary elsewhere, like the one that overwrote the muskey tool in
+        // Contents/Helpers before f923df7, would add a login item of its own, and the tool listened at every login.
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         // The login item is read and changed through a system daemon, which can be slow to answer, so it happens off
         // the main thread, one change at a time.
         Self.loginItemQueue.async { [weak self] in
