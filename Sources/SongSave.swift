@@ -489,12 +489,13 @@ enum SongRender {
         var left = [Float](), right = [Float]()
         left.reserveCapacity(frames)
         right.reserveCapacity(frames)
-        func mix(_ block: [[[Float]]]) {
+        /// Mixes a block of `stems` (the live stems unless the cache holds the accurate ones), each by its gain.
+        func mix(_ block: [[[Float]]], _ stems: [Stem] = Stem.live) {
             let count = block[0][0].count
             var mixLeft = [Float](repeating: 0, count: count), mixRight = mixLeft
-            for (s, stem) in block.enumerated() where s < gains.count && gains[s] > 0 {
-                vDSP.add(multiplication: (stem[0], gains[s]), mixLeft, result: &mixLeft)
-                vDSP.add(multiplication: (stem[1], gains[s]), mixRight, result: &mixRight)
+            for (stem, channels) in zip(stems, block) where stem.rawValue < gains.count && gains[stem.rawValue] > 0 {
+                vDSP.add(multiplication: (channels[0], gains[stem.rawValue]), mixLeft, result: &mixLeft)
+                vDSP.add(multiplication: (channels[1], gains[stem.rawValue]), mixRight, result: &mixRight)
             }
             left += mixLeft
             right += mixRight
@@ -502,11 +503,12 @@ enum SongRender {
         // A resampled song can come out a few frames shorter at its end, which the cache's silence fills in.
         if let path, let cache = StemsCache.open(for: path), abs(cache.frames - frames) < Int(StemModel.sampleRate * 0.05) {
             let block = 65536
-            var samples = [Float](repeating: 0, count: block * StemsCache.planes)
+            let stems = cache.held.sorted { $0.rawValue < $1.rawValue }, planes = cache.heldPlanes
+            var samples = [Float](repeating: 0, count: block * planes.count)
             for at in stride(from: 0, to: frames, by: block) {
                 let count = min(block, frames - at)
-                samples.withUnsafeMutableBufferPointer { cache.copy(Array(0 ..< StemsCache.planes), from: at, count: count, into: $0.baseAddress!) }
-                mix(Stem.allCases.map { stem in (0 ..< 2).map { c in Array(samples[(stem.rawValue * 2 + c) * count ..< (stem.rawValue * 2 + c + 1) * count]) } })
+                samples.withUnsafeMutableBufferPointer { cache.copy(planes, from: at, count: count, into: $0.baseAddress!) }
+                mix(stems.indices.map { i in (0 ..< 2).map { c in Array(samples[(i * 2 + c) * count ..< (i * 2 + c + 1) * count]) } }, stems)
                 guard progress(Double(at + count) / Double(frames)) else { throw CancellationError() }
             }
         } else {
@@ -516,7 +518,7 @@ enum SongRender {
                 let end = min(frames, at + count)
                 defer { at = end }
                 return [Array(input[0][at ..< end]), Array(input[1][at ..< end])]
-            }, live: live, progress: progress, take: mix)
+            }, live: live, progress: progress, take: { mix($0) })
         }
         return StereoAudio(left: Array(left.prefix(frames)), right: Array(right.prefix(frames)), rate: StemModel.sampleRate)
     }
@@ -794,7 +796,7 @@ enum SaveTest {
                 let format = choice ?? SaveChoice(format: SaveFormat(fileExtension: (out as NSString).pathExtension) ?? .m4a)
                 var changes = SongChanges(semitones: semitones, speed: speed, range: range)
                 if !mute.isEmpty {
-                    changes.stemGains = Stem.allCases.map { mute.contains($0.name.lowercased()) ? 0 : 1 }
+                    changes.stemGains = Stem.allCases.map { mute.contains($0.name.lowercased()) || mute.contains($0.parent.name.lowercased()) ? 0 : 1 }
                 }
                 var started = Date()
                 let audio = try SongRender.read(URL(fileURLWithPath: path))

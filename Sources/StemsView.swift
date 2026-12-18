@@ -12,6 +12,23 @@ extension Stem {
         case .vocals: ((0.68, 0.193, 7.5), (1, 0.1776, 7.5))
         case .winds: ((0.53, 0.152, 95.2), (0.88, 0.1398, 95.2))
         case .other: ((0.56, 0.043, 7.5), (0.91, 0.0396, 7.5))
+        // The finer stems of the accurate separation, with hues between the ones above, close to the stem they split.
+        case .acousticGuitar: ((0.52, 0.12, 140), (0.87, 0.11, 140))
+        case .electricGuitar: ((0.49, 0.136, 119.2), (0.84, 0.1251, 119.2))
+        case .keys: ((0.45, 0.13, 300), (0.8, 0.12, 300))
+        case .strings: ((0.52, 0.11, 65), (0.87, 0.1, 65))
+        case .mallets: ((0.55, 0.1, 205), (0.9, 0.09, 205))
+        case .sitar: ((0.52, 0.11, 165), (0.87, 0.1, 165))
+        case .effects: ((0.5, 0.1, 245), (0.85, 0.09, 245))
+        }
+    }
+
+    /// The name under the stem's circle, where the guitar's symbol already says which instrument it is.
+    var short: String {
+        switch self {
+        case .acousticGuitar: "Acoustic"
+        case .electricGuitar: "Electric"
+        default: name
         }
     }
 
@@ -35,6 +52,13 @@ extension Stem {
         case .piano: "pianokeys"
         case .other: "music.quarternote.3"
         case .winds: "wind"
+        case .acousticGuitar: "guitars"
+        case .electricGuitar: "guitars.fill"
+        case .keys: "pianokeys.inverse"
+        case .strings: "tuningfork"
+        case .mallets: "bell.fill"
+        case .sitar: "music.note"
+        case .effects: "sparkles"
         }
     }
 
@@ -278,18 +302,31 @@ private struct StemHalos: View {
 
     var body: some View {
         let shown = Stem.shown
-        // Seven stems on the narrower card get smaller circles, so the rings of neighbours don't touch.
-        let crowded = card && shown.count > 6
-        // Spread over the tray while the pointer is over the HUD, and drawn together in the middle otherwise.
-        HStack(spacing: expanded ? (crowded ? 2 : 6) : 12) {
-            ForEach(Array(shown.enumerated()), id: \.element) { index, stem in
-                ScrollLifted(region: .stem(stem), scroll: model.scroll, scale: 1.1, depth: 3.5) { inner, adjusting in
-                    StemHalo(stem: stem, key: index + 1, on: !model.stemsMuted.contains(stem),
-                             level: model.stemsEngaged ? stemFill(meters.levels[stem.rawValue]) : 0,
-                             volume: model.stemVolumes[stem] ?? 1, adjusting: adjusting, lift: inner,
-                             palette: palette, compact: compact, crowded: crowded, expanded: expanded, solo: model.flipped) { solo in model.onStem(stem, solo) }
+        // More than seven stems, which only the accurate separation gives, take two rows of six, or of seven when
+        // Other is one of thirteen. The second row keeps the columns of the first one, centred under it.
+        let columns = shown.count > 7 ? max(6, (shown.count + 1) / 2) : shown.count
+        let rows = stride(from: 0, to: shown.count, by: max(1, columns)).map { Array(shown.enumerated())[$0 ..< min(shown.count, $0 + columns)] }
+        // Seven stems on the narrower card get smaller circles, so the rings of neighbours don't touch, and so do six
+        // in a row of two.
+        let crowded = card && columns > 6 || rows.count > 1 && (card || compact)
+        VStack(spacing: expanded ? 4 : 2) {
+            ForEach(rows.indices, id: \.self) { r in
+                let row = rows[r], gap = columns - row.count
+                // Spread over the tray while the pointer is over the HUD, and drawn together in the middle otherwise.
+                HStack(spacing: expanded ? (crowded ? 2 : 6) : 12) {
+                    if expanded, rows.count > 1 { ForEach(0 ..< gap / 2, id: \.self) { _ in Color.clear.frame(maxWidth: .infinity, maxHeight: 1) } }
+                    ForEach(row, id: \.element) { index, stem in
+                        ScrollLifted(region: .stem(stem), scroll: model.scroll, scale: 1.1, depth: 3.5) { inner, adjusting in
+                            // The number keys reach the first nine stems.
+                            StemHalo(stem: stem, key: index < 9 ? index + 1 : 0, on: !model.stemsMuted.contains(stem),
+                                     level: model.stemsEngaged && stem.rawValue < meters.levels.count ? stemFill(meters.levels[stem.rawValue]) : 0,
+                                     volume: model.stemVolumes[stem] ?? 1, adjusting: adjusting, lift: inner,
+                                     palette: palette, compact: compact, crowded: crowded, expanded: expanded, solo: model.flipped) { solo in model.onStem(stem, solo) }
+                        }
+                        .frame(maxWidth: expanded ? .infinity : nil)
+                    }
+                    if expanded, rows.count > 1 { ForEach(0 ..< gap - gap / 2, id: \.self) { _ in Color.clear.frame(maxWidth: .infinity, maxHeight: 1) } }
                 }
-                .frame(maxWidth: expanded ? .infinity : nil)
             }
         }
         .frame(maxWidth: .infinity)
@@ -453,13 +490,13 @@ private struct StemHalo: View {
                 }
                 .frame(width: side, height: side)
                 .overlay(alignment: .bottomTrailing) {
-                    if expanded {
+                    if expanded, key > 0 {
                         StemKeyBadge(key: key, palette: palette)
                             .offset(x: crowded ? 5 : 4, y: 3)
                             .transition(.opacity)
                     }
                 }
-                Text(adjusting || volume != 1 ? "\(Int((volume * 100).rounded()))%" : stem.name)
+                Text(adjusting || volume != 1 ? "\(Int((volume * 100).rounded()))%" : stem.short)
                     .contentTransition(.numericText(value: volume))
                     .monospacedDigit()
                     .font(.system(size: crowded ? 10 : compact ? 10.5 : 12, weight: .semibold, design: .rounded))
@@ -477,7 +514,9 @@ private struct StemHalo: View {
             if !inside { scrolled = false }
         }
         .onChange(of: adjusting) { if adjusting { scrolled = true } }
-        .help(adjusting || scrolled ? "" : "\(on ? "Mute" : "Play") the \(stem.name.lowercased()) (\(key)) · Play only the \(stem.name.lowercased()) (hold \(key) or ⌥-click)"
+        .help(adjusting || scrolled ? "" : key == 0
+            ? "\(on ? "Mute" : "Play") the \(stem.name.lowercased()) · Play only the \(stem.name.lowercased()) (⌥-click)" + (volume != 1 || !on ? " · Play at 100% (double-click)" : "")
+            : "\(on ? "Mute" : "Play") the \(stem.name.lowercased()) (\(key)) · Play only the \(stem.name.lowercased()) (hold \(key) or ⌥-click)"
             + (volume != 1 || !on ? " · Play at 100% (double-click or press \(key) twice)" : ""))
     }
 }

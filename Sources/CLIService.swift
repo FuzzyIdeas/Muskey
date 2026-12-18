@@ -683,7 +683,7 @@ extension DetectedKey {
         }
         if let playing = request.stems ?? request.mute.map({ muted in muskeyStemNames.filter { !muted.contains($0) } }) {
             guard StemModel.installed else { throw Failure("the separation model is not installed. Install it in Settings > Instruments and vocals") }
-            changes.stemGains = Stem.allCases.map { playing.contains($0.name.lowercased()) ? 1 : 0 }
+            changes.stemGains = Stem.allCases.map { playing.contains($0.name.lowercased()) || playing.contains($0.parent.name.lowercased()) ? 1 : 0 }
         }
         // A recording from the microphone keeps only the parts used for the key, and is saved whole when none is.
         if let parts = RecordingStore.analysis(forSong: file.path)?.regions(), !parts.isEmpty { changes.parts = parts }

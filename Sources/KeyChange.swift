@@ -908,9 +908,9 @@ struct KeyHints: View {
         case .stems:
             // The lyrics list V in their own hints, so the tray under them leaves it out.
             // While an instrument plays at another volume, scrolling is known, and the hint names the way back to 100%.
-            [Hint(keys: ["1–\(Stem.shown.count)"], name: "mute"), Hint(keys: ["hold", "1–\(Stem.shown.count)"], name: "solo")]
+            [Hint(keys: ["1–\(min(9, Stem.shown.count))"], name: "mute"), Hint(keys: ["hold", "1–\(min(9, Stem.shown.count))"], name: "solo")]
                 + (vocals ? [Hint(keys: ["V"], name: "vocals")] : []) + [Hint(keys: ["0"], name: "play all")]
-                + [volumeChanged ? Hint(keys: ["2×", "1–\(Stem.shown.count)"], name: "original volume") : Hint(keys: ["scroll"], name: "volume")]
+                + [volumeChanged ? Hint(keys: ["2×", "1–\(min(9, Stem.shown.count))"], name: "original volume") : Hint(keys: ["scroll"], name: "volume")]
         }
     }
 
@@ -1085,6 +1085,14 @@ struct Keycap: View {
 
 /// The menu bar item. Settings shows it always or only while a pitch change runs or Lock Key holds a key. It shows
 /// the key that the song plays in when Muskey knows it, and a turntable when it doesn't.
+/// What the menu bar item offers for the accurate separation of the song in Muskey Player: nothing while no song plays
+/// or its accurate stems play already, Run, or Stop while it runs.
+enum AccurateMenu: Equatable {
+    case hidden
+    case available
+    case running(Double)
+}
+
 final class StatusItem: NSObject {
     /// A turntable as a template silhouette: the record with its label cut out, and the tonearm on its right, in a
     /// rounded plinth. The old record with the twelve keys cut out of it read as a filled circle at this size.
@@ -1260,6 +1268,9 @@ final class StatusItem: NSObject {
     var onAddFiles: () -> Void = {}
     var onAddLocation: () -> Void = {}
     var onMiniPlayer: () -> Void = {}
+    var onAccurate: () -> Void = {}
+    /// The accurate separation of the song in Muskey Player, set before each `update`.
+    var accurate = AccurateMenu.hidden
     private var item: NSStatusItem?
 
     /// Opens the menu as a click on the icon does, for `--open-menu-after`, since no automation can open it.
@@ -1348,6 +1359,11 @@ final class StatusItem: NSObject {
             menu.addItem(files)
             menu.addItem(link)
         }
+        switch accurate {
+        case .hidden: break
+        case .available: menu.addItem(menuItem("Run More Accurate Stem Separation", #selector(runAccurate)))
+        case .running: menu.addItem(menuItem("Stop Accurate Stem Separation", #selector(runAccurate)))
+        }
         if savable { menu.addItem(menuItem("Save Song…", #selector(save), key: "s")) }
         if playing { menu.addItem(menuItem("Stop Playing", #selector(stopPlaying))) }
         menu.addItem(.separator())
@@ -1383,6 +1399,7 @@ final class StatusItem: NSObject {
     @objc private func stop() { onStop() }
     @objc private func save() { onSave() }
     @objc private func playAllStems() { onPlayAllStems() }
+    @objc private func runAccurate() { onAccurate() }
     @objc private func settings() { onSettings() }
     @objc private func openFile() { onOpenFile() }
     @objc private func openLocation() { onOpenLocation() }

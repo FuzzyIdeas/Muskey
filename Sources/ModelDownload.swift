@@ -69,7 +69,18 @@ final class ModelDownload: NSObject, ObservableObject {
         }, install: { zip in try ModelDownload.installAligner(from: zip) }
     )
 
+    /// DeFormer-S, which separates twelve instruments once for a song, many times slower than the live stems.
+    static let accurate = ModelDownload(
+        name: "accurate separation model",
+        hosted: .accurate,
+        installed: { AccurateModel.installed }, remove: {
+            try? FileManager.default.removeItem(at: AccurateModel.url)
+        }, install: { zip in try ModelDownload.installAccurate(from: zip) }
+    )
+
     @Published private(set) var state = State.idle
+    /// Runs once after the next install, for a feature that waited for the model.
+    var onInstalled: () -> Void = {}
     @Published private(set) var installed: Bool
     /// The installed model came from an earlier hosted file, and the current one can replace it.
     @Published private(set) var outdated: Bool
@@ -212,6 +223,9 @@ final class ModelDownload: NSObject, ObservableObject {
                 case .success:
                     self.state = .idle
                     self.log("\(self.name) installed", .notice)
+                    let installed = self.onInstalled
+                    self.onInstalled = {}
+                    installed()
                 case let .failure(error):
                     self.fail("install failed: \(error)")
                 }
@@ -291,6 +305,21 @@ final class ModelDownload: NSObject, ObservableObject {
         }
         try HostedModel.aligner.mark(ready)
         try place(ready, at: AlignerModel.folder)
+    }
+
+    /// Unzips the accurate separation model, compiles it for this Mac and puts it where it loads from.
+    nonisolated static func installAccurate(from zip: URL) throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "muskey-accurate-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let ditto = Process()
+        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        ditto.arguments = ["-x", "-k", zip.path, folder.path]
+        try ditto.run()
+        ditto.waitUntilExit()
+        guard ditto.terminationStatus == 0 else { throw StemError.unpack }
+        let compiled = try MLModel.compileModel(at: folder.appending(path: "\(AccurateModel.file).mlpackage"))
+        defer { try? FileManager.default.removeItem(at: compiled) }
+        try place(compiled, at: AccurateModel.url)
     }
 
     nonisolated static func place(_ item: URL, at destination: URL) throws {

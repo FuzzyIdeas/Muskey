@@ -7,9 +7,10 @@ import os
 private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Stems")
 
 /// The parts of a song that the separation model gives back, in the model's order, then the winds that the winds
-/// model finds in the song.
+/// model finds in the song, then the finer stems that only the accurate separation gives.
 enum Stem: Int, CaseIterable, Sendable {
     case bass, drums, other, vocals, guitar, piano, winds
+    case acousticGuitar, electricGuitar, keys, strings, mallets, sitar, effects
 
     var name: String {
         switch self {
@@ -20,12 +21,50 @@ enum Stem: Int, CaseIterable, Sendable {
         case .guitar: "Guitar"
         case .piano: "Piano"
         case .winds: "Winds"
+        case .acousticGuitar: "Acoustic guitar"
+        case .electricGuitar: "Electric guitar"
+        case .keys: "Keys"
+        case .strings: "Strings"
+        case .mallets: "Mallets"
+        case .sitar: "Sitar"
+        case .effects: "Effects"
         }
     }
 
-    /// The order of the stems in the HUD. Winds are there while the winds model is installed.
+    /// The stems of the live separation, which every cache, the iPhone and the web remote know.
+    static let live: [Stem] = [.bass, .drums, .other, .vocals, .guitar, .piano, .winds]
+
+    /// The stems of the accurate separation, in the order of the HUD. Other is what the model leaves out of the song.
+    static let accurate: [Stem] = [.vocals, .drums, .bass, .piano, .acousticGuitar, .electricGuitar, .keys, .strings, .winds, .mallets,
+                                   .sitar, .effects, .other]
+
+    /// The live stems that the accurate separation splits: their sound is the sum of these finer stems.
+    var parts: [Stem] {
+        switch self {
+        case .guitar: [.acousticGuitar, .electricGuitar]
+        case .other: [.keys, .strings, .mallets, .sitar, .effects, .other]
+        default: [self]
+        }
+    }
+
+    /// The live stem that a finer stem of the accurate separation is part of.
+    var parent: Stem {
+        switch self {
+        case .acousticGuitar, .electricGuitar: .guitar
+        case .keys, .strings, .mallets, .sitar, .effects: .other
+        default: self
+        }
+    }
+
+    /// The stems of the accurate separation that play for the song in Muskey Player, the ones that aren't silent, or
+    /// nil while the live stems play. Main thread only.
+    nonisolated(unsafe) static var playingAccurate: [Stem]?
+
+    /// The order of the stems in the HUD: the accurate stems that aren't silent while they play, or the live stems,
+    /// with the winds while the winds model is installed.
     static var shown: [Stem] {
-        StemModel.isInstalled(.winds) ? [.vocals, .drums, .bass, .guitar, .piano, .winds, .other]
+        if let playingAccurate { return playingAccurate }
+        return StemModel.isInstalled(.winds) ? [.vocals, .drums, .bass, .guitar, .piano, .winds, .other]
             : [.vocals, .drums, .bass, .guitar, .piano, .other]
     }
 }
@@ -334,7 +373,7 @@ final class StemStream {
             let window = pending.map { Array($0.prefix(chunk)) }
             let peak = window.map { vDSP.maximumMagnitude($0) }.max() ?? 0
             // A pause in the song skips the model.
-            let out = peak < 1e-5 ? Array(repeating: Self.silence, count: Stem.allCases.count) : try separate(window)
+            let out = peak < 1e-5 ? Array(repeating: Self.silence, count: Stem.live.count) : try separate(window)
             var block: [[[Float]]] = []
             for (s, stem) in out.enumerated() {
                 block.append(stem.enumerated().map { c, samples in
@@ -467,7 +506,7 @@ final class StemSeparator: @unchecked Sendable {
                     }
                     stream?.reset()
                     input = rate == StemModel.sampleRate ? nil : Resampler(from: rate, to: StemModel.sampleRate)
-                    outputs = rate == StemModel.sampleRate ? [] : Stem.allCases.map { _ in Resampler(from: StemModel.sampleRate, to: rate) }
+                    outputs = rate == StemModel.sampleRate ? [] : Stem.live.map { _ in Resampler(from: StemModel.sampleRate, to: rate) }
                     ps_stems_begin(shifter, generation, start)
                 }
             }
@@ -523,7 +562,8 @@ final class StemSeparator: @unchecked Sendable {
                     var flat = [Float](repeating: 0, count: planes.count * frames)
                     for (p, plane) in planes.enumerated() { flat.replaceSubrange(p * frames ..< (p + 1) * frames, with: plane.prefix(frames)) }
                     flat.withUnsafeBufferPointer { buffer in
-                        let pointers: [UnsafePointer<Float>?] = (0 ..< planes.count).map { buffer.baseAddress! + $0 * frames }
+                        // The live stems come first in `Stem`, and the finer stems after them are left out.
+                        let pointers: [UnsafePointer<Float>?] = (0 ..< Int(PS_STEMS) * 2).map { $0 < planes.count ? buffer.baseAddress! + $0 * frames : nil }
                         pointers.withUnsafeBufferPointer { ps_stems_write(shifter, $0.baseAddress!, frames) }
                     }
                 }
@@ -601,7 +641,7 @@ enum StemFileTest {
                 let winds = StemModel.isInstalled(.winds) ? try StemModel(.winds) : nil
                 print(String(format: "%@ loaded in %.1fs", winds == nil ? "model" : "models", Date().timeIntervalSince(started)))
                 let stream = StemStream(model: model, winds: winds)
-                var stems = Array(repeating: [[Float]](repeating: [], count: 2), count: Stem.allCases.count)
+                var stems = Array(repeating: [[Float]](repeating: [], count: 2), count: Stem.live.count)
                 var windows = 0
                 started = Date()
                 let tail = [Float](repeating: 0, count: StemModel.chunk)
@@ -615,7 +655,7 @@ enum StemFileTest {
                 print(String(format: "%d windows in %.1fs, %.0f ms each, %.1fx faster than the song plays", windows, took, took / Double(windows) * 1000,
                              Double(audio[0].count) / StemModel.sampleRate / took))
                 try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-                for stem in Stem.allCases {
+                for stem in Stem.live {
                     let pair = stems[stem.rawValue]
                     let frames = min(audio[0].count, pair[0].count)
                     var interleaved = [Float](repeating: 0, count: frames * 2)

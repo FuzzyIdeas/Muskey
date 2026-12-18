@@ -8,17 +8,22 @@ import Foundation
 /// plays.
 ///
 /// The file is a header of 64 bytes, then the left and the right channel of each stem one after the other, as 16-bit
-/// samples at the model's sample rate. That is about 1.2 MB for each second of song, half of what floats would take,
+/// samples at the model's sample rate. The stems of the accurate separation are a file of version 2, with a header of
+/// 256 bytes that lists the stems that it holds and how loud each one is. That is about 1.2 MB for each second of song, half of what floats would take,
 /// with the noise of the samples about 90 dB under full scale. The scale in the header leaves room for a stem that goes
 /// past full scale where it cancels out in the song. The file is mapped into memory and read only by the thread that
 /// writes the stems for the output, never by the IOProc, which would stall on a page that isn't in memory.
 final class StemsCache: @unchecked Sendable {
     static let rate = StemModel.sampleRate
+    /// The planes of every stem, left and right, in the order of `Stem`, as `copy` gives them.
     static let planes = Stem.allCases.count * 2
     static let headerSize = 64
+    static let accurateHeaderSize = 256
     private static let magic = Array("MSKSTEMS".utf8)
     /// Changes whenever the samples or the stems change, so that older files are made again.
     static let version: UInt32 = 1
+    /// The files of the accurate separation, which list their stems.
+    static let accurateVersion: UInt32 = 2
     /// A sample of 32767 is 2.0.
     static let scale: Float = 2.0 / 32767
     /// The most that the folder keeps, the songs played longest ago going first.
@@ -33,6 +38,17 @@ final class StemsCache: @unchecked Sendable {
     let url: URL
     let frames: Int
     let scale: Float
+    /// The stems in the file, in its order: the live stems, or the stems of the accurate separation.
+    let held: [Stem]
+    /// The file holds the stems of the accurate separation.
+    let accurate: Bool
+    /// For the accurate stems: how loud each one is over the whole song, in dB under the song, and for how many seconds
+    /// it is within 20 dB of the song.
+    let levels: [Stem: Float]
+    let audible: [Stem: Float]
+    /// The place of each stem in the file by its raw value, or -1.
+    private let index: [Int]
+    private let dataOffset: Int
     private let base: UnsafeMutableRawPointer
     private let length: Int
 
@@ -52,10 +68,29 @@ final class StemsCache: @unchecked Sendable {
         let frames = Int(header.loadUnaligned(fromByteOffset: 16, as: UInt64.self))
         self.frames = frames
         scale = header.loadUnaligned(fromByteOffset: 28, as: Float.self)
-        guard Array(header[0 ..< 8]) == Self.magic, header.loadUnaligned(fromByteOffset: 8, as: UInt32.self) == Self.version,
+        let version = header.loadUnaligned(fromByteOffset: 8, as: UInt32.self)
+        accurate = version == Self.accurateVersion
+        var held = Stem.live, levels: [Stem: Float] = [:], audible: [Stem: Float] = [:]
+        if accurate, length >= Self.accurateHeaderSize {
+            let table = UnsafeRawBufferPointer(start: mapped, count: Self.accurateHeaderSize)
+            let count = min(24, Int(table.loadUnaligned(fromByteOffset: 32, as: UInt32.self)))
+            held = (0 ..< count).compactMap { Stem(rawValue: Int(table[36 + $0])) }
+            for (i, stem) in held.enumerated() {
+                levels[stem] = table.loadUnaligned(fromByteOffset: 64 + i * 4, as: Float.self)
+                audible[stem] = table.loadUnaligned(fromByteOffset: 160 + i * 4, as: Float.self)
+            }
+        }
+        self.held = held
+        self.levels = levels
+        self.audible = audible
+        dataOffset = accurate ? Self.accurateHeaderSize : Self.headerSize
+        var index = [Int](repeating: -1, count: Stem.allCases.count)
+        for (i, stem) in held.enumerated() { index[stem.rawValue] = i }
+        self.index = index
+        guard Array(header[0 ..< 8]) == Self.magic, version == Self.version || accurate,
               header.loadUnaligned(fromByteOffset: 12, as: UInt32.self) == UInt32(Self.rate),
-              header.loadUnaligned(fromByteOffset: 24, as: UInt32.self) == UInt32(Self.planes),
-              length == Self.headerSize + Self.planes * frames * 2
+              header.loadUnaligned(fromByteOffset: 24, as: UInt32.self) == UInt32(held.count * 2),
+              length == dataOffset + held.count * 2 * frames * 2
         else {
             munmap(mapped, length)
             throw SaveError(message: "The stems were made by another version")
@@ -64,22 +99,41 @@ final class StemsCache: @unchecked Sendable {
 
     deinit { munmap(base, length) }
 
-    /// Plane `p`: the left channel of stem `p / 2` for an even `p`, the right one for an odd `p`.
-    func plane(_ p: Int) -> UnsafePointer<Int16> {
-        UnsafePointer((base + Self.headerSize).assumingMemoryBound(to: Int16.self) + p * frames)
+    /// Plane `p` of the stems in `Stem` order: the left channel of stem `p / 2` for an even `p`, the right one for an odd
+    /// `p`. Nil for a stem that the file doesn't hold.
+    func plane(_ p: Int) -> UnsafePointer<Int16>? {
+        let stem = index[p / 2]
+        guard stem >= 0 else { return nil }
+        return UnsafePointer((base + dataOffset).assumingMemoryBound(to: Int16.self) + (stem * 2 + p % 2) * frames)
     }
 
-    /// Converts the samples of `planes` from frame `from` on into floats, `count` of each, plane after plane, with
-    /// silence before the song's start and after its end.
-    func copy(_ planes: [Int], from: Int, count: Int, into out: UnsafeMutablePointer<Float>) {
+    /// The planes of the stems that the file holds, in `Stem` order.
+    var heldPlanes: [Int] { held.sorted { $0.rawValue < $1.rawValue }.flatMap { [$0.rawValue * 2, $0.rawValue * 2 + 1] } }
+
+    /// Converts the samples of `planes` (in `Stem` order) from frame `from` on into floats, `count` of each, plane after
+    /// plane, with silence before the song's start and after its end, and for a stem that the file doesn't hold. With
+    /// `live`, a live stem that the accurate separation splits is the sum of its finer stems, so that the notes, the
+    /// lyrics and a save find the guitar and the rest in either file.
+    func copy(_ planes: [Int], from: Int, count: Int, into out: UnsafeMutablePointer<Float>, live: Bool = false) {
         var scale = self.scale
-        for (index, p) in planes.enumerated() {
-            let target = out + index * count
+        let lower = max(from, 0), upper = min(from + count, frames), n = vDSP_Length(max(0, upper - lower))
+        var scratch: [Float] = []
+        for (i, p) in planes.enumerated() {
+            let target = out + i * count
             target.initialize(repeating: 0, count: count)
-            let lower = max(from, 0), upper = min(from + count, frames)
             guard upper > lower else { continue }
-            vDSP_vflt16(plane(p) + lower, 1, target + (lower - from), 1, vDSP_Length(upper - lower))
-            vDSP_vsmul(target + (lower - from), 1, &scale, target + (lower - from), 1, vDSP_Length(upper - lower))
+            let stem = Stem(rawValue: p / 2) ?? .other
+            let sources = (live && accurate ? stem.parts.map { $0.rawValue * 2 + p % 2 } : [p]).compactMap(plane)
+            for (j, source) in sources.enumerated() {
+                if j == 0 {
+                    vDSP_vflt16(source + lower, 1, target + (lower - from), 1, n)
+                } else {
+                    if scratch.count < upper - lower { scratch = [Float](repeating: 0, count: upper - lower) }
+                    vDSP_vflt16(source + lower, 1, &scratch, 1, n)
+                    vDSP_vadd(target + (lower - from), 1, scratch, 1, target + (lower - from), 1, n)
+                }
+            }
+            if !sources.isEmpty { vDSP_vsmul(target + (lower - from), 1, &scale, target + (lower - from), 1, n) }
         }
     }
 
@@ -107,12 +161,51 @@ final class StemsCache: @unchecked Sendable {
         return folder.appending(path: digest.prefix(16).map { String(format: "%02x", $0) }.joined() + ".stems")
     }
 
-    /// The stems of the song at `path`, when they were separated whole with the models installed now.
+    /// The stems of the song at `path`: the accurate ones when the song was separated that way, or the live ones when
+    /// they were separated whole with the models installed now.
     static func open(for path: String) -> StemsCache? {
+        if let cache = openAccurate(for: path) { return cache }
         guard let url = url(for: path), FileManager.default.fileExists(atPath: url.path), let cache = try? StemsCache(url: url) else { return nil }
         // Used again, so it is the newest for the limit.
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
         return cache
+    }
+
+    /// The accurate separation takes many minutes for a song, so its stems are kept apart from the live stems, under a
+    /// limit of their own that the cleanup of the live stems doesn't touch.
+    static var accurateFolder: URL { folder.appending(path: "Accurate") }
+    static let accurateLimit = 12_000_000_000
+
+    /// The name of the file of the accurate stems of the song at `path`, made by the accurate model installed now.
+    static func accurateURL(for path: String) -> URL? {
+        let path = realPath(path)
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+              let size = attributes[.size] as? Int, let date = attributes[.modificationDate] as? Date
+        else { return nil }
+        let identity = ["accurate", "\(accurateVersion)", path, "\(size)", "\(date.timeIntervalSince1970)", AccurateModel.stamp]
+        let digest = SHA256.hash(data: Data(identity.joined(separator: "|").utf8))
+        return accurateFolder.appending(path: digest.prefix(16).map { String(format: "%02x", $0) }.joined() + ".stems")
+    }
+
+    static func openAccurate(for path: String) -> StemsCache? {
+        guard let url = accurateURL(for: path), FileManager.default.fileExists(atPath: url.path), let cache = try? StemsCache(url: url) else { return nil }
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+        return cache
+    }
+
+    /// Removes the accurate stems played longest ago until their folder is under its limit.
+    static func trimAccurate(keeping kept: URL? = nil) {
+        let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
+        let files = (try? FileManager.default.contentsOfDirectory(at: accurateFolder, includingPropertiesForKeys: keys)) ?? []
+        let sized = files.filter { $0.pathExtension == "stems" }.compactMap { file -> (URL, Int, Date)? in
+            guard let values = try? file.resourceValues(forKeys: Set(keys)) else { return nil }
+            return (file, values.fileSize ?? 0, values.contentModificationDate ?? .distantPast)
+        }.sorted { $0.2 < $1.2 }
+        var total = sized.reduce(0) { $0 + $1.1 }
+        for (file, size, _) in sized where total > accurateLimit && file != kept {
+            try? FileManager.default.removeItem(at: file)
+            total -= size
+        }
     }
 
     /// Deletes the stems of the songs that weren't played for `age`, except the ones at `kept`. A build in progress
@@ -157,32 +250,57 @@ final class StemsCacheFile {
     private let partial: URL
     private let handle: FileHandle
     let frames: Int
+    /// The stems that the file holds, in its order: the live stems, or the stems of the accurate separation, whose
+    /// header lists them.
+    let stems: [Stem]
+    private let headerSize: Int
     private var samples: [Int16] = []
 
-    init(url: URL, frames: Int) throws {
+    init(url: URL, frames: Int, stems: [Stem] = Stem.live) throws {
         self.url = url
         self.frames = frames
+        self.stems = stems
+        let accurate = stems != Stem.live
+        headerSize = accurate ? StemsCache.accurateHeaderSize : StemsCache.headerSize
         partial = url.appendingPathExtension("partial")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: partial)
         guard FileManager.default.createFile(atPath: partial.path, contents: nil) else { throw SaveError(message: "The stems can't be written") }
         handle = try FileHandle(forWritingTo: partial)
-        var header = Data(count: StemsCache.headerSize)
+        var header = Data(count: headerSize)
         header.withUnsafeMutableBytes { raw in
             raw.copyBytes(from: Array("MSKSTEMS".utf8))
-            raw.storeBytes(of: StemsCache.version, toByteOffset: 8, as: UInt32.self)
+            raw.storeBytes(of: accurate ? StemsCache.accurateVersion : StemsCache.version, toByteOffset: 8, as: UInt32.self)
             raw.storeBytes(of: UInt32(StemsCache.rate), toByteOffset: 12, as: UInt32.self)
             raw.storeBytes(of: UInt64(frames), toByteOffset: 16, as: UInt64.self)
-            raw.storeBytes(of: UInt32(StemsCache.planes), toByteOffset: 24, as: UInt32.self)
+            raw.storeBytes(of: UInt32(stems.count * 2), toByteOffset: 24, as: UInt32.self)
             raw.storeBytes(of: StemsCache.scale, toByteOffset: 28, as: Float.self)
+            if accurate {
+                raw.storeBytes(of: UInt32(stems.count), toByteOffset: 32, as: UInt32.self)
+                for (i, stem) in stems.enumerated() { raw.storeBytes(of: UInt8(stem.rawValue), toByteOffset: 36 + i, as: UInt8.self) }
+            }
         }
         try handle.write(contentsOf: header)
-        try handle.truncate(atOffset: UInt64(StemsCache.headerSize + StemsCache.planes * frames * 2))
+        try handle.truncate(atOffset: UInt64(headerSize + stems.count * 2 * frames * 2))
     }
 
-    /// Writes a block of stems, as [stem][channel][frame], from frame `at` of the song on.
+    /// How loud each stem of the accurate separation is over the whole song, written into the header before `finish`.
+    func writeLevels(_ levels: [Stem: Float], audible: [Stem: Float]) throws {
+        guard headerSize == StemsCache.accurateHeaderSize else { return }
+        var table = Data(count: 192)
+        table.withUnsafeMutableBytes { raw in
+            for (i, stem) in stems.enumerated() {
+                raw.storeBytes(of: levels[stem] ?? -120, toByteOffset: i * 4, as: Float.self)
+                raw.storeBytes(of: audible[stem] ?? 0, toByteOffset: 96 + i * 4, as: Float.self)
+            }
+        }
+        try handle.seek(toOffset: 64)
+        try handle.write(contentsOf: table)
+    }
+
+    /// Writes a block of stems, as [stem][channel][frame] in the order of `stems`, from frame `at` of the song on.
     func write(_ block: [[[Float]]], at: Int) throws {
-        for (s, stem) in block.enumerated() where s < Stem.allCases.count {
+        for (s, stem) in block.enumerated() where s < stems.count {
             for (c, channel) in stem.prefix(2).enumerated() {
                 let count = min(channel.count, frames - at)
                 guard count > 0 else { continue }
@@ -192,7 +310,7 @@ final class StemsCacheFile {
                 vDSP_vsmul(channel, 1, &scale, &scaled, 1, vDSP_Length(count))
                 vDSP_vclip(scaled, 1, &low, &high, &scaled, 1, vDSP_Length(count))
                 vDSP_vfixr16(scaled, 1, &samples, 1, vDSP_Length(count))
-                try handle.seek(toOffset: UInt64(StemsCache.headerSize + ((s * 2 + c) * frames + at) * 2))
+                try handle.seek(toOffset: UInt64(headerSize + ((s * 2 + c) * frames + at) * 2))
                 try samples.withUnsafeBytes { try handle.write(contentsOf: Data(bytes: $0.baseAddress!, count: count * 2)) }
             }
         }
@@ -767,7 +885,7 @@ final class CachedStemsWriter {
     private func render(mixFrom position: Double, step: Double, count: Int) -> [Float] {
         let reader = reader(step)
         let span = reader.span(from: position, count: count)
-        let planes = Array(0 ..< StemsCache.planes)
+        let planes = feed.cache.heldPlanes
         var samples = [Float](repeating: 0, count: span.length * planes.count)
         var mono = [Float](repeating: 0, count: span.length)
         samples.withUnsafeMutableBufferPointer { s in
@@ -793,21 +911,25 @@ final class CachedStemsWriter {
         let room = UInt64(ps_stems_room(shifter, written))
         let target = min(now + ahead, written + room)
         let block = 4096
+        // The planes of the stems that the cache doesn't hold are left out, and play as silence.
+        let slots = Dictionary(uniqueKeysWithValues: feed.cache.heldPlanes.enumerated().map { ($1, $0) })
         while written < target {
             let count = Int(min(UInt64(block), target - written))
             let planes = renderStems(from: written, count: count)
             planes.withUnsafeBufferPointer { buffer in
-                let pointers: [UnsafePointer<Float>?] = (0 ..< StemsCache.planes).map { buffer.baseAddress! + $0 * count }
+                let pointers: [UnsafePointer<Float>?] = (0 ..< Int(PS_STEMS) * 2).map { p in slots[p].map { buffer.baseAddress! + $0 * count } }
                 pointers.withUnsafeBufferPointer { ps_stems_write(shifter, $0.baseAddress!, count) }
             }
             written += UInt64(count)
         }
     }
 
-    /// The stems of captured frames `from` to `from + count`, plane after plane, each from the span that holds it, and
-    /// crossfaded from the span before over the start of a span that fades in.
+    /// The stems of captured frames `from` to `from + count`, plane after plane in the order of the cache's
+    /// `heldPlanes`, each from the span that holds it, and crossfaded from the span before over the start of a span that
+    /// fades in.
     private func renderStems(from: UInt64, count: Int) -> [Float] {
-        var out = [Float](repeating: 0, count: count * StemsCache.planes)
+        let planeCount = feed.cache.heldPlanes.count
+        var out = [Float](repeating: 0, count: count * planeCount)
         var done = 0
         while done < count {
             let frame = from + UInt64(done)
@@ -819,7 +941,7 @@ final class CachedStemsWriter {
             let part = stems(span.mapping, from: frame, count: length)
             let fading = index > 0 && span.fade > 0 && frame < span.from + UInt64(span.fade)
             let before = fading ? stems(spans[index - 1].mapping, from: frame, count: length) : []
-            for p in 0 ..< StemsCache.planes {
+            for p in 0 ..< planeCount {
                 for j in 0 ..< length {
                     var value = part[p * length + j]
                     if fading {
@@ -838,7 +960,7 @@ final class CachedStemsWriter {
         let reader = reader(mapping.step)
         let position = mapping.position(of: frame)
         let span = reader.span(from: position, count: count)
-        let planes = Array(0 ..< StemsCache.planes)
+        let planes = feed.cache.heldPlanes
         var samples = [Float](repeating: 0, count: span.length * planes.count)
         var out = [Float](repeating: 0, count: count * planes.count)
         samples.withUnsafeMutableBufferPointer { s in

@@ -1535,6 +1535,7 @@ private struct StemsPane: View {
     @ObservedObject private var windsDownload = ModelDownload.winds
     @ObservedObject private var notesDownload = ModelDownload.dettato
     @ObservedObject private var alignerDownload = ModelDownload.aligner
+    @ObservedObject private var accurateDownload = ModelDownload.accurate
 
     var body: some View {
         Form {
@@ -1551,6 +1552,10 @@ private struct StemsPane: View {
                 // The lyrics are fitted onto the vocals, which the common instruments model separates.
                 if stemDownload.installed || alignerDownload.installed {
                     ModelRow(title: "Lyrics timing model", download: alignerDownload)
+                }
+                // The accurate separation runs once for a song in Muskey Player, from the menu bar menu.
+                if stemDownload.installed || accurateDownload.installed {
+                    ModelRow(title: "Accurate separation model", download: accurateDownload)
                 }
             }
             // The song steps back seconds when the separated instruments take over, in karaoke and when the lyrics

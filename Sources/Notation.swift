@@ -18,9 +18,9 @@ enum NotesView: String, CaseIterable, Identifiable {
 
     static func preferred(for stem: Stem) -> NotesView {
         switch stem {
-        case .bass, .guitar: .tab
-        case .piano, .vocals, .winds: .sheet
-        case .drums, .other: .roll
+        case .bass, .guitar, .acousticGuitar, .electricGuitar, .sitar: .tab
+        case .piano, .vocals, .winds, .keys, .strings, .mallets: .sheet
+        case .drums, .other, .effects: .roll
         }
     }
 }

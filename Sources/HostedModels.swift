@@ -32,6 +32,11 @@ struct HostedModel: Sendable {
     static let aligner = HostedModel(url: URL(string: "https://files.lowtechguys.com/muskey/models/Aligner-omniASR-CTC-300M-v2.zip")!,
                                      sha256: "0afa9dee4aeaed4359ae7234cd9033dd7794d3d07aaad8e84c0455538b308394", size: 289_322_828)
 
+    /// DeFormer-S, the model of the accurate separation on the Mac, as a zipped Core ML package of the network alone,
+    /// without its STFT. Its code and weights are under CC BY-NC 4.0.
+    static let accurate = HostedModel(url: URL(string: "https://files.lowtechguys.com/muskey/models/DeFormerS.mlpackage.zip")!,
+                                      sha256: "", size: 85_000_000)
+
     /// The file that an install writes next to the model, with the name of the hosted file that the model came from.
     /// A model installed from an earlier file, or before installs wrote this, can then be offered as an update.
     static let sourceFile = "source.txt"

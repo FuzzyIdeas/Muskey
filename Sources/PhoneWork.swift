@@ -191,7 +191,7 @@ struct PhoneInstruments: Encodable {
                 return samples
             }
             let stems = try StemStream.separate(channels, model: model, winds: winds)
-            levels.append(Stem.allCases.map { stem in
+            levels.append(Stem.live.map { stem in
                 guard stems.indices.contains(stem.rawValue) else { return -120 }
                 let mean = stems[stem.rawValue].reduce(Float(0)) { sum, samples in
                     let from = samples.count / 10

@@ -1272,7 +1272,7 @@ enum PitchSelfTest {
         let zeros = UnsafeMutablePointer<Float>.allocate(capacity: most)
         zeros.initialize(repeating: 0, count: most)
         defer { left.deallocate(); right.deallocate(); zeros.deallocate() }
-        let planes: [UnsafePointer<Float>?] = [UnsafePointer(left), UnsafePointer(right)] + Array(repeating: UnsafePointer(zeros), count: Int(PS_STEMS) * 2 - 2)
+        let planes: [UnsafePointer<Float>?] = [UnsafePointer(left), UnsafePointer(right)] + Array(repeating: nil, count: Int(PS_STEMS) * 2 - 2)
 
         var out: [Float] = []
         var frame = 0, generation: UInt64 = 0, position: UInt64 = 0
@@ -1326,7 +1326,7 @@ enum PitchSelfTest {
         let zeros = UnsafeMutablePointer<Float>.allocate(capacity: most)
         zeros.initialize(repeating: 0, count: most)
         defer { left.deallocate(); right.deallocate(); zeros.deallocate() }
-        let planes: [UnsafePointer<Float>?] = [UnsafePointer(left), UnsafePointer(right)] + Array(repeating: UnsafePointer(zeros), count: Int(PS_STEMS) * 2 - 2)
+        let planes: [UnsafePointer<Float>?] = [UnsafePointer(left), UnsafePointer(right)] + Array(repeating: nil, count: Int(PS_STEMS) * 2 - 2)
 
         var out: [Float] = []
         out.reserveCapacity(Int(rate * seconds))

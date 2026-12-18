@@ -161,6 +161,12 @@ struct ActivityPillView: View {
             failure(name) { EmptyView() }
         case let .saving(name, progress):
             working("Saving \(quotedName(name))", progress: progress)
+        case let .separating(name, progress):
+            working("Accurate separation of \(quotedName(name))", progress: progress, stop: "Stop the accurate separation")
+        case let .separated(name, instruments):
+            done("\(quotedName(name)) separated into \(instruments) instruments") { EmptyView() }
+        case let .separationFailed(name):
+            failure("Accurate separation of \(quotedName(name)) failed") { button("Retry", action: model.retry) }
         case let .recording(name, left, progress):
             working("Recording \(quotedName(name))", progress: progress, detail: left)
         case let .saved(name):

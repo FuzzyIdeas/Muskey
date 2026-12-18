@@ -61,8 +61,9 @@ uint64_t ps_frames_heard(PSShifter *shifter);
 uint64_t ps_underruns(PSShifter *shifter);
 
 // Stems: bass, drums, other, vocals, guitar, piano, in the order of the separation model, then the winds, which the
-// winds model finds in the song and takes out of the Other stem (silent without that model).
-#define PS_STEMS 7
+// winds model finds in the song and takes out of the Other stem (silent without that model), then the finer stems of
+// the accurate separation: acoustic guitar, electric guitar, keys, strings, mallets, sitar and effects.
+#define PS_STEMS 14
 
 // While the stems are on, the output plays the separated stems, mixed by their gains, a few seconds behind the song,
 // in place of the tap's audio. Until the first block is separated the song plays as it is, and then the output
@@ -113,7 +114,8 @@ double ps_delay_waiting(PSShifter *shifter);
 
 // For the separation thread. Each start of the stems is a new generation, which starts at a frame of the captured
 // audio. The thread reads the captured audio from that frame on, calls ps_stems_begin once per generation, then
-// writes the stems in order: PS_STEMS * 2 planes, left and right of each stem.
+// writes the stems in order: PS_STEMS * 2 planes, left and right of each stem. A null plane is a stem that the
+// separation doesn't have, which plays as silence.
 uint64_t ps_stems_generation(PSShifter *shifter, uint64_t *start);
 size_t ps_captured_read(PSShifter *shifter, uint64_t *position, float *left, float *right, size_t max);
 // How many captured frames from `position` on the thread may separate before its stems would overwrite stems that

@@ -60,23 +60,37 @@ struct Fifo {
 // Planar channels shared by the IOProc and the separation thread, one writer and one reader. The writer never
 // waits: a reader that falls a whole buffer behind finds the oldest frames overwritten, and skips ahead.
 struct SharedFrames {
-    std::vector<std::vector<float>> planes;
+    // Allocated with calloc, which leaves a plane out of memory until it is written: the finer stems of the accurate
+    // separation take memory only once a song plays them.
+    std::vector<float *> planes;
     size_t capacity;
     std::atomic<uint64_t> written{0}, consumed{0};
+    // The planes that the last write held, a bit for each.
+    std::atomic<uint64_t> present{0};
 
     // Positions start far from zero, so a position some way before another never wraps around.
-    SharedFrames(size_t channels, size_t frames) : planes(channels, std::vector<float>(frames)), capacity(frames) {
+    SharedFrames(size_t channels, size_t frames) : planes(channels, nullptr), capacity(frames) {
+        for (auto &plane : planes) plane = static_cast<float *>(calloc(frames, sizeof(float)));
         written.store(uint64_t(1) << 40);
     }
+    ~SharedFrames() {
+        for (auto plane : planes) free(plane);
+    }
+    SharedFrames(const SharedFrames &) = delete;
+    SharedFrames &operator=(const SharedFrames &) = delete;
 
-    // `sources` holds one pointer per plane, each read every `stride` floats.
+    // `sources` holds one pointer per plane, each read every `stride` floats. A null pointer leaves its plane as it
+    // is, and out of `present`.
     void write(const float *const *sources, size_t frames, size_t stride) {
-        uint64_t at = written.load(std::memory_order_relaxed);
+        uint64_t at = written.load(std::memory_order_relaxed), held = 0;
         for (size_t p = 0; p < planes.size(); p++) {
-            float *plane = planes[p].data();
             const float *source = sources[p];
+            if (!source) continue;
+            held |= uint64_t(1) << p;
+            float *plane = planes[p];
             for (size_t i = 0; i < frames; i++) plane[(at + i) % capacity] = source[i * stride];
         }
+        present.store(held, std::memory_order_relaxed);
         written.store(at + frames, std::memory_order_release);
     }
 };
@@ -333,7 +347,7 @@ struct Slower {
         int p = std::min(phases - 1, int(scaled));
         float mixPhase = float(scaled - p);
         const float *k0 = &kernel[size_t(p) * taps], *k1 = &kernel[size_t(p + 1) * taps];
-        const float *pl = b.planes[0].data(), *pr = b.planes[1].data();
+        const float *pl = b.planes[0], *pr = b.planes[1];
         uint64_t first = i + 1 - half;
         float sl = 0, sr = 0;
         for (int t = 0; t < taps; t++) {
@@ -1009,8 +1023,16 @@ struct PSShifter {
             const float step = float(1.0 / (std::max(0.005f, stemFadeSeconds.load(std::memory_order_relaxed)) * rate));
             // A volume follows the scroll that sets it closely, without the steps of each event.
             const float glide = float(1.0 - std::exp(-1.0 / (0.015 * rate)));
+            // The stems that the separation doesn't write are silent, and their planes are never read.
+            const uint64_t present = stems.present.load(std::memory_order_relaxed);
             for (int i = 0; i < stemCount; i++) {
-                const float *left = stems.planes[i * 2].data(), *right = stems.planes[i * 2 + 1].data();
+                if (!(present >> (i * 2) & 1)) {
+                    stemGainNow[i] = stemGain[i].load(std::memory_order_relaxed);
+                    stemVolumeNow[i] = stemVolume[i].load(std::memory_order_relaxed);
+                    stemLevel[i].store(0, std::memory_order_relaxed);
+                    continue;
+                }
+                const float *left = stems.planes[i * 2], *right = stems.planes[i * 2 + 1];
                 float target = stemGain[i].load(std::memory_order_relaxed), gain = stemGainNow[i], energy = 0;
                 float volumeTarget = stemVolume[i].load(std::memory_order_relaxed), volume = stemVolumeNow[i];
                 for (size_t f = 0; f < n; f++) {
@@ -1036,7 +1058,7 @@ struct PSShifter {
         if (readsRaw) {
             // The captured song at the same moment, while it is still in the buffer.
             bool kept = now >= at + n && now - at <= captured.capacity;
-            const float *left = captured.planes[0].data(), *right = captured.planes[1].data();
+            const float *left = captured.planes[0], *right = captured.planes[1];
             for (size_t f = 0; f < n; f++) {
                 size_t index = size_t((at + f) % captured.capacity);
                 rawLeft[f] = kept ? left[index] : 0.0f;
@@ -1108,7 +1130,7 @@ struct PSShifter {
     // standstill that is nearly silent, and a timeline that came in only after it was heard as a gap and then a hard
     // restart of the song.
     void renderSpin(size_t n, bool playing) {
-        const float *left = captured.planes[0].data(), *right = captured.planes[1].data();
+        const float *left = captured.planes[0], *right = captured.planes[1];
         uint64_t capacity = captured.capacity, written = captured.written.load(std::memory_order_relaxed);
         // The captured song is overwritten from its oldest frames, so the spin stays a second clear of them.
         double oldest = written > capacity ? double(written - capacity) + rate : 0;
@@ -1526,7 +1548,7 @@ size_t ps_captured_read(PSShifter *s, uint64_t *position, float *left, float *ri
     // Frames older than the buffer were overwritten.
     if (written - *position > s->captured.capacity) *position = written - s->captured.capacity / 2;
     size_t n = size_t(std::min<uint64_t>(max, written - *position));
-    const float *l = s->captured.planes[0].data(), *r = s->captured.planes[1].data();
+    const float *l = s->captured.planes[0], *r = s->captured.planes[1];
     for (size_t i = 0; i < n; i++) {
         size_t index = size_t((*position + i) % s->captured.capacity);
         left[i] = l[index];
@@ -1728,7 +1750,7 @@ size_t ps_slow_read(PSShifter *s, uint64_t *position, float *left, float *right,
     if (*position < oldest) *position = oldest;
     if (*position >= written) return 0;
     size_t n = size_t(std::min<uint64_t>(max, written - *position));
-    const float *pl = b->planes[0].data(), *pr = b->planes[1].data();
+    const float *pl = b->planes[0], *pr = b->planes[1];
     for (size_t i = 0; i < n; i++) {
         size_t index = size_t((*position + i) % b->capacity);
         left[i] = pl[index];

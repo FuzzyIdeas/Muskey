@@ -57,7 +57,7 @@ struct ShortcutsSheet: View {
     private static let width: CGFloat = 262
 
     private var columns: [[KeyGroup]] {
-        let stems = "1–\(Stem.shown.count)"
+        let stems = "1–\(min(9, Stem.shown.count))"
         let key = KeyGroup(name: "Key", symbol: "tuningfork", hue: 20, rows: [
             Row(caps: [.key("A–G")], name: "key"),
             Row(caps: [.key("hold"), .key("A–G")], name: "\(otherMode) key"),

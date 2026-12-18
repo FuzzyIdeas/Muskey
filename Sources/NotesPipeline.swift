@@ -95,7 +95,7 @@ enum NotesPipeline {
         let frames = span.count
         var planes = [Float](repeating: 0, count: frames * 2)
         planes.withUnsafeMutableBufferPointer { buffer in
-            cache.copy([stem.rawValue * 2, stem.rawValue * 2 + 1], from: span.lowerBound, count: frames, into: buffer.baseAddress!)
+            cache.copy([stem.rawValue * 2, stem.rawValue * 2 + 1], from: span.lowerBound, count: frames, into: buffer.baseAddress!, live: true)
         }
         return (0 ..< frames).map { (planes[$0] + planes[frames + $0]) * 0.5 }
     }

@@ -293,6 +293,8 @@ final class HUDModel: ObservableObject {
     @Published var stemsAvailable = false
     /// Stems that don't play. While any is muted, the Mac plays the other stems a few seconds behind the song.
     @Published var stemsMuted: Set<Stem> = []
+    /// Changes when the HUD swaps the live stems for the accurate ones, or back, so that the halos are drawn again.
+    @Published var stemsLayout = 0
     /// The stems are separated and played, while any is muted and while the HUD shows them after that.
     @Published var stemsEngaged = false
     /// What the stems wait for after a stem is muted, while the song still plays whole.
@@ -4045,6 +4047,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if TestFlags.has("--whisper-download") { return ModelDownload.whisper.downloadForTesting() }
         if let path = Self.stringOption("--stems-install") { return ModelDownload.stems.installForTesting(path) }
         if let path = Self.stringOption("--winds-install") { return ModelDownload.winds.installForTesting(path) }
+        if let path = Self.stringOption("--accurate-install") { return ModelDownload.accurate.installForTesting(path) }
+        if let path = Self.stringOption("--accurate-stems") { return AccurateStemsTest.run(path) }
+        if let folder = Self.stringOption("--accurate-dsp-check") { return AccurateDSPCheck.run(folder) }
         if let path = Self.stringOption("--stems-file") { return StemFileTest.run(path, to: Self.stringOption("--stems-out") ?? "/tmp/muskey-stems") }
         if let path = Self.stringOption("--render-song") {
             return SaveTest.run(path, to: Self.stringOption("--render-out") ?? "/tmp/muskey-render.m4a", semitones: Int(Self.option("--render-semitones", 0)),
@@ -4384,6 +4389,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         activityPill.onRetry = { [weak self] in
             guard let self else { return }
+            if pillShowsAccurate, let path = accurate.lastPath { return startAccurate(path) }
             if pillShowsLink { return MainActor.assumeIsolated { LinkAdder.shared.retry() } }
             if openActivity == nil, case .saveFailed = saveActivity { return retrySave() }
             if openActivity == nil, case .recordingFailed = saveActivity {
@@ -4411,6 +4417,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         activityPill.onDismiss = { [weak self] in
             guard let self else { return }
+            if pillShowsAccurate { return accurateActivity = nil }
             if pillShowsLink { return MainActor.assumeIsolated { LinkAdder.shared.dismiss() } }
             if openActivity != nil { return filePlayer.dismiss() }
             if saveActivity != nil { return saveActivity = nil }
@@ -4557,6 +4564,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         stemsCache.live = { [separating = pitch.separatingLive] in separating.value }
         StemsSpeed.live = { [separating = pitch.separatingLive] in separating.value }
         CLIService.shared.stemsLive = { [separating = pitch.separatingLive] in separating.value }
+        accurate.live = { [separating = pitch.separatingLive] in separating.value }
+        accurate.progress = { [weak self] part in
+            guard let self, let path = accurate.path else { return }
+            accurateActivity = .separating(name: songName(path), progress: part)
+        }
+        accurate.onDone = { [weak self] path, error in
+            guard let self else { return }
+            if error is CancellationError {
+                accurateActivity = nil
+            } else if error != nil {
+                accurateActivity = .separationFailed(name: songName(path))
+            } else {
+                let instruments = StemsCache.openAccurate(for: path).map { Self.audibleStems($0).count } ?? 0
+                accurateActivity = .separated(name: songName(path), instruments: instruments)
+                stemsCacheLooked = nil
+                syncStemsCache()
+            }
+            refreshStatus()
+        }
+        statusItem.onAccurate = { [weak self] in self?.toggleAccurate() }
         stemsCache.onDone = { [weak self] path, ok in
             guard let self else { return }
             if !ok { stemsCacheFailed.insert(path) }
@@ -5788,9 +5815,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The pill at the top right shows a song that opens only while the HUD doesn't, and a save once that is done.
     private func syncActivityPill() {
-        activityPill.show(pillOnHUD ? saveActivity ?? songsActivity ?? linkActivity ?? albumActivity
-            : openActivity ?? saveActivity ?? songsActivity ?? linkActivity ?? albumActivity)
+        activityPill.show(pillShown)
     }
+
+    private var pillShown: OpenActivity? {
+        let order: [OpenActivity?] = [pillOnHUD ? nil : openActivity, saveActivity, songsActivity, linkActivity, albumActivity, accurateActivity]
+        return order.lazy.compactMap { $0 }.first
+    }
+
+    /// The pill shows the accurate separation, so its buttons act on that.
+    private var pillShowsAccurate: Bool { accurateActivity != nil && pillShown == accurateActivity }
 
     /// The HUD shows the song that opens, so the pill leaves it out.
     private var pillOnHUD: Bool { state != .idle && model.saving == nil && !openingInBackground }
@@ -5804,6 +5838,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Muskey Player, or an album, which asks whether to keep the songs that finished.
     private func stopDownload(_ activity: OpenActivity) {
         switch activity {
+        case .separating:
+            log("accurate stems: stopped from the pill")
+            accurate.cancel()
         case .addingSong:
             MainActor.assumeIsolated { LinkAdder.shared.cancelSong() }
         case .installing where pillShowsLink:
@@ -9103,6 +9140,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var albumActivity: OpenActivity? {
         didSet { if albumActivity != oldValue { syncActivityPill() } }
     }
+    /// The accurate separation of a song, which shows in the pill under everything else, since it takes many minutes.
+    private var accurateActivity: OpenActivity? {
+        didSet { if accurateActivity != oldValue { syncActivityPill() } }
+    }
+    private let accurate = AccurateSeparation.shared
+    /// The song whose accurate separation waits for the model to download.
+    private var accurateWaiting: String?
     private var albumShown: AlbumJob?
     /// Take Out of Playlist, Add to Playlist and Move to Playlist: the songs that move, or how many moved, and where Show
     /// in Library goes.
@@ -9985,9 +10029,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func toggleLayout() { setLayout(card: !model.card) }
 
     /// Keys 1 to 7 for the stems in the order that the HUD shows them (7 with the winds model).
-    private static let stemKeys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7]
+    /// The number keys of the stems: the first nine reach the stems of the accurate separation too.
+    private static let stemKeys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
 
-    /// Keys 1 to 7 mute a stem or play it again, held or with Option they play only that stem, pressed twice they set
+    /// Keys 1 to 9 mute a stem or play it again, held or with Option they play only that stem, pressed twice they set
     /// it back to playing at 100%, and 0 plays every stem. V fades the vocals out or back in, in every layout.
     private func handleStemKey(_ code: Int, option: Bool) -> Bool {
         guard model.stemsAvailable else { return false }
@@ -10172,10 +10217,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if path != stemsCacheLooked {
             stemsCacheLooked = path
             let cache = path.flatMap { StemsCache.open(for: $0) }
-            if pitch.stemsFeed?.path != path || (pitch.stemsFeed == nil) != (cache == nil) {
+            if pitch.stemsFeed?.path != path || (pitch.stemsFeed == nil) != (cache == nil) || pitch.stemsFeed?.cache.url != cache?.url {
                 pitch.stemsFeed = path.flatMap { path in cache.map { StemsFeed(cache: $0, path: path, speed: filePlayer.speed) } }
-                if pitch.stemsFeed != nil { log("stems: the whole song is in the cache") }
+                if pitch.stemsFeed != nil { log("stems: the whole song is in the cache\(cache?.accurate == true ? ", separated accurately" : "")") }
             }
+            syncAccurateStems()
         }
         if let feed = pitch.stemsFeed, let player = nowPlaying.player {
             feed.speed = filePlayer.speed
@@ -11674,7 +11720,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if keyed, model.stemsAvailable {
             // V mutes the vocals or plays them again, in every layout.
-            keys += Self.stemKeys.flatMap { code in [(code, 0), (code, optionKey)] } + [(kVK_ANSI_0, 0), (kVK_ANSI_V, 0)]
+            keys += Self.stemKeys.prefix(Stem.shown.count).flatMap { code in [(code, 0), (code, optionKey)] } + [(kVK_ANSI_0, 0), (kVK_ANSI_V, 0)]
         }
         // A song in Muskey Player plays slower, faster or at its own tempo.
         if keyed, model.speedAdjustable { keys += Self.speedKeys.keys.map { ($0, 0) } }
@@ -12180,12 +12226,80 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if model.picking { dismiss() }
     }
 
+    // MARK: Accurate separation
+
+    /// The title of a song in Muskey Player, or its file's name.
+    private func songName(_ path: String) -> String {
+        if filePlayer.current?.path == path, let title = filePlayer.current?.title, !title.isEmpty { return title }
+        return ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+    }
+
+    /// The accurate stems that the HUD shows: the ones that play for at least 4 seconds within 20 dB of the song. The
+    /// model leaves a little of the others in every stem, which stays further under the song than that.
+    static func audibleStems(_ cache: StemsCache) -> [Stem] {
+        Stem.accurate.filter { cache.held.contains($0) && (cache.audible[$0] ?? 0) >= 4 }
+    }
+
+    /// The HUD shows the stems of the accurate separation while the song in Muskey Player plays from them.
+    private func syncAccurateStems() {
+        let shown = pitch.stemsFeed.flatMap { $0.cache.accurate ? Self.audibleStems($0.cache) : nil }
+        guard shown != Stem.playingAccurate else { return }
+        Stem.playingAccurate = shown
+        // Stems that the other list doesn't have play again, so none stays muted out of sight.
+        model.stemsMuted = model.stemsMuted.filter { Stem.shown.contains($0) }
+        model.stemsLayout += 1
+        log("stems: \(shown.map { "\($0.count) accurate stems: \($0.map(\.name).joined(separator: ", "))" } ?? "the live stems")")
+        refreshStatus()
+    }
+
+    /// Run More Accurate Stem Separation for the song in Muskey Player, or Stop while it runs.
+    private func toggleAccurate() {
+        if accurate.running { return accurate.cancel() }
+        guard let path = filePlayer.current?.path else { return }
+        startAccurate(path)
+    }
+
+    private func startAccurate(_ path: String) {
+        guard AccurateModel.installed else { return askForAccurateModel(path) }
+        accurateActivity = .separating(name: songName(path), progress: 0)
+        accurate.start(path)
+        refreshStatus()
+    }
+
+    /// The model isn't installed: the question names its size, and the separation starts once it is downloaded.
+    private func askForAccurateModel(_ path: String) {
+        let download = ModelDownload.accurate
+        let alert = NSAlert()
+        alert.messageText = "Download the accurate separation model (\(download.size / 1_000_000) MB)?"
+        alert.addButton(withTitle: "Download")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        accurateWaiting = path
+        MainActor.assumeIsolated {
+            download.onInstalled = { [weak self] in
+                guard let self, let path = accurateWaiting else { return }
+                accurateWaiting = nil
+                startAccurate(path)
+            }
+            download.start()
+        }
+    }
+
+    /// What the menu bar item offers for the accurate separation of the song in Muskey Player.
+    private var accurateMenu: AccurateMenu {
+        if accurate.running { return .running(accurate.fraction) }
+        guard let path = filePlayer.current?.path, filePlayer.hasSong else { return .hidden }
+        return pitch.stemsFeed?.path == path && pitch.stemsFeed?.cache.accurate == true ? .hidden : .available
+    }
+
     private func refreshStatus() {
         if mini.key != currentKey { mini.key = currentKey }
         syncQueueRow()
         fitChords()
         syncSavable()
         syncPauseStop()
+        statusItem.accurate = accurateMenu
         statusItem.update(shift: model.shift, from: shiftBase, heard: shiftBase.map { model.shown($0.transposed(by: model.shift)) }, kept: keptKey,
                           keptTempo: keptSpeed != nil, keptInstruments: keptStems != nil, current: currentKey,
                           stems: model.stemsAdjusted ? Stem.shown.filter { !model.stemsMuted.contains($0) } : nil,
@@ -12975,7 +13089,7 @@ extension EnvironmentValues {
     let songs: [(String, NowPlaying.Track?, NSImage?)] = [("", nil, nil), ("-song", track, cover), ("-nocover", track, nil), ("-long", long, cover)]
     // The single card for the states that change it most, with a song, and the shortcuts once from each layout.
     let cardStates = ["listening-start", "listening-Csm", "done-Csm+2", "picking-Csm-3", "picking-A-to-Cm", "listening-waiting-Cm", "idle"]
-    let dockedVariants: Set = ["-clean", "-option", "-shift", "-key-hover", "-labels", "-lyrics", "-lyrics-idle", "-lyrics-stems", "-lyrics-stems-button", "-stems",
+    let dockedVariants: Set = ["-clean", "-option", "-shift", "-key-hover", "-labels", "-lyrics", "-lyrics-idle", "-lyrics-stems", "-lyrics-stems-button", "-stems", "-stems-accurate",
                                "-stems-idle", "-stems-button", "-stems-waiting", "-stems-failed", "-notes-picker", "-notes-picker-region", "-notes-outside",
                                "-waveform-off", "-waveform-strip", "-waveform-lanes", "-waveform-hover", "-loop", "-mic-recording", "-queue", "-album",
                                "-tempo", "-lock", "-lock-hover", "-paused", "-arriving"]
@@ -12998,6 +13112,7 @@ extension EnvironmentValues {
         // Two states once more without the relative keys, once more with Option held, and once with the lyrics.
         for variant in ["", "-clean", "-option", "-lyrics", "-lyrics-estimated", "-lyrics-heard", "-lyrics-downloading", "-lyrics-loading",
                         "-lyrics-missing", "-lyrics-instrumental", "-lyrics-failed", "-lyrics-nosong", "-stems", "-stems-solo", "-stems-volume", "-stems-waiting",
+                        "-stems-accurate", "-stems-accurate-eight", "-stems-accurate-few", "-stems-accurate-idle",
                         "-stems-failed", "-stems-button", "-stems-option", "-skip", "-skip-paused", "-tempo", "-tempo-return", "-lock", "-lock-off", "-lock-hover", "-lock-chord", "-saving", "-recording", "-mic", "-mic-fallback", "-mic-recording", "-mic-processing", "-lyrics-focus-skip", "-labels", "-lyrics-stems", "-lyrics-stems-button", "-lyrics-focus", "-lyrics-focus-stems", "-lyrics-focus-separate", "-lyrics-focus-keys", "-paused", "-lyrics-focus-paused", "-lyrics-waiting", "-lyrics-focus-waiting", "-lyrics-focus-rewind", "-lyrics-focus-restart", "-lyrics-focus-loading", "-lyrics-focus-ending", "-arriving", "-lyrics-focus-arriving", "-stems-idle", "-lyrics-idle", "-lyrics-focus-idle", "-key-hover", "-waveform-off", "-waveform-strip", "-waveform-zoom", "-waveform-lanes", "-waveform-streamed", "-waveform-stems", "-waveform-hover", "-waveform-hover-zoom", "-waveform-hover-loop-zoom", "-lanes-hover-loop-zoom", "-waveform-hover-loop", "-waveform-hover-stems", "-lanes-one", "-lanes-four", "-lanes-zoom", "-lanes-loop", "-lanes-loop-zoom", "-lanes-stems", "-lanes-loop-hover", "-lanes-separating", "-loop", "-loop-armed", "-loop-zoom", "-loop-hover", "-stems-loop-hover", "-lyrics-loop", "-lyrics-focus-loop", "-lyrics-chords", "-lyrics-focus-chords", "-lyrics-seek", "-lyrics-stems-seek", "-lyrics-stems-chords", "-queue", "-queue-labels", "-album", "-album-labels", "-turn", "-turn-album", "-record-hints", "-record-hints-album", "-queue-drop", "-queue-drop-next", "-queue-drop-now", "-drop-live", "-notes-picker", "-notes-picker-region", "-notes-picker-whole", "-notes-outside-region", "-notes-outside-region-whole", "-notes-download", "-notes-outside", "-notes-outside-none", "-notes-outside-long", "-shift", "-lyrics-fix", "-lyrics-fix-working", "-lyrics-fix-checking", "-lyrics-fix-found", "-lyrics-fix-applied", "-lyrics-fix-ontime", "-lyrics-fix-unknown", "-lyrics-fix-failed", "-lyrics-focus-fix-found", "-lyrics-fix-hover", "-lyrics-fix-found-hover", "-lyrics-fix-applied-hover", "-lyrics-fix-idle", "-lyrics-fix-idle-hover", "-lyrics-fix-nudged", "-lyrics-focus-fix-found-hover"] {
             // The stems once without a record too, where the key column sets the height of the wide glass.
             let noRecord = suffix.isEmpty && layout.isEmpty && ["-stems", "-stems-button"].contains(variant)
@@ -13078,6 +13193,13 @@ extension EnvironmentValues {
                 default: nil
                 }
             }
+            // The accurate stems of a song: all twelve with Other, eight, or six in one row.
+            Stem.playingAccurate = switch variant {
+            case "-stems-accurate", "-stems-accurate-idle": [.vocals, .drums, .bass, .piano, .acousticGuitar, .electricGuitar, .keys, .strings, .winds, .mallets, .effects, .other]
+            case "-stems-accurate-eight": [.vocals, .drums, .bass, .acousticGuitar, .electricGuitar, .keys, .strings, .other]
+            case "-stems-accurate-few": [.vocals, .drums, .bass, .acousticGuitar, .strings, .other]
+            default: nil
+            }
             if variant.contains("-stems") || variant == "-lyrics-focus-separate" {
                 model.stemsAvailable = true
                 // Vocals and drums muted, or only the guitar playing, with the levels of a loud passage. The button
@@ -13091,7 +13213,7 @@ extension EnvironmentValues {
                 model.stemsEngaged = variant != "-stems-failed" && !variant.hasSuffix("-stems-button") && variant != "-lyrics-focus-separate"
                 model.stemsProgress = variant == "-stems-waiting" ? .separating(0.6) : nil
                 // Made-up levels of a loud passage.
-                if variant != "-stems-waiting" { model.stemMeters.levels = [0.13, 0.2, 0.025, 0.16, 0.05, 0.07, 0.09] }
+                if variant != "-stems-waiting" { model.stemMeters.levels = [0.13, 0.2, 0.025, 0.16, 0.05, 0.07, 0.09, 0.11, 0.06, 0.08, 0.12, 0.04, 0.02, 0.05] }
                 // Volumes from a scroll: louder bass, quieter piano and guitar, and a muted stem at another volume.
                 if variant == "-stems-volume" { model.stemVolumes = [.bass: 1.35, .piano: 0.4, .guitar: 0.7, .drums: 0.6] }
             }

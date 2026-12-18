@@ -647,6 +647,13 @@ extension Stem {
         case .winds: 65
         case .other: 48
         case .drums: 0
+        case .acousticGuitar: 25
+        case .electricGuitar: 27
+        case .keys: 4
+        case .strings: 48
+        case .mallets: 11
+        case .sitar: 104
+        case .effects: 98
         }
     }
 }
