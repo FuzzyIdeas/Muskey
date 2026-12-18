@@ -4363,7 +4363,7 @@
             label.className = "label";
             label.setAttribute("aria-hidden", "true");
             bar.append(fill, label);
-            return [bar, button("accurate-stop", "Stop Accurate Stem Separation", "stop.fill", null, stopAccurate)];
+            return [bar, button("accurate-stop", "Stop accurate stem separation", "stop.fill", null, stopAccurate)];
         }
         const status = document.createElement("span");
         status.className = "accurate-status";

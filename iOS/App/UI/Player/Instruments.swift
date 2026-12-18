@@ -94,10 +94,10 @@ struct InstrumentsSection: View {
         .task(id: accurateCheck) {
             if let song = player.song { model.accurate.refresh(for: song) }
         }
-        .alert("Run More Accurate Stem Separation?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+        .alert("Run more accurate stem separation?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
                presenting: asking) { question in
             Button("Cancel", role: .cancel) {}
-            Button("Run") {
+            Button("Separate") {
                 model.accurate.run(question.song, on: question.mac)
                 Haptics.tick()
             }
@@ -370,7 +370,7 @@ private struct AccurateStatus: View {
                 .padding(.vertical, -10)
         }
         .buttonStyle(PressStyle())
-        .accessibilityLabel("Stop Accurate Stem Separation")
+        .accessibilityLabel("Stop accurate stem separation")
         .accessibilityIdentifier("accurateStopButton")
     }
 }

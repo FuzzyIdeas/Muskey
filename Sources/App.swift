@@ -12294,7 +12294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard AccurateModel.installed else { return askForAccurateModel(path) }
         let name = songName(path)
         let alert = NSAlert()
-        alert.messageText = "Run More Accurate Stem Separation on \(quotedName(name))?"
+        alert.messageText = "Run more accurate stem separation on \(quotedName(name))?"
         let seconds = (try? AVAudioFile(forReading: URL(fileURLWithPath: path))).map { Double($0.length) / $0.fileFormat.sampleRate }
         let estimate = seconds.map { "About \(AccurateSeparation.describe(AccurateSeparation.estimate(seconds: $0))) for the whole song. " } ?? ""
         alert.informativeText = estimate + "The separation continues after Muskey quits."
