@@ -2427,7 +2427,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             let albums = model.library
             switch albums.view {
-            case .albums, .artists:
+            case .albums, .artists, .hidden:
                 guard let album = albums.frontAlbum else { return }
                 editTags(album.urls, title: album.title, album: album.shelf == nil, shelf: album.shelf)
             case .recents:
@@ -2968,8 +2968,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     editSelectedTags()
                     return true
                 }
-                // ⌘1 to ⌘5 pick a view as well.
-                if let digit = Self.digitKeys.firstIndex(of: code), let view = LibraryView.allCases.first(where: { $0.key == "\(digit)" }) {
+                // ⌘1 to ⌘6 pick a view as well.
+                if let digit = Self.digitKeys.firstIndex(of: code), let view = albums.tabs.first(where: { $0.key == "\(digit)" }) {
                     albums.view = view
                     return true
                 }
@@ -2990,7 +2990,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let by = code == kVK_UpArrow ? -1 : 1
                 switch albums.view {
                 case .artists: albums.step(by)
-                case .albums: albums.stepSong(by)
+                case .albums, .hidden: albums.stepSong(by)
                 case .recents, .downloads, .recordings: return false
                 }
                 return true
@@ -3005,10 +3005,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return true
             }
             if code == kVK_Tab {
-                albums.view = albums.view.next(flags == .shift ? -1 : 1)
+                albums.view = albums.view.next(flags == .shift ? -1 : 1, in: albums.tabs)
                 return true
             }
-            if flags.isEmpty, let digit = Self.digitKeys.firstIndex(of: code), let view = LibraryView.allCases.first(where: { $0.key == "\(digit)" }) {
+            if flags.isEmpty, let digit = Self.digitKeys.firstIndex(of: code), let view = albums.tabs.first(where: { $0.key == "\(digit)" }) {
                 albums.view = view
                 return true
             }
@@ -3030,8 +3030,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 albums.layout = albums.layout.other
                 return true
             }
-            // Recordings are always newest first, with no orders to pick.
-            if code == kVK_ANSI_O, flags.isEmpty, albums.view != .recordings {
+            // Recordings and hidden albums are always newest first, with no orders to pick.
+            if code == kVK_ANSI_O, flags.isEmpty, albums.view != .recordings, albums.view != .hidden {
                 // The frame of the order button is in the window that shows it: the library window, or the HUD.
                 albums.orderMenu(under: albums.orderFrame, in: inWindow ? libraryWindow?.contentView : panel.contentView)
                 return true
@@ -7614,11 +7614,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case #selector(showPlayingInLibrary): playingFile != nil && libraryWindow?.isKeyWindow == true
         case #selector(showLibraryView(_:)):
             MainActor.assumeIsolated {
-                // The view that shows has a checkmark while the library is open.
-                let shown = libraryWindow?.isVisible == true && LibraryView.allCases.indices.contains(item.tag)
-                    && model.library.view == LibraryView.allCases[item.tag]
-                item.state = shown ? .on : .off
-                return true
+                // The view that shows has a checkmark while the library is open, and Hidden is there only while an
+                // album is hidden.
+                guard LibraryView.allCases.indices.contains(item.tag) else { return false }
+                let view = LibraryView.allCases[item.tag]
+                item.isHidden = !model.library.tabs.contains(view)
+                item.state = libraryWindow?.isVisible == true && model.library.view == view ? .on : .off
+                return !item.isHidden
             }
         default: true
         }

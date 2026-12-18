@@ -38,10 +38,11 @@ enum AlbumsGlass {
 // MARK: Model
 
 /// What Albums shows: every album in a riffle, the artists in a list beside a riffle of the picked artist's albums, the
-/// songs that Muskey Player played last, the downloads that wait for Keep, or the recordings of the microphone. 1 to 5
-/// pick one, and Albums opens on the one that showed last.
+/// songs that Muskey Player played last, the downloads that wait for Keep, the recordings of the microphone, or the
+/// albums hidden from the others. 1 to 6 pick one, and Albums opens on the one that showed last. Hidden is a tab only
+/// while an album is hidden.
 enum LibraryView: String, CaseIterable, Identifiable {
-    case albums, artists, recents, downloads, recordings
+    case albums, artists, recents, downloads, recordings, hidden
 
     var id: String { rawValue }
 
@@ -52,6 +53,7 @@ enum LibraryView: String, CaseIterable, Identifiable {
         case .recents: "Recents"
         case .downloads: "Downloads"
         case .recordings: "Recordings"
+        case .hidden: "Hidden"
         }
     }
 
@@ -63,14 +65,18 @@ enum LibraryView: String, CaseIterable, Identifiable {
         case .recents: "3"
         case .downloads: "4"
         case .recordings: "5"
+        case .hidden: "6"
         }
     }
 
-    /// The next one for Tab, and the one before for Shift-Tab.
-    func next(_ by: Int) -> LibraryView {
-        let all = Self.allCases
-        return all[((all.firstIndex(of: self)! + by) % all.count + all.count) % all.count]
+    /// The next one of `tabs` for Tab, and the one before for Shift-Tab.
+    func next(_ by: Int, in tabs: [LibraryView] = allCases) -> LibraryView {
+        guard let at = tabs.firstIndex(of: self) else { return tabs.first ?? self }
+        return tabs[((at + by) % tabs.count + tabs.count) % tabs.count]
     }
+
+    /// The riffle shows albums of the music folders: in Albums, in Artists and in Hidden.
+    var albums: Bool { self == .albums || self == .artists || self == .hidden }
 }
 
 /// How Albums and Artists show the albums: a riffle of sleeves, or a grid of covers that scrolls. S switches it, as it
@@ -187,8 +193,17 @@ struct LibraryArtist: Identifiable, Equatable {
         case loading, noFolders, noSongs, ready
     }
 
-    /// Every album, by artist and then by title.
+    /// Every album that isn't hidden, by artist and then by title.
     @Published private(set) var albums: [MacAlbum] = []
+    /// The albums hidden on this Mac, newest first, which Hidden shows and the other views leave out.
+    @Published private(set) var hiddenAlbums: [MacAlbum] = []
+    /// Every album read, the hidden ones included.
+    private var allAlbums: [MacAlbum] = []
+    /// When each hidden album was hidden, by its id.
+    private var hiddenIDs = HiddenAlbums.all
+    /// Hidden albums whose songs a tag edit moved, by the path of a song after the edit, with when the album was hidden
+    /// and its id before the edit. The album that holds that song after the next read is hidden in its place.
+    private var hiddenMoves: [String: (time: Double, id: String)] = [:]
     /// The albums of the riffle: every album in the order picked, or the albums of the artist picked.
     @Published private(set) var shown: [MacAlbum] = []
     @Published private(set) var artists: [LibraryArtist] = []
@@ -295,10 +310,12 @@ struct LibraryArtist: Identifiable, Equatable {
         // A tag edit renames albums and moves songs, so the albums are read again, with the album that was edited in
         // front under its new name.
         tagsObserver = NotificationCenter.default.addObserver(forName: TagEditMac.changed, object: nil, queue: .main) { [weak self] note in
-            let moved = (note.object as? [TagEdit.Done])?.first?.to
+            let done = note.object as? [TagEdit.Done] ?? []
+            let moved = done.first?.to
             MainActor.assumeIsolated {
+                self?.keepHidden(done)
                 guard let self, self.isOpen else { return }
-                if let moved, self.view == .albums || self.view == .artists { self.revealing = moved.standardizedFileURL.path }
+                if let moved, self.view.albums { self.revealing = moved.standardizedFileURL.path }
                 self.log("albums: read again after a tag edit")
                 self.open()
             }
@@ -407,7 +424,7 @@ struct LibraryArtist: Identifiable, Equatable {
         guard let path = file?.standardizedFileURL.path ?? MacAlbums.album(named: album, artist: artist, titles: titles, in: albums)?.songs.first?.url.standardizedFileURL.path
         else { return log("albums: \(album) isn't in the library to show after Save") }
         revealing = path
-        if view == .recents || view == .downloads || view == .recordings { view = .albums } else { revealIfRead() }
+        if !view.albums { view = .albums } else { revealIfRead() }
         // An album that the library hasn't read yet shows once it is read.
         if revealing != nil, file != nil { open() }
     }
@@ -418,7 +435,7 @@ struct LibraryArtist: Identifiable, Equatable {
     /// another artist, or in Recents) leaves the library where it was. A turned cover of the same album stays turned,
     /// with the song that plays marked on it.
     func follow(_ url: URL) {
-        guard isOpen, view == .albums || view == .artists || view == .recordings else { return }
+        guard isOpen, view.albums || view == .recordings else { return }
         let path = url.standardizedFileURL.path
         // A song of another artist: Artists picks that artist, as a click on their record does, and then the album.
         var switched = false
@@ -433,6 +450,7 @@ struct LibraryArtist: Identifiable, Equatable {
             let place = switch view {
             case .albums: "Albums"
             case .recordings: "Recordings"
+            case .hidden: "Hidden"
             default: "this artist's albums"
             }
             return log("albums: the album that plays isn't in \(place), so the library stays")
@@ -474,7 +492,12 @@ struct LibraryArtist: Identifiable, Equatable {
     }
 
     private func revealIfRead() {
-        guard let path = revealing, view == .albums || view == .artists else { return }
+        guard let path = revealing, view.albums else { return }
+        // A hidden album shows in Hidden, and an album shown again in Albums.
+        if view != .artists, shownIndex(of: path) == nil {
+            if view == .albums, hiddenAlbums.contains(where: { Self.holds($0, path) }) { return view = .hidden }
+            if view == .hidden, albums.contains(where: { Self.holds($0, path) }) { return view = .albums }
+        }
         // Artists picks the album's artist first, which arranges the riffle and comes back here.
         if view == .artists, shownIndex(of: path) == nil,
            let album = albums.first(where: { Self.holds($0, path) }), Self.artistID(album) != artist {
@@ -500,12 +523,13 @@ struct LibraryArtist: Identifiable, Equatable {
 
     /// New albums keep the album in front where the flow stands still, and the new ones fill in around it.
     private func apply(_ grouped: [MacAlbum], pending: Int, noFolders: Bool) {
-        let changed = grouped.map(\.id) != albums.map(\.id)
+        let changed = grouped.map(\.id) != allAlbums.map(\.id)
         if pending < self.pending { covers.retryMissing() }
         self.pending = pending
         status = noFolders ? .noFolders : grouped.isEmpty ? (pending > 0 ? .loading : .noSongs) : .ready
-        guard changed || grouped != albums else { return }
-        albums = grouped
+        guard changed || grouped != allAlbums else { return }
+        allAlbums = grouped
+        moveHidden()
         // The genres of new artists, for the Smart order's albums like the music played lately.
         if changed {
             let artists = grouped.filter { !$0.untagged }.map(\.artist)
@@ -515,10 +539,67 @@ struct LibraryArtist: Identifiable, Equatable {
                 covers.retryShelves(shown, around: flow.front, riffles: riffles)
             }
         }
-        setArtists(Self.sorted(Self.artists(of: grouped), by: artistOrder))
-        arrange(switching: false)
-        if changed { log("albums: \(grouped.count) albums, \(artists.count) artists, \(pending) songs to read") }
+        splitHidden()
+        if changed { log("albums: \(grouped.count) albums, \(artists.count) artists, \(hiddenAlbums.count) hidden, \(pending) songs to read") }
         holdTurnForScreenshots()
+    }
+
+    /// The albums read, split into the ones that the views show and the hidden ones, with the artists of the first.
+    /// Hidden goes back to Albums once nothing is hidden: at once after Unhide Album, and after a read only once every
+    /// tag is read, since a hidden album can come with the tags of its songs.
+    private func splitHidden(unhid: Bool = false) {
+        let ids = hiddenIDs
+        let visible = ids.isEmpty ? allAlbums : allAlbums.filter { ids[$0.id] == nil }
+        let hidden = ids.isEmpty ? [] : allAlbums.filter { ids[$0.id] != nil }.sorted { ids[$0.id] ?? 0 > ids[$1.id] ?? 0 }
+        if visible != albums { albums = visible }
+        if hidden != hiddenAlbums { hiddenAlbums = hidden }
+        setArtists(Self.sorted(Self.artists(of: visible), by: artistOrder))
+        if view == .hidden, hidden.isEmpty, unhid || pending == 0 && status != .loading { return view = .albums }
+        arrange(switching: false)
+    }
+
+    /// The views that show as tabs: every one, with Hidden only while an album is hidden or while it shows.
+    var tabs: [LibraryView] {
+        hiddenAlbums.isEmpty && view != .hidden ? LibraryView.allCases.filter { $0 != .hidden } : LibraryView.allCases
+    }
+
+    /// Hide Album and Unhide Album on a sleeve. An album shown again comes to the front of Albums when it was the last
+    /// one in Hidden, and Hidden stays open on the next hidden album otherwise.
+    func setHidden(_ album: MacAlbum, _ hidden: Bool) {
+        HiddenAlbums.set(album.id, hidden: hidden)
+        hiddenIDs = HiddenAlbums.all
+        log("albums: \(album.title) \(hidden ? "hidden" : "shown again")")
+        if !hidden, !allAlbums.contains(where: { hiddenIDs[$0.id] != nil }) {
+            revealing = album.songs.first?.url.standardizedFileURL.path
+        }
+        splitHidden(unhid: !hidden)
+    }
+
+    /// The album hides an album of the music folders on this Mac.
+    func isHidden(_ album: MacAlbum) -> Bool { hiddenIDs[album.id] != nil }
+
+    /// A tag edit can give a hidden album another id, by its title or its artist, so the album that holds its songs
+    /// after the edit is hidden in its place once the albums are read again.
+    private func keepHidden(_ done: [TagEdit.Done]) {
+        guard !hiddenIDs.isEmpty else { return }
+        for edit in done {
+            let from = edit.from.standardizedFileURL.path
+            guard let album = hiddenAlbums.first(where: { Self.holds($0, from) }), let time = hiddenIDs[album.id] else { continue }
+            hiddenMoves[edit.to.standardizedFileURL.path] = (time, album.id)
+        }
+    }
+
+    private func moveHidden() {
+        guard !hiddenMoves.isEmpty else { return }
+        for (path, hidden) in hiddenMoves {
+            guard let album = allAlbums.first(where: { Self.holds($0, path) }) else { continue }
+            hiddenMoves[path] = nil
+            guard album.id != hidden.id else { continue }
+            if !allAlbums.contains(where: { $0.id == hidden.id }) { HiddenAlbums.set(hidden.id, hidden: false) }
+            HiddenAlbums.set(album.id, hidden: true, at: hidden.time)
+            log("albums: \(album.title) stays hidden after a tag edit")
+        }
+        hiddenIDs = HiddenAlbums.all
     }
 
     /// `--cover-flipped` holds the riffle's front cover turned over to its songs once the albums are read, and
@@ -539,12 +620,13 @@ struct LibraryArtist: Identifiable, Equatable {
     /// riffle that goes on isn't moved under the pointer.
     private func arrange(switching: Bool, fromTop: Bool = false) {
         defer { revealIfRead() }
-        // Recents has no riffle, and the album that was in front before it comes back after it. A recording in front
-        // isn't kept for Albums, and Recordings opens on the newest recording.
-        let front = frontAlbum.map { (id: $0.id, recording: RecordingShelf.isRecording($0)) }
-        if let front, !front.recording { keptFront = front.id }
-        let current = front.flatMap { $0.recording == (view == .recordings) ? $0.id : nil }
-        let frontID = fromTop ? nil : current ?? (switching && view != .recordings ? keptFront : nil)
+        // Recents has no riffle, and the album that was in front before it comes back after it. A recording or a hidden
+        // album in front isn't kept for Albums, and Recordings and Hidden open on the newest one.
+        let front = frontAlbum.map { (id: $0.id, shelf: shelf(of: $0)) }
+        let here = view == .recordings || view == .hidden ? view : .albums
+        if let front, front.shelf == .albums { keptFront = front.id }
+        let current = front.flatMap { $0.shelf == here ? $0.id : nil }
+        let frontID = fromTop ? nil : current ?? (switching && here == .albums ? keptFront : nil)
         if view == .artists, let id = pendingArtist, artists.contains(where: { $0.id == id }) {
             pendingArtist = nil
             artist = id
@@ -556,6 +638,7 @@ struct LibraryArtist: Identifiable, Equatable {
         case .albums: ordered()
         case .artists: artists.first { $0.id == artist }?.albums ?? []
         case .recordings: recordings
+        case .hidden: hiddenAlbums
         case .recents, .downloads: []
         }
         let changed = next.map(\.id) != shown.map(\.id)
@@ -573,6 +656,11 @@ struct LibraryArtist: Identifiable, Equatable {
         flow.unflip(unless: frontAlbum?.id)
         // The grid asks for its own covers, tile by tile.
         if riffles { covers.request(shown, around: flow.front) }
+    }
+
+    /// Where an album stands: in Recordings, in Hidden, or with the albums of Albums and Artists.
+    private func shelf(of album: MacAlbum) -> LibraryView {
+        RecordingShelf.isRecording(album) ? .recordings : isHidden(album) ? .hidden : .albums
     }
 
     /// The albums show in a riffle: in the riffle layout, and beside the grid of Artists, whose riffle stands upright.
@@ -760,7 +848,7 @@ struct LibraryArtist: Identifiable, Equatable {
     /// The front cover of a riffle turns over to its album's songs: in the row of the riffle layout with a swipe up or
     /// down, and in the upright riffle beside the grid of Artists with a swipe left or right. The grid of Albums has no
     /// riffle.
-    var turns: Bool { (view == .albums && layout == .riffle) || view == .artists }
+    var turns: Bool { ((view == .albums || view == .hidden) && layout == .riffle) || view == .artists }
 
     /// What a press or a swipe that starts at `p` on a stage of `layout` can do, as on the iPhone: turn the front cover
     /// over while the flow stands on it, turn the turned cover back from its heading, scroll or play the list under that
@@ -820,7 +908,7 @@ struct LibraryArtist: Identifiable, Equatable {
     }
 
     /// The grid of Albums lists the songs of the album picked in a column on its right.
-    var listsSongs: Bool { view == .albums && layout == .grid }
+    var listsSongs: Bool { (view == .albums || view == .hidden) && layout == .grid }
 
     /// The album whose songs show: on the back of the turned cover, or in the column beside the grid of Albums.
     var songsAlbum: MacAlbum? { listsSongs ? frontAlbum : flippedAlbum }
@@ -935,6 +1023,11 @@ struct LibraryArtist: Identifiable, Equatable {
             menu.addItem(.separator())
             menu.addItem(openIn)
         }
+        // A hidden album leaves Albums and Artists for Hidden, until it is shown again.
+        if !recording {
+            menu.addItem(.separator())
+            item(isHidden(album) ? "Unhide Album" : "Hide Album", #selector(CabinetMenuTarget.toggleHidden))
+        }
         menuShown(true)
         NSMenu.popUpContextMenu(menu, with: event, for: view)
         menuShown(false)
@@ -982,6 +1075,12 @@ private final class CabinetMenuTarget: NSObject {
     @objc func addToQueue() { MainActor.assumeIsolated { model?.queue(album, false) } }
     @objc func showInFinder() { NSWorkspace.shared.activateFileViewerSelecting(Array(album.urls.prefix(1))) }
     @objc func editTags() { MainActor.assumeIsolated { model?.editTags(album) } }
+    @objc func toggleHidden() {
+        MainActor.assumeIsolated {
+            guard let model else { return }
+            model.setHidden(album, !model.isHidden(album))
+        }
+    }
     @objc func toggleSync() {
         MainActor.assumeIsolated {
             guard let link = album.source, let folder = PlaylistSyncer.relativeFolder(of: album.songs.map(\.url)) else { return }
@@ -1699,7 +1798,7 @@ struct AlbumCabinetView<Recents: View>: View {
             case .loading, .ready:
                 if model.layout == .grid {
                     CabinetGridView(model: model, palette: palette)
-                } else if model.view == .albums {
+                } else if model.view != .artists {
                     CabinetStage(model: model, flow: model.flow, covers: model.covers, palette: palette, layout: CabinetLayout(width: AlbumsGlass.width))
                 } else {
                     HStack(spacing: 0) {
@@ -1746,6 +1845,8 @@ struct AlbumCabinetView<Recents: View>: View {
                 layoutSwitch
                 order(compact: compact)
             }
+            // Hidden albums are newest first, so they have no order.
+            if model.view == .hidden, !model.hiddenAlbums.isEmpty { layoutSwitch }
             // Recordings are always newest first, so they have no order.
             if model.view == .recordings, !model.recordings.isEmpty { layoutSwitch }
             if model.view == .downloads, downloads.count > 1 {
@@ -1792,14 +1893,15 @@ struct AlbumCabinetView<Recents: View>: View {
         case .downloads: downloads.count > 1
         case .recents: recentsCount > 0
         case .recordings: !model.recordings.isEmpty
+        case .hidden: !model.hiddenAlbums.isEmpty
         }
     }
 
-    /// Albums, Artists, Recents, Downloads and Recordings, with the one that shows filled in. Compact, they keep less
-    /// space around their names.
+    /// Albums, Artists, Recents, Downloads, Recordings and Hidden, with the one that shows filled in. Compact, they keep
+    /// less space around their names.
     private func tabs(compact: Bool) -> some View {
         HStack(spacing: 2) {
-            ForEach(LibraryView.allCases) { view in
+            ForEach(model.tabs) { view in
                 let on = model.view == view
                 Button { model.view = view } label: {
                     HStack(spacing: 5) {
@@ -1901,6 +2003,8 @@ struct AlbumCabinetView<Recents: View>: View {
             return downloads.count == 0 ? nil : count(downloads.count, "download", "downloads")
         case .recordings:
             return model.recordings.isEmpty ? nil : count(model.recordings.count, "recording", "recordings")
+        case .hidden:
+            return model.hiddenAlbums.isEmpty ? nil : count(model.hiddenAlbums.count, "album", "albums")
         case .albums, .artists:
             if model.pending > 0 { return "Reading \(count(model.pending, "song", "songs"))" }
             guard model.status == .ready else { return nil }
@@ -1954,14 +2058,16 @@ struct AlbumCabinetView<Recents: View>: View {
             case .recordings:
                 hint(["↩"], "play")
                 riffle
-            case .albums where model.layout == .grid:
+            case .hidden where model.hiddenAlbums.isEmpty:
+                EmptyView()
+            case .albums where model.layout == .grid, .hidden where model.layout == .grid:
                 hint(["↩"], "play")
                 hint(["⌥", "↑", "↓"], "song")
             case .artists where model.layout == .grid:
                 hint(["⌥", "↑", "↓"], "album")
                 hint(["↩"], "play")
                 turn(sideways: true)
-            case .albums:
+            case .albums, .hidden:
                 hint(["↩"], "play")
                 riffle
                 turn(sideways: false)
@@ -3961,6 +4067,7 @@ final class CabinetInputView: NSView {
         ("artists-flipped", 1, true, .ready, .artists, .artist),
         ("artists-grid-flipped", 3, true, .ready, .artists, .artist), ("artists-grid-flipping", 3, true, .ready, .artists, .artist),
         ("artists-grid-initials", 0, true, .ready, .artists, .artist),
+        ("hidden", 1, true, .ready, .hidden, .artist), ("hidden-grid", 1, true, .ready, .hidden, .artist),
     ]
     // The front cover turned over to its songs, or held part of the way, as `--cover-flipped` holds it in the window.
     let turned = ["flipped": 1.0, "flipping": 0.4, "flipped-nocover": 1, "flipped-picked": 1, "artists-flipped": 1, "artists-grid-flipped": 1,
@@ -3996,6 +4103,10 @@ final class CabinetInputView: NSView {
                 if order != model.order { model.setOrder(order) }
                 model.setArtistOrder(name == "artists-plays" ? .plays : name == "artists-albums" ? .albums : .name)
                 let shown = counts[name].map { Array(albums.prefix($0)) } ?? albums
+                // Three albums hidden, the last one newest, for Hidden and its tab.
+                if name.hasPrefix("hidden") {
+                    model.previewHidden(Dictionary(uniqueKeysWithValues: shown.suffix(3).enumerated().map { ($0.element.id, Double($0.offset)) }))
+                }
                 model.preview(albums: status == .ready ? shown : [], status: status)
                 if view == .artists { model.selectArtist(picked[name] ?? "mira vale") }
                 if covered {
@@ -4073,6 +4184,11 @@ extension AlbumCabinetModel {
         // A preview stands for an open library, which Jump to moves.
         isOpen = true
         apply(albums, pending: 0, noFolders: status == .noFolders)
+    }
+
+    /// Hidden albums for renders, which aren't kept.
+    func previewHidden(_ ids: [String: Double]) {
+        hiddenIDs = ids
     }
 
     /// A view for renders, which isn't remembered for the next launch.

@@ -14,6 +14,54 @@ enum CabinetTurnSelfTest {
         songsColumn(report: report)
         gridReveal(report: report)
         saved(report: report)
+        hidden(report: report)
+    }
+
+    /// Hide Album moves an album from Albums and Artists to the Hidden tab, newest first, which shows as a tab only while
+    /// an album is hidden. Unhiding the last one brings it to the front of Albums.
+    @MainActor private static func hidden(report: (Bool, String) -> Void) {
+        let kept = HiddenAlbums.defaults
+        let suite = "com.lowtechguys.Muskey.hidden-selftest"
+        HiddenAlbums.defaults = UserDefaults(suiteName: suite) ?? kept
+        HiddenAlbums.defaults.removePersistentDomain(forName: suite)
+        defer {
+            HiddenAlbums.defaults.removePersistentDomain(forName: suite)
+            HiddenAlbums.defaults = kept
+        }
+        let albums = made(by: "Kite", 4) + made(by: "Lune", 3)
+        let model = AlbumCabinetModel()
+        model.previewView(.albums)
+        model.layout = .riffle
+        model.preview(albums: albums, status: .ready)
+        model.setOrder(.artist)
+        model.flow.jump(to: 1)
+        report(!model.tabs.contains(.hidden), "hidden: no Hidden tab while nothing is hidden")
+
+        model.setHidden(albums[1], true)
+        report(model.albums.count == 6 && model.hiddenAlbums.map(\.id) == [albums[1].id] && model.tabs.contains(.hidden),
+               "hidden: Hide Album moves the album to Hidden and shows its tab (\(model.albums.count) albums, \(model.hiddenAlbums.count) hidden)")
+        report(model.frontAlbum?.id == albums[2].id, "hidden: the next album comes to the front (\(model.frontAlbum?.title ?? "none"))")
+        report(!model.artists.flatMap(\.albums).contains { $0.id == albums[1].id }, "hidden: Artists leaves the hidden album out")
+        model.setHidden(albums[4], true)
+        report(model.hiddenAlbums.map(\.id) == [albums[4].id, albums[1].id], "hidden: the album hidden last comes first")
+
+        model.view = .hidden
+        report(model.shown.map(\.id) == model.hiddenAlbums.map(\.id) && model.frontAlbum?.id == albums[4].id,
+               "hidden: Hidden opens on the album hidden last (\(model.frontAlbum?.title ?? "none"))")
+        report(LibraryView.hidden.next(1, in: model.tabs) == .albums && LibraryView.albums.next(-1, in: model.tabs) == .hidden,
+               "hidden: Tab goes from Hidden to Albums, and Shift-Tab back")
+        model.setHidden(albums[4], false)
+        report(model.view == .hidden && model.shown.map(\.id) == [albums[1].id], "hidden: Unhide Album leaves Hidden open on the other hidden album")
+        model.setHidden(albums[1], false)
+        report(model.view == .albums && model.frontAlbum?.id == albums[1].id && !model.tabs.contains(.hidden),
+               "hidden: unhiding the last album brings it to the front of Albums and takes the tab away (\(model.view.title), \(model.frontAlbum?.title ?? "none"))")
+
+        model.setHidden(albums[5], true)
+        model.flow.jump(to: 0)
+        model.reveal(albums[5].urls[0])
+        report(model.view == .hidden && model.frontAlbum?.id == albums[5].id,
+               "hidden: Show in Library of a song of a hidden album opens Hidden on it (\(model.view.title), \(model.frontAlbum?.title ?? "none"))")
+        model.closed()
     }
 
     /// Jump to, Show in Library and a song played elsewhere pick the album or the artist in the grids, and count a
