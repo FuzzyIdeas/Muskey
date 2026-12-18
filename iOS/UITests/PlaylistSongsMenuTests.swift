@@ -24,13 +24,20 @@ final class PlaylistSongsMenuTests: SongsFaceTestCase {
         XCTAssertTrue(poll(2) { !count.exists })
     }
 
-    /// An album that isn't a playlist offers no Take Out of Playlist.
+    /// An album that isn't a playlist offers no Take Out of Playlist, in the menu or in the bar of Select, which has Add
+    /// to Playlist and Move to Playlist.
     func testAnAlbumThatIsntAPlaylistHasNoTakeOut() {
         launch("songs", ["--playlist-sync=off", "--album-view=grid"])
         openAlbum("Low Tide")
         reveal(app.buttons["album.Northbound"]).press(forDuration: 0.8)
         XCTAssertTrue(app.buttons["Edit Song"].appears(within: 3))
         XCTAssertFalse(app.buttons["Take Out of Playlist"].exists)
+        app.buttons["Select"].tap()
+        XCTAssertTrue(app.staticTexts["select-count"].appears(within: 3))
+        XCTAssertTrue(app.buttons["select-add"].exists)
+        XCTAssertTrue(app.buttons["select-move"].exists)
+        XCTAssertFalse(app.buttons["select-take-out"].exists)
+        shot("playlist-select-not-playlist")
     }
 }
 
