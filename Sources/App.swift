@@ -5024,6 +5024,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WebRemote.shared.volume = { [weak self] stem, volume in self?.setStemVolume(stem, (volume * 100).rounded() / 100) }
         WebRemote.shared.phoneStems = { [weak self] in self?.fadeForPhone = true }
         WebRemote.shared.scaleBPM = { [weak self] in self?.remoteScaleBPM(up: $0) }
+        WebRemote.shared.playingFile = { [weak self] in self.flatMap { $0.playsInFilePlayer ? $0.filePlayer.current?.path : nil } }
         WebRemote.shared.waveform = { [weak self] in self?.model.wave.waveform }
         WebRemote.shared.waveLanes = { [weak self] in self?.remoteLanes($0) ?? [] }
         WebRemote.shared.known = { [weak self] songs in songs.map { self?.knownSong($0) } }
@@ -5301,8 +5302,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // and a seek is heard only that much later.
             position: (pitch.stemsDelay < 0.5 ? seeked : nil) ?? heardPosition(track), duration: track?.duration,
             seekable: model.seekable, mac: Self.macName,
-            mutedStems: model.stemsMuted.map { $0.name.lowercased() }.sorted(),
-            stemVolumes: Dictionary(uniqueKeysWithValues: model.stemVolumes.map { ($0.key.name.lowercased(), $0.value) }),
+            // Only the stems that the HUD shows: a finer stem of the accurate separation can wait muted for its stems.
+            mutedStems: model.stemsMuted.filter { Stem.shown.contains($0) }.map { $0.name.lowercased() }.sorted(),
+            stemVolumes: Dictionary(uniqueKeysWithValues: model.stemVolumes.filter { Stem.shown.contains($0.key) }.map { ($0.key.name.lowercased(), $0.value) }),
+            stems: Stem.playingAccurate?.map { $0.name.lowercased() },
             separating: remoteSeparating(),
             hasNext: playsInFilePlayer ? filePlayer.hasNext : nil, hasPrevious: playsInFilePlayer ? filePlayer.hasPrevious : nil,
             recordingDenied: AudioCapturePermission.status == .denied ? true : nil,
@@ -5660,9 +5663,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 said.append("looping \(clock(start)) to \(clock(end))")
             }
         }
-        if let playing = request.stems ?? request.mute.map({ muted in muskeyStemNames.filter { !muted.contains($0) } }) {
-            let muted = Set(Stem.allCases.filter { !playing.contains($0.name.lowercased()) })
-            setStems(muted)
+        if request.stems != nil || request.mute != nil {
+            setStems(Stem.muted(playing: request.stems, mute: request.mute, shown: Stem.shown))
             said.append(request.stems != nil ? "only \(request.stems!.joined(separator: ", "))" : "without \(request.mute!.joined(separator: ", "))")
         }
         if let name = request.notes {

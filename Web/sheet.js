@@ -19,8 +19,12 @@
     const trunc = Math.trunc;
     const numeric = (a, b) => a - b;
 
-    const STEMS = ["bass", "drums", "other", "vocals", "guitar", "piano", "winds"];
-    const STEM_NAMES = { bass: "Bass", drums: "Drums", other: "Other", vocals: "Vocals", guitar: "Guitar", piano: "Piano", winds: "Winds" };
+    // The live stems, then the finer stems of the Mac's accurate separation.
+    const STEMS = ["bass", "drums", "other", "vocals", "guitar", "piano", "winds", "acoustic guitar", "electric guitar", "keys", "strings", "mallets", "sitar", "effects"];
+    const STEM_NAMES = {
+        bass: "Bass", drums: "Drums", other: "Other", vocals: "Vocals", guitar: "Guitar", piano: "Piano", winds: "Winds",
+        "acoustic guitar": "Acoustic guitar", "electric guitar": "Electric guitar", keys: "Keys", strings: "Strings", mallets: "Mallets", sitar: "Sitar", effects: "Effects",
+    };
     const VIEWS = ["tab", "sheet", "roll"];
     const VIEW_NAMES = { tab: "Tab", sheet: "Sheet", roll: "Piano roll" };
 
@@ -30,12 +34,15 @@
         return STEMS.includes(lower) ? lower : "bass";
     }
 
-    const hasTab = (stem) => stem === "bass" || stem === "guitar";
+    /** The guitars of either separation, written an octave above where they sound, as the bass is. */
+    const isGuitar = (stem) => stem === "guitar" || stem === "acoustic guitar" || stem === "electric guitar";
+    /** The fretted instruments, which get tab with the standard tuning of a guitar or a four-string bass. */
+    const hasTab = (stem) => stem === "bass" || isGuitar(stem) || stem === "sitar";
 
     /** `NotesView.preferred(for:)`. */
     function preferredView(stem) {
         if (hasTab(stem)) return "tab";
-        if (stem === "piano" || stem === "vocals" || stem === "winds") return "sheet";
+        if (["piano", "vocals", "winds", "keys", "strings", "mallets"].includes(stem)) return "sheet";
         return "roll";
     }
 
@@ -491,7 +498,7 @@
             this.grand = score.stem === "piano";
             const pitches = score.notes.filter((note) => !note.drum).map((note) => note.pitch).sort(numeric);
             const median = pitches.length ? pitches[trunc(pitches.length / 2)] : 60;
-            this.bassClef = score.stem === "bass" || (score.stem !== "guitar" && median < 55);
+            this.bassClef = score.stem === "bass" || (!isGuitar(score.stem) && median < 55);
             let low = pitches.length ? pitches[0] : 48;
             let high = pitches.length ? pitches[pitches.length - 1] : 72;
             low -= 1;
@@ -918,7 +925,7 @@
 
         /** Guitar and bass are written an octave above where they sound. */
         get lift() {
-            return hasTab(this.score.stem) ? 12 : 0;
+            return this.score.stem === "bass" || isGuitar(this.score.stem) ? 12 : 0;
         }
 
         /** The notes of a bar's onset that go on the staff at `index`: the piano splits them at middle C. */

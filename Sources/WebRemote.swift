@@ -55,6 +55,8 @@ struct WebNotes: Encodable {
     /// Double time or half time in the phone's tempo menu doubles or halves the tempo shown for the song that plays.
     /// Answers the tempo shown from then on, or nil without a tempo.
     var scaleBPM: (Bool) -> Double? = { _ in nil }
+    /// The file that Muskey Player plays, which Run More Accurate Stem Separation on the page separates. Set by the app.
+    var playingFile: () -> String? = { nil }
     /// The waveform of the song that plays, as the HUD draws it.
     var waveform: () -> SongWaveform? = { nil }
     /// The instruments whose rows of levels the phone gets, from the rows of the waveform's stems.
@@ -124,6 +126,9 @@ struct WebNotes: Encodable {
         var mutedStems: [String] = []
         /// The volumes of the instruments that don't play at 100%, by their names in lowercase, from 0 to 1.5.
         var stemVolumes: [String: Double] = [:]
+        /// The instruments that the HUD shows while the song in Muskey Player plays from the stems of the accurate
+        /// separation, by their names in lowercase, like `acoustic guitar`. Nil while the live stems play.
+        var stems: [String]?
         /// How far the Mac separated the song that plays, from 0 to 1, while it separates it. Nil otherwise.
         var separating: Double?
         /// Muskey Player has a song after or before the one that plays in its list. Nil for another player, whose list
@@ -227,7 +232,7 @@ struct WebNotes: Encodable {
 
         enum CodingKeys: CodingKey {
             case title, artist, app, playing, listening, key, shift, relative, bpm, speed, cover, muted, relativeKeys, song, position, duration,
-                 seekable, mac, mutedStems, stemVolumes, separating, hasNext, hasPrevious, listeners, loop, mic, recording, wave, source, sourceApp, rewinds, rewindAgo, rewindSoon,
+                 seekable, mac, mutedStems, stemVolumes, stems, separating, hasNext, hasPrevious, listeners, loop, mic, recording, wave, source, sourceApp, rewinds, rewindAgo, rewindSoon,
                  keepKey, keepTempo, keepInstruments
         }
     }
@@ -247,7 +252,13 @@ struct WebNotes: Encodable {
         "wand.and.sparkles",
         // The key's menu on the ring.
         "arrow.up", "arrow.down", "arrow.left.arrow.right",
+        // The finer stems of the accurate separation, as the iPhone app draws them.
+        "pianokeys.inverse", "tuningfork", "bell.fill", "sparkles",
     ]
+
+    /// The instruments that the page may name: the live stems and the finer stems of the accurate separation, which
+    /// the HUD shows while the song in Muskey Player plays from them.
+    nonisolated static let stemNames = Set(Stem.allCases.map { $0.name.lowercased() })
 
     /// The icon of a running app, 96 pixels square. Only running apps, so the page can't ask what else is installed.
     @MainActor static func appIconPNG(_ bundleID: String) -> Data? {
@@ -633,7 +644,7 @@ struct WebNotes: Encodable {
             guard let action = try? JSONDecoder().decode(WebLive.self, from: request.body) else { return .text("Unreadable request", status: 400) }
             if let key = action.key, Int(key) == nil, key.range(of: #"^[A-G](#|b)?m?$"#, options: .regularExpression) == nil { return .text("Wrong key", status: 400) }
             if let speed = action.speed, !(0.5 ... 1.5).contains(speed) { return .text("Wrong speed", status: 400) }
-            if let stems = action.stems, !stems.allSatisfy(muskeyStemNames.contains) { return .text("Wrong instruments", status: 400) }
+            if let stems = action.stems, !stems.allSatisfy(stemNames.contains) { return .text("Wrong instruments", status: 400) }
             if action.stems != nil { await MainActor.run { shared.phoneStems() } }
             var play = CLIRequest(command: .play, headless: WebRemote.headless)
             play.key = action.key
@@ -895,14 +906,21 @@ struct WebNotes: Encodable {
             return json(await Self.namingSong(status))
         case "api/accurate" where request.method == "POST" && parts.count == 2:
             // Starts the accurate separation of a song of the folders, or of a song that the iPhone sent with
-            // `x-muskey-keep: accurate`. It runs in a process of its own on the Mac, one song at a time.
+            // `x-muskey-keep: accurate`, or for the web remote, of the song that Muskey Player plays (`playing`, its ID
+            // in the state). It runs in a process of its own on the Mac, one song at a time.
             guard await MainActor.run(body: { AccurateModel.installed && AccurateModel.supported }) else {
                 return .text("The Mac doesn't have the accurate separation model", status: 503)
             }
             guard let body = try? JSONDecoder().decode([String: String].self, from: request.body) else { return .text("Unreadable request", status: 400) }
             let song = body["song"], hash = Self.separationHash(body["hash"])
             let path: String?
-            if let song {
+            if let playing = body["playing"] {
+                // The song that the page showed when Run was tapped, which may have moved on since.
+                guard let file = await MainActor.run(body: { shared.playingFile() }), await shared.songID(file: file) == playing else {
+                    return .text("The song no longer plays on the Mac", status: 404)
+                }
+                path = file
+            } else if let song {
                 path = await shared.libraryFile(song)
             } else if let hash {
                 path = Self.separationUpload(hash)?.path
@@ -1403,8 +1421,10 @@ struct WebNotes: Encodable {
             let error: String?
             /// The song's file on the Mac, which only names the song.
             var path: String?
+            /// The job separates the song that Muskey Player plays, which the web remote shows.
+            var playing: Bool?
 
-            private enum CodingKeys: String, CodingKey { case song, hash, name, state, progress, secondsLeft, started, error }
+            private enum CodingKeys: String, CodingKey { case song, hash, name, state, progress, secondsLeft, started, error, playing }
         }
 
         let installed: Bool
@@ -1415,10 +1435,11 @@ struct WebNotes: Encodable {
 
     @MainActor private static func accurateStatus(error: String? = nil) -> WebAccurate {
         let accurate = AccurateSeparation.shared
+        let playing = shared.playingFile()
         let job = accurate.job.map { job in
             WebAccurate.Job(song: job.song, hash: job.hash, name: job.name, state: job.state.rawValue,
                             progress: job.state == .done ? 1 : accurate.fraction, secondsLeft: accurate.secondsLeft,
-                            started: job.started.timeIntervalSince1970, error: job.error, path: job.path)
+                            started: job.started.timeIntervalSince1970, error: job.error, path: job.path, playing: job.path == playing ? true : nil)
         }
         return WebAccurate(installed: AccurateModel.installed && AccurateModel.supported, secondsPerSecond: AccurateSeparation.secondsPerSecond, job: job, error: error)
     }
@@ -1430,13 +1451,14 @@ struct WebNotes: Encodable {
         if let url = StemsCache.accurateURL(for: path), FileManager.default.fileExists(atPath: url.path) {
             var status = accurateStatus()
             status.job = WebAccurate.Job(song: song, hash: hash, name: name, state: "done", progress: 1, secondsLeft: nil,
-                                         started: Date().timeIntervalSince1970, error: nil, path: path)
+                                         started: Date().timeIntervalSince1970, error: nil, path: path,
+                                         playing: path == shared.playingFile() ? true : nil)
             return (status, false)
         }
         if accurate.running {
             return accurate.path == path ? (accurateStatus(), false) : (accurateStatus(error: "busy"), true)
         }
-        log.info("remote: the iPhone starts an accurate separation")
+        log.info("remote: a phone starts an accurate separation")
         accurate.start(path, name: name, song: song, hash: hash)
         return (accurateStatus(), false)
     }
@@ -2053,11 +2075,11 @@ struct WebNotes: Encodable {
 
     private func run(_ action: WebAction, write: Bool) async -> WebResponse {
         if let key = action.key, Int(key) == nil || abs(Int(key) ?? 0) > 12 { return .text("Wrong key", status: 400) }
-        if let stems = action.stems, !stems.allSatisfy(muskeyStemNames.contains) { return .text("Wrong instruments", status: 400) }
+        if let stems = action.stems, !stems.allSatisfy(Self.stemNames.contains) { return .text("Wrong instruments", status: 400) }
         if let speed = action.speed, !(0.5 ... 1.5).contains(speed) { return .text("Wrong speed", status: 400) }
         if let from = action.from, let to = action.to, to <= from { return Self.json(WebJob(CLIResponse(error: "The part ends before it starts", done: true))) }
         if (action.from ?? 0) < 0 || (action.to ?? 1) <= 0 { return .text("Wrong part", status: 400) }
-        if let notes = action.notes, notes != "auto", !muskeyStemNames.contains(notes) || notes == "drums" { return .text("Wrong instrument", status: 400) }
+        if let notes = action.notes, notes != "auto", !Self.stemNames.contains(notes) || notes == "drums" { return .text("Wrong instrument", status: 400) }
         guard let item = await item(action.song) else { return Self.json(WebJob(CLIResponse(error: "That song is no longer on the Mac", done: true))) }
         var request = CLIRequest(command: write ? .write : .play, headless: WebRemote.headless)
         // A link plays from its download, which Muskey Player keeps in the cache.

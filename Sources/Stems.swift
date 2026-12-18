@@ -67,6 +67,25 @@ enum Stem: Int, CaseIterable, Sendable {
         return StemModel.isInstalled(.winds) ? [.vocals, .drums, .bass, .guitar, .piano, .winds, .other]
             : [.vocals, .drums, .bass, .guitar, .piano, .other]
     }
+
+    /// The stems that a request of the `muskey` tool or of the web remote mutes, by the names in lowercase of the stems
+    /// that play (`playing`) or of those that don't (`mute`), with `shown` the stems that the HUD shows for the song.
+    /// The names of the shown stems mean those stems, so Other of the accurate separation is only what its model leaves
+    /// out. A live stem that isn't shown, like the guitar while the accurate stems play, stands for its finer stems. A
+    /// finer stem that isn't shown, like the acoustic guitar while the live stems play, mutes with its live stem, so it
+    /// stays muted once the accurate stems arrive, and a live stem that isn't shown is never muted out of sight.
+    static func muted(playing: [String]?, mute: [String]?, shown: [Stem]) -> Set<Stem> {
+        let names = Set((playing ?? mute ?? []).map { $0.lowercased() })
+        func listed(_ stem: Stem) -> Bool {
+            if names.contains(stem.name.lowercased()) { return true }
+            return stem.parent != stem && !shown.contains(stem.parent) && names.contains(stem.parent.name.lowercased())
+        }
+        func off(_ stem: Stem) -> Bool { playing != nil ? !listed(stem) : listed(stem) }
+        return Set(allCases.filter { stem in
+            if shown.contains(stem) { return off(stem) }
+            return stem.parent != stem && shown.contains(stem.parent) && off(stem.parent)
+        })
+    }
 }
 
 /// STFT and inverse STFT the way `torch.stft` and `torch.istft` work with `center=True`: the signal is padded by

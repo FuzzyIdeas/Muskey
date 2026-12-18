@@ -1027,7 +1027,7 @@ html[data-song-title="cover"] .record .spindle { display: none; }
 .dock-gestures { display: flex; align-items: center; justify-content: center; gap: 7px; height: 40px; font-size: 14px; font-weight: 650; color: var(--muted); }
 .dock-gestures .icon { width: 16px; height: 16px; }
 .sec { display: grid; gap: 8px; }
-.sec-head { display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 0 2px; }
+.sec-head { display: flex; align-items: center; justify-content: space-between; min-width: 0; min-height: 30px; padding: 0 2px; }
 .sec-label { font-size: 13px; font-weight: 650; color: color-mix(in srgb, var(--muted) 80%, transparent); }
 /* Lock Key, Lock Tempo and Lock Instruments: a capsule with a lock, red while the next songs get the change */
 .keep { position: relative; display: inline-flex; align-items: center; gap: 4px; flex: none; height: 24px; padding: 0 9px; border-radius: 12px; corner-shape: round; background: var(--fill); color: var(--muted); font-size: 13px; font-weight: 700; white-space: nowrap; }
@@ -1076,6 +1076,9 @@ html[data-song-title="cover"] .record .spindle { display: none; }
 
 /* Instruments, as the HUD's circles with a volume ring like its halo: a tap mutes, a slide up or down sets the volume */
 .stems { display: flex; justify-content: space-between; }
+/* More than seven instruments, from the Mac's accurate separation: two rows of equal columns, the second one centred. */
+.stems.rows { flex-wrap: wrap; justify-content: center; row-gap: 8px; }
+.stems.rows .stem { width: calc(100% / var(--columns, 7)); }
 .stem { display: grid; justify-items: center; gap: 3px; width: 48px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .stem .vbox { position: relative; width: 48px; height: 48px; display: grid; place-items: center; }
 .stem .vring { position: absolute; inset: 0; overflow: visible; }
@@ -1121,6 +1124,35 @@ html[data-song-title="cover"] .record .spindle { display: none; }
 .separating .label { position: relative; display: block; text-align: center; line-height: 22px; font-size: 11px; font-weight: 700; color: var(--honey-text); }
 @keyframes calm-pulse { from { opacity: 0.55; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .separating .fill { animation: none; } }
+/* Run More Accurate Stem Separation: the Instruments name opens its menu, and the head shows how the separation goes,
+   as a bar with Stop, or as a dot with red words and Retry. */
+.sec-label[hidden], .sec-name[hidden] { display: none; }
+.sec-name { position: relative; display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.sec-name::before { content: ""; position: absolute; inset: -8px -6px; }
+.sec-name .icon { width: 8px; height: 8px; color: color-mix(in srgb, var(--muted) 60%, transparent); }
+.accurate { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; margin: 0 10px; }
+.accurate[hidden] { display: none; }
+.accurate .separating { min-width: 0; margin: 0; }
+.accurate .separating .label { overflow: hidden; white-space: nowrap; padding: 0 6px; font-variant-numeric: tabular-nums; }
+.accurate-stop, .accurate-retry { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; height: 22px; border-radius: 11px; }
+.accurate-stop::before, .accurate-retry::before { content: ""; position: absolute; inset: -10px 0; }
+.accurate-stop { width: 30px; background: var(--fill); color: var(--ink); }
+.accurate-retry { gap: 4px; padding: 0 8px; background: var(--red-tint); color: var(--red-text); font-size: 11px; font-weight: 700; white-space: nowrap; }
+.accurate-stop .icon, .accurate-retry .icon { width: 9px; height: 9px; }
+.accurate-status { display: flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; color: var(--red-text); font-size: 11px; font-weight: 700; }
+.accurate-status .dot { flex: none; width: 6px; height: 6px; border-radius: 3px; background: currentColor; }
+.accurate-status .text { min-width: 0; overflow: hidden; white-space: nowrap; }
+
+/* The question before a long job on the Mac, as an alert in the middle of the screen */
+.alert { width: min(300px, calc(100vw - 48px)); max-width: none; padding: 20px 16px 16px; border: 0.5px solid var(--card-line); border-radius: 22px; background: var(--card); color: var(--ink); box-shadow: 0 12px 36px rgb(0 0 0 / 0.18); text-align: center; }
+.alert::backdrop { background: rgb(0 0 0 / 0.32); }
+/* The alert itself takes the focus when it opens, so neither button looks chosen before a tap. */
+.alert:focus-visible { outline: none; }
+.alert-title { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.25; }
+.alert-message { margin: 6px 0 18px; font-size: 14px; line-height: 1.35; color: var(--muted); }
+.alert-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.alert-buttons button { min-height: 44px; border-radius: 22px; background: var(--fill); font-size: 16px; font-weight: 600; }
+.alert-buttons .alert-default { background: var(--honey); color: var(--honey-ink); font-weight: 700; }
 @media (prefers-color-scheme: dark) {
     .stem .disc { --tone: var(--tone-dark); color: oklch(0.97 0.015 var(--hue)); }
     .stem .arc { stroke: var(--ring-dark); }

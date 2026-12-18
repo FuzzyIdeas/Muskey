@@ -681,9 +681,13 @@ extension DetectedKey {
         if let key = request.key {
             changes.semitones = try await semitones(for: key, file: file, duration: part.seconds, job: job, songKey: songKey).semitones
         }
-        if let playing = request.stems ?? request.mute.map({ muted in muskeyStemNames.filter { !muted.contains($0) } }) {
+        if request.stems != nil || request.mute != nil {
             guard StemModel.installed else { throw Failure("the separation model is not installed. Install it in Settings > Instruments and vocals") }
-            changes.stemGains = Stem.allCases.map { playing.contains($0.name.lowercased()) || playing.contains($0.parent.name.lowercased()) ? 1 : 0 }
+            // The names mean the stems as the HUD shows them for the song: its accurate stems when it has them, which
+            // the save mixes then.
+            let shown = StemsCache.openAccurate(for: file.path).map(AppDelegate.audibleStems) ?? Stem.live
+            let muted = Stem.muted(playing: request.stems, mute: request.mute, shown: shown)
+            changes.stemGains = Stem.allCases.map { muted.contains($0) ? 0 : 1 }
         }
         // A recording from the microphone keeps only the parts used for the key, and is saved whole when none is.
         if let parts = RecordingStore.analysis(forSong: file.path)?.regions(), !parts.isEmpty { changes.parts = parts }

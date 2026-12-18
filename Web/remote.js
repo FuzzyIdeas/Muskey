@@ -275,7 +275,7 @@
     marqueeLines(document).forEach(watchMarquee);
 
     // The stems in the order of the HUD, with its symbols, and the tone of each orb in OKLCH in dark and light mode, as
-    // in the iPhone app and the Mac HUD.
+    // in the iPhone app and the Mac HUD. `label` goes under a circle, and `full` names the instrument everywhere else.
     const STEMS = [
         { name: "bass", label: "Bass", symbol: "hifispeaker.fill", dark: [0.515, 0.217, 42.7], light: [0.865, 0.1996, 42.7] },
         { name: "drums", label: "Drums", symbol: "metronome.fill", dark: [0.61, 0.126, 36], light: [0.96, 0.1159, 36] },
@@ -284,7 +284,36 @@
         { name: "vocals", label: "Vocals", symbol: "music.mic", dark: [0.68, 0.193, 7.5], light: [1, 0.1776, 7.5] },
         { name: "winds", label: "Winds", symbol: "wind", dark: [0.53, 0.152, 95.2], light: [0.88, 0.1398, 95.2] },
         { name: "other", label: "Other", symbol: "music.quarternote.3", dark: [0.56, 0.043, 7.5], light: [0.91, 0.0396, 7.5] },
-    ].map((stem) => ({ ...stem, hue: stem.dark[2] }));
+    ].map((stem) => ({ full: stem.label, ...stem, hue: stem.dark[2] }));
+
+    // The finer stems of the Mac's accurate separation, with the names, symbols and tones of the iPhone app: hues between
+    // the ones above, close to the stem that each one splits. Under its circle, a guitar's symbol already says which
+    // instrument it is.
+    const FINER_STEMS = [
+        { name: "acoustic guitar", label: "Acoustic", full: "Acoustic guitar", symbol: "guitars", dark: [0.52, 0.12, 140], light: [0.87, 0.11, 140] },
+        { name: "electric guitar", label: "Electric", full: "Electric guitar", symbol: "guitars.fill", dark: [0.49, 0.136, 119.2], light: [0.84, 0.1251, 119.2] },
+        { name: "keys", label: "Keys", symbol: "pianokeys.inverse", dark: [0.45, 0.13, 300], light: [0.8, 0.12, 300] },
+        { name: "strings", label: "Strings", symbol: "tuningfork", dark: [0.52, 0.11, 65], light: [0.87, 0.1, 65] },
+        { name: "mallets", label: "Mallets", symbol: "bell.fill", dark: [0.55, 0.1, 205], light: [0.9, 0.09, 205] },
+        { name: "sitar", label: "Sitar", symbol: "music.note", dark: [0.52, 0.11, 165], light: [0.87, 0.1, 165] },
+        { name: "effects", label: "Effects", symbol: "sparkles", dark: [0.5, 0.1, 245], light: [0.85, 0.09, 245] },
+    ].map((stem) => ({ full: stem.label, ...stem, hue: stem.dark[2] }));
+    const ALL_STEMS = [...STEMS, ...FINER_STEMS];
+    const stemNamed = (name) => ALL_STEMS.find((stem) => stem.name === name);
+
+    /** The accurate stems in the row's order, as in the iPhone app: each finer stem in the place of the live stem that it
+     * splits, with Other last. */
+    const ACCURATE_ORDER = ["bass", "drums", "acoustic guitar", "electric guitar", "piano", "vocals", "winds", "keys", "strings", "mallets", "sitar", "effects", "other"];
+
+    /** The instruments of the row: the accurate stems that the Mac's HUD shows while the song plays from them, or the
+     * live stems. */
+    function shownStems() {
+        const accurate = state?.stems;
+        return Array.isArray(accurate) ? ACCURATE_ORDER.filter((name) => accurate.includes(name)).map(stemNamed) : STEMS;
+    }
+
+    /** The instruments that Transcribe writes as tab first, as `NotesView.preferred(for:)` picks the view on the Mac. */
+    const TAB_STEMS = new Set(["bass", "guitar", "acoustic guitar", "electric guitar", "sitar"]);
 
     /// An OKLCH colour as sRGB, with each channel clipped as the iPhone app clips it, so the colours match the app on
     /// any screen. CSS's oklch() maps a vivid colour into the screen's wider gamut instead.
@@ -2543,7 +2572,8 @@
             drawCover(source);
         }
         drawTranscribePill();
-        if ((state.separating ?? null) !== drawnSeparating) drawStems();
+        if ((state.separating ?? null) !== drawnSeparating || stemsKey() !== drawnStems) drawStems();
+        syncAccurate();
         if ((state.bpm ?? null) !== drawnBPM) drawSpeed();
         drawSaveAndNotes();
         drawTransport();
@@ -2552,7 +2582,7 @@
         if (Date.now() - touched > 3000) {
             const stems = new Set(state.mutedStems || []);
             const levels = state.stemVolumes || {};
-            const sameLevels = STEMS.every((s) => Math.abs((levels[s.name] ?? 1) - volumeOf(s.name)) < 0.001);
+            const sameLevels = shownStems().every((s) => Math.abs((levels[s.name] ?? 1) - volumeOf(s.name)) < 0.001);
             const kept = keepsOf(state);
             const changed = shift !== state.shift || relative !== state.relative || Math.abs(speed - state.speed) > 0.001
                 || stems.size !== muted.size || [...stems].some((name) => !muted.has(name)) || drawnKey !== (state.key ?? null) || !sameLevels
@@ -3877,19 +3907,33 @@
 
     /** How far the Mac separated the song when the circles were drawn. */
     let drawnSeparating = null;
+    /** The instruments of the row when it was drawn, by name. */
+    let drawnStems = "";
+    const stemsKey = () => shownStems().map((stem) => stem.name).join(",");
 
     /**
-     * The circles are made once and updated in place, so a hold or a slide keeps its button under the finger. While
-     * the Mac separates the song for a muted instrument, the instrument still plays, so its circle keeps its usual look
-     * with a faint full ring and the progress in honey around it, and looks muted only once its stem stops.
+     * The circles are made once for the instruments of the row and updated in place, so a hold or a slide keeps its
+     * button under the finger. While the Mac separates the song for a muted instrument, the instrument still plays, so
+     * its circle keeps its usual look with a faint full ring and the progress in honey around it, and looks muted only
+     * once its stem stops.
      */
     function drawStems() {
         const row = $("stems");
-        if (!row.children.length) row.append(...STEMS.map(stemButton));
+        const stems = shownStems();
+        if (stemsKey() !== drawnStems || !row.children.length) {
+            drawnStems = stemsKey();
+            row.replaceChildren(...stems.map(stemButton));
+            // The Mac's rule for its halos, as in the iPhone app: one row up to seven instruments, then two rows of at
+            // least six columns, the second one centred under the first.
+            row.classList.toggle("rows", stems.length > 7);
+            row.style.setProperty("--columns", String(stems.length > 7 ? Math.max(6, Math.ceil(stems.length / 2)) : Math.max(1, stems.length)));
+            // The open dock is as tall as what it holds, and a second row changes that.
+            if (dockOpen > 0) requestAnimationFrame(() => $("song").style.setProperty("--more-h", `${moreRoom()}px`));
+        }
         const separating = state?.separating ?? null;
         drawnSeparating = separating;
         for (const button of row.children) {
-            const stem = STEMS.find((s) => s.name === button.dataset.stem);
+            const stem = stemNamed(button.dataset.stem);
             const on = !muted.has(stem.name);
             const volume = volumeOf(stem.name);
             // A muted instrument still plays while its stem is separated, so it keeps the look of one that plays. The
@@ -3897,7 +3941,7 @@
             const pending = !on && separating != null;
             button.classList.toggle("muted", !on && !pending);
             button.setAttribute("aria-pressed", String(on));
-            button.setAttribute("aria-label", `${stem.label} ${Math.round(volume * 100)}%`);
+            button.setAttribute("aria-label", `${stem.full} ${Math.round(volume * 100)}%`);
             button.querySelector(".arc").setAttribute("stroke-dasharray", `${(Math.min(1.5, volume) / 1.5) * SWEEP * AROUND} ${AROUND}`);
             button.style.setProperty("--ring-dark", ringColor(stem, volume, true));
             button.style.setProperty("--ring-light", ringColor(stem, volume, false));
@@ -3910,11 +3954,13 @@
             const percent = button.classList.contains("adjusting") || Math.abs(volume - 1) > 0.001;
             button.querySelector(".name").textContent = percent ? `${Math.round(volume * 100)}%` : stem.label;
         }
-        $("play-all").hidden = muted.size === 0 && STEMS.every((s) => Math.abs(volumeOf(s.name) - 1) < 0.001);
+        const changed = stems.some((s) => muted.has(s.name) || Math.abs(volumeOf(s.name) - 1) > 0.001);
+        $("play-all").hidden = !changed;
         drawKeeps();
-        const waiting = separating != null && (muted.size > 0 || STEMS.some((s) => Math.abs(volumeOf(s.name) - 1) > 0.001));
+        const waiting = separating != null && changed;
         $("separating").hidden = !waiting;
         if (waiting) $("separating").style.setProperty("--done", `${(Math.max(0.04, Math.min(1, separating)) * 100).toFixed(1)}%`);
+        drawAccurate();
         drawTranscribeLabel();
         drawTranscribePill();
     }
@@ -3954,7 +4000,7 @@
             press.timer = setTimeout(() => {
                 if (!press || press.sliding) return;
                 press.solo = true;
-                setStems(new Set(STEMS.map((s) => s.name).filter((n) => n !== stem.name)));
+                setStems(new Set(shownStems().map((s) => s.name).filter((n) => n !== stem.name)));
                 navigator.vibrate?.(10);
             }, 450);
         });
@@ -4006,7 +4052,7 @@
             tappedAt = performance.now();
             next.has(stem.name) ? next.delete(stem.name) : next.add(stem.name);
             // Every stem muted plays nothing, so the last one stays on.
-            if (next.size === STEMS.length) return;
+            if (shownStems().every((s) => next.has(s.name))) return;
             setStems(next);
         };
         return button;
@@ -4016,7 +4062,7 @@
         muted = next;
         clearFailures();
         drawStems();
-        live({ stems: STEMS.map((s) => s.name).filter((n) => !muted.has(n)) });
+        live({ stems: shownStems().map((s) => s.name).filter((n) => !muted.has(n)) });
     }
 
     const volumeTimers = {};
@@ -4036,6 +4082,319 @@
             }
         }, 120);
     }
+
+    // MARK: Accurate stem separation
+
+    /**
+     * Run More Accurate Stem Separation for the song that Muskey Player plays on the Mac, from a menu on the Instruments
+     * name, as in the iPhone app. The Mac separates one song at a time with its accurate model, in a process of its own
+     * that goes on after the page closes, and plays the song from the new stems once they are done. While the song
+     * shows, the page asks the Mac how it goes every 4 seconds while it runs, and every 30 seconds otherwise.
+     */
+    const accurate = {
+        /** The Mac's last answer on /api/accurate, about the song of the state when it was asked. */
+        status: null,
+        askedAt: 0,
+        asking: false,
+        /** The song of the state that the rest belongs to. Another song clears it. */
+        song: null,
+        /** The start of the job that the page follows for the song, from the moment that it saw it run. */
+        started: null,
+        /** Run was tapped, and the Mac hasn't answered yet. */
+        starting: false,
+        /** The start of a job that Stop ended, which an answer sent before the Stop still shows as running. */
+        stopped: null,
+        /** Why the separation failed, or the song that the Mac separates instead, until Retry or another song. */
+        failure: null,
+        busyWith: null,
+        /** The Mac didn't answer the last question. */
+        unreachable: false,
+    };
+    /** The finer stems besides Other, which the Mac and the iPhone app name "12 instruments". */
+    const ACCURATE_INSTRUMENTS = ACCURATE_ORDER.length - 1;
+    const activeJob = (job) => (job?.state === "running" || job?.state === "waiting") && job.started !== accurate.stopped;
+
+    /** "18 minutes", "1 hour 10 minutes", as the iPhone app writes the time of the accurate separation. */
+    function accurateTime(seconds) {
+        const minutes = Math.max(1, Math.round(seconds / 60));
+        const count = (n, unit) => (n === 1 ? `1 ${unit}` : `${n} ${unit}s`);
+        if (minutes < 60) return count(minutes, "minute");
+        const hours = count(Math.floor(minutes / 60), "hour");
+        return minutes % 60 === 0 ? hours : `${hours} ${count(minutes % 60, "minute")}`;
+    }
+
+    /** A song's name inside a sentence, in curly quotes, as `quotedName` writes it on the Mac and the iPhone. */
+    function quotedName(name) {
+        const words = name.split(" ");
+        const standIn = ["album", "song", "songs"].includes(name.toLowerCase())
+            || (words.length === 2 && /^[+-]?\d+$/.test(words[0]) && ["song", "songs"].includes(words[1].toLowerCase()));
+        return standIn ? name : `“${name}”`;
+    }
+
+    /** The separation of the song that plays, as the header shows it, or null. */
+    function accuratePhase() {
+        if (!state?.song || accurate.song !== state.song) return null;
+        if (accurate.failure != null) return { kind: "failed", message: accurate.failure };
+        if (accurate.busyWith != null) return { kind: "busy", name: accurate.busyWith };
+        const job = accurate.status?.job;
+        if (job?.playing && activeJob(job)) return { kind: job.state, progress: job.progress || 0, secondsLeft: job.secondsLeft ?? null };
+        if (accurate.starting) return { kind: "running", progress: 0, secondsLeft: null };
+        return null;
+    }
+
+    /** What the menu on the Instruments name offers: Run, Run dimmed while the Mac separates another song, or Stop. */
+    function accurateOffer() {
+        const phase = accuratePhase();
+        if (phase?.kind === "running" || phase?.kind === "waiting") return accurate.unreachable || accurate.starting ? null : { stop: true };
+        const status = accurate.status;
+        // The state names a song only while Muskey Player plays a file, and its accurate stems don't play yet.
+        if (!state?.song || !status?.installed || Array.isArray(state.stems)) return null;
+        if (activeJob(status.job) && !status.job.playing) return { busy: status.job.name };
+        return { run: true };
+    }
+
+    /** Another song clears what the page followed for the last one, and the Mac is asked again at once. */
+    function syncAccurate() {
+        const song = state?.song ?? null;
+        if (song !== accurate.song) {
+            Object.assign(accurate, { song, status: null, started: null, starting: false, failure: null, busyWith: null });
+            // The question was about the song that played before.
+            if ($("accurate-ask").open) $("accurate-ask").close();
+            if (open && song) refreshAccurate();
+        }
+        drawAccurate();
+    }
+
+    async function refreshAccurate() {
+        if (accurate.asking) return;
+        accurate.asking = true;
+        const song = state?.song ?? null;
+        try {
+            const status = await api("/api/accurate", undefined, 8000);
+            accurate.unreachable = false;
+            // An answer about the song that played before is asked again.
+            if (song !== (state?.song ?? null)) return (accurate.askedAt = 0);
+            accurate.status = status;
+            noteAccurateJob(status.job);
+            accurate.askedAt = Date.now();
+        } catch (error) {
+            accurate.unreachable = error.message === UNREACHABLE;
+            accurate.askedAt = Date.now();
+        } finally {
+            accurate.asking = false;
+            drawAccurate();
+        }
+    }
+
+    /** A job of the song that plays shows from the moment that the page sees it run, also one that started on the Mac or
+     * on an iPhone. A failure stays until Retry or another song, and the stems or Stop end it quietly. */
+    function noteAccurateJob(job) {
+        if (!job?.playing || accurate.song !== state?.song) return;
+        if (activeJob(job)) {
+            accurate.started = job.started;
+            accurate.starting = false;
+            accurate.failure = accurate.busyWith = null;
+        } else if (accurate.started != null && job.started === accurate.started) {
+            accurate.started = null;
+            if (job.state === "failed") accurate.failure = job.error || "The Mac couldn't separate the song";
+        }
+    }
+
+    /** Has the Mac separate the song that plays, after the question, or at once for Retry. */
+    async function runAccurate() {
+        const song = state?.song;
+        if (!song) return;
+        Object.assign(accurate, { song, starting: true, failure: null, busyWith: null, stopped: null });
+        drawAccurate();
+        try {
+            const status = await api("/api/accurate", { playing: song, name: state.title || "" }, 15000);
+            if (accurate.song !== song) return;
+            accurate.status = status;
+            accurate.unreachable = false;
+            noteAccurateJob(status.job);
+        } catch (error) {
+            if (accurate.song !== song) return;
+            // A Mac that separates another song answers with its status and the error "busy".
+            let answer = null;
+            try {
+                answer = JSON.parse(error.message);
+            } catch {}
+            if (answer?.error === "busy") {
+                accurate.status = answer;
+                accurate.busyWith = answer.job?.name || state?.mac || "";
+            } else {
+                accurate.failure = error.message;
+            }
+        } finally {
+            if (accurate.song === song) accurate.starting = false;
+            accurate.askedAt = Date.now();
+            drawAccurate();
+        }
+    }
+
+    /** Stop Accurate Stem Separation: the Mac stops and throws its progress away. */
+    async function stopAccurate() {
+        const job = accurate.status?.job;
+        if (job?.playing && activeJob(job)) accurate.stopped = job.started;
+        accurate.started = null;
+        accurate.starting = false;
+        drawAccurate();
+        navigator.vibrate?.(10);
+        try {
+            await api("/api/accurate/cancel", {});
+        } catch (error) {
+            report(`accurate: the Mac didn't stop: ${error.message}`, "info");
+        }
+        accurate.askedAt = 0;
+        refreshAccurate();
+    }
+
+    /** The question before the separation starts, with the time that the whole song takes on the Mac. */
+    function askAccurate() {
+        if (!state?.song) return;
+        const perSecond = accurate.status?.secondsPerSecond;
+        const time = state.duration > 0 && perSecond > 0
+            ? `About ${accurateTime(state.duration * perSecond)}${state.mac ? ` on ${state.mac}` : ""} for the whole song.`
+            : null;
+        $("accurate-ask-message").textContent = [time, "The Mac keeps going while Muskey is closed."].filter(Boolean).join(" ");
+        $("accurate-ask").showModal();
+    }
+    $("accurate-ask-cancel").onclick = () => $("accurate-ask").close();
+    $("accurate-ask-run").onclick = () => {
+        $("accurate-ask").close();
+        navigator.vibrate?.(10);
+        runAccurate();
+    };
+
+    /** The menu on the Instruments name. It closes on the press that lands on the name, which would open it again. */
+    let instrumentsMenu = null;
+    let instrumentsMenuClosed = 0;
+    function openInstrumentsMenu() {
+        const offer = accurateOffer();
+        if (!offer) return;
+        if (!instrumentsMenu) {
+            instrumentsMenu = holdMenu("Instruments");
+            instrumentsMenu.addEventListener("beforetoggle", (event) => {
+                if (event.newState === "closed") instrumentsMenuClosed = performance.now();
+                $("instruments-menu").setAttribute("aria-expanded", String(event.newState === "open"));
+            });
+        }
+        const busy = offer.busy != null ? `Busy with ${quotedName(offer.busy)}` : null;
+        instrumentsMenu.replaceChildren(offer.stop
+            ? holdMenuItem(instrumentsMenu, "stop.fill", "Stop Accurate Stem Separation", null, true, stopAccurate)
+            : holdMenuItem(instrumentsMenu, "wand.and.sparkles", "Run More Accurate Stem Separation", busy, !busy, askAccurate));
+        const box = $("instruments-menu").getBoundingClientRect();
+        showHoldMenu(instrumentsMenu, box.left + box.width / 2, box.bottom - 8);
+    }
+    $("instruments-menu").onclick = () => {
+        if (performance.now() - instrumentsMenuClosed < 400) return;
+        openInstrumentsMenu();
+    };
+
+    /** The texts that fit the status in the header, from the longest to the shortest. */
+    let accurateTexts = [];
+
+    /** The Instruments name with its menu, and the separation in the header: a bar with Stop, or a red status with
+     * Retry where trying again helps. The live separation's bar comes first, as in the iPhone app. */
+    function drawAccurate() {
+        const offer = open ? accurateOffer() : null;
+        $("instruments-menu").hidden = !offer;
+        $("instruments-name").hidden = Boolean(offer);
+        if (!offer && instrumentsMenu?.matches(":popover-open")) instrumentsMenu.hidePopover();
+        const phase = $("separating").hidden ? accuratePhase() : null;
+        const element = $("accurate");
+        element.hidden = !phase;
+        const kind = !phase ? "" : phase.kind === "failed" || phase.kind === "busy" ? phase.kind : accurate.unreachable ? "unreachable" : "bar";
+        if (element.dataset.kind !== kind) {
+            element.dataset.kind = kind;
+            element.replaceChildren(...accurateParts(kind));
+        }
+        const mac = state?.mac;
+        if (kind === "bar") {
+            const percent = `${Math.round(Math.min(1, Math.max(0, phase.progress)) * 100)}%`;
+            const left = phase.kind === "running" && phase.secondsLeft != null ? `${accurateTime(phase.secondsLeft)} left` : null;
+            const count = `${ACCURATE_INSTRUMENTS} instruments`;
+            accurateTexts = phase.kind === "waiting" ? [mac && `Paused on ${mac}`, "Paused", percent]
+                : left ? [`Separating ${count} · ${left}`, `${count} · ${left}`, left, percent]
+                : [`Separating ${count}`, "Separating", percent];
+            const bar = element.querySelector(".separating");
+            bar.style.setProperty("--done", `${(Math.max(0.04, Math.min(1, phase.progress)) * 100).toFixed(1)}%`);
+            bar.setAttribute("aria-valuenow", String(Math.round(phase.progress * 100)));
+            bar.setAttribute("aria-valuetext", [percent, left].filter(Boolean).join(", "));
+        } else if (kind) {
+            accurateTexts = kind === "failed" ? ["Accurate separation failed", "Failed"]
+                : kind === "busy" ? [`Busy with ${quotedName(phase.name)}`, "Busy"]
+                : [mac && `${mac} not reachable`, "Not reachable"];
+            // The status reads its longest words, and a failure reads its reason after them.
+            const label = kind === "failed" ? `${accurateTexts[0]}, ${phase.message}` : accurateTexts.find(Boolean);
+            element.querySelector(".accurate-status").setAttribute("aria-label", label);
+        }
+        accurateTexts = kind ? accurateTexts.filter(Boolean) : [];
+        fitAccurate();
+        drawTranscribePill();
+    }
+
+    /** The bar and Stop, or the dot with red words and Retry. */
+    function accurateParts(kind) {
+        if (!kind) return [];
+        const button = (className, label, symbolName, text, action) => {
+            const element = document.createElement("button");
+            element.type = "button";
+            element.className = className;
+            element.setAttribute("aria-label", label);
+            element.append(icon(symbolName));
+            if (text) element.append(text);
+            element.onclick = () => {
+                navigator.vibrate?.(10);
+                action();
+            };
+            return element;
+        };
+        if (kind === "bar") {
+            const bar = document.createElement("span");
+            bar.className = "separating";
+            bar.setAttribute("role", "progressbar");
+            bar.setAttribute("aria-label", "Accurate stem separation");
+            bar.setAttribute("aria-valuemin", "0");
+            bar.setAttribute("aria-valuemax", "100");
+            const fill = document.createElement("span");
+            fill.className = "fill";
+            const label = document.createElement("span");
+            label.className = "label";
+            label.setAttribute("aria-hidden", "true");
+            bar.append(fill, label);
+            return [bar, button("accurate-stop", "Stop Accurate Stem Separation", "stop.fill", null, stopAccurate)];
+        }
+        const status = document.createElement("span");
+        status.className = "accurate-status";
+        status.setAttribute("role", "status");
+        const dot = document.createElement("span");
+        dot.className = "dot";
+        const text = document.createElement("span");
+        text.className = "text";
+        text.setAttribute("aria-hidden", "true");
+        status.append(dot, text);
+        return kind === "unreachable" ? [status] : [status, button("accurate-retry", "Retry", "arrow.clockwise", "Retry", runAccurate)];
+    }
+
+    /** The longest of the texts that fits without being cut, as the iPhone app picks it. */
+    function fitAccurate() {
+        const label = $("accurate").querySelector(".label, .text");
+        if (!label || !accurateTexts.length) return;
+        for (const text of accurateTexts) {
+            if (label.textContent !== text) label.textContent = text;
+            if (label.scrollWidth <= label.clientWidth + 0.5) return;
+        }
+    }
+    new ResizeObserver(fitAccurate).observe($("accurate"));
+
+    setInterval(() => {
+        if (!open || document.visibilityState !== "visible" || !state?.song) return;
+        const job = accurate.status?.job;
+        const following = accurate.started != null || (activeJob(job) && job.playing);
+        const every = following ? (accurate.unreachable ? 6000 : 4000) : 30000;
+        if (Date.now() - accurate.askedAt >= every) refreshAccurate();
+    }, 1000);
 
     // MARK: Changes to the song that plays on the Mac
 
@@ -4175,11 +4534,11 @@
         if (names.dataset.lanes === key) return;
         names.dataset.lanes = key;
         names.replaceChildren(...rows.flatMap((row, index) => {
-            const stem = STEMS.find((s) => s.name === row.name);
+            const stem = stemNamed(row.name);
             if (!stem) return [];
             const pill = document.createElement("span");
             pill.className = "lane-name";
-            pill.textContent = stem.label;
+            pill.textContent = stem.full;
             pill.style.setProperty("--hue", stem.hue);
             // Vocals and Other share a hue and differ in chroma, so the pill keeps the instrument's chroma.
             pill.style.setProperty("--chroma", (stem.dark[1] / 0.13).toFixed(3));
@@ -4343,7 +4702,7 @@
             const answer = await api("/api/waveform");
             const levels = bytes(answer.levels);
             // The row of each instrument while some are off, in the order of the instruments' circles.
-            const order = STEMS.map((stem) => stem.name);
+            const order = [...shownStems(), ...ALL_STEMS].map((stem) => stem.name);
             const lanes = (answer.lanes ?? [])
                 .filter((lane) => order.includes(lane.name))
                 .sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name))
@@ -5677,7 +6036,7 @@
             format: "m4a",
             key: signed(shift),
             speed,
-            stems: muted.size ? STEMS.map((s) => s.name).filter((n) => !muted.has(n)) : undefined,
+            stems: shownStems().some((s) => muted.has(s.name)) ? shownStems().map((s) => s.name).filter((n) => !muted.has(n)) : undefined,
             ...(loop?.end != null ? { from: loop.start, to: loop.end } : {}),
         };
         try {
@@ -5718,7 +6077,7 @@
     /** The instrument that Transcribe writes: the only one that plays, since its stem is already separated. While
      * several play, Muskey picks the one with the most notes. Drums have no notes. */
     function notesTarget() {
-        const playing = STEMS.filter((s) => !muted.has(s.name));
+        const playing = shownStems().filter((s) => !muted.has(s.name));
         return playing.length === 1 && playing[0].name !== "drums" ? playing[0] : null;
     }
 
@@ -5739,7 +6098,7 @@
             drawTranscribeArt();
         }
         $("transcribe-done").hidden = !finished;
-        const art = target && (target.name === "guitar" || target.name === "bass") ? "tab" : "staff";
+        const art = target && TAB_STEMS.has(target.name) ? "tab" : "staff";
         if (button.dataset.art !== art) {
             button.dataset.art = art;
             drawTranscribeArt();
@@ -5766,8 +6125,8 @@
             return;
         }
         const looped = currentLoop()?.end != null;
-        const what = target ? `Transcribe ${target.label.toLowerCase()}` : "Transcribe";
-        const label = finished ? `${target.label} notes${looped ? " in loop" : ""}` : looped ? (target ? `${what} in loop` : "Transcribe loop") : what;
+        const what = target ? `Transcribe ${target.full.toLowerCase()}` : "Transcribe";
+        const label = finished ? `${target.full} notes${looped ? " in loop" : ""}` : looped ? (target ? `${what} in loop` : "Transcribe loop") : what;
         if ($("transcribe-label").textContent !== label) $("transcribe-label").textContent = label;
         $("transcribe-sub").textContent = "long press an instrument to transcribe";
         $("transcribe-sub").hidden = Boolean(target);
@@ -6015,7 +6374,7 @@
         const key = transcriptionKey(target);
         if (transcriptions.has(key)) return openNotes(transcriptions.get(key));
         button.dataset.label = $("transcribe-label").textContent;
-        button.dataset.transcribing = `Transcribing ${target.label.toLowerCase()}`;
+        button.dataset.transcribing = `Transcribing ${target.full.toLowerCase()}`;
         resetArt();
         const run = ++notesRun;
         button.classList.add("working");
@@ -6115,6 +6474,8 @@
         } catch {}
         transcribePill = seen >= 3;
         drawTranscribePill();
+        // The menu on the Instruments name needs a fresh answer about the Mac's accurate separation.
+        if (state?.song && Date.now() - accurate.askedAt > 5000) refreshAccurate();
     }
     /** The notes need the song's file, which links and files have, and other players' songs don't. Without one,
      * neither the wide button nor the pill shows. */
@@ -6124,8 +6485,9 @@
         // Notes transcribed for the song keep the wide button, which opens them.
         const kept = [...transcriptions.keys()].some((key) => key.startsWith(`${state?.song}|`));
         const wide = !transcribePill || kept || button.classList.contains("working") || button.classList.contains("failed");
-        // The separation's progress needs the header's room while it runs, and Transcribe waits for it anyway.
-        const separating = !$("separating").hidden;
+        // The separation's progress needs the header's room while it runs, and Transcribe waits for it anyway. So does
+        // the accurate separation's.
+        const separating = !$("separating").hidden || !$("accurate").hidden;
         const parts = [button, $("notes-section"), $("transcribe-pill")];
         const hidden = [!wide, !notes || (!wide && $("notes-error").hidden), !notes || wide || separating];
         if (parts.every((part, index) => part.hidden === hidden[index])) return;
@@ -8119,7 +8481,7 @@
     }
     // Every instrument plays again, at 100%.
     $("play-all").onclick = () => {
-        for (const s of STEMS) {
+        for (const s of shownStems()) {
             if (Math.abs(volumeOf(s.name) - 1) < 0.001) continue;
             volumes[s.name] = 1;
             sendVolume(s.name);
@@ -8232,7 +8594,7 @@
     });
 
     // The song view's symbols are fetched while the home view shows, so that its icons are there when a song opens.
-    for (const name of [...STEMS.map((s) => s.symbol), "chevron.left", "chevron.right", "play.fill", "pause.fill", "macbook", "iphone", "music.note", "minus", "plus", "gobackward.5", "goforward.5", "repeat", "checkmark", "exclamationmark.triangle.fill", "square.and.arrow.up", "arrow.counterclockwise", "mic.fill", "stop.fill", "trash", ...KINDS.map((k) => k.symbol)]) {
+    for (const name of [...ALL_STEMS.map((s) => s.symbol), "chevron.down", "wand.and.sparkles", "arrow.clockwise", "chevron.left", "chevron.right", "play.fill", "pause.fill", "macbook", "iphone", "music.note", "minus", "plus", "gobackward.5", "goforward.5", "repeat", "checkmark", "exclamationmark.triangle.fill", "square.and.arrow.up", "arrow.counterclockwise", "mic.fill", "stop.fill", "trash", ...KINDS.map((k) => k.symbol)]) {
         new Image().src = `/api/symbol/${name}`;
     }
 
