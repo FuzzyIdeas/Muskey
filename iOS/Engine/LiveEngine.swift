@@ -582,6 +582,22 @@ final class LiveEngine: AudioEngine {
             publish()
             return
         }
+        adopt(file, at: url)
+    }
+
+    /// Plays the stems of the Mac's accurate separation for the loaded song. False, with nothing changed, for stems that
+    /// can't be read or that belong to another version of the song.
+    func useAccurateStems(at url: URL) -> Bool {
+        guard let song, let file = try? StemsCacheFile(opening: url), file.listed, abs(file.frames - song.frames) <= Int(engineRate) else { return false }
+        adopt(file, at: url)
+        return true
+    }
+
+    /// The stems of the Mac's accurate separation that play, while the song plays from them.
+    var accurateStems: [Stem]? { stems?.file.playing }
+
+    private func adopt(_ file: StemsCacheFile, at url: URL) {
+        guard let song else { return }
         let enabled = volumes.contains { abs($0 - 1) > 0.001 }
         retireStems()
         let controller = StemsController(file: file, playhead: playhead)

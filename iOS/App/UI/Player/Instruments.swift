@@ -12,6 +12,14 @@ extension Stem {
         case .vocals: ((0.68, 0.193, 7.5), (1, 0.1776, 7.5))
         case .winds: ((0.53, 0.152, 95.2), (0.88, 0.1398, 95.2))
         case .other: ((0.56, 0.043, 7.5), (0.91, 0.0396, 7.5))
+        // The finer stems of the Mac's accurate separation, with hues between the ones above, close to the stem they split.
+        case .acousticGuitar: ((0.52, 0.12, 140), (0.87, 0.11, 140))
+        case .electricGuitar: ((0.49, 0.136, 119.2), (0.84, 0.1251, 119.2))
+        case .keys: ((0.45, 0.13, 300), (0.8, 0.12, 300))
+        case .strings: ((0.52, 0.11, 65), (0.87, 0.1, 65))
+        case .mallets: ((0.55, 0.1, 205), (0.9, 0.09, 205))
+        case .sitar: ((0.52, 0.11, 165), (0.87, 0.1, 165))
+        case .effects: ((0.5, 0.1, 245), (0.85, 0.09, 245))
         }
     }
 
@@ -37,6 +45,13 @@ extension Stem {
         case .vocals: "music.mic"
         case .winds: "wind"
         case .other: "music.quarternote.3"
+        case .acousticGuitar: "guitars"
+        case .electricGuitar: "guitars.fill"
+        case .keys: "pianokeys.inverse"
+        case .strings: "tuningfork"
+        case .mallets: "bell.fill"
+        case .sitar: "music.note"
+        case .effects: "sparkles"
         }
     }
 }
@@ -50,6 +65,7 @@ struct InstrumentsSection: View {
     var body: some View {
         let player = model.player
         let changed = player.volumes.values.contains { abs($0 - 1) > 0.001 }
+        let stems = player.shownStems
         VStack(spacing: 8) {
             // Beside Play all and Lock instruments, a 402 point iPhone has room for the pill's name only with the
             // gaps a little narrower, and a 375 point one has none: there the pill shows its glyph alone.
@@ -60,16 +76,18 @@ struct InstrumentsSection: View {
             }
             .animation(.snappy(duration: 0.2), value: changed)
             .animation(.snappy(duration: 0.2), value: player.keepInstruments)
-            .animation(.snappy(duration: 0.28), value: ui.transcribeWide(volumes: model.player.volumes))
+            .animation(.snappy(duration: 0.28), value: ui.transcribeWide(volumes: model.player.volumes, shown: model.player.shownStems))
             .animation(.easeOut(duration: 0.2), value: player.instrumentsWaiting)
             .frame(minHeight: 30)
             .padding(.horizontal, 2)
-            HStack(spacing: 0) {
-                ForEach(Stem.displayOrder) { stem in
+            // The Mac's rule for its halos: one row up to seven instruments, then two rows of at least six columns,
+            // the second one centred under the first.
+            StemRows(columns: stems.count > 7 ? max(6, (stems.count + 1) / 2) : max(1, stems.count)) {
+                ForEach(stems) { stem in
                     StemCircle(stem: stem)
-                        .frame(maxWidth: .infinity)
                 }
             }
+            .animation(.snappy(duration: 0.3), value: stems)
         }
     }
 
@@ -87,7 +105,7 @@ struct InstrumentsSection: View {
                     SeparatingBar(progress: player.separationProgress ?? 0, place: place,
                                   keepOpen: place == .here && !model.background.continues(model.stemsJob))
                         .transition(.opacity)
-                } else if !ui.transcribeWide(volumes: model.player.volumes) {
+                } else if !ui.transcribeWide(volumes: model.player.volumes, shown: model.player.shownStems) {
                     transcribePill(named: named)
                         .transition(.scale(scale: 0.8, anchor: .leading).combined(with: .opacity))
                 }
@@ -144,6 +162,37 @@ extension InstrumentsSection {
         .buttonStyle(PressStyle())
         .accessibilityLabel("Transcribe")
         .accessibilityIdentifier("transcribePill")
+    }
+}
+
+/// The circles in rows of `columns` equal columns, each row centred, so a shorter last row sits in the middle.
+private struct StemRows: Layout {
+    var columns: Int
+    var spacing: CGFloat = 8
+
+    private func cell(_ width: CGFloat) -> CGFloat { width / CGFloat(max(1, columns)) }
+
+    private func rowHeight(_ subviews: Subviews, cell: CGFloat) -> CGFloat {
+        subviews.map { $0.sizeThatFits(ProposedViewSize(width: cell, height: nil)).height }.max() ?? 0
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? CGFloat(columns) * 52
+        let rows = (subviews.count + columns - 1) / max(1, columns)
+        let height = rowHeight(subviews, cell: cell(width))
+        return CGSize(width: width, height: CGFloat(rows) * height + CGFloat(max(0, rows - 1)) * spacing)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let cell = cell(bounds.width)
+        let height = rowHeight(subviews, cell: cell)
+        for (i, subview) in subviews.enumerated() {
+            let row = i / columns, column = i % columns
+            let inRow = min(columns, subviews.count - row * columns)
+            let start = bounds.minX + (bounds.width - CGFloat(inRow) * cell) / 2
+            subview.place(at: CGPoint(x: start + (CGFloat(column) + 0.5) * cell, y: bounds.minY + CGFloat(row) * (height + spacing)),
+                          anchor: .top, proposal: ProposedViewSize(width: cell, height: height))
+        }
     }
 }
 
@@ -277,7 +326,7 @@ private struct StemCircle: View {
 
     private func name(volume: Float, muted: Bool, adjusting: Bool) -> String {
         if !muted, adjusting || abs(volume - 1) > 0.001 { return "\(Int((volume * 100).rounded()))%" }
-        return stem.name
+        return stem.short
     }
 
     /// The orb's tone of the instrument, lit from inside while it plays.
@@ -368,7 +417,7 @@ private struct StemCircle: View {
             player.setVolume(1, of: stem)
         } else {
             // Every instrument muted plays nothing, so the last one stays on.
-            let others = Stem.allCases.filter { $0 != stem && (player.volumes[$0] ?? 1) > 0.01 }
+            let others = player.shownStems.filter { $0 != stem && (player.volumes[$0] ?? 1) > 0.01 }
             guard !others.isEmpty else { return }
             player.setVolume(0, of: stem)
         }

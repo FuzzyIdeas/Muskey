@@ -26,15 +26,20 @@ enum StemsLookup {
 }
 
 /// Reads a stems file: a header of 64 bytes, then the left and the right channel of each of the seven stems one after
-/// the other, as 16-bit samples at 44.1 kHz, scaled by the float in the header (the Mac's `StemsCache`).
+/// the other, as 16-bit samples at 44.1 kHz, scaled by the float in the header (the Mac's `StemsCache`). A file of
+/// version 2, from the Mac's accurate separation, has a header of 256 bytes that lists the stems that it holds, in the
+/// order of its planes.
 struct StemsFile {
     static let rate = 44100.0
-    static let planes = Stem.allCases.count * 2
+    static let planes = Stem.live.count * 2
     private static let magic = Data("MSKSTEMS".utf8)
 
     let url: URL
     let frames: Int
     let scale: Float
+    /// The stems that the file holds, in the order of its planes.
+    let held: [Stem]
+    private let dataOffset: Int
 
     static func isStems(_ url: URL) -> Bool {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
@@ -51,16 +56,29 @@ struct StemsFile {
         let frames = header.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset: 16, as: UInt64.self)) }
         let planes = header.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset: 24, as: UInt32.self)) }
         let rate = header.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 12, as: UInt32.self) }
+        let version = header.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self) }
+        var held = Stem.live, dataOffset = 64
+        if version == 2 {
+            // The list of stems sits in the first 64 bytes, at 36, and the levels after them fill the rest of the 256.
+            let count = header.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset: 32, as: UInt32.self)) }
+            let stems = count > 0 && count <= 24 ? (0 ..< count).map { Stem(rawValue: Int(header[header.startIndex + 36 + $0])) } : []
+            guard !stems.isEmpty, !stems.contains(nil) else { throw TranscriptionError(message: "The stems were made by another version") }
+            held = stems.compactMap(\.self)
+            dataOffset = 256
+        }
         let length = try handle.seekToEnd()
-        guard planes == Self.planes, Double(rate) == Self.rate, length == UInt64(64 + planes * frames * 2) else {
+        guard version == 1 || version == 2, planes == held.count * 2, Double(rate) == Self.rate, length == UInt64(dataOffset + planes * frames * 2) else {
             throw TranscriptionError(message: "The stems were made by another version")
         }
         self.url = url
         self.frames = frames
+        self.held = held
+        self.dataOffset = dataOffset
         scale = header.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 28, as: Float.self) }
     }
 
-    /// One stem mixed to mono at 44.1 kHz. With `range`, only those seconds of the song.
+    /// One stem mixed to mono at 44.1 kHz. With `range`, only those seconds of the song. A live stem that the accurate
+    /// separation splits is the sum of its finer stems.
     func mono(_ stem: Stem, range: ClosedRange<Double>? = nil) throws -> [Float] {
         let start = range.map { min(frames, max(0, Int($0.lowerBound * Self.rate))) } ?? 0
         let end = range.map { min(frames, max(start, Int(($0.upperBound * Self.rate).rounded(.up)))) } ?? frames
@@ -71,13 +89,17 @@ struct StemsFile {
         var mixed = [Float](repeating: 0, count: count)
         var channel = [Float](repeating: 0, count: count)
         var half = scale * 0.5
-        for plane in [stem.rawValue * 2, stem.rawValue * 2 + 1] {
-            try handle.seek(toOffset: UInt64(64 + (plane * frames + start) * 2))
-            guard let data = try handle.read(upToCount: count * 2), data.count == count * 2 else { throw TranscriptionError(message: "The stems are cut short") }
-            data.withUnsafeBytes { raw in
-                vDSP_vflt16(raw.bindMemory(to: Int16.self).baseAddress!, 1, &channel, 1, vDSP_Length(count))
+        let sources = held.contains(stem) ? [stem] : stem.parts.filter(held.contains)
+        for source in sources {
+            guard let slot = held.firstIndex(of: source) else { continue }
+            for plane in [slot * 2, slot * 2 + 1] {
+                try handle.seek(toOffset: UInt64(dataOffset + (plane * frames + start) * 2))
+                guard let data = try handle.read(upToCount: count * 2), data.count == count * 2 else { throw TranscriptionError(message: "The stems are cut short") }
+                data.withUnsafeBytes { raw in
+                    vDSP_vflt16(raw.bindMemory(to: Int16.self).baseAddress!, 1, &channel, 1, vDSP_Length(count))
+                }
+                vDSP_vsma(channel, 1, &half, mixed, 1, &mixed, 1, vDSP_Length(count))
             }
-            vDSP_vsma(channel, 1, &half, mixed, 1, &mixed, 1, vDSP_Length(count))
         }
         return mixed
     }

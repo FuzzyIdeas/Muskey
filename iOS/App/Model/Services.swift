@@ -82,6 +82,12 @@ protocol AudioEngine: AnyObject {
     func setOutputVolume(_ volume: Float)
     /// Uses stems that came from the Mac (the stems cache format of the Mac's StemsCache.swift) for the loaded song.
     func useStems(at url: URL)
+    /// Uses the stems of the Mac's accurate separation (a stems file of version 2) for the loaded song. False, with
+    /// nothing changed, when they can't be read or belong to another version of the song.
+    func useAccurateStems(at url: URL) -> Bool
+    /// The stems of the Mac's accurate separation that are heard in the song, in the order of the instruments row, while
+    /// the song plays from them. Nil while it has the live stems or none.
+    var accurateStems: [Stem]? { get }
     /// The loaded song's stems are on the iPhone, separated here before or copied from a Mac.
     func stemsOnDisk() async -> Bool
     /// The loaded song's file, which goes to a Mac that separates it.
@@ -449,4 +455,9 @@ protocol MicRecorder: AnyObject {
 extension AudioEngine {
     var stemsArrivedAt: TimeInterval? { nil }
     var stemsHeard: Bool { stemsState == .ready }
+    var accurateStems: [Stem]? { nil }
+    func useAccurateStems(at url: URL) -> Bool {
+        useStems(at: url)
+        return true
+    }
 }

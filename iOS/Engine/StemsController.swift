@@ -32,24 +32,64 @@ final class Playhead: @unchecked Sendable {
 
 /// A file in the Mac's stems cache format, mapped into memory: a header of 64 bytes, then the left and the right
 /// channel of each stem one after the other, as 16-bit samples at 44.1 kHz. A file that the iPhone separates is written
-/// through the mapping as `.partial` and renamed once every stem of the whole song is in it.
+/// through the mapping as `.partial` and renamed once every stem of the whole song is in it. The Mac's accurate
+/// separation writes files of version 2, with a header of 256 bytes that lists the stems that the file holds, in the
+/// order of its planes, and how many seconds each one is heard in the song.
 final class StemsCacheFile: @unchecked Sendable {
     static let headerSize = 64
-    static let planeCount = Stem.allCases.count * 2
+    /// The header of a file of version 2, which lists its stems.
+    static let listedHeaderSize = 256
+    /// The planes of a file of the live stems, which the iPhone writes.
+    static let planeCount = Stem.live.count * 2
     static let version: UInt32 = 1
+    static let listedVersion: UInt32 = 2
     static let scale: Float = 2.0 / 32767
     private static let magic = Array("MSKSTEMS".utf8)
 
     let url: URL
     let frames: Int
     let scale: Float
+    /// The stems that the file holds, in the order of its planes: the live stems, or the ones that a file of version 2
+    /// lists.
+    let held: [Stem]
+    /// The file is of version 2, from the Mac's accurate separation.
+    let listed: Bool
+    /// For a file of version 2: the seconds of the song in which each stem is heard.
+    let audible: [Stem: Float]
+    /// The place of each stem in the planes by its raw value, or -1.
+    private let slots: [Int]
+    private let dataOffset: Int
     private let descriptor: Int32
     private let base: UnsafeMutableRawPointer
     private let length: Int
     private let partial: URL?
 
-    var planes: UnsafeMutablePointer<Int16> { (base + Self.headerSize).assumingMemoryBound(to: Int16.self) }
+    var planeCount: Int { held.count * 2 }
+    var planes: UnsafeMutablePointer<Int16> { (base + dataOffset).assumingMemoryBound(to: Int16.self) }
+    /// Plane `p` in the order of the file.
     func plane(_ p: Int) -> UnsafeMutablePointer<Int16> { planes + p * frames }
+    /// One channel of a stem, or nil for a stem that the file doesn't hold.
+    func plane(of stem: Stem, channel: Int) -> UnsafeMutablePointer<Int16>? {
+        let slot = slots[stem.rawValue]
+        return slot < 0 ? nil : plane(slot * 2 + channel)
+    }
+
+    /// The stems of the file whose sound makes `stem`: the stem itself, or for a live stem that the accurate separation
+    /// splits, its finer stems, so that the vocals, the guitar and the rest are found in either file.
+    func sources(of stem: Stem) -> [Stem] {
+        if slots[stem.rawValue] >= 0 { return [stem] }
+        return stem.parts.filter { slots[$0.rawValue] >= 0 }
+    }
+
+    /// The stems of the accurate separation that are heard for 4 seconds or more, in the order of the instruments row,
+    /// or nil for a file of the live stems. The player asks for them at every refresh, so they are found once.
+    let playing: [Stem]?
+
+    private static func playing(held: [Stem], audible: [Stem: Float], listed: Bool) -> [Stem]? {
+        guard listed else { return nil }
+        let heard = Stem.accurateDisplayOrder.filter { held.contains($0) && (audible[$0] ?? 0) >= 4 }
+        return heard.isEmpty ? Stem.accurateDisplayOrder.filter(held.contains) : heard
+    }
 
     /// The folder of the stems that the iPhone separated, kept between launches.
     static var folder: URL {
@@ -63,6 +103,12 @@ final class StemsCacheFile: @unchecked Sendable {
         return folder.appendingPathComponent(digest.prefix(16).map { String(format: "%02x", $0) }.joined() + ".stems")
     }
 
+    /// The file of the stems that a Mac's accurate separation made for a song, by the song's key.
+    static func accurateURL(key: String, in folder: URL = folder) -> URL {
+        let digest = SHA256.hash(data: Data("accurate|\(key)".utf8))
+        return folder.appendingPathComponent("Accurate").appendingPathComponent(digest.prefix(16).map { String(format: "%02x", $0) }.joined() + ".stems")
+    }
+
     /// Opens stems that are on disk, from the Mac or separated here before.
     init(opening url: URL) throws {
         let descriptor = open(url.path, O_RDONLY)
@@ -74,23 +120,47 @@ final class StemsCacheFile: @unchecked Sendable {
             close(descriptor)
             throw CocoaError(.fileReadCorruptFile)
         }
+        let size = Int(info.st_size)
         let header = UnsafeRawBufferPointer(start: mapped, count: Self.headerSize)
         let frames = Int(header.loadUnaligned(fromByteOffset: 16, as: UInt64.self))
-        guard Array(header[0 ..< 8]) == Self.magic, header.loadUnaligned(fromByteOffset: 8, as: UInt32.self) == Self.version,
+        let version = header.loadUnaligned(fromByteOffset: 8, as: UInt32.self)
+        let listed = version == Self.listedVersion && size >= Self.listedHeaderSize
+        var held: [Stem]? = Stem.live
+        var audible: [Stem: Float] = [:]
+        if listed {
+            let table = UnsafeRawBufferPointer(start: mapped, count: Self.listedHeaderSize)
+            let count = Int(table.loadUnaligned(fromByteOffset: 32, as: UInt32.self))
+            // A raw value that this version doesn't know would shift every plane after it, so the file isn't read.
+            let stems = count > 0 && count <= 24 ? (0 ..< count).map { Stem(rawValue: Int(table[36 + $0])) } : []
+            held = stems.isEmpty || stems.contains(nil) ? nil : stems.compactMap(\.self)
+            for (i, stem) in (held ?? []).enumerated() {
+                audible[stem] = table.loadUnaligned(fromByteOffset: 160 + i * 4, as: Float.self)
+            }
+        }
+        let dataOffset = listed ? Self.listedHeaderSize : Self.headerSize
+        guard let held, Set(held).count == held.count, Array(header[0 ..< 8]) == Self.magic, version == Self.version || listed,
               header.loadUnaligned(fromByteOffset: 12, as: UInt32.self) == UInt32(engineRate),
-              header.loadUnaligned(fromByteOffset: 24, as: UInt32.self) == UInt32(Self.planeCount),
-              Int(info.st_size) == Self.headerSize + Self.planeCount * frames * 2
+              header.loadUnaligned(fromByteOffset: 24, as: UInt32.self) == UInt32(held.count * 2),
+              frames > 0, size == dataOffset + held.count * 2 * frames * 2
         else {
-            munmap(mapped, Int(info.st_size))
+            munmap(mapped, size)
             close(descriptor)
             throw CocoaError(.fileReadCorruptFile)
         }
         self.url = url
         self.frames = frames
         scale = header.loadUnaligned(fromByteOffset: 28, as: Float.self)
+        self.held = held
+        self.listed = listed
+        self.audible = audible
+        playing = Self.playing(held: held, audible: audible, listed: listed)
+        var slots = [Int](repeating: -1, count: Stem.allCases.count)
+        for (i, stem) in held.enumerated() { slots[stem.rawValue] = i }
+        self.slots = slots
+        self.dataOffset = dataOffset
         self.descriptor = descriptor
         base = mapped
-        length = Int(info.st_size)
+        length = size
         partial = nil
     }
 
@@ -119,6 +189,12 @@ final class StemsCacheFile: @unchecked Sendable {
         self.url = url
         self.frames = frames
         scale = Self.scale
+        held = Stem.live
+        listed = false
+        audible = [:]
+        playing = nil
+        slots = Stem.allCases.map { Stem.live.firstIndex(of: $0) ?? -1 }
+        dataOffset = Self.headerSize
         self.descriptor = descriptor
         base = mapped
         self.length = length
@@ -163,9 +239,9 @@ final class StemsCacheFile: @unchecked Sendable {
     /// Lets the pages of frames [from, to) go to the file, so the memory that they hold can be taken back.
     func flush(from: Int, to: Int) {
         let page = Int(getpagesize())
-        for p in 0 ..< Self.planeCount {
-            let start = (Self.headerSize + (p * frames + from) * 2) / page * page
-            let end = min(length, Self.headerSize + (p * frames + to) * 2)
+        for p in 0 ..< planeCount {
+            let start = (dataOffset + (p * frames + from) * 2) / page * page
+            let end = min(length, dataOffset + (p * frames + to) * 2)
             if end > start { msync(base + start, end - start, MS_ASYNC) }
         }
     }
@@ -174,9 +250,9 @@ final class StemsCacheFile: @unchecked Sendable {
     func touch(from: Int, to: Int) -> Int {
         let page = Int(getpagesize())
         var sum = 0
-        for p in 0 ..< Self.planeCount {
-            let start = Self.headerSize + (p * frames + max(0, from)) * 2
-            let end = min(length, Self.headerSize + (p * frames + min(frames, to)) * 2)
+        for p in 0 ..< planeCount {
+            let start = dataOffset + (p * frames + max(0, from)) * 2
+            let end = min(length, dataOffset + (p * frames + min(frames, to)) * 2)
             guard end > start else { continue }
             let aligned = start / page * page
             madvise(base + aligned, end - aligned, MADV_WILLNEED)
@@ -247,7 +323,12 @@ final class StemsController: @unchecked Sendable {
     init(file: StemsCacheFile, playhead: Playhead) {
         self.file = file
         self.playhead = playhead
-        pointer = me_stems_create(file.planes, UInt64(file.frames), file.scale)
+        if file.listed {
+            let stems = file.held.map { UInt8($0.rawValue) }
+            pointer = me_stems_create_listed(file.planes, UInt64(file.frames), file.scale, stems, UInt32(stems.count))
+        } else {
+            pointer = me_stems_create(file.planes, UInt64(file.frames), file.scale)
+        }
         me_stems_mark_all(pointer)
         startPrefetch()
     }
@@ -532,8 +613,11 @@ final class StemsController: @unchecked Sendable {
 
     /// The mean square of each of `bins` parts of the stems mixed at full volume, over both channels, on the scale of the
     /// song's samples. A part that isn't separated yet counts as silent.
-    func meanSquares(of stems: [Stem], bins: Int) -> [Float] {
-        guard bins > 0, frames > 0, !stems.isEmpty else { return [] }
+    func meanSquares(of instruments: [Stem], bins: Int) -> [Float] {
+        let planes = instruments.flatMap { file.sources(of: $0) }.reduce(into: [Stem]()) { if !$0.contains($1) { $0.append($1) } }
+            .map { stem in (0 ..< 2).map { file.plane(of: stem, channel: $0)! } }
+        guard bins > 0, frames > 0, !instruments.isEmpty else { return [] }
+        guard !planes.isEmpty else { return [Float](repeating: 0, count: bins) }
         let block = Int(me_stems_block_frames())
         var result = [Float](repeating: 0, count: bins)
         let sum = UnsafeMutablePointer<Float>.allocate(capacity: block), scratch = UnsafeMutablePointer<Float>.allocate(capacity: block)
@@ -550,9 +634,9 @@ final class StemsController: @unchecked Sendable {
                 let n = vDSP_Length(end - at)
                 if me_stems_ready(pointer, UInt64(at), UInt64(end)) != 0 {
                     for c in 0 ..< 2 {
-                        vDSP_vflt16(file.plane(stems[0].rawValue * 2 + c) + at, 1, sum, 1, n)
-                        for stem in stems.dropFirst() {
-                            vDSP_vflt16(file.plane(stem.rawValue * 2 + c) + at, 1, scratch, 1, n)
+                        vDSP_vflt16(planes[0][c] + at, 1, sum, 1, n)
+                        for stem in planes.dropFirst() {
+                            vDSP_vflt16(stem[c] + at, 1, scratch, 1, n)
                             vDSP_vadd(sum, 1, scratch, 1, sum, 1, n)
                         }
                         var value: Float = 0
@@ -574,13 +658,14 @@ final class StemsController: @unchecked Sendable {
         var scratch = [Float](repeating: 0, count: part)
         vDSP_vclr(left, 1, vDSP_Length(count))
         vDSP_vclr(right, 1, vDSP_Length(count))
-        for s in 0 ..< Stem.allCases.count where s < volumes.count && volumes[s] > 0 {
-            var gain = volumes[s] * file.scale
+        for stem in file.held where stem.rawValue < volumes.count && volumes[stem.rawValue] > 0 {
+            var gain = volumes[stem.rawValue] * file.scale
             for (c, out) in [left, right].enumerated() {
+                guard let plane = file.plane(of: stem, channel: c) else { continue }
                 var at = 0
                 while at < n {
                     let m = min(part, n - at)
-                    vDSP_vflt16(file.plane(s * 2 + c) + at, 1, &scratch, 1, vDSP_Length(m))
+                    vDSP_vflt16(plane + at, 1, &scratch, 1, vDSP_Length(m))
                     vDSP_vsma(scratch, 1, &gain, out + at, 1, out + at, 1, vDSP_Length(m))
                     at += m
                 }
@@ -588,13 +673,18 @@ final class StemsController: @unchecked Sendable {
         }
     }
 
-    /// One stem as mono, both channels summed, at the engine's rate.
+    /// One stem as mono, both channels summed, at the engine's rate. A live stem that the accurate separation splits
+    /// is the sum of its finer stems.
     func mono(_ stem: Stem) -> [Float] {
         var out = [Float](repeating: 0, count: frames)
         var scratch = [Float](repeating: 0, count: frames)
-        vDSP_vflt16(file.plane(stem.rawValue * 2), 1, &out, 1, vDSP_Length(frames))
-        vDSP_vflt16(file.plane(stem.rawValue * 2 + 1), 1, &scratch, 1, vDSP_Length(frames))
-        vDSP_vadd(out, 1, scratch, 1, &out, 1, vDSP_Length(frames))
+        for source in file.sources(of: stem) {
+            for c in 0 ..< 2 {
+                guard let plane = file.plane(of: source, channel: c) else { continue }
+                vDSP_vflt16(plane, 1, &scratch, 1, vDSP_Length(frames))
+                vDSP_vadd(out, 1, scratch, 1, &out, 1, vDSP_Length(frames))
+            }
+        }
         var half = file.scale / 2
         vDSP_vsmul(out, 1, &half, &out, 1, vDSP_Length(frames))
         return out

@@ -7,7 +7,7 @@ import XCTest
 final class RecordingInstrumentsTests: XCTestCase {
     /// A window at `start` where the given instruments play at -20 dBFS and the rest are silent.
     private func window(_ start: Double, _ playing: Set<Stem>, length: Double = 4.5) -> InstrumentWindow {
-        InstrumentWindow(start: start, length: length, levels: Stem.allCases.map { playing.contains($0) ? -20 : -110 })
+        InstrumentWindow(start: start, length: length, levels: Stem.live.map { playing.contains($0) ? -20 : -110 })
     }
 
     /// Windows every 20 s (closer than the app places them) from `from` to `to`, with the instruments that `playing` gives for each start.
@@ -16,7 +16,7 @@ final class RecordingInstrumentsTests: XCTestCase {
     }
 
     func testHeardNeedsLevelAndCloseToTheLoudest() {
-        var levels = Stem.allCases.map { _ in Float(-110) }
+        var levels = Stem.live.map { _ in Float(-110) }
         levels[Stem.drums.rawValue] = -12
         levels[Stem.bass.rawValue] = -25
         levels[Stem.guitar.rawValue] = -40
@@ -32,7 +32,7 @@ final class RecordingInstrumentsTests: XCTestCase {
     }
 
     func testOtherIsNeverNamedOrTheLoudest() {
-        var levels = Stem.allCases.map { _ in Float(-110) }
+        var levels = Stem.live.map { _ in Float(-110) }
         levels[Stem.other.rawValue] = -5
         levels[Stem.guitar.rawValue] = -30
         let w = InstrumentWindow(start: 0, length: 4.5, levels: levels)

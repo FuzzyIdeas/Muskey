@@ -160,12 +160,12 @@ struct DockSheet: View {
                 TempoSection()
                 InstrumentsSection(ui: ui)
             }
-            if ui.transcribeWide(volumes: model.player.volumes) {
+            if ui.transcribeWide(volumes: model.player.volumes, shown: model.player.shownStems) {
                 TranscribeButton(ui: ui)
                     .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
             }
         }
-        .animation(.snappy(duration: 0.28), value: ui.transcribeWide(volumes: model.player.volumes))
+        .animation(.snappy(duration: 0.28), value: ui.transcribeWide(volumes: model.player.volumes, shown: model.player.shownStems))
     }
 
     private var row: some View {

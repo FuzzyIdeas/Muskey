@@ -86,7 +86,7 @@ enum StemsPlanner {
     }
 
     /// The stems file holds two channels of 16-bit samples for each stem at 44.1 kHz.
-    static let stemsBytesPerSecond = Double(Stem.allCases.count * 2 * 2) * 44100
+    static let stemsBytesPerSecond = Double(Stem.live.count * 2 * 2) * 44100
     /// The part of the stems file's size that packed stems take, before the iPhone has received any: seven stems at
     /// `StemsPack.bitrate` each, against 16-bit samples. Silent stems take less than their bitrate.
     static let defaultPackedPart = 0.08

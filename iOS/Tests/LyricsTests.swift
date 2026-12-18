@@ -746,7 +746,7 @@ final class LyricsTests: XCTestCase {
 
     /// A stems file in the Mac's format with `piano` in both channels of the piano stem and silence elsewhere.
     static func writeStems(piano: [Float], to url: URL) throws {
-        let frames = piano.count, planes = Stem.allCases.count * 2
+        let frames = piano.count, planes = Stem.live.count * 2
         let scale: Float = 2.0 / 32767
         var header = Data("MSKSTEMS".utf8)
         func append<T>(_ value: T) { withUnsafeBytes(of: value) { header.append(contentsOf: $0) } }

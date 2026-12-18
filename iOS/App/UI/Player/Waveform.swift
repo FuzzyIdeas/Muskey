@@ -151,8 +151,8 @@ final class WaveModel {
     /// are turned off. Nil shows the whole song: every instrument plays, none does, or the stems aren't separated.
     static func shownStems(of player: Player) -> [Stem]? {
         guard player.stemsState == .ready else { return nil }
-        let playing = Stem.displayOrder.filter { (player.volumes[$0] ?? 1) > 0.01 }
-        return playing.isEmpty || playing.count == Stem.allCases.count ? nil : playing
+        let playing = player.shownStems.filter { (player.volumes[$0] ?? 1) > 0.01 }
+        return playing.isEmpty || playing.count == player.shownStems.count ? nil : playing
     }
 
     func loadLanes(player: Player) async {

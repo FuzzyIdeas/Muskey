@@ -295,11 +295,16 @@ struct MEStems {
     size_t blocks;
     std::unique_ptr<std::atomic<uint8_t>[]> ready;
     std::atomic<uint64_t> readyCount{0};
+    // The place of each stem in the planes by its raw value, or -1 for a stem that the file doesn't hold.
+    int slot[stemCount];
 
-    MEStems(const int16_t *planes, uint64_t frames, float scale)
+    MEStems(const int16_t *planes, uint64_t frames, float scale, const uint8_t *stems, uint32_t count)
         : planes(planes), frames(frames), scale(scale), blocks(size_t((frames + (1u << blockShift) - 1) >> blockShift)),
           ready(new std::atomic<uint8_t>[std::max<size_t>(1, blocks)]) {
         for (size_t b = 0; b < std::max<size_t>(1, blocks); b++) ready[b].store(0, std::memory_order_relaxed);
+        for (int i = 0; i < stemCount; i++) slot[i] = -1;
+        for (uint32_t i = 0; i < count; i++)
+            if (stems[i] < stemCount) slot[stems[i]] = int(i);
     }
 
     bool blockReady(uint64_t frame) const {
@@ -310,7 +315,13 @@ struct MEStems {
     const int16_t *plane(int p) const { return planes + size_t(p) * size_t(frames); }
 };
 
-MEStems *me_stems_create(const int16_t *planes, uint64_t frames, float scale) { return new MEStems(planes, frames, scale); }
+MEStems *me_stems_create(const int16_t *planes, uint64_t frames, float scale) {
+    static const uint8_t live[] = {0, 1, 2, 3, 4, 5, 6};
+    return new MEStems(planes, frames, scale, live, 7);
+}
+MEStems *me_stems_create_listed(const int16_t *planes, uint64_t frames, float scale, const uint8_t *stems, uint32_t count) {
+    return new MEStems(planes, frames, scale, stems, count);
+}
 
 void me_stems_mark(MEStems *stems, uint64_t from, uint64_t to) {
     to = std::min(to, stems->frames);
@@ -565,8 +576,14 @@ struct MEEngine {
         const float glide = float(1.0 - std::exp(-1.0 / (0.015 * rate)));
         float targets[stemCount];
         for (int i = 0; i < stemCount; i++) targets[i] = stemVolume[i].load(std::memory_order_relaxed);
+        // The planes of each stem by its raw value, null for a stem that the file doesn't hold.
         const int16_t *planes[stemCount * 2] = {};
-        if (st) for (int p = 0; p < stemCount * 2; p++) planes[p] = st->plane(p);
+        if (st)
+            for (int i = 0; i < stemCount; i++)
+                if (st->slot[i] >= 0) {
+                    planes[i * 2] = st->plane(st->slot[i] * 2);
+                    planes[i * 2 + 1] = st->plane(st->slot[i] * 2 + 1);
+                }
         int64_t cachedBlock = -1;
         bool cachedReady = false;
         for (int64_t j = timelineTo; j < upTo; j++) {
@@ -591,7 +608,7 @@ struct MEEngine {
                 // The meters show every stem that is separated here, mixed in or not.
                 for (int i = 0; i < stemCount; i++) {
                     stemVolumeNow[i] += (targets[i] - stemVolumeNow[i]) * glide;
-                    if (!ready) continue;
+                    if (!ready || !planes[i * 2]) continue;
                     float a = float(planes[i * 2][j]) * st->scale, b = float(planes[i * 2 + 1][j]) * st->scale;
                     stemEnergy[i] += double(a * a + b * b);
                     stemL += a * stemVolumeNow[i];

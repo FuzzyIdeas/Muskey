@@ -695,6 +695,9 @@ final class Player {
     /// changes only the number shown, never the tempo that plays.
     private(set) var bpmScale: Double = 1
     private(set) var volumes: [Stem: Float] = Dictionary(uniqueKeysWithValues: Stem.allCases.map { ($0, 1) })
+    /// The instruments of the instruments row: the live stems, or the stems of the Mac's accurate separation that are
+    /// heard in the song while it plays from them. The volumes of the others stay at 100%.
+    private(set) var shownStems: [Stem] = Stem.displayOrder
     /// Lock Key: the key that every next song is moved to, from the key heard when it was turned on and from every
     /// change of the key after that. Nil while Lock Key is off.
     private(set) var keptKey: MusicKey?
@@ -820,6 +823,7 @@ final class Player {
             activity = Activity(title: Self.unreachable(error) ? "Not reachable" : song.title, progress: nil, failed: true)
             return
         }
+        show(streaming ? Stem.displayOrder : engine.accurateStems ?? Stem.displayOrder, arriving: false)
         if streaming {
             await model?.startedOnMac(song, remembered: memory[song], on: self)
         } else {
@@ -1181,12 +1185,35 @@ final class Player {
     }
 
     func solo(_ stem: Stem) {
-        let alone = Stem.allCases.allSatisfy { $0 == stem ? (volumes[$0] ?? 1) > 0.01 : (volumes[$0] ?? 1) < 0.01 }
+        let alone = shownStems.allSatisfy { $0 == stem ? (volumes[$0] ?? 1) > 0.01 : (volumes[$0] ?? 1) < 0.01 }
         if stemsState == .none, !streaming { separateStems() }
-        for s in Stem.allCases { volumes[s] = alone ? 1 : (s == stem ? max(volumes[s] ?? 1, 1) : 0) }
+        for s in shownStems { volumes[s] = alone ? 1 : (s == stem ? max(volumes[s] ?? 1, 1) : 0) }
         if streaming { model?.sendToMac(.volumes(volumes)) } else { engine.setStemVolumes(volumes) }
         instrumentsChanged()
         remember()
+    }
+
+    /// The instruments row changes between the live stems and the accurate ones. A finer stem that comes in takes the
+    /// volume of the live stem that it is part of, when that was changed and the finer stem wasn't, so a muted guitar
+    /// stays muted in its acoustic and electric parts. While the accurate stems `arrive` during the song, Other's change
+    /// goes to its finer stems too. A live stem takes the volume that its finer stems share in the same way. A stem that
+    /// leaves the row goes back to 100%, so that none stays muted out of sight.
+    private func show(_ shown: [Stem], arriving: Bool) {
+        let old = shownStems
+        if arriving, shown == old { return }
+        func at(_ volume: Float?, _ value: Float) -> Bool { abs((volume ?? 1) - value) < 0.001 }
+        for stem in shown {
+            if stem.parent != stem {
+                let parent = volumes[stem.parent] ?? 1
+                let from = !shown.contains(stem.parent) || (arriving && old.contains(stem.parent) && !old.contains(stem))
+                if from, !at(parent, 1), at(volumes[stem], 1) { volumes[stem] = parent }
+            } else if stem.parts.count > 1 {
+                let parts = Set(stem.parts.filter { $0 != stem && !shown.contains($0) }.map { volumes[$0] ?? 1 })
+                if parts.count == 1, let volume = parts.first, !at(volume, 1), at(volumes[stem], 1) { volumes[stem] = volume }
+            }
+        }
+        for stem in Stem.allCases where !shown.contains(stem) { volumes[stem] = 1 }
+        shownStems = shown
     }
 
     /// Separates the song's instruments where the stems play soonest: on the iPhone, or on a paired Mac. After a
@@ -1392,6 +1419,17 @@ final class Player {
             duration = engine.duration
         }
         stemsState = engine.stemsState
+        // The accurate stems arrived while the song plays, or left with another song's stems.
+        let shown = streaming ? Stem.displayOrder : engine.accurateStems ?? Stem.displayOrder
+        if shown != shownStems {
+            let before = volumes
+            show(shown, arriving: true)
+            if volumes != before {
+                if !streaming { engine.setStemVolumes(volumes) }
+                // Kept in the song's memory in the new row's terms, so that its next play finds them the same.
+                remember()
+            }
+        }
         let whole: Double? = if !streaming, case let .separating(progress) = stemsState { progress } else { nil }
         if (whole != nil) != separatingHere { separatingHere = whole != nil }
         model?.stemsWork(progress: whole)

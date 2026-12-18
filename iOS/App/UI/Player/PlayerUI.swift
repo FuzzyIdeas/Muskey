@@ -23,8 +23,8 @@ final class PlayerUI {
     var transcribePill = false
     /// The wide Transcribe button, as long as it isn't a pill, it has progress or a failure to show, the song has
     /// notes transcribed, which it opens, or one instrument with notes plays alone, which it would transcribe.
-    func transcribeWide(volumes: [Stem: Float]) -> Bool {
-        !transcribePill || transcribe != .idle || !transcriptions.isEmpty || Stem.transcribeTarget(volumes: volumes) != nil
+    func transcribeWide(volumes: [Stem: Float], shown: [Stem] = Stem.displayOrder) -> Bool {
+        !transcribePill || transcribe != .idle || !transcriptions.isEmpty || Stem.transcribeTarget(volumes: volumes, shown: shown) != nil
     }
     @ObservationIgnored var transcribeTask: Task<Void, Never>?
     /// The device that transcribes, while Transcribe works.

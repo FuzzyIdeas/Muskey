@@ -88,7 +88,7 @@ extension LiveRecordingStudio {
                 }
                 guard let self, self.instrumentMacRun == run else { return }
                 if self.project?.id == id {
-                    for (job, level) in zip(written, levels) where level.count == Stem.allCases.count {
+                    for (job, level) in zip(written, levels) where level.count == Stem.live.count {
                         self.heardInstruments(job, InstrumentWindow(start: job.start, length: length, levels: level))
                     }
                     // The Mac heard fewer windows than it got: the others are left to this device, rather than sent again.

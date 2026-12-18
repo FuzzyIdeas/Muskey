@@ -127,7 +127,7 @@ enum PlayerTestHooks {
         // `--transcribed`: the notes of the instrument that plays alone (or vocals) were transcribed, for the loop when
         // there is one.
         if flag("transcribed"), let notes = try? await MockNotes().transcribe(URL(filePath: "/dev/null"), stem: .vocals, range: nil, progress: { _ in }) {
-            let alone = Stem.allCases.filter { (player.volumes[$0] ?? 1) > 0.01 }
+            let alone = player.shownStems.filter { (player.volumes[$0] ?? 1) > 0.01 }
             ui.transcriptions[TranscriptionKey(stem: alone.count == 1 ? alone[0] : .vocals, range: player.loop)] = notes
         }
         if flag("notes"), let notes = try? await MockNotes().transcribe(URL(filePath: "/dev/null"), stem: .vocals, range: nil, progress: { _ in }) {

@@ -37,7 +37,7 @@ extension MockRecordingStudio {
         let middle = start + 2.25
         guard kind(middle, seed: 7) == .music else { return nil }
         let playing = band.filter { $0.span.contains(middle) }.reduce(into: Set<Stem>()) { $0.formUnion($1.stems) }
-        let levels = Stem.allCases.map { stem -> Float in
+        let levels = Stem.live.map { stem -> Float in
             let wobble = Float(sin(start * 0.37 + Double(stem.rawValue)))
             return playing.contains(stem) ? -18 - 4 * wobble : -100 + 5 * wobble
         }

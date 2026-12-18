@@ -40,7 +40,7 @@ final class StemsPlannerTests: XCTestCase {
     }
 
     func testStemsSizeIsAbout1point2MBASecond() {
-        XCTAssertEqual(StemsPlanner.stemsBytesPerSecond, Double(Stem.allCases.count) * 4 * 44100)
+        XCTAssertEqual(StemsPlanner.stemsBytesPerSecond, Double(Stem.live.count) * 4 * 44100)
         XCTAssertGreaterThan(StemsPlanner.stemsBytesPerSecond, 1_000_000)
     }
 

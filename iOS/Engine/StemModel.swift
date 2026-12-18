@@ -243,7 +243,7 @@ final class StemModelRunner: @unchecked Sendable {
 /// Separates stereo audio at 44.1 kHz a window at a time, with both models: the six stems of the instruments model,
 /// then the winds, taken out of the Other stem so the stems still add up to the song. A silent window skips the models.
 final class StemWindowSeparator {
-    static let stemCount = Stem.allCases.count
+    static let stemCount = Stem.live.count
     private let model: StemModelRunner
     private let winds: StemModelRunner?
 

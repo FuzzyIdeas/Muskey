@@ -14,7 +14,10 @@ extern "C" {
 // AVAudioSourceNode through me_render, which takes no lock and allocates nothing; the other calls may come from any
 // thread and apply from the next render.
 
-#define ME_STEMS 7
+// The stems by the raw values of the app's `Stem`: bass, drums, other, vocals, guitar, piano and winds, the seven of the
+// live separation, then the finer stems of the Mac's accurate separation: acoustic guitar, electric guitar, keys,
+// strings, mallets, sitar and effects. A stems file holds some of them, and the others play as silence.
+#define ME_STEMS 14
 
 typedef struct MEEngine MEEngine;
 
@@ -37,7 +40,10 @@ void me_song_destroy(MESong *song);
 // caller (a mapped file). A separator writes them a block at a time and marks what it wrote; the engine plays the stems
 // only where they are marked.
 typedef struct MEStems MEStems;
+// The seven stems of the live separation, in the order of their raw values.
 MEStems *me_stems_create(const int16_t *planes, uint64_t frames, float scale);
+// The stems that a file of version 2 lists, `count` raw values in the order of its planes.
+MEStems *me_stems_create_listed(const int16_t *planes, uint64_t frames, float scale, const uint8_t *stems, uint32_t count);
 // Frames [from, to) are written: every block that lies inside them is ready.
 void me_stems_mark(MEStems *stems, uint64_t from, uint64_t to);
 void me_stems_mark_all(MEStems *stems);
@@ -96,6 +102,7 @@ void me_set_stems(MEEngine *engine, MEStems *stems);
 // stems of the moment heard aren't ready yet, the song plays whole until they are, then steps back to that moment with
 // a backspin.
 void me_stems_enable(MEEngine *engine, int on);
+// The volume and the level of a stem by its raw value.
 void me_stems_set_volume(MEEngine *engine, int stem, float volume);
 float me_stems_level(MEEngine *engine, int stem);
 

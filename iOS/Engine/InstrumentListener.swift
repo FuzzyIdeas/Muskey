@@ -179,7 +179,7 @@ final class InstrumentListener: @unchecked Sendable {
     /// The level of each stem in dBFS, by `Stem.rawValue`, over the middle of the window, where the model hears what
     /// comes before and after it too.
     static func levels(_ stems: [[[Float]]]) -> [Float] {
-        Stem.allCases.map { stem in
+        Stem.live.map { stem in
             guard stems.indices.contains(stem.rawValue) else { return -120 }
             let channels = stems[stem.rawValue]
             var sum: Float = 0

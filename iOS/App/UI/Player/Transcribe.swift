@@ -16,7 +16,7 @@ struct TranscribeButton: View {
 
     /// The instrument that Transcribe writes: the only one that plays, since its stem is already separated. Drums have
     /// no notes.
-    private var target: Stem? { Stem.transcribeTarget(volumes: model.player.volumes) }
+    private var target: Stem? { Stem.transcribeTarget(volumes: model.player.volumes, shown: model.player.shownStems) }
 
     /// The notes of the instrument and the part that Transcribe would write, when they were transcribed already.
     private func transcribed(_ target: Stem?, loop: ClosedRange<TimeInterval>?) -> [Note]? {
@@ -28,7 +28,7 @@ struct TranscribeButton: View {
         let target = target
         let loop = model.player.loop
         let state = ui.transcribe
-        let tab = target == .guitar || target == .bass
+        let tab = target.map { NotesView.preferred(for: $0) == .tab } ?? false
         let finished = state == .idle ? transcribed(target, loop: loop) : nil
         let place = place(state: state)
         let keepOpen = place == .here && !continues(state: state)
@@ -653,9 +653,9 @@ private final class ArtClock {
 }
 
 extension Stem {
-    /// The instrument that Transcribe writes: the only one that plays. Drums have no notes.
-    static func transcribeTarget(volumes: [Stem: Float]) -> Stem? {
-        let playing = allCases.filter { (volumes[$0] ?? 1) > 0.01 }
+    /// The instrument that Transcribe writes: the only one of the instruments row that plays. Drums have no notes.
+    static func transcribeTarget(volumes: [Stem: Float], shown: [Stem] = displayOrder) -> Stem? {
+        let playing = shown.filter { (volumes[$0] ?? 1) > 0.01 }
         guard playing.count == 1, let stem = playing.first, stem != .drums else { return nil }
         return stem
     }

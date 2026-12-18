@@ -283,7 +283,7 @@ final class TourDemo {
             let file = try StemsCacheFile(creating: target, frames: frames)
             // A missing stem, or one that can't be read, stays silent. Each stem writes its own planes of the file,
             // so they are decoded side by side.
-            let stems = Stem.allCases.compactMap { stem in stemURL(stem).map { (stem, $0) } }
+            let stems = Stem.live.compactMap { stem in stemURL(stem).map { (stem, $0) } }
             DispatchQueue.concurrentPerform(iterations: stems.count) { i in
                 let (stem, url) = stems[i]
                 do {

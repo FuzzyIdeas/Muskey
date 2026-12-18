@@ -353,20 +353,20 @@ final class MockEngine: AudioEngine {
     func setLoop(_ range: ClosedRange<TimeInterval>?) { loop = range; onChange?() }
 
     func waveform(bins: Int) async -> [Float] {
-        let squares = (0 ..< bins).map { i in Self.meanSquare(of: Stem.allCases, at: (Double(i) + 0.5) / Double(bins)) }
+        let squares = (0 ..< bins).map { i in Self.meanSquare(of: Stem.live, at: (Double(i) + 0.5) / Double(bins)) }
         return WaveLevels.song(squares, rate: Double(bins) / max(1, duration)).levels
     }
 
     func waveform(of instruments: [Stem], bins: Int) async -> [Float] {
         let rate = Double(bins) / max(1, duration)
-        let song = WaveLevels.song((0 ..< bins).map { Self.meanSquare(of: Stem.allCases, at: (Double($0) + 0.5) / Double(bins)) }, rate: rate)
+        let song = WaveLevels.song((0 ..< bins).map { Self.meanSquare(of: Stem.live, at: (Double($0) + 0.5) / Double(bins)) }, rate: rate)
         let squares = (0 ..< bins).map { i in Self.meanSquare(of: instruments, at: (Double(i) + 0.5) / Double(bins)) }
         return WaveLevels.lane(squares, rate: rate, song: song.scale)
     }
 
     /// How loud the made-up song is at a share of it, from 0 to 1, for the stand-in meter.
     private static func level(at x: Double) -> Float {
-        Float(min(1, meanSquare(of: Stem.allCases, at: x).squareRoot() / 0.3))
+        Float(min(1, meanSquare(of: Stem.live, at: x).squareRoot() / 0.3))
     }
 
     /// The made-up song, so that the waveform shows parts as a real one does: a quiet intro, two verses and choruses, a
@@ -396,6 +396,9 @@ final class MockEngine: AudioEngine {
             case .piano: [0.03, 0.03, 0.05, 0.08, 0.05]
             case .other: [0.02, 0.03, 0.07, 0.05, 0.02]
             case .winds: [0, 0, 0.04, 0.03, 0]
+            // The finer stems of the accurate separation share their live stem's loudness.
+            case .acousticGuitar, .electricGuitar: [0.03, 0.04, 0.07, 0.02, 0.03]
+            case .keys, .strings, .mallets, .sitar, .effects: [0.01, 0.01, 0.03, 0.02, 0.01]
             }
             let texture = switch stem {
             case .drums: 0.55 + 0.45 * pow(max(0, cos(seconds * .pi * 2 * 100 / 60)), 6)

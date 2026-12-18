@@ -29,7 +29,7 @@ final class StemsRestartLiveTests: XCTestCase {
                      change: (Player) -> Void) async throws -> (samples: [Sample], player: Player) {
         StemsController.fakeSeparation = (windowSeconds, { window in
             let silence = [[Float]](repeating: [Float](repeating: 0, count: window[0].count), count: 2)
-            var stems = [[[Float]]](repeating: silence, count: Stem.allCases.count)
+            var stems = [[[Float]]](repeating: silence, count: Stem.live.count)
             stems[Stem.vocals.rawValue] = window
             return stems
         })
