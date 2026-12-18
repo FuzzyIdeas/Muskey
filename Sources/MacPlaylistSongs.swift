@@ -59,9 +59,10 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "Playlis
             if let video = PlaylistFeed.videoID(of: tags.link) { videos.append(video) }
             let song = PlaylistSongs.Copy(url: file, title: tags.title ?? TagSuggest.fileName(file, track: nil).title, artist: tags.artist,
                                           duration: tags.duration, link: tags.link)
-            if let twin = PlaylistSongs.twin(of: song, among: others) {
+            // The comparison reads a block of each file with the same title, away from the main thread.
+            if let twin = await Task.detached(priority: .userInitiated, operation: { PlaylistSongs.twin(of: song, among: others) }).value {
                 do {
-                    try trash(file)
+                    try trashFile(file)
                     outcome.trashed += 1
                     outcome.files.append(twin)
                     log.info("playlist: a song's other copy stays, its playlist copy went to the Trash")
@@ -74,10 +75,15 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "Playlis
             let found = await PlaylistSongs.foundAlbum(of: file, tags: tags)
             edits.append(TagEdit.Edit(url: file, change: PlaylistSongs.takeOut(found: found)))
         }
+        // A playlist left with one song keeps being an album, in the same step of Undo.
+        let taken = Set(files.map { TagEdit.resolved($0).path })
+        let left = playlist.songs.filter { !taken.contains(TagEdit.resolved($0.url).path) }
+        let kept = left.count == 1 && !edits.isEmpty ? left.first.map { TagEdit.resolved($0.url).path } : nil
+        if let kept { edits.append(TagEdit.Edit(url: URL(fileURLWithPath: kept), change: PlaylistSongs.keepsAlbum)) }
         if !edits.isEmpty {
             let result = await TagEdit.apply(edits)
-            outcome.files += result.done.map(\.to)
-            outcome.failed += result.failed.count
+            outcome.files += result.done.filter { TagEdit.resolved($0.from).path != kept }.map(\.to)
+            outcome.failed += result.failed.filter { TagEdit.resolved($0.url).path != kept }.count
         }
         // A synced playlist counts the songs taken out as known, so the next sync doesn't download them again.
         if let link = playlist.source, !videos.isEmpty { PlaylistSyncer.shared.take(videos: videos, link: link) }
@@ -93,6 +99,9 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "Playlis
         log.info("playlist: \(result.written.count) songs added, \(result.already) there already, \(result.failed) failed")
         return Outcome(files: result.written, already: result.already, failed: result.failed)
     }
+
+    /// Moves a playlist copy to the Trash. The self-test deletes it instead.
+    static var trashFile: (URL) throws -> Void = { try trash($0) }
 
     /// The Trash, through the folder sync for a file of the synced folder, which keeps a tombstone so the iPhone's
     /// copy goes too instead of coming back.

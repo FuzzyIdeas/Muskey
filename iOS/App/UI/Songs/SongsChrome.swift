@@ -69,11 +69,13 @@ extension View {
 /// The pill at the bottom of the songs face: Hidden with Undo, Album queued, Saved in Recordings with Play.
 struct SongsToastView: View {
     let state: SongsState
+    /// The bar of Select shows under the pill, except on the face while the album's sheet has one.
+    var selectBar = true
 
     var body: some View {
         VStack(spacing: 0) {
             toastPill
-            SongsSelectBar(state: state)
+            if selectBar { SongsSelectBar(state: state) }
         }
         .animation(.snappy(duration: 0.25), value: state.albumSelecting)
     }

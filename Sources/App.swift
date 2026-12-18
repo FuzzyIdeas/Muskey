@@ -2062,6 +2062,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if TestFlags.has("--tags-ui-selftest") { exit(MainActor.assumeIsolated { TagTableSelfTest.run() }) }
         // Singles and Live in the library, and Singles and Live picked in the tag editors.
         if TestFlags.has("--shelves-selftest") { exit(MainActor.assumeIsolated { ShelvesSelfTest.run() }) }
+        // Take Out of Playlist and Add to Playlist on files in a temporary music folder.
+        if TestFlags.has("--playlist-songs-selftest") { exit(PlaylistSongsSelfTest.run()) }
         // Only the trackpad swipe's checks, which need no window and no sound.
         if TestFlags.has("--swipe-selftest") {
             var failures: Int32 = 0

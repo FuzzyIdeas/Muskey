@@ -9,6 +9,9 @@ enum MockPlaylistSync {
     static let mode: String? = ProcessInfo.processInfo.arguments.first { $0 == "--playlist-sync" || $0.hasPrefix("--playlist-sync=") }
         .map { $0 == "--playlist-sync" ? "on" : String($0.dropFirst(16)) }
     static let link = "https://www.youtube.com/playlist?list=PLroadtripexample01"
+    /// `--second-playlist` adds Night Drive by Kite, another album made from a playlist, which Add to Playlist offers
+    /// for the songs of Road Trip.
+    static let second = ProcessInfo.processInfo.arguments.contains("--second-playlist")
     static let folder = "Various Artists/Road Trip"
     static let album = "Road Trip"
     static let artist = "Various Artists"
@@ -43,6 +46,7 @@ enum MockPlaylistSync {
         macList = []
         guard let mode else { return PlaylistSyncs.shared.mock(PlaylistSyncStore()) }
         model.library.localSongs += (0 ..< kept).map { song($0) }
+        if second { model.library.localSongs += secondSongs }
         guard mode != "off" else { return PlaylistSyncs.shared.mock(PlaylistSyncStore()) }
         let now = Date().timeIntervalSince1970
         var entry = PlaylistSync(link: link, album: album, artist: artist, folder: folder)
@@ -69,6 +73,19 @@ enum MockPlaylistSync {
     }
 
     static var answer: PlaylistSyncList { PlaylistSyncList(playlists: macList) }
+
+    /// Night Drive by Kite, the second playlist of `--second-playlist`.
+    private static var secondSongs: [Song] {
+        [("Coast Road", "June Harlow", 231.0), ("Harbour Run", "Ola Brandt", 204.0)].enumerated().map { index, entry in
+            let path = "Kite/Night Drive/" + AlbumNames.fileName(title: entry.0, track: index + 1)
+            var song = Song(id: "local:" + path, source: .local(path: path), title: entry.0, artist: entry.1, album: "Night Drive",
+                            trackNumber: index + 1, discNumber: 1, duration: entry.2, size: 6_000_000, key: ["F", "C"][index], bpm: 96)
+            song.albumArtist = "Kite"
+            song.sourceLink = "https://www.youtube.com/watch?v=nightdrive0\(index)"
+            song.albumSourceLink = "https://www.youtube.com/playlist?list=PLnightdriveexample01"
+            return song
+        }
+    }
 
     /// A change on the Studio Mac, as `/api/playlists` takes it: nil when it took it, or why it refused.
     static func handle(_ request: PlaylistSyncRequest) -> String? {

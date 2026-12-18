@@ -116,7 +116,8 @@ private struct SongsFaceContent: View {
         .edgePageTurns(left: state.path.isEmpty, enabled: model.player.song != nil)
         .overlay(alignment: .topLeading) { SongsTestProbe(state: state) }
         .overlay { SongsControlsCatcher(state: state) }
-        .overlay(alignment: .bottom) { SongsToastView(state: state) }
+        // The album's sheet shows its own Select bar.
+        .overlay(alignment: .bottom) { SongsToastView(state: state, selectBar: !(riffle && state.expandedAlbumID != nil)) }
         .overlay(alignment: .bottomTrailing) {
             // Over the face and every folder, and under the keyboard rather than riding on top of it.
             SongsMiniPlayer(state: state).ignoresSafeArea(.keyboard, edges: .bottom)

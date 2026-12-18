@@ -165,10 +165,15 @@ extension SongsState {
             if trashed { outcome.moved += twins.count } else { outcome.failed += twins.count }
         }
         if !edits.isEmpty {
+            // A playlist left with one song keeps being an album.
+            let taken = Set(songs.map(\.id))
+            let left = playlist.songs.filter { !taken.contains($0.id) }
+            let kept = left.count == 1 ? left.first.flatMap { $0.isLocal ? $0 : nil } : nil
             // Through the tag editor's save, so the iPhone's Undo has it and the Mac that syncs gets the new tags.
-            let saved = await model.tags.save(edits, order: nil, album: false)
-            outcome.failed += saved.failed.count
-            outcome.moved += edits.count - saved.failed.count
+            let saved = await model.tags.save(edits + (kept.map { [($0, PlaylistSongs.keepsAlbum)] } ?? []), order: nil, album: false)
+            let failed = edits.filter { saved.failed[$0.song.id] != nil }.count
+            outcome.failed += failed
+            outcome.moved += edits.count - failed
             await library.scanLocal()
         }
         playlistLog.info("took \(outcome.moved) songs out of a playlist, \(twins.count) of them copies")
@@ -372,19 +377,20 @@ struct SongsTwoFingerPick: UIGestureRecognizerRepresentable {
 
     @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         let frames: SongsRowFrames
+        /// Gives the fingers' place in the same space as the rows' frames, which inside a sheet isn't the window's.
+        let converter: CoordinateSpaceConverter
         /// The album and the song that the drag started on, the songs picked before it, and whether it unpicks.
         var album: String?
         var anchor: Int?
         var before: [String] = []
         var unpicks = false
 
-        init(frames: SongsRowFrames) { self.frames = frames }
-
-        /// Only a drag over the songs of an album picks songs. The global space of SwiftUI is the window's.
-        private func overSong(_ point: CGPoint) -> Bool { frames.song(at: point, album: nil) != nil }
+        init(frames: SongsRowFrames, converter: CoordinateSpaceConverter) {
+            self.frames = frames
+            self.converter = converter
+        }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard overSong(touch.location(in: nil)) else { return false }
             // The list would take a drag with two fingers as a scroll.
             var view = touch.view
             while let current = view {
@@ -397,8 +403,9 @@ struct SongsTwoFingerPick: UIGestureRecognizerRepresentable {
             return true
         }
 
+        /// Only a drag that starts over the songs of an album picks songs.
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            overSong(gestureRecognizer.location(in: nil))
+            frames.song(at: converter.location(in: .global), album: nil) != nil
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
@@ -406,7 +413,7 @@ struct SongsTwoFingerPick: UIGestureRecognizerRepresentable {
         }
     }
 
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator(frames: state.rowFrames) }
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator(frames: state.rowFrames, converter: converter) }
 
     func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
         let pan = UIPanGestureRecognizer()

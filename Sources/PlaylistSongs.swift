@@ -13,6 +13,10 @@ enum PlaylistSongs {
 
     // MARK: Take out
 
+    /// The Album mark for the one song that a playlist keeps after the others were taken out. The only song of an
+    /// album goes to its artist's Singles, and the mark keeps the playlist an album that songs can be added to again.
+    nonisolated static let keepsAlbum = TagEdit.Change(shelf: AlbumShelfMark.album.rawValue)
+
     /// The change that takes a song out of its playlist. The playlist's album, album artist, numbers and link go, and so
     /// does a Single, Live or Album mark, so the library's rule decides where the song goes: under the album that
     /// Noiseblend knows the song from once the library has four of its songs, and on its artist's Singles or Live
