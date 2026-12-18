@@ -7,6 +7,7 @@ extension LiveServices {
         MacSelfTest.startIfAsked()
         #if !APPSTORE
             MicSelfTest.startIfAsked()
+            PlaylistSongsPhoneSelfTest.startIfAsked()
         #endif
         #if APPSTORE
             StoreSelfTest.startIfAsked()

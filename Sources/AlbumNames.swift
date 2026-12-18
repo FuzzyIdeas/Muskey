@@ -286,7 +286,11 @@ enum AlbumNames {
     /// The highest track number of an album's folder, read from the names of its files (`07 Song.m4a`, `2-07 Song.m4a`),
     /// or the number of songs when no file has one.
     static func lastTrack(in folder: URL) -> Int {
-        let files = songFiles(in: folder)
+        lastTrack(of: songFiles(in: folder))
+    }
+
+    /// The highest track number in the names of the files, or their number when no name has one.
+    static func lastTrack(of files: [URL]) -> Int {
         let numbers = files.compactMap { file -> Int? in
             let name = file.lastPathComponent
             guard let match = name.range(of: "^([0-9]+-)?[0-9]{1,3} ", options: .regularExpression) else { return nil }

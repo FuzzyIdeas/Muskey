@@ -94,11 +94,14 @@ enum PlaylistSongs {
     /// Adds songs to a playlist as clones that keep the playlist's tags and cover, numbered after its last track, so
     /// the songs stay where they were too. A song that the playlist has already is skipped. Returns the files written,
     /// and the songs that the playlist had already.
+    ///
+    /// The number, the cover and the songs it has come from the playlist's songs, not from the files of its folder: on
+    /// the iPhone, a song taken out of the playlist keeps its file in that folder.
     static func add(_ files: [URL], to playlist: Target, has: [Copy]) async -> (written: [URL], already: Int, failed: Int) {
-        let songs = AlbumNames.songFiles(in: playlist.folder)
         var cover: Data?
-        if let first = songs.first { cover = await TagEdit.cover(of: first) }
-        var last = AlbumNames.lastTrack(in: playlist.folder)
+        if let first = has.first { cover = await TagEdit.cover(of: first.url) }
+        var last = AlbumNames.lastTrack(of: has.map(\.url))
+        let mine = Set(has.map { TagEdit.resolved($0.url).path })
         var known = has
         var written: [URL] = [], already = 0, failed = 0
         for file in files {
@@ -108,7 +111,7 @@ enum PlaylistSongs {
             }
             let copy = Copy(url: file, title: tags.title ?? TagSuggest.fileName(file, track: nil).title, artist: tags.artist, duration: tags.duration,
                             link: tags.link)
-            if file.deletingLastPathComponent().standardizedFileURL.path == playlist.folder.standardizedFileURL.path || twin(of: copy, among: known) != nil {
+            if mine.contains(TagEdit.resolved(file).path) || twin(of: copy, among: known) != nil {
                 already += 1
                 continue
             }
