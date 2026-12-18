@@ -9,14 +9,21 @@ import Foundation
 /// sound of a compressed song. At `bitrate` for each stem, the packed stems take a small part of the stems file, and
 /// the stems are encoded and decoded on all cores at once.
 ///
-/// The packed file is the magic, the 64 bytes of the stems file's header as they were, the number of stems as a 32-bit
-/// number, then each stem as an M4A file after its length as a 64-bit number. The stems file that comes out of it has
-/// the same header and length as the one that went in.
+/// The packed file is the magic, the header of the stems file as it was (64 bytes, or 256 for a file of version 2 that
+/// lists its stems), the number of stems as a 32-bit number, then each stem as an M4A file after its length as a 64-bit
+/// number. The stems file that comes out of it has the same header and length as the one that went in.
 enum StemsPack {
     static let magic = Array("MSKSAAC1".utf8)
     static let stemsMagic = Array("MSKSTEMS".utf8)
     static let stemsHeaderSize = 64
+    /// The header of a stems file of version 2, from the accurate separation, which lists its stems and their levels.
+    static let listedHeaderSize = 256
     static let bitrate = 128_000
+
+    /// The size of the header of the stems file whose first bytes are at `raw`, from the version after the magic.
+    private static func headerSize(_ raw: UnsafeRawBufferPointer) -> Int {
+        raw.count >= 12 && UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 8, as: UInt32.self)) == 2 ? listedHeaderSize : stemsHeaderSize
+    }
 
     struct Failure: Error, LocalizedError {
         let message: String
@@ -48,8 +55,10 @@ enum StemsPack {
     static func pack(_ source: URL, to target: URL, bitrate: Int = bitrate) throws {
         let data = try Data(contentsOf: source, options: .alwaysMapped)
         guard data.count >= stemsHeaderSize, Array(data.prefix(8)) == stemsMagic else { throw Failure(message: "Not a stems file") }
-        guard case let (planes, frames)? = data.withUnsafeBytes({ layout(UnsafeRawBufferPointer(rebasing: $0[0 ..< stemsHeaderSize])) }),
-              planes % 2 == 0, data.count == stemsHeaderSize + planes * frames * 2
+        let headerSize = data.withUnsafeBytes { headerSize($0) }
+        guard data.count >= headerSize,
+              case let (planes, frames)? = data.withUnsafeBytes({ layout(UnsafeRawBufferPointer(rebasing: $0[0 ..< stemsHeaderSize])) }),
+              planes % 2 == 0, data.count == headerSize + planes * frames * 2
         else {
             throw Failure(message: "The stems are cut short")
         }
@@ -61,7 +70,7 @@ enum StemsPack {
         let failures = Failures(count: stems)
         defer { failures.free() }
         data.withUnsafeBytes { raw in
-            let samples = raw.baseAddress!.advanced(by: stemsHeaderSize).assumingMemoryBound(to: Int16.self)
+            let samples = raw.baseAddress!.advanced(by: headerSize).assumingMemoryBound(to: Int16.self)
             DispatchQueue.concurrentPerform(iterations: stems) { stem in
                 do {
                     try encode(left: samples + stem * 2 * frames, right: samples + (stem * 2 + 1) * frames, frames: frames, to: files[stem],
@@ -77,7 +86,7 @@ enum StemsPack {
         let handle = try FileHandle(forWritingTo: target)
         defer { try? handle.close() }
         var count = UInt32(stems).littleEndian
-        try handle.write(contentsOf: Data(magic) + data.prefix(stemsHeaderSize) + Data(bytes: &count, count: 4))
+        try handle.write(contentsOf: Data(magic) + data.prefix(headerSize) + Data(bytes: &count, count: 4))
         for file in files {
             let encoded = try Data(contentsOf: file)
             var length = UInt64(encoded.count).littleEndian
@@ -92,8 +101,10 @@ enum StemsPack {
         guard data.count >= start + stemsHeaderSize + 4, Array(data.prefix(start)) == magic else {
             throw Failure(message: "The packed stems are cut short")
         }
-        let header = data.subdata(in: start ..< start + stemsHeaderSize)
-        let stems = data.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: start + stemsHeaderSize, as: UInt32.self))) }
+        let headerSize = data.withUnsafeBytes { headerSize(UnsafeRawBufferPointer(rebasing: $0[start...])) }
+        guard data.count >= start + headerSize + 4 else { throw Failure(message: "The packed stems are cut short") }
+        let header = data.subdata(in: start ..< start + headerSize)
+        let stems = data.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: start + headerSize, as: UInt32.self))) }
         guard case let (planes, frames)? = header.withUnsafeBytes({ layout($0) }), stems * 2 == planes, Array(header.prefix(8)) == stemsMagic else {
             throw Failure(message: "The packed stems have no header")
         }
@@ -102,7 +113,7 @@ enum StemsPack {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         var files: [URL] = []
-        var at = start + stemsHeaderSize + 4
+        var at = start + headerSize + 4
         for stem in 0 ..< stems {
             guard at + 8 <= data.count else { throw Failure(message: "The packed stems are cut short") }
             let length = Int(exactly: data.withUnsafeBytes { UInt64(littleEndian: $0.loadUnaligned(fromByteOffset: at, as: UInt64.self)) }) ?? -1
@@ -117,15 +128,15 @@ enum StemsPack {
         guard descriptor >= 0 else { throw Failure(message: "The stems can't be written") }
         defer { close(descriptor) }
         // The zeros that ftruncate leaves are silence, for a stem that decodes a few frames short.
-        guard ftruncate(descriptor, off_t(stemsHeaderSize + planes * frames * 2)) == 0,
-              header.withUnsafeBytes({ pwrite(descriptor, $0.baseAddress, stemsHeaderSize, 0) }) == stemsHeaderSize
+        guard ftruncate(descriptor, off_t(headerSize + planes * frames * 2)) == 0,
+              header.withUnsafeBytes({ pwrite(descriptor, $0.baseAddress, headerSize, 0) }) == headerSize
         else { throw Failure(message: "The stems can't be written") }
 
         let failures = Failures(count: stems)
         defer { failures.free() }
         DispatchQueue.concurrentPerform(iterations: stems) { stem in
             do {
-                try decode(files[stem], frames: frames, descriptor: descriptor, planes: (stem * 2, stem * 2 + 1))
+                try decode(files[stem], frames: frames, headerSize: headerSize, descriptor: descriptor, planes: (stem * 2, stem * 2 + 1))
             } catch {
                 failures.set(stem, error.localizedDescription)
             }
@@ -160,7 +171,7 @@ enum StemsPack {
         file.close()
     }
 
-    private static func decode(_ url: URL, frames: Int, descriptor: Int32, planes: (Int, Int)) throws {
+    private static func decode(_ url: URL, frames: Int, headerSize: Int, descriptor: Int32, planes: (Int, Int)) throws {
         let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
         let chunk = 1 << 16
         guard file.processingFormat.channelCount == 2,
@@ -178,7 +189,7 @@ enum StemsPack {
                 vDSP_vsmul(channels[channel], 1, &factor, channels[channel], 1, vDSP_Length(count))
                 vDSP_vclip(channels[channel], 1, &low, &high, channels[channel], 1, vDSP_Length(count))
                 vDSP_vfixr16(channels[channel], 1, &samples, 1, vDSP_Length(count))
-                let offset = off_t(stemsHeaderSize + (plane * frames + at) * 2)
+                let offset = off_t(headerSize + (plane * frames + at) * 2)
                 guard samples.withUnsafeBytes({ pwrite(descriptor, $0.baseAddress, count * 2, offset) }) == count * 2 else {
                     throw Failure(message: "The stems can't be written")
                 }
