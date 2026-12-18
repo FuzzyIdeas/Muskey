@@ -4529,6 +4529,9 @@
         const element = $("wave");
         element.classList.toggle("lanes-2", rows.length === 2);
         element.classList.toggle("lanes-3", rows.length === 3);
+        // On a short screen the open dock keeps the waveform at the height of its rows, and the sheet gives up what a
+        // lane takes, over the same time, so the instruments above never move.
+        if (dockOpen > 0 && $("song").classList.contains("short-dock")) $("song").style.setProperty("--more-h", `${moreRoom()}px`);
         const names = $("wave-lanes");
         const key = rows.map((row) => row.key).join(",");
         if (names.dataset.lanes === key) return;
@@ -6519,10 +6522,22 @@
     function moreRoom() {
         const natural = $("more-in").scrollHeight;
         const top = $("top").getBoundingClientRect().bottom;
-        // The waveform grows to the height of three lanes as the dock opens.
         const wave = $("wave");
-        const closed = $("dock").offsetHeight - $("more").offsetHeight + (wave.offsetParent ? 124 - wave.offsetHeight : 0);
-        return Math.max(160, Math.min(natural, innerHeight - top - closed - 12));
+        const shown = Boolean(wave.offsetParent);
+        // The dock without its sheet and its waveform. The waveform grows to the height of three lanes as the dock
+        // opens.
+        const rest = $("dock").offsetHeight - $("more").offsetHeight - (shown ? wave.offsetHeight : 0);
+        const room = (waveHeight) => innerHeight - top - rest - waveHeight - 12;
+        // On a short screen, like an iPhone SE in a Safari tab, the grown waveform left the sheet so little room that
+        // its edge cut the instrument names in half. There the waveform keeps the height of its rows.
+        const short = shown && natural > room(124);
+        $("song").classList.toggle("short-dock", short);
+        return Math.max(160, Math.min(natural, room(short ? rowsHeight(wave) : shown ? 124 : 0)));
+    }
+
+    /** The height of the waveform's rows, as `.wave`, `.lanes-2` and `.lanes-3` set it in remote.css. */
+    function rowsHeight(wave) {
+        return wave.classList.contains("lanes-3") ? 124 : wave.classList.contains("lanes-2") ? 96 : 64;
     }
 
     /** The room that the closed dock takes at the bottom of the screen, which the record stays above. */
