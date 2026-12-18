@@ -770,9 +770,14 @@ enum SyncRun {
     ///
     /// With `source`, the run is a Replace (`SyncPlanner.replace`): the other side ends with the files of `source`,
     /// and moves, tombstones and the last sync don't count. Its removals stop only when `source` lists no files.
+    ///
+    /// `progress` hears of the plan once it is made, and of each file as it starts and ends, for SyncActivity. A run
+    /// that is cancelled stops before its next file, and keeps what the files before it did as the base of the next
+    /// sync, which goes on from there.
     static func run(root: URL, remote: some SyncRemote, state: inout SyncState, macID: String, macName: String, answer: SyncAnswer? = nil,
                     now: Date = Date(), moves: [SyncMove]? = nil, replacing source: SyncSource? = nil,
-                    recycle: @escaping (URL) throws -> URL? = LocalFolder.recycle) async throws -> SyncReport {
+                    recycle: @escaping (URL) throws -> URL? = LocalFolder.recycle,
+                    progress onProgress: (@MainActor (SyncProgress) -> Void)? = nil) async throws -> SyncReport {
         var listing = try await remote.list()
         let known = state.lastLocal
         guard var scan = await Task.detached(priority: .utility, operation: { LocalFolder.scan(root, known: known) }).value else {
@@ -968,8 +973,28 @@ enum SyncRun {
                                   recycle: recycle)
         }
 
+        /// The bytes that cross between the sides for an action, as the listings give them.
+        func bytes(_ action: SyncAction) -> Int64 {
+            switch action {
+            case let .upload(path): l[path]?.size ?? 0
+            case let .download(path): r[path]?.size ?? 0
+            case .deleteLocal, .deleteRemote: 0
+            case let .conflict(path, _): (l[path]?.size ?? 0) + (r[path]?.size ?? 0)
+            }
+        }
+        var progress = SyncProgress(total: actions.count, bytesTotal: actions.reduce(Int64(0)) { $0 + bytes($1) })
+        onProgress?(progress)
+
         for action in actions.filter({ !$0.removes }) + actions.filter(\.removes) {
             guard !Task.isCancelled else { break }
+            let size = bytes(action)
+            progress.started += 1
+            progress.current = size
+            onProgress?(progress)
+            defer {
+                progress.current = 0
+                onProgress?(progress)
+            }
             do {
                 switch action {
                 case let .upload(path):
@@ -1007,7 +1032,11 @@ enum SyncRun {
                     transferred[path] = mine.hash
                     there.add(mine)
                 }
+                progress.done += 1
+                progress.bytesDone += size
             } catch {
+                progress.failed += 1
+                progress.bytesFailed += size
                 report.failures.append((action, error))
                 log.error("sync: \(String(describing: action), privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             }

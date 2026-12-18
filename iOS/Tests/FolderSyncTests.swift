@@ -279,6 +279,11 @@ final class LoopbackRemote: SyncRemote {
         let fault = try start(.download)
         guard let url = WebSync.resolve(path), FileManager.default.fileExists(atPath: url.path) else { throw URLError(.fileDoesNotExist) }
         var data = try Data(contentsOf: url)
+        // A transfer that the sync's cancel cut short, with half of the file written.
+        if Task.isCancelled {
+            try data.prefix(data.count / 2).write(to: destination)
+            throw URLError(.cancelled)
+        }
         // A transfer cut short that the network didn't notice.
         if fault == .truncated { data = data.prefix(data.count / 2) }
         bytes += Int64(data.count)
@@ -403,16 +408,16 @@ final class SyncWorld {
     }
 
     @discardableResult
-    func sync(_ answer: SyncAnswer? = nil) async throws -> SyncReport {
+    func sync(_ answer: SyncAnswer? = nil, progress: ((SyncProgress) -> Void)? = nil) async throws -> SyncReport {
         let trash = phoneTrash
         var state = state
         defer { self.state = state }
         return try await SyncRun.run(root: phone, remote: remote, state: &state, macID: "mac", macName: "Studio Mac", answer: answer, now: phoneNow,
-                                     moves: moves) { url in
-            let moved = trash.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent)
-            try FileManager.default.moveItem(at: url, to: moved)
-            return moved
-        }
+                                     moves: moves, recycle: { url in
+                                         let moved = trash.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent)
+                                         try FileManager.default.moveItem(at: url, to: moved)
+                                         return moved
+                                     }, progress: progress)
     }
 
     func write(_ side: URL, _ path: String, _ text: String) {
@@ -657,6 +662,47 @@ final class FolderSyncTests: XCTestCase {
         try await world.sync()
         XCTAssertEqual(world.contents(world.mac)["up.mp3"], "a song from the iPhone")
         XCTAssertEqual(world.contents(world.phone)["down.mp3"], "a song from the Mac")
+    }
+
+    func testProgressCountsTheFilesAndTheirBytes() async throws {
+        world.write(world.phone, "Phone.mp3", "a song from the iPhone")
+        world.write(world.mac, "Album/One.mp3", "the first song from the Mac")
+        world.write(world.mac, "Album/Two.mp3", "the second song")
+        var reports: [SyncProgress] = []
+        try await world.sync(progress: { reports.append($0) })
+        let planned = try XCTUnwrap(reports.first)
+        XCTAssertEqual(planned.total, 3)
+        XCTAssertEqual(planned.bytesTotal, Int64("a song from the iPhone".utf8.count + "the first song from the Mac".utf8.count + "the second song".utf8.count))
+        XCTAssertEqual(planned.done, 0)
+        // Each file reports as it starts, with its bytes, and as it ends.
+        XCTAssertEqual(reports.count, 1 + 3 * 2)
+        XCTAssertEqual(reports.filter { $0.current > 0 }.map(\.started), [1, 2, 3])
+        let last = try XCTUnwrap(reports.last)
+        XCTAssertEqual(last.done, 3)
+        XCTAssertEqual(last.bytesDone, planned.bytesTotal)
+        XCTAssertEqual(last.failed, 0)
+        XCTAssertEqual(last.current, 0)
+    }
+
+    func testACancelledSyncLeavesNoPartOfAFileAndTheNextOneGoesOn() async throws {
+        for number in 1 ... 4 { world.write(world.mac, "Album/\(number).mp3", "song number \(number) from the Mac") }
+        let world = world!
+        var running: Task<SyncReport, Error>?
+        world.remote.before = { kind in
+            if kind == .download, world.remote.counts[.download] == 2 { running?.cancel() }
+        }
+        var reports: [SyncProgress] = []
+        running = Task { try await world.sync(progress: { reports.append($0) }) }
+        let report = try await XCTUnwrap(running).value
+        world.remote.before = nil
+        XCTAssertEqual(report.failures.count, 1, "the file that was being copied")
+        XCTAssertEqual(reports.last?.done, 1)
+        XCTAssertEqual(reports.last?.failed, 1)
+        XCTAssertEqual(world.contents(world.phone, hidden: true), ["Album/1.mp3": "song number 1 from the Mac"], "no part of the second file")
+        // The next sync copies only the files that the cancelled one didn't reach.
+        try await world.sync()
+        XCTAssertEqual(world.contents(world.phone), world.contents(world.mac))
+        XCTAssertEqual(world.remote.counts[.download], 2 + 3)
     }
 
     func testConflictKeepsBothCopies() async throws {
