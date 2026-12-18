@@ -97,8 +97,8 @@ private struct SongsFaceContent: View {
                 if state.linkMode, state.linkInQuery == nil {
                     SongsLinkPrompt(state: state)
                 } else if riffle, state.query.isEmpty {
-                    let (shelf, albums) = state.shelvedAlbums()
-                    SongsSleeveFlow(albums: shelf + albums, shelf: shelf.count, state: state)
+                    let (shelf, albums, hidden) = state.shelvedAlbums()
+                    SongsSleeveFlow(albums: shelf + albums + hidden, shelf: shelf.count, hidden: hidden.count, state: state)
                 } else if empty {
                     SongsEmpty(state: state)
                 } else {

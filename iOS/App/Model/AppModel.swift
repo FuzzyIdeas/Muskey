@@ -186,6 +186,9 @@ final class Library {
     /// named by a date, come after the artists from tags. Built once when the songs change, not on every read: the
     /// songs face, CarPlay and the player read it many times a second while they draw.
     private(set) var artists: [(name: String, albums: [Album])] = []
+    /// The albums hidden as albums, newest first, which the bottom shelf of the songs face shows after the others. Their
+    /// songs that are hidden in another way too, by themselves, by their artist or by their folder, are left out.
+    private(set) var hiddenAlbums: [Album] = []
     /// Every song by id, local songs first, rebuilt with `artists`.
     private var byID: [String: Song] = [:]
     /// The id of the Singles or Live that lists each song in one, by song id, rebuilt with `artists`.
@@ -289,6 +292,7 @@ final class Library {
         }
         aloneIDs = AlbumShelves.aloneIDs(of: shown)
         artists = Self.artists(of: hidden.isEmpty ? shown : shown.filter { !hides($0) }, shelves: shelves, hints: trackHints)
+        hiddenAlbums = hidden.hasAlbums ? hiddenAlbums(of: shown, shelves: shelves) : []
         generation += 1
         // The genres of new artists, for the Smart order's albums like the music played lately.
         guard !transient else { return }
@@ -298,6 +302,20 @@ final class Library {
             guard await ArtistGenres.shared.fill(names) > 0 else { return }
             self.picturesCame?()
         }
+    }
+
+    /// The albums of the songs that are hidden only because their album is, in the order that they were hidden, newest
+    /// first. They are grouped as the shown songs are, so a hidden Singles or Live keeps its id and its songs.
+    private func hiddenAlbums(of shown: [Song], shelves: [String: AlbumShelf]) -> [Album] {
+        let others = hidden.withoutAlbums
+        let songs = shown.filter { song in
+            let shelf = shelfIDs[song.id]
+            return (hidden.hides(album: song.albumID) || shelf.map(hidden.hides(album:)) == true) && !others.hides(song, shelf: shelf)
+        }
+        guard !songs.isEmpty else { return [] }
+        let byID = Dictionary(Self.artists(of: songs, shelves: shelves, hints: trackHints).flatMap(\.albums).map { ($0.id, $0) },
+                              uniquingKeysWith: { first, _ in first })
+        return hidden.albumOrder.compactMap { byID[$0] }
     }
 
     /// A file of the Recordings folder in the iPhone's Muskey folder: a saved recording, or one that a sync brought
@@ -390,7 +408,13 @@ final class Library {
             }
     }
 
-    func album(id: String) -> Album? { artists.lazy.flatMap(\.albums).first { $0.id == id } }
+    /// The album was hidden as an album, and stands on the bottom shelf.
+    func isHidden(_ album: Album) -> Bool { hidden.hides(album: album.id) }
+
+    /// An album of the songs face, the hidden albums of the bottom shelf included.
+    func album(id: String) -> Album? {
+        artists.lazy.flatMap(\.albums).first { $0.id == id } ?? hiddenAlbums.first { $0.id == id }
+    }
 
     /// Songs of an artist, album by album, in track order.
     func songs(ofArtist name: String) -> [Song] { artists.first { $0.name == name }?.albums.flatMap(\.songs) ?? [] }

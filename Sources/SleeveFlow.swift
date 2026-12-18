@@ -42,6 +42,10 @@ struct SleeveFlowMotion {
     /// stop against resistance. Any other drag or flick meets the stop as an end, with the rubber band, and comes back
     /// to that first sleeve.
     var softStart = 0
+    /// Sleeves at the end that stand behind a soft stop, like the hidden albums of the iPhone's bottom shelf after the
+    /// last album. The stop works as `softStart` does at the other end: only a drag that begins on the last album before
+    /// them, or on one of them, passes it.
+    var softEnd = 0
 
     private(set) var pos: Double = 0
     private(set) var vel: Double = 0
@@ -53,12 +57,22 @@ struct SleeveFlowMotion {
     private var tau = Self.momentum
     private var omega: Double = 13
     private var bounded = false
-    /// The end that a bounded flick stops at: the first sleeve, or the first one after the soft stop.
+    /// The ends that a bounded flick stops at: the first and the last sleeve, or the sleeves at the soft stops.
     private var low: Double = 0
+    private var high: Double = 0
     /// The touch began at the soft stop or before it, so the flow may go past it.
     private var fromStart = false
+    /// The touch began at the soft stop of the end or after it.
+    private var fromEnd = false
     /// Where the rubber band starts on the side of the first sleeve: the soft stop, unless the touch began there.
     private var edge: Double { fromStart ? 0 : Double(softStart) }
+    /// The last album before the soft stop of the end, or the last sleeve while no sleeves stand behind it. A flow with
+    /// no albums between its two shelves has no stop at the end.
+    private var endStop: Double {
+        softEnd > 0 && count - softEnd > softStart ? Double(count - 1 - softEnd) : last
+    }
+    /// Where the rubber band starts on the side of the last sleeve: the soft stop, unless the touch began there.
+    private var endEdge: Double { fromEnd ? last : endStop }
     private var raw: Double = 0
     private var lastTime: Double = 0
     private var pending: Double = 0
@@ -111,16 +125,16 @@ struct SleeveFlowMotion {
     static func unrub(_ y: Double) -> Double { y / max(0.05, 1 - y * 1.8) }
 
     private func fromRaw(_ r: Double) -> Double {
-        let e = edge
+        let e = edge, h = endEdge
         if r < e { return e - Self.rub(e - r) }
-        if r > last { return last + Self.rub(r - last) }
+        if r > h { return h + Self.rub(r - h) }
         return Self.shape(r)
     }
 
     private func toRaw(_ p: Double) -> Double {
-        let e = edge
+        let e = edge, h = endEdge
         if p < e { return e - Self.unrub(e - p) }
-        if p > last { return last + Self.unrub(p - last) }
+        if p > h { return h + Self.unrub(p - h) }
         return Self.unshape(p)
     }
 
@@ -140,6 +154,7 @@ struct SleeveFlowMotion {
         guard count > 0 else { return false }
         let caught = moving && abs(vel) > 0.8
         fromStart = pos < Double(softStart) + 0.5
+        fromEnd = pos > endStop - 0.5
         raw = toRaw(pos)
         mode = .drag
         vel = 0
@@ -181,18 +196,23 @@ struct SleeveFlowMotion {
         }
     }
 
-    /// Moves a raw position by the finger's travel in points. On a drag that began at the soft stop, only a share of the
+    /// Moves a raw position by the finger's travel in points. On a drag that began at a soft stop, only a share of the
     /// travel counts over the one sleeve just behind the stop, at a gain of one, so the stop takes a slow drag to pass.
     /// The sleeves further behind it move with the gain again, so a row of them riffles as the albums do, and the end
-    /// past the first sleeve meets the resistance as well.
+    /// past the first or the last sleeve meets the resistance as well.
     private func advance(_ r: Double, by travel: Double) -> Double {
-        guard softStart > 0, fromStart else { return r + travel * gain / pointsPerAlbum }
-        let stop = Double(softStart), band = stop - 1
-        let marks = [0, band, stop]
-        func resisted(_ x: Double) -> Bool { x < 0 || (x >= band && x < stop) }
+        let start = softStart > 0 && fromStart, end = fromEnd && endStop < last
+        guard start || end else { return r + travel * gain / pointsPerAlbum }
+        let stop = Double(softStart), band = stop - 1, endStop = endStop
+        var marks: [Double] = []
+        if start { marks += [0, band, stop] }
+        if end { marks += [endStop, endStop + 1, last] }
+        func resisted(_ x: Double) -> Bool {
+            start && (x < 0 || (x >= band && x < stop)) || end && (x > last || (x > endStop && x <= endStop + 1))
+        }
         var r = r, rest = travel
-        // Each pass ends at a mark or uses up the travel, and there are three marks.
-        for _ in 0 ..< 4 where rest != 0 {
+        // Each pass ends at a mark or uses up the travel.
+        for _ in 0 ... marks.count where rest != 0 {
             let down = rest < 0
             let rate = (resisted(r + (down ? -1e-9 : 1e-9)) ? Self.softResistance : gain) / pointsPerAlbum
             let step = rest * rate
@@ -222,10 +242,11 @@ struct SleeveFlowMotion {
         let limit = 70 * topGain
         let v = min(max(v, -limit), limit)
         low = edge
-        if pos < low || pos > last {
-            target = pos < low ? low : last
-            // Back from the soft stop with a short bounce, so the sleeves before it don't swing into view.
-            vel = low > 0 && pos < low ? min(max(v * 0.4, -3), 3) : v * 0.4
+        high = endEdge
+        if pos < low || pos > high {
+            target = pos < low ? low : high
+            // Back from a soft stop with a short bounce, so the sleeves behind it don't swing into view.
+            vel = low > 0 && pos < low || high < last && pos > high ? min(max(v * 0.4, -3), 3) : v * 0.4
             omega = 12
             mode = .spring
             return
@@ -238,7 +259,7 @@ struct SleeveFlowMotion {
             return
         }
         let end = pos + v * Self.momentum
-        if end < low - 0.45 || end > last + 0.45 {
+        if end < low - 0.45 || end > high + 0.45 {
             target = end
             tau = Self.momentum
             bounded = true
@@ -247,7 +268,7 @@ struct SleeveFlowMotion {
             return
         }
         bounded = false
-        target = min(max(end.rounded(), low), last)
+        target = min(max(end.rounded(), low), high)
         let t = (target - pos) / v
         vel = v
         if t < 0.08 {
@@ -267,10 +288,10 @@ struct SleeveFlowMotion {
             let rem = (target - pos) * exp(-dt / tau)
             pos = target - rem
             vel = rem / tau
-            if bounded, pos < low || pos > last {
+            if bounded, pos < low || pos > high {
                 // A fast flick can pass an end by several sleeves in one frame, so it stops at the rubber band.
-                pos = pos < low ? low - Self.rub(low - pos) : last + Self.rub(pos - last)
-                target = pos < low ? low : last
+                pos = pos < low ? low - Self.rub(low - pos) : high + Self.rub(pos - high)
+                target = pos < low ? low : high
                 vel = min(max(vel, -6), 6)
                 omega = 11
                 mode = .spring

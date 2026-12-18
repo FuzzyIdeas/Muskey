@@ -896,7 +896,8 @@ final class SongsHideTests: SongsFaceTestCase {
         waitForProbe("local=6")
     }
 
-    /// An album hidden from its heading's More menu is listed in Settings > Hidden, and Show brings it back.
+    /// An album hidden from its heading's More menu moves to the Hidden section at the end of the grid and is listed in
+    /// Settings > Hidden, and Show brings it back.
     func testHiddenListInSettings() {
         launch("songs")
         openAlbum("Quiet Engines")
@@ -905,7 +906,9 @@ final class SongsHideTests: SongsFaceTestCase {
         shot("album-more-menu")
         app.buttons["Hide Album"].tap()
         waitForProbe("hidden=1")
-        XCTAssertTrue(app.buttons["album-tile.Quiet Engines"].disappears(within: 1))
+        XCTAssertTrue(reveal(app.staticTexts["hidden-heading"]).exists, "the grid has no Hidden section")
+        XCTAssertTrue(reveal(app.buttons["album-tile.Quiet Engines"]).exists)
+        shot("hidden-section")
         openSettings()
         let show = app.buttons["hidden-show.Quiet Engines"]
         var n = 0

@@ -207,9 +207,12 @@ struct SongsKeyPill: View {
 struct SongsHeader<Trailing: View>: View {
     let text: String
     var trailing: () -> Trailing
+    /// The heading's identifier for UI tests, where its words alone could match a pill with the same words.
+    var id: String?
 
-    init(_ text: String, @ViewBuilder trailing: @escaping () -> Trailing) {
+    init(_ text: String, id: String? = nil, @ViewBuilder trailing: @escaping () -> Trailing) {
         self.text = text
+        self.id = id
         self.trailing = trailing
     }
 
@@ -221,6 +224,7 @@ struct SongsHeader<Trailing: View>: View {
                 .textCase(nil)
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier(id ?? "")
             Spacer(minLength: 0)
             trailing()
         }

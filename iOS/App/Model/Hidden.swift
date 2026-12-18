@@ -43,6 +43,8 @@ struct HiddenSet: Equatable, Sendable {
     /// Artist names without case, as album ids have them.
     private var artists: Set<String> = []
     private var folders: [String] = []
+    /// The ids of the hidden albums, newest first, in the order that the bottom shelf stands them.
+    private(set) var albumOrder: [String] = []
 
     init(_ items: [HiddenItem] = []) {
         for item in items {
@@ -50,7 +52,9 @@ struct HiddenSet: Equatable, Sendable {
             case .song:
                 songIDs.insert(item.key)
                 if let hash = item.hash { hashes.insert(hash) }
-            case .album: albumIDs.insert(item.key)
+            case .album:
+                albumIDs.insert(item.key)
+                albumOrder.insert(item.key, at: 0)
             case .artist: artists.insert(item.key.lowercased())
             case .folder: folders.append(item.key)
             }
@@ -58,6 +62,20 @@ struct HiddenSet: Equatable, Sendable {
     }
 
     var isEmpty: Bool { songIDs.isEmpty && albumIDs.isEmpty && artists.isEmpty && folders.isEmpty }
+
+    /// Albums hidden as albums, which the bottom shelf stands after the other albums.
+    var hasAlbums: Bool { !albumIDs.isEmpty }
+
+    func hides(album id: String) -> Bool { albumIDs.contains(id) }
+
+    /// The same set without its albums, which still hides the songs of a hidden album that are hidden in another way:
+    /// by themselves, by their artist or by their folder. Those stay off the bottom shelf.
+    var withoutAlbums: HiddenSet {
+        var set = self
+        set.albumIDs = []
+        set.albumOrder = []
+        return set
+    }
 
     /// `shelf` is the id of the Singles or Live that lists the song, which hiding that album hides with it.
     func hides(_ song: Song, shelf: String? = nil) -> Bool {

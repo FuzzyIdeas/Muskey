@@ -88,6 +88,14 @@ enum MockServices {
                 if let album = albums.first(where: { $0.title == title }) { model.library.topShelf[album.id] = now + Double(i) }
             }
         }
+        // `--hidden-albums=Low Tide,Field Notes` hides those albums, the last one newest, which puts them on the bottom
+        // shelf.
+        if let titles = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--hidden-albums=") })?.dropFirst(16).split(separator: ",") {
+            let albums = model.library.artists.flatMap(\.albums)
+            for title in titles {
+                if let album = albums.first(where: { $0.title == title }) { model.hide(.album(album)) }
+            }
+        }
         // `--album-order=smart|random|added` opens the songs face with the albums in that order, as a column of sleeves.
         if let order = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--album-order=") })
             .flatMap({ AlbumOrder(rawValue: String($0.dropFirst(14))) }) {

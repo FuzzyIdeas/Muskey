@@ -6,7 +6,7 @@ import SwiftUI
 /// first heading picks the order, as in CarPlay. A tap on a sleeve plays the album, and a long press opens its songs
 /// under its row, which the list then scrolls to the top so they start on screen. The Album view setting can show the
 /// vinyl cabinet in place of the grid, in any order. The top shelf comes first: the Recordings box while there are
-/// recordings, and the albums put on the shelf, newest first.
+/// recordings, and the albums put on the shelf, newest first. The hidden albums come last, under Hidden, newest first.
 struct SongsAlbumGrid: View {
     let state: SongsState
     /// The width of a row of the list, which the first row measures.
@@ -16,15 +16,15 @@ struct SongsAlbumGrid: View {
     var body: some View {
         let layout = SongsSleeveLayout(width: width)
         let groups = Self.groups(state: state, model: model)
-        // The album order stays on the albums' first heading, under the top shelf.
-        let first = groups.first { !$0.shelf }?.id
+        // The album order stays on the albums' first heading, under the top shelf and never on Hidden.
+        let first = groups.first { !$0.shelf && !$0.hidden }?.id
         ForEach(groups) { group in
             let rows = group.rows(of: layout.columns)
             let open = rows.firstIndex { row in row.albums.contains { $0.id == state.expandedAlbumID } }
             Section {
                 sleeveRows(rows.prefix(open.map { $0 + 1 } ?? rows.count), layout: layout)
             } header: {
-                SongsHeader(group.title) {
+                SongsHeader(group.title, id: group.hidden ? "hidden-heading" : nil) {
                     if group.id == first { SongsAlbumOrderControls(state: state) }
                 }
             }
@@ -44,12 +44,13 @@ struct SongsAlbumGrid: View {
 
     /// The sections of the grid: the top shelf, with the Recordings box first while there are recordings and the
     /// shelf's albums after it, newest first, then the other albums under letters in A–Z or under one heading in the
-    /// other orders.
+    /// other orders, and the hidden albums last.
     @MainActor static func groups(state: SongsState, model: AppModel) -> [SongsAlbumGroup] {
-        let (shelf, albums) = state.shelvedAlbums()
+        let (shelf, albums, hidden) = state.shelvedAlbums()
         let box = RecordingsBox(model.studio?.recordings ?? [])
         let top = shelf.isEmpty && box == nil ? [] : [SongsAlbumGroup(title: SongsAlbumGroup.shelfTitle, albums: shelf.reversed(), shelf: true, box: box)]
-        return top + (model.settings.songsAlbums == .alphabetical ? SongsAlbumGroup.groups(albums) : SongsAlbumGroup.drawn(albums))
+        let bottom = hidden.isEmpty ? [] : [SongsAlbumGroup(title: SongsAlbumGroup.hiddenTitle, albums: hidden, hidden: true)]
+        return top + (model.settings.songsAlbums == .alphabetical ? SongsAlbumGroup.groups(albums) : SongsAlbumGroup.drawn(albums)) + bottom
     }
 
     /// The id of the row of sleeves that holds an album, for a list `width` wide.
@@ -91,10 +92,13 @@ struct SongsAlbumGroup: Identifiable {
     var shelf = false
     /// The Recordings box, at the start of the top shelf.
     var box: RecordingsBox?
+    /// The hidden albums of the bottom shelf.
+    var hidden = false
 
-    var id: String { shelf ? "top-shelf" : title }
+    var id: String { shelf ? "top-shelf" : hidden ? "hidden-shelf" : title }
 
     static let shelfTitle = "Top shelf"
+    static let hiddenTitle = "Hidden"
 
     /// Up to this many albums show under one Albums heading, without letters.
     static let unlettered = 24
@@ -284,7 +288,7 @@ private struct SongsSleeveTile: View {
             .accessibilityAddTraits(expanded ? .isSelected : [])
             .accessibilityAction(named: songs) { state.toggleAlbum(album.id, row: rowID) }
             .accessibilityAction(named: "Queue") { state.queueAlbum(album) }
-            .accessibilityAction(named: "Hide album") { state.hide(.album(album)) }
+            .accessibilityAction(named: model.library.isHidden(album) ? "Unhide album" : "Hide album") { state.toggleHidden(album) }
             .accessibilityAction(named: "Delete album") { state.askDelete(album.songs, name: album.title, from: .album(album.id)) }
             .accessibilityIdentifier("album-tile.\(album.title)")
     }
@@ -399,6 +403,8 @@ struct SongsAlbumActions: View {
     @Environment(AppModel.self) private var model
 
     private var controls: [SongsControl] { [.album(album.id), .artist(album.artist)] }
+    /// The album stands on the bottom shelf.
+    private var hidden: Bool { model.library.isHidden(album) }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -469,11 +475,12 @@ struct SongsAlbumActions: View {
             }
             SongsPlaylistSyncToggle(album: album, state: state)
             Divider()
-            if model.library.shelved(album) != nil {
+            // A hidden album stands on the bottom shelf, and only Unhide Album takes it off.
+            if !hidden, model.library.shelved(album) != nil {
                 Button { state.setTopShelf(album, false) } label: {
                     Label("Remove from Top Shelf", systemImage: "rectangle.stack.badge.minus")
                 }
-            } else {
+            } else if !hidden {
                 Button { state.setTopShelf(album, true) } label: {
                     Label("Add to Top Shelf", systemImage: "rectangle.stack.badge.plus")
                 }
@@ -489,7 +496,11 @@ struct SongsAlbumActions: View {
             if queueInMore || openInMore {
                 Divider()
             }
-            Button { state.hide(.album(album)) } label: { Label("Hide Album", systemImage: "eye.slash") }
+            if hidden {
+                Button { state.toggleHidden(album) } label: { Label("Unhide Album", systemImage: "eye") }
+            } else {
+                Button { state.toggleHidden(album) } label: { Label("Hide Album", systemImage: "eye.slash") }
+            }
             if !album.untagged {
                 Button { state.hide(.artist(album.artist)) } label: { Label("Hide Artist", systemImage: "eye.slash") }
             }

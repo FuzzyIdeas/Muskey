@@ -157,10 +157,37 @@ final class HiddenTests: XCTestCase {
         model.hide(.album(album))
         model.hide(.album(album))
         XCTAssertEqual(model.settings.hidden.count, 1, "hiding twice keeps one item")
-        XCTAssertNil(model.library.album(id: album.id))
+        // The album leaves the albums for the bottom shelf, where it still plays.
+        XCTAssertFalse(model.library.artists.flatMap(\.albums).contains { $0.id == album.id })
+        XCTAssertEqual(model.library.hiddenAlbums.map(\.id), [album.id])
+        XCTAssertEqual(model.library.album(id: album.id)?.songs.map(\.id), album.songs.map(\.id))
+        XCTAssertTrue(model.library.isHidden(album))
         model.unhide(.album(album))
-        XCTAssertNotNil(model.library.album(id: album.id))
+        XCTAssertTrue(model.library.artists.flatMap(\.albums).contains { $0.id == album.id })
+        XCTAssertTrue(model.library.hiddenAlbums.isEmpty)
         XCTAssertTrue(model.settings.hidden.isEmpty)
+    }
+
+    /// The bottom shelf stands the album hidden last first, next to the other albums.
+    func testBottomShelfIsNewestFirst() {
+        let model = MockServices.model(scenario: "idle")
+        let albums = model.library.artists.flatMap(\.albums)
+        XCTAssertGreaterThan(albums.count, 2)
+        model.hide(.album(albums[0]))
+        model.hide(.album(albums[2]))
+        XCTAssertEqual(model.library.hiddenAlbums.map(\.id), [albums[2].id, albums[0].id])
+    }
+
+    /// An album that is hidden through its artist too stays off the bottom shelf, as the artist's other albums do.
+    func testAlbumOfAHiddenArtistStaysOffTheBottomShelf() {
+        let model = MockServices.model(scenario: "idle")
+        let album = model.library.artists.flatMap(\.albums).first { !$0.untagged }!
+        model.hide(.album(album))
+        model.hide(.artist(album.artist))
+        XCTAssertTrue(model.library.hiddenAlbums.isEmpty)
+        XCTAssertNil(model.library.album(id: album.id))
+        model.unhide(.artist(album.artist))
+        XCTAssertEqual(model.library.hiddenAlbums.map(\.id), [album.id])
     }
 
     // MARK: Dialogs
