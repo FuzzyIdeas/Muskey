@@ -673,12 +673,13 @@ extension DetectedKey {
     private func writeSong(_ file: URL, request: CLIRequest, range: ClosedRange<Double>?, tags: SongTags, key songKey: DetectedKey?, to out: URL,
                            format: CLIFormat, job: CLIJob) async throws {
         job.step = "Reading"
-        let audio = try await Task.detached(priority: .userInitiated) { try SongRender.read(file) }.value
+        let part = try await Task.detached(priority: .userInitiated) { try SongRender.read(file, around: range) }.value
+        let audio = part.audio
         try Task.checkCancellation()
-        if let range, range.lowerBound >= audio.seconds - 0.25 { throw Failure("the part starts after the end of the song") }
-        var changes = SongChanges(speed: request.speed ?? 1, range: range.map { max(0, $0.lowerBound) ... min(audio.seconds, $0.upperBound) })
+        if let range, range.lowerBound >= part.seconds - 0.25 { throw Failure("the part starts after the end of the song") }
+        var changes = SongChanges(speed: request.speed ?? 1, range: range.map { max(0, $0.lowerBound) ... min(part.seconds, $0.upperBound) })
         if let key = request.key {
-            changes.semitones = try await semitones(for: key, file: file, duration: audio.seconds, job: job, songKey: songKey).semitones
+            changes.semitones = try await semitones(for: key, file: file, duration: part.seconds, job: job, songKey: songKey).semitones
         }
         if let playing = request.stems ?? request.mute.map({ muted in muskeyStemNames.filter { !muted.contains($0) } }) {
             guard StemModel.installed else { throw Failure("the separation model is not installed. Install it in Settings > Instruments and vocals") }
@@ -694,7 +695,10 @@ extension DetectedKey {
         job.step = separating ? "Separating instruments" : "Changing the song"
         let state = RenderState()
         job.onCancel = { state.cancel() }
-        let path = file.path
+        // A song longer than an hour was read only around the part, which the cached stems of the whole song don't
+        // line up with.
+        let path: String? = part.offset > 0 || audio.seconds < part.seconds - 1 ? nil : file.path
+        changes = changes.shifted(by: part.offset)
         let rendered = try await Task.detached(priority: .userInitiated) {
             try SongRender.render(audio, changes: changes, path: path) { part in
                 Task { @MainActor in

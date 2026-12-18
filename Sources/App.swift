@@ -9411,8 +9411,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     // A recording holds the region alone already.
                     changes.range = nil
                 } else if case let .file(file) = job.source {
-                    audio = try SongRender.read(URL(fileURLWithPath: file))
-                    path = file
+                    // A song longer than an hour is read only around the region, and the cached stems of the whole
+                    // song don't line up with that part.
+                    let part = try SongRender.read(URL(fileURLWithPath: file), around: changes.range)
+                    audio = part.audio
+                    changes = changes.shifted(by: part.offset)
+                    path = part.offset > 0 || part.audio.seconds < part.seconds - 1 ? nil : file
                 } else {
                     throw SaveError(message: "The song has no file")
                 }

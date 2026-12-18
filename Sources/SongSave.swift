@@ -22,6 +22,15 @@ struct SongChanges: Equatable {
     var parts: [ClosedRange<Double>]?
 
     var isEmpty: Bool { semitones == 0 && abs(speed - 1) < 0.001 && stemGains == nil }
+
+    /// The same changes for audio that starts `offset` seconds into the song.
+    func shifted(by offset: Double) -> SongChanges {
+        guard offset != 0 else { return self }
+        var changes = self
+        changes.range = range.map { $0.lowerBound - offset ... $0.upperBound - offset }
+        changes.parts = parts?.map { $0.lowerBound - offset ... $0.upperBound - offset }
+        return changes
+    }
 }
 
 /// The title, artist, album and cover that a saved M4A, MP3 or FLAC carries. WAV keeps only the audio.
@@ -382,11 +391,28 @@ enum SongRender {
     /// Reads an audio file as stereo at its own sample rate. A mono file plays on both sides, and more channels are
     /// mixed down to two.
     static func read(_ url: URL) throws -> StereoAudio {
+        try read(url, around: nil).audio
+    }
+
+    /// A song read for a save: `audio` starts `offset` seconds into the song, which is `seconds` long.
+    struct SongPart {
+        var audio: StereoAudio
+        var offset: Double
+        var seconds: Double
+    }
+
+    /// Reads the whole song, or only the part around `range` with `regionContext` on each side when the song is
+    /// longer than an hour. The whole song is held in memory more than once while it is changed, about 2 GB for an
+    /// hour, so that is the most a save takes.
+    static func read(_ url: URL, around range: ClosedRange<Double>?) throws -> SongPart {
         let reader = try SongFileReader(url)
-        // The whole song is held in memory more than once while it is changed, about 2 GB for an hour.
-        guard reader.seconds <= 3600 else { throw SaveError(message: "Songs longer than an hour can't be saved") }
         guard reader.frames > 0 else { throw SaveError(message: "The song is empty") }
-        return try reader.readAll()
+        guard reader.seconds > 3600 else { return SongPart(audio: try reader.readAll(), offset: 0, seconds: reader.seconds) }
+        guard let range else { throw SaveError(message: "A song longer than an hour can be saved only a part at a time") }
+        guard range.upperBound - range.lowerBound <= 3600 else { throw SaveError(message: "Parts longer than an hour can't be saved") }
+        let start = max(0, range.lowerBound - regionContext), end = min(reader.seconds, range.upperBound + regionContext)
+        guard start < end else { throw SaveError(message: "The part starts after the end of the song") }
+        return SongPart(audio: try reader.readPart(from: start, to: end), offset: start, seconds: reader.seconds)
     }
 
     /// The song with its changes. `progress` gets the part done, from 0 to 1, and stops the render when it returns
