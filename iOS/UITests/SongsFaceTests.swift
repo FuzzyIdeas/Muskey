@@ -2368,6 +2368,32 @@ final class SongsTopShelfTests: SongsFaceTestCase {
         shot("top-shelf-behind-the-stop")
     }
 
+    /// The hidden albums stand on the bottom shelf, behind a stop after the last album. Fast swipes to the end stop on the
+    /// last album, and a slow drag on from there passes the stop to the hidden album.
+    func testBottomShelfStandsBehindTheStop() {
+        launch("library", ["--albums=40", "--album-order=random", "--hidden-albums=Low Tide"])
+        XCTAssertTrue(sleeveFlow.appears(within: 4))
+        // Swipes until the flow stands on the last album. A swipe that begins there may pass the stop, so none follows.
+        var end = flowValue()
+        for _ in 0 ..< 4 {
+            if let place = flowPlace(end), place.index >= place.count - 1 { break }
+            point(0.5, 0.85).press(forDuration: 0.02, thenDragTo: point(0.5, 0.15), withVelocity: XCUIGestureVelocity(3000), thenHoldForDuration: 0)
+            end = flowValue()
+        }
+        guard let place = flowPlace(end) else { return XCTFail(end) }
+        XCTAssertEqual(place.index, place.count - 1, end)
+        XCTAssertFalse(end.hasPrefix("Low Tide"), end)
+        shot("bottom-shelf-end")
+        // A slow drag on passes the stop, to the hidden album.
+        let start = point(0.78, 0.65)
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -150)), withVelocity: XCUIGestureVelocity(60),
+                    thenHoldForDuration: 0.3)
+        let hidden = flowValue()
+        XCTAssertTrue(hidden.hasPrefix("Low Tide"), hidden)
+        XCTAssertEqual(flowPlace(hidden)?.index, place.count, hidden)
+        shot("bottom-shelf-behind-the-stop")
+    }
+
     /// In the grid, the top shelf is the first section, newest first, and More puts an album on it and takes it off.
     func testMoreMenuPutsAnAlbumOnTheTopShelf() {
         launch("library", ["--album-view=grid", "--album-order=random", "--session-albums"])
