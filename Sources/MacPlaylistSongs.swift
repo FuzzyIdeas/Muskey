@@ -3,7 +3,7 @@ import os
 
 private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "PlaylistSongs")
 
-/// Take Out of Playlist and Add to Playlist for the songs of the Mac's music folders: from the vinyl cabinet's song
+/// Take Out of Playlist, Add to Playlist and Move to Playlist for the songs of the Mac's music folders: from the vinyl cabinet's song
 /// lists, and from the iPhone through `/api/playlist-songs`.
 @MainActor enum MacPlaylistSongs {
     /// The one folder that holds every song of an album, nil for an album whose songs are in several folders.
@@ -98,6 +98,43 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "Playlis
         let result = await PlaylistSongs.add(files, to: target, has: copies([playlist]))
         log.info("playlist: \(result.written.count) songs added, \(result.already) there already, \(result.failed) failed")
         return Outcome(files: result.written, already: result.already, failed: result.failed)
+    }
+
+    /// Moves songs into a playlist album: adds them as Add to Playlist does, then moves each original to the Trash. A
+    /// song that the playlist lists already only loses its original. A playlist that a song leaves counts its video as
+    /// taken out, and keeps being an album with the one song that it may have left.
+    static func move(_ files: [URL], to playlist: MacAlbum, library: [MacAlbum]) async -> Outcome {
+        guard let folder = folder(of: playlist), let link = playlist.source else { return Outcome(failed: files.count) }
+        let target = PlaylistSongs.Target(title: playlist.title, artist: playlist.artist, link: link, folder: folder)
+        let result = await PlaylistSongs.add(files, to: target, has: copies([playlist]))
+        var outcome = Outcome(already: result.own, failed: result.failed)
+        var gone = Set<String>()
+        let roots = TagEdit.host.roots().map(TagEdit.resolved)
+        for (from, to) in result.placed {
+            do {
+                try trashFile(from)
+                gone.insert(TagEdit.resolved(from).path)
+                outcome.files.append(to)
+                let path = TagEdit.resolved(from).path
+                TagMover.removeEmptyFolders(from: from.deletingLastPathComponent(), upTo: roots.first { path.hasPrefix($0.path + "/") })
+            } catch {
+                // The song is in the playlist now, and its original stays where it was.
+                outcome.failed += 1
+                log.error("playlist: a moved song's original couldn't be moved to the Trash: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        // The other playlists that songs left.
+        var edits: [TagEdit.Edit] = []
+        for source in library where source.id != playlist.id && isPlaylist(source) {
+            let left = source.songs.filter { !gone.contains(TagEdit.resolved($0.url).path) }
+            guard left.count < source.songs.count else { continue }
+            let videos = source.songs.filter { gone.contains(TagEdit.resolved($0.url).path) }.compactMap { PlaylistFeed.videoID(of: $0.source) }
+            if let link = source.source, !videos.isEmpty { PlaylistSyncer.shared.take(videos: videos, link: link) }
+            if left.count == 1, let kept = left.first { edits.append(TagEdit.Edit(url: kept.url, change: PlaylistSongs.keepsAlbum)) }
+        }
+        if !edits.isEmpty { _ = await TagEdit.apply(edits) }
+        log.info("playlist: \(outcome.files.count) songs moved, \(result.own) there already, \(outcome.failed) failed")
+        return outcome
     }
 
     /// Moves a playlist copy to the Trash. The self-test deletes it instead.

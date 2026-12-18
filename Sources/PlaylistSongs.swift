@@ -11,6 +11,14 @@ enum PlaylistSongs {
         return AlbumNames.kind(of: link) == .youtubePlaylist
     }
 
+    /// Take Out of Playlist, Add to Playlist, or Move to Playlist, which adds the songs and then moves the originals to
+    /// the Trash.
+    enum Action: String, Codable, Sendable {
+        case takeOut
+        case add
+        case move
+    }
+
     // MARK: Take out
 
     /// The Album mark for the one song that a playlist keeps after the others were taken out. The only song of an
@@ -97,45 +105,70 @@ enum PlaylistSongs {
     ///
     /// The number, the cover and the songs it has come from the playlist's songs, not from the files of its folder: on
     /// the iPhone, a song taken out of the playlist keeps its file in that folder.
-    static func add(_ files: [URL], to playlist: Target, has: [Copy]) async -> (written: [URL], already: Int, failed: Int) {
+    static func add(_ files: [URL], to playlist: Target, has: [Copy]) async -> Added {
         var cover: Data?
         if let first = has.first { cover = await TagEdit.cover(of: first.url) }
         var last = AlbumNames.lastTrack(of: has.map(\.url))
         let mine = Set(has.map { TagEdit.resolved($0.url).path })
         var known = has
-        var written: [URL] = [], already = 0, failed = 0
+        var added = Added()
         for file in files {
             guard let tags = try? await TagEdit.read(file) else {
-                failed += 1
+                added.failed += 1
                 continue
             }
             let copy = Copy(url: file, title: tags.title ?? TagSuggest.fileName(file, track: nil).title, artist: tags.artist, duration: tags.duration,
                             link: tags.link)
-            if mine.contains(TagEdit.resolved(file).path) || twin(of: copy, among: known) != nil {
-                already += 1
+            if mine.contains(TagEdit.resolved(file).path) {
+                added.already += 1
+                added.own += 1
+                continue
+            }
+            if let twin = twin(of: copy, among: known) {
+                added.already += 1
+                added.placed.append((file, twin))
                 continue
             }
             let track = last + 1
-            let album = Self.tags(of: tags, file: file, in: playlist, track: track, tracks: last + files.count - already - failed)
+            let album = Self.tags(of: tags, file: file, in: playlist, track: track, tracks: last + files.count - added.already - added.failed)
             let target = playlist.folder.appending(path: AlbumNames.fileName(title: album.title, track: track, ext: file.pathExtension.lowercased()))
             guard let clone = await AlbumNames.clone(file, tags: album, cover: cover, to: target) else {
-                failed += 1
+                added.failed += 1
                 continue
             }
             last = track
-            written.append(clone)
+            added.written.append(clone)
+            added.placed.append((file, clone))
             known.append(Copy(url: clone, title: copy.title, artist: copy.artist, duration: copy.duration, link: copy.link))
         }
-        return (written, already, failed)
+        return added
+    }
+
+    /// What Add to Playlist did with each song.
+    struct Added: Sendable {
+        /// The clones written into the playlist.
+        var written: [URL] = []
+        /// Songs that the playlist had already: its own files, and copies of songs that it lists.
+        var already = 0
+        /// The playlist's own files among the songs, which Move to Playlist leaves where they are.
+        var own = 0
+        var failed = 0
+        /// Each song that the playlist now lists, with its file in the playlist (the clone, or the copy that it had),
+        /// which Move to Playlist moves to the Trash. Never one of the playlist's own files.
+        var placed: [(from: URL, to: URL)] = []
     }
 
     // MARK: Words
 
-    /// `Took 3 songs out of “Backing tracks”`, `Added “Summer Groove” to “Road Trip”`, as the pills say it after the
-    /// action.
-    nonisolated static func done(_ count: Int, name: String?, out: Bool, playlist: String) -> String {
+    /// `Took 3 songs out of “Backing tracks”`, `Added “Summer Groove” to “Road Trip”`, `Moved “Dark Things” to “Backing
+    /// tracks”`, as the pills say it after the action.
+    nonisolated static func done(_ count: Int, name: String?, action: Action, playlist: String) -> String {
         let songs = count == 1 ? name.map { quotedSong($0) } ?? "1 song" : "\(count) songs"
-        return out ? "Took \(songs) out of \(quotedSong(playlist))" : "Added \(songs) to \(quotedSong(playlist))"
+        return switch action {
+        case .takeOut: "Took \(songs) out of \(quotedSong(playlist))"
+        case .add: "Added \(songs) to \(quotedSong(playlist))"
+        case .move: "Moved \(songs) to \(quotedSong(playlist))"
+        }
     }
 
     /// `Taking 3 songs out of “Backing tracks”`, while Noiseblend is asked for the album of each.
@@ -144,10 +177,15 @@ enum PlaylistSongs {
         return "Taking \(songs) out of \(quotedSong(playlist))"
     }
 
-    /// `Couldn't take 2 songs out of “Backing tracks”`, `Couldn't add 2 songs to “Road Trip”`.
-    nonisolated static func failed(_ count: Int, out: Bool, playlist: String) -> String {
+    /// `Couldn't take 2 songs out of “Backing tracks”`, `Couldn't add 2 songs to “Road Trip”`, `Couldn't move 1 song to
+    /// “Road Trip”`.
+    nonisolated static func failed(_ count: Int, action: Action, playlist: String) -> String {
         let songs = count == 1 ? "1 song" : "\(count) songs"
-        return out ? "Couldn't take \(songs) out of \(quotedSong(playlist))" : "Couldn't add \(songs) to \(quotedSong(playlist))"
+        return switch action {
+        case .takeOut: "Couldn't take \(songs) out of \(quotedSong(playlist))"
+        case .add: "Couldn't add \(songs) to \(quotedSong(playlist))"
+        case .move: "Couldn't move \(songs) to \(quotedSong(playlist))"
+        }
     }
 
     /// A name inside a pill's sentence, in curly quotes.

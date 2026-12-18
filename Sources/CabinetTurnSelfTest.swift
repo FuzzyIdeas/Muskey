@@ -190,8 +190,8 @@ enum CabinetTurnSelfTest {
         report(targets == ["Road Mix"] && model.playlists(except: albums[1]).isEmpty,
                "picked songs: Add to Playlist offers the album made from a playlist, but not on its own songs (\(targets))")
         var moved: (files: [URL], to: String?)?
-        model.onMoveSongs = { files, _, _, to in moved = (files, to?.title) }
-        model.moveSongs([0, 2], of: albums[0], to: albums[1])
+        model.onMoveSongs = { files, _, _, to, _ in moved = (files, to?.title) }
+        model.moveSongs([0, 2], of: albums[0], to: albums[1], action: .add)
         report(moved?.files == [albums[0].songs[0].url, albums[0].songs[2].url] && moved?.to == "Road Mix",
                "picked songs: Add to Playlist sends the files of the songs picked (\(moved?.files.count ?? 0))")
         report(SongListMenu(model: model, album: albums[1]).playlist && !SongListMenu(model: model, album: albums[0]).playlist,

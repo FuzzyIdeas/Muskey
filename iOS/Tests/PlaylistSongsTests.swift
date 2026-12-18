@@ -121,9 +121,11 @@ final class PlaylistSongsTests: XCTestCase {
     }
 
     func testPillWords() {
-        XCTAssertEqual(PlaylistSongs.done(3, name: nil, out: true, playlist: "Backing tracks"), "Took 3 songs out of “Backing tracks”")
-        XCTAssertEqual(PlaylistSongs.done(1, name: "Summer Groove", out: false, playlist: "Road Trip"), "Added “Summer Groove” to “Road Trip”")
+        XCTAssertEqual(PlaylistSongs.done(3, name: nil, action: .takeOut, playlist: "Backing tracks"), "Took 3 songs out of “Backing tracks”")
+        XCTAssertEqual(PlaylistSongs.done(1, name: "Summer Groove", action: .add, playlist: "Road Trip"), "Added “Summer Groove” to “Road Trip”")
         XCTAssertEqual(PlaylistSongs.working(2, name: nil, playlist: "Backing tracks"), "Taking 2 songs out of “Backing tracks”")
-        XCTAssertEqual(PlaylistSongs.failed(1, out: false, playlist: "Road Trip"), "Couldn't add 1 song to “Road Trip”")
+        XCTAssertEqual(PlaylistSongs.failed(1, action: .add, playlist: "Road Trip"), "Couldn't add 1 song to “Road Trip”")
+        XCTAssertEqual(PlaylistSongs.done(1, name: "Dark Things", action: .move, playlist: "Backing tracks"), "Moved “Dark Things” to “Backing tracks”")
+        XCTAssertEqual(PlaylistSongs.failed(2, action: .move, playlist: "Road Trip"), "Couldn't move 2 songs to “Road Trip”")
     }
 }

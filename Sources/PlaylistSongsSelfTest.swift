@@ -54,6 +54,12 @@ enum PlaylistSongsSelfTest {
                            TagEdit.Change(title: title, artist: "Mira Vale", album: "Open Water", track: i + 1, trackCount: 4))
         }
         let single = try await song(root, "Ola Brandt/Unknown Album/Coast Road.m4a", TagEdit.Change(title: "Coast Road", artist: "Ola Brandt"))
+        // For Move to Playlist: another single, and a second copy of Open Road outside the playlist, as a song that
+        // was downloaded twice.
+        let lights = try await song(root, "Ola Brandt/Unknown Album/Harbour Lights.m4a", TagEdit.Change(title: "Harbour Lights", artist: "Ola Brandt"))
+        let stray = try await song(root, "June Harlow/Unknown Album/Open Road.m4a", TagEdit.Change(
+            title: "Open Road", artist: "June Harlow", link: "https://www.youtube.com/watch?v=mixsong0001"
+        ))
 
         var albums = try await grouped(root)
         guard let playlist = albums.first(where: { $0.title == "Road Mix" }) else { return report.check(false, "the playlist shows as an album") }
@@ -101,6 +107,26 @@ enum PlaylistSongsSelfTest {
         if let grown {
             let again = await MacPlaylistSongs.add([single], to: grown)
             report.check(again.files.isEmpty && again.already == 1, "add: a song that the playlist has is skipped (\(again.already) already)")
+        }
+
+        // Move Harbour Lights and the second Open Road into Road Mix.
+        albums = try await grouped(root)
+        guard let mix = albums.first(where: { $0.title == "Road Mix" }) else { return report.check(false, "move: the playlist is listed") }
+        let moved = await MacPlaylistSongs.move([lights, stray], to: mix, library: albums)
+        report.check(moved.files.count == 2 && moved.failed == 0, "move: 2 songs moved (\(moved.files.count) moved, \(moved.failed) failed)")
+        report.check(!FileManager.default.fileExists(atPath: lights.path) && !FileManager.default.fileExists(atPath: stray.path),
+                     "move: the originals are gone")
+        report.check(!FileManager.default.fileExists(atPath: root.appending(path: "June Harlow").path), "move: the folder that the move left empty is gone")
+        albums = try await grouped(root)
+        let moves = albums.first { $0.title == "Road Mix" }
+        report.check(moves?.songs.map(\.title) == ["Open Road", "Coast Road", "Harbour Lights"],
+                     "move: the playlist lists the new song once and Open Road once (\(moves?.songs.map(\.title) ?? []))")
+        let brandt = albums.first { $0.id == AlbumShelves.id(artist: "Ola Brandt", shelf: .singles) }
+        report.check(brandt?.songs.map(\.title) == ["Coast Road"], "move: the moved single leaves its artist's Singles (\(brandt?.songs.map(\.title) ?? []))")
+        if let moves, let own = moves.songs.first?.url {
+            let again = await MacPlaylistSongs.move([own], to: moves, library: albums)
+            report.check(again.files.isEmpty && again.already == 1 && FileManager.default.fileExists(atPath: own.path),
+                         "move: a song of the playlist stays where it is (\(again.already) already)")
         }
     }
 

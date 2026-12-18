@@ -301,7 +301,7 @@ struct LibraryArtist: Identifiable, Equatable {
     var close: () -> Void = {}
     var openSettings: () -> Void = {}
     /// Take Out of Playlist (no playlist) and Add to Playlist on songs of an album.
-    var onMoveSongs: (_ files: [URL], _ names: [String], _ from: MacAlbum, _ to: MacAlbum?) -> Void = { _, _, _, _ in }
+    var onMoveSongs: (_ files: [URL], _ names: [String], _ from: MacAlbum, _ to: MacAlbum?, _ action: PlaylistSongs.Action) -> Void = { _, _, _, _, _ in }
     /// A menu of Albums opens or closes. While it shows, the keys over the HUD are let go, so Escape closes the menu
     /// instead of waiting for it to close and then closing Albums.
     var menuShown: (Bool) -> Void = { _ in }
@@ -986,13 +986,13 @@ struct LibraryArtist: Identifiable, Equatable {
     /// The albums made from a YouTube playlist that Add to Playlist offers for the songs of `album`.
     func playlists(except album: MacAlbum) -> [MacAlbum] { playlistAlbums.filter { $0.id != album.id } }
 
-    /// Take Out of Playlist (with no `to`) or Add to Playlist, on songs of the album whose songs show.
-    func moveSongs(_ indices: [Int], of album: MacAlbum, to playlist: MacAlbum?) {
+    /// Take Out of Playlist (with no `to`), Add to Playlist or Move to Playlist, on songs of the album whose songs show.
+    func moveSongs(_ indices: [Int], of album: MacAlbum, to playlist: MacAlbum?, action: PlaylistSongs.Action) {
         let songs = indices.filter(album.songs.indices.contains).map { album.songs[$0] }
         guard !songs.isEmpty else { return }
-        log("albums: \(songs.count) songs of \(album.title) \(playlist.map { "added to \($0.title)" } ?? "taken out of the playlist")")
-        onMoveSongs(songs.map(\.url), songs.map(\.title), album, playlist)
-        if playlist == nil { backSelection = nil }
+        log("albums: \(songs.count) songs of \(album.title): \(action.rawValue) \(playlist?.title ?? "")")
+        onMoveSongs(songs.map(\.url), songs.map(\.title), album, playlist, action)
+        if action != .add { backSelection = nil }
     }
 
     /// Every album of the library, the hidden ones too, which Take Out of Playlist looks through for another copy.
@@ -3696,13 +3696,18 @@ struct SongListMenu: Equatable {
         let several = songs.count > 1
         if playlist {
             Button(several ? "Take \(songs.count) Songs Out of Playlist" : "Take Out of Playlist") {
-                model.moveSongs(songs, of: album, to: nil)
+                model.moveSongs(songs, of: album, to: nil, action: .takeOut)
             }
         }
         if !targets.isEmpty {
             Menu(several ? "Add \(songs.count) Songs to Playlist" : "Add to Playlist") {
                 ForEach(targets) { target in
-                    Button(target.title) { model.moveSongs(songs, of: album, to: target) }
+                    Button(target.title) { model.moveSongs(songs, of: album, to: target, action: .add) }
+                }
+            }
+            Menu(several ? "Move \(songs.count) Songs to Playlist" : "Move to Playlist") {
+                ForEach(targets) { target in
+                    Button(target.title) { model.moveSongs(songs, of: album, to: target, action: .move) }
                 }
             }
         }

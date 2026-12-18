@@ -45,12 +45,13 @@ final class PlaylistSongsAddTests: SongsFaceTestCase {
         reveal(app.buttons["album.Open Road"]).press(forDuration: 0.8)
         let add = app.buttons["Add to Playlist"]
         XCTAssertTrue(add.appears(within: 3))
+        XCTAssertTrue(app.buttons["Move to Playlist"].exists)
         add.tap()
         XCTAssertTrue(app.buttons["Night Drive"].appears(within: 3))
         shot("playlist-add-menu")
     }
 
-    /// Select on the back of the front cover shows the bar with both actions.
+    /// Select on the back of the front cover shows the bar with its three actions.
     func testSelectOnTheBackOfTheCover() {
         launch("songs", ["--playlist-sync=off", "--second-playlist", "--album-order=random", "--album-seed=7", "--album-at=0:Road Trip"])
         XCTAssertTrue(sleeveFlow.appears(within: 4))
@@ -66,6 +67,7 @@ final class PlaylistSongsAddTests: SongsFaceTestCase {
         XCTAssertTrue(app.staticTexts["select-count"].appears(within: 3))
         XCTAssertTrue(app.buttons["select-take-out"].exists)
         XCTAssertTrue(app.buttons["select-add"].exists)
+        XCTAssertTrue(app.buttons["select-move"].exists)
         shot("playlist-select-cover-back")
     }
 

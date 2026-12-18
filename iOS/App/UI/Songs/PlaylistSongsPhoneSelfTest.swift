@@ -59,6 +59,11 @@
                                TagEdit.Change(title: title, artist: "Mira Vale", album: "Open Water", track: i + 1, trackCount: 4))
             }
             try await song(root, "Coast Road.m4a", TagEdit.Change(title: "Coast Road", artist: "Ola Brandt"))
+            // For Move to Playlist: another single, and a second copy of Open Road outside the playlist, as a song that
+            // was downloaded twice.
+            try await song(root, "Harbour Lights.m4a", TagEdit.Change(title: "Harbour Lights", artist: "Ola Brandt"))
+            try await song(root, "June Harlow - Open Road.m4a", TagEdit.Change(title: "Open Road", artist: "June Harlow",
+                                                                                link: "https://www.youtube.com/watch?v=phonemix001"))
             await library.scanLocal()
 
             guard let playlist = library.playlistAlbums.first(where: { $0.sourceLink == link }) else {
@@ -77,7 +82,7 @@
             state.takeOut(picked, of: playlist)
             let finished = await waitUntil(30) { state.moving.isEmpty }
             check(finished, "take out: finishes")
-            check(state.toast?.text == PlaylistSongs.done(3, name: nil, out: true, playlist: "Road Mix"),
+            check(state.toast?.text == PlaylistSongs.done(3, name: nil, action: .takeOut, playlist: "Road Mix"),
                   "take out: the pill says “\(state.toast?.text ?? "nothing")”")
             let mixFolder = root.appending(path: "Road Mix")
             check(!FileManager.default.fileExists(atPath: mixFolder.appending(path: "02 Harbour.m4a").path),
@@ -93,13 +98,13 @@
             check(tags?.album == nil && tags?.albumArtist == nil && tags?.albumLink == nil && tags?.track == nil && tags?.artist == "Fen Ashby",
                   "take out: the song loses the album, its artist, number and link, and keeps its own artist")
             let kept = try? await TagEdit.read(mixFolder.appending(path: "01 Open Road.m4a"))
-            check(kept?.shelf == .album && kept?.album == "Road Mix","take out: the song left in the playlist gets the Album mark")
+            check(kept?.shelf == .album && kept?.album == "Road Mix", "take out: the song left in the playlist gets the Album mark")
 
             // Add the single of Ola Brandt to Road Mix, twice.
             guard let target = library.playlistAlbums.first(where: { $0.sourceLink == link }) else { return check(false, "add: the playlist is still listed") }
             state.add([coast], to: target)
             _ = await waitUntil(30) { state.moving.isEmpty }
-            check(state.toast?.text == PlaylistSongs.done(1, name: "Coast Road", out: false, playlist: "Road Mix"),
+            check(state.toast?.text == PlaylistSongs.done(1, name: "Coast Road", action: .add, playlist: "Road Mix"),
                   "add: the pill says “\(state.toast?.text ?? "nothing")”")
             let names = ((try? FileManager.default.contentsOfDirectory(atPath: mixFolder.path)) ?? []).sorted()
             check(names.contains("02 Coast Road.m4a"), "add: the copy goes after the playlist's last song, in its folder (\(names))")
@@ -107,7 +112,7 @@
             let grown = library.playlistAlbums.first { $0.sourceLink == link }
             check(grown?.songs.map(\.title) == ["Open Road", "Coast Road"], "add: the playlist lists the song (\(grown?.songs.map(\.title) ?? []))")
             let theirs = library.album(id: AlbumShelves.id(artist: "Ola Brandt", shelf: .singles))
-            check(theirs?.songs.map(\.title) == ["Coast Road"], "add: the song still shows in its artist's Singles")
+            check(theirs?.songs.map(\.title).contains("Coast Road") == true, "add: the song still shows in its artist's Singles")
             if let grown {
                 state.add([coast], to: grown)
                 _ = await waitUntil(30) { state.moving.isEmpty }
@@ -117,10 +122,29 @@
             if let lanterns = library.localSongs.first(where: { $0.title == "Paper Lanterns" }), let again = library.playlistAlbums.first(where: { $0.sourceLink == link }) {
                 state.add([lanterns], to: again)
                 _ = await waitUntil(30) { state.moving.isEmpty }
-                check(state.toast?.text == PlaylistSongs.done(1, name: "Paper Lanterns", out: false, playlist: "Road Mix"),
+                check(state.toast?.text == PlaylistSongs.done(1, name: "Paper Lanterns", action: .add, playlist: "Road Mix"),
                       "add: a song taken out of the playlist can be added back (“\(state.toast?.text ?? "nothing")”)")
                 let back = library.playlistAlbums.first { $0.sourceLink == link }
                 check(back?.songs.map(\.title) == ["Open Road", "Coast Road", "Paper Lanterns"], "add: the playlist lists it again (\(back?.songs.map(\.title) ?? []))")
+            }
+
+            // Move Harbour Lights and the second Open Road into Road Mix.
+            let strays = library.localSongs.filter { song in
+                guard case let .local(path) = song.source else { return false }
+                return path == "\(folder)/Harbour Lights.m4a" || path == "\(folder)/June Harlow - Open Road.m4a"
+            }
+            check(strays.count == 2, "move: the two songs are listed (\(strays.map(\.title)))")
+            if let into = library.playlistAlbums.first(where: { $0.sourceLink == link }) {
+                state.move(strays, to: into)
+                _ = await waitUntil(30) { state.moving.isEmpty }
+                check(state.toast?.text == PlaylistSongs.done(2, name: nil, action: .move, playlist: "Road Mix"), "move: the pill says “\(state.toast?.text ?? "nothing")”")
+                check(!FileManager.default.fileExists(atPath: root.appending(path: "Harbour Lights.m4a").path)
+                    && !FileManager.default.fileExists(atPath: root.appending(path: "June Harlow - Open Road.m4a").path), "move: the originals are gone")
+                let moved = library.playlistAlbums.first { $0.sourceLink == link }
+                check(moved?.songs.map(\.title) == ["Open Road", "Coast Road", "Paper Lanterns", "Harbour Lights"],
+                      "move: the playlist lists the new song once and Open Road once (\(moved?.songs.map(\.title) ?? []))")
+                let brandt = library.album(id: AlbumShelves.id(artist: "Ola Brandt", shelf: .singles))
+                check(brandt?.songs.map(\.title) == ["Coast Road"], "move: the moved single leaves its artist's Singles (\(brandt?.songs.map(\.title) ?? []))")
             }
         }
 

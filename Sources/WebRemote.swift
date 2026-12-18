@@ -1527,6 +1527,8 @@ struct WebNotes: Encodable {
         var songs: [String]
         var from: String?
         var to: String?
+        /// Move to Playlist: the songs added to `to` leave where they were.
+        var move: Bool?
     }
 
     /// What the pill on the iPhone says afterwards, and how many songs went where.
@@ -1563,8 +1565,8 @@ struct WebNotes: Encodable {
     }
 
     /// The files of songs of Recent songs and of Files, by their ids. A link plays from its download.
-    /// Takes songs of the music folders out of their playlist album, or adds them to one, as the vinyl cabinet's menu
-    /// does.
+    /// Takes songs of the music folders out of their playlist album, or adds or moves them to one, as the vinyl
+    /// cabinet's menu does.
     func movePlaylistSongs(_ body: WebPlaylistSongs) async -> WebPlaylistSongsResult {
         let files = await tagFiles(body.songs)
         let urls = body.songs.compactMap { files[$0] }
@@ -1573,7 +1575,7 @@ struct WebNotes: Encodable {
         let read = await WebLibrary.shared.albumTags(index)
         let albums = await Task.detached(priority: .userInitiated) { MacAlbums.group(index, tags: read.tags) }.value
         let paths = Set(urls.map { $0.standardizedFileURL.path })
-        let out = body.to == nil
+        let action: PlaylistSongs.Action = body.to == nil ? .takeOut : body.move == true ? .move : .add
         // The iPhone names a playlist by its link, since its albums have ids of their own, and the Mac's by its id.
         func named(_ album: MacAlbum, _ key: String?) -> Bool {
             guard let key, MacPlaylistSongs.isPlaylist(album) else { return false }
@@ -1588,22 +1590,26 @@ struct WebNotes: Encodable {
                 ?? albums.first { MacPlaylistSongs.isPlaylist($0) && $0.songs.contains { paths.contains($0.url.standardizedFileURL.path) } }
         }
         guard let playlist, MacPlaylistSongs.isPlaylist(playlist), !urls.isEmpty else {
-            let failed = PlaylistSongs.failed(body.songs.count, out: out, playlist: playlist?.title ?? "the playlist")
+            let failed = PlaylistSongs.failed(body.songs.count, action: action, playlist: playlist?.title ?? "the playlist")
             return WebPlaylistSongsResult(text: failed, moved: 0, already: 0, failed: body.songs.count)
         }
-        let outcome = out ? await MacPlaylistSongs.takeOut(urls, of: playlist, library: albums) : await MacPlaylistSongs.add(urls, to: playlist)
+        let outcome = switch action {
+        case .takeOut: await MacPlaylistSongs.takeOut(urls, of: playlist, library: albums)
+        case .add: await MacPlaylistSongs.add(urls, to: playlist)
+        case .move: await MacPlaylistSongs.move(urls, to: playlist, library: albums)
+        }
         let failed = outcome.failed + missing
         let moved = outcome.files.count
         let text: String
         if moved == 0, outcome.already > 0 {
             text = "Already in \(PlaylistSongs.quotedSong(playlist.title))"
         } else if moved == 0 {
-            text = PlaylistSongs.failed(failed, out: out, playlist: playlist.title)
+            text = PlaylistSongs.failed(failed, action: action, playlist: playlist.title)
         } else {
-            let done = PlaylistSongs.done(moved, name: nil, out: out, playlist: playlist.title)
+            let done = PlaylistSongs.done(moved, name: nil, action: action, playlist: playlist.title)
             text = failed > 0 ? done + ", \(failed) failed" : done
         }
-        log.info("remote: \(moved) songs \(out ? "taken out of" : "added to", privacy: .public) a playlist from the iPhone")
+        log.info("remote: \(moved) songs of a playlist from the iPhone: \(action.rawValue, privacy: .public)")
         return WebPlaylistSongsResult(text: text, moved: moved, already: outcome.already, failed: failed)
     }
 

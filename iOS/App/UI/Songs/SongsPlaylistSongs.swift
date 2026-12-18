@@ -92,13 +92,19 @@ extension SongsState {
             let videos = songs.compactMap { PlaylistFeed.videoID(of: $0.sourceLink) }
             PlaylistSyncs.shared.takenOut(videos, of: link, folder: playlist.muskeyFolder)
             moving.subtract(songs.map(\.id))
-            show(SongsToast(text: outcome.text(songs.count, name: name, out: true, playlist: playlist.title)))
+            show(SongsToast(text: outcome.text(songs.count, name: name, action: .takeOut, playlist: playlist.title)))
         }
     }
 
     /// Adds songs to a playlist album, as copies with the playlist's tags after its last song. The songs stay where
     /// they were too.
-    func add(_ songs: [Song], to playlist: Album) {
+    func add(_ songs: [Song], to playlist: Album) { place(songs, in: playlist, move: false) }
+
+    /// Moves songs into a playlist album: adds them, then moves each original to the Trash. A song that the playlist
+    /// lists already only loses its original.
+    func move(_ songs: [Song], to playlist: Album) { place(songs, in: playlist, move: true) }
+
+    private func place(_ songs: [Song], in playlist: Album, move: Bool) {
         let songs = songs.filter { !moving.contains($0.id) && !$0.isStream }
         guard !songs.isEmpty, let link = playlist.sourceLink else { return }
         Haptics.tap()
@@ -108,12 +114,12 @@ extension SongsState {
         Task {
             var outcome = Outcome()
             if songs.allSatisfy(\.isLocal) {
-                outcome.add(await addHere(songs, to: playlist, link: link))
+                outcome.add(await addHere(songs, to: playlist, link: link, move: move))
             } else {
-                outcome.add(await onMac(songs, from: nil, to: link))
+                outcome.add(await onMac(songs, from: nil, to: link, move: move))
             }
             moving.subtract(songs.map(\.id))
-            show(SongsToast(text: outcome.text(songs.count, name: name, out: false, playlist: playlist.title)))
+            show(SongsToast(text: outcome.text(songs.count, name: name, action: move ? .move : .add, playlist: playlist.title)))
         }
     }
 
@@ -129,10 +135,10 @@ extension SongsState {
             failed += other.failed
         }
 
-        func text(_ count: Int, name: String?, out: Bool, playlist: String) -> String {
+        func text(_ count: Int, name: String?, action: PlaylistSongs.Action, playlist: String) -> String {
             if moved == 0, already > 0 { return "Already in \(PlaylistSongs.quotedSong(playlist))" }
-            if moved == 0 { return PlaylistSongs.failed(max(failed, 1), out: out, playlist: playlist) }
-            let done = PlaylistSongs.done(moved, name: moved == count ? name : nil, out: out, playlist: playlist)
+            if moved == 0 { return PlaylistSongs.failed(max(failed, 1), action: action, playlist: playlist) }
+            let done = PlaylistSongs.done(moved, name: moved == count ? name : nil, action: action, playlist: playlist)
             return failed > 0 ? "\(done), \(failed) failed" : done
         }
     }
@@ -180,18 +186,51 @@ extension SongsState {
         return outcome
     }
 
-    private func addHere(_ songs: [Song], to playlist: Album, link: String) async -> Outcome {
+    private func addHere(_ songs: [Song], to playlist: Album, link: String, move: Bool) async -> Outcome {
         guard let folder = playlist.muskeyFolder else { return Outcome(failed: songs.count) }
         let target = PlaylistSongs.Target(title: playlist.title, artist: playlist.artist, link: link, folder: Library.folder.appending(path: folder))
         let files = songs.compactMap(Self.copy).map(\.url)
         let result = await PlaylistSongs.add(files, to: target, has: playlist.songs.compactMap(Self.copy))
-        if !result.written.isEmpty {
+        var outcome = Outcome(moved: result.written.count, already: result.already, failed: result.failed + songs.count - files.count)
+        if move {
+            // The originals of the songs that the playlist lists now, by their files.
+            let placed = Set(result.placed.map { TagEdit.resolved($0.from).path })
+            let originals = songs.filter { Self.copy($0).map { placed.contains(TagEdit.resolved($0.url).path) } ?? false }
+            outcome = Outcome(already: result.own, failed: outcome.failed + result.placed.count - originals.count)
+            if !originals.isEmpty {
+                // The playlists that the songs leave, read before the songs go.
+                let sources = Dictionary(grouping: originals) { library.albumID(of: $0) }
+                    .compactMap { id, gone in library.playlistAlbums.first { $0.id == id && $0.id != playlist.id }.map { (album: $0, gone: gone) } }
+                let trashed = await trash(originals, control: .album(playlist.id)) { [weak self] in self?.move(originals, to: playlist) }
+                if trashed {
+                    outcome.moved = originals.count
+                    await leave(sources)
+                } else {
+                    outcome.failed += originals.count
+                }
+            }
+        }
+        if !result.written.isEmpty || outcome.moved > 0 {
             await library.scanLocal()
             // The folder sync carries the new songs to the Mac.
-            if model.mac?.current != nil { try? await model.mac?.sync() }
+            if !result.written.isEmpty, model.mac?.current != nil { try? await model.mac?.sync() }
         }
-        playlistLog.info("added \(result.written.count) songs to a playlist, \(result.already) were there")
-        return Outcome(moved: result.written.count, already: result.already, failed: result.failed + songs.count - files.count)
+        playlistLog.info("\(move ? "moved" : "added", privacy: .public) \(outcome.moved) songs to a playlist, \(outcome.already) were there")
+        return outcome
+    }
+
+    /// The playlists that moved songs left: a later sync leaves their songs out, and one left with a single song keeps
+    /// being an album.
+    private func leave(_ sources: [(album: Album, gone: [Song])]) async {
+        for (album, gone) in sources {
+            guard let link = album.sourceLink else { continue }
+            PlaylistSyncs.shared.takenOut(gone.compactMap { PlaylistFeed.videoID(of: $0.sourceLink) }, of: link, folder: album.muskeyFolder)
+            let ids = Set(gone.map(\.id))
+            let left = album.songs.filter { !ids.contains($0.id) }
+            if left.count == 1, let kept = left.first, kept.isLocal {
+                _ = await model.tags.save([(kept, PlaylistSongs.keepsAlbum)], order: nil, album: false)
+            }
+        }
     }
 
     /// The Mac's answer of `/api/playlist-songs`.
@@ -201,8 +240,8 @@ extension SongsState {
         var failed: Int
     }
 
-    /// Songs of a Mac, which that Mac takes out of their playlist (with no `to`) or adds to the playlist `to`.
-    private func onMac(_ songs: [Song], from: String?, to: String?) async -> Outcome {
+    /// Songs of a Mac, which that Mac takes out of their playlist (with no `to`), or adds or moves to the playlist `to`.
+    private func onMac(_ songs: [Song], from: String?, to: String?, move: Bool = false) async -> Outcome {
         guard let link = model.mac as? MacLink, let macID = songs.first?.macID, let mac = link.mac(id: macID) else { return Outcome(failed: songs.count) }
         var ids: [String] = []
         for song in songs {
@@ -212,6 +251,7 @@ extension SongsState {
         var body: [String: Any] = ["songs": ids]
         if let from { body["from"] = from }
         if let to { body["to"] = to }
+        if move { body["move"] = true }
         do {
             let answer: MacAnswer = try await link.post("/api/playlist-songs", body, mac: mac, asks: true)
             await loadMacSongs()
@@ -225,7 +265,8 @@ extension SongsState {
 
 // MARK: Menu
 
-/// The menu of a song row's long press: Edit Song, Select in an album, and Take Out of Playlist and Add to Playlist.
+/// The menu of a song row's long press: Edit Song, Select in an album, Take Out of Playlist, Add to Playlist and Move
+/// to Playlist.
 struct SongsSongMenu: View {
     let song: Song
     let context: PlaybackContext
@@ -248,14 +289,21 @@ struct SongsSongMenu: View {
             } label: {
                 Label("Add to Playlist", systemImage: "text.badge.plus")
             }
+            Menu {
+                ForEach(targets) { target in
+                    Button(target.title) { state.move([song], to: target) }
+                }
+            } label: {
+                Label("Move to Playlist", systemImage: "arrow.right.to.line")
+            }
         }
     }
 }
 
 // MARK: Select bar
 
-/// The bar at the bottom while Select is on for an album's songs: how many are picked, Add to Playlist, Take Out of
-/// Playlist in a playlist album, and Done.
+/// The bar at the bottom while Select is on for an album's songs: how many are picked, Add to Playlist, Move to
+/// Playlist, Take Out of Playlist in a playlist album, and Done.
 struct SongsSelectBar: View {
     let state: SongsState
 
@@ -274,7 +322,8 @@ struct SongsSelectBar: View {
             HStack(spacing: 8) {
                 count(songs.count)
                 Spacer(minLength: 4)
-                actions(songs, album: album, targets: targets, out: out)
+                playlistMenus(songs, targets: targets)
+                takeOut(songs, album: album, out: out)
                 done
             }
             VStack(spacing: 8) {
@@ -283,7 +332,22 @@ struct SongsSelectBar: View {
                     Spacer(minLength: 4)
                     done
                 }
-                HStack(spacing: 8) { actions(songs, album: album, targets: targets, out: out) }
+                HStack(spacing: 8) {
+                    playlistMenus(songs, targets: targets)
+                    takeOut(songs, album: album, out: out)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            // A narrow iPhone gives Take Out of Playlist a row of its own.
+            VStack(spacing: 8) {
+                HStack {
+                    count(songs.count)
+                    Spacer(minLength: 4)
+                    done
+                }
+                HStack(spacing: 8) { playlistMenus(songs, targets: targets) }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                HStack(spacing: 8) { takeOut(songs, album: album, out: out) }
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
@@ -305,26 +369,35 @@ struct SongsSelectBar: View {
             .accessibilityIdentifier("select-count")
     }
 
-    @ViewBuilder private func actions(_ songs: [Song], album: Album, targets: [Album], out: Bool) -> some View {
+    @ViewBuilder private func playlistMenus(_ songs: [Song], targets: [Album]) -> some View {
         if !targets.isEmpty {
-            Menu {
-                ForEach(targets) { target in
-                    Button(target.title) { state.add(songs, to: target) }
-                }
-            } label: {
-                Text("Add to Playlist")
-                    .themeFont(14, .bold)
-                    .foregroundStyle(Theme.ink)
-                    .padding(.horizontal, 12)
-                    .frame(height: 30)
-                    .background(Theme.fill, in: .capsule)
-                    .contentShape(.capsule)
-                    .fixedSize()
-            }
-            .disabled(songs.isEmpty)
-            .opacity(songs.isEmpty ? 0.45 : 1)
-            .accessibilityIdentifier("select-add")
+            playlistMenu("Add to Playlist", songs, targets: targets) { state.add(songs, to: $0) }
+                .accessibilityIdentifier("select-add")
+            playlistMenu("Move to Playlist", songs, targets: targets) { state.move(songs, to: $0) }
+                .accessibilityIdentifier("select-move")
         }
+    }
+
+    private func playlistMenu(_ title: String, _ songs: [Song], targets: [Album], action: @escaping (Album) -> Void) -> some View {
+        Menu {
+            ForEach(targets) { target in
+                Button(target.title) { action(target) }
+            }
+        } label: {
+            Text(title)
+                .themeFont(14, .bold)
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 12)
+                .frame(height: 30)
+                .background(Theme.fill, in: .capsule)
+                .contentShape(.capsule)
+                .fixedSize()
+        }
+        .disabled(songs.isEmpty)
+        .opacity(songs.isEmpty ? 0.45 : 1)
+    }
+
+    @ViewBuilder private func takeOut(_ songs: [Song], album: Album, out: Bool) -> some View {
         if out {
             SongsCapsuleButton(title: "Take Out of Playlist") { state.takeOut(songs, of: album) }
                 .disabled(songs.isEmpty)
