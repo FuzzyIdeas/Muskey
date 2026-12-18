@@ -5044,6 +5044,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, prefs.rememberKeys else { return }
             log("library: \(keyCache.storeMelody(low: low, high: high, for: song, key: key))")
         }
+        // Save Song, for the card of the Mac's long operations on the web remote's home view.
+        WebRemote.shared.saving = { [weak self] in
+            switch self?.saveActivity {
+            case let .saving(name, progress)?: (name, progress, nil)
+            case let .recording(name, left, progress)?: (name, progress, left)
+            default: nil
+            }
+        }
+        WebRemote.shared.cancelSave = { [weak self] in self?.cancelSave() }
         WebStream.shared.onListening = { [weak self] on in self?.phoneListens(on) }
         pitch.stream = WebStream.shared.ring
         WebRemote.shared.update()

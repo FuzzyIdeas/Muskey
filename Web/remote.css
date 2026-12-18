@@ -1153,39 +1153,48 @@ html[data-song-title="cover"] .record .spindle { display: none; }
 .accurate-status .dot { flex: none; width: 6px; height: 6px; border-radius: 3px; background: currentColor; }
 .accurate-status .text { min-width: 0; overflow: hidden; white-space: nowrap; }
 
-/* The Mac's separation of any song on the home view: a ring of the part done around a wand, the song's name and the
-   step, and Stop, Resume or Retry. The ring rests while paused and turns red after a failure. */
-.separation-row { gap: 10px; padding-right: 12px; }
-.separation-body { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 40px; text-align: left; }
-.separation-body:disabled { cursor: default; }
-.separation-body .grow { display: flex; flex-direction: column; gap: 2px; }
-.separation-ring { position: relative; display: grid; place-items: center; flex: none; width: 40px; height: 40px; color: var(--honey-text); }
-.separation-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
-.separation-ring circle { fill: none; stroke-width: 3; }
-.separation-ring .track { stroke: var(--fill); }
-.separation-ring .done { stroke: var(--honey); stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: calc(100 - var(--done, 2)); transition: stroke-dashoffset 0.3s linear; }
-.separation-ring .icon { width: 17px; height: 17px; }
-.separation-row[data-kind="paused"] .separation-ring .done { opacity: 0.55; }
-.separation-row[data-kind="failed"] .separation-ring { color: var(--red-text); }
-.separation-row[data-kind="failed"] .separation-ring .done { stroke: var(--red-text); }
-.separation-line { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 14px; color: color-mix(in srgb, var(--muted) 80%, transparent); font-variant-numeric: tabular-nums; }
-.separation-line .text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.separation-line .dot { display: none; flex: none; width: 6px; height: 6px; border-radius: 3px; background: currentColor; }
-.separation-row[data-kind="failed"] .separation-line,
-.separation-row[data-kind="unreachable"] .separation-line { color: var(--red-text); }
-.separation-row[data-kind="failed"] .separation-line .dot,
-.separation-row[data-kind="unreachable"] .separation-line .dot { display: block; }
-.separation-actions { display: flex; align-items: center; gap: 6px; flex: none; }
-.separation-actions:empty { display: none; }
-.separation-stop, .separation-resume, .separation-retry { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; height: 32px; border-radius: 16px; corner-shape: round; }
-.separation-stop::before, .separation-resume::before, .separation-retry::before { content: ""; position: absolute; inset: -6px -4px; }
-.separation-stop { width: 32px; background: var(--fill); color: var(--ink); }
-.separation-stop .icon { width: 11px; height: 11px; }
-.separation-resume, .separation-retry { gap: 5px; padding: 0 12px; font-size: 14px; font-weight: 700; white-space: nowrap; }
-.separation-resume { background: var(--honey-tint); color: var(--honey-text); }
-.separation-retry { background: var(--red-tint); color: var(--red-text); }
-.separation-resume .icon, .separation-retry .icon { width: 11px; height: 11px; }
-html.offline #separation-card { opacity: 0.55; }
+/* The Mac's long operations on the home view, one row each: a ring of the part done around the operation's glyph, its
+   name and its step, and its buttons. The ring rests while paused, turns a quarter while the part done isn't known, and
+   turns red after a failure. States are a dot and words, and only the buttons have a fill. */
+.work-row { gap: 10px; padding-right: 12px; --inset: 66px; }
+.work-body { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 40px; text-align: left; }
+button.work-body:disabled { cursor: default; }
+.work-body .grow { display: flex; flex-direction: column; gap: 2px; }
+.work-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-ring { position: relative; display: grid; place-items: center; flex: none; width: 40px; height: 40px; color: color-mix(in srgb, var(--muted) 85%, transparent); }
+.work-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.work-ring circle { fill: none; stroke-width: 3; }
+.work-ring .track { stroke: var(--fill); }
+.work-ring .done { stroke: var(--honey); stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: calc(100 - var(--done, 2)); transition: stroke-dashoffset 0.3s linear; }
+.work-ring .icon { width: 17px; height: 17px; }
+.work-ring[data-unknown] .done { stroke-dashoffset: 75; transition: none; }
+.work-ring[data-unknown] svg { animation: work-turn 1.2s linear infinite; }
+@keyframes work-turn { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+@media (prefers-reduced-motion: reduce) { .work-ring[data-unknown] svg { animation: none; } }
+.work-row[data-kind="paused"] .work-ring .done { opacity: 0.55; }
+.work-row[data-failed] .work-ring { color: var(--red-text); }
+.work-row[data-failed] .work-ring .done { stroke: var(--red-text); }
+.work-line { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 14px; color: color-mix(in srgb, var(--muted) 80%, transparent); font-variant-numeric: tabular-nums; }
+.work-line .text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-line .dot { display: none; flex: none; width: 6px; height: 6px; border-radius: 3px; corner-shape: round; background: currentColor; }
+.work-row[data-kind="failed"] .work-line { color: var(--red-text); }
+.work-row[data-kind="failed"] .work-line .dot { display: block; }
+.work-ring[data-empty] .done { visibility: hidden; }
+.work-status { display: inline-flex; align-items: center; gap: 5px; min-width: 0; color: var(--red-text); font-weight: 600; }
+.work-status[hidden] { display: none; }
+.work-status .dot { flex: none; width: 6px; height: 6px; border-radius: 3px; corner-shape: round; background: currentColor; }
+.work-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.work-actions:empty { display: none; }
+.work-actions button { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; height: 32px; border-radius: 16px; corner-shape: round; }
+.work-actions button::before { content: ""; position: absolute; inset: -6px -4px; }
+.work-stop, .work-stop-menu, .work-dismiss { width: 32px; background: var(--fill); color: var(--ink); }
+.work-dismiss { color: var(--muted); }
+.work-actions .icon { width: 11px; height: 11px; }
+.work-resume, .work-retry { gap: 5px; padding: 0 12px; font-size: 14px; font-weight: 700; white-space: nowrap; }
+.work-resume { background: var(--honey-tint); color: var(--honey-text); }
+.work-retry { background: var(--red-tint); color: var(--red-text); }
+html.offline #work-card, #work-card[data-unreachable] { opacity: 0.55; }
+.menu.key-menu .danger, .menu.key-menu .danger .icon { color: var(--red-text); }
 
 /* The question before a long job on the Mac, as an alert in the middle of the screen */
 .alert { width: min(300px, calc(100vw - 48px)); max-width: none; padding: 20px 16px 16px; border: 0.5px solid var(--card-line); border-radius: 22px; background: var(--card); color: var(--ink); box-shadow: 0 12px 36px rgb(0 0 0 / 0.18); text-align: center; }

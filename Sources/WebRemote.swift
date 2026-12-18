@@ -70,6 +70,11 @@ struct WebNotes: Encodable {
     /// Keeps a melody range read from a song's vocals next to its key, with the key of a short listen for a song
     /// without one. Set by the app.
     var storeMelody: ([String?], Double, Double, DetectedKey?) -> Void = { _, _, _, _ in }
+    /// The song that Save Song renders or records, with the part done and, for a recording of a song from another
+    /// player, the time left (`2:31 left`). Set by the app.
+    var saving: () -> (name: String, progress: Double?, left: String?)? = { nil }
+    /// Cancel on the HUD while a song is saved: nothing is written.
+    var cancelSave: () -> Void = {}
     /// The recording that a phone's microphone feeds, with the token of the phone that started it, for the web server's
     /// threads.
     nonisolated static let phoneRecorder = OSAllocatedUnfairLock<MicRecorder?>(initialState: nil)
@@ -252,6 +257,8 @@ struct WebNotes: Encodable {
         "wand.and.sparkles",
         // The key's menu on the ring.
         "arrow.up", "arrow.down", "arrow.left.arrow.right",
+        // Sync from YouTube Playlist, and its row in the card of the Mac's long operations, with Keep in the Stop menu.
+        "arrow.triangle.2.circlepath", "tray.and.arrow.down",
         // The finer stems of the accurate separation, as the iPhone app draws them.
         "pianokeys.inverse", "tuningfork", "bell.fill", "sparkles",
     ]
@@ -900,6 +907,15 @@ struct WebNotes: Encodable {
             guard let path = await shared.file(of: song) else { return .text("No such song", status: 404) }
             let found = await WebLibrary.shared.key(of: path) { songs in await MainActor.run { shared.known(songs) } }
             return json(WebKey(key: found.key, bpm: found.bpm))
+        case "api/work" where reads && parts.count == 2:
+            // The long operations of the Mac, for the card on the home view (`WebOperations`).
+            return json(await MainActor.run { WebOperations.answer() })
+        case "api/work" where request.method == "POST" && parts.count == 2:
+            guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let work = body["id"], let action = body["action"] else {
+                return .text("Send {\"id\": …, \"action\": …}", status: 400)
+            }
+            guard await MainActor.run(body: { WebOperations.act(work, action) }) else { return .text("That is no longer on the Mac", status: 404) }
+            return json(await MainActor.run { WebOperations.answer() })
         case "api/accurate" where reads && parts.count == 2:
             // The accurate separation for the iPhone app: whether the Mac can run it, how long it takes, and the job.
             let status = await MainActor.run { Self.accurateStatus() }
@@ -1437,7 +1453,7 @@ struct WebNotes: Encodable {
         var error: String?
     }
 
-    @MainActor private static func accurateStatus(error: String? = nil) -> WebAccurate {
+    @MainActor static func accurateStatus(error: String? = nil) -> WebAccurate {
         let accurate = AccurateSeparation.shared
         let playing = shared.playingFile()
         let job = accurate.job.map { job in

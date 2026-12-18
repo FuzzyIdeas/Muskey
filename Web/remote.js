@@ -2153,7 +2153,7 @@
         $("mac-name").textContent = state.mac;
         rememberMac(state.mac);
         drawNow();
-        drawSeparation();
+        drawWork();
         drawNowPlaying();
         // A recording that starts on the Mac takes the song view's place, as it takes the HUD's.
         if (open && state.mic) openRecord();
@@ -2475,6 +2475,8 @@
     /** Back to the view that opened the song: the home view or the files of the Mac. */
     function closeSong() {
         open = false;
+        // The home view's card wasn't asked about while the song showed.
+        if (Date.now() - work.askedAt > 4000) work.askedAt = 0;
         closeSheet();
         setDock(0, false);
         // The list that opened the song is where it was left, not back at its top.
@@ -4363,63 +4365,232 @@
         accurateTexts = kind ? accurateTexts.filter(Boolean) : [];
         fitAccurate();
         drawTranscribePill();
-        drawSeparation();
+        drawWork();
     }
 
-    /** The card under Now playing: the Mac's separation of any song, as the iPhone app shows it on its songs face, so a
-     * long separation can be followed and stopped from the home view also when another song plays. A failure of a
-     * separation that this page started shows until Retry or another song. */
-    function drawSeparation() {
+    // MARK: The Mac's long operations
+
+    /**
+     * The card under Now playing: every long operation of the Mac, whoever started it, as the list behind the pill on the
+     * iPhone's songs face shows them. The separation of any song comes from the Mac's job, with the state that the page
+     * keeps for the song that plays, and the rest come from `/api/work` with their words: Add Album, the new songs of a
+     * synced playlist, Save Song and the model downloads. Failures come first, since they wait for a person.
+     */
+    const work = {
+        /** The rows of the Mac's last answer on /api/work, besides the separation. */
+        items: [],
+        askedAt: 0,
+        asking: false,
+    };
+
+    async function refreshWork() {
+        if (work.asking) return;
+        work.asking = true;
+        try {
+            takeWork(await api("/api/work", undefined, 8000));
+        } catch (error) {
+            accurate.unreachable = error.message === UNREACHABLE;
+        } finally {
+            work.asking = false;
+            work.askedAt = Date.now();
+            drawAccurate();
+        }
+    }
+
+    /** An answer of /api/work, which has the separation's job as /api/accurate gives it. */
+    function takeWork(answer) {
+        accurate.unreachable = false;
+        work.items = answer?.items || [];
+        const job = answer?.accurate ?? null;
+        accurate.job = job;
+        // The header of the song that plays reads the same job, which the Mac gives whatever song plays.
+        if (accurate.status && accurate.song === (state?.song ?? null)) accurate.status = { ...accurate.status, job };
+        noteAccurateJob(job);
+    }
+
+    /** A button of a row: Stop, the Stop menu of an album, Keep and Delete inside it, Retry or Dismiss. A press shows its
+     * result at once, and the Mac's answer, which lists the operations again, replaces it. */
+    async function workAction(item, action) {
+        navigator.vibrate?.(10);
+        if (action === "keep" || action === "delete") Object.assign(item, { line: "Stopping", actions: [] });
+        else if (action === "retry") Object.assign(item, { line: "Adding", state: "running", progress: null, actions: [] });
+        else work.items = work.items.filter((other) => other !== item);
+        drawWork();
+        try {
+            takeWork(await api("/api/work", { id: item.id, action }));
+        } catch (error) {
+            report(`work: ${action} of ${item.kind} on the Mac: ${error.message}`, "info");
+            work.askedAt = 0;
+        }
+        drawAccurate();
+    }
+
+    /** The Stop menu of an album or of a playlist's new songs: Keep ends it with the songs that finished, Delete deletes
+     * what the Mac downloaded, and a touch outside the menu leaves it running. */
+    let workMenu = null;
+    function openWorkMenu(item, button) {
+        workMenu ??= holdMenu("");
+        workMenu.setAttribute("aria-label", workStopLabel(item));
+        const finished = item.finished || 0;
+        const remove = holdMenuItem(workMenu, "trash", "Delete downloaded songs", null, true, () => workAction(item, "delete"));
+        remove.classList.add("danger");
+        workMenu.replaceChildren(
+            holdMenuItem(workMenu, "tray.and.arrow.down", `Keep currently downloaded songs (${spaced(finished)})`, null, finished > 0, () => workAction(item, "keep")),
+            remove
+        );
+        const box = button.getBoundingClientRect();
+        showHoldMenu(workMenu, box.left + box.width / 2, box.bottom - 8);
+    }
+
+    const workStopLabel = (item) => ({ album: "Stop adding the album", playlist: "Stop downloading new songs", save: "Stop saving the song" })[item.kind] || "Stop downloading";
+
+    /** The separation's row, from the Mac's job of any song, or a failure of a separation that this page started, which
+     * shows until Retry or another song. */
+    function separationRow(mac) {
         const job = accurate.job;
         const held = heldJob(job);
         const failed = !held && accurate.failure != null && accurate.song != null && accurate.song === state?.song;
-        const section = $("separation-section");
-        section.hidden = !held && !failed;
-        if (section.hidden) return;
-        const remembered = state?.mac || rememberedMac();
-        const mac = remembered === "Mac" ? "the Mac" : remembered;
+        if (!held && !failed) return null;
         const progress = held ? Math.min(1, Math.max(0, job.progress || 0)) : 0;
         const percent = `${Math.floor(progress * 100)}%`;
-        const kind = failed ? "failed" : accurate.unreachable ? "unreachable" : job.state;
+        const kind = failed ? "failed" : job.state;
         const name = (held ? job.name : job?.name || state?.title) || "";
-        $("separation-title").textContent = name;
-        $("separation-text").textContent = kind === "failed" ? "Separation failed"
-            : kind === "unreachable" ? `${remembered} not reachable`
+        const line = kind === "failed" ? "Separation failed"
             : kind === "paused" ? `Separation paused at ${percent}`
             : kind === "waiting" ? `Waiting on ${mac} · ${percent}`
             : job.secondsLeft != null ? `Separating on ${mac} · ${accurateTime(job.secondsLeft)} left`
             : `Separating on ${mac} · ${percent}`;
-        const card = $("separation");
-        card.style.setProperty("--done", String(failed ? 100 : Math.max(2, progress * 100)));
-        if (card.dataset.kind !== kind) {
-            card.dataset.kind = kind;
-            const button = (className, label, symbolName, text, action) => {
-                const element = document.createElement("button");
-                element.type = "button";
-                element.className = className;
-                element.setAttribute("aria-label", label);
-                element.append(icon(symbolName));
-                if (text) element.append(text);
-                element.onclick = action;
-                return element;
-            };
-            $("separation-actions").replaceChildren(...(kind === "failed"
-                ? [button("separation-retry", "Retry", "arrow.clockwise", "Retry", () => {
-                    navigator.vibrate?.(10);
-                    runAccurate();
-                })]
-                : kind === "paused" ? [button("separation-resume", "Resume accurate stem separation", "play.fill", "Resume", resumeAccurate)]
-                : kind === "unreachable" ? []
-                : [button("separation-stop", "Stop accurate stem separation", "stop.fill", null, stopAccurate)]));
-        }
+        const actions = kind === "failed"
+            ? [{ name: "retry", label: "Retry", run: () => {
+                navigator.vibrate?.(10);
+                runAccurate();
+            } }]
+            : kind === "paused" ? [{ name: "resume", label: "Resume accurate stem separation", run: resumeAccurate }]
+            : [{ name: "stop", label: "Stop accurate stem separation", run: stopAccurate }];
         // The song view opens on the song while it plays, where the Instruments header has the same controls.
         const opens = Boolean(held && job.playing && state?.title);
-        const body = $("separation-open");
-        body.disabled = !opens;
-        body.setAttribute("aria-label", `Accurate stem separation of ${quotedName(name)}`);
-        body.setAttribute("aria-description", opens ? "Opens the song" : "");
+        return {
+            id: "separation", kind, failed, title: name, line, progress: failed ? 1 : progress, symbol: "wand.and.sparkles",
+            actions: accurate.unreachable ? [] : actions,
+            label: `Accurate stem separation of ${quotedName(name)}`, open: opens ? () => openSong() : null,
+        };
     }
-    $("separation-open").onclick = () => openSong();
+
+    /** A row of /api/work, with its buttons. */
+    function workRow(item) {
+        const failed = item.state === "failed";
+        const actions = accurate.unreachable ? [] : item.actions.flatMap((action) => {
+            switch (action) {
+                case "stop": return [{ name: "stop", label: workStopLabel(item), run: () => workAction(item, "stop") }];
+                // Keep and Delete open from a Stop glyph, as the Mac's Stop menu.
+                case "keep": return [{ name: "stop-menu", label: workStopLabel(item), run: (button) => openWorkMenu(item, button) }];
+                case "retry": return [{ name: "retry", label: item.kind === "playlist" ? "Retry downloading new songs" : "Retry adding the album", run: () => workAction(item, "retry") }];
+                case "dismiss": return [{ name: "dismiss", label: "Dismiss", run: () => workAction(item, "dismiss") }];
+                default: return [];
+            }
+        });
+        return {
+            id: item.id, kind: item.state, failed, title: item.title, line: item.line,
+            progress: failed ? 1 : item.progress ?? null, symbol: item.symbol, actions, finished: item.finished,
+        };
+    }
+
+    /** Draws the card's rows, keeping the element of each operation from one answer to the next, so its ring moves on
+     * from where it was and a button under a finger stays the same button. While the Mac doesn't answer, the rows keep
+     * their last words without their buttons, and one status beside the section's name says so. */
+    function drawWork() {
+        const remembered = state?.mac || rememberedMac();
+        const mac = remembered === "Mac" ? "the Mac" : remembered;
+        const separation = separationRow(mac);
+        const items = work.items.map(workRow);
+        const rows = [...[separation, ...items].filter((row) => row?.failed), ...[separation, ...items].filter((row) => row && !row.failed)];
+        const section = $("work-section");
+        section.hidden = rows.length === 0;
+        $("work-status").hidden = !accurate.unreachable;
+        $("work-status-text").textContent = `${remembered} not reachable`;
+        const card = $("work-card");
+        card.toggleAttribute("data-unreachable", accurate.unreachable);
+        const kept = new Map([...card.children].map((element) => [element.dataset.id, element]));
+        card.replaceChildren(...rows.map((row) => {
+            const element = kept.get(row.id) || workElement(row);
+            fillWork(element, row);
+            return element;
+        }));
+    }
+
+    function workElement(row) {
+        const element = document.createElement("div");
+        element.className = "row work-row";
+        element.dataset.id = row.id;
+        // Only the separation opens something: the song while it plays.
+        const body = document.createElement(row.id === "separation" ? "button" : "div");
+        body.className = "work-body";
+        if (row.id === "separation") body.onclick = () => element.open?.();
+        const ring = document.createElement("span");
+        ring.className = "work-ring";
+        ring.setAttribute("aria-hidden", "true");
+        ring.innerHTML = '<svg viewBox="0 0 40 40"><circle class="track" cx="20" cy="20" r="18" pathLength="100"></circle><circle class="done" cx="20" cy="20" r="18" pathLength="100"></circle></svg>';
+        ring.append(icon(row.symbol));
+        const text = document.createElement("span");
+        text.className = "grow";
+        const title = document.createElement("span");
+        // Not a `.song-title`, which scrolls when it is long: the rows of a list end in an ellipsis.
+        title.className = "work-title";
+        const line = document.createElement("span");
+        line.className = "work-line";
+        const dot = document.createElement("span");
+        dot.className = "dot";
+        const words = document.createElement("span");
+        words.className = "text";
+        line.append(dot, words);
+        text.append(title, line);
+        body.append(ring, text);
+        const actions = document.createElement("span");
+        actions.className = "work-actions";
+        element.append(body, actions);
+        return element;
+    }
+
+    function fillWork(element, row) {
+        element.dataset.kind = row.kind;
+        // The ring of a failure stays red while the Mac doesn't answer.
+        element.toggleAttribute("data-failed", row.failed);
+        element.open = row.open;
+        const body = element.querySelector(".work-body");
+        body.querySelector(".work-title").textContent = row.title;
+        body.querySelector(".work-line .text").textContent = row.line;
+        const ring = body.querySelector(".work-ring");
+        ring.toggleAttribute("data-unknown", row.progress == null);
+        // An album that waits for the one before it has nothing done, and the separation shows a sliver from its start.
+        const done = row.progress > 0 ? Math.max(2, row.progress * 100) : row.id === "separation" || row.progress == null ? 2 : 0;
+        ring.style.setProperty("--done", String(done));
+        // A round cap draws a dot even for nothing done.
+        ring.toggleAttribute("data-empty", done === 0);
+        if (row.id === "separation") {
+            body.disabled = !row.open;
+            body.setAttribute("aria-label", row.label);
+            body.setAttribute("aria-description", row.open ? "Opens the song" : "");
+        }
+        // The buttons change only with the actions that they stand for, so a press in flight lands on the same one.
+        const signature = row.actions.map((action) => action.name).join(" ");
+        const box = element.querySelector(".work-actions");
+        box.run = Object.fromEntries(row.actions.map((action) => [action.name, action.run]));
+        if (box.dataset.actions === signature) return;
+        box.dataset.actions = signature;
+        box.replaceChildren(...row.actions.map((action) => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = `work-${action.name}`;
+            button.setAttribute("aria-label", action.label);
+            const glyph = { stop: "stop.fill", "stop-menu": "stop.fill", resume: "play.fill", retry: "arrow.clockwise", dismiss: "xmark" }[action.name];
+            button.append(icon(glyph));
+            if (action.name === "resume") button.append("Resume");
+            if (action.name === "retry") button.append("Retry");
+            if (action.name === "stop-menu") button.setAttribute("aria-haspopup", "menu");
+            button.onclick = () => box.run[action.name]?.(button);
+            return button;
+        }));
+    }
 
     /** The bar and Stop, or the dot with red words and Retry. */
     function accurateParts(kind) {
@@ -4476,14 +4647,21 @@
     }
     new ResizeObserver(fitAccurate).observe($("accurate"));
 
-    // The Mac is asked every 4 seconds while a separation runs or is paused, for the header of the song that plays and
-    // for the home view's card, and every 30 seconds otherwise, also while nothing plays.
+    // The Mac is asked every 4 seconds while a separation runs or is paused, or while it does something long, and every
+    // 30 seconds otherwise, also while nothing plays. The song view asks about the separation, for the header of the
+    // song that plays, and the other views ask about every long operation, for the home view's card.
     setInterval(() => {
         if (document.visibilityState !== "visible") return;
-        const job = accurate.status?.job;
-        const following = (open && state?.song && (accurate.started != null || (heldJob(job) && job.playing))) || heldJob(accurate.job);
-        const every = following ? (accurate.unreachable ? 6000 : 4000) : 30000;
-        if (Date.now() - accurate.askedAt >= every) refreshAccurate();
+        if (open) {
+            const job = accurate.status?.job;
+            const following = (state?.song && (accurate.started != null || (heldJob(job) && job.playing))) || heldJob(accurate.job);
+            const every = following ? (accurate.unreachable ? 6000 : 4000) : 30000;
+            if (Date.now() - accurate.askedAt >= every) refreshAccurate();
+            return;
+        }
+        const running = heldJob(accurate.job) || work.items.some((item) => item.state !== "failed");
+        const every = running ? (accurate.unreachable ? 6000 : 4000) : 30000;
+        if (Date.now() - work.askedAt >= every) refreshWork();
     }, 1000);
 
     // MARK: Changes to the song that plays on the Mac
@@ -7000,6 +7178,7 @@
             progress(now, undefined);
             try {
                 takeSyncs(await api("/api/playlists", { link, now: true }));
+                work.askedAt = 0;
                 // The Mac lists the playlist as syncing until its new songs are in the album, for at most ten minutes.
                 const deadline = Date.now() + 600000;
                 let synced = playlistSyncs.get(link);
@@ -7152,6 +7331,8 @@
             draw({ done: false, total: 0 });
             try {
                 let status = await api("/api/album", { link });
+                // The home view's card shows the add too.
+                work.askedAt = 0;
                 const token = (button.token = {});
                 stop = addStopMenu(button, () => ask(albums.get(link) || status));
                 while (!status.done) {
