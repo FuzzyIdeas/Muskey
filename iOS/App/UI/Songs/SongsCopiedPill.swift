@@ -77,21 +77,12 @@ struct SongsCopiedPill: View {
         }
     }
 
-    /// The cover's corners and the pill's, which share a centre: the pill's radius is the cover's plus the space
-    /// around the cover (8 points in the wide pill, 6 in the closed one). Shots pass `--copied-radius=pill` for a less
-    /// round pill or `--copied-radius=cover` for a rounder cover.
+    /// The cover's corners and the pill's share a centre: the cover's radius is the pill's less the space around the
+    /// cover (8 points in the wide pill, 6 in the closed one), so the closed pill's cover is a circle.
     private var radii: (cover: CGFloat, pill: CGFloat) {
-        let inset: CGFloat = wide ? 8 : 6
-        switch Self.radiusChoice {
-        case "pill": return wide ? (10, 10 + inset) : (8, 8 + inset)
-        case "cover": return wide ? (22 - inset, 22) : (SongsFloatingControls.size / 2 - inset, SongsFloatingControls.size / 2)
-        default: return wide ? (10, 22) : (8, SongsFloatingControls.size / 2)
-        }
+        let pill: CGFloat = wide ? 22 : SongsFloatingControls.size / 2
+        return (pill - (wide ? 8 : 6), pill)
     }
-
-    private static let radiusChoice: String? = SongsTestProbe.enabled
-        ? ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--copied-radius=") }.map { String($0.dropFirst(16)) }
-        : nil
 
     /// `Album · Artist`, or under a wide pill, whose kind shows in a pill, `Artist · 12 songs`. While the link is read,
     /// `Playlist · YouTube Music`.
