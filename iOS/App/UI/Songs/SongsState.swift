@@ -1097,11 +1097,18 @@ final class SongsState {
         guard var copied = copiedLink else { return }
         // Nothing to do until the link was read.
         guard let details = copied.details else { return }
-        guard let song = details.song else { return openCopied() }
-        if let inLibrary = librarySong(for: song) {
-            playFromLibrary(inLibrary)
+        // What the library has already plays or opens from there, and never downloads again.
+        switch copiedInLibrary(copied) {
+        case let .song(song):
+            playFromLibrary(song)
             return dismissCopied()
+        case let .album(album):
+            Haptics.tap()
+            dismissCopied()
+            return reveal(album)
+        case nil: break
         }
+        guard let song = details.song else { return openCopied() }
         download(copied.target, names: .download(song, in: details), play: !model.player.isPlaying)
         copied.started = true
         copiedLink = copied
@@ -1115,6 +1122,54 @@ final class SongsState {
         dismissCopied()
         openLinkBar()
         query = copied.url.absoluteString
+    }
+
+    /// A swipe on the pill: the same copy doesn't show again, and a song that downloads keeps downloading, under Add a
+    /// Link. The swipe already moved the pill out of sight.
+    func sweepCopied() {
+        if let copied = copiedLink { dismissedLink = copied.url }
+        settleClipboard(clipboardCount)
+        copiedLink = nil
+    }
+
+    /// The song or the album of the library that a copied link holds, which the pill plays or opens instead of a
+    /// download.
+    enum CopiedMatch {
+        case song(Song)
+        case album(Album)
+    }
+
+    /// The last match of a copied link, found again whenever the library's songs change.
+    @ObservationIgnored private var copiedMatched: (url: URL, songs: Int, match: CopiedMatch?)?
+
+    /// What the library already has of a copied link: its song, by the page that the song was downloaded from or by its
+    /// title and artist, or for a list, the album that was added from it or that holds its songs.
+    func copiedInLibrary(_ copied: CopiedLink) -> CopiedMatch? {
+        guard let details = copied.details else { return nil }
+        let songs = library.generation
+        if let copiedMatched, copiedMatched.url == copied.url, copiedMatched.songs == songs { return copiedMatched.match }
+        var match: CopiedMatch?
+        if let entry = details.song {
+            match = library.matches(of: [entry])[entry.link].flatMap(playable).map(CopiedMatch.song)
+        } else {
+            match = libraryAlbum(of: copied.url, entries: details.entries ?? []).map(CopiedMatch.album)
+        }
+        copiedMatched = (copied.url, songs, match)
+        return match
+    }
+
+    /// The album that was added from a list's link, or that holds nearly all the list's songs.
+    private func libraryAlbum(of url: URL, entries: [MacWire.LinkDetails.Entry]) -> Album? {
+        let albums = library.artists.flatMap(\.albums) + library.hiddenAlbums
+        if let key = LinkKey.list(url.absoluteString) {
+            let added = albums.map { album in (album, album.songs.count { LinkKey.list($0.albumSourceLink) == key }) }
+            if let best = added.max(by: { $0.1 < $1.1 }), best.1 > 0 { return best.0 }
+        }
+        guard entries.count > 1 else { return nil }
+        var counts: [String: Int] = [:]
+        for song in library.matches(of: entries).values.compactMap(playable) { counts[library.albumID(of: song), default: 0] += 1 }
+        guard let best = counts.max(by: { $0.value < $1.value }), Double(best.value) >= Double(entries.count) * 0.8 else { return nil }
+        return library.album(id: best.key)
     }
 
     /// The pill's ✕, or its download once it ended: the same copy doesn't show again. The ✕ of a song that downloads
@@ -1238,7 +1293,12 @@ final class SongsState {
     /// The song of the library that a link's song plays as, instead of a download. A song of a Mac's folders counts
     /// while that Mac is the one in use.
     func librarySong(for entry: MacWire.LinkDetails.Entry) -> Song? {
-        guard let song = linkMatches[entry.link] else { return nil }
+        linkMatches[entry.link].flatMap(playable)
+    }
+
+    /// A song of the library that can play: any song of the iPhone, and a song of a Mac's folders while that Mac is the
+    /// one in use.
+    private func playable(_ song: Song) -> Song? {
         if case let .mac(macID, _) = song.source { return model.mac?.current?.id == macID ? song : nil }
         return song
     }

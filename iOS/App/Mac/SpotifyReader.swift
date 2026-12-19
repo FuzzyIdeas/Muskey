@@ -53,12 +53,19 @@ extension Library {
     func matches(of entries: [MacWire.LinkDetails.Entry]) -> [String: Song] {
         guard !entries.isEmpty else { return [:] }
         var byTitle: [String: [Song]] = [:]
-        for song in artists.flatMap({ $0.albums.flatMap(\.songs) }) {
+        var byLink: [String: Song] = [:]
+        for song in artists.flatMap({ $0.albums.flatMap(\.songs) }) + hiddenAlbums.flatMap(\.songs) {
             let key = Self.matchKey(song.title, artist: song.artist)
             if !key.isEmpty { byTitle[key, default: []].append(song) }
+            // The page that a downloaded song came from finds it whatever its tags say.
+            if let link = LinkKey.song(song.sourceLink), byLink[link]?.isLocal != true { byLink[link] = song }
         }
         var found: [String: Song] = [:]
         for entry in entries {
+            if let song = [entry.link, entry.uri].lazy.compactMap({ LinkKey.song($0).flatMap { byLink[$0] } }).first {
+                found[entry.link] = song
+                continue
+            }
             let artist = entry.artist ?? ""
             guard let candidates = byTitle[Self.matchKey(entry.title, artist: artist)] else { continue }
             // A link's song without an artist can't tell two songs of the same title apart.
@@ -66,5 +73,39 @@ extension Library {
             if let song = same.first(where: \.isLocal) ?? same.first { found[entry.link] = song }
         }
         return found
+    }
+}
+
+/// What tells two links of the same song or the same list apart from two different ones: the id of a YouTube video or
+/// playlist, or of a Spotify page, and otherwise the address without its query.
+enum LinkKey {
+    static func song(_ link: String?) -> String? {
+        guard let link, let clean = SourceLinks.clean(link), !SourceLinks.isSearch(clean) else { return nil }
+        if let video = PlaylistFeed.videoID(of: clean) { return "youtube:" + video }
+        return page(clean)
+    }
+
+    static func list(_ link: String?) -> String? {
+        guard let link, let clean = SourceLinks.clean(link) else { return nil }
+        let site = SourceLinks.site(of: clean)
+        if site == .youtube || site == .youtubeMusic,
+           let list = URLComponents(string: clean)?.queryItems?.first(where: { $0.name == "list" })?.value, !list.isEmpty {
+            return "youtube-list:" + list
+        }
+        return page(clean)
+    }
+
+    /// A Spotify page by its kind and id, whatever its locale prefix, and any other page by its host and path.
+    private static func page(_ link: String) -> String? {
+        guard let components = URLComponents(string: link), var host = components.host?.lowercased() else { return nil }
+        if host.hasPrefix("www.") || host.hasPrefix("m.") { host = String(host.drop { $0 != "." }.dropFirst()) }
+        let parts = components.path.split(separator: "/").map(String.init)
+        // Spotify ids keep their case.
+        if host.hasSuffix("spotify.com"), let index = parts.firstIndex(where: { ["track", "album", "playlist", "artist"].contains($0.lowercased()) }),
+           parts.indices.contains(index + 1) {
+            return "spotify:\(parts[index].lowercased()):\(parts[index + 1])"
+        }
+        guard !parts.isEmpty else { return nil }
+        return host + "/" + parts.joined(separator: "/").lowercased()
     }
 }

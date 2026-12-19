@@ -45,6 +45,17 @@ struct SongsFloatingControls: View {
                 controls
             }
         }
+        // The copied link pill's ✕, over the pill's top left corner and above every glass shape.
+        .overlayPreferenceValue(SongsCopiedDismiss.Spot.self) { place in
+            GeometryReader { proxy in
+                if let place {
+                    let bounds = proxy[place.bounds]
+                    SongsCopiedDismiss(state: state)
+                        .opacity(1 - min(0.8, place.fade))
+                        .position(x: bounds.minX + 4, y: bounds.minY + 4)
+                }
+            }
+        }
         .padding(.leading, 16)
         .padding(.trailing, 16 + beside)
         .padding(.bottom, focused ? 8 : SongsMiniPlayer.bottom(toast: toast) + lift)

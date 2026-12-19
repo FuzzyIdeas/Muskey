@@ -2017,7 +2017,8 @@ final class SongsPhoneLinkTests: SongsFaceTestCase {
 
     func testCopiedPlaylistPillOpensAddALink() {
         #if !APPSTORE
-            launch("songs", ["--playlist-sync=off", "--copied-link=https://www.youtube.com/playlist?list=PLroadtripexample01"])
+            // Road Trip isn't in the library without `--playlist-sync`, so the pill offers the playlist.
+            launch("songs", ["--copied-link=https://www.youtube.com/playlist?list=PLroadtripexample01"])
             let pill = app.buttons["copied-download"]
             XCTAssertTrue(pill.appears(within: 5))
             XCTAssertTrue(pill.label.hasPrefix("Show"), pill.label)
@@ -2033,6 +2034,48 @@ final class SongsPhoneLinkTests: SongsFaceTestCase {
             XCTAssertTrue(poll(3) { (sync.value as? String) == "1" })
             XCTAssertTrue(app.buttons["link-add-album"].exists)
             shot("copied-playlist-opens")
+        #endif
+    }
+
+    func testCopiedPlaylistInLibraryOpensItsAlbum() {
+        #if !APPSTORE
+            // `--playlist-sync=off` puts Road Trip, added from this playlist, in the library.
+            launch("songs", ["--playlist-sync=off", "--copied-link=https://www.youtube.com/playlist?list=PLroadtripexample01"])
+            let pill = app.buttons["copied-download"]
+            XCTAssertTrue(pill.appears(within: 5))
+            XCTAssertTrue(poll(5) { pill.label.hasPrefix("Open") }, pill.label)
+            shot("copied-album-in-library")
+            pill.tap()
+            // The album shows in the library, and Add a Link doesn't open to add it again.
+            XCTAssertTrue(pill.disappears(within: 3))
+            XCTAssertFalse(app.switches["link-playlist-sync"].appears(within: 2))
+            XCTAssertFalse(app.buttons["link-add-album"].exists)
+        #endif
+    }
+
+    func testCopiedSongInLibraryPlays() {
+        #if !APPSTORE
+            // Gas Station Lights of Road Trip was downloaded from this video.
+            launch("library", ["--playlist-sync=off", "--copied-link=https://www.youtube.com/watch?v=roadtrip001"])
+            let pill = app.buttons["copied-download"]
+            XCTAssertTrue(pill.appears(within: 5))
+            XCTAssertTrue(poll(5) { pill.label.hasPrefix("Play") }, pill.label)
+            shot("copied-song-in-library")
+            pill.tap()
+            XCTAssertTrue(pill.disappears(within: 3))
+            XCTAssertTrue(app.staticTexts["Gas Station Lights"].appears(within: 5))
+        #endif
+    }
+
+    func testCopiedLinkPillSwipesAway() {
+        #if !APPSTORE
+            launch("library", ["--copied-link=https://www.youtube.com/watch?v=lighthouse"])
+            let pill = app.buttons["copied-download"]
+            XCTAssertTrue(pill.appears(within: 5))
+            pill.swipeLeft()
+            XCTAssertTrue(pill.disappears(within: 3))
+            // The swipe never taps the pill: nothing downloads, so Lighthouse Keeper never plays.
+            XCTAssertFalse(app.staticTexts["Lighthouse Keeper"].appears(within: 10))
         #endif
     }
 

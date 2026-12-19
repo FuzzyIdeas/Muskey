@@ -9,11 +9,7 @@ struct SongsWorkPill: View {
     let state: SongsState
     let glass: Namespace.ID
     @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var listOpen = false
-    /// How far a sideways swipe moved the pill.
-    @State private var swipe: CGFloat = 0
-    @State private var width: CGFloat = 0
 
     static func shows(_ model: AppModel, _ state: SongsState) -> Bool {
         !SongsWork.pill(model, state).isEmpty
@@ -35,33 +31,9 @@ struct SongsWorkPill: View {
             .frame(height: SongsFloatingControls.size)
             .glassEffect(.regular.interactive(), in: .capsule)
             .glassEffectID("work", in: glass)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .offset(x: swipe)
-            .opacity(1 - min(0.8, abs(swipe) / max(1, width)))
             // A sideways swipe takes the pill away: failures are dismissed, and the work that runs keeps running out
             // of sight, in its own screen and under Add a Link.
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 14)
-                    .onChanged { drag in
-                        guard abs(drag.translation.width) > abs(drag.translation.height) else { return }
-                        swipe = drag.translation.width
-                    }
-                    .onEnded { drag in
-                        let far = abs(drag.translation.width) > 90 || abs(drag.predictedEndTranslation.width) > 220
-                        guard far, abs(drag.translation.width) > abs(drag.translation.height) else {
-                            return withAnimation(.spring(duration: 0.3)) { swipe = 0 }
-                        }
-                        Haptics.tick()
-                        let side: CGFloat = drag.translation.width < 0 ? -1 : 1
-                        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .easeOut(duration: 0.2)) {
-                            swipe = side * (width + 40)
-                        } completion: {
-                            SongsWorkActions.sweep(items, model: model, state: state)
-                            swipe = 0
-                        }
-                    }
-            )
-            .accessibilityAction(named: "Dismiss") { SongsWorkActions.sweep(items, model: model, state: state) }
+            .swipeAway { SongsWorkActions.sweep(items, model: model, state: state) }
             .popover(isPresented: $listOpen, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
                 SongsWorkList(state: state) { listOpen = false }
                     .presentationCompactAdaptation(.popover)
@@ -409,5 +381,54 @@ enum SongsWorkActions {
 
     private static func album(of link: String, model: AppModel) -> Album? {
         model.library.artists.flatMap(\.albums).first { PlaylistSyncs.shared.playlist(for: $0)?.link == link }
+    }
+}
+
+extension View {
+    /// A floating pill that a sideways swipe takes away. The pill follows the finger, then slides out past the edge
+    /// after a swipe of 90 points or a quick flick, and `dismiss` runs once it is out of sight. The swipe has priority
+    /// over the pill's taps, so a swipe that ends on a button never presses it.
+    func swipeAway(moved: ((CGFloat) -> Void)? = nil, dismiss: @escaping () -> Void) -> some View {
+        modifier(SwipeAway(moved: moved, dismiss: dismiss))
+    }
+}
+
+private struct SwipeAway: ViewModifier {
+    /// How far the swipe moved the pill, as a part of its width.
+    let moved: ((CGFloat) -> Void)?
+    let dismiss: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// How far the swipe moved the pill.
+    @State private var swipe: CGFloat = 0
+    @State private var width: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .offset(x: swipe)
+            .opacity(1 - min(0.8, abs(swipe) / max(1, width)))
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 14)
+                    .onChanged { drag in
+                        guard abs(drag.translation.width) > abs(drag.translation.height) else { return }
+                        swipe = drag.translation.width
+                    }
+                    .onEnded { drag in
+                        let far = abs(drag.translation.width) > 90 || abs(drag.predictedEndTranslation.width) > 220
+                        guard far, abs(drag.translation.width) > abs(drag.translation.height) else {
+                            return withAnimation(.spring(duration: 0.3)) { swipe = 0 }
+                        }
+                        Haptics.tick()
+                        let side: CGFloat = drag.translation.width < 0 ? -1 : 1
+                        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .easeOut(duration: 0.2)) {
+                            swipe = side * (width + 40)
+                        } completion: {
+                            dismiss()
+                            swipe = 0
+                        }
+                    }
+            )
+            .accessibilityAction(named: "Dismiss", dismiss)
+            .onChange(of: swipe) { _, swipe in moved?(min(1, abs(swipe) / max(1, width))) }
     }
 }
