@@ -3,7 +3,7 @@ import Foundation
 /// `--title-model-selftest [file]`: titles of videos, named by the language model and by the rules side by side, to see
 /// what the model changes. The model is asked about them again, the way an album is asked about, without the answers
 /// kept from downloads, and nothing is kept. The titles are invented, or read from a file with a title and a channel
-/// on each line, separated by a tab.
+/// on each line, separated by a tab, and the track and the artist that the site names, when it names them.
 ///
 /// The model is the one that Settings sets up, or with `--key-stdin` another one, without changing Settings:
 ///
@@ -46,7 +46,8 @@ enum TitleModelSelfTest {
               !arguments[flag + 1].hasPrefix("-"), let text = try? String(contentsOfFile: arguments[flag + 1], encoding: .utf8) else { return videos }
         return text.split(separator: "\n").map { line in
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-            return TitleModel.Video(title: fields[0], channel: fields.count > 1 && !fields[1].isEmpty ? fields[1] : nil)
+            func field(_ index: Int) -> String? { fields.count > index && !fields[index].isEmpty ? fields[index] : nil }
+            return TitleModel.Video(title: fields[0], channel: field(1), track: field(2), artist: field(3))
         }
     }
 
@@ -74,7 +75,11 @@ enum TitleModelSelfTest {
                 print("  model  \(describe(outcome))")
                 print("  rules  \(rules.artist ?? "no artist") / \(rules.title)")
             }
-            print(String(format: "\n%d videos in %.1f s", videos.count, seconds))
+            let perCall = TitleModel.perCall(endpoint ?? LanguageEndpoint.current)
+            let picks = videos.filter { TitleModel.way($0) == .picked }.count
+            let songs = videos.filter { TitleModel.way($0) == .song }.count
+            let calls = (picks + perCall - 1) / perCall + (songs + perCall - 1) / perCall
+            print(String(format: "\n%d videos in %d calls of up to %d, %.1f s", videos.count, calls, perCall, seconds))
             exit(0)
         }
         RunLoop.main.run(until: Date().addingTimeInterval(600))
@@ -134,9 +139,24 @@ extension TitleModel {
             // A karaoke version keeps its label when the model leaves it out.
             (Video(title: "Night Ferry - Mira Vale (Karaoke Version)", channel: "Sing Along Studio"), Guess(artist: "Mira Vale", title: "Night Ferry", song: true),
              Names(title: "Night Ferry (Karaoke Version)", artist: "Mira Vale", song: true, model: "test")),
-            // Capitals that the model changed are written as the title writes them, and a name in capitals gets the
-            // usual capitals.
+            // An answer all in capitals or all in lowercase is written as the title writes it, and a name in capitals
+            // gets the usual capitals.
             (romanian, Guess(artist: "MIRA VALE", title: "MAREA DE SEARĂ", song: true), Names(title: "Marea de seară", artist: "Mira Vale", song: true, model: "test")),
+            // A title that the video writes in capitals takes the model's capitals, which follow its language, and a
+            // word that the title and the artist share keeps the capitals of each.
+            (Video(title: "Corul Harbour - COLINDUL LUNII", channel: "Corul Harbour"), Guess(artist: "Corul Harbour", title: "Colindul lunii", song: true),
+             Names(title: "Colindul lunii", artist: "Corul Harbour", song: true, model: "test")),
+            (Video(title: "De demult", channel: "Corul de psalți"), Guess(artist: "Corul de psalți", title: "De demult", song: true),
+             Names(title: "De demult", artist: "Corul de psalți", song: true, model: "test")),
+            // An artist that names more than the channel, and a year or a note in brackets that the answer leaves out.
+            (Video(title: "Ada Brook & Tom Reyes - Paper Moon", channel: "Ada Brook"), Guess(artist: "Ada Brook & Tom Reyes", title: "Paper Moon", song: true),
+             Names(title: "Paper Moon", artist: "Ada Brook & Tom Reyes", song: true, model: "test")),
+            (Video(title: "Paper Moon - Winter Lights Gala - 2023", channel: "Ada Brook"), Guess(artist: "Ada Brook", title: "Paper Moon (Winter Lights Gala)", song: true),
+             Names(title: "Paper Moon (Winter Lights Gala)", artist: "Ada Brook", song: true, model: "test")),
+            (Video(title: "Paper Moon (Colind)", channel: "Ada Brook"), Guess(artist: "Ada Brook", title: "Paper Moon", song: true),
+             Names(title: "Paper Moon", artist: "Ada Brook", song: true, model: "test")),
+            (Video(title: "Ada Brook, \"Paper Moon\" (original composition)", channel: "Ada Brook"), Guess(artist: "Ada Brook", title: "Paper Moon", song: true),
+             Names(title: "Paper Moon", artist: "Ada Brook", song: true, model: "test")),
             (session, Guess(artist: "mira vale", title: "LOW TIDE (Harbour Sessions)", song: true),
              Names(title: "Low Tide (Harbour Sessions)", artist: "Mira Vale", song: true, model: "test")),
         ]

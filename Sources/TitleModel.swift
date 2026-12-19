@@ -141,14 +141,18 @@ enum TitleModel {
         return written
     }
 
-    /// The text with each word written as the inputs write it, since a model changes capitals at times. A name that
-    /// is then all in capitals and has more than one word gets the usual capitals, before a version in parentheses.
+    /// The text with the model's capitals, which follow the language, as in "Colinda fraților" for "COLINDA FRAȚILOR".
+    /// An answer all in lowercase or all in capitals lost them, and each word is written as the inputs write it, except
+    /// a word that they write all in capitals. A name that is then all in capitals and has more than one word gets the
+    /// usual capitals, before a version in parentheses.
     static func recased(_ text: String, _ written: [String: String]) -> String {
+        let letters = text.filter(\.isLetter)
+        let lost = letters == letters.lowercased() || letters == letters.uppercased()
         var result = ""
         var word = ""
         func flush() {
             guard !word.isEmpty else { return }
-            result += written[word.lowercased()] ?? word
+            if lost, let input = written[word.lowercased()], !shouted(input) { result += input } else { result += word }
             word = ""
         }
         for character in text {
@@ -161,6 +165,11 @@ enum TitleModel {
         // The name before a version in parentheses, as in "LOW TIDE (Harbour Sessions)".
         let cut = result.range(of: " (")?.lowerBound ?? result.endIndex
         return AlbumNames.displayCase(String(result[..<cut])) + result[cut...]
+    }
+
+    /// A word of more than one letter, written all in capitals.
+    static func shouted(_ word: String) -> Bool {
+        word.count > 1 && word == word.uppercased() && word != word.lowercased()
     }
 
     /// The video's title is written all in capitals.
@@ -186,9 +195,8 @@ enum TitleModel {
             let found = words(text)
             return !found.isEmpty && found.allSatisfy(allowed.contains)
         }
-        let shouts = shouts(video)
         let written = writtenWords(video)
-        let cased = { (text: String) in shouts ? AlbumNames.displayCase(text) : recased(text, written) }
+        let cased = { (text: String) in recased(text, written) }
         var title = cased(AlbumNames.cleanTitle(guess.title.trimmingCharacters(in: .whitespacesAndNewlines)))
         // A karaoke or backing version keeps the words that say so, which the model leaves out at times.
         if !notSong(title), let label = notSongLabel(video.title) { title += " (\(label))" }
@@ -214,10 +222,14 @@ enum TitleModel {
             return nil
         }
         // A title with words that are neither the song nor the channel names the performer too, as in "LOW TIDE | Mira
-        // Vale | Harbour Sessions" on a show's channel, so the channel isn't its artist.
-        if let channel, LyricsFinder.sameArtist(artist, channel) {
-            let used = Set(words(title) + words(channel) + words(video.channel ?? "")).union(videoWords).union(joiningWords)
-            guard Set(words(video.title)).isSubset(of: used) else { return nil }
+        // Vale | Harbour Sessions" on a show's channel, so the channel isn't its artist. A title that starts with the
+        // channel's name is by the channel, whatever credits the answer leaves out, and a year or a note in brackets
+        // that the answer leaves out names no one.
+        if let channel, LyricsFinder.sameArtist(artist, channel), !words(video.title).starts(with: words(channel)) {
+            // The artist counts too when it names more than the channel, as in "Ada Brook & Tom Reyes" on Ada Brook's channel.
+            let used = Set(words(title) + words(artist) + words(channel) + words(video.channel ?? "")).union(videoWords).union(joiningWords)
+            let unbracketed = video.title.replacingOccurrences(of: #"[\(\[][^\)\]]*[\)\]]"#, with: " ", options: .regularExpression)
+            guard Set(words(unbracketed)).filter({ !$0.allSatisfy(\.isNumber) }).isSubset(of: used) else { return nil }
         }
         return Names(title: title, artist: AlbumNames.knownArtist(artist) ?? cased(artist), song: true, model: model)
     }
@@ -438,11 +450,11 @@ enum TitleModel {
     /// Seconds that a call about one video waits for an answer. A call about several videos waits a little longer for
     /// each of the others.
     static let wait: Double = 12
-    /// Backing tracks whose names the model picks in one call.
-    static let picksPerCall = 20
-    /// Songs named in one call.
-    static let songsPerCall = 10
-    /// Calls that run at the same time for a long album.
+    /// Songs or backing tracks named in one call. Gemini and the models of a cloud service read a whole album or a
+    /// playlist in one prompt, so its instructions are sent once instead of once for every few songs. A server of the
+    /// local network gets fewer at a time, since it often runs a small model with a short context.
+    static func perCall(_ endpoint: LanguageEndpoint?) -> Int { endpoint?.smallServer == true ? 20 : 100 }
+    /// Calls that run at the same time for a playlist longer than one call.
     static let parallelCalls = 4
 
     /// The seconds that a call about `count` videos waits.
@@ -476,31 +488,43 @@ enum TitleModel {
     static var available: Bool { !off && LanguageEndpoint.current != nil }
 
     /// The names for a song in the tag editor's suggestions: an answer that the model set up now gave before, or its
-    /// answer now. Songs are asked about one at a time, so a list of downloads takes turns instead of asking about every
-    /// song at once.
+    /// answer now. The songs asked about within a moment of each other, or while a call runs, are named together in the
+    /// next call, so a list of downloads costs one prompt instead of one for each song.
     static func suggestion(for video: Video) async -> Names? {
         guard !off, way(video) != .notAsked else { return nil }
-        return await Turns.shared.run {
-            guard way(video) != .cleaned else { return cleanedNames(video) }
-            let outcome = await Asker.shared.outcomes(for: [video], seconds: wait, currentModel: true)[0]
-            await Asker.shared.save()
-            return outcome.names ?? (way(video) == .picked ? cleanedNames(video) : nil)
-        }
+        guard way(video) != .cleaned else { return cleanedNames(video) }
+        return await Gathered.shared.names(for: video)
     }
 
-    /// Questions that wait for the one before them to finish.
-    private actor Turns {
-        static let shared = Turns()
-        private var last: Task<Void, Never>?
+    /// Songs asked about one at a time, named together by `names(for:)`, one gathering after the other.
+    private actor Gathered {
+        static let shared = Gathered()
+        private var waiting: [(video: Video, answer: CheckedContinuation<Names?, Never>)] = []
+        private var running = false
 
-        func run(_ work: @escaping @Sendable () async -> Names?) async -> Names? {
-            let previous = last
-            let task = Task { () -> Names? in
-                await previous?.value
-                return await work()
+        func names(for video: Video) async -> Names? {
+            await withCheckedContinuation { answer in
+                waiting.append((video, answer))
+                guard !running else { return }
+                running = true
+                Task { await self.run() }
             }
-            last = Task { _ = await task.value }
-            return await task.value
+        }
+
+        private func run() async {
+            // The rows of a list ask within a few milliseconds of each other.
+            try? await Task.sleep(for: .milliseconds(250))
+            while !waiting.isEmpty {
+                let asked = waiting
+                waiting = []
+                var videos: [Video] = []
+                for item in asked where !videos.contains(where: { $0.key == item.video.key }) { videos.append(item.video) }
+                let answers = await TitleModel.names(for: videos, currentModel: true)
+                for item in asked {
+                    item.answer.resume(returning: videos.firstIndex { $0.key == item.video.key }.flatMap { answers[$0] })
+                }
+            }
+            running = false
         }
     }
 
@@ -534,7 +558,8 @@ enum TitleModel {
         if asking, !(picks.isEmpty && songs.isEmpty), await Asker.shared.canAsk() {
             let started = Date()
             let deadline = started.addingTimeInterval(budget ?? min(40, 10 + 0.5 * Double(songs.count + picks.count)))
-            let calls = chunks(picks, picksPerCall) + chunks(songs, songsPerCall)
+            let perCall = perCall(LanguageEndpoint.current)
+            let calls = chunks(picks, perCall) + chunks(songs, perCall)
             var made = 0
             await withTaskGroup(of: (call: [Int], outcomes: [Outcome]).self) { group in
                 var next = 0
@@ -592,7 +617,8 @@ enum TitleModel {
             return outcomes
         }
         await withTaskGroup(of: (call: [Int], outcomes: [Outcome]).self) { group in
-            for call in chunks(picks, picksPerCall) + chunks(songs, songsPerCall) {
+            let perCall = perCall(endpoint)
+            for call in chunks(picks, perCall) + chunks(songs, perCall) {
                 let questions = call.map { videos[$0] }
                 group.addTask { (call, await Models.ask(questions, seconds: seconds(for: call.count), endpoint: endpoint).outcomes) }
             }
@@ -620,7 +646,7 @@ enum TitleModel {
 
         private static let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "Muskey")
         /// Answers to the prompts before the current ones stay in the files before this one, which are deleted.
-        private static let file = folder.appending(path: "title-names-3.json")
+        private static let file = folder.appending(path: "title-names-4.json")
         private static let limit = 5000
         private var kept: [String: Kept]?
         private var changed = false
@@ -703,7 +729,7 @@ enum TitleModel {
         }
 
         private static func load() -> [String: Kept] {
-            for old in ["title-names.json", "title-names-2.json"] { try? FileManager.default.removeItem(at: folder.appending(path: old)) }
+            for old in ["title-names.json", "title-names-2.json", "title-names-3.json"] { try? FileManager.default.removeItem(at: folder.appending(path: old)) }
             return (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: Kept].self, from: $0) } ?? [:]
         }
     }
@@ -735,9 +761,13 @@ extension TitleModel {
         and "- Topic" from the channel's name.
         4. The title is the song's name alone, without the artist and without the words that describe the video, like \
         Official Video, Official Audio, Lyrics, Visualizer, Videoclip, HD or 4K. Keep a featured singer as "(feat. Name)". \
-        Keep versions like Live, Acoustic, Remix, Remastered or Karaoke Version, and the name of a session or a show, in \
-        parentheses after the song's name.
-        5. Write the names with the usual capitals.
+        Keep versions like Live, Acoustic, Remix, Remastered or Karaoke Version, and the name of a session, a show or a \
+        concert, in parentheses after the song's name, also when the video title gives it after a dash.
+        5. Leave out credits and notes about the song: who wrote the lyrics or the music, whose song it covers, "original \
+        composition", years and dates, and the quotation marks or the full stop around the song's name.
+        6. Write the names with the capitals that their language uses for song titles. A name written all in capitals for \
+        emphasis gets the usual capitals, as in "Colindul lunii" in Romanian or "Paper Moon" in English. Keep the capitals \
+        of a name that is always written that way, like ABBA.
 
         Example input:
         Video 1
@@ -756,12 +786,27 @@ extension TitleModel {
         Title: Paper Moon - Remastered
         Channel: Ada Brook - Topic
 
+        Video 5
+        Title: Ada Brook - PAPER MOON [cover Tom Reyes][Lyrics: June Harlow]
+        Channel: Harbour Records
+
+        Video 6
+        Title: Paper Moon - Winter Lights Gala - 2023
+        Channel: Ada Brook
+
+        Video 7
+        Title: Corul Harbour - „COLINDUL LUNII”.
+        Channel: Corul Harbour
+
         Example answer:
         {"songs": [
         {"video": 1, "artist": "Ada Brook", "title": "Paper Moon"},
         {"video": 2, "artist": "Ada Brook", "title": "Paper Moon (Attic Sessions)"},
         {"video": 3, "artist": "Ada Brook", "title": "Paper Moon (feat. Tom Reyes)"},
-        {"video": 4, "artist": "Ada Brook", "title": "Paper Moon (Remastered)"}
+        {"video": 4, "artist": "Ada Brook", "title": "Paper Moon (Remastered)"},
+        {"video": 5, "artist": "Ada Brook", "title": "Paper Moon"},
+        {"video": 6, "artist": "Ada Brook", "title": "Paper Moon (Winter Lights Gala)"},
+        {"video": 7, "artist": "Corul Harbour", "title": "Colindul lunii"}
         ]}
         """
 
@@ -852,7 +897,17 @@ extension TitleModel {
             guard seconds > 0.5 else { return Batch(outcomes: videos.map { _ in .timedOut(model) }) }
             let deadline = Date().addingTimeInterval(seconds)
             let picking = way(videos[0]) == .picked
-            switch await within(seconds + 0.5, { try await respond(videos, picking: picking, endpoint: endpoint, seconds: seconds) }) {
+            // Gemini and a cloud model answer a whole album in a few seconds, but a call stalls at times, and one call
+            // holds every song of the album. So it gets half of the time, and is sent once more in the other half. A
+            // server of the local network, which can be slow, gets all of it.
+            let first = endpoint.smallServer ? seconds : seconds / 2
+            var answer = await within(first + 0.5, { try await respond(videos, picking: picking, endpoint: endpoint, seconds: first) })
+            if answer == nil, deadline.timeIntervalSinceNow > 2 {
+                log.notice("\(model, privacy: .public) didn't answer about \(videos.count, privacy: .public) songs in \(Int(first), privacy: .public) s, asking once more")
+                let left = deadline.timeIntervalSinceNow
+                answer = await within(left + 0.5, { try await respond(videos, picking: picking, endpoint: endpoint, seconds: left) })
+            }
+            switch answer {
             case let .success(guesses)?:
                 return Batch(outcomes: videos.indices.map { index in
                     guard let guess = guesses[index] else { return .rejected("\(model) gave no answer about \(videos[index].title)") }

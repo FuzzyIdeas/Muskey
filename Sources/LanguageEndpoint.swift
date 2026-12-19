@@ -155,6 +155,14 @@ struct LanguageEndpoint: Sendable, Equatable {
         return url
     }
 
+    /// An OpenAI-compatible server on this Mac, the local network or a tailnet, which often runs a small model with a
+    /// short context, unlike Gemini and the models of a cloud service.
+    var smallServer: Bool {
+        guard provider == .openAI, let base else { return false }
+        let host = base.host()?.lowercased() ?? ""
+        return base.scheme == "http" || Self.local(host) || host.hasSuffix(".ts.net") || host.hasPrefix("100.")
+    }
+
     /// A server of this Mac or of the local network, which usually serves plain HTTP.
     static func local(_ text: String) -> Bool {
         let host = text.split(separator: "/").first.map { String($0.split(separator: ":").first ?? "") }?.lowercased() ?? ""
