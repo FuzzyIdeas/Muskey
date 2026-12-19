@@ -161,11 +161,11 @@ final class AlbumAddTests: XCTestCase {
         status.downloading(2, part: 0.4)
         var adding = AlbumAdding(url: URL(string: "https://www.youtube.com/playlist?list=PLx")!, status: status, mac: "Studio Mac", place: .mac)
         XCTAssertTrue(adding.running)
-        XCTAssertEqual(adding.placeLine, "Downloading on Studio Mac · safe to leave")
+        XCTAssertEqual(adding.placeLine, "On Studio Mac · Safe to leave")
         adding.place = .iPhoneBackground
-        XCTAssertEqual(adding.placeLine, "On this iPhone · safe to switch apps")
+        XCTAssertEqual(adding.placeLine, "On this iPhone · Safe to switch apps")
         adding.place = .iPhoneOpen
-        XCTAssertEqual(adding.placeLine, "On this iPhone · keep Muskey open")
+        XCTAssertEqual(adding.placeLine, "On this iPhone · Keep Muskey open")
 
         adding.status?.stop()
         adding.status?.error = "Stopped"

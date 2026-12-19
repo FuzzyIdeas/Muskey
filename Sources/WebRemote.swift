@@ -246,7 +246,7 @@ struct WebNotes: Encodable {
     nonisolated static let symbols: Set<String> = [
         "music.mic", "metronome.fill", "hifispeaker.fill", "guitars.fill", "pianokeys", "music.quarternote.3", "wind", "headphones",
         "chevron.left", "chevron.right", "chevron.down", "play.fill", "pause.fill", "macbook", "speaker.wave.2.fill", "speaker.slash.fill",
-        "waveform", "music.note.list", "arrow.clockwise", "xmark", "music.note", "ear", "minus", "plus", "gobackward.5", "goforward.5", "iphone",
+        "waveform", "music.note.list", "arrow.clockwise", "xmark", "music.note", "ear", "minus", "plus", "gobackward.5", "goforward.5", "iphone", "desktopcomputer",
         "repeat", "checkmark", "exclamationmark.triangle.fill", "square.and.arrow.down", "arrow.down.app", "square.and.arrow.up", "folder", "gearshape", "arrow.counterclockwise",
         "mic.fill", "stop.fill", "trash", "speaker.slash.fill", "aqi.medium", "text.bubble.fill", "record.circle",
         "backward.fill", "forward.fill", "backward.end", "forward.end", "repeat.1", "hand.tap", "lock.fill", "lock.open",

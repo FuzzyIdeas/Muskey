@@ -29,7 +29,7 @@ final class SongsShelvesTests: SongsFaceTestCase {
         full.tap()
         // The search finds a playlist that holds none of Open Water's songs, and then Open Water, which the iPhone adds
         // although the Studio Mac answers, since the Mac would download the four songs again.
-        let place = app.staticTexts["link-album-place"]
+        let place = app.descendants(matching: .any)["link-album-place"]
         XCTAssertTrue(place.appears(within: 10))
         XCTAssertTrue(place.label.hasPrefix("On this iPhone"), place.label)
         shot("shelves-full-album-found")

@@ -176,13 +176,26 @@ struct AlbumAdding: Equatable, Codable {
         return failedSongs == 1 ? "1 song failed" : "\(failedSongs) songs failed"
     }
 
-    /// The line under the buttons while the songs download: whether the add keeps going when Muskey leaves the screen.
-    var placeLine: String {
+    /// Where the songs download: `On Studio Mac` or `On this iPhone`.
+    var placeName: String { place == .mac ? "On \(mac ?? "the Mac")" : "On this iPhone" }
+
+    /// Whether the add keeps going when Muskey leaves the screen.
+    var placeAdvice: String {
         switch place {
-        case .mac: "Downloading on \(mac ?? "the Mac") · safe to leave"
-        case .iPhoneBackground: "On this iPhone · safe to switch apps"
-        case .iPhoneOpen: "On this iPhone · keep Muskey open"
+        case .mac: "Safe to leave"
+        case .iPhoneBackground: "Safe to switch apps"
+        case .iPhoneOpen: "Keep Muskey open"
         }
+    }
+
+    /// The line under the buttons while the songs download, as VoiceOver reads it.
+    var placeLine: String { "\(placeName) · \(placeAdvice)" }
+
+    /// How much of the whole list downloaded, from 0 to 1.
+    var fraction: Double {
+        guard let status else { return 0 }
+        if let progress = status.progress { return min(max(progress, 0), 1) }
+        return status.total > 0 ? Double(status.completed) / Double(status.total) : 0
     }
 
     /// The song of the add that a row of the list is, by its link or its place in the list.

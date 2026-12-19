@@ -15,6 +15,8 @@ enum Theme {
     static let honey = oklch(0.84, 0.13, 74)
     static let honeyInk = rgb(46, 28, 8)
     static let honeyTint = dynamic(light: oklch(0.74, 0.13, 74, 0.2), dark: oklch(0.66, 0.13, 74, 0.22))
+    /// The part of a progress bar that is done, on a track of `honeyTint`.
+    static let honeyBar = dynamic(light: oklch(0.7, 0.14, 68), dark: oklch(0.78, 0.13, 76))
     static let honeyText = dynamic(light: oklch(0.45, 0.13, 74), dark: oklch(0.85, 0.13, 74))
     static let redTint = dynamic(light: oklch(0.74, 0.21, 26, 0.36), dark: oklch(0.66, 0.21, 26, 0.34))
     static let redText = dynamic(light: oklch(0.45, 0.21, 26), dark: oklch(0.85, 0.21, 26))

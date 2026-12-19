@@ -7371,13 +7371,18 @@
             button.classList.toggle("added", !!done);
             button.disabled = !!done;
             progress(button, running ? (status.total > 0 ? status.progress : undefined) : null);
-            // Once an add started, the button reads like the iPhone's pill: `2 of 6` or Added, with no plus.
+            // Once an add started, the button reads like the iPhone's pill: `2 of 6` or Added, with no plus, and with an
+            // arrow that keeps dropping while the songs download.
             button.classList.toggle("started", !!status);
+            let drop = button.querySelector(".drop");
+            if (running && status.total > 0) {
+                if (!drop) label.before((drop = downloadGlyph()));
+            } else drop?.remove();
             // Under the buttons, on a line of its own that fills the same width.
             line.querySelector(".pill.downloads")?.remove();
             if (status?.total > 0 && !status.synced) line.append(pill("In Downloads on the Mac", "honey downloads"));
             // The Mac adds the album whatever the page does meanwhile.
-            setPlace(place, "Downloading on the Mac · safe to leave");
+            if (running) setAlbumPlace(place, status);
             place.hidden = !running;
             rows.forEach((row, index) => {
                 const track = albumTrack(status, row, index);
@@ -7484,9 +7489,49 @@
         return line;
     }
 
+    /** A download symbol whose arrow keeps dropping onto its line while songs download, as on the iPhone. */
+    function downloadGlyph() {
+        const glyph = document.createElement("span");
+        glyph.className = "drop";
+        glyph.setAttribute("aria-hidden", "true");
+        const shaft = document.createElement("span");
+        shaft.className = "shaft";
+        shaft.append(icon("arrow.down"), icon("arrow.down"));
+        const base = document.createElement("span");
+        base.className = "base";
+        glyph.append(shaft, base);
+        return glyph;
+    }
+
+    /** The Mac that adds an album on the left and `Safe to leave` on the right, close above a bar along the bottom
+     * edge of the card that fills as the songs download. */
+    function setAlbumPlace(place, status) {
+        const share = status.total > 0 ? (status.progress ?? status.completed / status.total) : 0;
+        place.style.setProperty("--done", `${Math.round(Math.min(Math.max(share, 0), 1) * 100)}%`);
+        if (place.classList.contains("album")) return;
+        place.classList.add("album");
+        delete place.dataset.text;
+        const where = document.createElement("span");
+        where.className = "where";
+        const name = document.createElement("span");
+        name.textContent = `On ${state?.mac || "the Mac"}`;
+        where.append(icon("desktopcomputer"), name);
+        const advice = document.createElement("span");
+        advice.className = "advice";
+        advice.textContent = "Safe to leave";
+        const edge = document.createElement("span");
+        edge.className = "link-edge";
+        edge.setAttribute("aria-hidden", "true");
+        place.replaceChildren(where, advice, edge);
+    }
+
     /** The dim line under a pasted album's head: on one line when it fits, or else broken at its dot, rather than in
      * the middle of `safe to leave`. */
     function setPlace(place, text) {
+        if (place.classList.contains("album")) {
+            place.classList.remove("album");
+            delete place.dataset.text;
+        }
         if (place.dataset.text === text) return;
         place.dataset.text = text;
         fitPlace(place);
@@ -7494,6 +7539,7 @@
     }
 
     function fitPlace(place) {
+        if (place.classList.contains("album")) return;
         const text = place.dataset.text || "";
         place.textContent = text;
         place.style.whiteSpace = "nowrap";

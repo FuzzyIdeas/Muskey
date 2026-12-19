@@ -1707,7 +1707,7 @@ final class SongsLinkTests: SongsFaceTestCase {
         let progress = app.descendants(matching: .any)["link-album-progress"]
         XCTAssertTrue(progress.appears(within: 3))
         XCTAssertTrue(waitForLabel(progress, "2 of 6"), progress.label)
-        XCTAssertEqual(app.staticTexts["link-album-place"].label, "Downloading on Studio Mac · safe to leave")
+        XCTAssertEqual(app.descendants(matching: .any)["link-album-place"].label, "On Studio Mac · Safe to leave")
         shot("link-album-progress")
         // Once it is added, the search bar closes and the album opens in the grid.
         waitForProbe("query=|open=Night Drive", timeout: 10)
@@ -1764,14 +1764,15 @@ final class SongsLinkTests: SongsFaceTestCase {
         add.tap()
         XCTAssertTrue(app.descendants(matching: .any)["link-album-progress"].appears(within: 3))
         // The Simulator has no background tasks, so the songs download while Muskey is open.
-        let place = app.staticTexts["link-album-place"]
-        XCTAssertEqual(place.label, "On this iPhone · keep Muskey open")
+        let place = app.descendants(matching: .any)["link-album-place"]
+        XCTAssertEqual(place.label, "On this iPhone · Keep Muskey open")
         // The progress pill sits beside Play all, and the dim line starts under Play all.
         let playAll = app.buttons["link-play-all"].frame
         let progress = app.descendants(matching: .any)["link-album-progress"].frame
         XCTAssertEqual(progress.midY, playAll.midY, accuracy: 2)
         XCTAssertLessThan(playAll.maxX, progress.minX)
-        XCTAssertEqual(place.frame.minX, playAll.minX, accuracy: 1)
+        // The line starts with the iPhone's symbol, which draws a point or two inside its box.
+        XCTAssertEqual(place.frame.minX, playAll.minX, accuracy: 3)
         shot("link-album-place-iphone")
         waitForProbe("query=|open=Night Drive", timeout: 12)
     }

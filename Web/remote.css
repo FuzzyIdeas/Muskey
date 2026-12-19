@@ -17,6 +17,7 @@
     --honey-ink: rgb(46 28 8);
     --honey-tint: oklch(0.74 0.13 74 / 0.2);
     --honey-text: oklch(0.45 0.13 74);
+    --honey-bar: oklch(0.7 0.14 68);
     --red-tint: oklch(0.74 0.21 26 / 0.36);
     --red-text: oklch(0.45 0.21 26);
     --sage-tint: oklch(0.74 0.065 150 / 0.17);
@@ -55,6 +56,7 @@
         --bar: rgb(17 15 16 / 0.92);
         --honey-tint: oklch(0.66 0.13 74 / 0.22);
         --honey-text: oklch(0.85 0.13 74);
+        --honey-bar: oklch(0.78 0.13 76);
         --red-tint: oklch(0.66 0.21 26 / 0.34);
         --red-text: oklch(0.85 0.21 26);
         --sage-tint: oklch(0.66 0.065 150 / 0.18);
@@ -586,6 +588,34 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 .link-actions > .album-choice { flex: 1 0 100%; }
 #link-add-album.working .label-text { flex: 1; text-align: center; }
 .link-place { grid-column: 1 / -1; min-width: 0; font-size: 13px; color: var(--muted); opacity: 0.55; white-space: normal; }
+/* While an album is added: the Mac and the advice close above a bar along the bottom edge of the card, with a faint
+   glow over them as wide as the part that is done. The card's rounded corners cut the bar. */
+.link-head { position: relative; isolation: isolate; }
+.link-head:has(> .link-place.album:not([hidden])) { padding-bottom: 12px; }
+.link-place.album { display: flex; align-items: center; justify-content: space-between; gap: 8px; opacity: 1; white-space: nowrap; margin-top: -2px; }
+.link-place.album .where { display: flex; align-items: center; gap: 5px; min-width: 0; font-weight: 600; color: var(--ink); opacity: 0.85; }
+.link-place.album .where > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.link-place.album .where .icon { width: 14px; height: 14px; flex: none; }
+.link-place.album .advice { flex: none; color: var(--muted); opacity: 0.65; }
+.link-place.album::before { content: ""; position: absolute; z-index: -1; left: 0; bottom: 0; width: var(--done, 0%); height: 40px; background: linear-gradient(to top, color-mix(in oklch, var(--honey-bar) 22%, transparent), transparent); -webkit-mask-image: linear-gradient(to right, #000 75%, transparent); mask-image: linear-gradient(to right, #000 75%, transparent); transition: width 0.3s linear; pointer-events: none; }
+.link-edge { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: linear-gradient(to right, var(--honey-bar) var(--done, 0%), var(--honey-tint) var(--done, 0%)); pointer-events: none; }
+/* The add's count says its share in words, and the bar on the card's edge draws it, so the button keeps no fill. */
+#link-add-album.working:not(.unknown) { background-image: none; }
+#link-add-album.started .drop .icon { display: block; }
+/* The arrow and the count sit together in the middle of the space that Stop leaves. */
+#link-add-album:has(.drop) .label-text { flex: none; }
+#link-add-album .drop, #link-add-album:has(.drop) > .stop-download { margin-left: auto; }
+.drop { display: inline-grid; justify-items: center; row-gap: 1.5px; margin-right: 6px; flex: none; }
+.drop .shaft { position: relative; width: 12px; height: 11px; overflow: hidden; }
+.drop .shaft .icon { position: absolute; left: 1px; top: 0.5px; width: 10px; height: 10px; animation: drop 1.1s ease-in-out infinite; }
+.drop .shaft .icon + .icon { animation-name: drop-in; }
+.drop .base { width: 10px; height: 2px; border-radius: 1px; background: currentColor; }
+@keyframes drop { from { transform: translateY(0); } to { transform: translateY(13px); } }
+@keyframes drop-in { from { transform: translateY(-13px); } to { transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) {
+    .drop .shaft .icon { animation: none; }
+    .drop .shaft .icon + .icon { display: none; }
+}
 .link-head.failed .song-artist { color: var(--failed); font-weight: 600; }
 .link-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 /* The ✕ of a download that runs, inside the control that started it. */

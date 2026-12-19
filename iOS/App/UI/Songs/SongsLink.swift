@@ -125,6 +125,102 @@ private struct SongsLinkFill: View {
     }
 }
 
+/// The progress of an album add along the bottom edge of its card, with a faint glow over the line above it that is
+/// as wide as the part that is done.
+private struct SongsAlbumEdge: View {
+    let progress: Double
+
+    var body: some View {
+        GeometryReader { proxy in
+            let done = proxy.size.width * progress
+            ZStack(alignment: .bottomLeading) {
+                LinearGradient(colors: [Theme.honeyBar.opacity(0.22), Theme.honeyBar.opacity(0)], startPoint: .bottom, endPoint: .top)
+                    .frame(width: done, height: Self.glow)
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.75), .init(color: .clear, location: 1)],
+                                         startPoint: .leading, endPoint: .trailing))
+                Theme.honeyTint.frame(height: Self.bar)
+                Theme.honeyBar.frame(width: done, height: Self.bar)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottomLeading)
+            .animation(.linear(duration: 0.3), value: progress)
+        }
+        .accessibilityHidden(true)
+    }
+
+    static let bar: CGFloat = 5
+    static let glow: CGFloat = 40
+}
+
+/// `On Studio Mac` beside `Safe to leave`, or `On this iPhone` beside `Keep Muskey open` in honey, under the buttons of
+/// an album that is being added.
+private struct SongsAlbumPlace: View {
+    let album: AlbumAdding
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Label {
+                Text(album.placeName).lineLimit(1)
+            } icon: {
+                Image(systemName: album.place == .mac ? "desktopcomputer" : "iphone")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .labelStyle(SongsTightLabel())
+            .font(Theme.font(13, .semibold))
+            .foregroundStyle(Theme.ink.opacity(0.85))
+            Spacer(minLength: 8)
+            Text(album.placeAdvice)
+                .font(Theme.font(13, album.place == .iPhoneOpen ? .semibold : .regular))
+                .foregroundStyle(album.place == .iPhoneOpen ? Theme.honeyText : Theme.muted.opacity(0.65))
+                .lineLimit(1)
+                .layoutPriority(1)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(album.placeLine)
+        .accessibilityIdentifier("link-album-place")
+    }
+}
+
+/// A label with its symbol 5 points from its text.
+private struct SongsTightLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) {
+            configuration.icon
+            configuration.title
+        }
+    }
+}
+
+/// A download symbol whose arrow keeps dropping onto its line while songs download. The arrow stands still with
+/// Reduce Motion.
+struct SongsDownloadArrow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(spacing: 1.5) {
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
+                // Two arrows a step apart move down together, so one comes in from the top as the other leaves.
+                let phase = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.period) / Self.period
+                let eased = phase < 0.5 ? 2 * phase * phase : 1 - pow(-2 * phase + 2, 2) / 2
+                ZStack {
+                    arrow.offset(y: eased * Self.step)
+                    arrow.offset(y: (eased - 1) * Self.step)
+                }
+            }
+            .frame(width: 12, height: 11)
+            .clipped()
+            Capsule().frame(width: 10, height: 2)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var arrow: some View {
+        Image(systemName: "arrow.down").font(.system(size: 10, weight: .bold))
+    }
+
+    private static let period = 1.1
+    private static let step: CGFloat = 13
+}
+
 /// The percent of a download, in place of a row's length or button.
 private struct SongsLinkProgress: View {
     let progress: Double
@@ -369,14 +465,10 @@ private struct SongsLinkListHeader: View {
                 Pill(text: album.failure, tint: Theme.redTint, textColor: Theme.redText, height: Self.buttonHeight, fill: true, radius: Self.buttonRadius)
                     .accessibilityIdentifier("link-album-failure")
             }
-            // Whether the add keeps going when Muskey leaves the screen, which depends on where it runs. It is dimmer
-            // than the artist, since it only says where the work happens. On a narrow screen it breaks at its dot rather
-            // than in the middle of `keep Muskey open`.
+            // Where the add runs on the left, and whether it keeps going when Muskey leaves the screen on the right. It
+            // sits close above the progress bar along the card's bottom edge.
             if let album, album.running {
-                ViewThatFits(in: .horizontal) {
-                    placeText(album.placeLine, line: album.placeLine)
-                    placeText(album.placeLine.replacingOccurrences(of: " · ", with: "\n"), line: album.placeLine)
-                }
+                SongsAlbumPlace(album: album)
             }
             // A Mac without a synced folder keeps the album in its Downloads folder, which the iPhone doesn't get.
             if let album, album.added, album.status?.synced == false {
@@ -385,8 +477,16 @@ private struct SongsLinkListHeader: View {
                     .accessibilityIdentifier("link-album-downloads")
             }
         }
-        .padding(.vertical, 6)
-        .listRowBackground(SongsLinkFill(progress: job?.progress, failed: failed || albumFailed))
+        .padding(.top, 6)
+        // The row's inset under the status line is cut down, so the line sits close above the bar on the edge.
+        .padding(.bottom, album?.running == true ? -5 : 6)
+        .listRowBackground(
+            ZStack {
+                SongsLinkFill(progress: job?.progress, failed: failed || albumFailed)
+                if let album, album.running { SongsAlbumEdge(progress: album.fraction) }
+            }
+        )
+        .listRowSeparator(album?.running == true ? .hidden : .automatic, edges: .bottom)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("link-list")
     }
@@ -524,15 +624,6 @@ private struct SongsLinkListHeader: View {
         return rest == 0 ? "\(hours)h" : "\(hours)h \(rest)m"
     }
 
-    private func placeText(_ text: String, line: String) -> some View {
-        Text(text)
-            .font(Theme.font(13))
-            .foregroundStyle(Theme.muted.opacity(0.5))
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityLabel(line)
-            .accessibilityIdentifier("link-album-place")
-    }
-
     /// Play all, or its progress, or Retry and an ✕ after it failed. The views go straight into the line of buttons.
     @ViewBuilder private func playControls(job: LinkJob?, failed: Bool) -> some View {
         if failed {
@@ -573,9 +664,18 @@ private struct SongsLinkListHeader: View {
                     .accessibilityIdentifier("link-album-added")
             } else {
                 if let count = album.count {
-                    Pill(text: count, tint: Theme.honeyTint, textColor: Theme.honeyText, height: Self.buttonHeight, fill: fill, radius: Self.buttonRadius)
-                        .accessibilityLabel("Adding album, \(count)")
-                        .accessibilityIdentifier("link-album-progress")
+                    HStack(spacing: 6) {
+                        SongsDownloadArrow()
+                        Text(count).monospacedDigit().themeFont(13, .semibold)
+                    }
+                    .foregroundStyle(Theme.honeyText)
+                    .fixedSize()
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: Self.buttonHeight)
+                    .background(Theme.honeyTint, in: buttonShape(Self.buttonRadius))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Adding album, \(count)")
+                    .accessibilityIdentifier("link-album-progress")
                 } else {
                     ProgressView()
                         .controlSize(.small)

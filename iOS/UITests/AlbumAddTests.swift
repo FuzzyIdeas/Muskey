@@ -32,14 +32,14 @@ final class SongsAlbumAddTests: SongsFaceTestCase {
         XCTAssertTrue(row("Slow Signal").label.contains("Added"), row("Slow Signal").label)
         XCTAssertTrue(row("Midnight Static").label.contains("Added"), row("Midnight Static").label)
         XCTAssertTrue(row("Empty Lanes").label.contains("Waiting"), row("Empty Lanes").label)
-        XCTAssertEqual(app.staticTexts["link-album-place"].label, "Downloading on Studio Mac · safe to leave")
+        XCTAssertEqual(app.descendants(matching: .any)["link-album-place"].label, "On Studio Mac · Safe to leave")
         // The count goes on the artist's line, on its right. Play all, the progress and Stop share one line of buttons
         // under the head, as tall as each other, and the line that says where the add runs goes under them.
         let title = app.descendants(matching: .any)["link-list"].staticTexts["Night Drive"].frame
         let artist = app.staticTexts["Coastal Radio"].frame
         let count = app.descendants(matching: .any)["link-count"].frame
         let stop = app.descendants(matching: .any)["link-album-stop"].frame
-        let place = app.staticTexts["link-album-place"].frame
+        let place = app.descendants(matching: .any)["link-album-place"].frame
         let playAll = app.buttons["link-play-all"].frame
         XCTAssertGreaterThan(title.width, 60, "\(title)")
         XCTAssertEqual(count.midY, artist.midY, accuracy: 2)
@@ -51,7 +51,9 @@ final class SongsAlbumAddTests: SongsFaceTestCase {
         XCTAssertLessThan(progress.frame.maxX, stop.minX)
         XCTAssertEqual(progress.frame.height, stop.height, accuracy: 1)
         XCTAssertEqual(playAll.height, stop.height, accuracy: 1)
-        XCTAssertEqual(place.minX, playAll.minX, accuracy: 1)
+        // The line starts with the Mac's symbol, which draws a point or two inside its box.
+        XCTAssertEqual(place.minX, playAll.minX, accuracy: 3)
+        XCTAssertEqual(place.maxX, stop.maxX, accuracy: 1)
         XCTAssertGreaterThan(place.minY, playAll.maxY)
         XCTAssertLessThan(place.height, 22, "\(place)")
         hideKeyboard()
@@ -69,9 +71,9 @@ final class SongsAlbumAddTests: SongsFaceTestCase {
     func testTheLineSaysWhereTheAddRuns() {
         launch("songs", ["--mac-offline", "--album-holds", "--album-background"])
         startAdd()
-        let place = app.staticTexts["link-album-place"]
+        let place = app.descendants(matching: .any)["link-album-place"]
         XCTAssertTrue(place.appears(within: 8))
-        XCTAssertEqual(place.label, "On this iPhone · safe to switch apps")
+        XCTAssertEqual(place.label, "On this iPhone · Safe to switch apps")
         XCTAssertTrue(waitForLabel(app.descendants(matching: .any)["link-album-progress"], "3 of 6", timeout: 8))
         shot("album-add-iphone-background")
     }
@@ -104,7 +106,7 @@ final class SongsAlbumAddTests: SongsFaceTestCase {
         // The song that it stopped during keeps the part that downloaded.
         XCTAssertTrue(row("Motorway Hymn").label.contains("42%"), row("Motorway Hymn").label)
         XCTAssertTrue(row("Tail Lights").label.contains("Added"), row("Tail Lights").label)
-        XCTAssertFalse(app.staticTexts["link-album-place"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["link-album-place"].exists)
         let resume = app.buttons["link-album-resume"]
         XCTAssertTrue(resume.exists)
         // Resume and the ✕ share the line of buttons with Play all, and the pill under them starts where Play all starts.
