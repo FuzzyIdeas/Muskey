@@ -85,8 +85,10 @@ struct PlayerFace: View {
 
     /// The sideways stage, in the room over the dock's cards.
     private func sideLayout(_ size: CGSize, below: Bool) -> PadSideLayout {
-        PadSideLayout(width: size.width - 2 * PadPlayer.margin, height: size.height - PadPlayer.topRow - dockRoom - 12,
-                      under: PadPlayer.under(below: below), bandBottom: size.height - PadPlayer.topRow - toolsRoom - 8)
+        let width = size.width - 2 * PadPlayer.margin, under = PadPlayer.under(below: below)
+        return PadSideLayout(width: width, height: size.height - PadPlayer.topRow - dockRoom - 12, under: under,
+                             bandBottom: size.height - PadPlayer.topRow - toolsRoom - 8,
+                             toolsRow: PadSideLayout.toolsRow(width: width, height: size.height, under: under))
     }
 
     /// Lyrics as large as the room of a wide window suits, the same size beside the record or on it as over the full
@@ -134,12 +136,11 @@ struct PlayerFace: View {
 
             // Read before the frame that stretches it to the bottom, so the top is the top of the dock itself.
             if let side {
-                PadSideCard(ui: ui, layout: side, safeBottom: safeBottom, transport: true)
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("face")).minY } action: { dockRoom = max(0, size.height - $0) }
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-                    .ignoresSafeArea(edges: .bottom)
-                PadSideCard(ui: ui, layout: side, safeBottom: safeBottom, transport: false)
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("face")).minY } action: { toolsRoom = max(0, size.height - $0) }
+                PadSidePanel(ui: ui, layout: side, safeBottom: safeBottom)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("face")).minY } action: {
+                        dockRoom = max(0, size.height - $0)
+                        toolsRoom = dockRoom
+                    }
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .ignoresSafeArea(edges: .bottom)
             } else {
@@ -199,7 +200,7 @@ private struct Stage: View {
         GeometryReader { space in
             let below = model.settings.songTitle == .below
             // Beside the rail, the lyrics show in the rail, and the disc keeps the record.
-            let lyrics = model.discFace == .lyrics && pad?.lyricsBeside != true
+            let lyrics = PadPlayer.lyricsOnDisc(model.discFace, pad: pad)
             // The lyrics face has a row of buttons under the key, which takes its height from the disc.
             let buttons = lyrics ? KeyStepRow.buttonsHeight : 0
             let room = space.size.height - PadPlayer.under(below: below) - buttons

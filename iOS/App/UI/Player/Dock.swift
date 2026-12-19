@@ -227,7 +227,7 @@ struct Transport: View {
     /// The lyrics face has Back 30 seconds and Forward 30 seconds under the disc, so the skip buttons change to the
     /// songs while it shows, whatever Skip buttons says.
     /// A wide window that shows the lyrics beside the record has no 30 second buttons, so the skip buttons stay.
-    private var singing: Bool { model.discFace == .lyrics && !ui.lyricsFull && ui.notes == nil && pad?.lyricsBeside != true }
+    private var singing: Bool { PadPlayer.lyricsOnDisc(model.discFace, pad: pad) && !ui.lyricsFull && ui.notes == nil }
 
     private var skipPair: SkipButtons { singing ? .songs : model.settings.skipButtons }
 

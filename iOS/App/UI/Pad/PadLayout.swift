@@ -28,6 +28,8 @@ extension EnvironmentValues {
     /// Sideways, whether Tempo and Instruments sit side by side in the card under the lyrics; elsewhere the dock's
     /// width picks it.
     @Entry var padToolsRow: Bool?
+    /// The waveform keeps its tallest height: sideways, the tools beside the transport set the panel's height anyway.
+    @Entry var tallWaveform = false
 }
 
 extension SongsState {

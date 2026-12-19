@@ -55,28 +55,29 @@ final class PadLayoutRuleTests: XCTestCase {
         XCTAssertNil(pad?.rail)
     }
 
-    func testSidewaysToolsSitSideBySideOnlyInAWideEnoughWindow() {
-        // The 13-inch iPad's stage is 1320 points wide, and the card past a 560-point column takes 696.
-        XCTAssertTrue(PadSideLayout(width: 1320, height: 720, under: 130, bandBottom: 716).toolsRow)
-        // The iPad mini's is 1077, an 11-inch iPad's 1124: Tempo sits above Instruments, whatever the height.
-        XCTAssertFalse(PadSideLayout(width: 1077, height: 420, under: 130, bandBottom: 360).toolsRow)
-        XCTAssertFalse(PadSideLayout(width: 1124, height: 560, under: 130, bandBottom: 200).toolsRow)
-        XCTAssertFalse(PadSideLayout(width: 1124, height: 560, under: 130, bandBottom: 600).toolsRow)
+    func testSidewaysToolsSitSideBySideBesideTheRecordsColumn() {
+        // A 13-inch iPad (a stage of 1310 by 980), an 11-inch (1124 by 768) and an iPad mini (1077 by 720): the column
+        // that a one-row panel leaves room for is narrow enough for Tempo beside Instruments.
+        XCTAssertTrue(PadSideLayout.toolsRow(width: 1310, height: 980, under: 130))
+        XCTAssertTrue(PadSideLayout.toolsRow(width: 1124, height: 768, under: 130))
+        XCTAssertTrue(PadSideLayout.toolsRow(width: 1077, height: 720, under: 130))
+        // A narrower window stacks them.
+        XCTAssertFalse(PadSideLayout.toolsRow(width: 1000, height: 720, under: 130))
     }
 
     func testSidewaysDiscFitsOverTheDocksCards() {
         // An iPad mini: the height over the cards sets the disc, and the transport keeps its narrowest width.
-        let mini = PadSideLayout(width: 1077, height: 420, under: 130, bandBottom: 360)
+        let mini = PadSideLayout(width: 1077, height: 420, under: 130, bandBottom: 360, toolsRow: true)
         XCTAssertEqual(mini.disc, 290)
         XCTAssertEqual(mini.column, PadSideLayout.narrowestColumn)
         XCTAssertEqual(mini.font, 22)
         // A 13-inch iPad: the largest disc, and the transport as wide as it.
-        let large = PadSideLayout(width: 1320, height: 720, under: 130, bandBottom: 716)
+        let large = PadSideLayout(width: 1320, height: 720, under: 130, bandBottom: 716, toolsRow: true)
         XCTAssertEqual(large.disc, PadSideLayout.largestDisc)
         XCTAssertEqual(large.column, PadSideLayout.largestDisc)
         XCTAssertEqual(large.font, 30)
         // A card of Tempo and Instruments that reaches high under the lyrics makes the ring and its band smaller.
-        XCTAssertEqual(PadSideLayout(width: 1320, height: 720, under: 130, bandBottom: 420).disc, 400)
+        XCTAssertEqual(PadSideLayout(width: 1320, height: 720, under: 130, bandBottom: 420, toolsRow: true).disc, 400)
     }
 
     func testLyricsStartAlongACircleAroundTheRing() {

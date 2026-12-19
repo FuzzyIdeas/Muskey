@@ -27,6 +27,8 @@ struct PadPlayer: Equatable {
     /// The height of the dock with its sheet open: the waveform, the clocks and the buttons under Tempo, Instruments
     /// and Transcribe, with Tempo and Instruments side by side in a dock `width` points wide, or stacked in a narrower one.
     static func openDock(width: CGFloat) -> CGFloat { width - 56 >= PadDockRow.narrowest ? 400 : 480 }
+    /// The smallest disc that the open dock leaves room for upright, below which the dock closes to its handle.
+    static let smallestPinnedDisc: CGFloat = 300
     /// The title and the key under the record, or the key alone while the title is in the top row.
     static func under(below: Bool) -> CGFloat { below ? 130 : 50 }
 
@@ -38,11 +40,11 @@ struct PadPlayer: Equatable {
             self.rail = rail
             width = max(0, size.width - rail.room)
             lyricsBeside = rail.lyrics
-            // The disc stays as wide as Now Playing allows. The dock stays open while the disc above it still takes most
-            // of that width, and closes to its handle in a window too short for both, as on an iPhone.
-            let content = width - 2 * Self.uprightMargin
+            // The dock stays open in a room of its own under a smaller disc, since a disc as wide as Now Playing looks
+            // oversized on an iPad. It closes to its handle only in a window too short for a disc of a useful size
+            // above the open dock, as on an iPhone.
             let besideOpenDock = size.height - Self.topRow - Self.openDock(width: width) - 12 - Self.under(below: below)
-            pinsDock = besideOpenDock >= content * 0.82
+            pinsDock = besideOpenDock >= Self.smallestPinnedDisc
         } else {
             self.rail = nil
             width = size.width
@@ -70,23 +72,33 @@ struct PadSideLayout: Equatable {
 
     /// The lowest point of the lyrics' band, above the card of Tempo and Instruments, from the top of the stage.
     let bandBottom: CGFloat
-    /// Tempo beside Instruments in the card under the lyrics, or above them. Only the window's width picks it: the
-    /// card's height sets the disc, the disc sets the card's width, and a pick by the card's width could go back and
-    /// forth between the two.
+    /// Tempo beside Instruments in the panel's half under the lyrics, or above them. Only the window's size picks it
+    /// (`toolsRow(width:height:under:)`): the panel's height sets the disc, the disc sets the width of the tools' half,
+    /// and a pick by the measured width could go back and forth between the two.
     let toolsRow: Bool
 
     /// `height` is the stage's room over the transport, `under` the title and the key under the record, and
     /// `bandBottom` the top of the card under the lyrics, all from the top of the stage.
-    init(width: CGFloat, height: CGFloat, under: CGFloat, bandBottom: CGFloat) {
+    init(width: CGFloat, height: CGFloat, under: CGFloat, bandBottom: CGFloat, toolsRow: Bool) {
         let band = bandBottom - 2 * Self.bandOverhang
         let disc = max(200, min(height - under, band, (width - PadPlayer.gap) * 0.45, Self.largestDisc)).rounded()
         self.disc = disc
         self.bandBottom = bandBottom
         column = max(disc, Self.narrowestColumn)
         font = min(30, max(22, (disc * 0.055).rounded()))
-        // The card is as wide as the stage past the widest column that this width allows, less its own margins.
-        let widest = max(Self.narrowestColumn, min(((width - PadPlayer.gap) * 0.45).rounded(), Self.largestDisc))
-        toolsRow = width - PadPlayer.gap - 2 * 16 - widest >= PadDockRow.narrowest
+        self.toolsRow = toolsRow
+    }
+
+    /// The height of the sideways panel with Tempo beside Instruments, the waveform at its tallest on the other half.
+    static let rowPanel: CGFloat = 250
+
+    /// Tempo beside Instruments when the tools' half of a one-row panel is wide enough next to the record's column that
+    /// such a panel leaves room for. `width` is the stage inside its side margins, `height` the whole face.
+    static func toolsRow(width: CGFloat, height: CGFloat, under: CGFloat) -> Bool {
+        let room = height - PadPlayer.topRow - rowPanel - 12 - under
+        let disc = max(200, min(room, (width - PadPlayer.gap) * 0.45, largestDisc))
+        let column = max(disc, narrowestColumn)
+        return width - column - 1 - 2 * 16 >= PadDockRow.narrowest
     }
 
     /// The lyrics' band beside the record: from the middle of the ring to the right edge, and from a little above
@@ -163,41 +175,43 @@ private struct PadSideArrange: Layout {
     }
 }
 
-/// The dock sideways, open for good: the transport in a card under the record, or Tempo, Instruments and Transcribe in
-/// a card under the lyrics. Both cards end at the bottom of the face, each as tall as what it holds.
-struct PadSideCard: View {
+/// The dock sideways, open for good, in one panel across the bottom: the transport on the leading side, as wide as the
+/// record's column above it, and Tempo, Instruments and Transcribe on the trailing side, under the lyrics. One panel
+/// keeps both halves the same height, where two cards of their own heights looked unrelated.
+struct PadSidePanel: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
     let layout: PadSideLayout
     let safeBottom: CGFloat
-    /// The transport, or the tools.
-    let transport: Bool
 
-    private var hidden: Bool { !transport && ui.lyricsFull && model.discFace == .lyrics }
+    /// The full screen lyrics take the room of the tools, and the transport stays under them.
+    private var toolsHidden: Bool { ui.lyricsFull && model.discFace == .lyrics }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
-        Group {
-            if transport {
-                Transport(ui: ui, drag: .none)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
-                    .frame(width: layout.column)
-            } else {
+        HStack(spacing: 0) {
+            Transport(ui: ui, drag: .none)
+                .environment(\.tallWaveform, true)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
+                .frame(width: layout.column)
+            if !toolsHidden {
+                Rectangle()
+                    .fill(Theme.ink.opacity(0.08))
+                    .frame(width: 1)
+                    .padding(.vertical, 20)
+                    .transition(.opacity)
                 DockSheet(ui: ui)
                     .environment(\.padToolsRow, layout.toolsRow)
                     .padding(16)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity)
+                    .transition(.opacity)
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .faceGlass(.regular, in: shape)
-        // The full screen lyrics take the room of the tools, and the transport stays under them.
-        .opacity(hidden ? 0 : 1)
-        .allowsHitTesting(!hidden)
-        .accessibilityHidden(hidden)
-        .animation(.easeInOut(duration: 0.3), value: hidden)
-        .padding(.leading, PadPlayer.margin + (transport ? 0 : layout.column + PadPlayer.gap))
-        .padding(.trailing, transport ? 0 : PadPlayer.margin)
+        .animation(.easeInOut(duration: 0.3), value: toolsHidden)
+        .padding(.horizontal, PadPlayer.margin)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.bottom, max(12, safeBottom * 0.6))
     }
@@ -216,6 +230,15 @@ extension PadPlayer {
     @MainActor static var openedDock = false
     /// The disc shows the lyrics face because the lyrics showed beside the record.
     @MainActor static var showedLyrics = false
+
+    /// The lyrics show on the disc: the lyrics face, unless the lyrics show beside the record. While the rail's lyrics
+    /// close, the lyrics face that they opened lasts until PadSync turns it back to the record, a frame later, and the
+    /// disc keeps the record through that frame instead of turning to the lyrics and back.
+    @MainActor static func lyricsOnDisc(_ face: DiscFace, pad: PadPlayer?) -> Bool {
+        guard face == .lyrics else { return false }
+        guard let pad else { return true }
+        return !pad.lyricsBeside && !showedLyrics
+    }
 }
 
 extension View {

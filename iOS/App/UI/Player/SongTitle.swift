@@ -56,7 +56,7 @@ struct SongTitle: View {
 
     private func names(title: String, artist: String?) -> some View {
         let large = place == .below
-        let lyrics = large && model.discFace == .lyrics && pad?.lyricsBeside != true
+        let lyrics = large && PadPlayer.lyricsOnDisc(model.discFace, pad: pad)
         // A title or an artist too long for the width scrolls, so it can be read whole.
         return VStack(spacing: 2) {
             Marquee {

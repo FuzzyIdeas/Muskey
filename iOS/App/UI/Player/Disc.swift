@@ -14,7 +14,7 @@ struct Disc: View {
     @Environment(\.padPlayer) private var pad
 
     var body: some View {
-        let lyrics = model.discFace == .lyrics && pad?.lyricsBeside != true
+        let lyrics = PadPlayer.lyricsOnDisc(model.discFace, pad: pad)
         let pull = ui.pull
         let peeking = pull.held && pull.peeks
         // While a finger slides the record down, the ring starts to step aside as it does for the lyrics.
