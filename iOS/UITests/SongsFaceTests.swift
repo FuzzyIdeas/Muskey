@@ -1654,6 +1654,26 @@ final class SongsLinkTests: SongsFaceTestCase {
         XCTAssertFalse(row.isEnabled)
     }
 
+    /// The count of songs and the length sit on the artist's line, and get shorter beside a long artist: the full
+    /// words beside Coastal Radio, a note and the number beside a long name. VoiceOver reads the full words.
+    func testTheCountGetsShorterBesideALongArtist() {
+        launch("songs")
+        paste("https://music.youtube.com/playlist?list=OLAK5uy_mock")
+        let count = app.descendants(matching: .any)["link-count"]
+        XCTAssertTrue(count.appears(within: 6))
+        let artist = app.staticTexts["Coastal Radio"].frame
+        XCTAssertEqual(count.label, "6 songs, 24 minutes")
+        XCTAssertEqual(count.frame.midY, artist.midY, accuracy: 2)
+        XCTAssertGreaterThan(count.frame.minX, artist.maxX)
+        XCTAssertGreaterThan(count.frame.width, 100, "\(count.frame)")
+        launch("songs")
+        paste("https://music.youtube.com/playlist?list=OLAK5uy_longartist")
+        XCTAssertTrue(count.appears(within: 6))
+        XCTAssertEqual(count.label, "6 songs, 24 minutes")
+        XCTAssertLessThan(count.frame.width, 40, "\(count.frame)")
+        shot("link-count-long-artist")
+    }
+
     func testPastedPlaylistPlaysAllAndQueuesTheRest() {
         launch("songs")
         paste("https://www.youtube.com/playlist?list=PLmock")

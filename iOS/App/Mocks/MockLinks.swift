@@ -30,8 +30,11 @@ enum MockLinks {
         let title = text.contains("longtitle") ? "Neverendingsummer"
             : text.contains("longname") ? "Everything We Left Behind at the Harbour"
             : text.contains("midname") ? "Songs for the Long Way Home" : "Night Drive"
-        // A link with `partial` in it gives a list of 150 songs, of which the site lists only the first ones.
-        return MacWire.LinkDetails(kind: .list, site: site, title: title, artist: "Coastal Radio", cover: cover("Night Drive"),
+        // A link with `partial` in it gives a list of 150 songs, of which the site lists only the first ones, and
+        // `midartist` and `longartist` give artists that leave less room for the count beside them.
+        let artist = text.contains("longartist") ? "The Lantern Society Orchestra and Friends"
+            : text.contains("midartist") ? "The Lantern Society Orchestra" : "Coastal Radio"
+        return MacWire.LinkDetails(kind: .list, site: site, title: title, artist: artist, cover: cover("Night Drive"),
                                    uri: spotify ? "spotify:playlist:mock" : nil, count: text.contains("partial") ? 150 : entries.count,
                                    entries: entries)
     }

@@ -398,27 +398,82 @@ private struct SongsLinkListHeader: View {
     /// The cover's corner radius, which the buttons under it share.
     private static let buttonRadius: CGFloat = 12
 
-    /// The cover, then the title, the artist and a line with what the list is, its count of songs and its length.
+    /// The cover beside the title and a line with the artist, the count of songs and the length. Two lines of text,
+    /// or three with a title on two lines, stay as tall as the cover or shorter, centred beside it.
     private func head(failed: Bool) -> some View {
-        HStack(alignment: .top, spacing: Self.coverSpacing) {
+        HStack(alignment: .center, spacing: Self.coverSpacing) {
             SongsLinkCover(address: details.cover, size: Self.coverSize, radius: Self.buttonRadius)
             VStack(alignment: .leading, spacing: 3) {
                 title.foregroundStyle(failed ? Theme.failedText : Theme.ink)
-                if let artist = details.artist, !artist.isEmpty {
-                    Marquee {
-                        Text(artist)
-                            .font(Theme.font(14))
-                            .foregroundStyle(Theme.muted.opacity(0.8))
-                    }
-                }
-                Text(info)
-                    .font(Theme.font(13))
-                    .foregroundStyle(Theme.muted.opacity(0.7))
-                    .lineLimit(1)
-                    .accessibilityIdentifier("link-count")
+                subline
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    /// The forms of the count, from the longest to the shortest: `6 songs · 24 minutes`, `6 songs · 24m`, `6 songs`
+    /// and a note with `6`.
+    private enum CountForm: CaseIterable { case full, shortLength, songs, note }
+
+    /// The artist, with the count of songs and the length on its right on the same line. The count gets shorter, one
+    /// form at a time, until the whole artist fits, and the artist is cut only beside the shortest form.
+    @ViewBuilder private var subline: some View {
+        let forms = CountForm.allCases.filter { length != nil || ($0 != .full && $0 != .shortLength) }
+        if let artist = details.artist, !artist.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                ForEach(forms, id: \.self) { form in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        artistText(artist).fixedSize()
+                        Spacer(minLength: 0)
+                        countText(form).fixedSize()
+                    }
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Marquee { artistText(artist) }
+                    countText(.note).fixedSize()
+                }
+            }
+        } else {
+            ViewThatFits(in: .horizontal) {
+                ForEach(forms, id: \.self) { countText($0).fixedSize() }
+            }
+        }
+    }
+
+    private func artistText(_ artist: String) -> some View {
+        Text(artist)
+            .font(Theme.font(14))
+            .foregroundStyle(Theme.muted.opacity(0.8))
+            .lineLimit(1)
+    }
+
+    @ViewBuilder private func countText(_ form: CountForm) -> some View {
+        Group {
+            switch form {
+            case .full: Text([count, length].compactMap { $0 }.joined(separator: " · "))
+            case .shortLength: Text([count, shortLength].compactMap { $0 }.joined(separator: " · "))
+            case .songs: Text(count)
+            case .note:
+                HStack(spacing: 3) {
+                    Image(systemName: "music.note").font(.system(size: 11, weight: .semibold))
+                    Text(countNumber)
+                }
+            }
+        }
+        .font(Theme.font(13))
+        .monospacedDigit()
+        .foregroundStyle(Theme.muted.opacity(0.7))
+        .lineLimit(1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([count, length].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityIdentifier("link-count")
+    }
+
+    /// `6`, or `100 of 150` when the site lists only part of the list.
+    private var countNumber: String {
+        let listed = details.entries?.count ?? 0
+        let total = max(details.count ?? listed, listed)
+        return total > listed ? "\(spacedCount(listed)) of \(spacedCount(total))" : spacedCount(listed)
     }
 
     /// The title at 21 points, smaller down to 16 to stay on one line, and on two lines at 16 when even that is too wide.
@@ -441,23 +496,32 @@ private struct SongsLinkListHeader: View {
         Text(details.title).font(Theme.font(size, .bold)).lineLimit(1).fixedSize()
     }
 
-    /// `Album · 12 songs · 47 minutes`. The length is left out while some songs have none, or the site lists part of
-    /// the list.
-    private var info: String {
-        [CopiedLink.kind(of: url, list: true), count, length].compactMap { $0 }.joined(separator: " · ")
-    }
-
-    private var length: String? {
+    /// The length of the whole list in minutes, left out while some songs have none, or the site lists part of the
+    /// list.
+    private var minutes: Int? {
         let entries = details.entries ?? []
         guard !entries.isEmpty, (details.count ?? entries.count) <= entries.count else { return nil }
         let durations = entries.compactMap(\.duration)
         guard durations.count == entries.count else { return nil }
-        let total = Int((durations.reduce(0, +) / 60).rounded())
-        let hours = total / 60, minutes = total % 60
-        let minutesText = minutes == 1 ? "1 minute" : "\(minutes) minutes"
-        guard hours > 0 else { return minutesText }
+        return Int((durations.reduce(0, +) / 60).rounded())
+    }
+
+    /// `47 minutes` or `1 hour 5 minutes`.
+    private var length: String? {
+        guard let minutes else { return nil }
+        let hours = minutes / 60, rest = minutes % 60
+        let restText = rest == 1 ? "1 minute" : "\(rest) minutes"
+        guard hours > 0 else { return restText }
         let hoursText = hours == 1 ? "1 hour" : "\(hours) hours"
-        return minutes == 0 ? hoursText : "\(hoursText) \(minutesText)"
+        return rest == 0 ? hoursText : "\(hoursText) \(restText)"
+    }
+
+    /// `47m` or `1h 5m`.
+    private var shortLength: String? {
+        guard let minutes else { return nil }
+        let hours = minutes / 60, rest = minutes % 60
+        guard hours > 0 else { return "\(rest)m" }
+        return rest == 0 ? "\(hours)h" : "\(hours)h \(rest)m"
     }
 
     private func placeText(_ text: String, line: String) -> some View {

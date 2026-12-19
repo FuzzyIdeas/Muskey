@@ -33,15 +33,17 @@ final class SongsAlbumAddTests: SongsFaceTestCase {
         XCTAssertTrue(row("Midnight Static").label.contains("Added"), row("Midnight Static").label)
         XCTAssertTrue(row("Empty Lanes").label.contains("Waiting"), row("Empty Lanes").label)
         XCTAssertEqual(app.staticTexts["link-album-place"].label, "Downloading on Studio Mac · safe to leave")
-        // The count goes on the line under the artist. Play all, the progress and Stop share one line of buttons under
-        // the head, as tall as each other, and the line that says where the add runs goes under them.
+        // The count goes on the artist's line, on its right. Play all, the progress and Stop share one line of buttons
+        // under the head, as tall as each other, and the line that says where the add runs goes under them.
         let title = app.descendants(matching: .any)["link-list"].staticTexts["Night Drive"].frame
+        let artist = app.staticTexts["Coastal Radio"].frame
         let count = app.descendants(matching: .any)["link-count"].frame
         let stop = app.descendants(matching: .any)["link-album-stop"].frame
         let place = app.staticTexts["link-album-place"].frame
         let playAll = app.buttons["link-play-all"].frame
         XCTAssertGreaterThan(title.width, 60, "\(title)")
-        XCTAssertEqual(count.minX, title.minX, accuracy: 1)
+        XCTAssertEqual(count.midY, artist.midY, accuracy: 2)
+        XCTAssertGreaterThan(count.minX, artist.maxX)
         XCTAssertLessThan(count.maxY, playAll.minY)
         XCTAssertEqual(progress.frame.midY, playAll.midY, accuracy: 2)
         XCTAssertEqual(stop.midY, playAll.midY, accuracy: 2)
@@ -85,12 +87,11 @@ final class SongsAlbumAddTests: SongsFaceTestCase {
         XCTAssertTrue(waitForLabel(progress, "3 of 6", timeout: 8), progress.label)
         shot("album-add-long-count")
         let count = app.descendants(matching: .any)["link-count"]
-        XCTAssertEqual(count.label, "Playlist · 6 of 150 songs")
+        XCTAssertEqual(count.label, "6 of 150 songs")
         let stop = app.descendants(matching: .any)["link-album-stop"].frame
-        let title = app.descendants(matching: .any)["link-list"].staticTexts["Night Drive"].frame
         XCTAssertFalse(count.frame.intersects(progress.frame), "\(count.frame) over \(progress.frame)")
         XCTAssertFalse(progress.frame.intersects(stop), "\(progress.frame) over \(stop)")
-        XCTAssertEqual(count.frame.minX, title.minX, accuracy: 1)
+        XCTAssertGreaterThan(count.frame.minX, app.staticTexts["Coastal Radio"].frame.maxX)
         XCTAssertLessThanOrEqual(stop.maxX, app.descendants(matching: .any)["link-list"].frame.maxX)
     }
 

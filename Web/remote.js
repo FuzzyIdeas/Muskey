@@ -7042,12 +7042,25 @@
         const listed = details.entries.length;
         const total = Math.max(details.count || listed, listed);
         const count = total > listed ? `${spaced(listed)} of ${spaced(total)} songs` : listed === 1 ? "1 song" : `${spaced(listed)} songs`;
-        // What the list is, its count of songs and its length, on a dim line under the artist.
-        const info = document.createElement("div");
+        // The count of songs and the length go on the artist's line, on its right, in the longest form that leaves the
+        // whole artist showing.
+        const minutes = listMinutes(details.entries, total);
+        const info = document.createElement("span");
         info.className = "link-info";
         info.id = "link-count";
-        info.textContent = [listKind(read.link), count, listLength(details.entries, total)].filter(Boolean).join(" · ");
-        names.append(info);
+        info.setAttribute("aria-label", [count, minutes != null && lengthText(minutes)].filter(Boolean).join(", "));
+        const number = total > listed ? `${spaced(listed)} of ${spaced(total)}` : spaced(listed);
+        info.forms = [
+            minutes != null && `${count} · ${lengthText(minutes)}`,
+            minutes != null && `${count} · ${shortLength(minutes)}`,
+            count,
+            () => [icon("music.note"), number],
+        ].filter(Boolean);
+        const artistLine = names.querySelector(".song-artist");
+        const sub = document.createElement("div");
+        sub.className = "link-sub";
+        artistLine.replaceWith(sub);
+        sub.append(artistLine, info);
         const all = document.createElement("button");
         all.className = "button compact primary";
         all.id = "link-play-all";
@@ -7084,6 +7097,20 @@
         const title = names.querySelector(".song-title");
         fitTitle(title);
         titleFit.observe(title);
+        fitCount(sub);
+        titleFit.observe(sub);
+    }
+
+    /** The count beside the artist in its longest form that leaves the artist whole: `6 songs · 24 minutes`, then
+     * `6 songs · 24m`, `6 songs`, and a note with `6`, beside which the artist is cut. */
+    function fitCount(sub) {
+        const artist = sub.querySelector(".song-artist");
+        const info = sub.querySelector(".link-info");
+        for (const [index, form] of info.forms.entries()) {
+            if (typeof form === "function") info.replaceChildren(...form());
+            else info.textContent = form;
+            if (index === info.forms.length - 1 || !artist.textContent || artist.scrollWidth <= artist.clientWidth) return;
+        }
     }
 
     /** A pasted list's title on one line at 21 points, smaller down to 16 to stay on one line, and on two lines at 16
@@ -7098,12 +7125,13 @@
         title.classList.add("wraps");
     }
 
-    /** Fits the title again when its width changes, as when the phone turns. */
+    /** Fits the title and the count again when their width changes, as when the phone turns. */
     const titleFit = new ResizeObserver((entries) =>
         entries.forEach((entry) => {
             if (entry.target.fittedWidth === entry.contentRect.width) return;
             entry.target.fittedWidth = entry.contentRect.width;
-            fitTitle(entry.target);
+            if (entry.target.classList.contains("link-sub")) fitCount(entry.target);
+            else fitTitle(entry.target);
         })
     );
 
@@ -7131,16 +7159,28 @@
         return "Playlist";
     }
 
-    /** `47 minutes` or `1 hour 5 minutes`, when every song of the list has a length and the site listed them all. */
-    function listLength(entries, total) {
+    /** The length of the whole list in minutes, when every song has a length and the site listed them all. */
+    function listMinutes(entries, total) {
         if (!entries.length || total > entries.length || entries.some((entry) => entry.duration == null)) return null;
-        const all = Math.round(entries.reduce((sum, entry) => sum + entry.duration, 0) / 60);
+        return Math.round(entries.reduce((sum, entry) => sum + entry.duration, 0) / 60);
+    }
+
+    /** `47 minutes` or `1 hour 5 minutes`. */
+    function lengthText(all) {
         const hours = Math.floor(all / 60);
         const minutes = all % 60;
         const minutesText = minutes === 1 ? "1 minute" : `${minutes} minutes`;
         if (!hours) return minutesText;
         const hoursText = hours === 1 ? "1 hour" : `${hours} hours`;
         return minutes ? `${hoursText} ${minutesText}` : hoursText;
+    }
+
+    /** `47m` or `1h 5m`. */
+    function shortLength(all) {
+        const hours = Math.floor(all / 60);
+        const minutes = all % 60;
+        if (!hours) return `${minutes}m`;
+        return minutes ? `${hours}h ${minutes}m` : `${hours}h`;
     }
 
     // MARK: Playlist sync

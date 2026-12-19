@@ -568,13 +568,17 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 #link-rows:not([hidden]) + .open-rest { margin-top: 14px; }
 /* The cover beside the title, the artist and a dim line of what the list is. Play all and Add to Library share the
    whole width under them, with the cover's corners, and the line about the Mac goes under the buttons. */
-.link-head { --inset: 14px; padding: 12px 14px 14px; display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: 12px; row-gap: 12px; align-items: start; }
+.link-head { --inset: 14px; padding: 12px 14px 14px; display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: 12px; row-gap: 12px; align-items: center; }
 .link-head > .cover { grid-column: 1; grid-row: 1; }
 .link-head > .grow { grid-column: 2; grid-row: 1; min-width: 0; }
 .link-head .song-title { font-size: 21px; font-weight: 700; }
 .link-head .song-title.wraps { font-size: 16px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.link-head .song-artist { margin-top: 1px; }
-.link-info { margin-top: 2px; font-size: 13px; color: color-mix(in srgb, var(--muted) 70%, transparent); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The artist, with the count of songs and the length on its right. */
+.link-sub { display: flex; align-items: baseline; gap: 8px; margin-top: 1px; }
+.link-sub .song-artist { flex: 1 1 auto; min-width: 0; }
+.link-sub .song-artist:empty { display: none; }
+.link-info { flex: none; display: inline-flex; align-items: center; gap: 3px; font-size: 13px; color: color-mix(in srgb, var(--muted) 70%, transparent); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.link-info .icon { width: 11px; height: 11px; }
 .link-head > .link-actions { grid-column: 1 / -1; grid-row: 2; }
 .link-actions > .button, .link-album-line > .button, .link-album-line > .pill { flex: 1 1 0; min-width: 0; height: 40px; border-radius: calc(14px * var(--rk, 1)); corner-shape: inherit; font-size: 15px; justify-content: center; }
 .link-album-line { display: contents; }
