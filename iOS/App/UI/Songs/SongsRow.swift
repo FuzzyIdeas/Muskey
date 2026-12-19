@@ -29,6 +29,8 @@ struct SongsRow: View {
     let song: Song
     let context: PlaybackContext
     var leading: SongsRowLeading = .cover
+    /// The digits of the list's largest track number, which the column of numbers is as wide as.
+    var numberDigits = 2
     var subtitle: String?
     /// A pill in place of the key, like the Mac's name on the song that the Mac plays from another app.
     var pill: String?
@@ -98,21 +100,20 @@ struct SongsRow: View {
                 SongsCover(song: song, size: 44, radius: 10)
                     .opacity(dim)
             case .track:
-                Group {
+                SongsNumberColumn(digits: numberDigits) {
                     if isCurrent {
                         Image(systemName: "speaker.wave.2.fill")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(Theme.honeyText)
                     } else {
                         Text(song.trackNumber > 0 ? "\(song.trackNumber)" : "·")
-                            .font(Theme.font(15, .semibold))
-                            .monospacedDigit()
                             // As faint as the veil over a cover allows, since the back of the riffle's cover lists
                             // these rows too.
                             .foregroundStyle(Theme.muted.opacity(CoverVeil.mutedOpacity))
                     }
                 }
-                .frame(width: 24)
+                .font(Theme.font(15, .semibold))
+                .frame(minWidth: 24, alignment: .trailing)
                 .opacity(dim)
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -148,7 +149,7 @@ struct SongsRow: View {
                 Pill(text: pill, tint: Theme.blueTint, textColor: Theme.blueText)
                     .opacity(dim)
             } else if let key = song.key.flatMap(MusicKey.init) {
-                SongsKeyPill(key: key, shift: shift)
+                SongsKeyPill(key: key, shift: shift, column: true)
                     .opacity(dim)
                     .accessibilityLabel(key.transposed(shift).longName)
                     .transition(.opacity)

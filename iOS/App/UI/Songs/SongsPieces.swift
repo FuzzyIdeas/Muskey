@@ -175,31 +175,87 @@ struct SongsKeyName: View {
     }
 }
 
+extension SongsKeyName {
+    /// The key whose name is the widest in the font of the lists. A column of keys takes its width, so that the letter
+    /// of every key starts on the same line down the list: C, Cm and C♯m alike.
+    static let widest: MusicKey = {
+        func rounded(_ size: CGFloat, _ weight: UIFont.Weight) -> UIFont {
+            let font = UIFont.systemFont(ofSize: size, weight: weight)
+            return font.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? font
+        }
+        let name = rounded(13, .bold), mode = rounded(10, .semibold)
+        func width(_ key: MusicKey) -> CGFloat {
+            (key.tonicName as NSString).size(withAttributes: [.font: name]).width
+                + (key.minor ? ("m" as NSString).size(withAttributes: [.font: mode]).width : 0)
+        }
+        let keys = (0 ..< 12).flatMap { [MusicKey(tonic: $0, minor: false), MusicKey(tonic: $0, minor: true)] }
+        return keys.max { width($0) < width($1) } ?? MusicKey(tonic: 8, minor: true)
+    }()
+}
+
+/// A key in a column of keys: as wide as the widest key name, with the name on the left.
+struct SongsKeyColumn<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            SongsKeyName(key: SongsKeyName.widest).hidden()
+            content
+        }
+    }
+}
+
+/// A number in a column of numbers: as wide as a number of `digits` digits, with the number on the right.
+struct SongsNumberColumn<Content: View>: View {
+    let digits: Int
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            Text(verbatim: String(repeating: "0", count: max(1, digits))).hidden()
+            content
+        }
+        .monospacedDigit()
+    }
+}
+
 /// The key pill of a song row: the key it plays in, with the saved shift in a honey chip, like the web remote's
 /// `.pill .shift`.
 struct SongsKeyPill: View {
     let key: MusicKey
     var shift = 0
+    /// In a list of songs: the name takes the width of the widest key and the shift goes before it, so the letter of
+    /// every key starts on the same line down the list.
+    var column = false
 
     var body: some View {
         HStack(spacing: 4) {
-            SongsKeyName(key: key.transposed(shift))
-            if shift != 0 {
-                Text(shift > 0 ? "+\(shift)" : "−\(-shift)")
-                    .themeFont(11, .bold)
-                    .foregroundStyle(SongsPalette.honeyInk)
-                    .padding(.horizontal, 5)
-                    .frame(height: 17)
-                    .background(SongsPalette.honey, in: .rect(cornerRadius: 8, style: .continuous))
+            if column {
+                chip
+                SongsKeyColumn { SongsKeyName(key: key.transposed(shift)) }
+            } else {
+                SongsKeyName(key: key.transposed(shift))
+                chip
             }
         }
         .themeFont(13, .bold)
         .foregroundStyle(Theme.ink)
-        .padding(.leading, 9)
-        .padding(.trailing, shift != 0 ? 4 : 9)
+        .padding(.leading, column && shift != 0 ? 4 : 9)
+        .padding(.trailing, !column && shift != 0 ? 4 : 9)
         .frame(height: 24)
         .background(Theme.fill, in: .capsule)
         .fixedSize()
+    }
+
+    @ViewBuilder private var chip: some View {
+        if shift != 0 {
+            Text(shift > 0 ? "+\(shift)" : "−\(-shift)")
+                .themeFont(11, .bold)
+                .foregroundStyle(SongsPalette.honeyInk)
+                .padding(.horizontal, 5)
+                .frame(height: 17)
+                .background(SongsPalette.honey, in: .rect(cornerRadius: 8, style: .continuous))
+        }
     }
 }
 

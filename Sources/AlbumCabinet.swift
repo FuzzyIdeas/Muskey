@@ -3713,9 +3713,10 @@ private struct CabinetBackContent: View, Equatable {
     }
 
     @ViewBuilder private func songs(keys: [String?], palette: Palette, inset: CGFloat) -> some View {
+        let digits = String(album.songs.map(\.track).max() ?? 0).count
         // In the order that Muskey Player plays a shuffled album, each song keeping its place in the album as its id.
         let rows = ForEach(order ?? Array(album.songs.indices), id: \.self) { index in
-            row(album.songs[index], at: index, key: keys[index], palette: palette).id(index)
+            row(album.songs[index], at: index, key: keys[index], digits: digits, palette: palette).id(index)
         }
         if renderingPreview {
             // ImageRenderer draws no scroll view, so `--render` gets the rows stacked, in an overlay that leaves the
@@ -3802,7 +3803,17 @@ private struct CabinetBackContent: View, Equatable {
         .onDisappear { button("save", nil) }
     }
 
-    private func row(_ song: MacAlbum.Song, at index: Int, key: String?, palette: Palette) -> some View {
+    /// The key name that is the widest in the font of the rows. The column of keys takes its width, so that the letter
+    /// of every key starts on the same line down the list: C, Cm and C♯m alike.
+    private static let widestKey: String = {
+        let base = NSFont.systemFont(ofSize: 10.5, weight: .heavy)
+        let font = NSFont(descriptor: base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor, size: 10.5) ?? base
+        func width(_ name: String) -> CGFloat { (name as NSString).size(withAttributes: [.font: font]).width }
+        let names = (0 ..< 12).flatMap { [DetectedKey(pitchClass: $0, minor: false).short, DetectedKey(pitchClass: $0, minor: true).short] }
+        return names.max { width($0) < width($1) } ?? "G♯m"
+    }()
+
+    private func row(_ song: MacAlbum.Song, at index: Int, key: String?, digits: Int, palette: Palette) -> some View {
         let current = song.url.standardizedFileURL.path == playing
         let lit = hovered == index
         let highlighted = picked.isEmpty ? index == selection : picked.contains(index)
@@ -3814,30 +3825,35 @@ private struct CabinetBackContent: View, Equatable {
             if flags.isEmpty { play(index) } else { menu.pick(index, flags.contains(.command), flags.contains(.shift)) }
         } label: {
             HStack(spacing: 8) {
-                Group {
+                // The numbers on the right of a column as wide as the album's largest number.
+                ZStack(alignment: .trailing) {
+                    Text(verbatim: String(repeating: "0", count: max(1, digits))).hidden()
                     if current {
                         Image(systemName: "speaker.wave.2.fill")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(StripColors.text(.honey, colorScheme))
                     } else {
                         Text(song.track > 0 ? "\(song.track)" : "·")
-                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
                             .foregroundStyle(palette.muted.opacity(0.75))
                     }
                 }
-                .frame(width: 20)
+                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .frame(minWidth: 20, alignment: .trailing)
                 Text(song.title)
                     .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                     .foregroundStyle(palette.ink)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
-                Text(key ?? "")
-                    .font(.system(size: 10.5, weight: .heavy, design: .rounded))
-                    .foregroundStyle(palette.ink.opacity(0.85))
-                    .frame(minWidth: 20, alignment: .trailing)
-                    .opacity(openIn ? 0 : 1)
+                ZStack(alignment: .leading) {
+                    Text(verbatim: Self.widestKey).hidden()
+                    Text(key ?? "")
+                }
+                .font(.system(size: 10.5, weight: .heavy, design: .rounded))
+                .foregroundStyle(palette.ink.opacity(0.85))
+                .fixedSize()
+                .opacity(openIn ? 0 : 1)
             }
             .padding(.horizontal, 6)
             .frame(height: 26)
@@ -4394,7 +4410,9 @@ final class CabinetInputView: NSView {
                  ("Copper Sky", "Kite Theory"), ("Night Garden", "Kite Theory"),
                  ("Field Recordings", "Folder of loose songs")]
     let made: [MacAlbum] = names.enumerated().map { i, pair in
-        let songs = (1 ... 10).map { MacAlbum.Song(url: URL(fileURLWithPath: "/music/\(pair.1)/\(pair.0)/\($0).m4a"), title: "Song \($0)", track: $0, disc: 1, duration: 200) }
+        // `--render-many-songs` gives the album at the front 120 songs, for the columns of numbers and keys.
+        let count = TestFlags.has("--render-many-songs") && pair.0 == "Long Way Home" ? 120 : 10
+        let songs = (1 ... count).map { MacAlbum.Song(url: URL(fileURLWithPath: "/music/\(pair.1)/\(pair.0)/\($0).m4a"), title: "Song \($0)", track: $0, disc: 1, duration: 200) }
         let added = Date(timeIntervalSince1970: 1_700_000_000 + Double(i) * 86400)
         return MacAlbum(id: MacAlbum.id(artist: pair.1, album: pair.0), title: pair.0, artist: pair.1, songs: songs, untagged: i == names.count - 1, added: added)
     }
@@ -4504,7 +4522,9 @@ final class CabinetInputView: NSView {
                     }
                     // Muskey Player plays the album shuffled, from its third song.
                     if name.contains("shuffled") || name.contains("save-failed") {
-                        model.playOrder = [2, 7, 0, 5, 9, 3, 1, 8, 4, 6].filter(album.songs.indices.contains).map { album.songs[$0].url.standardizedFileURL.path }
+                        let first = album.songs.count > 99 ? [2, 107, 0, 55, 119, 3, 11, 98, 4, 66] : [2, 7, 0, 5, 9, 3, 1, 8, 4, 6]
+                        let order = first + album.songs.indices.filter { !first.contains($0) }
+                        model.playOrder = order.filter(album.songs.indices.contains).map { album.songs[$0].url.standardizedFileURL.path }
                         if name.contains("save-failed") { model.previewOrderSave(.failed, for: album) }
                     }
                     // ↓ twice highlights the second song.

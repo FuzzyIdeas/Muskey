@@ -198,6 +198,10 @@ enum MockServices {
             song.artist = artist
             return song
         }
+        // `--many-songs` adds songs 5 to 120 to Low Tide, for the columns of numbers and keys of a list of 100 songs or more.
+        let keys = ["C", "Cm", "C#m", "Bb", "Ebm", "G#m", "F", "Am", "D", "Bbm"]
+        let more = ProcessInfo.processInfo.arguments.contains("--many-songs")
+            ? (5 ... 120).map { song($0, "Song \($0)", "Ada Vale", lowTide, keys[$0 % keys.count], 100) } : []
         return [
             long
                 ? song(1, "Paper Lanterns on the Water (Live at the Harbour Hall, Remastered)", "Ada Vale and the Night Ferry Orchestra", lowTide, "E", 96)
@@ -210,7 +214,7 @@ enum MockServices {
             guest(song(3, "Wireless", "The Wending", "Field Notes", "D", 128, local: false), "The Wending"),
             song(1, "Harbour Lights", "Mira Os", "Quiet Engines", "Bb", 92),
             song(2, "Night Ferry", "Mira Os", "Quiet Engines", "Gm", 84),
-        ]
+        ] + more
     }()
 
     static let lyrics: [LyricLine] = (MockCoverShelf.lyrics ?? [

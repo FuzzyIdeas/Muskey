@@ -75,7 +75,8 @@ struct TrackListDisc: View {
         let list = TrackList(player: player, library: model.library)
         let current = player.song?.id
         let shape = RoundedRectangle(cornerRadius: size * 0.09, style: .continuous)
-        let numbers = Self.numberWidth(list.songs.count)
+        let digits = String(list.songs.count).count
+        let lengths = Self.lengthTemplate(list.songs)
         VStack(spacing: 0) {
             VStack(spacing: 0) {
                 header(list)
@@ -102,7 +103,8 @@ struct TrackListDisc: View {
                 ScrollView(.vertical) {
                     VStack(spacing: 0) {
                         ForEach(Array(list.songs.enumerated()), id: \.element.id) { index, song in
-                            row(song, number: index + 1, numbers: numbers, current: song.id == current, artist: list.showsArtist) {
+                            row(song, number: index + 1, digits: digits, lengths: lengths, current: song.id == current,
+                                artist: list.showsArtist) {
                                 choose(song, in: list)
                             }
                             .id(song.id)
@@ -177,8 +179,10 @@ struct TrackListDisc: View {
     }
 
     /// Room for the widest number in the list, so every title starts at the same place.
-    private static func numberWidth(_ count: Int) -> CGFloat {
-        count >= 100 ? 26 : count >= 10 ? 18 : 10
+    /// The longest length of the list with zeros for digits, which the column of lengths is as wide as, so the keys
+    /// beside it start on the same line in every row.
+    private static func lengthTemplate(_ songs: [Song]) -> String {
+        String(timeText(songs.map(\.duration).max() ?? 0).map { $0.isNumber ? "0" : $0 })
     }
 
     /// The name of the list across the whole width, with the album's artist under it, and on the artist's line the
@@ -252,16 +256,16 @@ struct TrackListDisc: View {
         }
     }
 
-    private func row(_ song: Song, number: Int, numbers: CGFloat, current: Bool, artist: Bool,
+    private func row(_ song: Song, number: Int, digits: Int, lengths: String, current: Bool, artist: Bool,
                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Text(verbatim: "\(number)")
-                    .font(Theme.font(12, .bold))
-                    .monospacedDigit()
-                    // The faintest text that the veil over the cover keeps readable.
-                    .foregroundStyle(current ? Theme.honeyText : Theme.muted.opacity(CoverVeil.mutedOpacity))
-                    .frame(width: numbers, alignment: .leading)
+                SongsNumberColumn(digits: digits) {
+                    Text(verbatim: "\(number)")
+                        // The faintest text that the veil over the cover keeps readable.
+                        .foregroundStyle(current ? Theme.honeyText : Theme.muted.opacity(CoverVeil.mutedOpacity))
+                }
+                .font(Theme.font(12, .bold))
                 VStack(alignment: .leading, spacing: 1) {
                     // One size for every row, so a title never wraps differently when it becomes the one that plays.
                     Marquee(active: current) {
@@ -279,18 +283,19 @@ struct TrackListDisc: View {
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                // The key takes only its own width, and none without a key, so the title gets the rest of the row and
-                // scrolls only when it really doesn't fit. Keys still line up on the right, against the lengths.
+                // The column of keys takes no width in a row without a key, so the title gets the rest of the row and
+                // scrolls only when it really doesn't fit. The lengths beside it are all as wide as the longest.
                 if song.key != nil || model.keys.working.contains(song.id) || model.keys.waiting.contains(song.id) {
                     key(of: song, current: current)
                 }
-                Text(song.duration > 0 ? timeText(song.duration) : "")
-                    .font(Theme.font(12, .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.muted.opacity(CoverVeil.mutedOpacity))
-                    // A song of an hour or more takes the width of its h:mm:ss.
-                    .frame(minWidth: 36, alignment: .trailing)
-                    .fixedSize()
+                ZStack(alignment: .trailing) {
+                    Text(verbatim: lengths).hidden()
+                    Text(song.duration > 0 ? timeText(song.duration) : "")
+                        .foregroundStyle(Theme.muted.opacity(CoverVeil.mutedOpacity))
+                }
+                .font(Theme.font(12, .semibold))
+                .monospacedDigit()
+                .fixedSize()
             }
             .padding(.horizontal, Self.rowPad)
             .padding(.vertical, artist ? 6 : 8)
@@ -306,7 +311,7 @@ struct TrackListDisc: View {
     /// The key that the song plays in: with the shift that plays for the current song, and the saved shift for the
     /// others, in honey when shifted. While Analyze reads it, a spinner or a dot holds its place, and it fades in.
     private func key(of song: Song, current: Bool) -> some View {
-        ZStack(alignment: .trailing) {
+        SongsKeyColumn {
             if let key = song.key.flatMap(MusicKey.init) {
                 let shift = current ? model.player.semitones : (model.player.memory[song]?.semitones ?? 0)
                 SongsKeyName(key: key.transposed(shift))
