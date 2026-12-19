@@ -7125,6 +7125,23 @@
         title.classList.add("wraps");
     }
 
+    /** A subtitle on two lines: its text gets smaller, down to 9 px, rather than taking a third line. */
+    function fitTwoLines(element) {
+        for (let size = 13; size >= 9; size -= 0.5) {
+            element.style.fontSize = `${size}px`;
+            if (element.scrollHeight <= Math.ceil(size * 1.3 * 2) + 1) return;
+        }
+    }
+
+    /** Fits a subtitle on two lines again when its width changes, as when it shows or the phone turns. */
+    const twoLines = new ResizeObserver((entries) =>
+        entries.forEach((entry) => {
+            if (entry.target.fittedWidth === entry.contentRect.width) return;
+            entry.target.fittedWidth = entry.contentRect.width;
+            fitTwoLines(entry.target);
+        })
+    );
+
     /** Fits the title and the count again when their width changes, as when the phone turns. */
     const titleFit = new ResizeObserver((entries) =>
         entries.forEach((entry) => {
@@ -7231,6 +7248,7 @@
         sub.id = "link-sync-sub";
         sub.textContent = "Periodically check and download new songs added to this playlist on YouTube";
         text.append(label, sub);
+        twoLines.observe(sub);
         const toggle = document.createElement("button");
         toggle.className = "switch";
         toggle.id = "link-sync-switch";

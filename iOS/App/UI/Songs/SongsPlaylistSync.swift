@@ -107,10 +107,12 @@ struct SongsLinkSyncRow: View {
                     Text("Sync from YouTube Playlist")
                         .font(Theme.font(15, .semibold))
                         .foregroundStyle(Theme.ink)
+                    // Always two lines: the text gets smaller on a narrow screen rather than taking a third line.
                     Text("Periodically check and download new songs added to this playlist on YouTube")
                         .font(Theme.font(13))
                         .foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.7)
                 }
             } icon: {
                 Image(systemName: playlistSyncSymbol)
