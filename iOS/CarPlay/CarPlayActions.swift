@@ -1,15 +1,16 @@
 import Foundation
 import UIKit
 
-/// The five custom buttons of CarPlay's Now Playing, in screen order.
+/// The custom buttons of CarPlay's Now Playing, in screen order.
 enum CarPlayAction: CaseIterable {
-    case keyDown, keyUp, vocals, repeatSong, fromTheStart
+    case keyDown, keyUp, vocals, shuffle, repeatSong, fromTheStart
 
-    /// The buttons that Now Playing shows.
+    /// The buttons that Now Playing shows: five at most, which is all that CarPlay shows. The build with Vocals leaves out
+    /// From the start, since the Previous button also starts the song again after its first 3 seconds.
     #if APPSTORE
-        static let shown: [CarPlayAction] = [.keyDown, .keyUp, .repeatSong, .fromTheStart]
+        static let shown: [CarPlayAction] = [.keyDown, .keyUp, .shuffle, .repeatSong, .fromTheStart]
     #else
-        static let shown: [CarPlayAction] = allCases
+        static let shown: [CarPlayAction] = [.keyDown, .keyUp, .vocals, .shuffle, .repeatSong]
     #endif
 
     /// Accessibility label, from the copy draft.
@@ -18,6 +19,7 @@ enum CarPlayAction: CaseIterable {
         case .keyDown: "Key down"
         case .keyUp: "Key up"
         case .vocals: "Vocals"
+        case .shuffle: "Shuffle"
         case .repeatSong: "Repeat song"
         case .fromTheStart: "From the start"
         }
@@ -29,6 +31,7 @@ enum CarPlayAction: CaseIterable {
         case .keyDown: "minus"
         case .keyUp: "plus"
         case .vocals: "music.mic"
+        case .shuffle: "shuffle"
         case .repeatSong: "repeat.1"
         case .fromTheStart: "arrow.counterclockwise"
         }
@@ -41,16 +44,20 @@ enum CarPlayAction: CaseIterable {
         case .keyUp: player.setSemitones(player.semitones + 1)
         // A separation that failed starts again, as a tap on the iPhone's red Vocals button does.
         case .vocals: if case .failed = player.stemsState { player.separateStems() } else { player.toggleVocals() }
+        // A shuffled list plays in order again, as Shuffle turned off does in other players.
+        case .shuffle: if player.isShuffled { player.playInOrder() } else { player.reshuffle() }
         case .repeatSong: player.repeatSong.toggle()
         case .fromTheStart: player.fromTheStart()
         }
     }
 
-    /// Vocals shows as selected while the vocals are off, Repeat song while it repeats.
+    /// Vocals shows as selected while the vocals are off, Shuffle while the list plays shuffled, Repeat song while it
+    /// repeats.
     @MainActor
     func isSelected(_ player: Player) -> Bool {
         switch self {
         case .vocals: player.vocalsOff
+        case .shuffle: player.isShuffled
         case .repeatSong: player.repeatSong
         default: false
         }
@@ -62,6 +69,7 @@ enum CarPlayAction: CaseIterable {
         switch self {
         case .keyDown: return player.semitones > -12
         case .keyUp: return player.semitones < 12
+        case .shuffle: return player.isShuffled || player.canShuffle
         default: return true
         }
     }

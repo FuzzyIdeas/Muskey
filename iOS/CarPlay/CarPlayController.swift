@@ -81,7 +81,7 @@ final class CarPlayController: NSObject {
             ChangeWatcher({ [weak self] in _ = library.localSongs; _ = library.macSongs; _ = library.hidden; _ = library.recentIDs; _ = library.queueIDs; _ = self?.model.macStatuses }) { [weak self] in self?.scheduleRefresh() },
             ChangeWatcher({ _ = settings.lyricsScreen }) { [weak self] in self?.lyricsSettingChanged() },
             ChangeWatcher({ [weak self] in _ = self?.model.lyrics }) { [weak self] in self?.lyricsChanged() },
-            ChangeWatcher({ _ = player.repeatSong; _ = player.volumes; _ = player.stemsState; _ = player.separationProgress }) { [weak self] in self?.playerChanged() },
+            ChangeWatcher({ _ = player.repeatSong; _ = player.volumes; _ = player.stemsState; _ = player.separationProgress; _ = player.isShuffled; _ = player.canShuffle }) { [weak self] in self?.playerChanged() },
         ]
         playerChanged()
         // The app may have been in the background since the Macs were last asked, so the car's screen doesn't offer
@@ -424,7 +424,21 @@ final class CarPlayController: NSObject {
 
     private func albumHeader(_ album: Album) -> CPListTemplateDetailsHeader {
         let thumbnail = CPThumbnailImage(image: cover(for: album.coverSong, size: thumbnailSize))
-        return CPListTemplateDetailsHeader(thumbnail: thumbnail, title: album.title, subtitle: album.artist, actionButtons: [])
+        let image = UIImage(systemName: "shuffle")!.withRenderingMode(.alwaysTemplate)
+        image.accessibilityLabel = "Shuffle"
+        let shuffle = CPButton(image: image) { [weak self] _ in
+            MainActor.assumeIsolated { self?.shuffleAlbum(album) }
+        }
+        shuffle.title = "Shuffle"
+        shuffle.isEnabled = album.songs.filter(model.canPlay).count > 1
+        return CPListTemplateDetailsHeader(thumbnail: thumbnail, title: album.title, subtitle: album.artist, actionButtons: [shuffle])
+    }
+
+    /// Plays the album in a smart shuffle, or shuffles it again from the song that plays when it plays already.
+    func shuffleAlbum(_ album: Album) {
+        let player = model.player
+        Task { await player.shuffle(album.songs, context: .album(id: album.id)) }
+        showNowPlaying()
     }
 
     private func albumSection(_ album: Album) -> CPListSection {

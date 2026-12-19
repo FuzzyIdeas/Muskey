@@ -309,6 +309,9 @@ final class CarPlayTests: XCTestCase {
         XCTAssertEqual(album.listHeader?.subtitle, "Ada Vale")
         let items = album.sections[0].items.compactMap { $0 as? CPListItem }
         XCTAssertEqual(items.map(\.text), ["Paper Lanterns", "Salt and Cedar", "Northbound", "Glass Orchard"])
+        let header = try XCTUnwrap(album.listHeader as? CPListTemplateDetailsHeader)
+        XCTAssertEqual(header.actionButtons.map(\.title), ["Shuffle"])
+        XCTAssertTrue(header.actionButtons[0].isEnabled)
         items[1].handler?(items[1]) {}
         XCTAssertTrue(navigation.topTemplate === controller.nowPlaying)
         XCTAssertEqual(navigation.templates.count, 4)
@@ -317,6 +320,25 @@ final class CarPlayTests: XCTestCase {
         controller.playerChanged()
         XCTAssertEqual(items.map(\.isPlaying), [false, true, false, false])
         print(navigation.templates.map(CarPlayDump.describe).joined(separator: "\n"))
+    }
+
+    /// The Shuffle button on an album's header plays the album in a smart shuffle and shows Now Playing.
+    func testAlbumShufflePlaysTheAlbumShuffled() async throws {
+        let row = try XCTUnwrap(controller.home.sections[0].items.first as? CPListImageRowItem)
+        row.listImageRowHandler?(row, 3) {}
+        let covers = try XCTUnwrap((navigation.topTemplate as? CPListTemplate)?.sections[0].items.first as? CPListImageRowItem)
+        covers.listImageRowHandler?(covers, 0) {}
+        let album = try XCTUnwrap(navigation.topTemplate as? CPListTemplate)
+        let header = try XCTUnwrap(album.listHeader as? CPListTemplateDetailsHeader)
+        XCTAssertEqual(header.actionButtons.map(\.title), ["Shuffle"])
+        // CPButton keeps its handler to itself, so the test calls what the handler calls.
+        controller.shuffleAlbum(try XCTUnwrap(model.library.album(id: songs[0].albumID)))
+        XCTAssertTrue(navigation.topTemplate === controller.nowPlaying)
+        try await waitFor("the album to play shuffled") { model.player.song != nil && model.player.isShuffled }
+        XCTAssertEqual(model.player.context, .album(id: songs[0].albumID))
+        controller.playerChanged()
+        let index = try XCTUnwrap(CarPlayAction.shown.firstIndex(of: .shuffle))
+        XCTAssertTrue(controller.nowPlaying.nowPlayingButtons[index].isSelected)
     }
 
     #if !APPSTORE
@@ -387,8 +409,8 @@ final class CarPlayTests: XCTestCase {
         let np = controller.nowPlaying
         func labels() -> [String] { np.nowPlayingButtons.map { ($0 as? CPNowPlayingImageButton)?.image?.accessibilityLabel ?? "" } }
         func selected() -> [Bool] { np.nowPlayingButtons.map(\.isSelected) }
-        XCTAssertEqual(labels(), ["Key down", "Key up", "Repeat song", "From the start"])
-        XCTAssertEqual(selected(), [false, false, false, false])
+        XCTAssertEqual(labels(), ["Key down", "Key up", "Shuffle", "Repeat song", "From the start"])
+        XCTAssertEqual(selected(), [false, false, false, false, false])
         XCTAssertTrue(np.allowsMiniPlayer)
 
         controller.perform(.keyUp)
@@ -399,7 +421,16 @@ final class CarPlayTests: XCTestCase {
 
         controller.perform(.repeatSong)
         XCTAssertTrue(model.player.repeatSong)
-        XCTAssertEqual(selected(), [false, false, true, false])
+        XCTAssertEqual(selected(), [false, false, false, true, false])
+
+        // Shuffle shuffles the album from the song that plays, and a second tap plays the album in order again.
+        controller.perform(.shuffle)
+        XCTAssertTrue(model.player.isShuffled)
+        XCTAssertEqual(model.player.song?.id, songs[0].id)
+        XCTAssertEqual(selected(), [false, false, true, true, false])
+        controller.perform(.shuffle)
+        XCTAssertFalse(model.player.isShuffled)
+        XCTAssertEqual(selected(), [false, false, false, true, false])
 
         model.player.seek(to: 60)
         controller.perform(.fromTheStart)
@@ -412,11 +443,11 @@ final class CarPlayTests: XCTestCase {
         XCTAssertEqual((model.player.engine as? MockEngine)?.outputVolume, 1)
 
         controller.perform(.repeatSong)
-        XCTAssertEqual(selected(), [false, false, false, false])
+        XCTAssertEqual(selected(), [false, false, false, false, false])
 
         model.player.setSemitones(12)
         controller.playerChanged()
-        XCTAssertEqual(np.nowPlayingButtons.map(\.isEnabled), [true, false, true, true], "Key up stops at +12")
+        XCTAssertEqual(np.nowPlayingButtons.map(\.isEnabled), [true, false, true, true, true], "Key up stops at +12")
     }
     #else
     func testNowPlayingButtons() async throws {
@@ -425,7 +456,7 @@ final class CarPlayTests: XCTestCase {
         let np = controller.nowPlaying
         func labels() -> [String] { np.nowPlayingButtons.map { ($0 as? CPNowPlayingImageButton)?.image?.accessibilityLabel ?? "" } }
         func selected() -> [Bool] { np.nowPlayingButtons.map(\.isSelected) }
-        XCTAssertEqual(labels(), ["Key down", "Key up", "Vocals", "Repeat song", "From the start"])
+        XCTAssertEqual(labels(), ["Key down", "Key up", "Vocals", "Shuffle", "Repeat song"])
         XCTAssertEqual(selected(), [false, false, false, false, false])
         XCTAssertTrue(np.allowsMiniPlayer)
 
@@ -442,8 +473,18 @@ final class CarPlayTests: XCTestCase {
 
         controller.perform(.repeatSong)
         XCTAssertTrue(model.player.repeatSong)
-        XCTAssertEqual(selected(), [false, false, true, true, false])
+        XCTAssertEqual(selected(), [false, false, true, false, true])
 
+        // Shuffle shuffles the album from the song that plays, and a second tap plays the album in order again.
+        controller.perform(.shuffle)
+        XCTAssertTrue(model.player.isShuffled)
+        XCTAssertEqual(model.player.song?.id, songs[0].id)
+        XCTAssertEqual(selected(), [false, false, true, true, true])
+        controller.perform(.shuffle)
+        XCTAssertFalse(model.player.isShuffled)
+        XCTAssertEqual(selected(), [false, false, true, false, true])
+
+        // From the start isn't on Now Playing in this build, but it still works from the iPhone.
         model.player.seek(to: 60)
         controller.perform(.fromTheStart)
         // The song fades out for 2 seconds and plays from its start at the third.
