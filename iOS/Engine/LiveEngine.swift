@@ -91,6 +91,14 @@ final class LiveEngine: AudioEngine {
     private var wantsPlay = false { didSet { if wantsPlay, !oldValue { wakePoller() } } }
     private var resumeAfterInterruption = false
     private var lastEnds: UInt32 = 0
+    private var lastAdvances: UInt32 = 0
+    /// Songs queued to follow the one that plays, by the id given to the core. Only the last one is the core's next
+    /// song; one that was dropped stays here until no render reads it.
+    private var queued: [UInt32: (buffer: SongBuffer, next: UpcomingSong)] = [:]
+    private var queuedLast: UInt32 = 0
+    private var queueTask: Task<Void, Never>?
+    /// The song asked for with `queueNext`, decoded or still decoding.
+    private var queueWanted: UpcomingSong?
     private var pending: (seeks: UInt32, renders: UInt64, time: TimeInterval)? { didSet { if pending != nil { wakePoller() } } }
     /// The poller is in its one-second sleep of a stopped output; a play or a seek wakes it at once.
     private var pollerSleepsLong = false
@@ -105,6 +113,7 @@ final class LiveEngine: AudioEngine {
     private var shutDown = false
 
     var onEnd: (() -> Void)?
+    var onAdvance: (() -> Void)?
     var onChange: (() -> Void)?
     /// Where the model store keeps a downloaded model.
     var modelLocation: (ModelKind) -> URL? = { kind in AppModel.shared?.models?.url(of: kind) }
@@ -122,6 +131,7 @@ final class LiveEngine: AudioEngine {
     init(output: Output = .device) {
         self.output = output
         lastEnds = core.state.ends
+        lastAdvances = core.state.advances
         if output == .device { observeSession() }
         startPolling()
     }
@@ -145,6 +155,8 @@ final class LiveEngine: AudioEngine {
         loop = nil
         me_set_loop(core.pointer, 0, 0)
         me_load_song(core.pointer, buffer.pointer, 0)
+        // The load drops the core's next song, which may have become its song at the end of the last one.
+        retireQueued()
         pending = (me_seeks_asked(core.pointer), core.state.renders, 0)
         playhead.set(0, awaiting: false, speed: speed)
         resetStemVolumes()
@@ -184,6 +196,7 @@ final class LiveEngine: AudioEngine {
         loop = nil
         me_set_loop(core.pointer, 0, 0)
         me_load_stream(core.pointer, 0)
+        retireQueued()
         me_stream_set_clock_speed(core.pointer, speed)
         pending = (me_seeks_asked(core.pointer), core.state.renders, 0)
         streamDuration = AppModel.shared?.player.song?.duration ?? 0
@@ -219,6 +232,7 @@ final class LiveEngine: AudioEngine {
         let old = song
         song = buffer
         songID = shownSong()
+        retireQueued()
         if wantsPlay {
             me_switch_to_song(core.pointer, buffer.pointer, offset)
             // The core crosses over once the song plays the stream's moment; the stream stops after it.
@@ -287,6 +301,102 @@ final class LiveEngine: AudioEngine {
         }
     }
 
+    // MARK: Gapless
+
+    /// A song is queued to follow the one that plays, for the tests.
+    var hasQueuedSong: Bool { queued[queuedLast] != nil }
+
+    func queueNext(_ next: UpcomingSong?) {
+        guard next != queueWanted else { return }
+        let before = queueWanted
+        queueWanted = next
+        // The same song at another key or speed: the core takes the new values for the buffer that it has.
+        if let next, let before, next.url == before.url, next.songID == before.songID,
+           let (id, entry) = queued.first(where: { $0.key == queuedLast }), entry.next.url == next.url {
+            queued[id] = (entry.buffer, next)
+            me_queue_song(core.pointer, entry.buffer.pointer, Float(next.semitones), next.speed, id)
+            return
+        }
+        queueTask?.cancel()
+        queueTask = nil
+        dropQueued()
+        guard let next, song != nil, reader == nil, !shutDown else { return }
+        let current = generation
+        queueTask = Task { @MainActor [weak self] in
+            guard let buffer = try? await Task.detached(operation: { try SongBuffer(url: next.url) }).value else { return }
+            // The core reads the next song once it has two seconds of it, or all of a shorter one.
+            await buffer.wait(for: Int(engineRate * 2))
+            guard let self, !Task.isCancelled, current == self.generation, self.queueWanted == next, buffer.decoded > 0 else {
+                buffer.cancel()
+                return
+            }
+            self.queuedLast &+= 1
+            if self.queuedLast == 0 { self.queuedLast = 1 }
+            self.queued[self.queuedLast] = (buffer, next)
+            me_queue_song(self.core.pointer, buffer.pointer, Float(next.semitones), next.speed, self.queuedLast)
+            log.info("gapless: queued \(next.url.lastPathComponent, privacy: .public)")
+        }
+    }
+
+    /// Drops the core's next song. A song that the reader went on into already is the song that plays, and stays until
+    /// the move is heard; any other is freed once no render can read it.
+    private func dropQueued() {
+        guard !queued.isEmpty else { return }
+        me_queue_song(core.pointer, nil, 0, 1, 0)
+        let core = core
+        let ids = Array(queued.keys)
+        Task { @MainActor [weak self] in
+            await Task.detached { me_quiesce(core.pointer) }.value
+            guard let self else { return }
+            let moved = self.core.state.movedID
+            for id in ids where id != moved {
+                guard let entry = self.queued.removeValue(forKey: id) else { continue }
+                entry.buffer.cancel()
+            }
+        }
+    }
+
+    /// After a load, the core reads none of the queued songs: each is freed once no render can read it.
+    private func retireQueued() {
+        queueTask?.cancel()
+        queueTask = nil
+        queueWanted = nil
+        me_queue_song(core.pointer, nil, 0, 1, 0)
+        let entries = queued.values.map(\.buffer)
+        queued = [:]
+        for buffer in entries { retire(buffer) }
+    }
+
+    /// The output plays the song that the core went on into: it becomes the engine's song, with its key and speed.
+    private func advance(to id: UInt32) {
+        guard let entry = queued.removeValue(forKey: id) else { return }
+        generation += 1
+        retireStems()
+        let old = song
+        song = entry.buffer
+        songID = entry.next.songID
+        semitones = entry.next.semitones
+        speed = entry.next.speed
+        loop = nil
+        resetStemVolumes()
+        retire(old)
+        queueTask?.cancel()
+        queueTask = nil
+        queueWanted = nil
+        let others = queued.values.map(\.buffer)
+        queued = [:]
+        if !others.isEmpty {
+            me_queue_song(core.pointer, nil, 0, 1, 0)
+            for buffer in others { retire(buffer) }
+        }
+        playhead.set(Int(currentTime * engineRate), awaiting: false, speed: speed)
+        log.info("gapless: moved on to \(entry.next.url.lastPathComponent, privacy: .public)")
+        // The player takes the song first, so that its stems are found under the song's key.
+        onAdvance?()
+        publish()
+        indexCachedStems(of: entry.buffer)
+    }
+
     private func retireStems() {
         stemsTask?.cancel()
         stemsTask = nil
@@ -319,6 +429,7 @@ final class LiveEngine: AudioEngine {
         engine = nil
         stopStream()
         retireStems()
+        retireQueued()
         let old = song
         song = nil
         retire(old)
@@ -773,6 +884,10 @@ final class LiveEngine: AudioEngine {
     /// whether anything moves.
     private func tick() -> Bool {
         let state = core.state
+        if state.advances != lastAdvances {
+            lastAdvances = state.advances
+            advance(to: state.advancedID)
+        }
         if state.ends != lastEnds {
             lastEnds = state.ends
             wantsPlay = false

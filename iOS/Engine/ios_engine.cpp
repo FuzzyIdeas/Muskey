@@ -382,6 +382,13 @@ struct MEEngine {
     std::atomic<MEStems *> nextStems{nullptr};
     std::atomic<uint32_t> stemsAsked{0};
     uint32_t stemsTaken = 0;
+    // The song that plays right after the one that plays, with the key and the speed that it plays at, and its id.
+    std::atomic<MESong *> upcomingSong{nullptr};
+    std::atomic<float> upcomingSemitones{0};
+    std::atomic<double> upcomingSpeed{1};
+    std::atomic<uint32_t> upcomingID{0};
+    std::atomic<uint32_t> upcomingAsked{0}, upcomingForLoad{0};
+    uint32_t upcomingTaken = 0;
     std::atomic<bool> playWanted{false};
     std::atomic<double> seekTarget{0};
     std::atomic<uint32_t> seeksAsked{0};
@@ -408,6 +415,10 @@ struct MEEngine {
         outArrived{false};
     std::atomic<double> outAwaitedFrame{0};
     std::atomic<uint32_t> ends{0}, spins{0}, seeksDone{0};
+    // Gapless moves to the upcoming song, counted once the output plays its first frame, and the id of the last one.
+    std::atomic<uint32_t> advances{0}, advancedID{0};
+    // The id of the queued song that the reader went on into, from the moment that it did.
+    std::atomic<uint32_t> movedID{0};
     std::atomic<uint64_t> underruns{0};
     std::atomic<uint64_t> outHostFrame{0};
 
@@ -442,6 +453,17 @@ struct MEEngine {
     // The end of the song was fed at input frame endFed, and plays once the output gets there.
     bool endFeeding = false;
     uint64_t endFed = 0;
+    // The song after this one, taken from upcomingSong. Past the end of the song, the reader goes on into it without a
+    // stop, so the voices hear one input and play it with no gap. The move is counted once the output plays it, at
+    // input frame advanceFed; until then the place heard is in the song that ended, which was endedLength long.
+    MESong *upcoming = nullptr;
+    float upcomingKey = 0;
+    double upcomingStep = 1;
+    uint32_t upcomingSongID = 0;
+    bool advancing = false;
+    uint64_t advanceFed = 0;
+    uint32_t advanceID = 0;
+    uint64_t endedLength = 0;
 
     // A move of the read position: the input fades out, jumps, and fades back in.
     enum class Jump { none, out, in } jump = Jump::none;
@@ -458,9 +480,11 @@ struct MEEngine {
     float spinLowLeft = 0, spinLowRight = 0;
 
     // The song mixed with its stems, frames [timelineFrom, timelineTo) of the song, which the reader reads between.
+    // Frame j sits at (j + timelineBase) in the ring: a gapless move to the next song takes the length of the song that
+    // ended off every frame and adds it to the base, so the frames of the next song read past the end stay in place.
     static constexpr size_t timelineSize = size_t(1) << 16;
     std::vector<float> timelineLeft, timelineRight;
-    int64_t timelineFrom = 0, timelineTo = 0;
+    int64_t timelineFrom = 0, timelineTo = 0, timelineBase = 0;
     float stemsMix = 0;
     float stemVolumeNow[stemCount];
     double stemEnergy[stemCount];
@@ -481,6 +505,11 @@ struct MEEngine {
     enum class Phase { steady, warming, fading } phase = Phase::steady;
     uint64_t fed = 0, warmed = 0;
     size_t faded = 0, fadeFrames, maxWarmFrames, cushionFrames;
+    // The key or the speed changed at a gapless move: the voice that plays keeps the ended song's pitch, and a voice
+    // started at the move with the next song's pitch takes over once the output gets there, in a short crossfade, so
+    // the end of one song and the start of the next are each heard at their own pitch.
+    bool boundaryPending = false, boundaryJoin = false;
+    size_t fadeNow, boundaryFadeFrames;
     DryLine dry;
     bool bypass = false, toDry = false;
     uint64_t dryAt = 0;
@@ -516,6 +545,7 @@ struct MEEngine {
         : rate(rate), jumpFrames(size_t(rate * 0.008)), loopFadeFrames(size_t(rate * 0.003)), spinTotal(size_t(rate * 0.9)),
           timelineLeft(timelineSize), timelineRight(timelineSize), voices{Voice(rate), Voice(rate)},
           fadeFrames(size_t(rate * 0.2)), maxWarmFrames(size_t(rate * 0.5)), cushionFrames(size_t(rate * 0.01)),
+          fadeNow(size_t(rate * 0.2)), boundaryFadeFrames(size_t(rate * 0.01)),
           dry(size_t(rate * 2.5) + maxChunk), dryFadeFrames(size_t(rate * 0.02)), limiter(rate),
           streamLeft(streamCapacity), streamRight(streamCapacity), streamTarget(size_t(rate * 0.25)),
           streamMost(size_t(rate * 1.0)), inLeft(maxChunk), inRight(maxChunk), outLeft(maxChunk), outRight(maxChunk),
@@ -551,6 +581,13 @@ struct MEEngine {
     uint64_t songDecoded() const { return song ? song->decoded.load(std::memory_order_acquire) : 0; }
     bool songFinished() const { return song && song->finished.load(std::memory_order_acquire); }
     uint64_t songLength() const { return song ? song->length.load(std::memory_order_acquire) : 0; }
+    // The upcoming song is read only once it was decoded whole or for two seconds, which the reader can't catch up
+    // with; until then the song ends as if nothing came after it.
+    const MESong *readyUpcoming() const {
+        if (!upcoming || !songFinished()) return nullptr;
+        bool ready = upcoming->finished.load(std::memory_order_acquire) || upcoming->decoded.load(std::memory_order_acquire) >= uint64_t(rate * 2);
+        return ready ? upcoming : nullptr;
+    }
 
     // MARK: The timeline: the song with its stems
 
@@ -570,6 +607,10 @@ struct MEEngine {
         if (upTo - timelineTo > int64_t(timelineSize) / 2) timelineFrom = timelineTo = upTo - int64_t(timelineSize) / 2;
         const float *sl = song ? song->left : nullptr, *sr = song ? song->right : nullptr;
         int64_t decoded = int64_t(songDecoded());
+        // Past the end of a song with one after it, the frames are the next song's from its start.
+        const MESong *next = readyUpcoming();
+        int64_t length = int64_t(songLength());
+        int64_t nextDecoded = next ? int64_t(next->decoded.load(std::memory_order_acquire)) : 0;
         bool wanted = stemsWanted.load(std::memory_order_relaxed);
         const MEStems *st = stems;
         const float mixStep = float(1.0 / (0.03 * rate));
@@ -591,6 +632,16 @@ struct MEEngine {
             if (sl && j >= 0 && j < decoded) {
                 l = sl[j];
                 r = sr[j];
+            } else if (next && j >= length) {
+                // The next song plays whole: the stems are this song's.
+                if (j - length < nextDecoded) {
+                    l = next->left[j - length];
+                    r = next->right[j - length];
+                }
+                size_t index = size_t(j + timelineBase) & (timelineSize - 1);
+                timelineLeft[index] = l;
+                timelineRight[index] = r;
+                continue;
             }
             if (st) {
                 bool ready = false;
@@ -620,7 +671,7 @@ struct MEEngine {
                     r = r * (1 - stemsMix) + stemR * stemsMix;
                 }
             }
-            size_t index = size_t(j) & (timelineSize - 1);
+            size_t index = size_t(j + timelineBase) & (timelineSize - 1);
             timelineLeft[index] = l;
             timelineRight[index] = r;
         }
@@ -646,7 +697,7 @@ struct MEEngine {
         const float *tl = timelineLeft.data(), *tr = timelineRight.data();
         constexpr size_t mask = timelineSize - 1;
         if (step == 1.0 && from == std::floor(from)) {
-            int64_t first = int64_t(from);
+            int64_t first = int64_t(from) + timelineBase;
             for (size_t i = 0; i < n; i++) {
                 size_t index = size_t(first + int64_t(i)) & mask;
                 left[i] = tl[index];
@@ -664,7 +715,7 @@ struct MEEngine {
             float mixPhase = float(scaled - p);
             const float *k0 = &k.table[size_t(p) * taps], *k1 = k0 + taps;
             for (int t = 0; t < taps; t++) w[t] = k0[t] + (k1[t] - k0[t]) * mixPhase;
-            int64_t first = int64_t(whole) + 1 - k.half;
+            int64_t first = int64_t(whole) + 1 - k.half + timelineBase;
             float sl = 0, sr = 0;
             for (int t = 0; t < taps; t++) {
                 size_t index = size_t(first + t) & mask;
@@ -730,7 +781,20 @@ struct MEEngine {
                 }
             }
             if (jump != Jump::none) m = std::min(m, jumpLeft);
+            // A read stops at the end of a song with one after it, so that the move is marked at its exact frame.
+            bool goesOn = readyUpcoming() != nullptr && jump == Jump::none;
+            if (goesOn && position < length) m = std::min(m, size_t(std::ceil((length - position) / step)));
             m = std::max<size_t>(1, m);
+            // The end of the song, with the next one after it: the reader goes on into it.
+            if (goesOn && position >= length) {
+                advance(fed + i);
+                step = std::clamp(speed.load(std::memory_order_relaxed), 0.5, 1.5);
+                looping = false;
+                decoded = songDecoded();
+                finished = songFinished();
+                length = double(songLength());
+                continue;
+            }
             // The end of the song.
             if (finished && position >= length) {
                 std::fill(inLeft.begin() + long(i), inLeft.begin() + long(n), 0.0f);
@@ -778,6 +842,36 @@ struct MEEngine {
                 }
             }
         }
+    }
+
+    // The reader passed the end of the song at input frame `at`: the upcoming song takes its place, its frames already
+    // in the timeline from the end of this one. Its key and speed apply from here, and its stems are its own.
+    void advance(uint64_t at) {
+        float keyBefore = semitones.load(std::memory_order_relaxed), correctionBefore = correction();
+        endedLength = songLength();
+        song = upcoming;
+        upcoming = nullptr;
+        position = std::max(0.0, position - double(endedLength));
+        // Queued after the end was reached, the next song follows the silence fed since then, and nothing ends.
+        endFeeding = false;
+        timelineFrom -= int64_t(endedLength);
+        timelineTo -= int64_t(endedLength);
+        timelineBase += int64_t(endedLength);
+        stems = nullptr;
+        stemsMix = 0;
+        stemsArmed = true;
+        stemsAwaiting = false;
+        stemsArrived = false;
+        loopStart.store(0, std::memory_order_relaxed);
+        loopEnd.store(0, std::memory_order_relaxed);
+        semitones.store(upcomingKey, std::memory_order_relaxed);
+        speed.store(upcomingStep, std::memory_order_relaxed);
+        // Read at the start of a part, the voices start here; otherwise at the start of the next part.
+        if (upcomingKey != keyBefore || correction() != correctionBefore) boundaryPending = at != fed || !startBoundaryVoice();
+        advancing = true;
+        advanceFed = at;
+        advanceID = upcomingSongID;
+        movedID.store(upcomingSongID, std::memory_order_release);
     }
 
     void startSpin(double target) {
@@ -862,12 +956,20 @@ struct MEEngine {
         toDry = false;
         phase = Phase::steady;
         faded = 0;
+        boundaryJoin = false;
+        fadeNow = fadeFrames;
     }
 
     void retarget() {
         float key = semitones.load(std::memory_order_relaxed);
         float c = correction();
         Voice &now = voices[active], &next = voices[1 - active];
+        if (boundaryPending) {
+            boundaryPending = false;
+            if (startBoundaryVoice()) return;
+        }
+        // The voice that plays the end of the ended song keeps its pitch until the next one takes over.
+        if (boundaryJoin) return;
         // The tempo correction follows the speed on the voices that run, without a crossfade.
         if (!bypass && now.key + c != now.pitch) now.setPitch(now.key + c);
         bool nextRuns = phase == Phase::warming || (phase == Phase::fading && !toDry);
@@ -891,6 +993,24 @@ struct MEEngine {
         }
     }
 
+    // At a gapless move to a song with another key or speed, from input frame `fed` on. A voice that plays goes on to the
+    // end of the ended song, and one started here plays the next song from its first frame. From the dry line, which
+    // has no start-up delay to line a voice up with, the next song starts once its voice has shifted audio to play.
+    bool startBoundaryVoice() {
+        if (phase != Phase::steady) return false;
+        float key = semitones.load(std::memory_order_relaxed);
+        float c = correction();
+        if (bypass) {
+            if (key != 0 || c != 0) resetVoices();
+            return true;
+        }
+        voices[1 - active].restart(key, c, fed, scratch());
+        warmed = 0;
+        phase = Phase::warming;
+        boundaryJoin = true;
+        return true;
+    }
+
     bool fadeToDry() {
         Voice &now = voices[active];
         if (now.priming) return false;
@@ -912,6 +1032,8 @@ struct MEEngine {
         Voice &next = voices[1 - active];
         int64_t fill = int64_t(next.output.fill());
         int64_t need = int64_t(n + cushionFrames);
+        // A voice started at a gapless move takes over where the output plays the next song's first frame.
+        if (boundaryJoin && playingFrame() < int64_t(next.start)) return false;
         int64_t skip = std::clamp(playingFrame() - next.playing(), fill - need - int64_t(cushionFrames), fill - need);
         bool settled = next.playing() + skip >= int64_t(next.start);
         if (skip < 0 || !settled) {
@@ -921,6 +1043,8 @@ struct MEEngine {
         next.output.read += uint64_t(skip);
         next.priming = false;
         faded = 0;
+        fadeNow = boundaryJoin ? boundaryFadeFrames : fadeFrames;
+        boundaryJoin = false;
         phase = Phase::fading;
         return true;
     }
@@ -944,7 +1068,7 @@ struct MEEngine {
         if (toDry) playDry(nextLeft.data(), nextRight.data(), n);
         else next.play(nextLeft.data(), nextRight.data(), n, 0);
         constexpr float quarter = float(M_PI / 2);
-        size_t length = toDry ? dryFadeFrames : fadeFrames;
+        size_t length = toDry ? dryFadeFrames : fadeNow;
         for (size_t f = 0; f < n; f++) {
             float x = std::min(1.0f, float(faded + f) / float(length));
             float in = toDry ? 0.5f - 0.5f * std::cos(x * float(M_PI)) : std::sin(x * quarter);
@@ -1012,6 +1136,10 @@ struct MEEngine {
             int kind = nextKind.load(std::memory_order_relaxed);
             MESong *next = nextSong.load(std::memory_order_relaxed);
             double start = nextStart.load(std::memory_order_relaxed);
+            // A song or a stream that replaces the one that plays leaves nothing to move on to.
+            upcoming = nullptr;
+            advancing = false;
+            boundaryPending = false;
             // A seek asked while nothing rendered (paused, the output stopped) waits here until the next render. A new
             // song or stream drops it, or the new song would start where the old one was moved to.
             if (kind == 1 || kind == 2) {
@@ -1073,6 +1201,16 @@ struct MEEngine {
                 playing = running = false;
                 playGain = 0;
             }
+        }
+        uint32_t ups = upcomingAsked.load(std::memory_order_acquire);
+        if (ups != upcomingTaken) {
+            upcomingTaken = ups;
+            // Asked before a load that came after it, it belonged to the song that the load replaced.
+            bool current = upcomingForLoad.load(std::memory_order_relaxed) == loadsTaken;
+            upcoming = current ? upcomingSong.load(std::memory_order_relaxed) : nullptr;
+            upcomingKey = upcomingSemitones.load(std::memory_order_relaxed);
+            upcomingStep = upcomingSpeed.load(std::memory_order_relaxed);
+            upcomingSongID = upcomingID.load(std::memory_order_relaxed);
         }
         uint32_t stemsCount = stemsAsked.load(std::memory_order_acquire);
         if (stemsCount != stemsTaken) {
@@ -1184,6 +1322,7 @@ struct MEEngine {
 
     void render(float *left, float *right, uint32_t frames, uint64_t hostTime) {
         uint64_t firstFrame = outFrames;
+        bool advancedNow = false;
         takeCommands();
         checkStemsArrival();
         double heardAtStart = -1;
@@ -1193,6 +1332,10 @@ struct MEEngine {
         for (uint32_t done = 0; done < frames;) {
             size_t n = std::min<size_t>(frames - done, partFrames);
             bool fileRuns = song && (source == Source::song || switching) && running;
+            // A part ends where the song does when another one comes after it, so that the next song's voices start
+            // with the next part, at its first frame.
+            if (fileRuns && spinLeft == 0 && jump == Jump::none && readyUpcoming() && position < double(songLength()))
+                n = std::clamp<size_t>(size_t(std::ceil((double(songLength()) - position) / std::clamp(speed.load(std::memory_order_relaxed), 0.5, 1.5))), 1, n);
             if (source == Source::stream) {
                 readStream(n);
             }
@@ -1256,6 +1399,11 @@ struct MEEngine {
             measure(outLeft.data(), outRight.data(), n);
             std::copy(outLeft.begin(), outLeft.begin() + long(n), left + done);
             std::copy(outRight.begin(), outRight.begin() + long(n), right + done);
+            // The next song is heard once the output plays its first frame.
+            if (fileRuns && advancing && playingFrame() >= int64_t(advanceFed)) {
+                advancing = false;
+                advancedNow = true;
+            }
             // The song ended once the output plays the end that was fed.
             if (fileRuns && endFeeding && playingFrame() >= int64_t(endFed) && source == Source::song) {
                 endFeeding = false;
@@ -1277,7 +1425,10 @@ struct MEEngine {
         if (streamHeard) heard = heardAtStart >= 0 ? heardAtStart : streamPosition;
         else if (song && heardAtStart >= 0) heard = heardAtStart;
         else heard = song ? positionOf(playingFrame()) : 0;
-        if (song && !streamHeard) heard = std::clamp(heard, 0.0, double(std::max<uint64_t>(1, songLength())));
+        // Until the output reaches a gapless move, the place heard is in the song that ended. In the render that gets
+        // there, the next song starts, give or take a part.
+        if (advancedNow) heard = 0;
+        if (song && !streamHeard) heard = std::clamp(heard, 0.0, double(std::max<uint64_t>(1, advancing ? endedLength : songLength())));
         double s = streamHeard ? streamClockSpeed.load(std::memory_order_relaxed) : std::clamp(speed.load(std::memory_order_relaxed), 0.5, 1.5);
         bool moving = playing && !waiting && (streamHeard ? !streamPriming : true);
         outPosition.store(heard, std::memory_order_relaxed);
@@ -1291,6 +1442,11 @@ struct MEEngine {
         outAwaiting.store(stemsAwaiting, std::memory_order_relaxed);
         outArrived.store(stemsAwaiting && stemsArrived, std::memory_order_relaxed);
         outAwaitedFrame.store(stemsAskedAt, std::memory_order_relaxed);
+        // Counted after the place heard, so that whoever sees the move also reads a place in the next song.
+        if (advancedNow) {
+            advancedID.store(advanceID, std::memory_order_relaxed);
+            advances.fetch_add(1, std::memory_order_release);
+        }
     }
 };
 
@@ -1323,6 +1479,15 @@ void me_load_stream(MEEngine *engine, double positionFrames) {
 }
 
 void me_switch_to_song(MEEngine *engine, MESong *song, double offsetFrames) { load(engine, 3, song, offsetFrames); }
+
+void me_queue_song(MEEngine *engine, MESong *song, float semitones, double speed, uint32_t id) {
+    engine->upcomingSong.store(song, std::memory_order_relaxed);
+    engine->upcomingSemitones.store(std::clamp(semitones, -24.0f, 24.0f), std::memory_order_relaxed);
+    engine->upcomingSpeed.store(std::clamp(speed, 0.5, 1.5), std::memory_order_relaxed);
+    engine->upcomingID.store(id, std::memory_order_relaxed);
+    engine->upcomingForLoad.store(engine->loadsAsked.load(std::memory_order_acquire), std::memory_order_relaxed);
+    engine->upcomingAsked.fetch_add(1, std::memory_order_seq_cst);
+}
 
 void me_unload(MEEngine *engine) {
     engine->playWanted.store(false, std::memory_order_relaxed);
@@ -1439,6 +1604,9 @@ MEState me_state(MEEngine *engine) {
     state.stemsArrived = engine->outArrived.load(std::memory_order_relaxed) ? 1 : 0;
     state.stemsAwaitedFrame = engine->outAwaitedFrame.load(std::memory_order_relaxed);
     state.ends = engine->ends.load(std::memory_order_acquire);
+    state.advances = engine->advances.load(std::memory_order_acquire);
+    state.advancedID = engine->advancedID.load(std::memory_order_relaxed);
+    state.movedID = engine->movedID.load(std::memory_order_acquire);
     state.spins = engine->spins.load(std::memory_order_relaxed);
     state.seeksDone = engine->seeksDone.load(std::memory_order_acquire);
     state.underruns = engine->underruns.load(std::memory_order_relaxed);

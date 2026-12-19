@@ -70,6 +70,12 @@ void me_load_stream(MEEngine *engine, double positionFrames);
 // From the stream to `song` at the moment that the stream plays, give or take `offsetFrames`, which an alignment of
 // the two found. The song runs unheard until it plays that moment, then crosses over in 60 ms.
 void me_switch_to_song(MEEngine *engine, MESong *song, double offsetFrames);
+// The song that plays right after the one that plays, with no gap: once the reader passes the end of the song, it goes
+// on into `song` from its start, at `semitones` and `speed`, and me_state's `advances` counts the move once the output
+// plays it, with `advancedID` set to `id`. NULL drops it. A load drops it too, and so does a call made before a load
+// that the engine took after it. The song must stay alive until the move is counted, or until me_quiesce returns after
+// it was dropped or replaced.
+void me_queue_song(MEEngine *engine, MESong *song, float semitones, double speed, uint32_t id);
 void me_unload(MEEngine *engine);
 // Waits, at most a second, until no render can still hold a song or stems that a call above replaced.
 void me_quiesce(MEEngine *engine);
@@ -127,6 +133,12 @@ typedef struct {
     // The stems of that frame are there; the app fades the song out and moves it back to that frame.
     int stemsArrived;
     uint32_t ends;
+    // Gapless moves to the queued song that the output played, and the id of the last one.
+    uint32_t advances;
+    uint32_t advancedID;
+    // The queued song that the reader went on into, before the output plays it: a queued song with this id can't be
+    // freed, since it is the song that plays.
+    uint32_t movedID;
     uint32_t spins;
     uint32_t seeksDone;
     uint64_t underruns;

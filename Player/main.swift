@@ -12,8 +12,10 @@
 //                 (Muskey's pitch change shifts the pitch back to the key)
 //   pitch <cents> every song plays this many cents higher or lower from then on, for a Mac where Muskey can't
 //                 record the system's audio and its own pitch change can't run. 0 plays the songs in their key.
+//   next <json>   the song that plays right after this one, with no gap, in the form of `open`; `next off` drops it
 // and reads one line per event from stdout:
 //   ready <seconds>   the song plays, and lasts that long
+//   advanced <seconds> <path>  the song given with `next` plays, right after the last one ended, and lasts that long
 //   failed <reason>   the song can't be played
 //   ended             the song played to its end
 //   moved <seconds>   the song moved to that place, for any move: Muskey's, Control Center's scrubber, Previous that
@@ -40,7 +42,12 @@ struct Request: Decodable {
 }
 
 final class Player: NSObject, NSApplicationDelegate {
-    private let player = AVPlayer()
+    /// A queue of the song that plays and the one given with `next`, which follows it with no gap.
+    private let player = AVQueuePlayer()
+    /// The song that follows the one that plays: its item in the queue, what Now Playing shows for it, and its pitch tap.
+    private var upcoming: (item: AVPlayerItem, info: [String: Any], duration: Double, tap: PitchTap?, path: String)?
+    private var preparing = 0
+    private var itemObserver: NSKeyValueObservation?
     private var info: [String: Any] = [:]
     private var opened = 0
     /// Says `ended` when the song that plays reaches its end.
@@ -58,7 +65,7 @@ final class Player: NSObject, NSApplicationDelegate {
     private var pitchTap: PitchTap?
 
     func applicationDidFinishLaunching(_: Notification) {
-        player.actionAtItemEnd = .pause
+        updateActionAtEnd()
         let commands = MPRemoteCommandCenter.shared()
         commands.playCommand.addTarget { [self] _ in play(true) }
         commands.pauseCommand.addTarget { [self] _ in play(false) }
@@ -82,6 +89,9 @@ final class Player: NSObject, NSApplicationDelegate {
         }
         rateObserver = player.observe(\.rate, options: [.new]) { [weak self] _, _ in
             DispatchQueue.main.async { self?.report() }
+        }
+        itemObserver = player.observe(\.currentItem, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.advanceIfNeeded() }
         }
         readCommands()
     }
@@ -112,6 +122,9 @@ final class Player: NSObject, NSApplicationDelegate {
         case "open":
             guard parts.count == 2, let request = try? JSONDecoder().decode(Request.self, from: Data(parts[1].utf8)) else { return say("failed bad request") }
             open(request)
+        case "next":
+            let request = parts.count == 2 ? try? JSONDecoder().decode(Request.self, from: Data(parts[1].utf8)) : nil
+            queueNext(request)
         // The song being read is dropped, and the one that plays goes on.
         case "cancel": opened += 1
         case "play": _ = play(true)
@@ -143,67 +156,132 @@ final class Player: NSObject, NSApplicationDelegate {
     private func open(_ request: Request) {
         opened += 1
         let current = opened
-        let url = URL(fileURLWithPath: request.path)
-        let asset = AVURLAsset(url: url)
         Task { @MainActor in
             do {
-                let playable = try await asset.load(.isPlayable)
                 // A song that was cancelled or replaced meanwhile says nothing.
-                guard current == opened else { return }
-                guard playable else { return say("failed not playable") }
-                let duration = try await asset.load(.duration).seconds
-                guard current == opened else { return }
-                let read = await Self.metadata(asset, name: request.name ?? url.deletingPathExtension().lastPathComponent)
-                var info: [String: Any] = [
-                    MPMediaItemPropertyTitle: request.title ?? read.title,
-                    MPMediaItemPropertyPlaybackDuration: duration,
-                    MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
-                ]
-                if let artist = request.artist ?? read.artist { info[MPMediaItemPropertyArtist] = artist }
-                if let album = request.album ?? read.album { info[MPMediaItemPropertyAlbumTitle] = album }
-                var cover = request.artwork.flatMap { NSImage(contentsOfFile: $0) } ?? read.artwork
-                if cover == nil { cover = await Self.frame(asset, duration: duration) }
-                if let cover {
-                    info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cover.size) { _ in cover }
-                }
-                guard current == opened else { return }
-                self.info = info
-                let item = AVPlayerItem(asset: asset)
-                // Faster or slower with the pitch, which Muskey's Rubber Band shifts back in one pass with any key
-                // change: of the stretches tried, this one kept the sound closest to the original.
-                item.audioTimePitchAlgorithm = .varispeed
-                pitchTap = nil
-                if pitchCents != 0 {
-                    let tap = PitchTap(cents: pitchCents)
-                    if let mix = await tap.mix(for: asset) {
-                        item.audioMix = mix
-                        pitchTap = tap
-                    }
-                    guard current == opened else { return }
-                }
-                endWatch?.cancel()
-                endWatch = Task { @MainActor [weak self] in
-                    for await _ in NotificationCenter.default.notifications(named: AVPlayerItem.didPlayToEndTimeNotification, object: item) {
-                        // A loop that reaches the end of the song starts over instead of letting the next song play.
-                        if let start = self?.loopStart {
-                            self?.playFrom(start)
-                            continue
-                        }
-                        self?.report()
-                        self?.say("ended")
-                    }
-                }
+                guard let prepared = try await prepare(request, still: { current == self.opened }) else { return }
+                self.info = prepared.info
+                pitchTap = prepared.tap
+                // The song given with `next` was for the song that this one replaces.
+                dropUpcoming()
+                watchEnd(of: prepared.item)
                 setLoop([])
-                player.replaceCurrentItem(with: item)
+                player.removeAllItems()
+                player.insert(prepared.item, after: nil)
                 player.play()
                 report()
                 reportAgain()
-                say(String(format: "ready %.3f", duration))
+                say(String(format: "ready %.3f", prepared.duration))
             } catch {
                 guard current == opened else { return }
                 say("failed \(error.localizedDescription.replacingOccurrences(of: "\n", with: " "))")
             }
         }
+    }
+
+    /// Reads a song for `open` or `next`: whether it plays, its length, and the title, artist, album and cover that Now
+    /// Playing shows. Nil once `still` says that it isn't wanted anymore.
+    @MainActor private func prepare(_ request: Request, still: @escaping () -> Bool) async throws -> (item: AVPlayerItem, info: [String: Any], duration: Double, tap: PitchTap?)? {
+        let url = URL(fileURLWithPath: request.path)
+        let asset = AVURLAsset(url: url)
+        let playable = try await asset.load(.isPlayable)
+        guard still() else { return nil }
+        guard playable else { throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: "not playable"]) }
+        let duration = try await asset.load(.duration).seconds
+        guard still() else { return nil }
+        let read = await Self.metadata(asset, name: request.name ?? url.deletingPathExtension().lastPathComponent)
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: request.title ?? read.title,
+            MPMediaItemPropertyPlaybackDuration: duration,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+        ]
+        if let artist = request.artist ?? read.artist { info[MPMediaItemPropertyArtist] = artist }
+        if let album = request.album ?? read.album { info[MPMediaItemPropertyAlbumTitle] = album }
+        var cover = request.artwork.flatMap { NSImage(contentsOfFile: $0) } ?? read.artwork
+        if cover == nil { cover = await Self.frame(asset, duration: duration) }
+        if let cover {
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cover.size) { _ in cover }
+        }
+        guard still() else { return nil }
+        let item = AVPlayerItem(asset: asset)
+        // Faster or slower with the pitch, which Muskey's Rubber Band shifts back in one pass with any key
+        // change: of the stretches tried, this one kept the sound closest to the original.
+        item.audioTimePitchAlgorithm = .varispeed
+        var tap: PitchTap?
+        if pitchCents != 0 {
+            let pitch = PitchTap(cents: pitchCents)
+            if let mix = await pitch.mix(for: asset) {
+                item.audioMix = mix
+                tap = pitch
+            }
+            guard still() else { return nil }
+        }
+        return (item, info, duration, tap)
+    }
+
+    /// Says `ended` when the song reaches its end, unless a loop takes it back or the song given with `next` follows.
+    private func watchEnd(of item: AVPlayerItem) {
+        endWatch?.cancel()
+        endWatch = Task { @MainActor [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: AVPlayerItem.didPlayToEndTimeNotification, object: item) {
+                // A loop that reaches the end of the song starts over instead of letting the next song play.
+                if let start = self?.loopStart {
+                    self?.playFrom(start)
+                    continue
+                }
+                // The queue went on into the song given with `next`, or is about to.
+                if self?.player.currentItem !== item || (self?.upcoming != nil && self?.player.actionAtItemEnd == .advance) { continue }
+                self?.report()
+                self?.say("ended")
+            }
+        }
+    }
+
+    /// `next`: the song is read and put in the queue after the song that plays, or the queued one is dropped.
+    private func queueNext(_ request: Request?) {
+        preparing += 1
+        let current = preparing
+        dropUpcoming()
+        guard let request, player.currentItem != nil else { return }
+        let playing = opened
+        Task { @MainActor in
+            guard let prepared = try? await prepare(request, still: { current == self.preparing && playing == self.opened }),
+                  let now = player.currentItem else { return }
+            upcoming = (prepared.item, prepared.info, prepared.duration, prepared.tap, request.path)
+            player.insert(prepared.item, after: now)
+            updateActionAtEnd()
+        }
+    }
+
+    private func dropUpcoming() {
+        guard let upcoming else { return }
+        self.upcoming = nil
+        if player.items().contains(upcoming.item) { player.remove(upcoming.item) }
+        updateActionAtEnd()
+    }
+
+    /// The queue moves on at the end of a song only to the song given with `next`, and never in a loop. Otherwise the
+    /// song stays at its end, paused, as Muskey expects.
+    private func updateActionAtEnd() {
+        player.actionAtItemEnd = upcoming != nil && loopStart == nil ? .advance : .pause
+    }
+
+    /// The queue moved on to the song given with `next`: it is the song that plays, for Now Playing and for Muskey.
+    private func advanceIfNeeded() {
+        guard let upcoming, player.currentItem === upcoming.item else { return }
+        self.upcoming = nil
+        preparing += 1
+        info = upcoming.info
+        pitchTap = upcoming.tap
+        pitchTap?.cents = pitchCents
+        watchEnd(of: upcoming.item)
+        setLoop([])
+        updateActionAtEnd()
+        report()
+        reportAgain()
+        say(String(format: "advanced %.3f ", upcoming.duration) + upcoming.path)
+        // A pitch asked for after the song was read goes on it now.
+        if pitchTap == nil, pitchCents != 0 { setPitch(pitchCents) }
     }
 
     /// The title, artist, album and cover that the file carries. A file without a title is named after the file, or
@@ -285,6 +363,7 @@ final class Player: NSObject, NSApplicationDelegate {
         if let loopObserver { player.removeTimeObserver(loopObserver) }
         loopObserver = nil
         loopStart = nil
+        defer { updateActionAtEnd() }
         guard ends.count == 2, ends[1] > ends[0] + 0.05 else { return }
         loopStart = ends[0]
         // A loop of the whole song goes back a moment before the end: at the end itself, the song stops before the

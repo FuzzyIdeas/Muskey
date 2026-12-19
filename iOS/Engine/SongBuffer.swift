@@ -28,12 +28,16 @@ final class SongBuffer: @unchecked Sendable {
     private var waiters: [(frames: Int, continuation: CheckedContinuation<Void, Never>)] = []
     private var _peak: Float = 0
 
+    /// The song's last frame at the engine's rate, from an MP3's encoder tag, when the decoder would go past it.
+    private let lastFrame: Int?
+
     init(url: URL) throws {
         let file = try AVAudioFile(forReading: url)
         let rate = file.processingFormat.sampleRate
         guard file.length > 0, rate > 0 else { throw CocoaError(.fileReadCorruptFile) }
         self.url = url
         expectedFrames = Int((Double(file.length) * engineRate / rate).rounded(.up))
+        lastFrame = url.pathExtension.lowercased() == "mp3" ? MP3Length.samples(of: url).map { Int((Double($0) * engineRate / rate).rounded()) } : nil
         // Some room past the length that the file gives, which can be short for a VBR MP3 without a header.
         pointer = me_song_create(UInt64(expectedFrames + Int(engineRate)))
         let thread = Thread { [self] in decode(file) }
@@ -87,7 +91,9 @@ final class SongBuffer: @unchecked Sendable {
     private func decode(_ file: AVAudioFile) {
         let inFormat = file.processingFormat
         let channels = Int(inFormat.channelCount)
-        let capacity = expectedFrames + Int(engineRate)
+        // A CBR MP3 can decode a frame of the encoder's padding past the end, which would be heard as a gap before the
+        // next song of an album.
+        let capacity = min(expectedFrames + Int(engineRate), lastFrame.map { max(1, $0) } ?? .max)
         let left: UnsafeMutablePointer<Float> = me_song_left(pointer), right: UnsafeMutablePointer<Float> = me_song_right(pointer)
         let chunk: AVAudioFrameCount = 32768
         var written = 0
@@ -159,5 +165,52 @@ final class SongBuffer: @unchecked Sendable {
         me_song_finish(pointer, UInt64(written))
         published(written, finished: true)
         done.signal()
+    }
+}
+
+/// The length of an MP3 from its Xing or Info header and the encoder's delay and padding in the LAME tag that follows
+/// it, which LAME and FFmpeg write. Nil for a file without them.
+enum MP3Length {
+    static func samples(of url: URL) -> Int? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard var data = try? handle.read(upToCount: 16384), data.count > 10 else { return nil }
+        var start = 0
+        // An ID3v2 tag comes first, with its size in four 7-bit bytes, and a footer of 10 more when its flag says so.
+        if data.starts(with: [0x49, 0x44, 0x33]) {
+            let size = data[6 ..< 10].reduce(0) { $0 << 7 | Int($1 & 0x7F) }
+            start = 10 + size + (data[5] & 0x10 != 0 ? 10 : 0)
+            try? handle.seek(toOffset: UInt64(start))
+            guard let rest = try? handle.read(upToCount: 16384), rest.count > 200 else { return nil }
+            data = rest
+            start = 0
+        }
+        return parse(Array(data), from: start)
+    }
+
+    static func parse(_ bytes: [UInt8], from start: Int) -> Int? {
+        var o = start
+        // The first frame header: eleven set bits of sync, Layer III.
+        while o + 4 < bytes.count, !(bytes[o] == 0xFF && bytes[o + 1] & 0xE0 == 0xE0 && (bytes[o + 1] >> 1) & 3 == 1) { o += 1 }
+        guard o + 4 < bytes.count else { return nil }
+        let version = (bytes[o + 1] >> 3) & 3
+        let mono = (bytes[o + 3] >> 6) & 3 == 3
+        let mpeg1 = version == 3
+        let sideInfo = mpeg1 ? (mono ? 17 : 32) : (mono ? 9 : 17)
+        let perFrame = mpeg1 ? 1152 : 576
+        let x = o + 4 + sideInfo
+        guard x + 8 <= bytes.count else { return nil }
+        let tag = String(decoding: bytes[x ..< x + 4], as: UTF8.self)
+        guard tag == "Xing" || tag == "Info" else { return nil }
+        let flags = bytes[x + 4 ..< x + 8].reduce(0) { $0 << 8 | Int($1) }
+        guard flags & 1 != 0, x + 12 <= bytes.count else { return nil }
+        let frames = bytes[x + 8 ..< x + 12].reduce(0) { $0 << 8 | Int($1) }
+        // The LAME tag follows the header's fields: the encoder's name, then the delay and the padding at 21 bytes in.
+        let lame = x + 8 + (flags & 1 != 0 ? 4 : 0) + (flags & 2 != 0 ? 4 : 0) + (flags & 4 != 0 ? 100 : 0) + (flags & 8 != 0 ? 4 : 0)
+        guard lame + 24 <= bytes.count, bytes[lame ..< lame + 4].allSatisfy({ (0x41 ... 0x5A).contains($0) || (0x61 ... 0x7A).contains($0) }) else { return nil }
+        let delay = Int(bytes[lame + 21]) << 4 | Int(bytes[lame + 22] >> 4)
+        let padding = Int(bytes[lame + 22] & 0x0F) << 8 | Int(bytes[lame + 23])
+        let samples = frames * perFrame - delay - padding
+        return frames > 0 && samples > 0 ? samples : nil
     }
 }

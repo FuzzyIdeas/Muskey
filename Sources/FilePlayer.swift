@@ -189,13 +189,25 @@ final class FilePlayer {
     var pid: pid_t? { process.flatMap { $0.isRunning ? $0.processIdentifier : nil } }
     /// The queue: the songs opened or added together, in the order they play.
     private(set) var queue: [QueueItem] = [] {
-        didSet { onQueue() }
+        didSet {
+            onQueue()
+            sendNext()
+        }
     }
     /// The song of the queue that plays, or nil after it was removed while it played. `resume` is then the place of
     /// the song that plays next.
     private(set) var currentID: UUID? {
-        didSet { if currentID != oldValue { onQueue() } }
+        didSet {
+            if currentID != oldValue { onQueue() }
+            sendNext()
+        }
     }
+    /// The song of the queue given to Muskey Player with `next`, which it plays right after the one that plays, with no
+    /// gap, as the songs of an album that run into each other need.
+    private var nextSent: (id: UUID, song: Song)?
+    /// Every song given with `next` since the last one opened, by its path: Muskey Player can go on into one just
+    /// before it hears that another one replaced it.
+    private var sentNext: [String: (id: UUID, song: Song)] = [:]
     private var resume = 0
     /// The queue changed: songs added, removed or moved, details read, or another song started.
     var onQueue: () -> Void = {}
@@ -370,6 +382,33 @@ final class FilePlayer {
 
     private func send(_ line: String) {
         try? input?.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
+    }
+
+    /// Gives Muskey Player the song that comes after the one that plays: a file, or a link that was downloaded before.
+    /// Nothing is given while another song opens or downloads, since the song that plays isn't the queue's then.
+    private func sendNext() {
+        var following: (id: UUID, song: Song)?
+        if hasSong, !reading, download == nil, playingID == currentID {
+            let target = currentID == nil ? resume : index + 1
+            if queue.indices.contains(target) {
+                let item = queue[target]
+                if item.url.isFileURL {
+                    following = (item.id, Song(path: item.url.path))
+                } else if var song = cache.song(for: item.url) {
+                    song.name = SongName.link(item.url)
+                    following = (item.id, song)
+                }
+            }
+        }
+        guard following?.id != nextSent?.id || following?.song.path != nextSent?.song.path else { return }
+        nextSent = following
+        if let following { sentNext[following.song.path] = following }
+        guard process?.isRunning == true else { return }
+        if let following, let data = try? JSONEncoder().encode(following.song), let json = String(data: data, encoding: .utf8) {
+            send("next \(json)")
+        } else {
+            send("next off")
+        }
     }
 
     /// A song file moved, and its tags arrive later or not at all: the queue and the song that plays follow it by its
@@ -653,8 +692,26 @@ final class FilePlayer {
         self.process = process
         self.input = input
         buffer.removeAll()
+        nextSent = nil
+        sentNext = [:]
         if pitchCents != 0 { send("pitch \(pitchCents)") }
         return true
+    }
+
+    /// Muskey Player plays `starting`, opened or after the song before it.
+    private func started(replaced: Bool) {
+        current = starting
+        hasSong = true
+        playingID = currentID
+        onPlaying()
+        // A song of a folder that was opened is kept in Recents as its folder.
+        if let opening { onStarted(queue.first { $0.id == currentID }?.folder ?? opening, starting) }
+        // A copy of the song at another path is the same song to Muskey, and keeps its loop unless it goes here.
+        if replaced {
+            onMove(0)
+            onReplace()
+        }
+        sendNext()
     }
 
     private func received(_ data: Data) {
@@ -668,7 +725,16 @@ final class FilePlayer {
     }
 
     private func event(_ line: String) {
-        if line.hasPrefix("ready") {
+        if line.hasPrefix("advanced "), let next = line.split(separator: " ", maxSplits: 2).dropFirst(2).first.flatMap({ sentNext[String($0)] }) {
+            // The song given with `next` plays: it is the queue's song from now on, as if it was opened.
+            log.info("Muskey Player went on to the next song with no gap")
+            nextSent = nil
+            sentNext = [:]
+            starting = next.song
+            opening = queue.first { $0.id == next.id }?.url ?? URL(fileURLWithPath: next.song.path)
+            currentID = next.id
+            started(replaced: true)
+        } else if line.hasPrefix("ready") {
             reading = false
             log.info("Muskey Player plays the song (\(line.dropFirst(6), privacy: .public) seconds)")
             show(nil)
@@ -676,19 +742,13 @@ final class FilePlayer {
             let resolved = { (path: String?) in path.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path } }
             let replaced = hasSong && current != nil
             if replaced, resolved(current?.path) == resolved(starting?.path) { log.info("Muskey Player plays the same file again from its start") }
-            current = starting
-            hasSong = true
-            playingID = currentID
-            onPlaying()
-            // A song of a folder that was opened is kept in Recents as its folder.
-            if let opening { onStarted(queue.first { $0.id == currentID }?.folder ?? opening, starting) }
-            // A copy of the song at another path is the same song to Muskey, and keeps its loop unless it goes here.
-            if replaced {
-                onMove(0)
-                onReplace()
-            }
+            // Muskey Player dropped the song given with `next` when it opened this one.
+            nextSent = nil
+            sentNext = [:]
+            started(replaced: replaced)
         } else if line.hasPrefix("failed") {
             reading = false
+            nextSent = nil
             log.error("Muskey Player can't play the song: \(line.dropFirst(7), privacy: .public)")
             current = nil
             // A link whose download was no song, like the login page of a site saved as an MP3, is downloaded again

@@ -733,7 +733,10 @@ final class Player {
         return stemsState
     }
     private(set) var loop: ClosedRange<TimeInterval>?
-    var repeatSong = false
+    var repeatSong = false { didSet { if repeatSong != oldValue { updateUpcoming(now: true) } } }
+    /// The song queued in the engine to follow this one with no gap, with the list that it plays from.
+    @ObservationIgnored private var queuedNext: (song: Song, context: PlaybackContext, next: UpcomingSong)?
+    @ObservationIgnored private var upcomingCheckedAt = Date.distantPast
     /// From the start is fading the song out or holding it silent at its start, before it plays again.
     private(set) var startingOver = false
     @ObservationIgnored private var startOverTask: Task<Void, Never>?
@@ -776,6 +779,7 @@ final class Player {
         // A stream from the Mac ends with the Mac's song, which `refresh` sees.
         self.engine.onEnd = { [weak self] in if self?.streaming == false { self?.songEnded() } }
         self.engine.onChange = { [weak self] in self?.refresh() }
+        self.engine.onAdvance = { [weak self] in self?.advanced() }
     }
 
     /// The detected key moved by the shift, if the key is known.
@@ -785,7 +789,30 @@ final class Player {
     // MARK: Playing
 
     func play(_ song: Song, context: PlaybackContext) async {
+        let remembered = begin(song, context: context)
+        do {
+            if let demoFile {
+                duration = try await engine.load(demoFiles[song.id] ?? demoFile)
+                streaming = false
+            } else {
+                try await model?.open(song, on: self)
+            }
+        } catch {
+            // A Mac that doesn't answer is named as the reason; another failure shows the song, and Retry plays it again.
+            activity = Activity(title: Self.unreachable(error) ? "Not reachable" : song.title, progress: nil, failed: true)
+            return
+        }
+        await opened(song, remembered: remembered)
+    }
+
+    /// The song becomes the player's song, with its memory and the kept key, tempo and instruments, before it loads.
+    private func begin(_ song: Song, context: PlaybackContext) -> SongMemory {
         endStartingOver()
+        // A song queued for the song before would follow this one if its load failed.
+        if queuedNext != nil {
+            queuedNext = nil
+            engine.queueNext(nil)
+        }
         // A failure left by an earlier song would read as this one's, from the songs face, the car or Next alike.
         if activity?.failed == true { activity = nil }
         // Another album, artist or folder starts without the songs queued before it, which would otherwise take over as
@@ -812,18 +839,12 @@ final class Player {
         bpmScale = remembered.bpmScale ?? 1
         volumes = Dictionary(uniqueKeysWithValues: Stem.allCases.map { ($0, remembered.volumes[$0.rawValue] ?? 1) })
         if !demo { applyKept(to: song) }
-        do {
-            if let demoFile {
-                duration = try await engine.load(demoFiles[song.id] ?? demoFile)
-                streaming = false
-            } else {
-                try await model?.open(song, on: self)
-            }
-        } catch {
-            // A Mac that doesn't answer is named as the reason; another failure shows the song, and Retry plays it again.
-            activity = Activity(title: Self.unreachable(error) ? "Not reachable" : song.title, progress: nil, failed: true)
-            return
-        }
+        return remembered
+    }
+
+    /// The song is loaded: its key, tempo and instruments go to the engine, which plays it. A song that followed the one
+    /// before it with no gap plays already.
+    private func opened(_ song: Song, remembered: SongMemory, followed: Bool = false) async {
         // The stems of the Mac's accurate separation, kept for the song, play in place of the live ones.
         if !demo, !streaming, model?.useAccurateStems(for: song, on: self) == true { stemsState = engine.stemsState }
         show(streaming ? Stem.displayOrder : engine.accurateStems ?? Stem.displayOrder, arriving: false)
@@ -836,7 +857,7 @@ final class Player {
                 separateStems()
                 engine.setStemVolumes(volumes)
             }
-            if !(demo && demoHolds) { engine.play() }
+            if !(demo && demoHolds), !followed { engine.play() }
         }
         startTicker()
         refresh()
@@ -1377,6 +1398,57 @@ final class Player {
         refresh()
     }
 
+    // MARK: Gapless
+
+    /// Queues the song that comes after this one in the engine during the last half minute of the song, so that it
+    /// follows with no gap, as the songs of an album that run into each other do. Checked once a second, and at once
+    /// when Repeat changes.
+    func updateUpcoming(now: Bool = false) {
+        guard now || Date().timeIntervalSince(upcomingCheckedAt) >= 1 else { return }
+        upcomingCheckedAt = Date()
+        let left = (duration - time) / max(speed, 0.5)
+        guard queuedNext != nil || (duration > 0 && left < 30) else { return }
+        let candidate = upcomingCandidate()
+        if candidate?.song.id == queuedNext?.song.id, candidate?.context == queuedNext?.context, candidate?.next == queuedNext?.next { return }
+        queuedNext = candidate
+        engine.queueNext(candidate?.next)
+    }
+
+    /// The song that `songEnded` would play, when it can follow with no gap: one with a file on the iPhone, which plays
+    /// at the key and speed that `play` would give it. Nil while the song repeats, loops or streams from the Mac.
+    private func upcomingCandidate() -> (song: Song, context: PlaybackContext, next: UpcomingSong)? {
+        guard !demo, !repeatSong, !streaming, !startingOver, loop == nil, let song else { return nil }
+        var following: (Song, PlaybackContext)?
+        if let first = nextInQueue {
+            following = (first, .queue)
+        } else if context != .queue {
+            let list = contextSongs
+            if let i = list.firstIndex(where: { $0.id == song.id }), let after = list[(i + 1)...].first(where: canPlay) { following = (after, context) }
+        }
+        guard let (next, nextContext) = following, let url = model?.gaplessFile(for: next) else { return nil }
+        let start = startingShift(for: next)
+        return (next, nextContext, UpcomingSong(url: url, songID: next.id, semitones: Double(start.semitones), speed: start.speed))
+    }
+
+    /// The key shift and the speed that `play` gives a song: its memory's, or the kept ones of Lock Key and Lock Tempo.
+    private func startingShift(for song: Song) -> (semitones: Int, speed: Double) {
+        let remembered = memory[song] ?? SongMemory()
+        var semitones = remembered.semitones, speed = remembered.speed
+        if let keptSpeed { speed = keptSpeed }
+        if let keptKey { semitones = song.key.flatMap(MusicKey.init).map { $0.shift(to: keptKey) } ?? 0 }
+        return (semitones, speed)
+    }
+
+    /// The engine went on into the queued song with no gap: the player takes it as `play` would, without loading it.
+    private func advanced() {
+        guard let (next, nextContext, upcoming) = queuedNext else { return }
+        // The song that ended leaves the Queue, as it does when the next song is opened after it.
+        if context == .queue, let ended = song, let i = library.queueIDs.firstIndex(of: ended.id) { library.queueIDs.remove(at: i) }
+        let remembered = begin(next, context: nextContext)
+        model?.followed(next, file: upcoming.url, on: self)
+        Task { await opened(next, remembered: remembered, followed: true) }
+    }
+
     private func songEnded() {
         if demo {
             if let ended = song, let after = demoNext[ended.id] {
@@ -1485,6 +1557,7 @@ final class Player {
                 guard let self else { return }
                 let t = self.engine.currentTime
                 if self.streaming || abs(t - self.time) > 0.05 || self.isPlaying != self.engine.isPlaying { self.refresh() }
+                self.updateUpcoming()
             }
         }
     }
@@ -1679,6 +1752,34 @@ final class AppModel {
         case .mac: macAnswers(song.macID) || mac?.cachedFile(for: song) != nil
         case .macStream: macAnswers(song.macID)
         }
+    }
+
+    /// The file that a song plays from when it follows another one with no gap: a song of the Muskey folder, or the copy
+    /// of a Mac's song that `openMac` would play. Other songs of a Mac start once the song before them ended.
+    func gaplessFile(for song: Song) -> URL? {
+        switch song.source {
+        case let .local(path):
+            let url = Library.folder.appendingPathComponent(path)
+            return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        case .mac:
+            guard let mac, mac.output == .iPhone || !macAnswers(song.macID) else { return nil }
+            return macLink?.cache.file(for: song, touch: false) ?? mac.cachedFile(for: song)
+        case .macStream: return nil
+        }
+    }
+
+    /// The engine plays `song` from `file` right after the song before it: what `open` does once a song is loaded.
+    func followed(_ song: Song, file: URL, on player: Player) {
+        lyrics = .loading
+        player.setDuration(player.engine.duration)
+        player.setStreaming(false)
+        if case .mac = song.source {
+            // Marks the copy as used, as the open of a song does, so the cache keeps it longer.
+            _ = macLink?.cache.file(for: song, touch: true)
+            if accurateStems(of: song) == nil, let stems = macLink?.cache.stems(for: song) { player.engine.useStems(at: stems) }
+        }
+        fetchLyrics(song, audio: file)
+        if case .local = song.source { analyzeIfNeeded(song, file: file) }
     }
 
     /// Prepares a song: copies or streams Mac songs by the size rule, then loads it in the engine.

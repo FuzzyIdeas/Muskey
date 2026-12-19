@@ -38,6 +38,9 @@ protocol AudioEngine: AnyObject {
     func loadStream(_ url: URL, headers: [String: String]) async throws
     /// Switches from the stream to a downloaded copy of the same song at the same position, without a gap.
     func switchToFile(_ url: URL, at time: TimeInterval) async throws
+    /// The file that plays right after the song that plays, with no gap between them, at its own key and speed. Nil
+    /// drops it, and so does a load. `onAdvance` tells when the next song is heard.
+    func queueNext(_ next: UpcomingSong?)
     func play()
     func pause()
     func seek(to time: TimeInterval)
@@ -98,6 +101,8 @@ protocol AudioEngine: AnyObject {
     func render(to url: URL, progress: @Sendable @escaping (Double) -> Void) async throws
     /// Called on the main actor when the song reaches its end (not called while looping or repeating).
     var onEnd: (() -> Void)? { get set }
+    /// The song queued with `queueNext` is heard: it is the engine's song from now on.
+    var onAdvance: (() -> Void)? { get set }
     /// Called when anything above changes, so observers can refresh.
     var onChange: (() -> Void)? { get set }
 }
@@ -461,7 +466,21 @@ protocol MicRecorder: AnyObject {
     func stop() async throws -> URL
 }
 
+/// A song that follows the one that plays with no gap.
+struct UpcomingSong: Equatable {
+    var url: URL
+    var songID: String
+    var semitones: Double
+    var speed: Double
+}
+
 extension AudioEngine {
+    /// An engine that can't follow one song with another ends the song, and the player opens the next one.
+    func queueNext(_ next: UpcomingSong?) {}
+    var onAdvance: (() -> Void)? {
+        get { nil }
+        set {}
+    }
     var stemsArrivedAt: TimeInterval? { nil }
     var stemsHeard: Bool { stemsState == .ready }
     var accurateStems: [Stem]? { nil }
