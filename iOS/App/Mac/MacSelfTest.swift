@@ -289,7 +289,7 @@ enum MacSelfTest {
             }
 
         case "sync":
-            try await link.sync()
+            try await link.sync(manual: true)
             log("synced folder \(model.settings.syncedFolder ?? "-")")
             for entry in LocalFolder.list(Library.folder, known: [:]) { log("iphone \(entry.path) \(entry.hash)") }
             let remote: MacWire.SyncListing = try await link.get("/api/sync")

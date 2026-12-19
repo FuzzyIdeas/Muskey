@@ -48,6 +48,30 @@ enum MacPairing {
                        key: parts[1], https: https)
     }
 
+    /// The pairing link of a paired Mac, in the form of the Mac's Settings > Remote, for another iPhone or iPad to
+    /// scan: at the Mac's Tailscale name over HTTPS when it serves one, or else at its first IPv4 address.
+    static func link(for mac: MacInfo) -> URL? {
+        let names = mac.addresses.filter(isName)
+        let addresses = mac.addresses.filter { !isName($0) && !$0.contains(":") }
+        let tailnet = mac.https ? names.last : nil
+        guard let host = tailnet ?? addresses.first ?? names.first else { return nil }
+        var components = URLComponents()
+        components.scheme = tailnet != nil ? "https" : "http"
+        components.host = host
+        components.port = mac.port
+        components.path = "/pair/\(mac.key)"
+        var items: [URLQueryItem] = []
+        if !mac.id.hasPrefix("link:") { items.append(URLQueryItem(name: "id", value: mac.id)) }
+        items.append(URLQueryItem(name: "name", value: mac.name))
+        if !addresses.isEmpty { items.append(URLQueryItem(name: "addr", value: addresses.joined(separator: ","))) }
+        if let tailnet {
+            items.append(URLQueryItem(name: "ts", value: tailnet))
+            items.append(URLQueryItem(name: "https", value: "1"))
+        }
+        components.queryItems = items
+        return components.url
+    }
+
     /// A pairing key: 32 lowercase hex digits.
     static func isKey(_ text: String) -> Bool {
         text.count == 32 && text.allSatisfy { $0.isHexDigit && !$0.isUppercase }

@@ -2,7 +2,9 @@ import SwiftUI
 import UIKit
 
 /// Pair a Mac: scan the QR code in the Mac's Settings > Remote, or paste its link. A failure turns the camera frame
-/// or the field red with a short pill, and Scan or Retry with an ✕.
+/// or the field red with a short pill, and Scan or Retry with an ✕. Once the Mac answers, the camera and the field
+/// go away and the sheet closes a second later, or first asks whether this device syncs the Mac's Synced folder,
+/// while it never answered that.
 struct PairingSheet: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
@@ -13,6 +15,8 @@ struct PairingSheet: View {
     @State private var phase: Phase = .idle
     /// A new scanner for each try, since one hands over a single code.
     @State private var scanAttempt = 0
+    /// The paired Mac has a Synced folder and this device never said whether it syncs.
+    @State private var asksSync = false
     @FocusState private var linkFocused: Bool
 
     enum Source: Equatable { case scan, link }
@@ -20,7 +24,7 @@ struct PairingSheet: View {
     enum Phase: Equatable {
         case idle
         case pairing(Source)
-        case paired(String)
+        case paired(MacInfo)
         case failed(Source, URL?, SongsFailure)
     }
 
@@ -28,28 +32,25 @@ struct PairingSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
-                    scanner
-                    Text("Scan the code in the Mac's Settings > Remote")
-                        .themeFont(14, .medium)
-                        .foregroundStyle(Theme.muted.opacity(0.8))
-                        .multilineTextAlignment(.center)
-                    if case let .failed(.scan, url, failure) = phase {
-                        HStack(spacing: 8) {
-                            Pill(text: failure.text, tint: Theme.redTint, textColor: Theme.redText)
-                                .accessibilityIdentifier("pair-failure")
-                            failureButtons(source: .scan, url: url, failure: failure)
+                    if case let .paired(info) = phase {
+                        Pill(text: "Paired with \(info.name)", tint: Theme.sageTint, textColor: Theme.sageText)
+                            .accessibilityIdentifier("paired")
+                            .padding(.top, 8)
+                        if asksSync { syncQuestion(info) }
+                    } else {
+                        scanner
+                        Text("Scan the code in the Mac's Settings > Remote")
+                            .themeFont(14, .medium)
+                            .foregroundStyle(Theme.muted.opacity(0.8))
+                            .multilineTextAlignment(.center)
+                        if case let .failed(.scan, url, failure) = phase {
+                            HStack(spacing: 8) {
+                                Pill(text: failure.text, tint: Theme.redTint, textColor: Theme.redText)
+                                    .accessibilityIdentifier("pair-failure")
+                                failureButtons(source: .scan, url: url, failure: failure)
+                            }
                         }
-                    }
-                    linkField
-                    if case let .paired(name) = phase {
-                        HStack(spacing: 10) {
-                            Pill(text: "Paired with \(name)", tint: Theme.sageTint, textColor: Theme.sageText)
-                                .accessibilityIdentifier("paired")
-                            Spacer(minLength: 0)
-                            SongsCapsuleButton(title: "Done", tint: SongsPalette.honey, textColor: SongsPalette.honeyInk, height: 36) { dismiss() }
-                        }
-                        .padding(.top, 4)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        linkField
                     }
                 }
                 .padding(.horizontal, 16)
@@ -238,6 +239,48 @@ struct PairingSheet: View {
         }
     }
 
+    // MARK: Sync
+
+    /// Whether this device syncs the Mac's Synced folder, asked once after its first pairing. Either answer can be
+    /// changed later in Settings > Synced folder.
+    private func syncQuestion(_ info: MacInfo) -> some View {
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+        let folder = model.mac?.syncFolderName(of: info) ?? ""
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("Synced folder")
+                    .themeFont(16, .semibold)
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                Pill(text: "\(folder) on \(info.name)")
+                    .lineLimit(1)
+                    .accessibilityIdentifier("pair-sync-folder")
+            }
+            Text("Every song copied to this \(device), changes synced both ways")
+                .themeFont(13)
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                SongsCapsuleButton(title: "Don't sync", tint: Theme.fill, textColor: Theme.ink, height: 40, fill: true) { chooseSync(nil) }
+                    .accessibilityIdentifier("pair-no-sync")
+                SongsCapsuleButton(title: "Sync", systemImage: "arrow.triangle.2.circlepath", tint: SongsPalette.honey,
+                                   textColor: SongsPalette.honeyInk, height: 40, fill: true) { chooseSync(info) }
+                    .accessibilityIdentifier("pair-sync")
+            }
+        }
+        .padding(16)
+        .background(Theme.card, in: .rect(cornerRadius: 22, style: .continuous))
+        .transition(.opacity.combined(with: .move(edge: .bottom)))
+    }
+
+    private func chooseSync(_ info: MacInfo?) {
+        Haptics.tap()
+        model.mac?.setSyncMac(info)
+        state.version += 1
+        dismiss()
+    }
+
     // MARK: Pairing
 
     private func pair(_ text: String, from source: Source) {
@@ -257,7 +300,12 @@ struct PairingSheet: View {
                 state.macFailure = nil
                 state.version += 1
                 Haptics.flip()
-                phase = .paired(info.name)
+                asksSync = !mac.syncDecided && mac.syncFolderName(of: info)?.isEmpty == false
+                phase = .paired(info)
+                guard !asksSync else { return }
+                // The pill shows for a moment, so it's clear which Mac paired before the sheet goes.
+                try? await Task.sleep(for: .seconds(1.2))
+                if case .paired = phase { dismiss() }
             } catch {
                 Haptics.tap()
                 // Pairing fails for a link that isn't Muskey's, a key that changed, or a Mac that doesn't answer.

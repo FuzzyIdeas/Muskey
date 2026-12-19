@@ -314,6 +314,9 @@ protocol MacService: AnyObject {
     var syncMac: MacInfo? { get }
     /// Settings > Synced folder > Mac: the Mac that the next sync runs with, or nil for no sync.
     func setSyncMac(_ mac: MacInfo?)
+    /// This iPhone or iPad answered whether its library syncs: it has a Mac to sync with, or None was picked. Each
+    /// device answers for itself, and nothing syncs before it did.
+    var syncDecided: Bool { get }
     /// A sync that stopped before removing many files, while its reminder shows.
     var syncStop: SyncStop? { get }
     /// Runs the stopped sync again: `remove` removes the files that it named, otherwise they are copied back to the side

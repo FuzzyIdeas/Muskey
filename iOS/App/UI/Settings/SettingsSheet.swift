@@ -7,6 +7,8 @@ struct SettingsSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var pairing = false
+    /// The Mac whose pairing code shows, from the QR button on its row.
+    @State private var sharedMac: MacInfo?
     @State private var touring = false
 
     static let sizeLimits = [5, 10, 25, 50, 100]
@@ -169,6 +171,9 @@ struct SettingsSheet: View {
         .sheet(isPresented: $pairing) {
             PairingSheet(state: state).environment(model).testAnimationsOff()
         }
+        .sheet(item: $sharedMac) { info in
+            PairingCodeSheet(mac: info).environment(model)
+        }
         // From the sheet itself, since the songs face can't show a cover while the sheet is up.
         .fullScreenCover(isPresented: $touring) {
             TourScreen(state: state).environment(model).environment(\.compactText, false).testAnimationsOff()
@@ -197,6 +202,7 @@ struct SettingsSheet: View {
                     let status = current && state.macReminder == .pairAgain ? .refused : mac.status(of: info)
                     SettingsMacRow(info: info, current: current, status: status, syncs: holdsSyncedFolder(info, on: mac),
                                    syncing: mac.syncing, retry: { retry(info, on: mac) }, scan: { Haptics.tap(); pairing = true },
+                                   share: { Haptics.tap(); sharedMac = info },
                                    synced: { state.version += 1 }, select: { state.select(info) })
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                         Button(role: .destructive) { forget(info, from: mac) } label: {
@@ -766,6 +772,8 @@ private struct SettingsMacRow: View {
     var syncing = false
     let retry: () -> Void
     let scan: () -> Void
+    /// Shows the Mac's pairing code, for another iPhone or iPad to scan.
+    var share: () -> Void = {}
     var synced: () -> Void = {}
     let select: () -> Void
     @Environment(AppModel.self) private var model
@@ -774,28 +782,30 @@ private struct SettingsMacRow: View {
     /// Pause on the songs face's pill holds the syncs of the Mac that holds the synced folder, until Resume here or there.
     private var paused: Bool { syncs && SyncActivity.shared.paused != nil }
 
+    /// The name, the status and the buttons on one line while they fit, or else the status under the name, so the
+    /// name is cut short only when even that doesn't fit.
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(stacked: false)
+            row(stacked: true)
+        }
+        .animation(.snappy(duration: 0.25), value: syncFailed)
+    }
+
+    private func row(stacked: Bool) -> some View {
         HStack(spacing: 10) {
             Button(action: select) {
                 HStack(spacing: 10) {
-                    Text(info.name)
-                        .themeFont(16, .semibold)
-                        .foregroundStyle(Theme.ink)
-                        .lineLimit(1)
-                    if current {
-                        Image(systemName: "checkmark")
-                            .symbolFont(13, .bold)
-                            .foregroundStyle(Theme.honeyText)
-                            .accessibilityHidden(true)
-                    }
-                    Spacer(minLength: 6)
-                    // The status keeps its width and the name is cut short instead.
-                    if syncFailed, status == .connected {
-                        SettingsStatus(text: "Sync failed", color: Theme.redText, id: "settings-mac-sync-failed")
-                    } else if paused, status == .connected {
-                        SettingsStatus(text: "Sync paused", id: "settings-mac-sync-paused")
+                    if stacked {
+                        VStack(alignment: .leading, spacing: 3) {
+                            name
+                            statusText
+                        }
+                        Spacer(minLength: 6)
                     } else {
-                        SettingsMacStatus(status: status)
+                        name
+                        Spacer(minLength: 6)
+                        statusText
                     }
                 }
                 .frame(minHeight: 44)
@@ -804,9 +814,48 @@ private struct SettingsMacRow: View {
             .buttonStyle(SongsPressStyle())
             .accessibilityAddTraits(current ? .isSelected : [])
             .accessibilityIdentifier("settings-mac.\(info.name)")
+            // A refused key has no code worth sharing: the Mac changed it.
+            if status != .refused {
+                Button(action: share) {
+                    Image(systemName: "qrcode")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Theme.ink.opacity(0.8))
+                        .frame(width: 30, height: 30)
+                        .background(Theme.fill, in: .circle)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Pairing code")
+                .accessibilityIdentifier("settings-mac-code")
+            }
             action
         }
-        .animation(.snappy(duration: 0.25), value: syncFailed)
+    }
+
+    private var name: some View {
+        HStack(spacing: 10) {
+            Text(info.name)
+                .themeFont(16, .semibold)
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+            if current {
+                Image(systemName: "checkmark")
+                    .symbolFont(13, .bold)
+                    .foregroundStyle(Theme.honeyText)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    /// The status keeps its width and the name is cut short instead.
+    @ViewBuilder private var statusText: some View {
+        if syncFailed, status == .connected {
+            SettingsStatus(text: "Sync failed", color: Theme.redText, id: "settings-mac-sync-failed")
+        } else if paused, status == .connected {
+            SettingsStatus(text: "Sync paused", id: "settings-mac-sync-paused")
+        } else {
+            SettingsMacStatus(status: status)
+        }
     }
 
     @ViewBuilder private var action: some View {

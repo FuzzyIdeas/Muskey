@@ -73,9 +73,21 @@ final class MacLink: MacService {
     /// pairing it again resumes the sync instead of moving it to another Mac.
     private(set) var syncMacID: String?
     var syncMac: MacInfo? { macs.first { $0.id == syncMacID } }
+    /// None was picked for the sync, on this device: no sync runs until a Mac is picked, and the Mac that synced last
+    /// isn't taken again at the next launch.
+    private var syncDeclined = UserDefaults.standard.bool(forKey: "macSyncDeclined")
+    /// Each iPhone and iPad answers for itself whether its library syncs. Until it did, no sync runs on its own, so a
+    /// pairing never fills a device with the Mac's songs that nobody asked for.
+    var syncDecided: Bool { syncMacID != nil || syncDeclined }
 
-    /// Settings > Synced folder > Mac, after its alert: the next sync runs with this Mac, or no sync runs with nil.
+    /// Settings > Synced folder > Mac, after its alert, or the question after a pairing: the next sync runs with this
+    /// Mac, or no sync runs with nil.
     func setSyncMac(_ mac: MacInfo?) {
+        if syncDeclined == (mac != nil) {
+            syncDeclined = mac == nil
+            defaults.set(syncDeclined, forKey: "macSyncDeclined")
+            onChange?()
+        }
         guard mac?.id != syncMacID else { return }
         // A new choice takes the place of a Replace that didn't finish, which stops at its next file.
         if syncReplace != nil { syncTask?.cancel() }
@@ -104,8 +116,9 @@ final class MacLink: MacService {
         return synced.max { $0.1 < $1.1 }?.0
     }
 
-    /// A sync can run: with the picked Mac, or on an iPhone that never synced, with the Mac that is browsed.
-    private var canSync: Bool { syncMac != nil || syncMacID == nil && current != nil }
+    /// A sync can run: with the picked Mac, or on an iPhone that never synced and didn't pick None, with the Mac that
+    /// is browsed.
+    private var canSync: Bool { syncMac != nil || syncMacID == nil && !syncDeclined && current != nil }
 
     /// Where the Mac's songs are heard, picked on Now Playing. It is never saved: every launch starts on the iPhone.
     var output: MacOutput = .iPhone {
@@ -208,7 +221,7 @@ final class MacLink: MacService {
         current = macs.first { $0.id == currentID } ?? macs.first
         if let id = defaults.string(forKey: "macSync") {
             syncMacID = id
-        } else if let id = Self.lastSyncedMac(among: macs) ?? (hasSyncedFolder ? current?.id : nil) {
+        } else if !syncDeclined, let id = Self.lastSyncedMac(among: macs) ?? (hasSyncedFolder ? current?.id : nil) {
             // Before the sync had a Mac of its own, it ran with the Mac that was browsed, which keeps it.
             syncMacID = id
             defaults.set(id, forKey: "macSync")
@@ -1553,6 +1566,8 @@ final class MacLink: MacService {
     private var syncCutShort = false
 
     func sync(manual: Bool) async throws {
+        // Only a device that chose a Mac to sync with syncs on its own.
+        guard manual || syncMacID != nil else { return }
         if manual { SyncActivity.shared.resume() } else if SyncActivity.shared.paused != nil { return }
         if manual { syncManual = true }
         if let syncTask { return try await syncTask.value }
@@ -1628,7 +1643,7 @@ final class MacLink: MacService {
         if let replace = syncReplace { return try await runReplace(replace) }
         var state = SyncState.load()
         // An iPhone that never synced syncs with the Mac that is browsed, which keeps the sync from then on.
-        let first = syncMacID == nil && state.bases.isEmpty ? current : nil
+        let first = syncMacID == nil && !syncDeclined && state.bases.isEmpty ? current : nil
         guard let mac = syncMac ?? first else { throw macs.isEmpty ? Failure.noMac : Failure.noSyncMac }
         // A sync stopped while a share of the copies ended doesn't show.
         try Task.checkCancellation()

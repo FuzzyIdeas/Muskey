@@ -663,8 +663,12 @@ final class MockMac: MacService {
 
     /// The first mock Mac, unless `--no-sync-mac` stands for an iPhone that synced with a Mac that was forgotten.
     private(set) var syncMac: MacInfo?
+    /// `--sync-undecided` stands for an iPhone that hasn't said whether it syncs, as after its first pairing.
+    var syncDecided: Bool { syncMac != nil || declinedSync }
+    private var declinedSync = !ProcessInfo.processInfo.arguments.contains("--sync-undecided")
     func setSyncMac(_ mac: MacInfo?) {
         syncMac = mac
+        declinedSync = mac == nil
         syncReplace = nil
         syncReplaceFailure = nil
         replacing = false
