@@ -37,9 +37,14 @@ enum WebSync {
     static let recordingsName = "Recordings"
     nonisolated(unsafe) static var testRecordingsFolder: URL?
     static var recordingsFolder: URL? {
+        guard let folder else { return testRecordingsFolder }
+        return recordingsFolder(for: folder)
+    }
+
+    /// Where the recordings of `folder` would be kept if it were the synced folder.
+    static func recordingsFolder(for folder: URL) -> URL? {
         if let testRecordingsFolder { return testRecordingsFolder }
         #if os(macOS)
-            guard let folder else { return nil }
             let path = folder.standardizedFileURL.path
             let music = MusicFolderApps.musicFolder
             guard path == music || path.hasPrefix(music + "/") else { return nil }
@@ -270,6 +275,58 @@ enum WebSync {
                            tombstones: state.tombstones.values.sorted { $0.path < $1.path }, held: scan.held.sorted(), moves: state.moves ?? [],
                            features: features)
         }
+    }
+
+    // MARK: Size
+
+    /// A folder's files by their sizes alone, as the iPhone shows them before it asks for a sync.
+    struct Size: Encodable, Sendable {
+        struct File: Encodable, Sendable {
+            let path: String
+            let size: Int64
+        }
+
+        let name: String
+        let bytes: Int64
+        let count: Int
+        /// Each file with its size, when the iPhone asks for them to tell the files that it has already.
+        let files: [File]?
+    }
+
+    /// The files that a first sync of `target`, or of the synced folder for nil, would list, with the recordings that
+    /// the listing adds. Nothing is hashed and the sync state stays as it is, so a folder that may become the synced
+    /// folder is measured the same way.
+    static func size(of target: URL?, files wanted: Bool) throws -> Size {
+        guard let folder = target ?? folder else { throw Failure("No synced folder on the Mac") }
+        guard (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) != nil else { throw Failure("The folder can't be read") }
+        let recordings = recordingsFolder(for: folder)
+        var files = sizes(in: folder, skipping: recordings == nil ? nil : recordingsName)
+        if let recordings, FileManager.default.fileExists(atPath: recordings.path) { files += sizes(in: recordings, prefix: recordingsName) }
+        return Size(name: folder.lastPathComponent, bytes: files.reduce(0) { $0 + $1.size }, count: files.count, files: wanted ? files : nil)
+    }
+
+    /// The regular files that `scan` would list in `folder`, with the same folders skipped.
+    private static func sizes(in folder: URL, prefix: String = "", skipping: String? = nil) -> [Size.File] {
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
+        let root = folder.standardizedFileURL.path
+        guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles, .skipsPackageDescendants])
+        else { return [] }
+        var files: [Size.File] = []
+        while let url = walker.nextObject() as? URL {
+            let inside = String(url.standardizedFileURL.path.dropFirst(root.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard !inside.isEmpty else { continue }
+            if let skipping, inside == skipping {
+                walker.skipDescendants()
+                continue
+            }
+            guard let values = try? url.resourceValues(forKeys: Set(keys)) else { continue }
+            guard values.isRegularFile == true else {
+                if MusicFolderApps.skips(url) { walker.skipDescendants() }
+                continue
+            }
+            files.append(Size.File(path: prefix.isEmpty ? inside : prefix + "/" + inside, size: Int64(values.fileSize ?? 0)))
+        }
+        return files
     }
 
     // MARK: Backup

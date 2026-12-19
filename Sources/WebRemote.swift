@@ -1114,6 +1114,24 @@ struct WebNotes: Encodable {
             } catch {
                 return .text(error.localizedDescription, status: 409)
             }
+        case "api/sync" where reads && id == "size":
+            // The size of the synced folder, or of a folder of the home folder that the iPhone may pick, which the iPhone
+            // shows before it asks for a sync. `files=1` adds each file's path and size.
+            let home = FileManager.default.homeDirectoryForCurrentUser.path
+            let path = request.query["path"].flatMap { $0.isEmpty ? nil : $0 }
+            let files = request.query["files"] == "1"
+            do {
+                return json(try await Self.bounded(20) {
+                    try WebSync.size(of: path.map { try HomeFolders.checkSyncFolder($0, home: home) }, files: files)
+                })
+            } catch {
+                return .text(error.localizedDescription, status: 409)
+            }
+        case "api/sync" where reads && id == "speed":
+            // Bytes that measure the network alone: the iPhone times a few seconds of them before it asks for a sync.
+            let count = min(max(Int(request.query["bytes"] ?? "") ?? 0, 0), Self.speedBytesLimit)
+            return WebResponse(status: 200, headers: [("Content-Type", "application/octet-stream"), ("Cache-Control", "no-store")],
+                               body: .data(Data(count: count)))
         case "api/sync" where request.method == "POST" && id == "folder":
             // The folder picked on the iPhone becomes the Synced folder, as the Two-way sync button makes it in Settings.
             guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let path = body["path"] else {
@@ -1184,6 +1202,9 @@ struct WebNotes: Encodable {
     /// Runs `work` on a thread of its own and gives up after `seconds`. Opening a folder like Documents makes macOS ask
     /// for access on the Mac, and the read waits until someone answers there, so the iPhone gets No access instead of
     /// waiting with it. The read finishes on its thread once the question is answered.
+    /// The most bytes that one speed measurement of `api/sync/speed` gets.
+    nonisolated private static let speedBytesLimit = 32 << 20
+
     nonisolated private static func bounded<T: Sendable>(_ seconds: Double = 8, _ work: @escaping @Sendable () throws -> T) async throws -> T {
         let once = BoundedOnce()
         return try await withCheckedThrowingContinuation { continuation in
