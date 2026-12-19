@@ -30,16 +30,21 @@ final class PadRailState {
     static let inset: CGFloat = 10
 
     /// With mocks, `--rail=trailing,wide,lyrics,more` sets the rail up for a screenshot, and nothing is kept.
+    /// `--rail-anchor=0.5` stands the riffle's front sleeve half way down it, as a drag leaves it.
     private static let mocked = SongsTestProbe.enabled
     private static let key = "padRail."
 
     private init() {
         if Self.mocked {
-            let parts = ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--rail=") }?.dropFirst(7).split(separator: ",") ?? []
+            let arguments = ProcessInfo.processInfo.arguments
+            let parts = arguments.first { $0.hasPrefix("--rail=") }?.dropFirst(7).split(separator: ",") ?? []
             trailing = parts.contains("trailing")
             wide = parts.contains("wide")
             lyrics = parts.contains("lyrics")
             more = parts.contains("more")
+            if let share = arguments.first(where: { $0.hasPrefix("--rail-anchor=") }).flatMap({ Double($0.dropFirst(14)) }) {
+                flow.standAnchor(share)
+            }
         } else {
             let defaults = UserDefaults.standard
             trailing = defaults.bool(forKey: Self.key + "trailing")
@@ -150,10 +155,23 @@ struct PadRail: View {
             Spacer(minLength: 0)
         } else {
             SongsSleeveFlow(albums: albums, shelf: shelf.count, hidden: hidden.count, state: state,
-                            rail: SleeveFlowRail(flow: rail.flow, captions: rail.showsWide))
-                // The sleeves of the stacks reach the ends of the riffle, under a blur.
+                            rail: SleeveFlowRail(flow: rail.flow, captions: rail.showsWide, resize: Self.spring))
+                // The sleeves of the stacks reach the ends of the riffle and fade into the glass there, over the room
+                // that the front sleeve keeps from each end.
+                .mask { Self.ends }
                 .clipShape(.rect(cornerRadius: 18, style: .continuous))
                 .frame(maxHeight: .infinity)
+        }
+    }
+
+    private static var ends: some View {
+        let fade = SleeveFlowLayout.margin
+        return VStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                .frame(height: fade)
+            Color.black
+            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: fade)
         }
     }
 
@@ -353,7 +371,9 @@ private struct PadRailMore: View {
                 .scrollIndicators(.hidden)
                 .frame(maxHeight: 320)
                 .fixedSize(horizontal: false, vertical: true)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                // Shown from the section's top edge down, and hidden back up to it, as the albums below make room or
+                // take it back. Moved in from the top, the rows passed over the switch and the button above them.
+                .transition(.modifier(active: PadRailReveal(shown: 0), identity: PadRailReveal(shown: 1)))
             }
         }
     }
@@ -452,5 +472,31 @@ private struct PadRailMore: View {
         .accessibilityLabel(name)
         .accessibilityValue(muted ? "Not reachable" : spacedCount(count))
         .accessibilityIdentifier("railFolder.\(name)")
+    }
+}
+
+/// The part of Recents and the folders that shows while their section opens or closes: the top `shown` of it, fading
+/// in as it grows.
+private struct PadRailReveal: ViewModifier {
+    let shown: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .clipShape(PadRailRevealShape(shown: shown))
+            .opacity(shown)
+    }
+}
+
+/// The top `shown` of a rectangle, which SwiftUI moves through on every frame of the reveal.
+private struct PadRailRevealShape: Shape {
+    var shown: CGFloat
+
+    var animatableData: CGFloat {
+        get { shown }
+        set { shown = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height * max(shown, 0)))
     }
 }
