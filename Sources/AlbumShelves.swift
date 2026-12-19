@@ -61,6 +61,11 @@ enum AlbumShelfMark: String, Codable, Sendable, CaseIterable {
     /// The menu's icon while the songs differ.
     static let mixedSymbol = "square.dashed"
 
+    /// What the Release menu shows for the songs of a playlist, which can't be changed there: a playlist is neither an
+    /// album, a single nor a live recording, and its songs leave it through Take Out of Playlist.
+    static let playlistSymbol = "music.note.list"
+    static let playlistTitle = "Playlist"
+
     var symbol: String {
         switch self {
         case .album: "square.stack"

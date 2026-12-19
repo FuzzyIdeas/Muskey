@@ -309,7 +309,7 @@ struct TagSheet: View {
             field(.track, row: row)
             field(.artist, row: row)
             field(.album, row: row, trailing: { room in
-                AnyView(TagReleaseMenu(current: editor.draft.release(rows: [row.id], alone: alone, from: editor.shelf), one: true, room: room) { mark in
+                AnyView(TagReleaseMenu(current: editor.draft.release(rows: [row.id], alone: alone, from: editor.shelf), one: true, room: room, playlist: editor.isPlaylist([row.id])) { mark in
                     pickRelease(mark, rows: [row.id], alone: alone, cell: TagCell(row: row.id, field: .album))
                 })
             })
@@ -415,7 +415,7 @@ struct TagSheet: View {
         let alone = editor.draft.rows.count == 1 ? editor.releaseRows(Set(editor.draft.rows.map(\.id))) : []
         return Section {
             albumField(.album, trailing: { room in
-                AnyView(TagReleaseMenu(current: editor.draft.release(alone: alone, from: editor.shelf), one: editor.draft.rows.count == 1, room: room) { mark in
+                AnyView(TagReleaseMenu(current: editor.draft.release(alone: alone, from: editor.shelf), one: editor.draft.rows.count == 1, room: room, playlist: editor.isPlaylist()) { mark in
                     pickRelease(mark, rows: nil, alone: alone, cell: TagCell(row: Self.albumRow, field: .album))
                 })
             })

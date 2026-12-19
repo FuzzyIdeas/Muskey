@@ -11,6 +11,12 @@ enum PlaylistSongs {
         return AlbumNames.kind(of: link) == .youtubePlaylist
     }
 
+    /// The songs are the songs of one playlist: each of them has the same playlist as the link of its album.
+    nonisolated static func arePlaylist(_ albumLinks: [String?]) -> Bool {
+        guard let first = albumLinks.first, let link = first, isPlaylist(link) else { return false }
+        return albumLinks.allSatisfy { $0 == link }
+    }
+
     /// Take Out of Playlist, Add to Playlist, or Move to Playlist, which adds the songs and then moves the originals to
     /// the Trash.
     enum Action: String, Codable, Sendable {

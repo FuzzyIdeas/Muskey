@@ -329,19 +329,45 @@ struct TagOpenInRow: View {
 }
 
 /// The Release menu at the end of the Album field: Album, Single or Live for the songs, with the pick's icon, and its
-/// name while the field has room for it beside the text. Mixed while the songs differ.
+/// name while the field has room for it beside the text. Mixed while the songs differ. The songs of a playlist show
+/// Playlist in its place, which can't be changed.
 struct TagReleaseMenu: View {
     let current: AlbumShelfMark?
     /// The menu acts on one song, so its shelf is named "Single" rather than "Singles".
     let one: Bool
     /// The width beside the field's text, which decides whether the menu's name fits beside its icon.
     var room: CGFloat = .infinity
+    var playlist = false
     let pick: (AlbumShelfMark) -> Void
 
     var body: some View {
+        if playlist { playlistMark } else { menu }
+    }
+
+    /// Playlist, drawn as a value rather than a button since there is nothing to pick.
+    private var playlistMark: some View {
+        let labelled = room >= Self.labelledWidth(one: one) + 8
+        return HStack(spacing: 5) {
+            Image(systemName: AlbumShelfMark.playlistSymbol)
+                .font(.system(size: 12, weight: .semibold))
+            if labelled {
+                Text(AlbumShelfMark.playlistTitle).font(Theme.font(13, .semibold))
+            }
+        }
+        .foregroundStyle(Theme.muted)
+        .padding(.horizontal, labelled ? 10 : 8)
+        .frame(minWidth: 30, minHeight: 28)
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Release")
+        .accessibilityValue(AlbumShelfMark.playlistTitle)
+        .accessibilityIdentifier("album-shelf")
+    }
+
+    private var menu: some View {
         let name = current.map { $0.title(one: one) } ?? "Mixed"
         let labelled = room >= Self.labelledWidth(one: one) + 8
-        Menu {
+        return Menu {
             Picker("Release", selection: Binding(get: { current }, set: { mark in
                 guard let mark else { return }
                 Haptics.tap()
@@ -376,7 +402,7 @@ struct TagReleaseMenu: View {
     /// The menu's width with its name, for the widest name it can show.
     static func labelledWidth(one: Bool) -> CGFloat {
         let font = UIFont.systemFont(ofSize: 13, weight: .semibold).rounded
-        let widest = ["Album", "Live", "Mixed", one ? "Single" : "Singles"].map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 40
+        let widest = ["Album", "Live", "Mixed", AlbumShelfMark.playlistTitle, one ? "Single" : "Singles"].map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 40
         return 20 + 14 + 5 + widest.rounded(.up)
     }
 }

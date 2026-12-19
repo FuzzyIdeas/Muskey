@@ -24,6 +24,22 @@ final class PlaylistSongsMenuTests: SongsFaceTestCase {
         XCTAssertTrue(poll(2) { !count.exists })
     }
 
+    /// A song of a playlist shows Playlist where the Release menu goes, as a value that can't be changed, and a song of
+    /// an album keeps the menu.
+    func testASongOfAPlaylistShowsPlaylistForItsRelease() {
+        launch("songs", ["--playlist-sync=off", "--album-view=grid"])
+        openAlbum("Road Trip")
+        reveal(app.buttons["album.Open Road"]).press(forDuration: 0.8)
+        let edit = app.buttons["Edit Song"]
+        XCTAssertTrue(edit.appears(within: 3))
+        edit.tap()
+        let release = app.descendants(matching: .any)["album-shelf"]
+        XCTAssertTrue(release.appears(within: 5))
+        XCTAssertEqual(release.value as? String, "Playlist")
+        XCTAssertFalse(app.buttons["album-shelf"].exists, "Playlist can't be changed, so it isn't a button")
+        shot("playlist-release")
+    }
+
     /// An album that isn't a playlist offers no Take Out of Playlist, in the menu or in the bar of Select, which has Add
     /// to Playlist and Move to Playlist.
     func testAnAlbumThatIsntAPlaylistHasNoTakeOut() {

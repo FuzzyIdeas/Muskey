@@ -1716,6 +1716,8 @@ struct WebNotes: Encodable {
 
         let songs: [Song]
         let canUndo: Bool
+        /// The songs are the songs of one playlist, whose Release menu shows Playlist and can't be changed.
+        var playlist: Bool? = nil
         /// Every song of the album that the songs belong to, in track order, when they are several songs of one album
         /// in one folder. The web remote's track order numbers the whole album.
         var album: [Song]?
@@ -1861,6 +1863,8 @@ struct WebNotes: Encodable {
             }
         }
         var answer = WebTags(songs: songs, canUndo: await TagEdit.canUndo)
+        let read = songs.compactMap(\.tags)
+        if !read.isEmpty, PlaylistSongs.arePlaylist(read.map(\.albumLink)) { answer.playlist = true }
         answer.album = await albumSongs(of: songs, files: files)
         return answer
     }

@@ -299,7 +299,7 @@ struct PadTagTable: View {
     private var releaseMenu: some View {
         let ids = shelfRows
         let alone = editor.releaseRows(ids)
-        return TagReleaseMenu(current: ids.isEmpty ? nil : editor.draft.release(rows: ids, alone: alone, from: editor.shelf), one: ids.count == 1, room: 0) { mark in
+        return TagReleaseMenu(current: ids.isEmpty ? nil : editor.draft.release(rows: ids, alone: alone, from: editor.shelf), one: ids.count == 1, room: 0, playlist: editor.isPlaylist(ids.isEmpty ? nil : ids)) { mark in
             finishEditing(moving: 0)
             guard !ids.isEmpty else { return }
             if let id = editor.draft.pickRelease(mark, rows: ids, alone: alone, from: editor.shelf) {

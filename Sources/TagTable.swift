@@ -795,7 +795,10 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
 
     /// The songs that the Release menu in the Album field acts on: Single, Live or Album marks for the only song of an
     /// album, or Singles and Live as the album of the others.
-    var offersRelease: Bool { !releaseRows.isEmpty || !shelfRows.isEmpty }
+    var offersRelease: Bool { !playlist && (!releaseRows.isEmpty || !shelfRows.isEmpty) }
+
+    /// The songs are the songs of one playlist, whose Release menu shows Playlist and can't be changed.
+    var playlist: Bool { from == nil && PlaylistSongs.arePlaylist(rows.map(\.original.albumLink)) }
 
     /// The menu acts on one song, so its shelf is named "Single" rather than "Singles".
     var releaseOfOne: Bool { (releaseRows.isEmpty ? shelfRows : releaseRows).count == 1 }
@@ -816,6 +819,7 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
     /// True when that field opened.
     @discardableResult
     func pickRelease(_ mark: AlbumShelfMark) -> Bool {
+        guard !playlist else { return false }
         if !releaseRows.isEmpty {
             setRelease(mark)
             return false

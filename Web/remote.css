@@ -1511,6 +1511,7 @@ html[data-song-title="cover"] .repeat-badge { top: 73%; }
 .tag-release .icon { width: 13px; height: 13px; }
 .tag-release.bare { padding: 0; width: 30px; justify-content: center; }
 .tag-release.bare .tag-release-name { display: none; }
+.tag-release.fixed { background: none; padding: 0 4px; }
 .tag-release[aria-expanded="true"] { background: var(--fill-2); color: var(--ink); }
 /* The menus open in the top layer, so the rounded block of the fields doesn't cut them off. */
 .menu.tag-release-menu, .menu.tag-suggest-menu { position: fixed; inset: auto; bottom: auto; left: auto; margin: 0; min-width: 190px; color: var(--ink); }

@@ -882,7 +882,7 @@
             block.append(line);
         }
         const only = songs.length === 1 ? songs[0] : null;
-        if (albumRow) albumRow.append(...tagReleaseMenu(current, albumRow, songs, only));
+        if (albumRow) albumRow.append(...(answer.playlist ? [tagPlaylistMark()] : tagReleaseMenu(current, albumRow, songs, only)));
         if (only && (await canCleanTags()) && tagForm === current) {
             const input = (name) => block.querySelector(`input.tag-field[name="${name}"]`);
             for (const name of ["title", "artist"]) {
@@ -1386,6 +1386,22 @@
         // The suggested values arrive later, and take room from the name.
         row.redraw = draw;
         return [button, menu];
+    }
+
+    /**
+     * Playlist in the place of the Release menu, for the songs of a playlist. It can't be changed, so it shows as a value
+     * rather than a button: a playlist is neither an album, a single nor a live recording.
+     */
+    function tagPlaylistMark() {
+        const mark = document.createElement("span");
+        mark.className = "tag-release fixed";
+        mark.id = "album-shelf";
+        mark.setAttribute("aria-label", "Release: Playlist");
+        const name = document.createElement("span");
+        name.className = "tag-release-name";
+        name.textContent = "Playlist";
+        mark.append(icon("music.note.list"), name);
+        return mark;
     }
 
     const tagSources = { fileName: "File name", page: "Web page", noiseblend: "Noiseblend", model: "Apple Intelligence", cleaned: "Cleaned title" };

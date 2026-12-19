@@ -500,6 +500,14 @@ final class TagEditor: Identifiable {
     }
 
     var isAlbum: Bool { mode != .song }
+
+    /// The songs of `ids` (every song for nil) are the songs of one playlist, whose Release menu shows Playlist. The
+    /// library's links decide it, as they decide which albums are playlists, since a file that can't be read has none.
+    func isPlaylist(_ ids: Set<String>? = nil) -> Bool {
+        guard shelf == nil else { return false }
+        let picked = ids.map { ids in songs.filter { ids.contains($0.id) } } ?? songs
+        return PlaylistSongs.arePlaylist(picked.map(\.albumSourceLink))
+    }
     /// Rows can be dragged into a new order, which numbers them 1…n.
     var reorders: Bool { shelf == nil }
     var row: TagRow? { draft.rows.indices.contains(current) ? draft.rows[current] : nil }
