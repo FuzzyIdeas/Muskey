@@ -38,9 +38,9 @@ enum RecordingText {
         return text
     }
 
-    /// "4 · 7:49": how many recordings, and their length together.
+    /// "4 · 7:49" or "31 · 11h 9m": how many recordings, and their length together.
     static func count(_ recordings: [StudioRecording]) -> String {
-        "\(spacedCount(recordings.count)) · " + timeText(recordings.reduce(0) { $0 + max(0, $1.duration) })
+        "\(spacedCount(recordings.count)) · " + ListLength.short(recordings.reduce(0) { $0 + max(0, $1.duration) })
     }
 
     private static let weekday: DateFormatter = {

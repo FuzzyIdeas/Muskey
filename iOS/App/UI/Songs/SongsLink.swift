@@ -608,23 +608,11 @@ private struct SongsLinkListHeader: View {
         return Int((durations.reduce(0, +) / 60).rounded())
     }
 
-    /// `47 minutes` or `1 hour 5 minutes`.
-    private var length: String? {
-        guard let minutes else { return nil }
-        let hours = minutes / 60, rest = minutes % 60
-        let restText = rest == 1 ? "1 minute" : "\(rest) minutes"
-        guard hours > 0 else { return restText }
-        let hoursText = hours == 1 ? "1 hour" : "\(hours) hours"
-        return rest == 0 ? hoursText : "\(hoursText) \(restText)"
-    }
+    /// `47 minutes`, `1 hour 5 minutes` or `2 days 3 hours`.
+    private var length: String? { minutes.map(ListLength.words(minutes:)) }
 
-    /// `47m` or `1h 5m`.
-    private var shortLength: String? {
-        guard let minutes else { return nil }
-        let hours = minutes / 60, rest = minutes % 60
-        guard hours > 0 else { return "\(rest)m" }
-        return rest == 0 ? "\(hours)h" : "\(hours)h \(rest)m"
-    }
+    /// `47m`, `1h 5m` or `2d 3h`.
+    private var shortLength: String? { minutes.map(ListLength.abbreviated(minutes:)) }
 
     /// Play all, or its progress, or Retry and an ✕ after it failed. The views go straight into the line of buttons.
     @ViewBuilder private func playControls(job: LinkJob?, failed: Bool) -> some View {

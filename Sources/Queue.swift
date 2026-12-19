@@ -217,8 +217,8 @@ struct QueueView: View {
     }
 
     private var summary: String {
-        let minutes = Int((total / 60).rounded())
-        return "\(songs.count) song\(songs.count == 1 ? "" : "s")" + (total > 0 ? " · \(minutes) min" : "")
+        // `12 songs · 47 minutes`, or `300 songs · 18 hours 4 minutes` for a long playlist.
+        return "\(songs.count) song\(songs.count == 1 ? "" : "s")" + (total > 0 ? " · \(ListLength.words(minutes: ListLength.minutes(total)))" : "")
     }
 
     private var list: some View {

@@ -949,6 +949,7 @@ enum PitchSelfTest {
         report(ReplayGain.selfTest(), "loudness         EBU sines at -23 and -33 LUFS, silence gated, gains")
         report(AnalysisTags.selfTest(), "analysis tags    key names, Camelot and Open Key codes")
         SmartShuffle.selfTest(report: report)
+        ListLength.selfTest(report: report)
         LinkDetailsSelfTest.run(report: report)
         AlbumAddSelfTest.run(report: report)
         SourceLinksSelfTest.run(report: report)

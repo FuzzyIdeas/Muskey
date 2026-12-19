@@ -10,6 +10,13 @@ final class PlaybackOrderTests: XCTestCase {
         XCTAssertEqual(failures, [])
     }
 
+    /// A long album or playlist reads in hours and days, not in thousands of minutes.
+    func testListLengths() {
+        var failures: [String] = []
+        ListLength.selfTest { ok, line in if !ok { failures.append(line) } }
+        XCTAssertEqual(failures, [])
+    }
+
     func testLoudnessMeterMatchesEBUSines() {
         XCTAssertTrue(ReplayGain.selfTest())
     }

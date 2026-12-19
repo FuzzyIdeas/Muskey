@@ -7338,20 +7338,27 @@
         return Math.round(entries.reduce((sum, entry) => sum + entry.duration, 0) / 60);
     }
 
-    /** `47 minutes` or `1 hour 5 minutes`. */
-    function lengthText(all) {
-        const hours = Math.floor(all / 60);
-        const minutes = all % 60;
-        const minutesText = minutes === 1 ? "1 minute" : `${minutes} minutes`;
-        if (!hours) return minutesText;
-        const hoursText = hours === 1 ? "1 hour" : `${hours} hours`;
-        return minutes ? `${hoursText} ${minutesText}` : hoursText;
+    /** Days, hours and minutes of a length in minutes. From a day up, the minutes are rounded into the hours, as
+     * ListLength does on the Mac and the iPhone. */
+    function lengthParts(all) {
+        if (all < 24 * 60) return { days: 0, hours: Math.floor(all / 60), minutes: all % 60 };
+        const hours = Math.round(all / 60);
+        return { days: Math.floor(hours / 24), hours: hours % 24, minutes: 0 };
     }
 
-    /** `47m` or `1h 5m`. */
+    /** `47 minutes`, `1 hour 5 minutes` or `2 days 3 hours`. */
+    function lengthText(all) {
+        const { days, hours, minutes } = lengthParts(all);
+        const count = (n, unit) => (n === 1 ? `1 ${unit}` : `${n} ${unit}s`);
+        if (days) return hours ? `${count(days, "day")} ${count(hours, "hour")}` : count(days, "day");
+        if (!hours) return count(minutes, "minute");
+        return minutes ? `${count(hours, "hour")} ${count(minutes, "minute")}` : count(hours, "hour");
+    }
+
+    /** `47m`, `1h 5m` or `2d 3h`. */
     function shortLength(all) {
-        const hours = Math.floor(all / 60);
-        const minutes = all % 60;
+        const { days, hours, minutes } = lengthParts(all);
+        if (days) return hours ? `${days}d ${hours}h` : `${days}d`;
         if (!hours) return `${minutes}m`;
         return minutes ? `${hours}h ${minutes}m` : `${hours}h`;
     }

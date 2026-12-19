@@ -112,6 +112,9 @@ targets:
         group: Mac
       - path: ../Sources/SmartShuffle.swift
         group: Mac
+      # The length of an album or a playlist in hours and days, the same as on the Mac.
+      - path: ../Sources/ListLength.swift
+        group: Mac
       - path: ../Sources/ArtistGenres.swift
         group: Mac
       - path: ../Sources/ArtistPicture.swift
