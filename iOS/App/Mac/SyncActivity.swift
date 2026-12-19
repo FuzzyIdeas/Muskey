@@ -61,6 +61,27 @@ struct SyncProgress: Equatable, Sendable {
         failure = nil
     }
 
+    // MARK: Pause
+
+    /// The run that Pause stopped, which the pill keeps showing with Resume. The syncs that run after a change or on a
+    /// schedule wait while it is set, and any sync that a person starts resumes.
+    private(set) var paused: Run?
+    /// Resume was pressed: the paused run stays on the pill until the next run begins, which shows from its start, so
+    /// the pill doesn't go away while the folders are compared again.
+    @ObservationIgnored private(set) var resuming = false
+
+    /// Pause on the pill: keeps the run as it is now, and the caller stops it.
+    func pause() {
+        guard let shown = live ?? run else { return }
+        paused = shown
+        resuming = false
+        failure = nil
+    }
+
+    func resume() {
+        if paused != nil { resuming = true }
+    }
+
     // MARK: Large
 
     nonisolated static let largeFiles = 20
@@ -105,7 +126,10 @@ struct SyncProgress: Equatable, Sendable {
     func begin(mac: String, first: Bool, now: Date = Date(), onExpire: @escaping @MainActor () -> Void) {
         reset()
         self.onExpire = onExpire
-        live = Run(mac: mac, first: first, done: 0, total: 0, bytesDone: 0, bytesTotal: 0, large: false, background: false, started: now)
+        let resumed = resuming
+        resuming = false
+        if paused != nil { paused = nil }
+        live = Run(mac: mac, first: first, done: 0, total: 0, bytesDone: 0, bytesTotal: 0, large: resumed, background: false, started: now)
         refresh(force: true)
         largeTimer = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(Self.largeAfter))
@@ -152,6 +176,14 @@ struct SyncProgress: Equatable, Sendable {
         let failedFiles = progress.failed
         endBackground(success: error == nil && !stopped)
         reset()
+        // The sync that Resume started ended before it began, as when the Mac can't be reached: the pause ends, and a
+        // failure shows in its place.
+        if ended == nil, resuming, let held = paused {
+            paused = nil
+            resuming = false
+            if let error, let text = Self.failureText(error, mac: held.mac, failedFiles: 0) { failure = text }
+            return
+        }
         guard !stopped else { return }
         guard let error else {
             failure = nil
@@ -323,6 +355,8 @@ struct SyncProgress: Equatable, Sendable {
         live = run
         self.run = run
         self.failure = failure
+        paused = nil
+        resuming = false
     }
 }
 

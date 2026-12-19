@@ -4,12 +4,15 @@ import SwiftUI
 /// iOS closed the app: the first one in a glass capsule, with a ring of the part done around its record or its symbol,
 /// its name, the step and how far it got, and its Stop, Resume or Retry. While more than one runs, a count sits on the
 /// ring, and a tap opens the list of all of them. With one, a tap goes where the work came from: the song's player, the
-/// add's link, the album, or Settings.
+/// add's link, the album, or Settings. The library sync has nowhere to go, so a tap opens it in place, with how far it
+/// got and its Pause.
 struct SongsWorkPill: View {
     let state: SongsState
     let glass: Namespace.ID
     @Environment(AppModel.self) private var model
-    @State private var listOpen = false
+    @State private var open = false
+    /// The popover shows the library sync rather than the list. A row of the list swaps it in, in the same popover.
+    @State private var syncShown = false
 
     static func shows(_ model: AppModel, _ state: SongsState) -> Bool {
         !SongsWork.pill(model, state).isEmpty
@@ -21,7 +24,12 @@ struct SongsWorkPill: View {
             SongsWorkRow(work: lead, count: items.count, state: state) {
                 if items.count > 1 {
                     Haptics.tap()
-                    listOpen = true
+                    syncShown = false
+                    open = true
+                } else if lead.kind == .sync {
+                    Haptics.tap()
+                    syncShown = true
+                    open = true
                 } else {
                     SongsWorkActions.open(lead, model: model, state: state)
                 }
@@ -34,11 +42,27 @@ struct SongsWorkPill: View {
             // A sideways swipe takes the pill away: failures are dismissed, and the work that runs keeps running out
             // of sight, in its own screen and under Add a Link.
             .swipeAway { SongsWorkActions.sweep(items, model: model, state: state) }
-            .popover(isPresented: $listOpen, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                SongsWorkList(state: state) { listOpen = false }
-                    .presentationCompactAdaptation(.popover)
+            .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                Group {
+                    if syncShown {
+                        SongsSyncCard(state: state) { open = false }
+                    } else {
+                        SongsWorkList(state: state) { work in
+                            if work.kind == .sync {
+                                syncShown = true
+                            } else {
+                                open = false
+                                SongsWorkActions.open(work, model: model, state: state)
+                            }
+                        }
+                    }
+                }
+                .presentationCompactAdaptation(.popover)
             }
-            .onChange(of: items.count) { _, count in if count < 2 { listOpen = false } }
+            .onChange(of: items.map(\.kind)) { _, kinds in
+                if !syncShown, kinds.count < 2 { open = false }
+                if syncShown, !kinds.contains(.sync) { open = false }
+            }
         }
     }
 }
@@ -46,7 +70,7 @@ struct SongsWorkPill: View {
 /// Every long operation, one row each with its own button, from the pill's tap while more than one runs.
 struct SongsWorkList: View {
     let state: SongsState
-    let close: () -> Void
+    let tapped: (SongsWork) -> Void
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -54,8 +78,7 @@ struct SongsWorkList: View {
         VStack(spacing: 4) {
             ForEach(items) { work in
                 SongsWorkRow(work: work, count: 1, state: state) {
-                    close()
-                    SongsWorkActions.open(work, model: model, state: state)
+                    tapped(work)
                 }
                 .padding(.horizontal, 8)
                 .frame(height: 52)
@@ -80,7 +103,7 @@ struct SongsWorkRow: View {
         HStack(spacing: 10) {
             Button(action: tap) {
                 HStack(spacing: 10) {
-                    disc
+                    SongsWorkDisc(work: work, count: count)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(work.title)
                             .themeFont(15, .bold)
@@ -100,15 +123,99 @@ struct SongsWorkRow: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel(count > 1 ? "\(work.title), and \(count - 1) more" : work.title)
             .accessibilityValue(work.line)
-            .accessibilityIdentifier(count > 1 ? "work-pill" : "work-\(identifier)")
+            .accessibilityIdentifier(count > 1 ? "work-pill" : "work-\(work.identifier)")
             control
         }
         .contextMenu { SongsWorkActions.menu(work, model: model, state: state) }
     }
 
-    /// The song's record, the pasted list's cover or the work's symbol, inside a ring of the part done: honey while it
-    /// runs, dimmed while it is paused, red after a failure, and a quarter that turns while the part done isn't known.
-    private var disc: some View {
+    @ViewBuilder private var control: some View {
+        switch work.control {
+        case .none:
+            EmptyView()
+        case .stop:
+            glyphButton("stop.fill", label: SongsWorkActions.stopTitle(work), id: "stop") { SongsWorkActions.stop(work, model: model, state: state) }
+        case .pause:
+            glyphButton("pause.fill", label: "Pause syncing", id: "pause") { SongsWorkActions.pause(work, model: model, state: state) }
+        case let .albumStop(finished):
+            Menu {
+                Button("Keep currently downloaded songs (\(spacedCount(finished)))") { state.endAlbum(keep: true) }
+                    .disabled(finished == 0)
+                Button("Delete downloaded songs", role: .destructive) { state.endAlbum(keep: false) }
+            } label: {
+                SongsWorkGlyph(symbol: "stop.fill")
+            }
+            .accessibilityLabel("Stop adding the album")
+            .accessibilityIdentifier("work-\(work.identifier)-stop")
+        case .resume:
+            capsule("Resume", symbol: "play.fill", ink: Theme.honeyText, tint: Theme.honeyTint) {
+                SongsWorkActions.resume(work, model: model, state: state)
+            }
+        case .retry:
+            capsule("Retry", symbol: "arrow.clockwise", ink: Theme.redText, tint: Theme.redTint) {
+                SongsWorkActions.retry(work, model: model, state: state)
+            }
+        }
+    }
+
+    private func glyphButton(_ symbol: String, label: String, id: String, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            Haptics.tick()
+        } label: {
+            SongsWorkGlyph(symbol: symbol)
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("work-\(work.identifier)-\(id)")
+    }
+
+    private func capsule(_ title: String, symbol: String, ink: Color, tint: Color, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            Haptics.tick()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10, weight: .bold))
+                Text(title)
+                    .themeFont(13, .bold)
+            }
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(ink)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(tint, in: .capsule)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityIdentifier("work-\(work.identifier)-\(title.lowercased())")
+    }
+}
+
+/// The round button at the end of a work's row, like Stop.
+struct SongsWorkGlyph: View {
+    let symbol: String
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(Theme.ink)
+            .frame(width: 32, height: 32)
+            .background(Theme.fill, in: .circle)
+            .contentShape(.circle)
+    }
+}
+
+/// The song's record, the pasted list's cover or the work's symbol, inside a ring of the part done: honey while it
+/// runs, dimmed while it is paused, red after a failure, and a quarter that turns while the part done isn't known.
+/// `count` above 1 puts the number of operations on the ring, for the pill.
+struct SongsWorkDisc: View {
+    let work: SongsWork
+    var count = 1
+
+    var body: some View {
         ZStack {
             Circle().stroke(Theme.fill, lineWidth: 2.5)
             if work.failed {
@@ -163,80 +270,12 @@ struct SongsWorkRow: View {
             .frame(width: 30, height: 30)
             .background(Theme.fill, in: .circle)
     }
+}
 
-    @ViewBuilder private var control: some View {
-        switch work.control {
-        case .none:
-            EmptyView()
-        case .stop:
-            stopButton { SongsWorkActions.stop(work, model: model, state: state) }
-        case let .albumStop(finished):
-            Menu {
-                Button("Keep currently downloaded songs (\(spacedCount(finished)))") { state.endAlbum(keep: true) }
-                    .disabled(finished == 0)
-                Button("Delete downloaded songs", role: .destructive) { state.endAlbum(keep: false) }
-            } label: {
-                stopGlyph
-            }
-            .accessibilityLabel("Stop adding the album")
-            .accessibilityIdentifier("work-\(identifier)-stop")
-        case .resume:
-            capsule("Resume", symbol: "play.fill", ink: Theme.honeyText, tint: Theme.honeyTint) {
-                SongsWorkActions.resume(work, model: model, state: state)
-            }
-        case .retry:
-            capsule("Retry", symbol: "arrow.clockwise", ink: Theme.redText, tint: Theme.redTint) {
-                SongsWorkActions.retry(work, model: model, state: state)
-            }
-        }
-    }
-
-    private var stopGlyph: some View {
-        Image(systemName: "stop.fill")
-            .font(.system(size: 11, weight: .bold))
-            .foregroundStyle(Theme.ink)
-            .frame(width: 32, height: 32)
-            .background(Theme.fill, in: .circle)
-            .contentShape(.circle)
-    }
-
-    private func stopButton(action: @escaping () -> Void) -> some View {
-        Button {
-            action()
-            Haptics.tick()
-        } label: {
-            stopGlyph
-        }
-        .buttonStyle(PressStyle())
-        .accessibilityLabel(SongsWorkActions.stopTitle(work))
-        .accessibilityIdentifier("work-\(identifier)-stop")
-    }
-
-    private func capsule(_ title: String, symbol: String, ink: Color, tint: Color, action: @escaping () -> Void) -> some View {
-        Button {
-            action()
-            Haptics.tick()
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: symbol)
-                    .font(.system(size: 10, weight: .bold))
-                Text(title)
-                    .themeFont(13, .bold)
-            }
-            .lineLimit(1)
-            .fixedSize()
-            .foregroundStyle(ink)
-            .padding(.horizontal, 10)
-            .frame(height: 30)
-            .background(tint, in: .capsule)
-            .contentShape(.capsule)
-        }
-        .buttonStyle(PressStyle())
-        .accessibilityIdentifier("work-\(identifier)-\(title.lowercased())")
-    }
-
-    private var identifier: String {
-        switch work.kind {
+extension SongsWork {
+    /// The part of the accessibility identifiers of the work's row and buttons that names the kind of work.
+    var identifier: String {
+        switch kind {
         case .separation: "separation"
         case .album: "album"
         case .song: "song"
@@ -303,10 +342,25 @@ enum SongsWorkActions {
         }
     }
 
+    /// Stops the library sync and holds the next ones until Resume. The files copied so far stay, and Resume goes on
+    /// from there.
+    static func pause(_ work: SongsWork, model: AppModel, state: SongsState) {
+        guard work.kind == .sync else { return }
+        SyncActivity.shared.pause()
+        model.mac?.stopSync()
+    }
+
     static func resume(_ work: SongsWork, model: AppModel, state: SongsState) {
         switch work.kind {
         case .separation: model.accurate.resume()
         case .album: addAgain(state)
+        case .sync:
+            SyncActivity.shared.resume()
+            Task {
+                try? await model.mac?.sync(manual: true)
+                // A Resume right after Pause waits for the stopped sync to end, which doesn't start a new one.
+                if SyncActivity.shared.resuming { try? await model.mac?.sync(manual: true) }
+            }
         default: break
         }
     }
@@ -365,6 +419,7 @@ enum SongsWorkActions {
         }
         switch work.control {
         case .stop: Button(stopTitle(work), systemImage: "stop.fill") { stop(work, model: model, state: state) }
+        case .pause: Button("Pause syncing", systemImage: "pause.fill") { pause(work, model: model, state: state) }
         case .resume: Button("Resume", systemImage: "play.fill") { resume(work, model: model, state: state) }
         case .retry: Button("Retry", systemImage: "arrow.clockwise") { retry(work, model: model, state: state) }
         case .albumStop, .none: EmptyView()

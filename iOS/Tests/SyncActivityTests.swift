@@ -54,4 +54,33 @@ final class SyncActivityTests: XCTestCase {
         activity.end(nil, manual: false)
         XCTAssertNil(activity.failure)
     }
+
+    func testPauseKeepsTheRunUntilTheResumedSyncBegins() {
+        let activity = SyncActivity.shared
+        activity.mock(nil)
+        activity.begin(mac: "Studio Mac", first: false) {}
+        activity.update(SyncProgress(total: 480, bytesTotal: 480, done: 120, bytesDone: 120))
+        activity.pause()
+        activity.stop()
+        activity.end(CancellationError(), manual: false)
+        XCTAssertNil(activity.run)
+        XCTAssertEqual(activity.paused?.done, 120, "the pill keeps the paused run")
+        XCTAssertNil(activity.failure)
+
+        activity.resume()
+        XCTAssertNotNil(activity.paused, "the paused run shows until the next run begins")
+        activity.begin(mac: "Studio Mac", first: false) {}
+        XCTAssertNil(activity.paused)
+        XCTAssertEqual(activity.run?.large, true, "a resumed sync shows while the folders are compared")
+        activity.end(nil, manual: true)
+
+        activity.begin(mac: "Studio Mac", first: false) {}
+        activity.pause()
+        activity.stop()
+        activity.end(CancellationError(), manual: false)
+        activity.resume()
+        activity.end(URLError(.timedOut), manual: true)
+        XCTAssertNil(activity.paused, "a resumed sync that fails before it begins ends the pause")
+        XCTAssertEqual(activity.failure, "Studio Mac can't be reached")
+    }
 }

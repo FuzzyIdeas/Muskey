@@ -600,6 +600,7 @@ final class MockMac: MacService {
     }()
 
     func sync(manual: Bool) async throws {
+        if manual { SyncActivity.shared.resume() } else if SyncActivity.shared.paused != nil { return }
         if let simulatedSync { return try await simulatedSync.value }
         syncing = true
         onChange?()

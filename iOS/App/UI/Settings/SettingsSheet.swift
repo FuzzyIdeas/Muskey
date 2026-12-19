@@ -760,6 +760,9 @@ private struct SettingsMacRow: View {
     @Environment(AppModel.self) private var model
     @State private var syncFailed = false
 
+    /// Pause on the songs face's pill holds the syncs of the Mac that holds the synced folder, until Resume here or there.
+    private var paused: Bool { syncs && SyncActivity.shared.paused != nil }
+
     var body: some View {
         HStack(spacing: 10) {
             Button(action: select) {
@@ -778,6 +781,8 @@ private struct SettingsMacRow: View {
                     // The status keeps its width and the name is cut short instead.
                     if syncFailed, status == .connected {
                         SettingsStatus(text: "Sync failed", color: Theme.redText, id: "settings-mac-sync-failed")
+                    } else if paused, status == .connected {
+                        SettingsStatus(text: "Sync paused", id: "settings-mac-sync-paused")
                     } else {
                         SettingsMacStatus(status: status)
                     }
@@ -807,6 +812,9 @@ private struct SettingsMacRow: View {
                 if syncFailed, !syncing {
                     SettingsRetryButton(action: sync)
                         .accessibilityIdentifier("settings-mac-sync-retry")
+                } else if paused, !syncing {
+                    SongsCapsuleButton(title: "Resume", systemImage: "play.fill", tint: Theme.honeyTint, textColor: Theme.honeyText, action: sync)
+                        .accessibilityIdentifier("settings-mac-sync-resume")
                 } else {
                     syncButton
                 }

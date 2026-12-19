@@ -1553,6 +1553,7 @@ final class MacLink: MacService {
     private var syncCutShort = false
 
     func sync(manual: Bool) async throws {
+        if manual { SyncActivity.shared.resume() } else if SyncActivity.shared.paused != nil { return }
         if manual { syncManual = true }
         if let syncTask { return try await syncTask.value }
         let task = Task {

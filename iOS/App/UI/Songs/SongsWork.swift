@@ -29,6 +29,8 @@ struct SongsWork: Identifiable, Equatable {
     enum Control: Equatable {
         case none
         case stop
+        /// The library sync's Pause, which holds the syncs until Resume.
+        case pause
         /// The album add's Stop, a menu with Keep and Delete.
         case albumStop(finished: Int)
         case resume
@@ -59,9 +61,11 @@ struct SongsWork: Identifiable, Equatable {
     struct Swept: Hashable {
         let kind: Kind
         let failed: Bool
+        /// A paused sync that was swept away doesn't hide the sync once it runs again.
+        var paused = false
     }
 
-    var swept: Swept { Swept(kind: kind, failed: failed) }
+    var swept: Swept { Swept(kind: kind, failed: failed, paused: paused) }
 
     /// The work in the songs face's pill: all of it, less what a swipe hid.
     @MainActor static func pill(_ model: AppModel, _ state: SongsState) -> [SongsWork] {
@@ -183,14 +187,30 @@ struct SongsWork: Identifiable, Equatable {
         let activity = SyncActivity.shared
         if let run = activity.run {
             guard run.large else { return nil }
-            let progress = run.bytesTotal > 0 ? Double(run.bytesDone) / Double(run.bytesTotal) : run.total > 0 ? Double(run.done) / Double(run.total) : nil
-            let line = run.total > 0 ? "Syncing with \(run.mac) · \(spacedCount(run.done)) of \(spacedCount(run.total)) files" : "Comparing folders with \(run.mac)"
-            return SongsWork(kind: .sync, title: "Synced folder", line: line,
-                             progress: run.total > 0 ? progress : nil, control: .stop, symbol: "arrow.triangle.2.circlepath")
+            let line = run.total > 0 ? "\(run.mac) · \(syncFiles(run)) files" : "\(run.mac) · Comparing folders"
+            return SongsWork(kind: .sync, title: syncTitle, line: line, progress: syncProgress(run), control: .pause, symbol: syncSymbol)
+        }
+        if let run = activity.paused {
+            let line = run.total > 0 ? "Paused · \(syncFiles(run)) files" : "Paused"
+            return SongsWork(kind: .sync, title: syncTitle, line: line, progress: syncProgress(run), paused: true, control: .resume,
+                             symbol: syncSymbol)
         }
         guard let failure = activity.failure else { return nil }
-        return SongsWork(kind: .sync, title: "Synced folder", line: failure, failed: true, control: .retry, symbol: "arrow.triangle.2.circlepath",
-                         dismissable: true)
+        return SongsWork(kind: .sync, title: syncTitle, line: failure, failed: true, control: .retry, symbol: syncSymbol, dismissable: true)
+    }
+
+    static let syncTitle = "Syncing library"
+    static let syncSymbol = "arrow.triangle.2.circlepath"
+
+    /// `120 of 480`, the files of the sync's plan that are done.
+    static func syncFiles(_ run: SyncActivity.Run) -> String {
+        "\(spacedCount(run.done)) of \(spacedCount(run.total))"
+    }
+
+    /// The part of the sync that is done, by bytes when they are known. Nil while the folders are compared.
+    static func syncProgress(_ run: SyncActivity.Run) -> Double? {
+        guard run.total > 0 else { return nil }
+        return run.bytesTotal > 0 ? Double(run.bytesDone) / Double(run.bytesTotal) : Double(run.done) / Double(run.total)
     }
 
     @MainActor private static func analyze(_ model: AppModel) -> SongsWork? {
