@@ -23,7 +23,9 @@ struct SongsCopiedPill: View {
         let cover: CGFloat = wide ? 48 : 36
         let (coverRadius, pillRadius) = radii
         // The whole pill is the button: a tap does what its mark stands for.
-        Button { state.downloadCopied() } label: {
+        // A tap does nothing while the link is read or its song downloads; the pill stays as it is rather than
+        // greying out.
+        Button { if progress == nil, !reading { state.downloadCopied() } } label: {
             HStack(spacing: 10) {
                 SongsLinkCover(address: copied.details?.cover, size: cover, radius: coverRadius)
                     .overlay(alignment: .bottomTrailing) {
@@ -36,7 +38,7 @@ struct SongsCopiedPill: View {
                 VStack(alignment: .leading, spacing: wide ? 4 : 1) {
                     Text(copied.details?.title ?? String(localized: "Reading link…"))
                         .themeFont(wide ? 16 : 15, .bold)
-                        .foregroundStyle(failed ? Theme.failedText : reading ? Theme.muted : Theme.ink)
+                        .foregroundStyle(failed ? Theme.failedText : Theme.ink)
                         .lineLimit(1)
                     HStack(spacing: 6) {
                         if wide { Pill(text: copied.kind) }
@@ -59,7 +61,6 @@ struct SongsCopiedPill: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(progress != nil || reading)
         .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: pillRadius, style: .continuous))
         .glassEffectID("copied", in: glass)
         .contextMenu {
@@ -101,32 +102,14 @@ struct SongsCopiedPill: View {
     }
 
     /// The honey circle with a download arrow, Play for a song of the library or a chevron for a list, which opens in
-    /// Add a Link; a ring while the download runs, a turning quarter while the link is read, and a red Retry after it
-    /// failed.
+    /// Add a Link, and a red Retry after a failure. While the link is read or its song downloads, the circle keeps its
+    /// arrow, a dark ring inside it shows the part done, and it pulses and glows slowly, so the pill looks busy even
+    /// while the ring stands still.
     private func mark(progress: Double?, failed: Bool, inLibrary: Bool, list: Bool, reading: Bool, side: CGFloat) -> some View {
-        let line: CGFloat = side < 30 ? 2.5 : 3
-        return ZStack {
-            if reading {
-                Circle().fill(Theme.card)
-                Circle().stroke(Theme.fill, lineWidth: line)
-                SongsWorkSpinner(lineWidth: line)
-            } else if let progress {
-                Circle().fill(Theme.card)
-                Circle().stroke(Theme.fill, lineWidth: line)
-                Circle()
-                    .trim(from: 0, to: max(0.04, progress))
-                    .stroke(SongsPalette.honey, style: StrokeStyle(lineWidth: line, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .animation(.linear(duration: 0.2), value: progress)
-            } else {
-                Circle().fill(failed ? Theme.redTint : SongsPalette.honey)
-                Image(systemName: failed ? "arrow.clockwise" : inLibrary ? "play.fill" : list ? "chevron.right" : side < 30 ? "arrow.down" : SongsFloatingControls.linkSymbol)
-                    .font(.system(size: side * 0.45, weight: .bold))
-                    .foregroundStyle(failed ? Theme.redText : SongsPalette.honeyInk)
-            }
-        }
-        .frame(width: side, height: side)
-        .shadow(color: side < 30 ? Theme.shadow : .clear, radius: 2, y: 1)
+        SongsCopiedMark(progress: progress, failed: failed, busy: reading || progress != nil,
+                        symbol: failed ? "arrow.clockwise" : inLibrary ? "play.fill" : list ? "chevron.right"
+                            : side < 30 ? "arrow.down" : SongsFloatingControls.linkSymbol,
+                        side: side)
     }
 
     private var dismiss: some View {
@@ -144,5 +127,70 @@ struct SongsCopiedPill: View {
         .offset(x: -12, y: -12)
         .accessibilityLabel("Dismiss copied link")
         .accessibilityIdentifier("copied-dismiss")
+    }
+}
+
+/// The copied link pill's mark: the honey circle with its symbol, and while busy, the part done in a ring inside it
+/// (a turning quarter while that isn't known) with a slow pulse and glow.
+private struct SongsCopiedMark: View {
+    let progress: Double?
+    let failed: Bool
+    let busy: Bool
+    let symbol: String
+    let side: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var lit = false
+
+    var body: some View {
+        let line: CGFloat = side < 30 ? 2 : 2.5
+        let glow = busy && (lit || reduceMotion)
+        ZStack {
+            Circle().fill(failed ? Theme.redTint : SongsPalette.honey)
+            if busy {
+                Circle()
+                    .strokeBorder(SongsPalette.honeyInk.opacity(0.15), lineWidth: line)
+                if let progress {
+                    Circle()
+                        .inset(by: line / 2)
+                        .trim(from: 0, to: max(0.04, min(1, progress)))
+                        .stroke(SongsPalette.honeyInk, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(.linear(duration: 0.2), value: progress)
+                } else {
+                    SongsCopiedSpinner(line: line)
+                }
+            }
+            Image(systemName: symbol)
+                .font(.system(size: side * (busy ? 0.4 : 0.45), weight: .bold))
+                .foregroundStyle(failed ? Theme.redText : SongsPalette.honeyInk)
+        }
+        .frame(width: side, height: side)
+        .scaleEffect(busy && lit && !reduceMotion ? 1.07 : 1)
+        .shadow(color: SongsPalette.honey.opacity(glow ? 0.85 : 0), radius: glow ? side * 0.3 : 0)
+        .shadow(color: side < 30 ? Theme.shadow : .clear, radius: 2, y: 1)
+        .onChange(of: busy, initial: true) { _, busy in
+            guard busy else {
+                withAnimation(.easeOut(duration: 0.2)) { lit = false }
+                return
+            }
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { lit = true }
+        }
+    }
+}
+
+/// A dark quarter that turns inside the honey circle while the link is read.
+private struct SongsCopiedSpinner: View {
+    let line: CGFloat
+    @State private var turning = false
+
+    var body: some View {
+        Circle()
+            .inset(by: line / 2)
+            .trim(from: 0, to: 0.25)
+            .stroke(SongsPalette.honeyInk, style: StrokeStyle(lineWidth: line, lineCap: .round))
+            .rotationEffect(.degrees(turning ? 360 : 0))
+            .animation(.linear(duration: 1.2).repeatForever(autoreverses: false), value: turning)
+            .onAppear { turning = true }
     }
 }
