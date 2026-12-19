@@ -67,6 +67,7 @@ struct SongsFace: View {
 private struct SongsFaceContent: View {
     @Bindable var state: SongsState
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The current Mac, read with `version` since the Mac isn't observable.
     private var macID: String {
@@ -90,6 +91,9 @@ private struct SongsFaceContent: View {
         model.library.allSongs.isEmpty && state.nowPlaying == nil && state.query.isEmpty && !state.searching
     }
 
+    /// Search or Add a Link is open.
+    private var searchShown: Bool { state.searching || !state.query.isEmpty }
+
     var body: some View {
         let riffle = riffle
         NavigationStack(path: $state.path) {
@@ -112,8 +116,12 @@ private struct SongsFaceContent: View {
             }
         }
         // The left edge is left to the system's back swipe while a folder is open. Without a loaded song, the record
-        // would be empty, so neither edge turns the page.
-        .edgePageTurns(left: state.path.isEmpty, enabled: model.player.song != nil)
+        // would be empty, so neither edge turns the page. While search or Add a Link is open, a swipe from either edge
+        // closes it, like Home beside the search bar, rather than turning to the record.
+        .edgePageTurns(left: state.path.isEmpty, enabled: model.player.song != nil || searchShown, back: searchShown ? {
+            Haptics.tap()
+            withAnimation(SongsFloatingControls.morph(reduceMotion)) { state.closeSearch() }
+        } : nil)
         .overlay(alignment: .topLeading) { SongsTestProbe(state: state) }
         .overlay { SongsControlsCatcher(state: state) }
         // The album's sheet shows its own Select bar.

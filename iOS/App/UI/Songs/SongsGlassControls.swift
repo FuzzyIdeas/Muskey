@@ -28,7 +28,11 @@ struct SongsFloatingControls: View {
     /// The symbol of Add a Link, on its button and on the card it opens.
     static let linkSymbol = "arrow.down.circle.dotted"
 
-    private var morph: Animation { reduceMotion ? .easeInOut(duration: 0.2) : .bouncy(duration: 0.42, extraBounce: 0.05) }
+    private var morph: Animation { Self.morph(reduceMotion) }
+    /// The glass morphing between the controls, Search and the search bar.
+    static func morph(_ reduceMotion: Bool) -> Animation {
+        reduceMotion ? .easeInOut(duration: 0.2) : .bouncy(duration: 0.42, extraBounce: 0.05)
+    }
 
     var body: some View {
         let song = model.player.song != nil
@@ -39,7 +43,10 @@ struct SongsFloatingControls: View {
         let lift = (SongsMiniPlayer.outer - Self.size) / 2
         GlassEffectContainer(spacing: Self.spacing) {
             if searchShown {
-                searchBar
+                HStack(spacing: Self.spacing) {
+                    homeButton
+                    searchBar
+                }
             } else if !state.bottomCleared {
                 // Taken out while a row's swipe buttons or the Select bar show, like the record beside it.
                 controls
@@ -346,6 +353,21 @@ struct SongsFloatingControls: View {
     /// The search bar at the bottom, which Search morphs into. Its close button clears it and goes back to the
     /// controls, and so does the keyboard going down while it has no text. Add a Link opens it for a link, without the
     /// keyboard, and only its close button closes it then.
+    /// Home, left of the search bar: closes search or Add a Link, back to the songs or the albums.
+    private var homeButton: some View {
+        Button {
+            Haptics.tap()
+            withAnimation(morph) { state.closeSearch() }
+        } label: {
+            glyph("house")
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .glassEffectID("home", in: glass)
+        .accessibilityLabel(state.linkMode ? "Close Add a Link" : "Close search")
+        .accessibilityIdentifier("search-close")
+    }
+
     private var searchBar: some View {
         let link = state.linkMode
         return HStack(spacing: 8) {
@@ -368,22 +390,27 @@ struct SongsFloatingControls: View {
                     }
                 }
                 .accessibilityIdentifier("search")
-            Button {
-                withAnimation(morph) { state.closeSearch() }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(Theme.ink)
-                    .frame(width: 36, height: 36)
-                    .background(Theme.fill, in: .circle)
-                    .contentShape(.circle)
+            // Clears the text and leaves the bar open; Home beside the bar closes it.
+            if !state.query.isEmpty {
+                Button {
+                    withAnimation(morph) { state.query = "" }
+                    if !link { focused = true }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 36, height: 36)
+                        .background(Theme.fill, in: .circle)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .transition(.scale.combined(with: .opacity))
+                .accessibilityLabel(link ? "Clear link" : "Clear search")
+                .accessibilityIdentifier("search-clear")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(link ? "Close Add a Link" : "Close search")
-            .accessibilityIdentifier("search-close")
         }
         .padding(.leading, 16)
-        .padding(.trailing, 6)
+        .padding(.trailing, state.query.isEmpty ? 16 : 6)
         .frame(height: Self.size)
         .frame(maxWidth: .infinity)
         .glassEffect(.regular.interactive(), in: .capsule)

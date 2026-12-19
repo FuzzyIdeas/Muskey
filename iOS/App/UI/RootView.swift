@@ -369,8 +369,9 @@ extension View {
     /// A swipe in from the left or right edge of the screen turns the page, and the other face comes in from that edge.
     /// Without `left`, the left edge stays free for the system's back swipe. With a `band`, only a swipe that starts
     /// within that many points of the edge turns the page, so controls that come close to the edge keep their swipes.
-    func edgePageTurns(left: Bool = true, enabled: Bool, band: CGFloat? = nil) -> some View {
-        modifier(EdgePageTurns(left: left, enabled: enabled, band: band))
+    /// With `back`, a swipe from either edge calls it instead of turning the page.
+    func edgePageTurns(left: Bool = true, enabled: Bool, band: CGFloat? = nil, back: (() -> Void)? = nil) -> some View {
+        modifier(EdgePageTurns(left: left, enabled: enabled, band: band, back: back))
     }
 }
 
@@ -378,12 +379,13 @@ private struct EdgePageTurns: ViewModifier {
     let left: Bool
     let enabled: Bool
     let band: CGFloat?
+    let back: (() -> Void)?
     @Environment(\.turnPage) private var turnPage
 
     func body(content: Content) -> some View {
         content
-            .gesture(ScreenEdgePan(edge: .right, enabled: enabled, band: band) { turnPage(.left) })
-            .gesture(ScreenEdgePan(edge: .left, enabled: enabled && left, band: band) { turnPage(.right) })
+            .gesture(ScreenEdgePan(edge: .right, enabled: enabled, band: band) { if let back { back() } else { turnPage(.left) } })
+            .gesture(ScreenEdgePan(edge: .left, enabled: enabled && left, band: band) { if let back { back() } else { turnPage(.right) } })
     }
 }
 
