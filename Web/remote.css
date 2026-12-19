@@ -668,8 +668,8 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 .link-entry .number { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: calc(10px * var(--rk, 1)); background: var(--fill); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; font-weight: 500; letter-spacing: 0.02em; color: color-mix(in srgb, var(--muted) 75%, transparent); }
 #link-rows.tinted .link-entry .number { background: color-mix(in srgb, var(--tint) 14%, transparent); color: var(--tint); }
 /* In a list of several artists, the length goes on the right of the artist's line, in a column as wide as the longest
-   length. */
-.link-entry .length { flex: none; align-self: stretch; display: inline-grid; align-content: end; justify-items: start; font-size: 12.5px; line-height: 16px; font-weight: 500; color: color-mix(in srgb, var(--muted) 75%, transparent); white-space: nowrap; }
+   length, right-aligned like any column of durations, since no key sits above it here. */
+.link-entry .length { flex: none; align-self: stretch; display: inline-grid; align-content: end; justify-items: end; font-size: 12.5px; line-height: 16px; font-weight: 500; color: color-mix(in srgb, var(--muted) 75%, transparent); white-space: nowrap; }
 .link-entry .length > * { grid-area: 1 / 1; }
 .link-entry .length .tpl { visibility: hidden; }
 .link-entry .pills:empty { display: none; }
