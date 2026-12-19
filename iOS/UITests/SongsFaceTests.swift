@@ -1988,6 +1988,52 @@ final class SongsPhoneLinkTests: SongsFaceTestCase {
         shot("empty")
     }
 
+    /// A search that played a song is listed under Recent searches when the search bar opens again with no text, and a
+    /// tap on it searches again. Clear empties the list.
+    func testRecentSearchesComeBack() {
+        launch("library")
+        let field = openSearch()
+        field.typeText("Low Tide\n")
+        backToSongs()
+        openSearch()
+        if app.buttons["search-clear"].exists { app.buttons["search-clear"].tap() }
+        let recent = app.buttons.matching(identifier: "recent-search").firstMatch
+        XCTAssertTrue(recent.appears(within: 3))
+        shot("recent-searches")
+        recent.tap()
+        XCTAssertTrue(poll(3) { (self.app.textFields["search"].value as? String) == "Low Tide" })
+        app.buttons["search-clear"].tap()
+        app.buttons["recent-searches-clear"].tap()
+        XCTAssertTrue(recent.disappears(within: 3))
+    }
+
+    /// A swipe from the edge of the screen closes search and leaves the songs face up, rather than turning to the record.
+    func testEdgeSwipeClosesSearch() {
+        launch("library")
+        openSearch()
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.4))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 220, dy: 0)))
+        XCTAssertTrue(app.textFields["search"].disappears(within: 3))
+        XCTAssertTrue(poll(3) { self.controls.exists || self.app.buttons["songs-search"].exists })
+        XCTAssertFalse(songsButtonHittable)
+    }
+
+    #if !APPSTORE
+        /// Add a Link lists the albums and songs that came from links, and a tap brings the album to the front.
+        func testRecentlyDownloadedOpensTheAlbum() {
+            launch("library", ["--playlist-sync=off"])
+            openControls()
+            app.buttons["songs-add-link"].tap()
+            let row = app.buttons.matching(identifier: "link-recent-row").firstMatch
+            XCTAssertTrue(row.appears(within: 4))
+            XCTAssertTrue(row.label.contains("Road Trip"), row.label)
+            shot("recently-downloaded")
+            row.tap()
+            XCTAssertTrue(app.buttons["link-paste"].disappears(within: 3))
+            XCTAssertTrue(poll(3) { self.controls.exists || self.app.buttons["songs-search"].exists })
+        }
+    #endif
+
     func testAddALinkBesideSearch() {
         launch("library")
         openControls()

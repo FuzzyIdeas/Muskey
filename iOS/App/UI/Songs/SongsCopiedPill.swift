@@ -268,13 +268,25 @@ struct LinkTagPill: View {
 
     init(site: String) {
         text = site
+        mark = Self.mark(of: site)
         switch site {
-        case "YouTube Music": (mark, hue) = ("SiteYouTubeMusic", 27)
-        case "YouTube": (mark, hue) = ("SiteYouTube", 27)
-        case "Spotify": (mark, hue) = ("SiteSpotify", 150)
-        case "SoundCloud": (mark, hue) = ("SiteSoundCloud", 45)
-        case "Bandcamp": (mark, hue) = ("SiteBandcamp", 215)
+        case "YouTube Music", "YouTube": hue = 27
+        case "Spotify": hue = 150
+        case "SoundCloud": hue = 45
+        case "Bandcamp": hue = 215
         default: break
+        }
+    }
+
+    /// The mark of a site that has one, as an image of the asset catalog.
+    static func mark(of site: String) -> String? {
+        switch site {
+        case "YouTube Music": "SiteYouTubeMusic"
+        case "YouTube": "SiteYouTube"
+        case "Spotify": "SiteSpotify"
+        case "SoundCloud": "SiteSoundCloud"
+        case "Bandcamp": "SiteBandcamp"
+        default: nil
         }
     }
 

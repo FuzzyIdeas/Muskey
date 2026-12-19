@@ -458,6 +458,7 @@ final class SongsState {
     /// that doesn't start leaves a red pill on its row, seen once the page turns back. The row of the song that plays
     /// only turns the page back, since a double tap on the record is what starts a song over.
     func play(_ song: Song, _ context: PlaybackContext) {
+        if searching, !query.isEmpty { rememberSearch() }
         guard model.canPlay(song) else { return unreachable(song, context) }
         rowFailures[song.id] = nil
         model.face = .player
@@ -508,6 +509,7 @@ final class SongsState {
     /// turns the page back, as the row of the song that plays does. An album whose songs all wait for a Mac that
     /// doesn't answer opens its songs under `row` instead, where each one says so on a tap.
     func playAlbum(_ album: Album, row: String? = nil) {
+        if searching, !query.isEmpty { rememberSearch() }
         if model.player.song.map(library.albumID(of:)) == album.id, model.player.activity?.failed != true {
             flipToPlayer()
             return
@@ -521,6 +523,7 @@ final class SongsState {
 
     /// Plays every album of an artist from the first song that can play.
     func playArtist(_ name: String) {
+        if searching, !query.isEmpty { rememberSearch() }
         let songs = library.songs(ofArtist: name)
         guard let first = songs.first(where: model.canPlay) ?? songs.first else { return }
         play(first, .artist(name: name))
@@ -950,6 +953,87 @@ final class SongsState {
         query = ""
         searching = true
         linkMode = true
+    }
+
+    // MARK: History
+
+    /// Searches that played a song, newest first, which show while the search bar is open and empty.
+    /// Tests start without them, so one test's searches don't change what the next one sees.
+    private(set) var recentSearches: [String] = SongsTestProbe.enabled ? [] : UserDefaults.standard.stringArray(forKey: SongsState.recentSearchesKey) ?? []
+    static let recentSearchesKey = "recentSearches"
+    static let recentLimit = 12
+
+    /// Keeps the search bar's text in Recent searches, unless it is a link or a single letter.
+    func rememberSearch() {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count >= 2, linkInQuery == nil else { return }
+        var searches = recentSearches.filter { $0.caseInsensitiveCompare(text) != .orderedSame }
+        searches.insert(text, at: 0)
+        setRecentSearches(Array(searches.prefix(Self.recentLimit)))
+    }
+
+    func forgetSearch(_ text: String) {
+        setRecentSearches(recentSearches.filter { $0 != text })
+    }
+
+    func clearSearches() {
+        setRecentSearches([])
+    }
+
+    func setRecentSearches(_ searches: [String]) {
+        recentSearches = searches
+        UserDefaults.standard.set(searches, forKey: Self.recentSearchesKey)
+    }
+
+    /// A row of Recently downloaded in Add a Link: an album that a list added, or a song of a link.
+    enum RecentDownload: Identifiable {
+        case song(Song)
+        case album(Album)
+
+        var id: String {
+            switch self {
+            case let .song(song): "song:" + song.id
+            case let .album(album): "album:" + album.id
+            }
+        }
+    }
+
+    /// The songs and albums that came from links, newest first: one row for each album that a list added, and one for
+    /// each song of a link. Read again when the library changes.
+    func recentDownloads() -> [RecentDownload] {
+        let generation = library.generation
+        if let recentCache, recentCache.generation == generation { return recentCache.rows }
+        let songs = library.allSongs
+            .filter { $0.sourceLink != nil && playable($0) != nil }
+            .sorted { ($0.added ?? .distantPast) > ($1.added ?? .distantPast) }
+        var rows: [RecentDownload] = []
+        var albums = Set<String>()
+        for song in songs {
+            if song.albumSourceLink != nil {
+                let id = library.albumID(of: song)
+                guard albums.insert(id).inserted, let album = library.album(id: id) else { continue }
+                rows.append(.album(album))
+            } else {
+                rows.append(.song(song))
+            }
+            if rows.count == Self.recentLimit { break }
+        }
+        recentCache = (generation, rows)
+        return rows
+    }
+
+    @ObservationIgnored private var recentCache: (generation: Int, rows: [RecentDownload])?
+
+    /// A row of Recently downloaded: its song plays, or its album shows in front, and Add a Link closes.
+    func openRecent(_ row: RecentDownload) {
+        Haptics.tap()
+        switch row {
+        case let .song(song):
+            closeSearch()
+            play(song, .single)
+        case let .album(album):
+            reveal(album)
+        }
     }
 
     /// The search bar's close button, or a tap on the sleeves while it is open and empty: the text goes and the keyboard

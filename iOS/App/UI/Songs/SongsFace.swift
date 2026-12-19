@@ -39,6 +39,10 @@ struct SongsFace: View {
                 state.controlsOpen = args.contains("--controls-open")
                 state.searching = args.contains("--search-open")
                 if args.contains("--link-open") { state.openLinkBar() }
+                // `--recent-searches=a|b` fills Recent searches.
+                if let recent = args.first(where: { $0.hasPrefix("--recent-searches=") })?.dropFirst(18) {
+                    state.setRecentSearches(recent.split(separator: "|").map(String.init))
+                }
                 if args.contains(where: { $0.hasPrefix("--copied-link=") }) { model.settings.copiedLinks = true }
             }
             // The tour shows on the first launch of an iPhone that no Mac was paired with. One that has a Mac from an
@@ -100,6 +104,8 @@ private struct SongsFaceContent: View {
             Group {
                 if state.linkMode, state.linkInQuery == nil {
                     SongsLinkPrompt(state: state)
+                } else if state.searching, state.query.isEmpty, !state.recentSearches.isEmpty {
+                    SongsRecentSearches(state: state)
                 } else if riffle, state.query.isEmpty {
                     let (shelf, albums, hidden) = state.shelvedAlbums()
                     SongsSleeveFlow(albums: shelf + albums + hidden, shelf: shelf.count, hidden: hidden.count, state: state)
