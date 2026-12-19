@@ -56,7 +56,7 @@ struct SyncedFolderRows: View {
             .task { await openForScreenshot() }
             .task(id: sizeKey) { await loadSize() }
         if let mac = model.mac {
-            if mac.syncMac != nil { sizeRows }
+            if mac.syncMac != nil, hasFolder { sizeRows }
             replaceReminder(mac)
             if let stop = mac.syncStop { syncStopRow(stop, replacing: mac.syncReplace != nil) }
         }
@@ -178,6 +178,13 @@ struct SyncedFolderRows: View {
             mac.setSyncMac(nil)
         }
         state.version += 1
+    }
+
+    /// Whether a folder of the Mac is picked, or waits in a Replace. With None there is nothing to measure.
+    private var hasFolder: Bool {
+        _ = state.version
+        if model.mac?.syncReplace != nil { return true }
+        return model.settings.syncedFolder?.isEmpty == false
     }
 
     /// The folder of a Replace that runs or waits, or else the folder of the last sync.
