@@ -22,9 +22,25 @@ struct EssentiaAnalyzer: SongAnalyzer {
         return analyze(samples, rate: rate)
     }
 
+    func facts(_ url: URL) async -> SongFacts {
+        await Task.detached(priority: .utility) { Self.readFacts(url) }.value
+    }
+
+    /// The key, the tempo and the loudness of a file, from one decode of it.
+    static func readFacts(_ url: URL) -> SongFacts {
+        var meter: LoudnessMeter?
+        guard let (samples, rate) = mono(url, seconds: fileLimit, each: { buffer in
+            if meter == nil { meter = LoudnessMeter(rate: buffer.format.sampleRate, channels: Int(buffer.format.channelCount)) }
+            meter?.add(buffer)
+        }) else { return SongFacts() }
+        let found = analyze(samples, rate: rate)
+        let loudness = meter?.integrated
+        return SongFacts(key: found.key, bpm: found.bpm, loudness: loudness, peak: loudness == nil ? nil : meter.map { Double($0.peak) })
+    }
+
     static func analyze(_ samples: [Float], rate: Double) -> (key: String?, bpm: Double?) {
         guard !samples.isEmpty, vDSP.maximumMagnitude(samples) >= 0.0005 else { return (nil, nil) }
-        return (key(samples, rate: rate), bpm(samples, rate: rate))
+        return (key(samples, rate: rate), perceivedBPM(samples, rate: rate))
     }
 
     /// A Muskey key name such as "F#m" or "E", or nil when Essentia found none.
@@ -43,7 +59,7 @@ struct EssentiaAnalyzer: SongAnalyzer {
     }
 
     /// Up to `seconds` of a file mixed to mono, at its rate.
-    static func mono(_ url: URL, seconds: Double) -> ([Float], Double)? {
+    static func mono(_ url: URL, seconds: Double, each: ((AVAudioPCMBuffer) -> Void)? = nil) -> ([Float], Double)? {
         guard let file = try? AVAudioFile(forReading: url) else { return nil }
         let rate = file.processingFormat.sampleRate
         let total = Int(min(Double(file.length), seconds * rate))
@@ -54,6 +70,7 @@ struct EssentiaAnalyzer: SongAnalyzer {
         while mono.count < total {
             let wanted = min(chunk, AVAudioFrameCount(total - mono.count))
             guard (try? file.read(into: buffer, frameCount: wanted)) != nil, buffer.frameLength > 0, let channels = buffer.floatChannelData else { break }
+            each?(buffer)
             let count = Int(buffer.frameLength), channelCount = Int(buffer.format.channelCount)
             var sum = [Float](repeating: 0, count: count)
             for c in 0 ..< channelCount { vDSP_vadd(sum, 1, channels[c], 1, &sum, 1, vDSP_Length(count)) }
@@ -62,6 +79,13 @@ struct EssentiaAnalyzer: SongAnalyzer {
             mono += sum
         }
         return (mono, rate)
+    }
+
+    /// The tempo that people tap along to: Essentia's, halved or doubled by `PerceivedTempo`, as the Mac's Analyze
+    /// saves it.
+    static func perceivedBPM(_ samples: [Float], rate: Double) -> Double? {
+        guard let detected = bpm(samples, rate: rate) else { return nil }
+        return PerceivedTempo.estimate(mono: samples, rate: rate, detected: detected)?.bpm ?? detected
     }
 
     /// Mono Float32 from one rate to another with AVAudioConverter, which filters out what the lower rate can't hold.
@@ -102,6 +126,9 @@ final class SongAnalysisStore {
         var bpm: Double?
         /// A listen found no key in the song, so Analyze doesn't read it again.
         var none: Bool?
+        /// The loudness and peak that Analyze or a play measured, for the songs whose files don't keep them.
+        var loudness: Double?
+        var peak: Double?
     }
 
     private var entries: [String: Entry]
@@ -129,7 +156,21 @@ final class SongAnalysisStore {
     func entry(forID id: String) -> Entry? { entries[id] }
 
     func store(_ entry: Entry, for song: Song) {
-        entries[Self.id(of: song)] = entry
+        var entry = entry
+        // A loudness measured before stays with a key found later, and the other way round.
+        if let old = entries[Self.id(of: song)] {
+            entry.loudness = entry.loudness ?? old.loudness
+            entry.peak = entry.peak ?? old.peak
+            if entry.key == nil, entry.none != true { entry.key = old.key; entry.bpm = entry.bpm ?? old.bpm; entry.none = old.none }
+        }
+        store(entry, forID: Self.id(of: song))
+    }
+
+    /// Keeps a loudness measured while the song played.
+    func storeLoudness(_ loudness: Double, peak: Double, for song: Song) {
+        var entry = entries[Self.id(of: song)] ?? Entry()
+        entry.loudness = loudness
+        entry.peak = peak
         store(entry, forID: Self.id(of: song))
     }
 
@@ -149,10 +190,14 @@ final class SongAnalysisStore {
     /// Songs with the keys and tempos found before filled in where their tags have none.
     func apply(to songs: [Song]) -> [Song] {
         songs.map { song in
-            guard song.key == nil || song.bpm == nil, let entry = entries[Self.id(of: song)] else { return song }
+            guard song.key == nil || song.bpm == nil || song.loudness == nil, let entry = entries[Self.id(of: song)] else { return song }
             var song = song
             if song.key == nil { song.key = entry.key }
             if song.bpm == nil { song.bpm = entry.bpm }
+            if song.loudness == nil, let loudness = entry.loudness {
+                song.loudness = loudness
+                song.peak = entry.peak
+            }
             return song
         }
     }

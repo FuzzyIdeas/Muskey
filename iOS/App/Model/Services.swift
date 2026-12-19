@@ -41,6 +41,8 @@ protocol AudioEngine: AnyObject {
     /// The file that plays right after the song that plays, with no gap between them, at its own key and speed. Nil
     /// drops it, and so does a load. `onAdvance` tells when the next song is heard.
     func queueNext(_ next: UpcomingSong?)
+    /// The level gain of loudness normalization for the song that plays, linear.
+    func setLevel(_ gain: Float)
     func play()
     func pause()
     func seek(to time: TimeInterval)
@@ -110,6 +112,24 @@ protocol AudioEngine: AnyObject {
 /// Reads the key and tempo of a local file (Essentia, as the Mac's `KeyAnalyzer.read`).
 protocol SongAnalyzer: Sendable {
     func analyze(_ url: URL) async -> (key: String?, bpm: Double?)
+    /// The key and tempo with the loudness of the whole file, for Analyze.
+    func facts(_ url: URL) async -> SongFacts
+}
+
+extension SongAnalyzer {
+    func facts(_ url: URL) async -> SongFacts {
+        let found = await analyze(url)
+        return SongFacts(key: found.key, bpm: found.bpm)
+    }
+}
+
+/// What Analyze finds in a song file.
+struct SongFacts: Sendable, Equatable {
+    var key: String?
+    var bpm: Double?
+    /// Integrated loudness in LUFS and the sample peak.
+    var loudness: Double?
+    var peak: Double?
 }
 
 /// One timed lyrics line.
@@ -472,9 +492,14 @@ struct UpcomingSong: Equatable {
     var songID: String
     var semitones: Double
     var speed: Double
+    /// The level gain of loudness normalization, linear.
+    var gain: Float = 1
 }
 
 extension AudioEngine {
+    /// An engine without loudness normalization plays every song as it is.
+    func setLevel(_ gain: Float) {}
+
     /// An engine that can't follow one song with another ends the song, and the player opens the next one.
     func queueNext(_ next: UpcomingSong?) {}
     var onAdvance: (() -> Void)? {

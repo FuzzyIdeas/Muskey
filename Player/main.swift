@@ -13,6 +13,8 @@
 //   pitch <cents> every song plays this many cents higher or lower from then on, for a Mac where Muskey can't
 //                 record the system's audio and its own pitch change can't run. 0 plays the songs in their key.
 //   next <json>   the song that plays right after this one, with no gap, in the form of `open`; `next off` drops it
+//                 `open` and `next` take a `level` from 0 to 1 too, the volume of Loudness normalization for that song
+//   level <0…1>   the volume of the song that plays, for a level found after it started, reached over 0.3 seconds
 // and reads one line per event from stdout:
 //   ready <seconds>   the song plays, and lasts that long
 //   advanced <seconds> <path>  the song given with `next` plays, right after the last one ended, and lasts that long
@@ -39,13 +41,17 @@ struct Request: Decodable {
     var artwork: String?
     /// Names a song whose file carries no title: the name of the file that a link points to.
     var name: String?
+    /// The volume of loudness normalization, from 0 to 1.
+    var level: Float?
 }
 
 final class Player: NSObject, NSApplicationDelegate {
     /// A queue of the song that plays and the one given with `next`, which follows it with no gap.
     private let player = AVQueuePlayer()
     /// The song that follows the one that plays: its item in the queue, what Now Playing shows for it, and its pitch tap.
-    private var upcoming: (item: AVPlayerItem, info: [String: Any], duration: Double, tap: PitchTap?, path: String)?
+    private var upcoming: (item: AVPlayerItem, info: [String: Any], duration: Double, tap: PitchTap?, path: String, level: Float)?
+    /// The volume of the song that plays, and the glide to a new one.
+    private var levelGlide: Task<Void, Never>?
     private var preparing = 0
     private var itemObserver: NSKeyValueObservation?
     private var info: [String: Any] = [:]
@@ -125,6 +131,8 @@ final class Player: NSObject, NSApplicationDelegate {
         case "next":
             let request = parts.count == 2 ? try? JSONDecoder().decode(Request.self, from: Data(parts[1].utf8)) : nil
             queueNext(request)
+        case "level":
+            if parts.count == 2, let level = Float(parts[1]), (0 ... 1).contains(level) { glideLevel(to: level) }
         // The song being read is dropped, and the one that plays goes on.
         case "cancel": opened += 1
         case "play": _ = play(true)
@@ -168,6 +176,8 @@ final class Player: NSObject, NSApplicationDelegate {
                 setLoop([])
                 player.removeAllItems()
                 player.insert(prepared.item, after: nil)
+                levelGlide?.cancel()
+                player.volume = request.level ?? 1
                 player.play()
                 report()
                 reportAgain()
@@ -247,7 +257,7 @@ final class Player: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             guard let prepared = try? await prepare(request, still: { current == self.preparing && playing == self.opened }),
                   let now = player.currentItem else { return }
-            upcoming = (prepared.item, prepared.info, prepared.duration, prepared.tap, request.path)
+            upcoming = (prepared.item, prepared.info, prepared.duration, prepared.tap, request.path, request.level ?? 1)
             player.insert(prepared.item, after: now)
             updateActionAtEnd()
         }
@@ -271,6 +281,8 @@ final class Player: NSObject, NSApplicationDelegate {
         guard let upcoming, player.currentItem === upcoming.item else { return }
         self.upcoming = nil
         preparing += 1
+        levelGlide?.cancel()
+        player.volume = upcoming.level
         info = upcoming.info
         pitchTap = upcoming.tap
         pitchTap?.cents = pitchCents
@@ -377,6 +389,19 @@ final class Player: NSObject, NSApplicationDelegate {
         // A snap can move the end a moment past the press, which the song can reach before the loop arrives here. The
         // boundary never fires for a time that already passed, and the song played on past the loop.
         if player.currentTime().seconds >= ends[1] { seek(to: ends[0]) }
+    }
+
+    /// A level that became known while the song plays: the volume glides to it over a third of a second.
+    private func glideLevel(to level: Float) {
+        levelGlide?.cancel()
+        let from = player.volume
+        levelGlide = Task { @MainActor [weak self] in
+            for step in 1 ... 10 {
+                try? await Task.sleep(for: .milliseconds(30))
+                guard let self, !Task.isCancelled else { return }
+                player.volume = from + (level - from) * Float(step) / 10
+            }
+        }
     }
 
     private func setSpeed(_ rate: Float) {

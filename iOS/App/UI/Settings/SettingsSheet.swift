@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The gear's sheet: Macs with the Synced folder, Mac songs, Hidden, Song title, Album view, Models, Noiseblend integration,
+/// The gear's sheet: Macs with the Synced folder, Mac songs, Hidden, Song title, Album view, Songs, Models, Noiseblend integration,
 /// Voice range detection, Lyrics in the car, and Help with the tour, Setup and Gestures.
 struct SettingsSheet: View {
     let state: SongsState
@@ -85,6 +85,17 @@ struct SettingsSheet: View {
                     }
                 } header: {
                     SongsHeader("Integrations")
+                }
+                Section {
+                    Toggle("Loudness normalization", isOn: $settings.loudnessNormalization)
+                        .listRowBackground(Theme.card)
+                        .accessibilityIdentifier("toggle.loudness")
+                        .onChange(of: settings.loudnessNormalization) { model.player.refreshLevel() }
+                    Toggle("Save analysis in tags", isOn: $settings.saveAnalysisTags)
+                        .listRowBackground(Theme.card)
+                        .accessibilityIdentifier("toggle.analysis-tags")
+                } header: {
+                    SongsHeader("Songs")
                 }
                 #if !APPSTORE
                 Section {

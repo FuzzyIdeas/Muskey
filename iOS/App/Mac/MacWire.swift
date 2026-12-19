@@ -112,6 +112,9 @@ enum MacWire {
         var stems: Bool
         var key: String?
         var bpm: Double?
+        /// The loudness and peak from the file's ReplayGain tags. An older Mac doesn't send them.
+        var loudness: Double?
+        var peak: Double?
         var melodyLow: Double?
         var melodyHigh: Double?
         /// The page that the song was downloaded from and its album's link, for a song that Muskey downloaded.
@@ -129,7 +132,7 @@ enum MacWire {
             let folder = ((path as NSString).deletingLastPathComponent as NSString).lastPathComponent
             return Song(id: "mac:\(macID):\(path)", source: .mac(macID: macID, songID: path), title: title,
                         artist: artist ?? folder, album: album ?? folder, trackNumber: track, discNumber: max(disc, 1),
-                        duration: duration, size: size, key: key, bpm: bpm, melodyLow: melodyLow, melodyHigh: melodyHigh, contentHash: hash,
+                        duration: duration, size: size, key: key, bpm: bpm, loudness: loudness, peak: peak, melodyLow: melodyLow, melodyHigh: melodyHigh, contentHash: hash,
                         untagged: artist == nil, albumFromFolder: artist != nil && album == nil,
                         sourceLink: SourceLinks.clean(source), albumSourceLink: SourceLinks.clean(albumSource),
                         added: added.map(Date.init(timeIntervalSince1970:)), shelfMark: AlbumShelfMark(text: shelf),

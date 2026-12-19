@@ -292,6 +292,8 @@ struct LibraryArtist: Identifiable, Equatable {
     private var pendingArtist: String?
 
     var play: (MacAlbum) -> Void = { _ in }
+    /// Shuffle in an album's menu: the album plays in a smart shuffle (`SmartShuffle`).
+    var shuffle: (MacAlbum) -> Void = { _ in }
     /// A song on the back of a turned cover: the album plays from it.
     var playSong: (MacAlbum, Int) -> Void = { _, _ in }
     /// The key known for a song of an album, which the back of a turned cover shows beside it.
@@ -1072,6 +1074,7 @@ struct LibraryArtist: Identifiable, Equatable {
             menu.addItem(item)
         }
         item("Play", #selector(CabinetMenuTarget.play))
+        if album.songs.count > 1, !RecordingShelf.isRecording(album) { item("Shuffle", #selector(CabinetMenuTarget.shuffle)) }
         if queueable() {
             item("Play Next", #selector(CabinetMenuTarget.playNext))
             item("Add to Queue", #selector(CabinetMenuTarget.addToQueue))
@@ -1150,6 +1153,7 @@ private final class CabinetMenuTarget: NSObject {
     }
 
     @objc func play() { MainActor.assumeIsolated { model?.play(album) } }
+    @objc func shuffle() { MainActor.assumeIsolated { model?.shuffle(album) } }
     @objc func playNext() { MainActor.assumeIsolated { model?.queue(album, true) } }
     @objc func addToQueue() { MainActor.assumeIsolated { model?.queue(album, false) } }
     @objc func showInFinder() { NSWorkspace.shared.activateFileViewerSelecting(Array(album.urls.prefix(1))) }

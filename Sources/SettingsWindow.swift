@@ -455,6 +455,10 @@ private struct LibraryPane: View {
                 }
                 Toggle("Worn sleeves", isOn: $prefs.wornSleeves)
             }
+            Section("Songs") {
+                Toggle("Loudness normalization", isOn: $prefs.loudnessNormalization)
+                Toggle("Save analysis in tags", isOn: $prefs.saveAnalysisTags)
+            }
             Section("Duplicates") {
                 DuplicatesRow()
             }

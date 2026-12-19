@@ -34,6 +34,10 @@ struct Song: Identifiable, Hashable, Codable, Sendable {
     /// Key that was detected or that the Mac knows, as a Muskey key name like "F#m" or "E".
     var key: String?
     var bpm: Double?
+    /// Integrated loudness in LUFS and the sample peak (1 at full scale), from the file's ReplayGain tags or measured
+    /// by Analyze, for loudness normalization. Nil until known.
+    var loudness: Double? = nil
+    var peak: Double? = nil
     /// The lowest and highest MIDI notes sung in the song, from the vocals (used by Voice range detection).
     var melodyLow: Double?
     var melodyHigh: Double?
@@ -129,6 +133,25 @@ struct Album: Identifiable, Hashable, Sendable {
 }
 
 /// Where the song that plays was started from, which decides what plays next.
+extension Song {
+    /// What the smart shuffle orders the song by.
+    var shuffleItem: SmartShuffle.Item {
+        SmartShuffle.Item(id: id, artist: artist, album: album, key: key.flatMap(MusicKey.init).map { ($0.tonic, $0.minor) }, bpm: bpm)
+    }
+
+    /// The song with what its tags keep of Analyze: the key in Muskey's notation, the tempo and the loudness.
+    func with(_ analysis: AnalysisTags.Values) -> Song {
+        var song = self
+        if song.key == nil, let text = analysis.key { song.key = MusicKey(text)?.shortName }
+        if song.bpm == nil { song.bpm = analysis.bpm }
+        if song.loudness == nil, let loudness = analysis.loudness {
+            song.loudness = loudness
+            song.peak = analysis.peak
+        }
+        return song
+    }
+}
+
 enum PlaybackContext: Hashable, Codable, Sendable {
     case album(id: String)
     case artist(name: String)

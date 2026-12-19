@@ -43,6 +43,14 @@ enum TempoDetector {
         return result.bpm > 0 ? (Double(result.bpm), result.confidence) : nil
     }
 
+    /// The tempo that people tap along to: Essentia's tempo of `samples`, halved or doubled by `PerceivedTempo`, so a
+    /// ballad that Essentia counts in eighth notes gets its slow beat. Essentia's confidence comes with it.
+    static func perceived(_ samples: [Float], sourceRate: Double) -> (bpm: Double, confidence: Float)? {
+        guard let found = bpm(samples, sourceRate: sourceRate) else { return nil }
+        guard let felt = PerceivedTempo.estimate(mono: samples, rate: sourceRate, detected: found.bpm) else { return found }
+        return (felt.bpm, found.confidence)
+    }
+
     /// Mono Float32 from one rate to another with AVAudioConverter, which filters out what the lower rate can't hold.
     static func resample(_ samples: [Float], from source: Double, to target: Double) -> [Float] {
         guard let inFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: source, channels: 1, interleaved: false),
@@ -149,7 +157,7 @@ extension KeyAnalyzer {
             if !music.isEmpty { mono = music }
         }
         let result = mono.withUnsafeBufferPointer { ek_key($0.baseAddress, UInt32($0.count), rate, profile) }
-        let tempo = peak >= 0.0005 ? TempoDetector.bpm(mono, sourceRate: rate) : nil
+        let tempo = peak >= 0.0005 ? TempoDetector.perceived(mono, sourceRate: rate) : nil
         return (result, peak, tempo, Double(mono.count) / rate)
     }
 }

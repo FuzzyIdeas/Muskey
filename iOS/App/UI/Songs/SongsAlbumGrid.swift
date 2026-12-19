@@ -467,6 +467,9 @@ struct SongsAlbumActions: View {
         SongsMoreMenu {
             // Edit first, since it is used the most.
             Button { state.editTags(album) } label: { Label("Edit Album", systemImage: "pencil") }
+            if album.songs.count > 1 {
+                Button { state.shuffleAlbum(album) } label: { Label("Shuffle album", systemImage: "shuffle") }
+            }
             if analyzeInMore {
                 Button {
                     Haptics.tap()

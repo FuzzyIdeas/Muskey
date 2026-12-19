@@ -47,6 +47,9 @@ actor WebLibrary {
         let stems: Bool
         let key: String?
         let bpm: Double?
+        /// The loudness and peak from the file's ReplayGain tags, for loudness normalization on the iPhone.
+        var loudness: Double? = nil
+        var peak: Double? = nil
         let melodyLow: Double?
         let melodyHigh: Double?
         /// The page that the song was downloaded from, and the link of its album, which Muskey keeps in the files that
@@ -102,12 +105,15 @@ actor WebLibrary {
         var melodyFrom: String?
         var links: SourceLinks.Pair?
         var shelf: AlbumShelfMark?
+        /// The loudness and peak from the file's ReplayGain tags.
+        var loudness: Double?
+        var peak: Double?
         /// What the tags were read for, which `current` raises when a new tag is read: a file read before is read
         /// again in the background, and its old tags serve until then.
         var version: Int?
 
-        /// 2 reads the source links, 3 the album artist.
-        static let current = 3
+        /// 2 reads the source links, 3 the album artist, 4 the key, tempo and ReplayGain that Analyze saves.
+        static let current = 4
         var stale: Bool { (version ?? 1) < Self.current }
     }
 
@@ -207,7 +213,7 @@ actor WebLibrary {
                 title: tag?.title ?? song.name, artist: tag?.artist, album: tag?.album, track: tag?.track ?? 0, disc: tag?.disc ?? 0,
                 duration: tag?.duration ?? 0, size: stats[i]?.size ?? 0, modified: stats[i]?.modified ?? 0, hash: tag?.hash,
                 cover: tag?.cover ?? false, stems: stems, key: known?.key ?? tag?.key, bpm: known?.bpm ?? tag?.bpm,
-                melodyLow: known?.melodyLow ?? tag?.melodyLow, melodyHigh: known?.melodyHigh ?? tag?.melodyHigh,
+                loudness: tag?.loudness, peak: tag?.peak, melodyLow: known?.melodyLow ?? tag?.melodyLow, melodyHigh: known?.melodyHigh ?? tag?.melodyHigh,
                 source: tag?.links?.song, albumSource: tag?.links?.album,
                 added: song.added == .distantPast ? nil : song.added.timeIntervalSince1970.rounded(), shelf: tag?.shelf?.rawValue,
                 albumArtist: tag?.albumArtist
@@ -408,8 +414,14 @@ actor WebLibrary {
         let url = URL(fileURLWithPath: path)
         let tag = tags[path]
         let names: [String?] = [tag?.title ?? SongName.title(url.deletingPathExtension().lastPathComponent), tag?.artist, tag?.album]
-        if let heard = await known([names]).first ?? nil, let key = heard.key { return (key, heard.bpm ?? tag?.bpm) }
-        if let tag, tag.analysed { return (tag.key, tag.bpm) }
+        if let heard = await known([names]).first ?? nil, let key = heard.key {
+            save(key: key, bpm: heard.bpm ?? tag?.bpm, of: path)
+            return (key, heard.bpm ?? tag?.bpm)
+        }
+        if let tag, tag.analysed {
+            save(key: tag.key, bpm: tag.bpm, of: path)
+            return (tag.key, tag.bpm)
+        }
         if let found = listened[path] { return found }
         let found = await QueueItem.analyse(url, duration: (tag?.duration ?? 0) > 0 ? tag?.duration : nil)
         listened[path] = (found.key?.code, found.bpm)
@@ -423,7 +435,25 @@ actor WebLibrary {
             save()
         }
         log.info("library: key \(found.key?.code ?? "none", privacy: .public) for a song that the iPhone asked about")
+        save(key: found.key?.code, bpm: found.bpm, of: path)
         return (found.key?.code, found.bpm)
+    }
+
+    /// Settings > Library > Save analysis in tags: what Analyze found goes into the tags of a song of the music folders
+    /// that lacks them, with its loudness measured over the whole file, after the answer went out.
+    static var savesAnalysis: Bool { UserDefaults.standard.object(forKey: "saveAnalysisTags") as? Bool ?? true }
+
+    private func save(key: String?, bpm: Double?, of path: String) {
+        guard Self.savesAnalysis, let tag = tags[path], key != nil || bpm != nil || tag.loudness == nil else { return }
+        let url = URL(fileURLWithPath: path)
+        Task.detached(priority: .utility) {
+            let measured = tag.loudness == nil ? LoudnessMeter.measure(url) : nil
+            let values = AnalysisTags.Values(key: key.flatMap(AnalysisTags.parseKey).map(AnalysisTags.keyText), bpm: bpm,
+                                             loudness: measured?.loudness, peak: measured?.peak)
+            if await AnalysisTags.write(values, to: url) {
+                log.info("library: Analyze saved its findings in the tags of a song")
+            }
+        }
     }
 
     /// The tags of a file as the iPhone gets them, for `--add-link`.
@@ -471,6 +501,15 @@ actor WebLibrary {
         tags.links = links.isEmpty ? nil : links
         tags.shelf = await TagEdit.shelfMark(metadata)
         tags.albumArtist = await TagEdit.albumArtist(metadata)
+        // A key that Analyze saved, or that another app wrote, needs no listen.
+        let analysis = await AnalysisTags.read(metadata)
+        if let key = analysis.key {
+            tags.key = key
+            tags.bpm = analysis.bpm
+            tags.analysed = true
+        }
+        tags.loudness = analysis.loudness
+        tags.peak = analysis.peak
         tags.version = Tags.current
         for item in metadata {
             guard let identifier = item.identifier else { continue }

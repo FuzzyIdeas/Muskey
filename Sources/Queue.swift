@@ -143,7 +143,7 @@ struct QueueItem: Identifiable, Equatable {
         let samples = await LoopSnap.excerpt(file, from: from, to: min(length, from + 30))
         guard samples.count > Int(LoopSnap.rate * 8) else { return (nil, nil) }
         let result = samples.withUnsafeBufferPointer { ek_key($0.baseAddress, UInt32($0.count), LoopSnap.rate, KeyAnalyzer.profile) }
-        let bpm = TempoDetector.bpm(samples, sourceRate: LoopSnap.rate)?.bpm
+        let bpm = TempoDetector.perceived(samples, sourceRate: LoopSnap.rate)?.bpm
         return (DetectedKey(result), bpm)
     }
 }

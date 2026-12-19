@@ -73,6 +73,10 @@ final class AppSettings {
     var dashboardLiveActivity: Bool { didSet { save("dashboardLiveActivity", dashboardLiveActivity) } }
     /// A link copied in another app is read when Muskey comes to the front, and the songs face offers to download it.
     var copiedLinks: Bool { didSet { save("copiedLinks", copiedLinks) } }
+    /// Analyze writes the key, the tempo and ReplayGain into the tags of the iPhone's own files that lack them.
+    var saveAnalysisTags: Bool { didSet { save("saveAnalysisTags", saveAnalysisTags) } }
+    /// Songs play at the same loudness: down to a common level, or up to it as far as their peaks allow.
+    var loudnessNormalization: Bool { didSet { save("loudnessNormalization", loudnessNormalization) } }
     /// Path of the Mac folder that syncs with the Muskey folder, as the Mac names it.
     var syncedFolder: String? { didSet { save("syncedFolder", syncedFolder) } }
     /// The order of the albums in CarPlay's grids, which hold fewer albums than most libraries have.
@@ -112,6 +116,8 @@ final class AppSettings {
         lyricsScreen = defaults.object(forKey: "lyricsScreen") as? Bool ?? true
         dashboardLiveActivity = defaults.object(forKey: "dashboardLiveActivity") as? Bool ?? true
         copiedLinks = defaults.object(forKey: "copiedLinks") as? Bool ?? false
+        saveAnalysisTags = defaults.object(forKey: "saveAnalysisTags") as? Bool ?? true
+        loudnessNormalization = defaults.object(forKey: "loudnessNormalization") as? Bool ?? true
         syncedFolder = defaults.string(forKey: "syncedFolder")
         carPlayAlbums = AlbumOrder(rawValue: defaults.string(forKey: "carPlayAlbums") ?? "") ?? .smart
         songsAlbums = AlbumOrder(rawValue: defaults.string(forKey: "songsAlbums") ?? "") ?? .alphabetical
@@ -642,6 +648,8 @@ final class Library {
         let mark = await TagEdit.shelfMark(all)
         let albumArtist = await TagEdit.albumArtist(all)
         let session = await TagEdit.session(all)
+        // What Analyze saved in the file, here or on a Mac, or what another app wrote.
+        let analysis = await AnalysisTags.read(all)
         do {
             for item in all {
                 guard let identifier = item.identifier else { continue }
@@ -675,6 +683,7 @@ final class Library {
                     contentHash: ContentHash.of(file), untagged: artist.isEmpty, albumFromFolder: !artist.isEmpty && album.isEmpty,
                     downloadedAlone: fromMuskey && track == 0, sourceLink: links.song, albumSourceLink: links.album, shelfMark: mark, session: session,
                     albumArtist: artist.isEmpty ? nil : albumArtist)
+            .with(analysis)
     }
 }
 
@@ -683,6 +692,10 @@ final class Library {
 final class Player {
     private(set) var song: Song?
     private(set) var context: PlaybackContext = .single
+    /// The order of a shuffled album, artist or folder (`SmartShuffle`), by song id, or nil when it plays in order.
+    private(set) var shuffleOrder: [String]?
+    /// The order that the next `begin` takes, from `shuffle`.
+    private var pendingShuffle: [String]?
     private(set) var isPlaying = false
     private(set) var time: TimeInterval = 0
     private(set) var duration: TimeInterval = 0
@@ -820,6 +833,13 @@ final class Player {
         if !demo, context.startsAfresh, context != self.context, !library.queueIDs.isEmpty { library.queueIDs = [] }
         // A song played from further down the Queue skips the songs before it, which leave the Queue.
         if !demo, context == .queue, let i = library.queueIDs.firstIndex(of: song.id), i > 0 { dropQueue(before: i) }
+        // A shuffle lasts while its list plays, and another list starts in order.
+        if let order = pendingShuffle {
+            shuffleOrder = order
+            pendingShuffle = nil
+        } else if context != self.context || !context.startsAfresh {
+            shuffleOrder = nil
+        }
         self.song = song
         self.context = context
         if !demo {
@@ -853,6 +873,13 @@ final class Player {
         } else {
             engine.setSemitones(Double(semitones))
             engine.setSpeed(speed)
+            engine.setLevel(levelGain(for: song, context: context))
+            // An album in order gets one level for all of its songs, once each of them is measured.
+            if !demo {
+                var album = false
+                if case .album = context, shuffleOrder == nil { album = true }
+                model?.measureLoudnessIfNeeded([song] + (album ? contextSongs : []))
+            }
             if volumes.values.contains(where: { abs($0 - 1) > 0.001 }) {
                 separateStems()
                 engine.setStemVolumes(volumes)
@@ -964,8 +991,10 @@ final class Player {
     /// The song that plays got a key or a tempo from the analyzer.
     func songChanged(_ song: Song) {
         guard self.song?.id == song.id else { return }
+        let louder = self.song?.loudness != song.loudness
         self.song = song
         if let key = song.key.flatMap(MusicKey.init) { keyFound(key) }
+        if louder { refreshLevel() }
     }
 
     func togglePlay() {
@@ -1295,8 +1324,27 @@ final class Player {
 
     // MARK: Order
 
-    /// Songs of the list that the current song was started from.
+    /// Songs of the list that the current song was started from, in the shuffled order while it is shuffled. Songs that
+    /// came to the list after the shuffle play after the shuffled ones.
     var contextSongs: [Song] {
+        let songs = listSongs
+        guard let order = shuffleOrder else { return songs }
+        let byID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let shuffled = Set(order)
+        return order.compactMap { byID[$0] } + songs.filter { !shuffled.contains($0.id) }
+    }
+
+    /// Plays the songs of a list in a smart shuffle, from a random song. Songs played lately come later.
+    func shuffle(_ songs: [Song], context: PlaybackContext) async {
+        let playable = songs.filter(canPlay)
+        let order = SmartShuffle.order(playable.map(\.shuffleItem), recent: library.recentIDs)
+        guard let first = order.first.flatMap({ id in playable.first { $0.id == id } }) else { return }
+        pendingShuffle = order
+        await play(first, context: context)
+    }
+
+    /// Songs of the list that the current song was started from, in its order.
+    private var listSongs: [Song] {
         switch context {
         // A song that moved between Singles and its album since it started, or since a launch saved the album's id,
         // goes on with the album that lists it now.
@@ -1427,7 +1475,36 @@ final class Player {
         }
         guard let (next, nextContext) = following, let url = model?.gaplessFile(for: next) else { return nil }
         let start = startingShift(for: next)
-        return (next, nextContext, UpcomingSong(url: url, songID: next.id, semitones: Double(start.semitones), speed: start.speed))
+        // Its loudness is measured before it is queued, when its file has none, so that it starts at its level.
+        model?.measureLoudnessIfNeeded(next)
+        return (next, nextContext, UpcomingSong(url: url, songID: next.id, semitones: Double(start.semitones), speed: start.speed,
+                                                gain: levelGain(for: next, context: nextContext)))
+    }
+
+    // MARK: Loudness
+
+    /// The linear gain of loudness normalization for `song` played from `context`. An album that plays in order, with a
+    /// loudness for every song, gets one gain for all of its songs, so they keep the levels that they were mastered
+    /// at; a shuffle, a playlist of other albums or the Queue gets the song's own. 1 with Loudness normalization off,
+    /// or for a song whose loudness isn't known yet.
+    func levelGain(for song: Song, context: PlaybackContext) -> Float {
+        guard !demo, model?.settings.loudnessNormalization == true else { return 1 }
+        var loudness = song.loudness, peak = song.peak
+        if case let .album(id) = context, shuffleOrder == nil, let songs = library.album(id: id)?.songs, songs.count > 1,
+           songs.allSatisfy({ $0.loudness != nil }),
+           let album = ReplayGain.albumLoudness(songs.map { ($0.loudness ?? 0, max($0.duration, 1)) }) {
+            loudness = album
+            peak = songs.compactMap(\.peak).max()
+        }
+        guard let loudness else { return 1 }
+        return Float(pow(10, ReplayGain.playbackGain(loudness: loudness, peak: peak) / 20))
+    }
+
+    /// Sets the level of the song that plays again, after its loudness was measured or the setting changed.
+    func refreshLevel() {
+        guard let song, !streaming else { return }
+        engine.setLevel(levelGain(for: song, context: context))
+        updateUpcoming(now: true)
     }
 
     /// The key shift and the speed that `play` gives a song: its memory's, or the kept ones of Lock Key and Lock Tempo.
@@ -1586,6 +1663,8 @@ final class AppModel {
     let keys = KeyQueue()
     /// Songs whose key the listen that runs when they play reads now.
     @ObservationIgnored var analysing: Set<String> = []
+    /// Songs whose loudness is measured now, or was measured this launch.
+    @ObservationIgnored var measuringLoudness: Set<String> = []
 
     var face: Face = .player
     /// A link from the Share sheet of another app, which the songs face takes into its search bar as if it was pasted.
@@ -1662,7 +1741,11 @@ final class AppModel {
         player.model = self
         self.voice.model = self
         keys.model = self
-        keys.readFile = { _, url in await analyzer?.analyze(url) ?? (nil, nil) }
+        keys.readFile = { [weak self] song, url in
+            let facts = await analyzer?.facts(url) ?? SongFacts()
+            await self?.analysed(song, file: url, facts: facts)
+            return (facts.key, facts.bpm)
+        }
         keys.askMac = { [weak mac] song in
             guard let mac else { throw MacLink.Failure.noMac }
             return try await mac.key(of: song)
@@ -1953,5 +2036,57 @@ final class AppModel {
     func showShared(_ link: URL) {
         face = .songs
         sharedLink = link
+    }
+}
+
+// MARK: Analyze and loudness
+
+extension AppModel {
+    /// Keeps what Analyze measured: the loudness in the store, and everything in the file's tags when Save analysis
+    /// in tags is on and the file is the iPhone's own. The edit of the tags reads the song again.
+    func analysed(_ song: Song, file: URL, facts: SongFacts) async {
+        if let loudness = facts.loudness, let peak = facts.peak {
+            SongAnalysisStore.shared.storeLoudness(loudness, peak: peak, for: library.song(id: song.id) ?? song)
+            fillLoudness(song.id, loudness: loudness, peak: peak)
+        }
+        guard settings.saveAnalysisTags, song.isLocal else { return }
+        let values = AnalysisTags.Values(key: facts.key.flatMap(MusicKey.init).map { AnalysisTags.keyText(($0.tonic, $0.minor)) },
+                                         bpm: facts.bpm, loudness: facts.loudness, peak: facts.peak)
+        // After the key is kept by the song's current id, which the edit carries to the song read again.
+        Task { @MainActor in _ = await AnalysisTags.write(values, to: file) }
+    }
+
+    /// Measures the loudness of songs on the iPhone whose files have none, once, one after the other in the
+    /// background, for Loudness normalization. The store keeps it, and each song plays at its level from then on.
+    func measureLoudnessIfNeeded(_ songs: Song...) { measureLoudnessIfNeeded(songs) }
+
+    func measureLoudnessIfNeeded(_ songs: [Song]) {
+        guard settings.loudnessNormalization else { return }
+        let files = songs.compactMap { song -> (Song, URL)? in
+            guard song.loudness == nil, !measuringLoudness.contains(song.id), let file = fileOnPhone(of: song) else { return nil }
+            return (song, file)
+        }
+        guard !files.isEmpty else { return }
+        measuringLoudness.formUnion(files.map(\.0.id))
+        Task { @MainActor in
+            for (song, file) in files {
+                let measured = await Task.detached(priority: .utility) { LoudnessMeter.measure(file) }.value
+                guard let measured else { continue }
+                SongAnalysisStore.shared.storeLoudness(measured.loudness, peak: measured.peak, for: library.song(id: song.id) ?? song)
+                fillLoudness(song.id, loudness: measured.loudness, peak: measured.peak)
+            }
+        }
+    }
+
+    /// Fills a song's loudness in the library, and in the player when it plays.
+    func fillLoudness(_ id: String, loudness: Double, peak: Double) {
+        func fill(_ songs: inout [Song]) -> Song? {
+            guard let index = songs.firstIndex(where: { $0.id == id }) else { return nil }
+            songs[index].loudness = loudness
+            songs[index].peak = peak
+            return songs[index]
+        }
+        let updated = fill(&library.localSongs) ?? fill(&library.macSongs)
+        if let updated, player.song?.id == id { player.songChanged(updated) }
     }
 }

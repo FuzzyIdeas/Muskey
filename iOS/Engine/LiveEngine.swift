@@ -303,6 +303,11 @@ final class LiveEngine: AudioEngine {
 
     // MARK: Gapless
 
+    /// The level gain of loudness normalization for the song that plays, linear.
+    func setLevel(_ gain: Float) {
+        me_set_level(core.pointer, gain)
+    }
+
     /// A song is queued to follow the one that plays, for the tests.
     var hasQueuedSong: Bool { queued[queuedLast] != nil }
 
@@ -314,7 +319,7 @@ final class LiveEngine: AudioEngine {
         if let next, let before, next.url == before.url, next.songID == before.songID,
            let (id, entry) = queued.first(where: { $0.key == queuedLast }), entry.next.url == next.url {
             queued[id] = (entry.buffer, next)
-            me_queue_song(core.pointer, entry.buffer.pointer, Float(next.semitones), next.speed, id)
+            me_queue_song(core.pointer, entry.buffer.pointer, Float(next.semitones), next.speed, next.gain, id)
             return
         }
         queueTask?.cancel()
@@ -333,7 +338,7 @@ final class LiveEngine: AudioEngine {
             self.queuedLast &+= 1
             if self.queuedLast == 0 { self.queuedLast = 1 }
             self.queued[self.queuedLast] = (buffer, next)
-            me_queue_song(self.core.pointer, buffer.pointer, Float(next.semitones), next.speed, self.queuedLast)
+            me_queue_song(self.core.pointer, buffer.pointer, Float(next.semitones), next.speed, next.gain, self.queuedLast)
             log.info("gapless: queued \(next.url.lastPathComponent, privacy: .public)")
         }
     }
@@ -342,7 +347,7 @@ final class LiveEngine: AudioEngine {
     /// the move is heard; any other is freed once no render can read it.
     private func dropQueued() {
         guard !queued.isEmpty else { return }
-        me_queue_song(core.pointer, nil, 0, 1, 0)
+        me_queue_song(core.pointer, nil, 0, 1, 1, 0)
         let core = core
         let ids = Array(queued.keys)
         Task { @MainActor [weak self] in
@@ -361,7 +366,7 @@ final class LiveEngine: AudioEngine {
         queueTask?.cancel()
         queueTask = nil
         queueWanted = nil
-        me_queue_song(core.pointer, nil, 0, 1, 0)
+        me_queue_song(core.pointer, nil, 0, 1, 1, 0)
         let entries = queued.values.map(\.buffer)
         queued = [:]
         for buffer in entries { retire(buffer) }
@@ -386,7 +391,7 @@ final class LiveEngine: AudioEngine {
         let others = queued.values.map(\.buffer)
         queued = [:]
         if !others.isEmpty {
-            me_queue_song(core.pointer, nil, 0, 1, 0)
+            me_queue_song(core.pointer, nil, 0, 1, 1, 0)
             for buffer in others { retire(buffer) }
         }
         playhead.set(Int(currentTime * engineRate), awaiting: false, speed: speed)

@@ -387,7 +387,13 @@ struct MEEngine {
     std::atomic<float> upcomingSemitones{0};
     std::atomic<double> upcomingSpeed{1};
     std::atomic<uint32_t> upcomingID{0};
+    std::atomic<float> upcomingGain{1};
     std::atomic<uint32_t> upcomingAsked{0}, upcomingForLoad{0};
+    // The gain of loudness normalization, asked for the song that plays. A count tells a new ask from the gain that the
+    // audio thread took from the queued song at a boundary.
+    std::atomic<float> levelWanted{1};
+    std::atomic<uint32_t> levelAsked{0};
+    uint32_t levelTaken = 0;
     uint32_t upcomingTaken = 0;
     std::atomic<bool> playWanted{false};
     std::atomic<double> seekTarget{0};
@@ -459,6 +465,9 @@ struct MEEngine {
     MESong *upcoming = nullptr;
     float upcomingKey = 0;
     double upcomingStep = 1;
+    float upcomingLevel = 1, advanceLevel = 1;
+    // The level gain heard now, which glides to its target over about 50 ms so that a change never clicks.
+    float level = 1, levelTarget = 1;
     uint32_t upcomingSongID = 0;
     bool advancing = false;
     uint64_t advanceFed = 0;
@@ -848,6 +857,7 @@ struct MEEngine {
     // in the timeline from the end of this one. Its key and speed apply from here, and its stems are its own.
     void advance(uint64_t at) {
         float keyBefore = semitones.load(std::memory_order_relaxed), correctionBefore = correction();
+        advanceLevel = upcomingLevel;
         endedLength = songLength();
         song = upcoming;
         upcoming = nullptr;
@@ -1211,6 +1221,12 @@ struct MEEngine {
             upcomingKey = upcomingSemitones.load(std::memory_order_relaxed);
             upcomingStep = upcomingSpeed.load(std::memory_order_relaxed);
             upcomingSongID = upcomingID.load(std::memory_order_relaxed);
+            upcomingLevel = upcomingGain.load(std::memory_order_relaxed);
+        }
+        uint32_t levels = levelAsked.load(std::memory_order_acquire);
+        if (levels != levelTaken) {
+            levelTaken = levels;
+            levelTarget = levelWanted.load(std::memory_order_relaxed);
         }
         uint32_t stemsCount = stemsAsked.load(std::memory_order_acquire);
         if (stemsCount != stemsTaken) {
@@ -1329,6 +1345,7 @@ struct MEEngine {
         bool streamingNow = source == Source::stream && (!switching || streamMix >= 0.5f);
         if (source == Source::stream && streamingNow) heardAtStart = streamPosition;
         const float playStep = float(1.0 / (rate * 0.012));
+        const float levelGlide = float(1.0 - std::exp(-1.0 / (rate * 0.015)));
         for (uint32_t done = 0; done < frames;) {
             size_t n = std::min<size_t>(frames - done, partFrames);
             bool fileRuns = song && (source == Source::song || switching) && running;
@@ -1388,11 +1405,13 @@ struct MEEngine {
                     std::copy(streamOutRight.begin(), streamOutRight.begin() + long(n), outRight.begin());
                 }
             }
-            // Play and pause fade over 12 ms; once faded out, nothing runs until play.
+            // Play and pause fade over 12 ms; once faded out, nothing runs until play. The level gain of loudness
+            // normalization glides with it, before the limiter, which catches a raised peak.
             for (size_t f = 0; f < n; f++) {
                 playGain = std::clamp(playGain + (playing ? playStep : -playStep), 0.0f, 1.0f);
-                outLeft[f] *= playGain;
-                outRight[f] *= playGain;
+                level += (levelTarget - level) * levelGlide;
+                outLeft[f] *= playGain * level;
+                outRight[f] *= playGain * level;
             }
             if (!playing && playGain <= 0) running = false;
             limiter.process(outLeft.data(), outRight.data(), n);
@@ -1403,6 +1422,8 @@ struct MEEngine {
             if (fileRuns && advancing && playingFrame() >= int64_t(advanceFed)) {
                 advancing = false;
                 advancedNow = true;
+                // The next song's level from its first frame heard, within one part.
+                levelTarget = advanceLevel;
             }
             // The song ended once the output plays the end that was fed.
             if (fileRuns && endFeeding && playingFrame() >= int64_t(endFed) && source == Source::song) {
@@ -1480,13 +1501,19 @@ void me_load_stream(MEEngine *engine, double positionFrames) {
 
 void me_switch_to_song(MEEngine *engine, MESong *song, double offsetFrames) { load(engine, 3, song, offsetFrames); }
 
-void me_queue_song(MEEngine *engine, MESong *song, float semitones, double speed, uint32_t id) {
+void me_queue_song(MEEngine *engine, MESong *song, float semitones, double speed, float gain, uint32_t id) {
     engine->upcomingSong.store(song, std::memory_order_relaxed);
+    engine->upcomingGain.store(std::clamp(gain, 0.0f, 4.0f), std::memory_order_relaxed);
     engine->upcomingSemitones.store(std::clamp(semitones, -24.0f, 24.0f), std::memory_order_relaxed);
     engine->upcomingSpeed.store(std::clamp(speed, 0.5, 1.5), std::memory_order_relaxed);
     engine->upcomingID.store(id, std::memory_order_relaxed);
     engine->upcomingForLoad.store(engine->loadsAsked.load(std::memory_order_acquire), std::memory_order_relaxed);
     engine->upcomingAsked.fetch_add(1, std::memory_order_seq_cst);
+}
+
+void me_set_level(MEEngine *engine, float gain) {
+    engine->levelWanted.store(std::clamp(gain, 0.0f, 4.0f), std::memory_order_relaxed);
+    engine->levelAsked.fetch_add(1, std::memory_order_seq_cst);
 }
 
 void me_unload(MEEngine *engine) {

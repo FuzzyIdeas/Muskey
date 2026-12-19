@@ -64,7 +64,7 @@ final class KeyAnalyzer {
             guard !finished else { return }
             finished = true
             let result = analyze()
-            let tempo = peak >= 0.0005 ? TempoDetector.bpm(samples, sourceRate: rate) : nil
+            let tempo = peak >= 0.0005 ? TempoDetector.perceived(samples, sourceRate: rate) : nil
             if let wavPath { writeWAV(samples, rate: UInt32(rate.rounded()), to: wavPath) }
             let peak = peak
             DispatchQueue.main.async { completion(result, peak, tempo) }
@@ -2307,6 +2307,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 log("albums: playing an album of \(album.songs.count) songs")
                 open(album.urls, follows: false)
+            }
+            albums.shuffle = { [weak self] album in
+                guard let self else { return }
+                // Songs played lately come later, and with every key known, neighbours mix well.
+                let recent = RecentSongs.load().map(\.url.path)
+                let items = album.songs.map { song -> SmartShuffle.Item in
+                    let name = song.keyName ?? [song.title, album.artist, album.title]
+                    let key = self.knownKey(for: name)?.key
+                    return SmartShuffle.Item(id: song.url.path, artist: album.artist, album: album.title,
+                                             key: key.map { ($0.pitchClass, $0.minor) }, bpm: self.keyCache.bpm(for: name))
+                }
+                log("albums: shuffling an album of \(album.songs.count) songs")
+                open(SmartShuffle.order(items, recent: recent).map { URL(fileURLWithPath: $0) }, follows: false)
             }
             albums.playSong = { [weak self] album, index in
                 guard let self else { return }

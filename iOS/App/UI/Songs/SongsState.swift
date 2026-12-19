@@ -539,6 +539,14 @@ final class SongsState {
         play(first, .album(id: album.id))
     }
 
+    /// Plays an album in a smart shuffle (`SmartShuffle`), from a random song.
+    func shuffleAlbum(_ album: Album) {
+        if searching, !query.isEmpty { rememberSearch() }
+        Haptics.tap()
+        Task { await model.player.shuffle(album.songs, context: .album(id: album.id)) }
+        model.face = .player
+    }
+
     /// Plays every album of an artist from the first song that can play.
     func playArtist(_ name: String) {
         if searching, !query.isEmpty { rememberSearch() }

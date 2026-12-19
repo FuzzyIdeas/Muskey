@@ -462,6 +462,16 @@ final class Preferences: ObservableObject {
     }
     /// Settings > Library > Play downloaded songs: a song of the link hotkey plays as soon as it downloads, with its tags on
     /// the back of the record. Off, it only waits in Downloads. On by default.
+    /// Settings > Library > Save analysis in tags: Analyze writes the key, the tempo and ReplayGain into the tags of the
+    /// songs of the music folders that lack them (`WebLibrary.savesAnalysis` reads it off the main thread). On by default.
+    @Published var saveAnalysisTags: Bool {
+        didSet { defaults.set(saveAnalysisTags, forKey: "saveAnalysisTags") }
+    }
+    /// Settings > Library > Loudness normalization: Muskey Player plays every song at most as loud as a common level,
+    /// from its ReplayGain tags or a measure of the file. On by default.
+    @Published var loudnessNormalization: Bool {
+        didSet { defaults.set(loudnessNormalization, forKey: "loudnessNormalization") }
+    }
     @Published var playDownloads: Bool {
         didSet { defaults.set(playDownloads, forKey: "playDownloads") }
     }
@@ -611,6 +621,8 @@ final class Preferences: ObservableObject {
         remoteFolders = folders
         addToMusic = defaults.bool(forKey: "addToMusic")
         playDownloads = defaults.object(forKey: "playDownloads") as? Bool ?? true
+        saveAnalysisTags = defaults.object(forKey: "saveAnalysisTags") as? Bool ?? true
+        loudnessNormalization = defaults.object(forKey: "loudnessNormalization") as? Bool ?? true
         playlistNotice = defaults.object(forKey: "playlistNotice") as? Bool ?? true
         downloadFolder = defaults.string(forKey: "downloadFolder")
         wornSleeves = defaults.object(forKey: "wornSleeves") as? Bool ?? true

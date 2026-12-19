@@ -71,11 +71,14 @@ void me_load_stream(MEEngine *engine, double positionFrames);
 // the two found. The song runs unheard until it plays that moment, then crosses over in 60 ms.
 void me_switch_to_song(MEEngine *engine, MESong *song, double offsetFrames);
 // The song that plays right after the one that plays, with no gap: once the reader passes the end of the song, it goes
-// on into `song` from its start, at `semitones` and `speed`, and me_state's `advances` counts the move once the output
+// on into `song` from its start, at `semitones`, `speed` and the level `gain`, and me_state's `advances` counts the move once the output
 // plays it, with `advancedID` set to `id`. NULL drops it. A load drops it too, and so does a call made before a load
 // that the engine took after it. The song must stay alive until the move is counted, or until me_quiesce returns after
 // it was dropped or replaced.
-void me_queue_song(MEEngine *engine, MESong *song, float semitones, double speed, uint32_t id);
+void me_queue_song(MEEngine *engine, MESong *song, float semitones, double speed, float gain, uint32_t id);
+// The level gain of loudness normalization for the song that plays, linear, glided to over about 50 ms. A queued
+// song's gain takes over when the output reaches it.
+void me_set_level(MEEngine *engine, float gain);
 void me_unload(MEEngine *engine);
 // Waits, at most a second, until no render can still hold a song or stems that a call above replaced.
 void me_quiesce(MEEngine *engine);

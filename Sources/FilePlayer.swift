@@ -400,7 +400,15 @@ final class FilePlayer {
                 }
             }
         }
-        guard following?.id != nextSent?.id || following?.song.path != nextSent?.song.path else { return }
+        if let path = following?.song.path {
+            following?.song.level = level(of: path) { [weak self] in
+                // Given again with its level, which Muskey Player reads in place of the one it had.
+                guard let self, nextSent?.song.path == path else { return }
+                nextSent = nil
+                sendNext()
+            }
+        }
+        guard following?.id != nextSent?.id || following?.song.path != nextSent?.song.path || following?.song.level != nextSent?.song.level else { return }
         nextSent = following
         if let following { sentNext[following.song.path] = following }
         guard process?.isRunning == true else { return }
@@ -626,6 +634,22 @@ final class FilePlayer {
         var name: String?
         /// The release and upload dates of a link's page, for the year that the song is tagged with.
         var dates: PageDates?
+        /// The volume that the song plays at for Loudness normalization, from 0 to 1. Nil plays it as it is.
+        var level: Float?
+    }
+
+    /// The file that Muskey Player plays, for a level found after it started.
+    private var levelPath: String?
+
+    /// The level of the song, when its loudness is known. A song whose loudness isn't known yet is measured, and
+    /// `found` runs once it is.
+    private func level(of path: String, found: @escaping @MainActor () -> Void) -> Float? {
+        MainActor.assumeIsolated {
+            let cache = LoudnessCache.shared
+            if let level = cache.level(for: path) { return level }
+            cache.find(path, done: found)
+            return nil
+        }
     }
 
     /// Counts the songs handed to Muskey Player and the cancels, so a song that was cancelled while the other players
@@ -635,6 +659,13 @@ final class FilePlayer {
     private var reading = false
 
     private func play(_ song: Song) {
+        var song = song
+        let path = song.path
+        levelPath = path
+        song.level = level(of: path) { [weak self] in
+            guard let self, levelPath == path, let level = LoudnessCache.shared.level(for: path) else { return }
+            send(String(format: "level %.4f", level))
+        }
         let shown = song.title ?? song.name ?? (song.path as NSString).lastPathComponent
         // A file on a network volume is left to Muskey Player to find, which reads it off the main thread.
         guard Volumes.remote(song.path) || FileManager.default.fileExists(atPath: song.path) else { return show(.unplayable(name: shown)) }
@@ -731,6 +762,7 @@ final class FilePlayer {
             nextSent = nil
             sentNext = [:]
             starting = next.song
+            levelPath = next.song.path
             opening = queue.first { $0.id == next.id }?.url ?? URL(fileURLWithPath: next.song.path)
             currentID = next.id
             started(replaced: true)

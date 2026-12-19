@@ -1137,6 +1137,7 @@ private struct SleeveFlowVoiceOver: ViewModifier {
                     Button("Recordings") { openRecordings() }
                 } else {
                     Button("Play") { play() }
+                    Button("Shuffle") { if let front { state.shuffleAlbum(front) } }
                     Button(songs) { if let front { state.toggleAlbum(front.id, row: rowID) } }
                     // The swipe across the front cover, which turns it over to its songs, and back to the cover. Its
                     // songs come after the flow while they show.
