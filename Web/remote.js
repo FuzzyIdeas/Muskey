@@ -4117,7 +4117,8 @@
     };
     /** The finer stems besides Other, which the Mac and the iPhone app name "12 instruments". */
     const ACCURATE_INSTRUMENTS = ACCURATE_ORDER.length - 1;
-    const activeJob = (job) => (job?.state === "running" || job?.state === "waiting") && job.started !== accurate.stopped;
+    /** The job runs: the Mac separates the song, waits to, or downloads the model first (`model`). */
+    const activeJob = (job) => ["running", "waiting", "model"].includes(job?.state) && job.started !== accurate.stopped;
     /** The job holds the Mac's one place for a separation: it runs, or it is paused and waits for Resume. */
     const heldJob = (job) => (activeJob(job) || job?.state === "paused") && job.started !== accurate.stopped;
 
@@ -4153,11 +4154,12 @@
      * Resume and Stop while the separation is paused. */
     function accurateOffer() {
         const phase = accuratePhase();
-        if (phase?.kind === "running" || phase?.kind === "waiting") return accurate.unreachable || accurate.starting ? null : { stop: true };
+        if (["running", "waiting", "model"].includes(phase?.kind)) return accurate.unreachable || accurate.starting ? null : { stop: true };
         if (phase?.kind === "paused") return accurate.unreachable ? null : { resume: true };
         const status = accurate.status;
-        // The state names a song only while Muskey Player plays a file, and its accurate stems don't play yet.
-        if (!state?.song || !status?.installed || Array.isArray(state.stems)) return null;
+        // The state names a song only while Muskey Player plays a file, and its accurate stems don't play yet. A Mac
+        // without the model offers it too, and downloads the model first.
+        if (!state?.song || !(status?.installed || status?.modelSize > 0) || Array.isArray(state.stems)) return null;
         if (heldJob(status.job) && !status.job.playing) return { busy: status.job.name };
         return { run: true };
     }
@@ -4282,9 +4284,13 @@
     function askAccurate() {
         if (!state?.song) return;
         const perSecond = accurate.status?.secondsPerSecond;
+        const mac = state.mac || "the Mac";
+        const size = accurate.status?.installed ? 0 : Math.round((accurate.status?.modelSize || 0) / 1e6);
+        // A Mac without the model downloads it before it separates.
+        const after = size > 0 ? `, once ${mac} has downloaded the separation model (${size} MB)` : "";
         const time = state.duration > 0 && perSecond > 0
-            ? `It will take about ${accurateTime(state.duration * perSecond)}${state.mac ? ` on ${state.mac}` : ""} to separate the whole song.`
-            : null;
+            ? `It will take about ${accurateTime(state.duration * perSecond)} on ${mac} to separate the whole song${after}.`
+            : size > 0 ? `Muskey will first download the separation model (${size} MB) on ${mac}.` : null;
         $("accurate-ask-message").textContent = [time, "The separation keeps going while Muskey is closed."].filter(Boolean).join(" ");
         $("accurate-ask").showModal();
     }
@@ -4309,11 +4315,11 @@
             });
         }
         const busy = offer.busy != null ? `Busy with ${quotedName(offer.busy)}` : null;
-        const stop = () => holdMenuItem(instrumentsMenu, "stop.fill", "Stop Accurate Stem Separation", null, true, stopAccurate);
+        const stop = () => holdMenuItem(instrumentsMenu, "stop.fill", "Stop accurate stem separation", null, true, stopAccurate);
         instrumentsMenu.replaceChildren(...(offer.resume
-            ? [holdMenuItem(instrumentsMenu, "play.fill", "Resume Accurate Stem Separation", null, true, resumeAccurate), stop()]
+            ? [holdMenuItem(instrumentsMenu, "play.fill", "Resume accurate stem separation", null, true, resumeAccurate), stop()]
             : offer.stop ? [stop()]
-            : [holdMenuItem(instrumentsMenu, "wand.and.sparkles", "Run More Accurate Stem Separation", busy, !busy, askAccurate)]));
+            : [holdMenuItem(instrumentsMenu, "wand.and.sparkles", "Run more accurate stem separation", busy, !busy, askAccurate)]));
         const box = $("instruments-menu").getBoundingClientRect();
         showHoldMenu(instrumentsMenu, box.left + box.width / 2, box.bottom - 8);
     }
@@ -4348,6 +4354,7 @@
             const count = `${ACCURATE_INSTRUMENTS} instruments`;
             accurateTexts = phase.kind === "paused" ? [`Paused at ${percent}`, "Paused", percent]
                 : phase.kind === "waiting" ? [mac && `Waiting on ${mac}`, "Waiting", percent]
+                : phase.kind === "model" ? ["Downloading the separation model", "Downloading the model", percent]
                 : left ? [`Separating ${count} · ${left}`, `${count} · ${left}`, left, percent]
                 : [`Separating ${count}`, "Separating", percent];
             const bar = element.querySelector(".separating");
@@ -4458,6 +4465,7 @@
         const line = kind === "failed" ? "Separation failed"
             : kind === "paused" ? `Separation paused at ${percent}`
             : kind === "waiting" ? `Waiting on ${mac} · ${percent}`
+            : kind === "model" ? `Downloading the model · ${percent}`
             : job.secondsLeft != null ? `Separating · ${accurateTime(job.secondsLeft)} left`
             : `Separating · ${percent}`;
         const actions = kind === "failed"

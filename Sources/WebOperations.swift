@@ -101,6 +101,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "WebRemote")
 
     private static func models() -> [Item] {
         downloads.compactMap { entry -> Item? in
+            // The download for a separation that the iPhone or the page asked for shows on the separation's row.
+            if entry.id == "accurate", WebRemote.accurateModelWait != nil { return nil }
             let model = entry.model(), id = "model:\(entry.id)", title = entry.title
             switch model.state {
             case let .downloading(fraction):

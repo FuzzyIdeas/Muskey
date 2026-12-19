@@ -1365,16 +1365,16 @@ final class StatusItem: NSObject {
         }
         switch accurate {
         case .hidden: break
-        case .available: menu.addItem(menuItem("Run More Accurate Stem Separation", #selector(runAccurate)))
+        case .available: menu.addItem(menuItem("Run more accurate stem separation", #selector(runAccurate)))
         case let .running(progress):
-            let item = menuItem("Stop Accurate Stem Separation", #selector(runAccurate))
+            let item = menuItem("Stop accurate stem separation", #selector(runAccurate))
             item.subtitle = progress
             menu.addItem(item)
         case let .paused(progress):
-            let resume = menuItem("Resume Accurate Stem Separation", #selector(resumeAccurate))
+            let resume = menuItem("Resume accurate stem separation", #selector(resumeAccurate))
             resume.subtitle = progress
             menu.addItem(resume)
-            menu.addItem(menuItem("Stop Accurate Stem Separation", #selector(runAccurate)))
+            menu.addItem(menuItem("Stop accurate stem separation", #selector(runAccurate)))
         }
         if savable { menu.addItem(menuItem("Save Song…", #selector(save), key: "s")) }
         if playing { menu.addItem(menuItem("Stop Playing", #selector(stopPlaying))) }

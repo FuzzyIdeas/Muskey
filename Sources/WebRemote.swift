@@ -924,8 +924,9 @@ struct WebNotes: Encodable {
             // Starts the accurate separation of a song of the folders, or of a song that the iPhone sent with
             // `x-muskey-keep: accurate`, or for the web remote, of the song that Muskey Player plays (`playing`, its ID
             // in the state). It runs in a process of its own on the Mac, one song at a time.
-            guard await MainActor.run(body: { AccurateModel.installed && AccurateModel.supported }) else {
-                return .text("The Mac doesn't have the accurate separation model", status: 503)
+            // A Mac without the model downloads it first, and separates the song once it is installed.
+            guard await MainActor.run(body: { AccurateModel.supported }) else {
+                return .text("The Mac doesn't have the memory for the accurate separation", status: 503)
             }
             guard let body = try? JSONDecoder().decode([String: String].self, from: request.body) else { return .text("Unreadable request", status: 400) }
             let song = body["song"], hash = Self.separationHash(body["hash"])
@@ -945,11 +946,17 @@ struct WebNotes: Encodable {
             }
             guard let path else { return .text("Send the song", status: 404) }
             let name = body["name"].flatMap { $0.isEmpty ? nil : $0 } ?? ((path as NSString).lastPathComponent as NSString).deletingPathExtension
-            let (status, busy) = await MainActor.run { Self.startAccurate(path, name: name, song: song, hash: hash) }
+            let (status, busy) = await MainActor.run {
+                AccurateModel.installed ? Self.startAccurate(path, name: name, song: song, hash: hash)
+                    : Self.waitForAccurateModel(path, name: name, song: song, hash: hash)
+            }
             let response = json(await Self.namingSong(status))
             return busy ? WebResponse(status: 409, headers: response.headers, body: response.body) : response
         case "api/accurate" where request.method == "POST" && id == "cancel":
-            await MainActor.run { AccurateSeparation.shared.cancel() }
+            await MainActor.run {
+                Self.stopAccurateModelWait()
+                AccurateSeparation.shared.cancel()
+            }
             return WebResponse(status: 204)
         case "api/accurate" where request.method == "POST" && id == "resume":
             // Resume: a paused separation goes on from the last window that its process finished.
@@ -1447,21 +1454,80 @@ struct WebNotes: Encodable {
             private enum CodingKeys: String, CodingKey { case song, hash, name, state, progress, secondsLeft, started, error, playing }
         }
 
+        /// The Mac has the model and the memory for it.
         let installed: Bool
+        /// The Mac has the memory for the model, which it downloads at the first separation when it isn't installed.
+        let supported: Bool
+        /// The size of the model's download in bytes, while the Mac can run the separation but doesn't have the model.
+        let modelSize: Int?
         let secondsPerSecond: Double
         var job: Job?
         var error: String?
     }
 
+    /// A song that the iPhone or the web remote asked to separate before the Mac had the accurate model: the Mac
+    /// downloads the model, and the separation starts once it is installed. Until then the song shows as a job in the
+    /// `model` state, with the download's progress.
+    struct AccurateModelWait {
+        let path: String
+        let name: String
+        let song: String?
+        let hash: String?
+        let started: Date
+    }
+
+    @MainActor static var accurateModelWait: AccurateModelWait?
+
     @MainActor static func accurateStatus(error: String? = nil) -> WebAccurate {
         let accurate = AccurateSeparation.shared
         let playing = shared.playingFile()
-        let job = accurate.job.map { job in
+        var job = accurate.job.map { job in
             WebAccurate.Job(song: job.song, hash: job.hash, name: job.name, state: job.state.rawValue,
                             progress: job.state == .done ? 1 : accurate.fraction, secondsLeft: accurate.secondsLeft,
                             started: job.started.timeIntervalSince1970, error: job.error, path: job.path, playing: job.path == playing ? true : nil)
         }
-        return WebAccurate(installed: AccurateModel.installed && AccurateModel.supported, secondsPerSecond: AccurateSeparation.secondsPerSecond, job: job, error: error)
+        if let wait = accurateModelWait {
+            let download = ModelDownload.accurate
+            let progress = switch download.state {
+            case let .downloading(fraction): fraction
+            case .installing: 1.0
+            case .idle, .failed: 0.0
+            }
+            let failed = download.state == .failed
+            job = WebAccurate.Job(song: wait.song, hash: wait.hash, name: wait.name, state: failed ? "failed" : "model", progress: progress,
+                                  secondsLeft: nil, started: wait.started.timeIntervalSince1970,
+                                  error: failed ? "The accurate separation model didn't download" : nil, path: wait.path,
+                                  playing: wait.path == playing ? true : nil)
+        }
+        let supported = AccurateModel.supported, installed = AccurateModel.installed
+        return WebAccurate(installed: installed && supported, supported: supported, modelSize: supported && !installed ? ModelDownload.accurate.size : nil,
+                           secondsPerSecond: AccurateSeparation.secondsPerSecond, job: job, error: error)
+    }
+
+    /// The model isn't installed: the Mac downloads it, and separates the song once it is installed. The iPhone and the
+    /// web remote asked already, with the size of the download in the question. The second value is true while another
+    /// song waits for the model.
+    @MainActor private static func waitForAccurateModel(_ path: String, name: String, song: String?, hash: String?) -> (WebAccurate, Bool) {
+        let download = ModelDownload.accurate
+        if let wait = accurateModelWait, wait.path != path, download.state != .failed { return (accurateStatus(error: "busy"), true) }
+        accurateModelWait = AccurateModelWait(path: path, name: name, song: song, hash: hash, started: Date())
+        let before = download.onInstalled
+        download.onInstalled = {
+            before()
+            guard let wait = accurateModelWait else { return }
+            accurateModelWait = nil
+            _ = startAccurate(wait.path, name: wait.name, song: wait.song, hash: wait.hash)
+        }
+        log.info("remote: a phone starts an accurate separation, downloading the model first")
+        download.start()
+        return (accurateStatus(), false)
+    }
+
+    /// Stop while the Mac downloads the model for a separation that the iPhone or the web remote asked for.
+    @MainActor static func stopAccurateModelWait() {
+        guard accurateModelWait != nil else { return }
+        accurateModelWait = nil
+        ModelDownload.accurate.cancel()
     }
 
     /// Starts the accurate separation, or gives the one that runs for this song, or the song's stems that are done. The
