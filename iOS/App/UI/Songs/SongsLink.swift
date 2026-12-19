@@ -252,6 +252,9 @@ private struct SongsLinkEntryRow: View {
     var list: URL?
     let state: SongsState
 
+    /// The height of a title of 16 points over an artist of 14 points, 2 points apart.
+    private static let numberSize: CGFloat = 38
+
     var body: some View {
         let url = URL(string: entry.link)
         let job = state.link.flatMap { $0.url == url || $0.url == pasted ? $0 : nil }
@@ -268,11 +271,15 @@ private struct SongsLinkEntryRow: View {
             } label: {
                 HStack(spacing: 12) {
                     if let number {
+                        // A tile as tall as the title and the artist beside it, so the number lines up with both lines.
                         Text("\(number)")
                             .font(Theme.font(15, .semibold))
                             .monospacedDigit()
-                            .foregroundStyle(Theme.muted.opacity(0.6))
-                            .frame(minWidth: 24)
+                            .minimumScaleFactor(0.7)
+                            .lineLimit(1)
+                            .foregroundStyle(Theme.muted.opacity(0.7))
+                            .frame(width: Self.numberSize, height: Self.numberSize)
+                            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     } else {
                         SongsLinkCover(address: entry.cover)
                     }
@@ -297,6 +304,7 @@ private struct SongsLinkEntryRow: View {
                                 .lineLimit(1)
                         }
                     }
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                     Spacer(minLength: 6)
                     if let progress = job?.progress {
                         SongsLinkProgress(progress: progress)
