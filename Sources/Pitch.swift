@@ -946,6 +946,9 @@ enum PitchSelfTest {
         MainActor.assumeIsolated { CabinetTurnSelfTest.run(report: report) }
         SmartOrderSelfTest.run(report: report)
         PerceivedTempoSelfTest.run(report: report)
+        report(ReplayGain.selfTest(), "loudness         EBU sines at -23 and -33 LUFS, silence gated, gains")
+        report(AnalysisTags.selfTest(), "analysis tags    key names, Camelot and Open Key codes")
+        SmartShuffle.selfTest(report: report)
         LinkDetailsSelfTest.run(report: report)
         AlbumAddSelfTest.run(report: report)
         SourceLinksSelfTest.run(report: report)

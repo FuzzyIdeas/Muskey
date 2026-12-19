@@ -105,6 +105,13 @@ targets:
       # The half or double of a detected tempo that people tap along to, the same on the Mac.
       - path: ../Sources/PerceivedTempo.swift
         group: Mac
+      # Loudness normalization, the tags that Analyze saves and the smart shuffle, the same as the Mac.
+      - path: ../Sources/Loudness.swift
+        group: Mac
+      - path: ../Sources/AnalysisTags.swift
+        group: Mac
+      - path: ../Sources/SmartShuffle.swift
+        group: Mac
       - path: ../Sources/ArtistGenres.swift
         group: Mac
       - path: ../Sources/ArtistPicture.swift

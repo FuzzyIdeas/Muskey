@@ -63,6 +63,13 @@ enum TagEdit {
         var session: String?
         /// The app that wrote the file. Muskey's downloads say `Muskey`.
         var encoder: String?
+        /// The key as tags write it, `F#m` or `Bb`, which Analyze saves and DJ apps read.
+        var key: String?
+        /// Beats per minute, a whole number as tags keep it.
+        var bpm: Int?
+        /// ReplayGain's gain and sample peak of the song, as written: `-6.20 dB` and `0.988553`.
+        var trackGain: String?
+        var trackPeak: String?
         var hasCover = false
         /// In seconds, or 0 when it couldn't be read.
         var duration: Double = 0
@@ -94,11 +101,19 @@ enum TagEdit {
         /// The id of the session that the song is a track of (`Tags.session`), or "" to remove it. Written into M4A and
         /// MP4 files, and into MP3 as a TXXX frame named like the M4A's freeform key.
         var session: String?
+        /// The key (`Tags.key`), or "" to remove it.
+        var key: String?
+        /// Beats per minute, or 0 to remove them.
+        var bpm: Int?
+        /// ReplayGain's gain and peak (`Tags.trackGain`), or "" to remove them.
+        var trackGain: String?
+        var trackPeak: String?
         var cover: Data?
 
         init(title: String? = nil, artist: String? = nil, albumArtist: String? = nil, album: String? = nil, track: Int? = nil, trackCount: Int? = nil,
              disc: Int? = nil, discCount: Int? = nil, year: String? = nil, genre: String? = nil, link: String? = nil, albumLink: String? = nil,
-             shelf: String? = nil, session: String? = nil, cover: Data? = nil)
+             shelf: String? = nil, session: String? = nil, key: String? = nil, bpm: Int? = nil, trackGain: String? = nil, trackPeak: String? = nil,
+             cover: Data? = nil)
         {
             self.title = title
             self.artist = artist
@@ -114,6 +129,10 @@ enum TagEdit {
             self.albumLink = albumLink
             self.shelf = shelf
             self.session = session
+            self.key = key
+            self.bpm = bpm
+            self.trackGain = trackGain
+            self.trackPeak = trackPeak
             self.cover = cover
         }
 
@@ -146,6 +165,7 @@ enum TagEdit {
                 || number(track, tags.track) || number(trackCount, tags.trackCount) || number(disc, tags.disc) || number(discCount, tags.discCount)
                 || text(year, tags.year) || text(genre, tags.genre) || text(link, tags.link) || text(albumLink, tags.albumLink) || cover != nil
                 || shelf.map { AlbumShelfMark(text: $0) != tags.shelf } == true || text(session, tags.session)
+                || text(key, tags.key) || number(bpm, tags.bpm) || text(trackGain, tags.trackGain) || text(trackPeak, tags.trackPeak)
         }
 
         /// The tags after this change, without the cover and the duration.
@@ -167,6 +187,10 @@ enum TagEdit {
             result.albumLink = text(albumLink, tags.albumLink)
             if let shelf { result.shelf = AlbumShelfMark(text: shelf) }
             result.session = text(session, tags.session)
+            result.key = text(key, tags.key)
+            result.bpm = number(bpm, tags.bpm)
+            result.trackGain = text(trackGain, tags.trackGain)
+            result.trackPeak = text(trackPeak, tags.trackPeak)
             if let cover { result.hasCover = !cover.isEmpty }
             return result
         }
@@ -188,6 +212,10 @@ enum TagEdit {
             if albumLink != nil { back.albumLink = tags.albumLink ?? "" }
             if shelf != nil { back.shelf = tags.shelf?.rawValue ?? "" }
             if session != nil { back.session = tags.session ?? "" }
+            if key != nil { back.key = tags.key ?? "" }
+            if bpm != nil { back.bpm = tags.bpm ?? 0 }
+            if trackGain != nil { back.trackGain = tags.trackGain ?? "" }
+            if trackPeak != nil { back.trackPeak = tags.trackPeak ?? "" }
             if cover != nil { back.cover = oldCover ?? Data() }
             return back
         }
@@ -309,8 +337,22 @@ enum TagEdit {
                 let name = await userTextName(item)
                 if name == shelfKey { tags.shelf = AlbumShelfMark(text: await text(item)) ?? tags.shelf }
                 if name == sessionKey { tags.session = await text(item) ?? tags.session }
+                switch name?.lowercased() {
+                case trackGainName?: tags.trackGain = await text(item) ?? tags.trackGain
+                case trackPeakName?: tags.trackPeak = await text(item) ?? tags.trackPeak
+                default: break
+                }
             case "itsk/%A9too", "id3/TSSE": tags.encoder = await text(item) ?? tags.encoder
-            default: break
+            case "id3/TKEY": tags.key = await text(item) ?? tags.key
+            case "itsk/tmpo", "id3/TBPM": tags.bpm = await beats(item) ?? tags.bpm
+            default:
+                // Taggers write the freeform names in any case: `initialkey`, `INITIALKEY`.
+                switch id.lowercased() {
+                case "itlk/" + initialKeyKey.lowercased(): tags.key = await text(item) ?? tags.key
+                case "itlk/" + trackGainKey.lowercased(): tags.trackGain = await text(item) ?? tags.trackGain
+                case "itlk/" + trackPeakKey.lowercased(): tags.trackPeak = await text(item) ?? tags.trackPeak
+                default: break
+                }
             }
         }
         // Files tagged by other apps may only have the common tags of QuickTime.
@@ -363,9 +405,10 @@ enum TagEdit {
 
     // MARK: Writing
 
-    /// Writes each edit, then moves the songs whose place changed. One undo step for all of them.
-    static func apply(_ edits: [Edit], move: Bool = true) async -> Result {
-        await TagEditActor.shared.apply(edits, move: move, undoing: false)
+    /// Writes each edit, then moves the songs whose place changed. One undo step for all of them, unless `undoable` is
+    /// false, as for the tags that Analyze adds.
+    static func apply(_ edits: [Edit], move: Bool = true, undoable: Bool = true) async -> Result {
+        await TagEditActor.shared.apply(edits, move: move, undoing: false, undoable: undoable)
     }
 
     /// Takes back the last `apply` that isn't taken back yet. Nil when there's nothing to take back.
@@ -402,6 +445,26 @@ enum TagEdit {
 
     /// The freeform key of the session that a song is a track of (`Tags.session`), next to the links.
     static let sessionKey = "com.lowtechguys.Muskey.session"
+    /// The freeform atoms of an M4A that DJ apps and taggers keep the key and ReplayGain in, and the TXXX frames of an
+    /// MP3 that keep ReplayGain. AVFoundation splits the freeform name at its last dot, into `com.apple.iTunes` and
+    /// `initialkey`.
+    static let initialKeyKey = "com.apple.iTunes.initialkey"
+    static let trackGainKey = "com.apple.iTunes.replaygain_track_gain"
+    static let trackPeakKey = "com.apple.iTunes.replaygain_track_peak"
+    static let trackGainName = "replaygain_track_gain"
+    static let trackPeakName = "replaygain_track_peak"
+
+    /// The beats per minute of a `tmpo` atom or a TBPM frame, which some taggers write with decimals.
+    static func beats(_ item: AVMetadataItem) async -> Int? {
+        if let number = try? await item.load(.numberValue), number.intValue > 0 { return number.intValue }
+        if let text = try? await item.load(.stringValue), let value = Double(text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")),
+           value.isFinite, value > 0, value < 1000 { return Int(value.rounded()) }
+        if let data = try? await item.load(.dataValue), data.count == 2 {
+            let value = Int(data[data.startIndex]) << 8 | Int(data[data.startIndex + 1])
+            return value > 0 ? value : nil
+        }
+        return nil
+    }
 
     /// The session id among a file's metadata items, as the library reads it: the freeform atom of an M4A, the TXXX
     /// frame of an MP3, or the Vorbis comment of a FLAC (field names in any case).
@@ -617,7 +680,7 @@ enum TagEdit {
     }
 
     /// `targets` sends a file back to the place it had before, for undo.
-    func apply(_ edits: [TagEdit.Edit], move: Bool, undoing: Bool, targets: [String: URL] = [:]) async -> TagEdit.Result {
+    func apply(_ edits: [TagEdit.Edit], move: Bool, undoing: Bool, undoable: Bool = true, targets: [String: URL] = [:]) async -> TagEdit.Result {
         let host = await MainActor.run { TagEdit.host }
         let roots = await MainActor.run { host.roots().map(TagEdit.resolved) }
         var result = TagEdit.Result()
@@ -676,7 +739,7 @@ enum TagEdit {
                                 oldHash: done.oldHash, newHash: done.newHash, undo: done.undo)
         }
         entries = entries.map { Step.Entry(now: renamed[$0.now.path] ?? $0.now, was: $0.was, back: $0.back) }
-        if !undoing, !entries.isEmpty {
+        if !undoing, undoable, !entries.isEmpty {
             steps.append(Step(entries: entries))
             if steps.count > Self.maxSteps { steps.removeFirst(steps.count - Self.maxSteps) }
         }
@@ -861,6 +924,33 @@ enum TagWriter {
                 added.append(item)
             }
         }
+        // Freeform atoms that other apps may have written in another case.
+        var removedFreeform: Set<String> = []
+        func freeform(_ value: String?, _ key: String) {
+            guard let value else { return }
+            removedFreeform.insert("itlk/" + key.lowercased())
+            let cleaned = TagEdit.clean(value)
+            guard !cleaned.isEmpty else { return }
+            let item = AVMutableMetadataItem()
+            item.keySpace = AVMetadataKeySpace(rawValue: "itlk")
+            item.key = key as NSString
+            item.value = cleaned as NSString
+            item.dataType = kCMMetadataBaseDataType_UTF8 as String
+            added.append(item)
+        }
+        freeform(change.key, TagEdit.initialKeyKey)
+        freeform(change.trackGain, TagEdit.trackGainKey)
+        freeform(change.trackPeak, TagEdit.trackPeakKey)
+        if let bpm = change.bpm {
+            removed.insert(AVMetadataIdentifier.iTunesMetadataBeatsPerMin.rawValue)
+            if bpm > 0 {
+                let item = AVMutableMetadataItem()
+                item.identifier = .iTunesMetadataBeatsPerMin
+                item.value = NSNumber(value: Int16(clamping: bpm))
+                item.dataType = kCMMetadataBaseDataType_SInt16 as String
+                added.append(item)
+            }
+        }
         func pair(_ identifier: AVMetadataIdentifier, number: Int?, count: Int?, oldNumber: Int?, oldCount: Int?, length: Int) {
             guard number != nil || count != nil else { return }
             removed.insert(identifier.rawValue)
@@ -892,7 +982,7 @@ enum TagWriter {
         }
         let kept = items.filter { item in
             guard let id = item.identifier?.rawValue else { return true }
-            if removed.contains(id) { return false }
+            if removed.contains(id) || removedFreeform.contains(id.lowercased()) { return false }
             // The same field in the key spaces of QuickTime, which players read through the common keys. Items of
             // the iTunes key space that share a common key with another field, like the album artist, stay.
             if let key = item.commonKey, commonKeys.contains(key), !id.hasPrefix("itsk/"), !id.hasPrefix("itlk/") { return false }

@@ -287,6 +287,25 @@ enum TagEditSelfTest {
         result = await TagEdit.apply([TagEdit.Edit(url: mp3, change: TagEdit.Change(shelf: ""))])
         report.check(try await TagEdit.read(mp3).shelf == nil, "mark: an empty one removes it from an MP3")
 
+        // MARK: What Analyze saves
+
+        let found = AnalysisTags.Values(key: "F#m", bpm: 87.6, loudness: -9.5, peak: 0.97)
+        let analysed = outside.appending(path: "analysed.m4a")
+        try makeSong(analysed, format: kAudioFormatMPEG4AAC)
+        for file in [mp3, analysed] {
+            let kind = file.pathExtension.uppercased()
+            report.check(await AnalysisTags.write(found, to: file), "analysis: written into an \(kind)")
+            let read = try await TagEdit.read(file)
+            report.check(read.key == "F#m" && read.bpm == 88 && read.trackGain == "-8.50 dB" && read.trackPeak == "0.970000",
+                         "analysis: key, tempo and ReplayGain read back from an \(kind) (\(read.key ?? "-"), \(read.bpm ?? 0), \(read.trackGain ?? "-"))")
+            let items = (try? await AVURLAsset(url: file).load(.metadata)) ?? []
+            let values = await AnalysisTags.read(items)
+            report.check(values.key == "F#m" && values.bpm == 88 && values.loudness.map { abs($0 + 9.5) < 0.01 } == true && values.peak == 0.97,
+                         "analysis: the libraries read them from an \(kind)")
+            report.check(!(await AnalysisTags.write(AnalysisTags.Values(key: "Am", bpm: 120, loudness: -12), to: file)),
+                         "analysis: values already in an \(kind) stay")
+        }
+
         try await chapters(plain, root: root, outside: outside, report)
     }
 
