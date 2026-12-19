@@ -1,3 +1,30 @@
+# 2.3.0
+
+**[Download Muskey 2.3.0 →](https://files.lowtechguys.com/releases/Muskey-2.3.0.dmg)**
+## Features
+
+- **More accurate stem separation** into twelve instruments, from the Mac, the iPhone or the web remote (Macs with 16 GB of memory)
+- **Gapless playback** in albums and the Queue
+- **Loudness normalization** in Muskey Player
+- **Smart shuffle** on the back of a cover and from a long press on the web remote's record
+- **Save analysis in tags** for the key, tempo and loudness that Analyze finds
+- **Title cleanup** with Gemini or an OpenAI-compatible model
+- **Hide Album** in the vinyl cabinet, with a Hidden tab
+- **Playlist editing** from the song menu: Take Out of Playlist, Add to Playlist and Move to Playlist
+- **In progress** card on the web remote's home view
+- **Album links** in the web remote, with Play all, Add to Library and the progress of the add
+
+## Fixes
+
+- Fix Save Song refusing parts of songs longer than an hour
+- Fix songs of an album downloading as singles before the album add reached them
+
+## Improvements
+
+- Keys line up in song lists, without a pill
+- Long albums and playlists show their length in hours
+- Rounder corners in the web remote
+
 # 2.2.1
 
 **[Download Muskey 2.2.1 →](https://files.lowtechguys.com/releases/Muskey-2.2.1.dmg)**
