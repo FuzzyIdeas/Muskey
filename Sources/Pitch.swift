@@ -945,6 +945,7 @@ enum PitchSelfTest {
         TrackpadSwipe.selfTest(report: report)
         MainActor.assumeIsolated { CabinetTurnSelfTest.run(report: report) }
         SmartOrderSelfTest.run(report: report)
+        PerceivedTempoSelfTest.run(report: report)
         LinkDetailsSelfTest.run(report: report)
         AlbumAddSelfTest.run(report: report)
         SourceLinksSelfTest.run(report: report)

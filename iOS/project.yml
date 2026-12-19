@@ -102,6 +102,9 @@ targets:
       # The Smart order of the albums, the same in the Mac's vinyl cabinet.
       - path: ../Sources/SmartOrder.swift
         group: Mac
+      # The half or double of a detected tempo that people tap along to, the same on the Mac.
+      - path: ../Sources/PerceivedTempo.swift
+        group: Mac
       - path: ../Sources/ArtistGenres.swift
         group: Mac
       - path: ../Sources/ArtistPicture.swift

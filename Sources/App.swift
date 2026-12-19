@@ -2038,6 +2038,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The process that separates a song with the accurate model, started by Muskey and left running when it quits.
         if CommandLine.arguments.dropFirst().first == "--accurate-worker" { exit(AccurateWorker.run()) }
         if TestFlags.has("--selftest") { exit(PitchSelfTest.run()) }
+        // The half or double of Essentia's tempo that people tap along to, for each file after the flag.
+        if TestFlags.has("--perceived-tempo") {
+            exit(PerceivedTempoCheck.run(Array(CommandLine.arguments.drop { $0 != "--perceived-tempo" }.dropFirst().prefix { !$0.hasPrefix("--") })))
+        }
         if TestFlags.has("--links-selftest") { exit(LinkDetailsSelfTest.run()) }
         if TestFlags.has("--jump-selftest") { exit(JumpSelfTest.run()) }
         // The ✕ of downloads: songs of links, the queue, and Keep and Delete of albums, with a stand-in for yt-dlp.
