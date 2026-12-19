@@ -16,6 +16,75 @@ enum CabinetTurnSelfTest {
         gridReveal(report: report)
         saved(report: report)
         hidden(report: report)
+        shuffled(report: report)
+    }
+
+    /// Shuffle on the back of a turned cover: while Muskey Player plays the songs of an album in another order, the
+    /// back lists them in that order and ↓ follows it, Shuffle in the heading takes its click through the view over the
+    /// riffle, and Save order is offered only for an album of the tags. Save order numbers the songs 1…n, on one disc.
+    @MainActor private static func shuffled(report: (Bool, String) -> Void) {
+        let albums = made(by: "Kite", 3)
+        let album = albums[1]
+        let paths = album.songs.map { $0.url.standardizedFileURL.path }
+        let order = [2, 0, 3, 1]
+        report(AlbumCabinetModel.order(of: album.urls, playing: order.map { paths[$0] }) == order,
+               "shuffle: the queue's files give the album's songs in the order they play")
+        report(AlbumCabinetModel.order(of: album.urls, playing: order.map { paths[$0] } + ["https://example.com/song"]) == nil
+            && AlbumCabinetModel.order(of: album.urls, playing: [paths[0], paths[0], paths[1], paths[2]]) == nil
+            && AlbumCabinetModel.order(of: album.urls, playing: Array(paths.prefix(3))) == nil,
+            "shuffle: a queue with another song, a song twice or a song missing gives no order of the album")
+
+        let model = AlbumCabinetModel()
+        model.previewView(.albums)
+        model.layout = .riffle
+        model.preview(albums: albums, status: .ready)
+        model.setOrder(.artist)
+        guard let front = model.shown.firstIndex(where: { $0.id == album.id }) else { return report(false, "shuffle: the album shows") }
+        model.flow.jump(to: front)
+        var shuffledTitle: String?, inOrderTitle: String?
+        model.shuffle = { shuffledTitle = $0.title }
+        model.playInOrder = { inOrderTitle = $0.title }
+
+        model.playOrder = paths
+        report(model.playOrder(of: album) == [0, 1, 2, 3] && model.shuffledOrder(of: album) == nil && model.orderSave(album) == nil,
+               "shuffle: an album that plays in its own order lists its songs so, without Save order")
+        model.playOrder = order.map { paths[$0] }
+        report(model.shuffledOrder(of: album) == order && model.orderSave(album) == .offered,
+               "shuffle: an album that plays shuffled lists its songs in that order, with Save order (\(model.shuffledOrder(of: album) ?? []))")
+        var singles = album
+        singles.shelf = .singles
+        report(model.orderSave(singles) == nil, "shuffle: Singles offer no Save order, since their songs belong to different albums")
+
+        model.toggleBack()
+        let keys = [kVK_DownArrow, kVK_DownArrow, kVK_DownArrow].map { code -> Int? in
+            _ = model.handleBackKey(code)
+            return model.backSelection
+        }
+        report(keys == [2, 0, 3], "shuffle: ↓ ↓ ↓ on the back highlight the first three songs in the order that plays (\(keys))")
+
+        let layout = CabinetLayout(width: AlbumsGlass.width)
+        model.flow.backHeading = 50
+        let button = CGRect(x: layout.side - 36, y: 16, width: 20, height: 20)
+        model.flow.backButtons["shuffle"] = button
+        let onButton = CGPoint(x: layout.front.minX + button.midX, y: layout.front.minY + button.midY)
+        let onHeading = CGPoint(x: layout.front.minX + 30, y: layout.front.minY + 20)
+        report(model.zone(at: onButton, in: layout) == .back && model.zone(at: onHeading, in: layout) == .backHeading,
+               "shuffle: Shuffle takes its own clicks, and the rest of the heading still turns the cover back")
+        model.flow.backButtons = [:]
+
+        model.shuffleSongs(of: album)
+        model.playSongsInOrder(of: album)
+        report(shuffledTitle == album.title && inOrderTitle == album.title, "shuffle: Shuffle and Play in order act on the album on the back")
+        model.playOrder = paths
+        inOrderTitle = nil
+        model.playSongsInOrder(of: album)
+        report(inOrderTitle == nil, "shuffle: Play in order does nothing while the album plays in its own order")
+
+        let edits = TagEdit.order(album.urls, oneDisc: true)
+        report(edits.map(\.change.track) == [1, 2, 3, 4] && edits.allSatisfy { $0.change.trackCount == 4 && $0.change.disc == 1 && $0.change.discCount == 1 }
+            && TagEdit.order(album.urls).allSatisfy { $0.change.disc == nil && $0.change.discCount == nil },
+            "shuffle: Save order numbers the songs 1 to 4, all on disc 1 of 1 for an album of several discs")
+        model.closed()
     }
 
     /// Hide Album moves an album from Albums and Artists to the Hidden tab, newest first, which shows as a tab only while

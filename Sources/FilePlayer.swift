@@ -291,6 +291,19 @@ final class FilePlayer {
         queue = rest
     }
 
+    /// Puts the songs of the queue in a new order, such as a shuffle or the album's order again. `ids` holds every song
+    /// of the queue once. The song that plays goes on without a break, and the song after it in the new order plays
+    /// next, with no gap when the songs run into each other: `sendNext` gives Muskey Player that song in place of the
+    /// one it had.
+    func reorder(_ ids: [UUID]) {
+        guard ids.count == queue.count, ids != queue.map(\.id) else { return }
+        let byID = Dictionary(queue.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let items = ids.compactMap { byID[$0] }
+        guard items.count == queue.count, Set(ids).count == ids.count else { return }
+        log.info("the queue of \(items.count, privacy: .public) songs plays in a new order")
+        queue = items
+    }
+
     /// Moves a song right after the one that plays.
     func playNext(_ id: UUID) {
         guard let item = queue.first(where: { $0.id == id }), id != currentID else { return }

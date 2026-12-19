@@ -2308,8 +2308,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 log("albums: playing an album of \(album.songs.count) songs")
                 open(album.urls, follows: false)
             }
-            albums.shuffle = { [weak self] album in
+            albums.shuffle = { [weak self, weak albums] album in
                 guard let self else { return }
+                // The album that Muskey Player plays already is shuffled from the song that plays, which plays on.
+                if albums?.playOrder(of: album) != nil, reshuffleQueue(album: album) {
+                    return log("albums: shuffled an album of \(album.songs.count) songs from the song that plays")
+                }
                 // Songs played lately come later, and with every key known, neighbours mix well.
                 let recent = RecentSongs.load().map(\.url.path)
                 let items = album.songs.map { song -> SmartShuffle.Item in
@@ -2321,8 +2325,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 log("albums: shuffling an album of \(album.songs.count) songs")
                 open(SmartShuffle.order(items, recent: recent).map { URL(fileURLWithPath: $0) }, follows: false)
             }
-            albums.playSong = { [weak self] album, index in
+            albums.playInOrder = { [weak self, weak albums] album in
+                guard let self, albums?.playOrder(of: album) != nil else { return }
+                let place = Dictionary(album.songs.enumerated().map { ($1.url.standardizedFileURL.path, $0) }, uniquingKeysWith: { a, _ in a })
+                let ids = filePlayer.queue.map { ($0.id, place[$0.url.standardizedFileURL.path] ?? .max) }.sorted { $0.1 < $1.1 }.map(\.0)
+                filePlayer.reorder(ids)
+            }
+            albums.playSong = { [weak self, weak albums] album, index in
                 guard let self else { return }
+                // A song of an album that plays shuffled plays in that order, which goes on after it.
+                if albums?.shuffledOrder(of: album) != nil, album.songs.indices.contains(index),
+                   let id = filePlayer.queue.first(where: { $0.url.standardizedFileURL.path == album.songs[index].url.standardizedFileURL.path })?.id
+                {
+                    log("albums: playing song \(index + 1) of a shuffled album of \(album.songs.count) songs")
+                    return playQueued(id)
+                }
                 log("albums: playing an album of \(album.songs.count) songs from song \(index + 1)")
                 open(album.urls, start: index, follows: false)
             }
@@ -2331,6 +2348,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // The back of a turned cover marks the song that Muskey Player plays.
             model.$queue.combineLatest(model.$queueCurrent).map { queue, id in queue.first { $0.id == id }?.url }.removeDuplicates()
                 .sink { [weak albums] url in albums?.playing = url }
+                .store(in: &prefChanges)
+            // It lists an album's songs in the order that Muskey Player plays them, while they are all that it has.
+            model.$queue.map { $0.map { $0.url.isFileURL ? $0.url.standardizedFileURL.path : $0.url.absoluteString } }.removeDuplicates()
+                .sink { [weak albums] paths in albums?.playOrder = paths }
                 .store(in: &prefChanges)
             albums.queue = { [weak self] album, next in
                 self?.log("albums: \(next ? "playing next" : "adding to the queue") an album of \(album.songs.count) songs")
@@ -6963,6 +6984,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         log("playing a song of the queue")
         openedByPerson = true
         filePlayer.play(id)
+    }
+
+    /// Plays a song of the queue as one that a person picked, as `open` plays one: from the back of a turned cover while
+    /// its album plays shuffled, so the shuffle goes on after it.
+    private func playQueued(_ id: UUID) {
+        openingInBackground = false
+        raisesHUD = true
+        openedByPerson = true
+        keptSkipped = false
+        filePlayer.play(id)
+        raisesHUD = false
+    }
+
+    /// Shuffles what Muskey Player plays from the song that plays: that song plays on, and the other songs of the queue
+    /// follow it in a new smart shuffle (`SmartShuffle`), with songs played lately towards the end. The songs of
+    /// `album` are known by the album's tags, as Shuffle in its menu knows them. False while Muskey Player plays no list
+    /// of two songs or more.
+    @discardableResult
+    private func reshuffleQueue(album: MacAlbum? = nil) -> Bool {
+        let queue = filePlayer.queue
+        guard filePlayer.hasSong, let current = filePlayer.currentID, queue.count > 1 else { return false }
+        let path = { (url: URL) in url.isFileURL ? url.standardizedFileURL.path : url.absoluteString }
+        let ids = Dictionary(queue.map { (path($0.url), $0.id.uuidString) }, uniquingKeysWith: { a, _ in a })
+        let recent = RecentSongs.load().compactMap { ids[path($0.url)] }
+        let songs = Dictionary((album?.songs ?? []).map { (path($0.url), $0) }, uniquingKeysWith: { a, _ in a })
+        let items = queue.map { item -> SmartShuffle.Item in
+            let key: DetectedKey?, bpm: Double?, artist: String, from: String
+            if let album, let song = songs[path(item.url)] {
+                let name = song.keyName ?? [song.title, album.artist, album.title]
+                (key, bpm, artist, from) = (knownKey(for: name)?.key, keyCache.bpm(for: name), album.artist, album.title)
+            } else {
+                let name: [String?] = [item.title, item.artist, item.album]
+                (key, bpm) = (item.key ?? knownKey(for: name)?.key, item.bpm ?? keyCache.bpm(for: name))
+                (artist, from) = (item.artist ?? "", item.album ?? "")
+            }
+            return SmartShuffle.Item(id: item.id.uuidString, artist: artist, album: from, key: key.map { ($0.pitchClass, $0.minor) }, bpm: bpm)
+        }
+        let order = SmartShuffle.order(items, first: current.uuidString, recent: recent).compactMap(UUID.init(uuidString:))
+        filePlayer.reorder(order)
+        return true
     }
 
     private func removeFromQueue(_ ids: Set<UUID>) {

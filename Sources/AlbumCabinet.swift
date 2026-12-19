@@ -226,6 +226,18 @@ struct LibraryArtist: Identifiable, Equatable {
     @Published private(set) var turned = false
     /// The file that Muskey Player plays, which the back of a turned cover marks.
     @Published var playing: URL?
+    /// The songs that Muskey Player has, in the order it plays them: the path of each file, or the address of a link.
+    /// While they are the songs of one album and no others, the back of its turned cover lists them in this order.
+    @Published var playOrder: [String] = [] {
+        didSet {
+            // The same songs in another order, like a shuffle from the web remote: a save of the order before, or its
+            // failure, no longer stands for the order that plays.
+            guard playOrder != oldValue, Set(playOrder) == Set(oldValue), orderSaves.values.contains(where: { $0 != .saving }) else { return }
+            orderSaves = orderSaves.filter { $0.value == .saving }
+        }
+    }
+    /// Save order of an album, by its id: while it writes the order, once it wrote it, or after the write failed.
+    @Published private(set) var orderSaves: [String: OrderSave] = [:]
     /// The song highlighted on the back of the turned cover, which ↑ and ↓ move and Return plays, or in the column of
     /// songs beside the grid of Albums, where ⌥↑ and ⌥↓ move it.
     @Published private(set) var backSelection: Int? {
@@ -292,8 +304,12 @@ struct LibraryArtist: Identifiable, Equatable {
     private var pendingArtist: String?
 
     var play: (MacAlbum) -> Void = { _ in }
-    /// Shuffle in an album's menu: the album plays in a smart shuffle (`SmartShuffle`).
+    /// Shuffle in an album's menu and on the back of its turned cover: the album plays in a smart shuffle
+    /// (`SmartShuffle`). An album that Muskey Player plays already is shuffled from the song that plays, which plays on.
     var shuffle: (MacAlbum) -> Void = { _ in }
+    /// Play in order on the back's Shuffle: the album that Muskey Player plays shuffled goes back to its own order, and
+    /// the song that plays plays on.
+    var playInOrder: (MacAlbum) -> Void = { _ in }
     /// A song on the back of a turned cover: the album plays from it.
     var playSong: (MacAlbum, Int) -> Void = { _, _ in }
     /// The key known for a song of an album, which the back of a turned cover shows beside it.
@@ -877,7 +893,10 @@ struct LibraryArtist: Identifiable, Equatable {
         let rect = layout.front
         guard rect.contains(p) else { return .outside }
         if flippedAlbum != nil {
-            return !flow.backReady || p.y - rect.minY < flow.backHeading ? .backHeading : .back
+            let inside = CGPoint(x: p.x - rect.minX, y: p.y - rect.minY)
+            // The buttons of the heading take their own clicks, as the list under it does.
+            if flow.backReady, flow.backButtons.values.contains(where: { $0.insetBy(dx: -2, dy: -2).contains(inside) }) { return .back }
+            return !flow.backReady || inside.y < flow.backHeading ? .backHeading : .back
         }
         return abs(flow.pos - Double(flow.front)) < 0.3 ? .front : .outside
     }
@@ -942,13 +961,22 @@ struct LibraryArtist: Identifiable, Equatable {
     /// The highlight moves on the songs of `album`, from the first or the last song while none is highlighted. With
     /// `extend` the songs from the one picked first to the highlighted one are picked, and without it only the
     /// highlighted one.
+    /// The highlight follows the rows as they are listed, which is the order that Muskey Player plays a shuffled album
+    /// in.
     private func moveHighlight(_ by: Int, in album: MacAlbum, extend: Bool) {
-        let at = backSelection ?? (by > 0 ? -1 : album.songs.count)
-        let next = min(max(at + by, 0), album.songs.count - 1)
+        let rows = listedOrder(of: album)
+        let at = backSelection.flatMap { rows.firstIndex(of: $0) } ?? (by > 0 ? -1 : rows.count)
+        let next = rows[min(max(at + by, 0), rows.count - 1)]
         let anchor = extend ? backAnchor ?? backSelection ?? next : nil
         backSelection = next
         backAnchor = anchor
-        backPicked = anchor.map { Set(min($0, next) ... max($0, next)) } ?? []
+        backPicked = anchor.map { Self.span(from: $0, to: next, in: rows) } ?? []
+    }
+
+    /// The songs listed from `a` to `b`, both included, by their places in the album.
+    private static func span(from a: Int, to b: Int, in rows: [Int]) -> Set<Int> {
+        guard let i = rows.firstIndex(of: a), let j = rows.firstIndex(of: b) else { return [b] }
+        return Set(rows[min(i, j) ... max(i, j)])
     }
 
     /// The songs that the menu of the song list acts on: the ones picked, or the highlighted one.
@@ -962,7 +990,7 @@ struct LibraryArtist: Identifiable, Equatable {
         var anchor = index
         if range {
             anchor = backAnchor ?? backSelection ?? index
-            let span = Set(min(anchor, index) ... max(anchor, index))
+            let span = Self.span(from: anchor, to: index, in: listedOrder(of: album))
             picked = toggle ? picked.union(span) : span
         } else if picked.contains(index) {
             picked.remove(index)
@@ -1023,6 +1051,96 @@ struct LibraryArtist: Identifiable, Equatable {
         backAnchor = index
         log("albums: song \(index + 1) of \(album.title) plays from \(listsSongs ? "the column beside the grid" : "the back of its cover")")
         playSong(album, index)
+    }
+
+    // MARK: Shuffle
+
+    /// What Save order shows: offered while the album plays shuffled, then while it writes, or after the write failed.
+    /// `saved` hides it from the write until the album is read again with its new order.
+    enum OrderSave: Equatable {
+        case offered, saving, saved, failed
+    }
+
+    /// The places in `album.songs` in the order that Muskey Player plays them, while it has the album's songs and no
+    /// others. Nil for an album of one song.
+    func playOrder(of album: MacAlbum) -> [Int]? {
+        Self.order(of: album.songs.map(\.url), playing: playOrder)
+    }
+
+    /// The order that Muskey Player plays the album in, while it differs from the album's own.
+    func shuffledOrder(of album: MacAlbum) -> [Int]? {
+        guard let order = playOrder(of: album), order != Array(order.indices) else { return nil }
+        return order
+    }
+
+    /// The places in `album.songs` in the order that its rows are listed: the order of a shuffle that plays, or the
+    /// album's own.
+    func listedOrder(of album: MacAlbum) -> [Int] {
+        shuffledOrder(of: album) ?? Array(album.songs.indices)
+    }
+
+    /// The places of `urls` in the order of `playing`, which holds the path of each file that Muskey Player has. Nil
+    /// unless it holds each of them once and nothing else, or for fewer than two songs.
+    nonisolated static func order(of urls: [URL], playing: [String]) -> [Int]? {
+        guard urls.count > 1, playing.count == urls.count else { return nil }
+        var at: [String: Int] = [:]
+        for (i, url) in urls.enumerated() { at[url.standardizedFileURL.path] = i }
+        guard at.count == urls.count else { return nil }
+        var seen = Set<Int>()
+        var order: [Int] = []
+        for path in playing {
+            guard let i = at[path], seen.insert(i).inserted else { return nil }
+            order.append(i)
+        }
+        return order
+    }
+
+    /// The album has songs to shuffle: two or more, and it isn't a recording.
+    func shuffles(_ album: MacAlbum) -> Bool { album.songs.count > 1 && !RecordingShelf.isRecording(album) }
+
+    /// Save order beside the artist on the back of a turned cover: only for an album of the tags or of a folder that
+    /// plays in a shuffled order, never for Singles and Live, whose songs belong to different albums, or a recording.
+    func orderSave(_ album: MacAlbum) -> OrderSave? {
+        guard album.shelf == nil, shuffles(album), shuffledOrder(of: album) != nil else { return nil }
+        switch orderSaves[album.id] {
+        case .saved?: return nil
+        case let state?: return state
+        case nil: return .offered
+        }
+    }
+
+    /// Shuffle, from an album's menu or the back of its turned cover: a new smart shuffle each time. The order lasts
+    /// while it plays and is never saved, unless Save order writes it into the album.
+    func shuffleSongs(of album: MacAlbum) {
+        guard shuffles(album) else { return }
+        orderSaves[album.id] = nil
+        shuffle(album)
+    }
+
+    /// Play in order on the back's Shuffle: the album plays in its own order again, from the song that plays.
+    func playSongsInOrder(of album: MacAlbum) {
+        guard shuffledOrder(of: album) != nil else { return }
+        orderSaves[album.id] = nil
+        log("albums: \(album.title) plays in its own order again")
+        playInOrder(album)
+    }
+
+    /// Save order: the order that the album plays in becomes its own, written into its songs as track numbers 1…n.
+    /// Songs of several discs all go on disc 1, or the discs would keep their order. The library reads the album again
+    /// after the write, in its new order, and the queue follows the songs that a new track number moved.
+    func saveOrder(of album: MacAlbum) {
+        guard let state = orderSave(album), state != .saving, let order = shuffledOrder(of: album) else { return }
+        let urls = order.map { album.songs[$0].url }
+        let discs = Set(album.songs.map(\.disc)).count > 1
+        orderSaves[album.id] = .saving
+        log("albums: saving the shuffled order of \(album.title) (\(urls.count) songs\(discs ? ", on one disc" : ""))")
+        Task { @MainActor [weak self] in
+            let result = await TagEdit.apply(TagEdit.order(urls, oneDisc: discs))
+            guard let self, orderSaves[album.id] == .saving else { return }
+            orderSaves[album.id] = result.failed.isEmpty ? .saved : .failed
+            log(result.failed.isEmpty ? "albums: the order of \(album.title) was saved"
+                : "albums: saving the order of \(album.title) failed for \(result.failed.count) of \(urls.count) songs")
+        }
     }
 
     private func flipChanged(_ id: String?) {
@@ -1153,7 +1271,7 @@ private final class CabinetMenuTarget: NSObject {
     }
 
     @objc func play() { MainActor.assumeIsolated { model?.play(album) } }
-    @objc func shuffle() { MainActor.assumeIsolated { model?.shuffle(album) } }
+    @objc func shuffle() { MainActor.assumeIsolated { model?.shuffleSongs(of: album) } }
     @objc func playNext() { MainActor.assumeIsolated { model?.queue(album, true) } }
     @objc func addToQueue() { MainActor.assumeIsolated { model?.queue(album, false) } }
     @objc func showInFinder() { NSWorkspace.shared.activateFileViewerSelecting(Array(album.urls.prefix(1))) }
@@ -1200,6 +1318,9 @@ private final class CabinetMenuTarget: NSObject {
     @Published private(set) var backReady = false
     /// The height of the heading on the back, where a swipe or a drag across the cover turns it back to its front.
     var backHeading: CGFloat = 0
+    /// Where Shuffle and Save order are in the heading on the back, from the back's top left corner, by their names.
+    /// They take their own clicks, where the rest of the heading takes swipes.
+    var backButtons: [String: CGRect] = [:]
     /// The turned album changed, or the cover came back to its front (nil).
     var onFlip: (String?) -> Void = { _ in }
     private(set) var flip = CoverFlipMotion()
@@ -2362,8 +2483,11 @@ private struct AlbumSongs: View {
                                    height: layout.size.height - 2 * margin, radius: layout.radius,
                                    playing: model.playing?.standardizedFileURL.path, selection: model.backSelection, picked: model.backPicked,
                                    keysHeard: model.keysHeard, menu: SongListMenu(model: model, album: album),
+                                   order: model.shuffledOrder(of: album), shuffles: model.shuffles(album), save: model.orderSave(album),
                                    key: { [model] in model.songKey(album, $0)?.short },
-                                   play: { [model] in model.playBackSong($0) }, heading: { _ in })
+                                   play: { [model] in model.playBackSong($0) }, heading: { _ in },
+                                   shuffle: { [model] in model.shuffleSongs(of: album) }, playInOrder: { [model] in model.playSongsInOrder(of: album) },
+                                   saveOrder: { [model] in model.saveOrder(of: album) })
                     .equatable()
                     // Each album gets a list of its own, which starts at its top or at the song that plays, and the
                     // lists cross-fade, in a card that keeps its size.
@@ -3246,8 +3370,13 @@ private struct CabinetStage: View {
         return CabinetBackContent(album: album, cover: covers.clean[album.id] ?? covers.images[album.id], side: side, radius: layout.radius,
                                   playing: model.playing?.standardizedFileURL.path, selection: model.backSelection, picked: model.backPicked,
                                   keysHeard: model.keysHeard, menu: SongListMenu(model: model, album: album),
+                                  order: model.shuffledOrder(of: album), shuffles: model.shuffles(album), save: model.orderSave(album),
                                   key: { [model] in model.songKey(album, $0)?.short },
-                                  play: { [model] in model.playBackSong($0) }, heading: { [flow] in flow.backHeading = $0 })
+                                  play: { [model] in model.playBackSong($0) }, heading: { [flow] in flow.backHeading = $0 },
+                                  shuffle: { [model] in model.shuffleSongs(of: album) }, playInOrder: { [model] in model.playSongsInOrder(of: album) },
+                                  saveOrder: { [model] in model.saveOrder(of: album) },
+                                  // The riffle's view over the stage lets the clicks on these buttons through.
+                                  button: { [flow] name, rect in flow.backButtons[name] = rect })
             .equatable()
             .overlay {
                 // Shaded as it turns edge-on, like the front.
@@ -3472,6 +3601,11 @@ private struct CabinetSleeve: View, Equatable {
 /// from it, and the song that Muskey Player plays has a speaker in place of its number. Its contents change only with
 /// the album, the song that plays and the highlight, so a frame of the turn moves them without building the list again.
 /// The column of songs beside the grid of Albums draws the same back, taller than wide.
+///
+/// Shuffle beside the title plays the album in a new smart shuffle on each click, and a right-click on it offers Play in
+/// order while the album plays shuffled. While Muskey Player plays the album's songs in another order than the album's,
+/// the songs are listed in that order with their own track numbers, Shuffle shows as on, and Save order beside the
+/// artist writes that order into the album.
 private struct CabinetBackContent: View, Equatable {
     let album: MacAlbum
     let cover: NSImage?
@@ -3487,18 +3621,35 @@ private struct CabinetBackContent: View, Equatable {
     /// Changes when a key is heard for a song, which `key` then finds.
     let keysHeard: Int
     let menu: SongListMenu
+    /// The places in `album.songs` in the order that Muskey Player plays them, while that differs from the album's.
+    var order: [Int]? = nil
+    /// Shuffle shows in the heading, for an album of two songs or more that isn't a recording.
+    var shuffles = false
+    /// Save order beside the artist, or nil while it isn't offered.
+    var save: AlbumCabinetModel.OrderSave? = nil
     /// The key known for a song, as the queue writes it.
     let key: (MacAlbum.Song) -> String?
     let play: (Int) -> Void
     /// The height of the heading, where a swipe or a drag across turns the cover back.
     let heading: (CGFloat) -> Void
+    var shuffle: () -> Void = {}
+    var playInOrder: () -> Void = {}
+    var saveOrder: () -> Void = {}
+    /// Where a button of the heading is, by its name, from the back's top left corner, or nil once it is gone.
+    var button: (String, CGRect?) -> Void = { _, _ in }
     @Environment(\.renderingPreview) private var renderingPreview
     @Environment(\.colorScheme) private var colorScheme
     @State private var hovered: Int?
 
+    /// The space that the buttons of the heading are placed in, from the back's top left corner.
+    private static let space = "cabinetBack"
+    /// The height of Save order, which the row of the artist keeps for an album whose order can be saved.
+    private static let buttonHeight: CGFloat = HUDButton.smallHeight
+
     static func == (a: Self, b: Self) -> Bool {
         a.album == b.album && a.cover === b.cover && a.side == b.side && a.height == b.height && a.radius == b.radius
             && a.playing == b.playing && a.selection == b.selection && a.picked == b.picked && a.keysHeard == b.keysHeard && a.menu == b.menu
+            && a.order == b.order && a.shuffles == b.shuffles && a.save == b.save
     }
 
     var body: some View {
@@ -3511,14 +3662,25 @@ private struct CabinetBackContent: View, Equatable {
             CabinetShadow(side: side, height: tall, corner: radius, blur: side * 0.035, drop: side * 0.025)
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(album.title)
-                        .font(.system(size: 17, weight: .bold, design: .rounded))
-                        .foregroundStyle(palette.ink)
-                        .lineLimit(2)
-                    Text(CabinetStage.subtitle(album))
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundStyle(palette.muted)
-                        .lineLimit(1)
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(album.title)
+                            .font(.system(size: 17, weight: .bold, design: .rounded))
+                            .foregroundStyle(palette.ink)
+                            .lineLimit(2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if shuffles { shuffleButton(palette) }
+                    }
+                    HStack(spacing: 6) {
+                        Text(CabinetStage.subtitle(album))
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .foregroundStyle(palette.muted)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let save { saveControls(save, palette: palette) }
+                    }
+                    // An album whose order can be saved keeps the height of Save order on the artist's row, so the list
+                    // stays where it is when Save order shows.
+                    .frame(minHeight: shuffles && album.shelf == nil ? Self.buttonHeight : nil)
                 }
                 .truncationMode(.tail)
                 .padding(.horizontal, inset)
@@ -3539,6 +3701,7 @@ private struct CabinetBackContent: View, Equatable {
                     }
             }
             .frame(width: side, height: tall)
+            .coordinateSpace(.named(Self.space))
             .background { backdrop(tall) }
             .clipShape(shape)
             // The paper edge of the front.
@@ -3550,8 +3713,9 @@ private struct CabinetBackContent: View, Equatable {
     }
 
     @ViewBuilder private func songs(keys: [String?], palette: Palette, inset: CGFloat) -> some View {
-        let rows = ForEach(Array(album.songs.enumerated()), id: \.offset) { index, song in
-            row(song, at: index, key: keys[index], palette: palette).id(index)
+        // In the order that Muskey Player plays a shuffled album, each song keeping its place in the album as its id.
+        let rows = ForEach(order ?? Array(album.songs.indices), id: \.self) { index in
+            row(album.songs[index], at: index, key: keys[index], palette: palette).id(index)
         }
         if renderingPreview {
             // ImageRenderer draws no scroll view, so `--render` gets the rows stacked, in an overlay that leaves the
@@ -3569,10 +3733,17 @@ private struct CabinetBackContent: View, Equatable {
                     LazyVStack(spacing: 0) { rows }
                         .padding(.horizontal, inset - 6)
                         .padding(.vertical, 6)
+                        // The rows move to their places in a new shuffle, or back to the album's order.
+                        .animation(.snappy(duration: 0.3), value: order)
                 }
                 .scrollIndicators(.never)
                 .onAppear {
                     if let at = album.songs.firstIndex(where: { $0.url.standardizedFileURL.path == playing }) { reader.scrollTo(at, anchor: .center) }
+                }
+                // A new order keeps the song that plays in sight, which a shuffle puts first.
+                .onChange(of: order) {
+                    guard let at = album.songs.firstIndex(where: { $0.url.standardizedFileURL.path == playing }) else { return }
+                    withAnimation(.snappy(duration: 0.3)) { reader.scrollTo(at, anchor: .center) }
                 }
                 // ↑ and ↓ keep the highlighted song in sight.
                 .onChange(of: selection) { _, at in
@@ -3581,6 +3752,54 @@ private struct CabinetBackContent: View, Equatable {
                 }
             }
         }
+    }
+
+    /// Shuffle, on while the album plays shuffled, when a right-click on it offers Play in order.
+    private func shuffleButton(_ palette: Palette) -> some View {
+        let shuffled = order != nil
+        return RoundButton(symbol: "shuffle", help: "Shuffle", isOn: shuffled, palette: palette, action: shuffle)
+            .contextMenu {
+                if shuffled, !renderingPreview {
+                    Button { playInOrder() } label: { Label("Play in order", systemImage: "list.number") }
+                        .labelStyle(.titleAndIcon)
+                }
+            }
+            .accessibilityValue(shuffled ? "Shuffled" : "")
+            .accessibilityActions {
+                if shuffled { Button("Play in order") { playInOrder() } }
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { button("shuffle", $0) }
+            .onDisappear { button("shuffle", nil) }
+    }
+
+    /// Save order, or a failed save's state with Retry beside it. A state is coloured text after a dot, and only the
+    /// actions are buttons.
+    private func saveControls(_ state: AlbumCabinetModel.OrderSave, palette: Palette) -> some View {
+        HStack(spacing: 8) {
+            if state == .failed {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(StripColors.text(.red, colorScheme))
+                        .frame(width: 7, height: 7)
+                    Text("Save failed")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(StripColors.text(.red, colorScheme))
+                }
+                .fixedSize()
+                .accessibilityElement(children: .combine)
+                HUDButton(title: "Retry", symbol: "arrow.clockwise", palette: palette, small: true, action: saveOrder)
+                    .help("Save the order again")
+                    .accessibilityLabel("Save order again")
+            } else {
+                HUDButton(title: "Save order", symbol: "square.and.arrow.down", palette: palette, small: true, action: saveOrder)
+                    .disabled(state == .saving)
+                    .opacity(state == .saving ? 0.5 : 1)
+                    .help("Number the songs in the order that plays")
+            }
+        }
+        .fixedSize()
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { button("save", $0) }
+        .onDisappear { button("save", nil) }
     }
 
     private func row(_ song: MacAlbum.Song, at index: Int, key: String?, palette: Palette) -> some View {
@@ -4225,10 +4444,13 @@ final class CabinetInputView: NSView {
         ("artists-grid-flipped", 3, true, .ready, .artists, .artist), ("artists-grid-flipping", 3, true, .ready, .artists, .artist),
         ("artists-grid-initials", 0, true, .ready, .artists, .artist),
         ("hidden", 1, true, .ready, .hidden, .artist), ("hidden-grid", 1, true, .ready, .hidden, .artist),
+        // Muskey Player plays the album in front shuffled, with Save order, or after a save of the order failed.
+        ("flipped-shuffled", 6, true, .ready, .albums, .artist), ("flipped-save-failed", 6, true, .ready, .albums, .artist),
+        ("grid-songs-shuffled", 9, true, .ready, .albums, .artist),
     ]
     // The front cover turned over to its songs, or held part of the way, as `--cover-flipped` holds it in the window.
     let turned = ["flipped": 1.0, "flipping": 0.4, "flipped-nocover": 1, "flipped-picked": 1, "artists-flipped": 1, "artists-grid-flipped": 1,
-                  "artists-grid-flipping": 0.4]
+                  "artists-grid-flipping": 0.4, "flipped-shuffled": 1, "flipped-save-failed": 1]
     // Libraries of a few albums, whose stacks spread out to reach the edges.
     let counts = ["few": 9, "few-riffle": 9, "few-start": 9, "five": 5, "three": 3]
     // The artist picked in Artists: Mira Vale has three albums, Kite Theory eight and Ana Ruiz one.
@@ -4273,12 +4495,17 @@ final class CabinetInputView: NSView {
                 }
                 if let position { model.flow.stand(at: position) }
                 // The column beside the grid of Albums lists the songs of the album picked, as the back of a turned cover.
-                if turned[name] != nil || name == "grid-songs", let album = model.frontAlbum {
+                if turned[name] != nil || name.hasPrefix("grid-songs"), let album = model.frontAlbum {
                     if let share = turned[name] { model.flow.holdFlip(id: album.id, at: share) }
                     // The third song plays, and a few songs have a key known.
                     model.playing = album.songs.dropFirst(2).first?.url
                     model.songKey = { _, song in
                         song.track % 3 == 0 ? nil : DetectedKey(pitchClass: song.track * 5 % 12, minor: song.track % 2 == 0)
+                    }
+                    // Muskey Player plays the album shuffled, from its third song.
+                    if name.contains("shuffled") || name.contains("save-failed") {
+                        model.playOrder = [2, 7, 0, 5, 9, 3, 1, 8, 4, 6].filter(album.songs.indices.contains).map { album.songs[$0].url.standardizedFileURL.path }
+                        if name.contains("save-failed") { model.previewOrderSave(.failed, for: album) }
                     }
                     // ↓ twice highlights the second song.
                     if name == "flipped-picked" { for _ in 0 ..< 2 { _ = model.handleBackKey(kVK_DownArrow) } }
@@ -4346,6 +4573,11 @@ extension AlbumCabinetModel {
     /// Hidden albums for renders, which aren't kept.
     func previewHidden(_ ids: [String: Double]) {
         hiddenIDs = ids
+    }
+
+    /// The state of Save order for an album, for renders.
+    func previewOrderSave(_ state: OrderSave?, for album: MacAlbum) {
+        orderSaves[album.id] = state
     }
 
     /// A view for renders, which isn't remembered for the next launch.

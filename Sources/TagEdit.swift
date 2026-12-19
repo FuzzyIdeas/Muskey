@@ -398,9 +398,10 @@ enum TagEdit {
         urls.map { Edit(url: $0, change: change) }
     }
 
-    /// The edits that number the songs 1…n in this order, with n as the track count.
-    static func order(_ urls: [URL]) -> [Edit] {
-        urls.enumerated().map { Edit(url: $1, change: Change(track: $0 + 1, trackCount: urls.count)) }
+    /// The edits that number the songs 1…n in this order, with n as the track count. With `oneDisc`, every song goes on
+    /// disc 1 of 1, since the songs of an album of several discs would otherwise keep the order of their discs.
+    static func order(_ urls: [URL], oneDisc: Bool = false) -> [Edit] {
+        urls.enumerated().map { Edit(url: $1, change: Change(track: $0 + 1, trackCount: urls.count, disc: oneDisc ? 1 : nil, discCount: oneDisc ? 1 : nil)) }
     }
 
     // MARK: Writing
