@@ -9,14 +9,18 @@ struct SongsWorkPill: View {
     let state: SongsState
     let glass: Namespace.ID
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var listOpen = false
+    /// How far a sideways swipe moved the pill.
+    @State private var swipe: CGFloat = 0
+    @State private var width: CGFloat = 0
 
     static func shows(_ model: AppModel, _ state: SongsState) -> Bool {
-        !SongsWork.collect(model, state).isEmpty
+        !SongsWork.pill(model, state).isEmpty
     }
 
     var body: some View {
-        let items = SongsWork.collect(model, state)
+        let items = SongsWork.pill(model, state)
         if let lead = items.first {
             SongsWorkRow(work: lead, count: items.count, state: state) {
                 if items.count > 1 {
@@ -31,6 +35,33 @@ struct SongsWorkPill: View {
             .frame(height: SongsFloatingControls.size)
             .glassEffect(.regular.interactive(), in: .capsule)
             .glassEffectID("work", in: glass)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .offset(x: swipe)
+            .opacity(1 - min(0.8, abs(swipe) / max(1, width)))
+            // A sideways swipe takes the pill away: failures are dismissed, and the work that runs keeps running out
+            // of sight, in its own screen and under Add a Link.
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 14)
+                    .onChanged { drag in
+                        guard abs(drag.translation.width) > abs(drag.translation.height) else { return }
+                        swipe = drag.translation.width
+                    }
+                    .onEnded { drag in
+                        let far = abs(drag.translation.width) > 90 || abs(drag.predictedEndTranslation.width) > 220
+                        guard far, abs(drag.translation.width) > abs(drag.translation.height) else {
+                            return withAnimation(.spring(duration: 0.3)) { swipe = 0 }
+                        }
+                        Haptics.tick()
+                        let side: CGFloat = drag.translation.width < 0 ? -1 : 1
+                        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .easeOut(duration: 0.2)) {
+                            swipe = side * (width + 40)
+                        } completion: {
+                            SongsWorkActions.sweep(items, model: model, state: state)
+                            swipe = 0
+                        }
+                    }
+            )
+            .accessibilityAction(named: "Dismiss") { SongsWorkActions.sweep(items, model: model, state: state) }
             .popover(isPresented: $listOpen, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
                 SongsWorkList(state: state) { listOpen = false }
                     .presentationCompactAdaptation(.popover)
@@ -47,7 +78,7 @@ struct SongsWorkList: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let items = SongsWork.collect(model, state)
+        let items = SongsWork.pill(model, state)
         VStack(spacing: 4) {
             ForEach(items) { work in
                 SongsWorkRow(work: work, count: 1, state: state) {
@@ -236,6 +267,7 @@ struct SongsWorkRow: View {
         switch work.kind {
         case .separation: "separation"
         case .album: "album"
+        case .song: "song"
         case .playlist: "playlist"
         case .sync: "sync"
         case .analyze: "analyze"
@@ -247,13 +279,14 @@ struct SongsWorkRow: View {
 }
 
 /// A quarter of the ring that turns, for work whose part done isn't known yet.
-private struct SongsWorkSpinner: View {
+struct SongsWorkSpinner: View {
+    var lineWidth: CGFloat = 2.5
     @State private var turning = false
 
     var body: some View {
         Circle()
             .trim(from: 0, to: 0.25)
-            .stroke(SongsPalette.honey, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+            .stroke(SongsPalette.honey, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
             .rotationEffect(.degrees(turning ? 360 : 0))
             .animation(.linear(duration: 1.2).repeatForever(autoreverses: false), value: turning)
             .onAppear { turning = true }
@@ -269,6 +302,9 @@ enum SongsWorkActions {
             if let song = model.accurate.requestSong { state.play(song, .single) }
         case .album:
             state.showAlbumAdd()
+        case .song:
+            // The link fills the bar, whose row shows the song.
+            if let url = state.link?.url { state.query = url.absoluteString }
         case let .playlist(link):
             if let album = album(of: link, model: model) { state.reveal(album) }
         case .analyze:
@@ -287,6 +323,7 @@ enum SongsWorkActions {
     static func stop(_ work: SongsWork, model: AppModel, state: SongsState) {
         switch work.kind {
         case .separation: model.accurate.stop()
+        case .song: state.stopLink()
         case .sync: model.mac?.stopSync()
         case .analyze: model.keys.stopAll()
         case let .model(kind): model.models?.remove(kind)
@@ -305,6 +342,7 @@ enum SongsWorkActions {
     static func retry(_ work: SongsWork, model: AppModel, state: SongsState) {
         switch work.kind {
         case .separation: model.accurate.retry()
+        case .song: if let url = state.link?.url { state.download(url, play: false) }
         case .album: addAgain(state)
         case let .playlist(link): if let album = album(of: link, model: model) { state.syncPlaylist(album) }
         case .sync: Task { try? await model.mac?.sync(manual: true) }
@@ -312,9 +350,21 @@ enum SongsWorkActions {
         }
     }
 
+    /// A swipe on the pill: failures that can be dismissed are, and the rest leaves the pill until it ends or fails.
+    static func sweep(_ items: [SongsWork], model: AppModel, state: SongsState) {
+        for work in items {
+            if work.dismissable {
+                dismiss(work, model: model, state: state)
+            } else {
+                state.sweptWork.insert(work.swept)
+            }
+        }
+    }
+
     static func dismiss(_ work: SongsWork, model: AppModel, state: SongsState) {
         switch work.kind {
         case .separation: model.accurate.dismiss()
+        case .song: if state.link?.failed == true { state.link = nil }
         case .album: state.dismissAlbum()
         case let .playlist(link): PlaylistSyncs.shared.dismissFailure(link)
         case .sync: SyncActivity.shared.dismissFailure()
@@ -324,7 +374,7 @@ enum SongsWorkActions {
 
     static func stopTitle(_ work: SongsWork) -> String {
         switch work.kind {
-        case .separation: "Stop Accurate Stem Separation"
+        case .separation: "Stop accurate stem separation"
         case .sync: "Stop Syncing"
         case .analyze: "Stop Analyzing Keys"
         case .model: "Stop Downloading"

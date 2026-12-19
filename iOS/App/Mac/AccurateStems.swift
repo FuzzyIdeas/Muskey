@@ -9,6 +9,9 @@ extension MacWire {
     /// for each second of a song, and its separation, which runs for one song at a time.
     struct Accurate: Codable, Sendable {
         var installed: Bool
+        /// The size of the model's download in bytes, while the Mac can run the separation but doesn't have the model
+        /// yet. It downloads the model when a separation starts. Older Macs leave it out.
+        var modelSize: Int?
         var secondsPerSecond: Double
         var job: AccurateJob?
         /// "busy" in the answer of a start while the Mac separates another song.
@@ -18,16 +21,17 @@ extension MacWire {
     struct AccurateJob: Codable, Equatable, Sendable {
         enum State: String, Sendable {
             /// `paused`: the Mac's process ended before the song was done, and Resume goes on from where it was.
-            case running, waiting, paused, done, failed, stopped
+            /// `model`: the Mac downloads the separation model, and separates the song once it is installed.
+            case running, waiting, paused, done, failed, stopped, model
             /// The separation holds the Mac's one place for a separation.
-            var holds: Bool { self == .running || self == .waiting || self == .paused }
+            var holds: Bool { self == .running || self == .waiting || self == .paused || self == .model }
         }
 
         /// The song's id in the Mac's folders, or the content hash of a song that the iPhone sent.
         var song: String?
         var hash: String?
         var name: String
-        /// `running`, `waiting`, `paused`, `done`, `failed` or `stopped`, kept as text so that a state that a newer Mac adds
+        /// `running`, `waiting`, `paused`, `done`, `failed`, `stopped` or `model`, kept as text so that a state that a newer Mac adds
         /// doesn't make the whole answer unreadable.
         var state: String
         var progress: Double
@@ -114,6 +118,8 @@ final class AccurateStems {
     /// What a Mac said last about the accurate separation.
     struct MacState: Equatable {
         var installed: Bool
+        /// The size of the model's download, while the Mac doesn't have the model.
+        var modelSize: Int?
         var secondsPerSecond: Double
         var job: MacWire.AccurateJob?
         var asked: Date
@@ -142,6 +148,8 @@ final class AccurateStems {
     enum Phase: Equatable {
         /// The song is sent to the Mac first.
         case sending(Double)
+        /// The Mac downloads the separation model first.
+        case model(Double)
         /// The Mac separates the song: how far along, and the seconds left once the Mac knows them.
         case separating(progress: Double, secondsLeft: Double?)
         /// The Mac waits while it separates the song that it plays, and goes on after it.
@@ -156,7 +164,7 @@ final class AccurateStems {
 
         var progress: Double {
             switch self {
-            case let .sending(value), let .downloading(value): value
+            case let .sending(value), let .model(value), let .downloading(value): value
             case let .separating(value, _), let .waiting(value), let .paused(value): value
             case .failed, .busy: 0
             }
@@ -268,10 +276,12 @@ final class AccurateStems {
             switch phase {
             case .failed, .busy: break
             case .paused: return unreachable ? nil : .paused
-            case .sending, .separating, .waiting, .downloading: return unreachable ? nil : .stop
+            case .sending, .model, .separating, .waiting, .downloading: return unreachable ? nil : .stop
             }
         }
-        guard let mac = mac(for: song), model?.macAnswers(mac.id) == true, let state = macs[mac.id], state.installed, !hasStems(song) else { return nil }
+        // A Mac without the model offers the separation too, and downloads the model first.
+        guard let mac = mac(for: song), model?.macAnswers(mac.id) == true, let state = macs[mac.id], state.installed || (state.modelSize ?? 0) > 0,
+              !hasStems(song) else { return nil }
         if let job = state.job, job.phase.holds, !matches(job, song: song, on: mac) { return .busy(job.name) }
         return .run(mac)
     }
@@ -302,7 +312,8 @@ final class AccurateStems {
     }
 
     private func take(_ status: MacWire.Accurate, from mac: MacInfo) {
-        macs[mac.id] = MacState(installed: status.installed, secondsPerSecond: status.secondsPerSecond, job: status.job, asked: Date())
+        macs[mac.id] = MacState(installed: status.installed, modelSize: status.installed ? nil : status.modelSize, secondsPerSecond: status.secondsPerSecond,
+                                job: status.job, asked: Date())
     }
 
     /// The Mac's job is the separation of `song`: by the song's id in the Mac's folders, or by its content hash.
@@ -334,6 +345,9 @@ final class AccurateStems {
         }
         return seconds
     }
+
+    /// The size of the model's download, while the Mac doesn't have the model and downloads it when a separation starts.
+    func modelSize(on mac: MacInfo) -> Int? { macs[mac.id]?.modelSize }
 
     /// The song isn't in the Mac's folders, so the iPhone sends it first.
     func sends(_ song: Song, to mac: MacInfo) -> Bool { link?.libraryEntry(of: song, on: mac.id, hash: song.contentHash) == nil }
@@ -538,6 +552,9 @@ final class AccurateStems {
             request.paused = nil
         case .waiting:
             phase = .waiting(progress: job.progress)
+            request.paused = nil
+        case .model:
+            phase = .model(job.progress)
             request.paused = nil
         case .paused:
             if phase != .paused(progress: job.progress) { log.info("accurate: \(request.title, privacy: .public) paused on \(mac.name, privacy: .public)") }

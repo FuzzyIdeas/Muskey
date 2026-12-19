@@ -88,6 +88,7 @@ final class SeparationActivity {
         }
         switch phase {
         case let .sending(progress): return state(.sending, progress)
+        case let .model(progress): return state(.model, progress)
         case let .separating(progress, secondsLeft):
             var separating = state(.separating, progress)
             // The bar starts where the separation is now and fills at the pace that the time left gives.

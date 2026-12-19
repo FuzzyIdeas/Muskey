@@ -4,7 +4,7 @@ import Foundation
 /// The Stop button of the separation's Live Activity. The intent is compiled into the app and the MuskeyLive extension,
 /// and iOS runs `perform()` in the app, which asks the Mac to stop before the press counts as done.
 struct SeparationStopIntent: LiveActivityIntent {
-    static let title: LocalizedStringResource = "Stop Accurate Stem Separation"
+    static let title: LocalizedStringResource = "Stop accurate stem separation"
     static let isDiscoverable = false
 
     init() {}
@@ -20,7 +20,7 @@ struct SeparationStopIntent: LiveActivityIntent {
 
 /// The Resume button of the separation's Live Activity, while the Mac's separation is paused.
 struct SeparationResumeIntent: LiveActivityIntent {
-    static let title: LocalizedStringResource = "Resume Accurate Stem Separation"
+    static let title: LocalizedStringResource = "Resume accurate stem separation"
     static let isDiscoverable = false
 
     init() {}

@@ -272,7 +272,10 @@ private struct PageSide: ViewModifier, Animatable {
             .rotation3DEffect(.degrees(look.rotation), axis: sideways ? (x: 0, y: 1, z: 0) : (x: 1, y: 0, z: 0), perspective: look.perspective)
             .scaleEffect(look.scale)
             .offset(x: sideways ? look.offset * size.width : 0, y: sideways ? 0 : look.offset * size.height)
-            .opacity(look.opacity)
+            // Never quite gone: on an iPhone, the Liquid Glass of a face that was fully transparent grows back in when
+            // it shows again, and the songs face's pill and the dock came up as one tall blob that settled a moment
+            // after the turn. The face that is turned away sits under the other one, whose background hides it.
+            .opacity(max(look.opacity, 0.02))
             // The turn is drawn frame by frame from `progress`. Without this, the UIKit views inside a face (the song
             // list, the navigation stack) get the turn's animation as well and jump to where the turn ends, so the
             // list sat in place over the record while the face's background was still sliding in.

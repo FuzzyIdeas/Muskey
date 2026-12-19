@@ -53,6 +53,10 @@ struct SongsFloatingControls: View {
         .animation(.spring(duration: 0.4, bounce: 0.1), value: focused)
         .frame(maxWidth: .infinity, alignment: .trailing)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
+        // Work that a swipe took out of the pill shows again in its next run, or once it fails.
+        .onChange(of: SongsWork.collect(model, state).map(\.swept)) { _, keys in
+            if !state.sweptWork.isEmpty { state.sweptWork.formIntersection(keys) }
+        }
         .songsFadeForSwipes(state)
     }
 

@@ -6,7 +6,8 @@ import Foundation
 struct SeparationActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         enum Step: String, Codable, Hashable {
-            case sending, separating, waiting, paused, downloading, done, failed
+            /// `model`: the Mac downloads the separation model first.
+            case sending, model, separating, waiting, paused, downloading, done, failed
         }
 
         var step: Step
@@ -29,6 +30,7 @@ struct SeparationActivityAttributes: ActivityAttributes {
             let percent = "\(Int((progress * 100).rounded(.down)))%"
             return switch step {
             case .sending: "Sending to \(mac) · \(percent)"
+            case .model: "Downloading the model on \(mac) · \(percent)"
             case .separating: runs ? "Separating on \(mac)" : "Separating on \(mac) · \(percent)"
             case .waiting: "Waiting on \(mac) · \(percent)"
             case .paused: "Separation paused at \(percent)"

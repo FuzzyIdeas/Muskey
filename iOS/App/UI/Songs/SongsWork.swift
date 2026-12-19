@@ -10,6 +10,8 @@ struct SongsWork: Identifiable, Equatable {
         case separation
         /// Add Album of a pasted link, on the iPhone or a Mac.
         case album
+        /// The song of a pasted or copied link, which only the downloads under Add a Link list: it takes seconds.
+        case song
         /// New songs of a synced YouTube playlist, by its link.
         case playlist(String)
         /// The synced folder copied to or from the Mac, while the sync is large.
@@ -52,6 +54,20 @@ struct SongsWork: Identifiable, Equatable {
     /// The ✕ in the row's menu: the failure goes away.
     var dismissable = false
 
+    /// What a swipe on the pill hides: the work while it runs, or its failure. A failure of work that was swept away
+    /// while it ran shows again, and so does the next run once this one ended.
+    struct Swept: Hashable {
+        let kind: Kind
+        let failed: Bool
+    }
+
+    var swept: Swept { Swept(kind: kind, failed: failed) }
+
+    /// The work in the songs face's pill: all of it, less what a swipe hid.
+    @MainActor static func pill(_ model: AppModel, _ state: SongsState) -> [SongsWork] {
+        collect(model, state).filter { !state.sweptWork.contains($0.swept) }
+    }
+
     /// Failures first, since they wait for a person, then the work in the order of `Kind`.
     @MainActor static func collect(_ model: AppModel, _ state: SongsState) -> [SongsWork] {
         var items: [SongsWork] = []
@@ -66,7 +82,30 @@ struct SongsWork: Identifiable, Equatable {
         return items.filter(\.failed) + items.filter { !$0.failed }
     }
 
+    /// The downloads under Add a Link: the song of a link, an album that is being added and the new songs of synced
+    /// playlists, failures first.
+    @MainActor static func downloads(_ model: AppModel, _ state: SongsState) -> [SongsWork] {
+        var items: [SongsWork] = []
+        if let song = song(state) { items.append(song) }
+        if let album = album(state) { items.append(album) }
+        items += playlists(model)
+        return items.filter(\.failed) + items.filter { !$0.failed }
+    }
+
     // MARK: Sources
+
+    @MainActor private static func song(_ state: SongsState) -> SongsWork? {
+        guard let link = state.link else { return nil }
+        let title = link.title ?? link.url.host() ?? "Song"
+        var work = SongsWork(kind: .song, title: title, line: "", progress: link.progress, symbol: SongsFloatingControls.linkSymbol)
+        if link.failed {
+            (work.line, work.control, work.failed, work.dismissable) = ("Download failed", .retry, true, true)
+        } else {
+            work.line = link.progress.map { "Downloading · \(Self.percent($0))" } ?? "Downloading"
+            work.control = .stop
+        }
+        return work
+    }
 
     @MainActor private static func separation(_ model: AppModel) -> SongsWork? {
         let accurate = model.accurate
@@ -77,6 +116,7 @@ struct SongsWork: Identifiable, Equatable {
         var work = SongsWork(kind: .separation, title: request.title, line: "", progress: phase.progress, song: accurate.requestSong)
         switch phase {
         case .sending: (work.line, work.control) = ("Sending to \(mac) · \(percent)", .stop)
+        case .model: (work.line, work.control) = ("Downloading the model on \(mac) · \(percent)", .stop)
         case let .separating(_, seconds?): (work.line, work.control) = ("Separating on \(mac) · \(AccurateTime.words(seconds)) left", .stop)
         case .separating: (work.line, work.control) = ("Separating on \(mac) · \(percent)", .stop)
         case .waiting: (work.line, work.control) = ("Waiting on \(mac) · \(percent)", .stop)

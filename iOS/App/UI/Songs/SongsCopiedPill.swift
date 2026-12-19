@@ -3,6 +3,8 @@ import SwiftUI
 /// A link copied in another app, at the bottom of the songs face (Copied links in Settings): its cover, name, kind and
 /// artist. A tap downloads a song and opens a list in Add a Link, and a song's context menu opens it there too. Beside Record and the glass button while the
 /// controls are closed, as tall as a button, and above the buttons while they are open, with room for a larger cover.
+/// While the link is read, which can take seconds over the network, it shows the site and the kind that the link's
+/// address tells.
 struct SongsCopiedPill: View {
     let copied: CopiedLink
     let state: SongsState
@@ -14,36 +16,41 @@ struct SongsCopiedPill: View {
         let failed = job?.failed == true
         let progress = job?.progress
         let done = copied.started && !failed && job == nil
-        let list = copied.details.song == nil
+        let reading = copied.details == nil
+        let list = copied.details.map { $0.song == nil } ?? false
         // A song that the library has plays from there.
-        let inLibrary = copied.details.song.flatMap { state.librarySong(for: $0) } != nil
+        let inLibrary = copied.details?.song.flatMap { state.librarySong(for: $0) } != nil
         let cover: CGFloat = wide ? 48 : 36
         // The whole pill is the button: a tap does what its mark stands for.
         Button { state.downloadCopied() } label: {
             HStack(spacing: 10) {
-                SongsLinkCover(address: copied.details.cover, size: cover, radius: wide ? 10 : 8)
+                SongsLinkCover(address: copied.details?.cover, size: cover, radius: wide ? 10 : 8)
                     .overlay(alignment: .bottomTrailing) {
                         // The closed pill has the room of one title, so its download mark sits on the cover.
                         if !wide {
-                            mark(progress: progress, failed: failed, inLibrary: inLibrary, list: list, side: 20)
+                            mark(progress: progress, failed: failed, inLibrary: inLibrary, list: list, reading: reading, side: 20)
                                 .offset(x: 5, y: 5)
                         }
                     }
                 VStack(alignment: .leading, spacing: wide ? 4 : 1) {
-                    Text(copied.details.title)
+                    Text(copied.details?.title ?? String(localized: "Reading link…"))
                         .themeFont(wide ? 16 : 15, .bold)
-                        .foregroundStyle(failed ? Theme.failedText : Theme.ink)
+                        .foregroundStyle(failed ? Theme.failedText : reading ? Theme.muted : Theme.ink)
                         .lineLimit(1)
                     HStack(spacing: 6) {
                         if wide { Pill(text: copied.kind) }
-                        Text(line)
-                            .themeFont(13)
-                            .foregroundStyle(Theme.muted)
-                            .lineLimit(1)
+                        if wide, reading {
+                            Pill(text: copied.site)
+                        } else {
+                            Text(line)
+                                .themeFont(13)
+                                .foregroundStyle(Theme.muted)
+                                .lineLimit(1)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if wide { mark(progress: progress, failed: failed, inLibrary: inLibrary, list: list, side: 36) }
+                if wide { mark(progress: progress, failed: failed, inLibrary: inLibrary, list: list, reading: reading, side: 36) }
             }
             .padding(.leading, wide ? 8 : 6)
             .padding(.trailing, wide ? 6 : 12)
@@ -51,15 +58,17 @@ struct SongsCopiedPill: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(progress != nil)
+        .disabled(progress != nil || reading)
         .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: wide ? 22 : SongsFloatingControls.size / 2, style: .continuous))
         .glassEffectID("copied", in: glass)
         .contextMenu {
-            if !list { Button("Show in Add a Link", systemImage: SongsFloatingControls.linkSymbol) { state.openCopied() } }
+            if !list, !reading { Button("Show in Add a Link", systemImage: SongsFloatingControls.linkSymbol) { state.openCopied() } }
             Button("Dismiss", systemImage: "xmark") { state.dismissCopied() }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text("\(failed ? "Retry" : inLibrary ? "Play" : list ? "Show" : "Download") \(copied.details.title)"))
+        .accessibilityLabel(reading
+            ? Text("Reading \(copied.kind) link from \(copied.site)")
+            : Text("\(failed ? "Retry" : inLibrary ? "Play" : list ? "Show" : "Download") \(copied.details?.title ?? "")"))
         .accessibilityIdentifier("copied-download")
         .overlay(alignment: .topLeading) { dismiss }
         .onChange(of: done) { _, done in
@@ -67,23 +76,33 @@ struct SongsCopiedPill: View {
         }
     }
 
-    /// `Album · Artist`, or under a wide pill, whose kind shows in a pill, `Artist · 12 songs`.
+    /// `Album · Artist`, or under a wide pill, whose kind shows in a pill, `Artist · 12 songs`. While the link is read,
+    /// `Playlist · YouTube Music`.
     private var line: String {
         var parts: [String] = []
         if !wide { parts.append(copied.kind) }
-        if let artist = copied.details.artist, !artist.isEmpty { parts.append(artist) }
-        if wide, copied.details.kind == .list, let count = copied.details.count ?? copied.details.entries?.count {
+        guard let details = copied.details else {
+            parts.append(copied.site)
+            return parts.joined(separator: " · ")
+        }
+        if let artist = details.artist, !artist.isEmpty { parts.append(artist) }
+        if wide, details.kind == .list, let count = details.count ?? details.entries?.count {
             parts.append(count == 1 ? "1 song" : "\(spacedCount(count)) songs")
         }
         return parts.joined(separator: " · ")
     }
 
     /// The honey circle with a download arrow, Play for a song of the library or a chevron for a list, which opens in
-    /// Add a Link; a ring while the download runs, and a red Retry after it failed.
-    private func mark(progress: Double?, failed: Bool, inLibrary: Bool, list: Bool, side: CGFloat) -> some View {
+    /// Add a Link; a ring while the download runs, a turning quarter while the link is read, and a red Retry after it
+    /// failed.
+    private func mark(progress: Double?, failed: Bool, inLibrary: Bool, list: Bool, reading: Bool, side: CGFloat) -> some View {
         let line: CGFloat = side < 30 ? 2.5 : 3
         return ZStack {
-            if let progress {
+            if reading {
+                Circle().fill(Theme.card)
+                Circle().stroke(Theme.fill, lineWidth: line)
+                SongsWorkSpinner(lineWidth: line)
+            } else if let progress {
                 Circle().fill(Theme.card)
                 Circle().stroke(Theme.fill, lineWidth: line)
                 Circle()

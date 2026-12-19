@@ -121,27 +121,27 @@ struct InstrumentsSection: View {
             Menu {
                 switch offer {
                 case let .run(mac):
-                    Button("Run More Accurate Stem Separation", systemImage: "wand.and.sparkles") { ask(song, on: mac) }
+                    Button("Run more accurate stem separation", systemImage: "wand.and.sparkles") { ask(song, on: mac) }
                         .accessibilityIdentifier("accurateRun")
                 case let .busy(other):
                     Button {} label: {
-                        Label("Run More Accurate Stem Separation", systemImage: "wand.and.sparkles")
+                        Label("Run more accurate stem separation", systemImage: "wand.and.sparkles")
                         Text("Busy with \(quotedName(other))")
                     }
                     .disabled(true)
                 case .stop:
-                    Button("Stop Accurate Stem Separation", systemImage: "stop.fill") {
+                    Button("Stop accurate stem separation", systemImage: "stop.fill") {
                         model.accurate.stop()
                         Haptics.tick()
                     }
                     .accessibilityIdentifier("accurateStop")
                 case .paused:
-                    Button("Resume Accurate Stem Separation", systemImage: "play.fill") {
+                    Button("Resume accurate stem separation", systemImage: "play.fill") {
                         model.accurate.resume()
                         Haptics.tick()
                     }
                     .accessibilityIdentifier("accurateResume")
-                    Button("Stop Accurate Stem Separation", systemImage: "stop.fill") {
+                    Button("Stop accurate stem separation", systemImage: "stop.fill") {
                         model.accurate.stop()
                         Haptics.tick()
                     }
@@ -169,9 +169,12 @@ struct InstrumentsSection: View {
 
     private func ask(_ song: Song, on mac: MacInfo) {
         let sends = model.accurate.sends(song, to: mac)
+        // A Mac without the model downloads it before it separates.
+        let size = model.accurate.modelSize(on: mac).map { "\(Int((Double($0) / 1_000_000).rounded())) MB" }
+        let after = size.map { ", once \(mac.name) has downloaded the separation model (\($0))" } ?? ""
         let time = model.accurate.estimate(for: song, on: mac).map {
-            "It will take about \(AccurateTime.words($0)) on \(mac.name) to \(sends ? "send and separate" : "separate") the whole song."
-        }
+            "It will take about \(AccurateTime.words($0)) on \(mac.name) to \(sends ? "send and separate" : "separate") the whole song\(after)."
+        } ?? size.map { "Muskey will first download the separation model (\($0)) on \(mac.name)." }
         let message = [time, "The separation keeps going while Muskey is closed."]
             .compactMap(\.self).joined(separator: " ")
         asking = AccurateQuestion(song: song, mac: mac, message: message)
@@ -476,6 +479,8 @@ private struct AccurateBar: View {
             return ["Paused at \(percent)", "Paused", percent]
         case .sending:
             return [mac.map { "Sending to \($0.name)" }, "Sending", percent].compactMap(\.self)
+        case .model:
+            return ["Downloading the separation model", "Downloading the model", percent]
         case .downloading:
             return ["Downloading \(count)", "Downloading", percent]
         case .failed, .busy:

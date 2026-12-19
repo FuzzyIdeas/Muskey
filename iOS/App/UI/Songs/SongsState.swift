@@ -55,31 +55,62 @@ struct LinkJob: Equatable {
     var url: URL
     var progress: Double?
     var failed = false
+    /// The song's name, for the downloads under Add a Link, while it is known.
+    var title: String?
 }
 
 /// A link copied in another app, with what it holds, which the pill at the bottom of the songs face offers to download.
+/// The pill shows as soon as the link is found, with the site and the kind that the link itself tells, while what it
+/// holds is read over the network.
 struct CopiedLink: Equatable {
     var url: URL
-    var details: MacWire.LinkDetails
+    /// What the link holds, nil while it is read.
+    var details: MacWire.LinkDetails?
     /// Its download started from the pill, which shows the progress until it ends.
     var started = false
 
     /// The link of what downloads: the song's own page for a song, the pasted link for a list.
-    var target: URL { details.song.flatMap { URL(string: $0.link) } ?? url }
+    var target: URL { details?.song.flatMap { URL(string: $0.link) } ?? url }
 
-    /// What the link holds, as the pill names it.
+    /// What the link holds, as the pill names it: from what was read, else from the link.
     var kind: String {
-        if details.kind == .song { return "Track" }
+        if details?.kind == .song { return "Track" }
+        return Self.kind(of: url, list: details != nil)
+    }
+
+    /// The site, as the pill names it while the link is read.
+    var site: String { Self.site(of: url) }
+
+    /// What a link holds, from its address alone. A `list` is never a track, which the read already settled.
+    static func kind(of url: URL, list: Bool = false) -> String {
         let path = url.path.lowercased()
+        if ["mp3", "m4a", "aac", "wav", "aif", "aiff", "flac", "caf", "alac"].contains(url.pathExtension.lowercased()) { return "Track" }
         if LinkFinder.isSpotify(url) {
             if path.contains("/album/") { return "Album" }
             if path.contains("/artist/") { return "Artist" }
+            if path.contains("/track/"), !list { return "Track" }
             return "Playlist"
         }
         if path.hasPrefix("/@") || path.hasPrefix("/channel/") || path.hasPrefix("/c/") || path.hasPrefix("/user/") { return "Artist" }
-        let list = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "list" }?.value
-        if list?.hasPrefix("OLAK5uy_") == true || path.hasPrefix("/browse/mpreb") { return "Album" }
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let listID = query.first { $0.name == "list" }?.value
+        if listID?.hasPrefix("OLAK5uy_") == true || path.hasPrefix("/browse/mpreb") { return "Album" }
+        // A video of a playlist plays as the video: `watch?v=…&list=…` and `youtu.be/…`.
+        let video = query.contains { $0.name == "v" } || url.host()?.lowercased() == "youtu.be" || path.hasPrefix("/shorts/")
+        if video, !list { return "Track" }
         return "Playlist"
+    }
+
+    /// The name of a link's site: YouTube Music, YouTube, Spotify, SoundCloud, Bandcamp, or its host.
+    static func site(of url: URL) -> String {
+        let host = (url.host() ?? "").lowercased()
+        let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        if bare == "music.youtube.com" { return "YouTube Music" }
+        if bare == "youtu.be" || bare == "youtube.com" || bare.hasSuffix(".youtube.com") { return "YouTube" }
+        if LinkFinder.isSpotify(url) { return "Spotify" }
+        if bare == "soundcloud.com" || bare.hasSuffix(".soundcloud.com") || bare == "on.soundcloud.com" { return "SoundCloud" }
+        if bare.hasSuffix("bandcamp.com") { return "Bandcamp" }
+        return bare
     }
 }
 
@@ -273,6 +304,8 @@ final class SongsState {
     var path: [FolderRef] = []
     /// The glass button at the bottom right shows its controls.
     var controlsOpen = false
+    /// The work that a swipe took out of the songs face's pill, until it ends or fails.
+    var sweptWork: Set<SongsWork.Swept> = []
     /// The library has so few songs that Search and Settings show from the start, without a tap on the glass button:
     /// the songs leave the bottom of the face free. On the top level only, and not while searching.
     var controlsPinned: Bool {
@@ -1017,18 +1050,25 @@ final class SongsState {
         guard copiedLink?.url != url, dismissedLink != url else { return }
         // Nothing can read the link now, without a Mac or the iPhone's downloader: it is read after the next launch.
         guard spotify || model.mac?.current != nil || model.links != nil else { return }
+        // The pill shows at once with the site and the kind that the link tells, while what it holds is read. The pill
+        // shows on the songs face, which Muskey turns to as for a link from the Share sheet, unless a song plays or the
+        // recording screen is up.
+        withAnimation(.snappy(duration: 0.3)) { copiedLink = CopiedLink(url: url, details: nil) }
+        if !model.player.isPlaying, !model.recordingScreen { model.face = .songs }
+        // Shots of the pill while the link is read pass `--copied-link-reading`, which keeps it there.
+        if testText != nil, ProcessInfo.processInfo.arguments.contains("--copied-link-reading") { return }
         do {
             #if APPSTORE
                 let details = try await readDetails(url)
             #else
                 let details = try await spotify ? readSpotify(url) : readDetails(url)
             #endif
+            // The pill was dismissed meanwhile, or another copy replaced it.
+            guard copiedLink?.url == url, copiedLink?.details == nil else { return }
             withAnimation(.snappy(duration: 0.3)) { copiedLink = CopiedLink(url: url, details: details) }
-            // The pill shows on the songs face, which Muskey turns to as for a link from the Share sheet, unless a
-            // song plays or the recording screen is up.
-            if !model.player.isPlaying, !model.recordingScreen { model.face = .songs }
         } catch {
             downloadLog.notice("a copied link couldn't be read: \(error.localizedDescription, privacy: .public)")
+            if copiedLink?.url == url, copiedLink?.details == nil { withAnimation(.snappy(duration: 0.3)) { copiedLink = nil } }
             // A link that the network or a Mac that went away kept from being read is read after the next launch.
             if !(error is URLError), !Self.macAway(error) { settleClipboard(count) }
         }
@@ -1055,12 +1095,14 @@ final class SongsState {
     /// plays. A list opens in Add a Link, where Sync from YouTube Playlist can be turned on before Add Album.
     func downloadCopied() {
         guard var copied = copiedLink else { return }
-        guard let song = copied.details.song else { return openCopied() }
+        // Nothing to do until the link was read.
+        guard let details = copied.details else { return }
+        guard let song = details.song else { return openCopied() }
         if let inLibrary = librarySong(for: song) {
             playFromLibrary(inLibrary)
             return dismissCopied()
         }
-        download(copied.target, names: .download(song, in: copied.details), play: !model.player.isPlaying)
+        download(copied.target, names: .download(song, in: details), play: !model.player.isPlaying)
         copied.started = true
         copiedLink = copied
         dismissedLink = copied.url
@@ -1230,7 +1272,7 @@ final class SongsState {
     func download(_ url: URL, names: MacWire.LinkNames? = nil, play playAfter: Bool = true) {
         guard canDownload else { return }
         Haptics.tap()
-        link = LinkJob(url: url, progress: 0)
+        link = LinkJob(url: url, progress: 0, title: names?.title ?? linkTitle(url))
         linkTask = Task {
             do {
                 let file = try await fetch(url, names: names) { progress in
@@ -1251,9 +1293,16 @@ final class SongsState {
                 // The ✕ stopped it, and the row went back to the link already.
                 if Task.isCancelled { return }
                 if SongsFailure.of(error) == .pairAgain { macFailure = .pairAgain }
-                link = LinkJob(url: url, progress: nil, failed: true)
+                link = LinkJob(url: url, progress: nil, failed: true, title: link?.title)
             }
         }
+    }
+
+    /// The name of a link's song, from what the link holds, while the link was read.
+    private func linkTitle(_ url: URL) -> String? {
+        if let linkRead, linkRead.url == url, case let .ready(details) = linkRead.state, details.kind == .song { return details.title }
+        if let copiedLink, copiedLink.url == url || copiedLink.target == url, let details = copiedLink.details, details.kind == .song { return details.title }
+        return nil
     }
 
     /// The ✕ of a song that downloads: the download stops, and what it wrote goes.
