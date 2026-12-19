@@ -1,8 +1,8 @@
 <p align="center">
     <a href="https://lowtechguys.com/muskey"><img width="128" height="128" src=".github/icon.png"></a>
     <h1 align="center"><code style="text-shadow: 0px 3px 10px rgba(8, 0, 6, 0.35); font-size: 3rem; font-family: ui-monospace, Menlo, monospace; font-weight: 800; background: transparent; color: #b8243a; padding: 0.2rem 0.2rem; border-radius: 6px">Muskey</code></h1>
-    <h4 align="center">Find the key of any song</h4>
-    <h6 align="center">Change it with one click</h6>
+    <h4 align="center">macOS and iOS music player</h4>
+    <h6 align="center">made by musicians for musicians</h6>
 </p>
 
 <p align="center">
