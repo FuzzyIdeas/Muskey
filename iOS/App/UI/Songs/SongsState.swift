@@ -91,6 +91,23 @@ struct CopiedLink: Equatable {
             if path.contains("/track/"), !list { return "Track" }
             return "Playlist"
         }
+        switch site(of: url) {
+        case "SoundCloud":
+            // soundcloud.com/artist, soundcloud.com/artist/track and soundcloud.com/artist/sets/name; a short
+            // on.soundcloud.com link can be any of them.
+            let parts = url.pathComponents.filter { $0 != "/" }
+            if parts.contains("sets") { return "Playlist" }
+            if parts.count == 1, url.host()?.lowercased() != "on.soundcloud.com" { return "Artist" }
+            return list ? "Playlist" : "Track"
+        case "Bandcamp":
+            if path.hasPrefix("/album/") { return "Album" }
+            if path.hasPrefix("/track/") { return list ? "Album" : "Track" }
+            return "Artist"
+        case "YouTube", "YouTube Music":
+            break
+        default:
+            return list ? "Playlist" : "Track"
+        }
         if path.hasPrefix("/@") || path.hasPrefix("/channel/") || path.hasPrefix("/c/") || path.hasPrefix("/user/") { return "Artist" }
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let listID = query.first { $0.name == "list" }?.value

@@ -22,6 +22,9 @@ enum Theme {
     static let sageText = dynamic(light: oklch(0.45, 0.065, 150), dark: oklch(0.85, 0.065, 150))
     static let blueTint = dynamic(light: oklch(0.74, 0.055, 245, 0.2), dark: oklch(0.66, 0.055, 245, 0.22))
     static let blueText = dynamic(light: oklch(0.45, 0.055, 245), dark: oklch(0.85, 0.055, 245))
+    /// The pills on a link, for what it holds and the site it comes from: a faint hue for each, as faint as sage and blue.
+    static func tagTint(_ hue: Double) -> Color { dynamic(light: oklch(0.74, 0.06, hue, 0.2), dark: oklch(0.66, 0.06, hue, 0.22)) }
+    static func tagText(_ hue: Double) -> Color { dynamic(light: oklch(0.45, 0.06, hue), dark: oklch(0.85, 0.06, hue)) }
     /// The Tempo buttons that slow the song down and speed it up. The web remote and the Mac HUD use the same colours.
     static let slowerTint = dynamic(light: oklch(0.74, 0.25, 278, 0.23), dark: oklch(0.66, 0.25, 278, 0.25))
     static let slowerText = dynamic(light: oklch(0.45, 0.25, 278), dark: oklch(0.85, 0.25, 278))

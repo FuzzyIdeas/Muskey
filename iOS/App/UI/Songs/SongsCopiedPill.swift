@@ -46,9 +46,9 @@ struct SongsCopiedPill: View {
                         .foregroundStyle(failed ? Theme.failedText : Theme.ink)
                         .lineLimit(1)
                     HStack(spacing: 6) {
-                        if wide { Pill(text: copied.kind) }
+                        if wide { LinkTagPill(kind: copied.kind) }
                         if wide, reading {
-                            Pill(text: copied.site)
+                            LinkTagPill(site: copied.site)
                         } else if inLibrary, !failed, progress == nil {
                             inLibraryStatus
                         } else {
@@ -243,5 +243,63 @@ struct SongsCopiedDismiss: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Dismiss copied link")
         .accessibilityIdentifier("copied-dismiss")
+    }
+}
+
+/// A pill on a link: what the link holds (Track, Album, Artist, Playlist) with a symbol for each, or the site it comes
+/// from with that site's mark in its own colours. Each kind and site has a faint hue of its own.
+struct LinkTagPill: View {
+    let text: String
+    /// A site's mark from the asset catalog, drawn in its colours.
+    var mark: String?
+    var symbol = "globe"
+    /// No hue: the plain fill of a pill, for a site that has no mark.
+    var hue: Double?
+
+    init(kind: String) {
+        text = kind
+        switch kind {
+        case "Track": (symbol, hue) = ("music.note", 74)
+        case "Album": (symbol, hue) = ("square.stack", 335)
+        case "Artist": (symbol, hue) = ("music.mic", 200)
+        default: (symbol, hue) = ("music.note.list", 295)
+        }
+    }
+
+    init(site: String) {
+        text = site
+        switch site {
+        case "YouTube Music": (mark, hue) = ("SiteYouTubeMusic", 27)
+        case "YouTube": (mark, hue) = ("SiteYouTube", 27)
+        case "Spotify": (mark, hue) = ("SiteSpotify", 150)
+        case "SoundCloud": (mark, hue) = ("SiteSoundCloud", 45)
+        case "Bandcamp": (mark, hue) = ("SiteBandcamp", 215)
+        default: break
+        }
+    }
+
+    var body: some View {
+        let ink = hue.map(Theme.tagText) ?? Theme.ink
+        HStack(spacing: 5) {
+            if let mark {
+                Image(mark)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 14, height: 14)
+            } else {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(ink)
+            }
+            Text(text)
+                .themeFont(13, .semibold)
+                .foregroundStyle(ink)
+                .lineLimit(1)
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 10)
+        .padding(.vertical, 5)
+        .background(hue.map(Theme.tagTint) ?? Theme.fill, in: .capsule)
+        .accessibilityElement(children: .combine)
     }
 }
