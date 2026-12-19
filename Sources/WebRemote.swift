@@ -48,6 +48,9 @@ struct WebNotes: Encodable {
     var transport: (WebTransport) -> String? = { _ in nil }
     /// A change of the region loop from the phone.
     var loop: (WebLoop) -> String? = { _ in nil }
+    /// A long press on the phone's record: what Muskey Player plays is shuffled from the song that plays, which plays
+    /// on. Answers why nothing was shuffled, or nil.
+    var shuffle: () -> String? = { nil }
     /// Sets an instrument's volume, from 0 to 1.5, as a scroll over its circle does in the HUD.
     var volume: (Stem, Double) -> Void = { _, _ in }
     /// The phone changes the instruments, before the change itself: the steps back of their stems fade.
@@ -718,6 +721,11 @@ struct WebNotes: Encodable {
                 return .text("Unreadable request", status: 400)
             }
             if let refused = await MainActor.run(body: { shared.loop(action) }) { return .text(refused, status: 409) }
+            return WebResponse(status: 204)
+        case "api/shuffle" where request.method == "POST" && parts.count == 2:
+            // The songs that Muskey Player plays, in a new smart shuffle after the song that plays. A 409 says why
+            // nothing was shuffled: Muskey Player plays nothing, or a single song.
+            if let refused = await MainActor.run(body: { shared.shuffle() }) { return .text(refused, status: 409) }
             return WebResponse(status: 204)
         case "api/volume" where request.method == "POST" && parts.count == 2:
             guard let body = try? JSONDecoder().decode(WebVolume.self, from: request.body), let stem = Stem.allCases.first(where: { $0.name.lowercased() == body.stem }),

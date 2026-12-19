@@ -1324,6 +1324,7 @@ html[data-song-title="cover"] .record:not(.playing):not(.hot) .record-glyph { op
 .record-over { position: absolute; left: 50%; top: 50%; width: 68%; aspect-ratio: 1; transform: translate(-50%, -50%); pointer-events: none; }
 .skip-glyph { position: absolute; left: 50%; top: 50%; width: 22%; aspect-ratio: 1; border-radius: 50%; corner-shape: round; display: grid; place-items: center; translate: calc(-50% - 136%) -50%; background: rgb(0 0 0 / 0.42); color: #fff; box-shadow: 0 2px 6px rgb(0 0 0 / 0.3); pointer-events: none; opacity: 0; }
 .skip-glyph.forward { translate: calc(-50% + 136%) -50%; }
+.skip-glyph.middle { translate: -50% -50%; }
 .skip-glyph .icon { width: 41%; height: 41%; }
 .record.rewinding .label .cover { filter: brightness(0.5) blur(3px); transform: scale(1.08); }
 .record.rewinding .record-glyph, .record.rewinding .on-disc, .record.rewinding .spindle { opacity: 0; }

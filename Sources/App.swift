@@ -5070,6 +5070,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WebRemote.shared.transport = { [weak self] in self?.remoteTransport($0) }
         WebRemote.shared.songShown = { [weak self] in self?.remoteSongShown() }
         WebRemote.shared.loop = { [weak self] in self?.remoteLoop($0) }
+        WebRemote.shared.shuffle = { [weak self] in self?.remoteShuffle() }
         WebRemote.shared.mic = { [weak self] in self?.remoteMic($0) }
         WebRemote.shared.volume = { [weak self] stem, volume in self?.setStemVolume(stem, (volume * 100).rounded() / 100) }
         WebRemote.shared.phoneStems = { [weak self] in self?.fadeForPhone = true }
@@ -7024,6 +7025,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let order = SmartShuffle.order(items, first: current.uuidString, recent: recent).compactMap(UUID.init(uuidString:))
         filePlayer.reorder(order)
         return true
+    }
+
+    /// The web remote's long press on the record: what Muskey Player plays is shuffled from the song that plays.
+    @MainActor private func remoteShuffle() -> String? {
+        guard playsInFilePlayer, filePlayer.queue.count > 1, reshuffleQueue() else { return "Muskey Player isn't playing a list of songs" }
+        log("remote: shuffled the \(filePlayer.queue.count) songs of the queue from the song that plays")
+        return nil
     }
 
     private func removeFromQueue(_ ids: Set<UUID>) {

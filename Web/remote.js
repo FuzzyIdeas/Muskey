@@ -3433,7 +3433,8 @@
             waitingTap = null;
             last = null;
         });
-        // A long press loops the whole song, or stops that loop, as it turns Repeat song on or off on the iPhone.
+        // A long press shuffles the songs that Muskey Player plays, from the song that plays, as on the iPhone. Repeat
+        // song stays on the long press of the loop button.
         let hold = null;
         let heldLong = false;
         const letGo = () => {
@@ -3454,7 +3455,7 @@
                 waitingTap = null;
                 last = null;
                 navigator.vibrate?.(10);
-                toggleRepeat();
+                shuffleSongs();
             }, 500);
         });
         record.addEventListener("pointermove", (event) => {
@@ -3515,11 +3516,32 @@
         skipSong(forward);
     }
 
-    /** The previous or next glyph on its side of the record, at full strength the moment the tap presses, then fading. */
-    function skipGlyph(forward) {
+    /**
+     * The long press on the record: the Mac shuffles the songs that Muskey Player plays, and the song that plays plays
+     * on. The shuffle glyph shows in the middle of the record once the Mac shuffled them. When Muskey Player plays no
+     * list of songs, the Mac's answer shows over the bar.
+     */
+    async function shuffleSongs() {
+        if (!state?.title) return;
+        try {
+            await api("/api/shuffle", {});
+            skipGlyph(null, "shuffle");
+        } catch (error) {
+            $("song-error").textContent = error.message;
+            $("song-error").hidden = false;
+            setTimeout(() => { if (!offlineSince) $("song-error").hidden = true; }, 6000);
+        }
+    }
+
+    /**
+     * The previous or next glyph on its side of the record, at full strength the moment the tap presses, then fading.
+     * With no side, the glyph named `name` shows in the middle.
+     */
+    function skipGlyph(forward, name) {
         const glyph = $("skip-glyph");
-        glyph.classList.toggle("forward", forward);
-        glyph.querySelector(".icon").style.setProperty("--symbol", symbol(forward ? "forward.fill" : "backward.fill"));
+        glyph.classList.toggle("forward", forward === true);
+        glyph.classList.toggle("middle", forward == null);
+        glyph.querySelector(".icon").style.setProperty("--symbol", symbol(name ?? (forward ? "forward.fill" : "backward.fill")));
         glyph.getAnimations().forEach((animation) => animation.cancel());
         if (!glyph.animate) return;
         glyph.animate([
@@ -5749,7 +5771,7 @@
         return Boolean(loop && loop.end != null && duration && loop.start <= 0.05 && loop.end >= duration - 0.35);
     }
 
-    /** Repeat song, the web remote's way: a loop of the whole song, which the same long press stops again. */
+    /** Repeat song, the web remote's way: a loop of the whole song, which the loop button's long press turns on and off. */
     function toggleRepeat() {
         if (!state?.title || !songDuration() || !state.seekable) return;
         if (!wholeSongLooped()) return loopWholeSong();
@@ -9247,7 +9269,7 @@
     });
 
     // The song view's symbols are fetched while the home view shows, so that its icons are there when a song opens.
-    for (const name of [...ALL_STEMS.map((s) => s.symbol), "chevron.down", "wand.and.sparkles", "arrow.uturn.backward", "arrow.clockwise", "chevron.left", "chevron.right", "play.fill", "pause.fill", "macbook", "iphone", "music.note", "minus", "plus", "gobackward.5", "goforward.5", "repeat", "checkmark", "exclamationmark.triangle.fill", "square.and.arrow.up", "arrow.counterclockwise", "mic.fill", "stop.fill", "trash", ...KINDS.map((k) => k.symbol)]) {
+    for (const name of [...ALL_STEMS.map((s) => s.symbol), "chevron.down", "wand.and.sparkles", "arrow.uturn.backward", "arrow.clockwise", "chevron.left", "chevron.right", "play.fill", "pause.fill", "macbook", "iphone", "music.note", "minus", "plus", "gobackward.5", "goforward.5", "repeat", "shuffle", "checkmark", "exclamationmark.triangle.fill", "square.and.arrow.up", "arrow.counterclockwise", "mic.fill", "stop.fill", "trash", ...KINDS.map((k) => k.symbol)]) {
         new Image().src = `/api/symbol/${name}`;
     }
 
