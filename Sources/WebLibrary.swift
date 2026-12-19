@@ -311,6 +311,8 @@ actor WebLibrary {
         var links: SourceLinks.Pair? = nil
         var shelf: AlbumShelfMark? = nil
         var albumArtist: String? = nil
+        /// The tempo that Analyze saved in the file's tags, or that a short listen found.
+        var bpm: Double? = nil
 
         /// The artist that the song's album is listed under: the album artist when the file names one, else the
         /// song's artist.
@@ -332,7 +334,7 @@ actor WebLibrary {
             }
             if tag.stale { stale.append(song.url) }
             return AlbumTags(title: tag.title, artist: tag.artist, album: tag.album, track: tag.track, disc: tag.disc, duration: tag.duration,
-                             links: tag.links, shelf: tag.shelf, albumArtist: tag.albumArtist)
+                             links: tag.links, shelf: tag.shelf, albumArtist: tag.albumArtist, bpm: tag.bpm)
         }
         if !unread.isEmpty || !stale.isEmpty {
             let current = Set(waiting.map(\.path))

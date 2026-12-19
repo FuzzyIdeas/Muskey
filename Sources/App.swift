@@ -2344,6 +2344,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 open(album.urls, start: index, follows: false)
             }
             albums.songKey = { [weak self] album, song in self?.knownKey(for: song.keyName ?? [song.title, album.artist, album.title])?.key }
+            albums.songTempo = { [weak self] album, song in
+                self?.knownTempo(for: song.keyName ?? [song.title, album.artist, album.title])?.bpm ?? song.bpm
+            }
             albums.onMoveSongs = { [weak self] files, names, from, to, action in self?.moveSongs(files, names: names, from: from, to: to, action: action) }
             // The back of a turned cover marks the song that Muskey Player plays.
             model.$queue.combineLatest(model.$queueCurrent).map { queue, id in queue.first { $0.id == id }?.url }.removeDuplicates()
@@ -3382,6 +3385,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         playGuessCheck = check
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: check)
+    }
+
+    /// The bars on the song that Muskey Player plays, on the back of a turned cover, move while it plays and stand still
+    /// while it is paused.
+    private func syncAlbumsPlaying() {
+        let track = nowPlaying.track
+        let plays = track?.bundleID == FilePlayer.bundleID && track?.playing == true
+        // Now Playing reports on the main thread.
+        MainActor.assumeIsolated {
+            if model.library.playerPlays != plays { model.library.playerPlays = plays }
+        }
     }
 
     /// What Space asked the player for, until the player reports it or 1.5 seconds pass.
@@ -4745,6 +4759,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.syncSavable()
             self?.checkRecording()
             self?.syncPaused()
+            self?.syncAlbumsPlaying()
             self?.checkKaraokeRestart()
             self?.syncTrack()
             self?.startOnKnownKey()

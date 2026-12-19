@@ -226,6 +226,8 @@ struct LibraryArtist: Identifiable, Equatable {
     @Published private(set) var turned = false
     /// The file that Muskey Player plays, which the back of a turned cover marks.
     @Published var playing: URL?
+    /// Muskey Player plays, and isn't paused: the bars on the song that plays move.
+    @Published var playerPlays = false
     /// The songs that Muskey Player has, in the order it plays them: the path of each file, or the address of a link.
     /// While they are the songs of one album and no others, the back of its turned cover lists them in this order.
     @Published var playOrder: [String] = [] {
@@ -314,6 +316,8 @@ struct LibraryArtist: Identifiable, Equatable {
     var playSong: (MacAlbum, Int) -> Void = { _, _ in }
     /// The key known for a song of an album, which the back of a turned cover shows beside it.
     var songKey: (MacAlbum, MacAlbum.Song) -> DetectedKey? = { _, _ in nil }
+    /// The tempo known for a song of an album, which the back of a turned cover shows under it beside its length.
+    var songTempo: (MacAlbum, MacAlbum.Song) -> Double? = { _, song in song.bpm }
     var queue: (MacAlbum, Bool) -> Void = { _, _ in }
     var queueable: () -> Bool = { false }
     var close: () -> Void = {}
@@ -2484,7 +2488,8 @@ private struct AlbumSongs: View {
                                    playing: model.playing?.standardizedFileURL.path, selection: model.backSelection, picked: model.backPicked,
                                    keysHeard: model.keysHeard, menu: SongListMenu(model: model, album: album),
                                    order: model.shuffledOrder(of: album), shuffles: model.shuffles(album), save: model.orderSave(album),
-                                   key: { [model] in model.songKey(album, $0)?.short },
+                                   plays: model.playerPlays, key: { [model] in model.songKey(album, $0)?.short },
+                                   tempo: { [model] in model.songTempo(album, $0) },
                                    play: { [model] in model.playBackSong($0) }, heading: { _ in },
                                    shuffle: { [model] in model.shuffleSongs(of: album) }, playInOrder: { [model] in model.playSongsInOrder(of: album) },
                                    saveOrder: { [model] in model.saveOrder(of: album) })
@@ -3371,7 +3376,8 @@ private struct CabinetStage: View {
                                   playing: model.playing?.standardizedFileURL.path, selection: model.backSelection, picked: model.backPicked,
                                   keysHeard: model.keysHeard, menu: SongListMenu(model: model, album: album),
                                   order: model.shuffledOrder(of: album), shuffles: model.shuffles(album), save: model.orderSave(album),
-                                  key: { [model] in model.songKey(album, $0)?.short },
+                                  plays: model.playerPlays, key: { [model] in model.songKey(album, $0)?.short },
+                                  tempo: { [model] in model.songTempo(album, $0) },
                                   play: { [model] in model.playBackSong($0) }, heading: { [flow] in flow.backHeading = $0 },
                                   shuffle: { [model] in model.shuffleSongs(of: album) }, playInOrder: { [model] in model.playSongsInOrder(of: album) },
                                   saveOrder: { [model] in model.saveOrder(of: album) },
@@ -3598,9 +3604,13 @@ private struct CabinetSleeve: View, Equatable {
 
 /// The back of the riffle's front cover, turned over, as on the iPhone: the album's title and its artist, and its
 /// songs in a list that scrolls inside the cover, over the cover blurred under a veil. A click on a song plays the album
-/// from it, and the song that Muskey Player plays has a speaker in place of its number. Its contents change only with
+/// from it, and the song that Muskey Player plays has moving bars in place of its number. Its contents change only with
 /// the album, the song that plays and the highlight, so a frame of the turn moves them without building the list again.
 /// The column of songs beside the grid of Albums draws the same back, taller than wide.
+///
+/// The songs sit in a well tinted with the cover's colour, with no lines between them, each with its number on a tile
+/// as tall as its two lines, as the iPhone's track lists have them. The second line has the length and the tempo in an
+/// album of one artist, and the song's artist in an album of several, with the length under the key.
 ///
 /// Shuffle beside the title plays the album in a new smart shuffle on each click, and a right-click on it offers Play in
 /// order while the album plays shuffled. While Muskey Player plays the album's songs in another order than the album's,
@@ -3627,8 +3637,12 @@ private struct CabinetBackContent: View, Equatable {
     var shuffles = false
     /// Save order beside the artist, or nil while it isn't offered.
     var save: AlbumCabinetModel.OrderSave? = nil
+    /// Muskey Player plays and isn't paused, so the bars on the song that plays move.
+    var plays = false
     /// The key known for a song, as the queue writes it.
     let key: (MacAlbum.Song) -> String?
+    /// The tempo known for a song.
+    var tempo: (MacAlbum.Song) -> Double? = { _ in nil }
     let play: (Int) -> Void
     /// The height of the heading, where a swipe or a drag across turns the cover back.
     let heading: (CGFloat) -> Void
@@ -3648,7 +3662,8 @@ private struct CabinetBackContent: View, Equatable {
 
     static func == (a: Self, b: Self) -> Bool {
         a.album == b.album && a.cover === b.cover && a.side == b.side && a.height == b.height && a.radius == b.radius
-            && a.playing == b.playing && a.selection == b.selection && a.picked == b.picked && a.keysHeard == b.keysHeard && a.menu == b.menu
+            && a.playing == b.playing && a.plays == b.plays && a.selection == b.selection && a.picked == b.picked && a.keysHeard == b.keysHeard
+            && a.menu == b.menu
             && a.order == b.order && a.shuffles == b.shuffles && a.save == b.save
     }
 
@@ -3658,6 +3673,9 @@ private struct CabinetBackContent: View, Equatable {
         let palette = Palette.of(colorScheme)
         let keys = album.songs.map(key)
         let tall = height ?? side
+        let tint = cover.flatMap(CoverListTint.of).map { Color.oklchSRGB(colorScheme == .dark ? 0.77 : 0.5, $0.chroma, $0.hue) }
+        // The songs sit in a well tinted with the cover's colour, a little inside the cover's edges.
+        let well = RoundedRectangle(cornerRadius: max(0, radius - Self.wellInset), style: .continuous)
         ZStack {
             CabinetShadow(side: side, height: tall, corner: radius, blur: side * 0.035, drop: side * 0.025)
             VStack(alignment: .leading, spacing: 0) {
@@ -3689,16 +3707,17 @@ private struct CabinetBackContent: View, Equatable {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // A swipe or a drag across the heading turns the cover back, since the list under it scrolls.
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heading($0) }
-                Rectangle()
-                    .fill(palette.ink.opacity(0.14))
-                    .frame(height: 1)
-                    .padding(.horizontal, inset)
-                songs(keys: keys, palette: palette, inset: inset)
+                songs(keys: keys, palette: palette, tint: tint)
                     .mask {
                         LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.04),
                                                .init(color: .black, location: 0.9), .init(color: .clear, location: 1)],
                                        startPoint: .top, endPoint: .bottom)
                     }
+                    .background {
+                        well.fill((tint ?? palette.ink).opacity(tint == nil ? 0.04 : 0.08))
+                            .overlay { well.strokeBorder((tint ?? palette.ink).opacity(tint == nil ? 0.1 : 0.2), lineWidth: 0.5) }
+                    }
+                    .padding([.horizontal, .bottom], Self.wellInset)
             }
             .frame(width: side, height: tall)
             .coordinateSpace(.named(Self.space))
@@ -3712,11 +3731,14 @@ private struct CabinetBackContent: View, Equatable {
         .accessibilityLabel("Tracks")
     }
 
-    @ViewBuilder private func songs(keys: [String?], palette: Palette, inset: CGFloat) -> some View {
+    @ViewBuilder private func songs(keys: [String?], palette: Palette, tint: Color?) -> some View {
         let digits = String(album.songs.map(\.track).max() ?? 0).count
+        let artists = album.songs.contains { $0.artist.map { $0.caseInsensitiveCompare(album.artist) != .orderedSame } ?? false }
+        let list = TrackList(digits: digits, artists: artists, tint: tint,
+                             widestLength: artists ? album.songs.map { Self.length($0.duration) }.max { $0.count < $1.count } : nil)
         // In the order that Muskey Player plays a shuffled album, each song keeping its place in the album as its id.
         let rows = ForEach(order ?? Array(album.songs.indices), id: \.self) { index in
-            row(album.songs[index], at: index, key: keys[index], digits: digits, palette: palette).id(index)
+            row(album.songs[index], at: index, key: keys[index], list: list, palette: palette).id(index)
         }
         if renderingPreview {
             // ImageRenderer draws no scroll view, so `--render` gets the rows stacked, in an overlay that leaves the
@@ -3724,16 +3746,16 @@ private struct CabinetBackContent: View, Equatable {
             Color.clear
                 .overlay(alignment: .top) {
                     VStack(spacing: 0) { rows }
-                        .padding(.horizontal, inset - 6)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, Self.rowInset)
+                        .padding(.vertical, 4)
                 }
                 .clipped()
         } else {
             ScrollViewReader { reader in
                 ScrollView(.vertical) {
                     LazyVStack(spacing: 0) { rows }
-                        .padding(.horizontal, inset - 6)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, Self.rowInset)
+                        .padding(.vertical, 4)
                         // The rows move to their places in a new shuffle, or back to the album's order.
                         .animation(.snappy(duration: 0.3), value: order)
                 }
@@ -3803,9 +3825,65 @@ private struct CabinetBackContent: View, Equatable {
         .onDisappear { button("save", nil) }
     }
 
-    /// The size of a key on a row: larger than the title, in a lighter ink, as the iPhone's song rows show it.
-    private static let keySize: CGFloat = 14.5
-    private static let keyModeSize: CGFloat = 9.5
+    /// The sizes of a row, in the proportions of the iPhone's track lists: the title over a second line, the number in a
+    /// monospaced font, and the key a little smaller than the title, on the title's line.
+    private static let titleSize: CGFloat = 12.5
+    private static let lineSize: CGFloat = 10.5
+    private static let numberSize: CGFloat = 10
+    private static let keySize: CGFloat = 12
+    private static let keyModeSize: CGFloat = 8
+    private static let lineSpacing: CGFloat = 2
+    /// The space between the cover's edges and the well of songs, and between the well's edges and the highlight of a
+    /// row, which reaches as far past the row's text.
+    private static let wellInset: CGFloat = 6
+    private static let rowInset: CGFloat = 6
+    private static let rowPadding: CGFloat = 7
+    private static let rowRadius: CGFloat = 14
+    private static let tileRadius: CGFloat = 8
+
+    private static func rounded(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
+        let base = NSFont.systemFont(ofSize: size, weight: weight)
+        return NSFont(descriptor: base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor, size: size) ?? base
+    }
+
+    private static func lineHeight(_ font: NSFont) -> CGFloat { (font.ascender - font.descender + font.leading).rounded(.up) }
+
+    private static let titleLine = lineHeight(rounded(titleSize, .semibold))
+    private static let subtitleLine = lineHeight(rounded(lineSize, .medium))
+    /// The tile of a number is as tall as the title and the line under it.
+    private static let tileSize = titleLine + lineSpacing + subtitleLine
+
+    /// What every row of the list shares.
+    private struct TrackList {
+        /// The digits of the album's largest track number, which every number is padded to with zeros.
+        let digits: Int
+        /// The album has songs by several artists: the line under each title names its artist, and the length goes under
+        /// the key.
+        let artists: Bool
+        /// The tint of the tiles and the numbers, from the cover, or nil for a grey cover or none.
+        let tint: Color?
+        /// The longest length of the album, which the column of lengths under the keys is as wide as.
+        let widestLength: String?
+    }
+
+    /// A track number with zeros in front, as wide as the list's largest number and two digits at least: 01, 02, 117.
+    private static func paddedNumber(_ number: Int, digits: Int) -> String {
+        let text = String(number)
+        return String(repeating: "0", count: max(0, max(2, digits) - text.count)) + text
+    }
+
+    /// A song's length as m:ss, or h:mm:ss from an hour, as the iPhone writes it.
+    private static func length(_ seconds: Double) -> String {
+        let s = max(0, Int(seconds.rounded(.down)))
+        guard s >= 3600 else { return "\(s / 60):" + String(format: "%02d", s % 60) }
+        return "\(s / 3600):" + String(format: "%02d:%02d", s / 60 % 60, s % 60)
+    }
+
+    /// "3:12 · 92 BPM", leaving out what isn't known.
+    private static func lengthLine(_ song: MacAlbum.Song, bpm: Double?) -> String {
+        [song.duration > 0 ? length(song.duration) : nil, bpm.flatMap { $0 > 0 ? "\(Int($0.rounded())) BPM" : nil }]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
 
     /// The key name that is the widest in the font of the rows. The column of keys takes its width, so that the letter
     /// of every key starts on the same line down the list: C, Cm and C♯m alike.
@@ -3832,55 +3910,89 @@ private struct CabinetBackContent: View, Equatable {
         return Text("\(Text(verbatim: letter))\(Text(verbatim: accidental).foregroundStyle(.secondary))\(Text(verbatim: minor ? "m" : "").font(.system(size: keyModeSize, weight: .semibold, design: .rounded)))")
     }
 
-    private func row(_ song: MacAlbum.Song, at index: Int, key: String?, digits: Int, palette: Palette) -> some View {
+    private func row(_ song: MacAlbum.Song, at index: Int, key: String?, list: TrackList, palette: Palette) -> some View {
         let current = song.url.standardizedFileURL.path == playing
         let lit = hovered == index
         let highlighted = picked.isEmpty ? index == selection : picked.contains(index)
         // The ↗ takes the place of the key while the pointer rests on the row.
         let openIn = lit && !renderingPreview && !OpenIn.song(song, in: album).isEmpty
+        let honey = Color.oklchSRGB(0.84, 0.13, 74)
+        let honeyText = StripColors.text(.honey, colorScheme)
+        // The song's artist in an album of several artists, and its length and tempo in an album of one artist.
+        let second = list.artists ? song.artist ?? "" : Self.lengthLine(song, bpm: tempo(song))
+        let card = RoundedRectangle(cornerRadius: Self.rowRadius, style: .continuous)
         return Button {
             // ⌘-click and ⇧-click pick songs for the menu, and only a plain click plays.
             let flags = NSEvent.modifierFlags.intersection([.command, .shift])
             if flags.isEmpty { play(index) } else { menu.pick(index, flags.contains(.command), flags.contains(.shift)) }
         } label: {
-            HStack(spacing: 8) {
-                // The numbers on the right of a column as wide as the album's largest number.
-                ZStack(alignment: .trailing) {
-                    Text(verbatim: String(repeating: "0", count: max(1, digits))).hidden()
+            HStack(spacing: 9) {
+                // A tile as tall as the title and the line under it, with the number in its middle, or the bars of the
+                // song that plays.
+                Group {
                     if current {
-                        Image(systemName: "speaker.wave.2.fill")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(StripColors.text(.honey, colorScheme))
+                        CabinetPlayingBars(playing: plays, color: honeyText)
                     } else {
-                        Text(song.track > 0 ? "\(song.track)" : "·")
-                            .foregroundStyle(palette.muted.opacity(0.75))
+                        Text(verbatim: song.track > 0 ? Self.paddedNumber(song.track, digits: list.digits) : "·")
+                            .font(.system(size: Self.numberSize, weight: .medium, design: .monospaced))
+                            .kerning(0.2)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            // In the cover's tint, or as faint as the veil over the cover allows.
+                            .foregroundStyle(list.tint ?? palette.muted.opacity(0.75))
                     }
                 }
-                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .frame(minWidth: 20, alignment: .trailing)
-                Text(song.title)
-                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(palette.ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 4)
-                // The key with no background, pressed into the card: a light edge under it, or a dark one over it in the
-                // dark.
-                ZStack(alignment: .leading) {
-                    Self.keyText(Self.widestKey).hidden()
-                    Self.keyText(key ?? "")
+                .frame(width: Self.tileSize, height: Self.tileSize)
+                .background(current ? honey.opacity(0.22) : list.tint?.opacity(0.14) ?? palette.ink.opacity(colorScheme == .dark ? 0.08 : 0.06),
+                            in: RoundedRectangle(cornerRadius: Self.tileRadius, style: .continuous))
+                VStack(alignment: .leading, spacing: Self.lineSpacing) {
+                    Text(song.title)
+                        .font(.system(size: Self.titleSize, weight: .semibold, design: .rounded))
+                        .foregroundStyle(current ? honeyText : palette.ink.opacity(0.94))
+                        .frame(height: Self.titleLine)
+                    if !second.isEmpty {
+                        Text(second)
+                            .font(.system(size: Self.lineSize, weight: .medium, design: .rounded))
+                            .foregroundStyle(palette.muted.opacity(0.75))
+                            .frame(height: Self.subtitleLine)
+                    }
                 }
-                .font(.system(size: Self.keySize, weight: .semibold, design: .rounded))
-                .foregroundStyle(palette.ink.opacity(0.62))
-                .shadow(color: colorScheme == .dark ? .black.opacity(0.75) : .white.opacity(0.95), radius: 0, y: colorScheme == .dark ? -1 : 1)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // The key with no background on the title's line, with the length under it in an album of several
+                // artists. The column is as wide as the widest key and the longest length, so the keys of every row
+                // start on the same line.
+                VStack(alignment: .leading, spacing: Self.lineSpacing) {
+                    ZStack(alignment: .leading) {
+                        Self.keyText(Self.widestKey).hidden()
+                        Self.keyText(key ?? "")
+                    }
+                    .font(.system(size: Self.keySize, weight: .semibold, design: .rounded))
+                    .foregroundStyle(palette.ink.opacity(0.7))
+                    .frame(height: Self.titleLine)
+                    if let widest = list.widestLength {
+                        ZStack(alignment: .leading) {
+                            Text(verbatim: widest).hidden()
+                            Text(verbatim: song.duration > 0 ? Self.length(song.duration) : "")
+                        }
+                        .font(.system(size: Self.lineSize, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.muted.opacity(0.75))
+                        .frame(height: Self.subtitleLine)
+                    }
+                }
                 .fixedSize()
+                .frame(height: Self.tileSize, alignment: .top)
                 .opacity(openIn ? 0 : 1)
             }
-            .padding(.horizontal, 6)
-            .frame(height: 26)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(palette.ink.opacity(highlighted ? (lit ? 0.16 : 0.12) : lit ? 0.07 : 0)))
+            .padding(.horizontal, Self.rowInset)
+            .padding(.vertical, Self.rowPadding)
+            .background {
+                // A honey card behind the song that plays, under the highlight of a row.
+                if current { card.fill(honey.opacity(0.1)) }
+                card.fill(palette.ink.opacity(highlighted ? (lit ? 0.16 : 0.12) : lit ? 0.07 : 0))
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -3888,7 +4000,7 @@ private struct CabinetBackContent: View, Equatable {
         .overlay(alignment: .trailing) {
             if openIn {
                 OpenInButton(palette: palette) { OpenIn.song(song, in: album) }
-                    .padding(.trailing, 6)
+                    .padding(.trailing, Self.rowInset)
             }
         }
         .onHover { hovered = $0 ? index : (hovered == index ? nil : hovered) }
@@ -3930,6 +4042,103 @@ private struct CabinetBackContent: View, Equatable {
         .drawingGroup()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// Three bars on the tile of the song that plays, which rise and fall while Muskey Player plays it and stand still while
+/// it is paused or Reduce Motion is on, as on the iPhone. Only the row of the song that plays draws them, so the timeline
+/// redraws one small view.
+private struct CabinetPlayingBars: View {
+    let playing: Bool
+    let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The height of each bar at rest, and the period and phase of its movement.
+    private static let bars: [(rest: Double, period: Double, phase: Double)] = [(0.6, 0.9, 0.3), (1, 0.74, 1.9), (0.45, 1.1, 4.1)]
+
+    var body: some View {
+        let moving = playing && !reduceMotion
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !moving)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .bottom, spacing: 2) {
+                ForEach(0 ..< Self.bars.count, id: \.self) { i in
+                    let bar = Self.bars[i]
+                    let level = moving ? 0.3 + 0.35 * (1 + sin(2 * .pi * t / bar.period + bar.phase)) : bar.rest
+                    Capsule().frame(width: 2.5, height: 11 * level)
+                }
+            }
+            .frame(height: 11, alignment: .bottom)
+        }
+        .foregroundStyle(color)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The tint of an album's songs on the back of its cover: the hue of the cover's most colourful tone at a low OKLCH
+/// chroma, which the back draws light enough for the numbers in the dark appearance and dark enough in the light one.
+/// Nil for a grey cover. The same as the iPhone's track lists and the web remote's.
+private enum CoverListTint {
+    struct Tint {
+        let chroma: Double
+        let hue: Double
+    }
+
+    final class Saved {
+        let tint: Tint?
+
+        init(_ tint: Tint?) { self.tint = tint }
+    }
+
+    /// The tints already worked out, by cover image. The image is held weakly, so the entry goes with its cover.
+    @MainActor private static let saved = NSMapTable<NSImage, Saved>.weakToStrongObjects()
+
+    @MainActor static func of(_ image: NSImage) -> Tint? {
+        if let known = saved.object(forKey: image) { return known.tint }
+        let tint = make(image)
+        saved.setObject(Saved(tint), forKey: image)
+        return tint
+    }
+
+    /// The cover drawn down to 16 by 16 pixels, where each pixel counts by the square of its saturation times its
+    /// brightness, as the glow behind the iPhone's record weighs them. A grey cover falls back to its average tone.
+    private static func make(_ image: NSImage) -> Tint? {
+        let side = 16
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                          space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return false }
+            context.interpolationQuality = .medium
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard drawn else { return nil }
+        var vivid = (r: 0.0, g: 0.0, b: 0.0, w: 0.0), plain = (r: 0.0, g: 0.0, b: 0.0, n: 0.0)
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let r = Double(pixels[i]), g = Double(pixels[i + 1]), b = Double(pixels[i + 2])
+            let high = max(r, g, b), low = min(r, g, b)
+            let weight = high > 0 ? pow((high - low) / high, 2) * (high / 255) : 0
+            vivid.r += r * weight; vivid.g += g * weight; vivid.b += b * weight; vivid.w += weight
+            plain.r += r; plain.g += g; plain.b += b; plain.n += 1
+        }
+        let tone = vivid.w > 2 ? (vivid.r / vivid.w, vivid.g / vivid.w, vivid.b / vivid.w) : (plain.r / plain.n, plain.g / plain.n, plain.b / plain.n)
+        let (chroma, hue) = chromaAndHue(red: tone.0 / 255, green: tone.1 / 255, blue: tone.2 / 255)
+        guard chroma > 0.02 else { return nil }
+        return Tint(chroma: min(0.06, max(0.035, chroma * 0.5)), hue: hue)
+    }
+
+    /// OKLCH's chroma and hue in degrees of an sRGB colour.
+    private static func chromaAndHue(red: Double, green: Double, blue: Double) -> (Double, Double) {
+        func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        let r = linear(red), g = linear(green), b = linear(blue)
+        let l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+        let m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+        let s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+        let A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+        let B = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+        let hue = atan2(B, A) * 180 / .pi
+        return ((A * A + B * B).squareRoot(), hue < 0 ? hue + 360 : hue)
     }
 }
 
@@ -4434,7 +4643,13 @@ final class CabinetInputView: NSView {
     let made: [MacAlbum] = names.enumerated().map { i, pair in
         // `--render-many-songs` gives the album at the front 120 songs, for the columns of numbers and keys.
         let count = TestFlags.has("--render-many-songs") && pair.0 == "Long Way Home" ? 120 : 10
-        let songs = (1 ... count).map { MacAlbum.Song(url: URL(fileURLWithPath: "/music/\(pair.1)/\(pair.0)/\($0).m4a"), title: "Song \($0)", track: $0, disc: 1, duration: 200) }
+        // `--render-song-artists` gives most songs of that album artists of their own, as on a compilation.
+        let guests = TestFlags.has("--render-song-artists") && pair.0 == "Long Way Home"
+        let songs = (1 ... count).map { n in
+            let artist = guests && n % 3 != 1 ? ["Lune", "Kite Theory", "Cora Bell"][n % 3] : pair.1
+            return MacAlbum.Song(url: URL(fileURLWithPath: "/music/\(pair.1)/\(pair.0)/\(n).m4a"), title: "Song \(n)", track: n, disc: 1,
+                                 duration: 150 + Double(n * 37 % 160), keyName: ["Song \(n)", artist, pair.0])
+        }
         let added = Date(timeIntervalSince1970: 1_700_000_000 + Double(i) * 86400)
         return MacAlbum(id: MacAlbum.id(artist: pair.1, album: pair.0), title: pair.0, artist: pair.1, songs: songs, untagged: i == names.count - 1, added: added)
     }
@@ -4542,6 +4757,9 @@ final class CabinetInputView: NSView {
                     model.songKey = { _, song in
                         song.track % 3 == 0 ? nil : DetectedKey(pitchClass: song.track * 5 % 12, minor: song.track % 2 == 0)
                     }
+                    // A few songs have a tempo known, and Muskey Player plays rather than pausing.
+                    model.songTempo = { _, song in song.track % 4 == 1 ? nil : Double(78 + song.track * 11 % 70) }
+                    model.playerPlays = true
                     // Muskey Player plays the album shuffled, from its third song.
                     if name.contains("shuffled") || name.contains("save-failed") {
                         let first = album.songs.count > 99 ? [2, 107, 0, 55, 119, 3, 11, 98, 4, 66] : [2, 7, 0, 5, 9, 3, 1, 8, 4, 6]

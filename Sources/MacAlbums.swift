@@ -15,6 +15,11 @@ struct MacAlbum: Identifiable, Hashable, Sendable {
         /// The title, artist and album tags that the song's key is known by, as the iPhone's songs and Now Playing name
         /// it: the song's own tags, not the folder's name or the shelf that the album shows for them.
         var keyName: [String?]? = nil
+        /// The tempo that Analyze saved in the file's tags, or that a short listen found.
+        var bpm: Double? = nil
+
+        /// The song's own artist tag, which differs from the album's artist on a compilation or a playlist.
+        var artist: String? { keyName.flatMap { $0.count > 1 ? $0[1] : nil } }
     }
 
     /// The artist and the album in lower case, as the iPhone's `Song.albumID` and the covers of `WebLibrary` key them.
@@ -58,7 +63,7 @@ enum MacAlbums {
             let id = shelf.map { AlbumShelves.id(artist: artist, shelf: $0) } ?? MacAlbum.id(artist: artist, album: album)
             let keyName = [tag?.title ?? SongName.title(song.url.deletingPathExtension().lastPathComponent), tag?.artist, tag?.album]
             let entry = MacAlbum.Song(url: song.url, title: tag?.title ?? song.name, track: tag?.track ?? 0, disc: max(tag?.disc ?? 1, 1),
-                                      duration: tag?.duration ?? 0, source: tag?.links?.song, keyName: keyName)
+                                      duration: tag?.duration ?? 0, source: tag?.links?.song, keyName: keyName, bpm: tag?.bpm)
             if var group = byID[id] {
                 group.songs.append(entry)
                 group.untagged = group.untagged && tag?.artist == nil
