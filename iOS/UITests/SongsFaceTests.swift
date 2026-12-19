@@ -1366,7 +1366,19 @@ final class SongsGlassControlsTests: SongsFaceTestCase {
             right = button.frame.minX
         }
         XCTAssertEqual(controls.label, "Close controls")
-        // A–Z keeps the album order on the albums' heading.
+        // Over the grid, as over the vinyl cabinet, the album view and the order show in a row above the others, ending
+        // where the glass button ends. The albums' heading keeps its own pair, further up and further right. A–Z has no
+        // Shuffle.
+        let glassOrder = app.buttons.matching(identifier: "albums-order").allElementsBoundByIndex.first {
+            $0.frame.maxY < closed.minY && $0.frame.minY > closed.minY - 120 && $0.frame.maxX <= closed.maxX + 1
+                && $0.frame.maxX > closed.minX
+        }
+        XCTAssertNotNil(glassOrder, "no album order above the glass button")
+        if let glassOrder {
+            let cabinet = app.buttons.matching(identifier: "albums-view-cabinet").allElementsBoundByIndex
+            XCTAssertTrue(cabinet.contains { abs($0.frame.midY - glassOrder.frame.midY) <= 3 && $0.frame.maxX < glassOrder.frame.minX },
+                          "no vinyl cabinet switch beside the album order")
+        }
         XCTAssertFalse(app.buttons["albums-shuffle"].exists)
         shot("controls-open")
 

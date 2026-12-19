@@ -15,8 +15,13 @@ struct SongsMiniPlayer: View {
     /// Room under the last rows of a list, so nothing stays hidden under the record.
     static let room: CGFloat = size + 30
 
-    /// Room under the last rows of a list for the record, or for the glass button of the controls without one.
-    static func room(_ song: Song?) -> CGFloat { song == nil ? SongsFloatingControls.room : room }
+    /// Room under the last rows of a list for the record, or for the glass button of the controls without one. With
+    /// `albumRow`, the controls stay open with the album view and order in a row above their buttons, which reaches
+    /// higher than the record.
+    static func room(_ song: Song?, albumRow: Bool = false) -> CGFloat {
+        let controls = SongsFloatingControls.room + (albumRow ? SongsFloatingControls.size + SongsFloatingControls.spacing : 0)
+        return song == nil ? controls : max(room, controls)
+    }
 
     /// The space under the record. A toast at the bottom pushes it up instead of sliding under it.
     static func bottom(toast: Bool) -> CGFloat { toast ? 66 : 8 }
@@ -60,7 +65,7 @@ extension View {
     }
 
     /// Room at the bottom of a list of the songs face for the glass controls and the record of a loaded song.
-    func songsMiniPlayerRoom(_ song: Song?) -> some View {
-        contentMargins(.bottom, SongsMiniPlayer.room(song), for: .scrollContent)
+    func songsMiniPlayerRoom(_ song: Song?, albumRow: Bool = false) -> some View {
+        contentMargins(.bottom, SongsMiniPlayer.room(song, albumRow: albumRow), for: .scrollContent)
     }
 }

@@ -2,15 +2,17 @@ import SwiftUI
 
 /// The songs face's controls in one Liquid Glass button at the bottom right, beside the playing record, with Record
 /// beside it at all times. With fewer than five songs, Search and Settings show from the start, since the songs leave
-/// the bottom of the face free, and the button isn't there. Otherwise a tap grows Search and Settings out of it, and over the vinyl cabinet the album order (with
-/// Shuffle in Smart and Random) above them, with the glass morphing between the shapes. Search turns into the search
-/// bar at the bottom, which rides over the keyboard.
+/// the bottom of the face free, and the button isn't there. Otherwise a tap grows Search and Settings out of it, and
+/// above them the album view and the album order (with Shuffle in Smart and Random), over the vinyl cabinet and over the
+/// grid alike, so the switch between the two stays in the same place. The glass morphs between the shapes. Search turns
+/// into the search bar at the bottom, which rides over the keyboard.
 /// The Mac and its pairing live in Settings, and the button gets a red dot while the Mac doesn't answer or refuses the
 /// pairing key.
 struct SongsFloatingControls: View {
     @Bindable var state: SongsState
-    /// The vinyl cabinet fills the face with sleeves, and the controls carry the album order and Shuffle.
-    let riffle: Bool
+    /// The library has albums, which show as the vinyl cabinet or the grid, and the controls carry the album view, the
+    /// album order and Shuffle.
+    let albums: Bool
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var glass
@@ -84,7 +86,7 @@ struct SongsFloatingControls: View {
         let pinned = state.controlsPinned
         let open = state.controlsOpen || pinned
         return VStack(alignment: .trailing, spacing: Self.spacing) {
-            if open, riffle, state.path.isEmpty {
+            if open, albums, state.path.isEmpty {
                 HStack(spacing: Self.spacing) {
                     viewSwitch
                     orderMenu
@@ -284,7 +286,8 @@ struct SongsFloatingControls: View {
         .accessibilityValue(failure?.text ?? "")
     }
 
-    /// The vinyl cabinet or the grid, as on the grid's first heading.
+    /// The vinyl cabinet or the grid, as on the grid's first heading. A tap closes the controls, which open on it again
+    /// in the other view.
     private var viewSwitch: some View {
         AlbumViewSwitch(state: state, height: Self.size - 6) { setOpen(false) }
             .faceGlass(.regular.interactive(), in: .capsule)

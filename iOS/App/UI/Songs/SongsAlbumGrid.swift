@@ -643,8 +643,8 @@ struct SongsControlFailure: View {
 }
 
 /// The order of the albums, on the right of the grid's first heading: a pill that names the order and opens a menu of
-/// the three, as CarPlay's bar has it, and in Smart and Random the button that draws another order. Over the vinyl
-/// cabinet, the glass controls carry them.
+/// the three, as CarPlay's bar has it, and in Smart and Random the button that draws another order. The glass controls
+/// at the bottom right carry them too, over the grid as over the vinyl cabinet.
 struct SongsAlbumOrderControls: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
@@ -700,11 +700,11 @@ struct SongsAlbumOrderControls: View {
 }
 
 /// The vinyl cabinet or the grid, as two glyphs beside the album order, on the grid's first heading and in the glass
-/// controls over the cabinet. A tap sets the Album view setting to the one that it shows, for every order, until
+/// controls at the bottom right. A tap sets the Album view setting to the one that it shows, for every order, until
 /// Settings sets it back to Adaptive.
 struct AlbumViewSwitch: View {
     let state: SongsState
-    /// The height of the capsule: 26 on the grid's heading, the glass controls' 48 over the cabinet.
+    /// The height of the capsule: 26 on the grid's heading, the glass controls' 48 at the bottom right.
     var height: CGFloat = 26
     var onPick: () -> Void = {}
 

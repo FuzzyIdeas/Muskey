@@ -81,7 +81,7 @@ private struct SongsFaceContent: View {
 
     /// The vinyl cabinet with albums to show, which fills the face with sleeves while the search bar has no text.
     private var riffle: Bool {
-        state.showsCabinet && model.library.artists.contains { !$0.albums.isEmpty }
+        state.showsCabinet && state.hasAlbums
     }
 
     /// The album whose songs show in a sheet over the sleeves, after a long press on the front one.
@@ -137,7 +137,7 @@ private struct SongsFaceContent: View {
             // Over the face and every folder, and under the keyboard rather than riding on top of it.
             SongsMiniPlayer(state: state).ignoresSafeArea(.keyboard, edges: .bottom)
         }
-        .overlay(alignment: .bottomTrailing) { SongsFloatingControls(state: state, riffle: riffle) }
+        .overlay(alignment: .bottomTrailing) { SongsFloatingControls(state: state, albums: state.hasAlbums) }
         .sheet(isPresented: $state.showSettings) {
             SettingsSheet(state: state).environment(model).testAnimationsOff()
         }
@@ -246,7 +246,9 @@ private struct SongsList: View {
         .listSectionSpacing(14)
         .environment(\.defaultMinListRowHeight, 40)
         .scrollDismissesKeyboard(.immediately)
-        .songsMiniPlayerRoom(model.player.song)
+        // A library of a few songs keeps the glass controls open, and their row of the album view and order then needs
+        // room too.
+        .songsMiniPlayerRoom(model.player.song, albumRow: state.controlsPinned && state.query.isEmpty && state.hasAlbums)
         .songsPullToFlip(song: model.player.song)
         .songsTwoFingerPick(state: state)
         .animation(.snappy(duration: 0.25), value: state.albumSelecting)

@@ -412,6 +412,9 @@ final class SongsState {
     /// The albums show as the vinyl cabinet rather than the grid, as the Album view setting picks for the order.
     var showsCabinet: Bool { model.settings.albumView.cabinet(for: model.settings.songsAlbums) }
 
+    /// The library has albums for the vinyl cabinet or the grid to show.
+    var hasAlbums: Bool { model.library.artists.contains { !$0.albums.isEmpty } }
+
     func setAlbumView(_ view: AlbumView) {
         guard view != model.settings.albumView else { return }
         // An album open in the grid would otherwise come up in a sheet over the sleeves, and the other way around.
