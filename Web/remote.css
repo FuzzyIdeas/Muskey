@@ -646,10 +646,33 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 #link-add-album.added { background: var(--sage-tint); color: var(--sage-text); opacity: 1; }
 /* Once an add started, the button reads like the iPhone's pill: `2 of 6` or Added, with no plus. */
 #link-add-album.started .icon { display: none; }
-/* The number sits on a tile as tall as the title and the artist beside it, so it lines up with both lines. */
-.link-entry { --inset: 62px; min-height: 48px; }
+/* The songs of a pasted list sit in a well inside their card, tinted with the cover's colour (tintList in remote.js), or
+   in a faint ink when the cover is grey or missing. The rows have no lines between them, and more room instead. Same
+   as the track lists of the iPhone app. */
+#link-rows:not([hidden]) { padding: 6px; }
+#link-rows.tinted { --tint: oklch(0.5 var(--tint-c) var(--tint-h)); }
+@media (prefers-color-scheme: dark) {
+    #link-rows.tinted { --tint: oklch(0.77 var(--tint-c) var(--tint-h)); }
+}
+.link-well { padding: 4px; border-radius: 16px; background: color-mix(in srgb, var(--ink) 4%, transparent); box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--ink) 10%, transparent); }
+#link-rows.tinted .link-well { background: color-mix(in srgb, var(--tint) 8%, transparent); box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--tint) 20%, transparent); }
+.link-entry { gap: 12px; min-height: 0; padding: 10px 6px; border-radius: min(calc(20px * var(--rk, 1)), 24px); }
+.link-entry + .link-entry::before { display: none; }
 .link-entry[data-waits] { cursor: default; }
-.link-entry .number { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: calc(10px * var(--rk, 1)); background: var(--fill); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--muted) 70%, transparent); }
+/* The title over a second line, as tall together as the tile of the number beside them. */
+.link-entry .grow { display: flex; flex-direction: column; gap: 2px; }
+.link-entry .song-title { line-height: 20px; color: color-mix(in srgb, var(--ink) 94%, transparent); }
+.link-entry .song-artist { font-size: 13px; line-height: 16px; font-weight: 500; color: color-mix(in srgb, var(--muted) 75%, transparent); }
+.link-entry .song-artist:empty { display: none; }
+/* The number on a squircle tile, in a monospaced font with zeros in front, in the cover's tint. */
+.link-entry .number { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: calc(10px * var(--rk, 1)); background: var(--fill); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; font-weight: 500; letter-spacing: 0.02em; color: color-mix(in srgb, var(--muted) 75%, transparent); }
+#link-rows.tinted .link-entry .number { background: color-mix(in srgb, var(--tint) 14%, transparent); color: var(--tint); }
+/* In a list of several artists, the length goes on the right of the artist's line, in a column as wide as the longest
+   length. */
+.link-entry .length { flex: none; align-self: stretch; display: inline-grid; align-content: end; justify-items: start; font-size: 12.5px; line-height: 16px; font-weight: 500; color: color-mix(in srgb, var(--muted) 75%, transparent); white-space: nowrap; }
+.link-entry .length > * { grid-area: 1 / 1; }
+.link-entry .length .tpl { visibility: hidden; }
+.link-entry .pills:empty { display: none; }
 .link-reading .song-title { color: color-mix(in srgb, var(--muted) 80%, transparent); font-weight: 500; }
 /* What went wrong, under the control that failed: a tinted notice with a warning symbol, in full sentences. */
 .error-line {

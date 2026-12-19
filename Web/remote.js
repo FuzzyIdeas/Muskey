@@ -2810,6 +2810,15 @@
 
     /** The cover's most colourful tone and its average tone, for the glow behind the record. */
     function coverColors(image) {
+        const tones = coverTones(image);
+        if (!tones) return null;
+        const css = ([r, g, b]) => `rgb(${r} ${g} ${b})`;
+        return [css(tones.vivid), css(tones.average)];
+    }
+
+    /** The cover's most colourful tone and its average tone, as sRGB channels from 0 to 255. Each pixel counts by the
+     * square of its saturation times its brightness, so a grey cover falls back to its average. */
+    function coverTones(image) {
         try {
             const canvas = document.createElement("canvas");
             canvas.width = canvas.height = 16;
@@ -2830,9 +2839,9 @@
                 plain[2] += b;
                 plain[3] += 1;
             }
-            const css = ([r, g, b, total]) => `rgb(${Math.round(r / total)} ${Math.round(g / total)} ${Math.round(b / total)})`;
-            const average = css(plain);
-            return [vivid[3] > 2 ? css(vivid) : average, average];
+            const tone = ([r, g, b, total]) => [Math.round(r / total), Math.round(g / total), Math.round(b / total)];
+            const average = tone(plain);
+            return { vivid: vivid[3] > 2 ? tone(vivid) : average, average };
         } catch {
             return null;
         }
@@ -7199,6 +7208,63 @@
         return box;
     }
 
+    /** A song's length on the right of the line under its title, in a column as wide as the list's longest length. */
+    function lengthColumn(length, widest) {
+        const column = document.createElement("span");
+        column.className = "length";
+        const template = document.createElement("span");
+        template.className = "tpl";
+        template.setAttribute("aria-hidden", "true");
+        template.textContent = widest;
+        const text = document.createElement("span");
+        text.textContent = length;
+        column.append(template, text);
+        return column;
+    }
+
+    /** The tints of the covers of pasted lists, by the cover's address, or null for a grey cover. */
+    const listTints = new Map();
+
+    /** The songs of a pasted list sit in a well tinted with the cover's colour, and their numbers take the same tint.
+     * A list without a cover, or with a grey one, keeps the neutral fill. */
+    function tintList(list, address) {
+        const apply = (tint) => {
+            list.classList.toggle("tinted", !!tint);
+            if (!tint) return;
+            list.style.setProperty("--tint-c", tint.chroma.toFixed(4));
+            list.style.setProperty("--tint-h", tint.hue.toFixed(1));
+        };
+        list.dataset.cover = address || "";
+        if (!address) return apply(null);
+        if (listTints.has(address)) return apply(listTints.get(address));
+        apply(null);
+        const image = new Image();
+        image.onload = () => {
+            const tones = coverTones(image);
+            const tint = tones ? listTint(tones.vivid) : null;
+            listTints.set(address, tint);
+            if (list.dataset.cover === address) apply(tint);
+        };
+        image.src = `/api/linkcover?url=${encodeURIComponent(address)}`;
+    }
+
+    /** The tint of a list: the hue of the cover's most colourful tone at a low OKLCH chroma, which the page draws
+     * light enough for the numbers in the dark and dark enough in the light. Null for a grey cover. Same as the iPhone's
+     * track lists. */
+    function listTint([red, green, blue]) {
+        const linear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+        const r = linear(red / 255), g = linear(green / 255), b = linear(blue / 255);
+        const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+        const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+        const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+        const A = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+        const B = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+        const chroma = Math.hypot(A, B);
+        if (chroma <= 0.02) return null;
+        const hue = (Math.atan2(B, A) * 180) / Math.PI;
+        return { chroma: Math.min(0.06, Math.max(0.035, chroma * 0.5)), hue: hue < 0 ? hue + 360 : hue };
+    }
+
     function lengthPills(seconds) {
         const pills = document.createElement("div");
         pills.className = "pills";
@@ -7214,6 +7280,7 @@
         if (!read?.details?.entries || read.details.kind === "song") {
             list.hidden = true;
             list.replaceChildren();
+            tintList(list, null);
         }
         if (!read || read.error) {
             box.hidden = true;
@@ -7282,6 +7349,12 @@
         const actions = document.createElement("div");
         actions.className = "link-actions";
         actions.append(all);
+        // Every row has a second line: the song's artist in a list of several artists, with the length in a column on
+        // the right, and the length in a list of one artist, whose name the head shows.
+        const owner = (details.artist || "").toLowerCase();
+        const artists = details.entries.some((entry) => entry.artist && entry.artist.toLowerCase() !== owner);
+        const digits = Math.max(2, String(details.entries.length).length);
+        const widest = artists ? details.entries.map((entry) => (entry.duration > 0 ? clock(entry.duration) : "")).reduce((a, b) => (b.length > a.length ? b : a), "") : "";
         const rows = details.entries.map((entry, index) => {
             const row = document.createElement("button");
             row.className = "row song-row link-entry";
@@ -7289,11 +7362,20 @@
             row.dataset.title = entry.title;
             const number = document.createElement("span");
             number.className = "number";
-            number.textContent = String(index + 1);
-            row.append(number, songTexts(entry.title, entry.artist), lengthPills(entry.duration));
+            // Padded with zeros to the list's largest number, two digits at least: 01, 02, 117.
+            number.textContent = String(index + 1).padStart(digits, "0");
+            const length = entry.duration > 0 ? clock(entry.duration) : "";
+            row.append(number, songTexts(entry.title, artists ? entry.artist : length));
+            if (artists) row.append(lengthColumn(length, widest));
+            const pills = document.createElement("div");
+            pills.className = "pills";
+            row.append(pills);
             row.onclick = () => playEntry(entry, row, details);
             return row;
         });
+        const well = document.createElement("div");
+        well.className = "link-well";
+        well.append(...rows);
         const place = document.createElement("div");
         place.className = "link-place";
         place.id = "link-album-place";
@@ -7302,8 +7384,9 @@
         head.append(linkCover(details.cover, true), names, actions, place);
         const sync = details.playlist ? playlistSync(read.link, details.title, place) : [];
         box.replaceChildren(head, ...sync);
-        list.replaceChildren(...rows);
+        list.replaceChildren(...(rows.length ? [well] : []));
         list.hidden = rows.length === 0;
+        tintList(list, details.cover);
         const title = names.querySelector(".song-title");
         fitTitle(title);
         titleFit.observe(title);
@@ -7568,7 +7651,7 @@
         return a && b && (a.includes(b) || b.includes(a)) ? track : null;
     }
 
-    /** Where a song of an album that is being added got to, in place of its length: Waiting, its percent while it
+    /** Where a song of an album that is being added got to, on the right of its row: Waiting, its percent while it
      * downloads (Slow when it hasn't moved for a while), Added, In library or Failed. */
     function trackPill(track) {
         const percent = track.progress != null ? `${Math.round(track.progress * 100)}%` : null;
@@ -7626,7 +7709,8 @@
                 const pills = row.querySelector(".pills");
                 if (!pills) return;
                 pills.querySelector(".track")?.remove();
-                pills.querySelectorAll(".pill").forEach((length) => (length.hidden = !!track));
+                // The pill takes the place of the length on the right, in a list of several artists.
+                row.querySelector(".length")?.toggleAttribute("hidden", !!track);
                 if (track) {
                     const shown = trackPill(track);
                     shown.classList.add("track");
