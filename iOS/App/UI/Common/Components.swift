@@ -26,7 +26,7 @@ struct GlassCircleButton: View {
                 .foregroundStyle(Theme.ink)
                 .frame(width: 44, height: 44)
         }
-        .glassEffect(.regular.interactive(), in: .circle)
+        .faceGlass(.regular.interactive(), in: .circle)
         .accessibilityLabel(label)
     }
 }

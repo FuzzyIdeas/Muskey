@@ -66,7 +66,7 @@ struct OpenInButton: View {
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .circle)
+                .faceGlass(.regular.interactive(), in: .circle)
                 .accessibilityLabel("Open in")
                 .accessibilityIdentifier("open-in")
             }
@@ -117,7 +117,7 @@ private struct SessionSourceButton: View {
                 .accessibilityIdentifier("open-session")
                 switch style {
                 case .heading: button.fixedSize()
-                case .glass: button.glassEffect(.regular.interactive(), in: .circle)
+                case .glass: button.faceGlass(.regular.interactive(), in: .circle)
                 }
             } else {
                 OpenInButton(subjects: subjects, style: style)

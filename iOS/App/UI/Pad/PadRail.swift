@@ -101,7 +101,7 @@ struct PadRail: View {
         .frame(maxHeight: .infinity)
         .background { PadRailTint(glow: ui.glow, trailing: rail.trailing) }
         .clipShape(.rect(cornerRadius: Self.corner, style: .continuous))
-        .glassEffect(.regular, in: .rect(cornerRadius: Self.corner, style: .continuous))
+        .faceGlass(.regular, in: .rect(cornerRadius: Self.corner, style: .continuous))
         .offset(x: drag)
         .padding(.vertical, PadRailState.inset)
         .accessibilityElement(children: .contain)

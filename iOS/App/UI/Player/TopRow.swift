@@ -101,7 +101,7 @@ struct OutputButton: View {
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .faceGlass(.regular.interactive(), in: .circle)
         .accessibilityLabel("Output")
         .accessibilityValue(output == .mac ? macName : Self.device)
         .accessibilityIdentifier("output-button")
@@ -140,7 +140,7 @@ struct GlassRoundButton<Badge: View>: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .glassEffect(tint.map { .regular.tint($0).interactive() } ?? .regular.interactive(), in: .circle)
+        .faceGlass(tint.map { .regular.tint($0).interactive() } ?? .regular.interactive(), in: .circle, tint: tint)
         .accessibilityLabel(label)
     }
 }
@@ -314,7 +314,7 @@ struct AirPlayButton: View {
     var body: some View {
         RoutePicker()
             .frame(width: 44, height: 44)
-            .glassEffect(.regular.interactive(), in: .circle)
+            .faceGlass(.regular.interactive(), in: .circle)
             .accessibilityLabel("AirPlay")
             .accessibilityIdentifier("airplay-button")
     }

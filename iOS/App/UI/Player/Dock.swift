@@ -59,7 +59,7 @@ struct Dock: View {
         .padding(.horizontal, pad)
         .padding(.bottom, 12 + (18 + safeBottom * (1 - floating)) * open)
         .background(Theme.background.opacity(0.6 * open), in: shape)
-        .glassEffect(.regular, in: shape)
+        .faceGlass(.regular, in: shape)
         .overlay(alignment: .top) {
             if padPlayer?.pinsDock != true { handle }
         }

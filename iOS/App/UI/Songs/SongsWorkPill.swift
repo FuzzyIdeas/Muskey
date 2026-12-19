@@ -29,7 +29,7 @@ struct SongsWorkPill: View {
             .padding(.leading, 4)
             .padding(.trailing, 8)
             .frame(height: SongsFloatingControls.size)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .faceGlass(.regular.interactive(), in: .capsule)
             .glassEffectID("work", in: glass)
             // A sideways swipe takes the pill away: failures are dismissed, and the work that runs keeps running out
             // of sight, in its own screen and under Add a Link.

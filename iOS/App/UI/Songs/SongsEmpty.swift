@@ -235,7 +235,7 @@ private struct SongsEmptyChoices: View {
             }
         }
         .padding(.vertical, 4)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .faceGlass(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(alignment: .bottom) {
             if copy.status != nil {
                 FolderCopyStatus(copy: copy)

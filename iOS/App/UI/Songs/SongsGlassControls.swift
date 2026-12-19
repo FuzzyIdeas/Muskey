@@ -158,7 +158,7 @@ struct SongsFloatingControls: View {
             glyph(Self.linkSymbol)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .faceGlass(.regular.interactive(), in: .circle)
         .glassEffectID("link", in: glass)
         .accessibilityLabel("Add a Link")
         .accessibilityIdentifier("songs-add-link")
@@ -190,7 +190,7 @@ struct SongsFloatingControls: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .faceGlass(.regular.interactive(), in: .circle)
         .glassEffectID("toggle", in: glass)
         .accessibilityLabel(open ? "Close controls" : "Controls")
         .accessibilityValue(open ? "" : reminder?.text ?? album?.failure ?? "")
@@ -213,7 +213,7 @@ struct SongsFloatingControls: View {
                 }
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .faceGlass(.regular.interactive(), in: .circle)
         .glassEffectID("search", in: glass)
         .accessibilityLabel("Search")
         .accessibilityValue(album?.failure ?? "")
@@ -240,7 +240,7 @@ struct SongsFloatingControls: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .faceGlass(.regular.interactive(), in: .circle)
         .glassEffectID("record", in: glass)
         .simultaneousGesture(
             LongPressGesture(minimumDuration: 0.5).onEnded { _ in
@@ -278,7 +278,7 @@ struct SongsFloatingControls: View {
                 }
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .faceGlass(.regular.interactive(), in: .circle)
         .glassEffectID("settings", in: glass)
         .accessibilityLabel("Settings")
         .accessibilityValue(failure?.text ?? "")
@@ -287,7 +287,7 @@ struct SongsFloatingControls: View {
     /// The vinyl cabinet or the grid, as on the grid's first heading.
     private var viewSwitch: some View {
         AlbumViewSwitch(state: state, height: Self.size - 6) { setOpen(false) }
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .faceGlass(.regular.interactive(), in: .capsule)
             .glassEffectID("view", in: glass)
     }
 
@@ -314,7 +314,7 @@ struct SongsFloatingControls: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .fixedSize()
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .faceGlass(.regular.interactive(), in: .capsule)
         .glassEffectID("order", in: glass)
         .accessibilityLabel("Album order")
         .accessibilityValue(order.title)
@@ -334,7 +334,7 @@ struct SongsFloatingControls: View {
                 .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .faceGlass(.regular.interactive(), in: .circle)
         .glassEffectID("shuffle", in: glass)
         .accessibilityLabel(smart ? "Smart shuffle" : "Shuffle albums")
         .accessibilityIdentifier("albums-shuffle")
@@ -362,7 +362,7 @@ struct SongsFloatingControls: View {
             glyph("house")
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .faceGlass(.regular.interactive(), in: .circle)
         .glassEffectID("home", in: glass)
         .accessibilityLabel(state.linkMode ? "Close Add a Link" : "Close search")
         .accessibilityIdentifier("search-close")
@@ -429,7 +429,7 @@ struct SongsFloatingControls: View {
         .padding(.trailing, state.query.isEmpty ? 16 : 6)
         .frame(height: Self.size)
         .frame(maxWidth: .infinity)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .faceGlass(.regular.interactive(), in: .capsule)
         .glassEffectID(link ? "link" : "search", in: glass)
         .task {
             // Search opens with the keyboard up. A link from the Share sheet fills the bar without it, and so does Add a

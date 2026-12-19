@@ -11,6 +11,9 @@ enum Theme {
     static let cardLine = dynamic(light: rgb(33, 20, 26, 0.07), dark: rgb(255, 247, 245, 0.06))
     static let fill = dynamic(light: rgb(33, 20, 26, 0.06), dark: rgb(255, 247, 245, 0.08))
     static let separator = dynamic(light: rgb(33, 20, 26, 0.09), dark: rgb(255, 247, 245, 0.1))
+    /// A face's glass controls while the page turns (`faceGlass`): close to Liquid Glass over the songs and the record.
+    static let glassStandIn = dynamic(light: rgb(252, 249, 247, 0.88), dark: rgb(46, 42, 43, 0.86))
+    static let glassStandInEdge = dynamic(light: rgb(255, 255, 255, 0.7), dark: rgb(255, 247, 245, 0.12))
 
     static let honey = oklch(0.84, 0.13, 74)
     static let honeyInk = rgb(46, 28, 8)

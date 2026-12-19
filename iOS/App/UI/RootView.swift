@@ -38,6 +38,8 @@ struct RootView: View {
     /// shows the other face and has settled there, so the face that comes up animates from the turn's first frame
     /// without another update of both faces when the turn starts.
     @State private var settled: Face?
+    /// The face whose controls are Liquid Glass: the one that the page shows, once its turn has ended (`pageGlass`).
+    @State private var glassFace: Face?
     @State private var settle: Task<Void, Never>?
     /// The root view has been on screen long enough to present the recording screen. A recording started by a control
     /// or a quick action before the window existed opens the screen then.
@@ -83,12 +85,13 @@ struct RootView: View {
                 // Each face is drawn over its own background in this view, so the turn moves a view of this one
                 // rather than the face's UIKit view, which stopped short of the end and jumped there a moment later.
                 FaceHost(content: face(PlayerFace(), turnPage: turnPage, shown: model.face == .player,
-                                       covered: model.face == .songs && settled == .songs),
+                                       covered: model.face == .songs && settled == .songs, glass: glassFace == .player),
                          name: "player")
                     .background(Theme.background)
                     .modifier(PageSide(progress: progress, back: false, target: model.face == .player, direction: direction, style: style, size: size))
                 FaceHost(content: face(SongsFace(), turnPage: turnPage, shown: model.face == .songs,
-                                       covered: model.face == .player && settled == .player, keyboard: keyboardUp),
+                                       covered: model.face == .player && settled == .player, glass: glassFace == .songs,
+                                       keyboard: keyboardUp),
                          name: "songs")
                     .background(Theme.background)
                     .modifier(PageSide(progress: progress, back: true, target: model.face == .songs, direction: direction, style: style, size: size))
@@ -117,11 +120,16 @@ struct RootView: View {
                 : model.settings.albumView.cabinet(for: model.settings.songsAlbums) ? "cabinet" : "grid")
             // Turned back before the last turn settled: the face that leaves is still on screen.
             if settled == face { settled = nil }
+            // Both faces lose their glass for the turn, without an animation, so none of it fades with a face.
+            var plain = Transaction()
+            plain.disablesAnimations = true
+            withTransaction(plain) { glassFace = nil }
             settle?.cancel()
             settle = Task {
                 try? await Task.sleep(for: .seconds(style.duration + 0.15))
                 guard !Task.isCancelled else { return }
                 settled = face
+                glassFace = face
             }
             Haptics.flip()
             // The songs face turns to landscape and the player doesn't, so a turn to the player stands the screen up.
@@ -131,7 +139,10 @@ struct RootView: View {
         .onAppear {
             OrientationLock.update()
             // A turn held for a screenshot shows both faces.
-            if Self.frozenProgress == nil { settled = model.face }
+            if Self.frozenProgress == nil {
+                settled = model.face
+                glassFace = model.face
+            }
         }
         .task { await TurnMeter.loop(model) }
     }
@@ -143,12 +154,14 @@ struct RootView: View {
     /// host, the same modifiers reach every view of the face.
     /// While the keyboard is up, its part of the safe area starts at the bottom of the screen and covers the home
     /// indicator's, so the songs face leaves the bottom inset out.
-    private func face(_ content: some View, turnPage: TurnPageAction, shown: Bool, covered: Bool, keyboard: Bool = false) -> some View {
+    private func face(_ content: some View, turnPage: TurnPageAction, shown: Bool, covered: Bool, glass: Bool,
+                      keyboard: Bool = false) -> some View {
         content
             .safeAreaPadding(keyboard ? EdgeInsets(top: insets.top, leading: insets.leading, bottom: 0, trailing: insets.trailing) : insets)
             .environment(model)
             .environment(\.turnPage, turnPage)
             .environment(\.pageCovered, covered)
+            .environment(\.pageGlass, glass)
             .testAnimationsOff()
             .allowsHitTesting(shown)
             .accessibilityHidden(!shown)
@@ -260,21 +273,20 @@ private struct PageSide: ViewModifier, Animatable {
         set { progress = newValue }
     }
 
-    /// Where this side is: 0 while it is up, 1 once it is gone.
-    private var hidden: Double { back ? 1 - progress : progress }
+    /// Where this side is: 0 while it is up, 1 once it is gone. The last bit of the spring counts as up, so the face that
+    /// comes up ends the turn fully opaque and flat.
+    private var hidden: Double {
+        let hidden = back ? 1 - progress : progress
+        return hidden < 0.002 ? 0 : hidden
+    }
 
     func body(content: Content) -> some View {
         let look = self.look
         let shown = style == .flip ? look.flipShown : hidden < 0.5
         let _ = back ? () : TurnMeter.shared.step(progress)
         let sideways = direction.sideways
-        // SwiftUI draws a face in a view of its own while the face is turned in 3D, and moves it out of that view once
-        // the rotation is back to zero. On an iPhone, the Liquid Glass of a face that moved appears again: the songs
-        // face's pill and the buttons under it came up as one tall blob after each turn, and the dock came up taller,
-        // both settling a moment later. A rotation that never quite reaches zero keeps each face in its view.
-        let rotation = style == .tilt || style == .flip ? look.rotation + 0.001 : look.rotation
         content
-            .rotation3DEffect(.degrees(rotation), axis: sideways ? (x: 0, y: 1, z: 0) : (x: 1, y: 0, z: 0), perspective: look.perspective)
+            .rotation3DEffect(.degrees(look.rotation), axis: sideways ? (x: 0, y: 1, z: 0) : (x: 1, y: 0, z: 0), perspective: look.perspective)
             .scaleEffect(look.scale)
             .offset(x: sideways ? look.offset * size.width : 0, y: sideways ? 0 : look.offset * size.height)
             .opacity(look.opacity)
@@ -282,9 +294,9 @@ private struct PageSide: ViewModifier, Animatable {
             // list, the navigation stack) get the turn's animation as well and jump to where the turn ends, so the
             // list sat in place over the record while the face's background was still sliding in.
             .transaction { $0.animation = nil }
-            // Drawing the other face on top reorders the faces' views, which moves them as above. Only the slide needs
-            // the face that comes in on top; the other turns fade one face into the other, and the songs face stays
-            // on top, fully transparent while the record is up.
+            // Drawing the other face on top reorders the faces' views. Only the slide needs the face that comes in on
+            // top; the other turns fade one face into the other, and the songs face stays on top, fully transparent
+            // while the record is up.
             .zIndex(style == .slide ? (target ? 1 : 0) : (back ? 1 : 0))
             .allowsHitTesting(shown)
             .accessibilityHidden(!shown)

@@ -99,7 +99,7 @@ struct SongsToastView: View {
                 }
                 .padding(.horizontal, 20)
                 .frame(height: 48)
-                .glassEffect(.regular, in: .capsule)
+                .faceGlass(.regular, in: .capsule)
                 .padding(.bottom, 10)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .id(toast.id)

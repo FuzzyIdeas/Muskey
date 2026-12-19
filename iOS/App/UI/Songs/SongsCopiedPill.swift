@@ -68,7 +68,7 @@ struct SongsCopiedPill: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: pillRadius, style: .continuous))
+        .faceGlass(.regular.interactive(), in: RoundedRectangle(cornerRadius: pillRadius, style: .continuous))
         .glassEffectID("copied", in: glass)
         .contextMenu {
             if !list, !reading { Button("Show in Add a Link", systemImage: SongsFloatingControls.linkSymbol) { state.openCopied() } }

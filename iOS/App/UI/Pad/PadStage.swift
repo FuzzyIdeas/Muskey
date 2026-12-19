@@ -190,7 +190,7 @@ struct PadSideCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .glassEffect(.regular, in: shape)
+        .faceGlass(.regular, in: shape)
         // The full screen lyrics take the room of the tools, and the transport stays under them.
         .opacity(hidden ? 0 : 1)
         .allowsHitTesting(!hidden)

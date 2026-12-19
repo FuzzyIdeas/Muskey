@@ -353,7 +353,7 @@ struct SongsSelectBar: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .faceGlass(.regular, in: .rect(cornerRadius: 22))
         .padding(.horizontal, 12)
         .padding(.bottom, 10)
         .accessibilityElement(children: .contain)
