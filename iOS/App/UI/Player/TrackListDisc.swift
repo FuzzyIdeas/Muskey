@@ -77,16 +77,16 @@ struct TrackListDisc: View {
         let shape = RoundedRectangle(cornerRadius: size * 0.09, style: .continuous)
         let digits = String(list.songs.count).count
         let lengths = Self.lengthTemplate(list.songs)
+        let tint = ui.cover?.listTint()
+        // The rows sit in a well tinted with the cover's colour, a little wider than the highlight of a row.
+        let wellMargin = max(4, inset - Self.rowPad - 6)
+        let well = RoundedRectangle(cornerRadius: max(8, size * 0.09 - wellMargin), style: .continuous)
         VStack(spacing: 0) {
             VStack(spacing: 0) {
                 header(list)
                     .padding(.horizontal, inset)
                     .padding(.top, inset)
-                Rectangle()
-                    .fill(Theme.ink.opacity(0.14))
-                    .frame(height: 1)
-                    .padding(.horizontal, inset)
-                    .padding(.top, 10)
+                    .padding(.bottom, 10)
             }
             // The heading doesn't scroll, so a slide down that starts on it turns the disc back to the record without
             // the list having to reach its top first.
@@ -104,13 +104,13 @@ struct TrackListDisc: View {
                     VStack(spacing: 0) {
                         ForEach(Array(list.songs.enumerated()), id: \.element.id) { index, song in
                             row(song, number: index + 1, digits: digits, lengths: lengths, current: song.id == current,
-                                artist: list.showsArtist) {
+                                artist: list.showsArtist, tint: tint) {
                                 choose(song, in: list)
                             }
                             .id(song.id)
                         }
                     }
-                    .padding(.horizontal, inset - Self.rowPad)
+                    .padding(.horizontal, inset - Self.rowPad - wellMargin)
                     .padding(.vertical, 8)
                 }
                 .scrollIndicators(.hidden)
@@ -144,7 +144,11 @@ struct TrackListDisc: View {
                     .init(color: .clear, location: 1),
                 ], startPoint: .top, endPoint: .bottom)
             }
-            .padding(.bottom, inset * 0.5)
+            .background {
+                well.fill((tint ?? Theme.ink).opacity(tint == nil ? 0.04 : 0.08))
+                    .overlay { well.strokeBorder((tint ?? Theme.ink).opacity(tint == nil ? 0.1 : 0.2), lineWidth: 0.5) }
+            }
+            .padding([.horizontal, .bottom], wellMargin)
         }
         .frame(width: size, height: size)
         .background { CoverBackdrop(cover: ui.cover, glow: ui.glow, size: size) }
@@ -256,35 +260,38 @@ struct TrackListDisc: View {
         }
     }
 
-    /// The height of a title of 15 points over an artist of 12 points, 1 point apart.
-    static let tileSize: CGFloat = {
-        func line(_ size: CGFloat, _ weight: UIFont.Weight) -> CGFloat {
-            let font = UIFont.systemFont(ofSize: size, weight: weight)
-            return (font.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? font).lineHeight
-        }
-        return (line(15, .semibold) + 1 + line(12, .medium)).rounded()
-    }()
+    private static func line(_ size: CGFloat, _ weight: UIFont.Weight) -> CGFloat {
+        let font = UIFont.systemFont(ofSize: size, weight: weight)
+        return (font.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? font).lineHeight
+    }
 
-    private func row(_ song: Song, number: Int, digits: Int, lengths: String, current: Bool, artist: Bool,
+    static let titleLine = line(15, .semibold)
+    static let subtitleLine = line(12, .medium)
+    /// The height of a title of 15 points over a line of 12 points, 1 point apart.
+    static let tileSize = (titleLine + 1 + subtitleLine).rounded()
+
+    private func row(_ song: Song, number: Int, digits: Int, lengths: String, current: Bool, artist: Bool, tint: Color?,
                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                let numeral = Text(verbatim: "\(number)")
-                    // The faintest text that the veil over the cover keeps readable.
-                    .foregroundStyle(current ? Theme.honeyText : Theme.muted.opacity(CoverVeil.mutedOpacity))
-                if artist {
-                    // A tile as tall as the title and the artist beside it, with the number in its middle.
-                    numeral
-                        .font(Theme.font(12, .bold))
-                        .monospacedDigit()
-                        .minimumScaleFactor(0.7)
-                        .lineLimit(1)
-                        .frame(width: Self.tileSize, height: Self.tileSize)
-                        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                } else {
-                    SongsNumberColumn(digits: digits) { numeral }
-                        .font(Theme.font(12, .bold))
+                // A tile as tall as the title and the line under it, with the number in its middle, or the bars of the
+                // song that plays.
+                Group {
+                    if current {
+                        SongsPlayingBars(playing: model.player.isPlaying)
+                    } else {
+                        Text(verbatim: SongsRow.paddedNumber(number, digits: digits))
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .kerning(0.25)
+                            .minimumScaleFactor(0.7)
+                            .lineLimit(1)
+                            // In the cover's tint, or as faint as the veil over the cover allows.
+                            .foregroundStyle(tint ?? Theme.muted.opacity(CoverVeil.mutedOpacity))
+                    }
                 }
+                .frame(width: Self.tileSize, height: Self.tileSize)
+                .background(current ? Color(Theme.honey).opacity(0.22) : tint?.opacity(0.14) ?? Theme.fill,
+                            in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 VStack(alignment: .leading, spacing: 1) {
                     // One size for every row, so a title never wraps differently when it becomes the one that plays.
                     Marquee(active: current) {
@@ -292,9 +299,12 @@ struct TrackListDisc: View {
                             .font(Theme.font(15, current ? .heavy : .semibold))
                             .foregroundStyle(current ? Theme.honeyText : Theme.ink.opacity(0.86))
                     }
-                    if artist {
+                    // The artist under the title in a list of several artists, and the length and tempo in an album of
+                    // one artist.
+                    let second = artist ? song.artist : SongsAlbumSongs.lengthLine(song)
+                    if !second.isEmpty {
                         Marquee(active: current) {
-                            Text(song.artist)
+                            Text(second)
                                 .font(Theme.font(12, .medium))
                                 .foregroundStyle(Theme.muted.opacity(CoverVeil.mutedOpacity))
                         }
@@ -302,23 +312,34 @@ struct TrackListDisc: View {
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                // The column of keys takes no width in a row without a key, so the title gets the rest of the row and
-                // scrolls only when it really doesn't fit. The lengths beside it are all as wide as the longest.
-                if song.key != nil || model.keys.working.contains(song.id) || model.keys.waiting.contains(song.id) {
+                if artist {
+                    // The key on the title's line and the length under it. The column is as wide as the longest
+                    // length, and it keeps its place in a row without a key, so the keys and lengths of every row line up.
+                    VStack(alignment: .leading, spacing: 1) {
+                        key(of: song, current: current)
+                            .frame(height: Self.titleLine)
+                        ZStack(alignment: .leading) {
+                            Text(verbatim: lengths).hidden()
+                            Text(song.duration > 0 ? timeText(song.duration) : "")
+                                .foregroundStyle(Theme.muted.opacity(CoverVeil.mutedOpacity))
+                        }
+                        .font(Theme.font(12, .semibold))
+                        .monospacedDigit()
+                        .frame(height: Self.subtitleLine)
+                    }
+                    .fixedSize()
+                    .frame(height: Self.tileSize, alignment: .top)
+                } else if song.key != nil || model.keys.working.contains(song.id) || model.keys.waiting.contains(song.id) {
+                    // The column of keys takes no width in a row without a key, so the title gets the rest of the row
+                    // and scrolls only when it really doesn't fit.
                     key(of: song, current: current)
+                        .frame(height: Self.titleLine)
+                        .frame(height: Self.tileSize, alignment: .top)
                 }
-                ZStack(alignment: .trailing) {
-                    Text(verbatim: lengths).hidden()
-                    Text(song.duration > 0 ? timeText(song.duration) : "")
-                        .foregroundStyle(Theme.muted.opacity(CoverVeil.mutedOpacity))
-                }
-                .font(Theme.font(12, .semibold))
-                .monospacedDigit()
-                .fixedSize()
             }
             .padding(.horizontal, Self.rowPad)
-            .padding(.vertical, artist ? 6 : 8)
-            .background(current ? Theme.honeyTint : .clear, in: .rect(cornerRadius: 10, style: .continuous))
+            .padding(.vertical, 6)
+            .background(current ? Color(Theme.honey).opacity(0.1) : .clear, in: .rect(cornerRadius: 16, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -334,17 +355,17 @@ struct TrackListDisc: View {
         SongsKeyPress.column(size: Self.keySize) {
             if let key = song.key.flatMap(MusicKey.init) {
                 let shift = current ? model.player.semitones : (model.player.memory[song]?.semitones ?? 0)
-                SongsKeyPress(key: key, shift: shift, size: Self.keySize)
+                SongsKeyPress(key: key, shift: shift, size: Self.keySize, pressed: false)
                     .transition(.opacity)
-            } else {
+            } else if song.key == nil, model.keys.working.contains(song.id) || model.keys.waiting.contains(song.id) {
                 SongsKeyWaiting(id: song.id)
             }
         }
         .animation(.easeOut(duration: 0.35), value: song.key)
     }
 
-    /// The size of a key beside a title of 15 points, in the same proportion as on the song rows.
-    static let keySize: CGFloat = 16
+    /// The size of a key beside a title of 15 points, in the same proportion as in an album's list.
+    static let keySize: CGFloat = 14
 
     /// Plays the song from the same list and turns the disc back to the record.
     private func choose(_ song: Song, in list: TrackList) {

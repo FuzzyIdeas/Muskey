@@ -34,6 +34,11 @@ struct SongsRow: View {
     /// Every track number of the list sits on a tile, because some rows of the list have a second line. The titles then
     /// start on the same line down the list.
     var numberTiles = false
+    /// The tint of the tiles and numbers of an album's list, from its cover.
+    var tint: Color?
+    /// The widest length of the list, when the song's length goes under its key in a list whose second lines name the
+    /// artists. The column is as wide as that length, so the keys of every row start on the same line.
+    var widestLength: String?
     var subtitle: String?
     /// A pill in place of the key, like the Mac's name on the song that the Mac plays from another app.
     var pill: String?
@@ -106,26 +111,22 @@ struct SongsRow: View {
                 if tiled {
                     // A tile as tall as the title and the line under it, with the number in its middle.
                     trackNumber
-                        .font(Theme.font(15, .semibold))
-                        .monospacedDigit()
-                        .minimumScaleFactor(0.7)
-                        .lineLimit(1)
                         .frame(width: Self.tileSize, height: Self.tileSize)
-                        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(tileFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .opacity(dim)
                 } else {
-                    SongsNumberColumn(digits: numberDigits) { trackNumber }
-                        .font(Theme.font(15, .semibold))
+                    SongsNumberColumn(digits: max(2, numberDigits)) { trackNumber }
+                        .font(Self.numberFont)
                         .frame(minWidth: 24, alignment: .trailing)
                         .opacity(dim)
                 }
             }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Self.lineSpacing) {
                 HStack(spacing: 5) {
                     Marquee(active: isCurrent) {
                         Text(song.title)
                             .font(Theme.font(16, .semibold))
-                            .foregroundStyle(Theme.ink)
+                            .foregroundStyle(titleInk)
                     }
                     badge
                 }
@@ -137,8 +138,9 @@ struct SongsRow: View {
                 } else if let subtitle, !subtitle.isEmpty {
                     Marquee(active: isCurrent) {
                         Text(subtitle)
-                            .font(Theme.font(14))
-                            .foregroundStyle(Theme.muted.opacity(0.8))
+                            .font(leading == .track ? Self.subtitleFont : Theme.font(14))
+                            // The faintest text that the veil over a cover keeps readable, in an album's list.
+                            .foregroundStyle(Theme.muted.opacity(leading == .track ? CoverVeil.mutedOpacity : 0.8))
                     }
                     .opacity(dim)
                 }
@@ -154,6 +156,8 @@ struct SongsRow: View {
             } else if let pill {
                 Pill(text: pill, tint: Theme.blueTint, textColor: Theme.blueText)
                     .opacity(dim)
+            } else if leading == .track {
+                trackKey.opacity(dim)
             } else if let key = song.key.flatMap(MusicKey.init) {
                 SongsKeyPress(key: key, shift: shift)
                     .opacity(dim)
@@ -165,12 +169,79 @@ struct SongsRow: View {
             }
         }
         .animation(.easeOut(duration: 0.35), value: song.key)
-        .frame(minHeight: 44)
+        .frame(minHeight: leading == .track ? nil : 44)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // An album's rows have no lines between them, and more room instead.
+        .padding(.vertical, leading == .track ? 10 : 0)
+        .background {
+            if leading == .track, isCurrent {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(Color(Theme.honey).opacity(0.1))
+                    .padding(.horizontal, -6)
+            }
+        }
     }
 
-    /// The height of a title of 16 points over a line of 14 points, 2 points apart.
-    static let tileSize: CGFloat = 38
+    /// The key on the title's line of an album's row, with the song's length under it when the second line names the
+    /// artist. The keys of every row start on the same line.
+    private var trackKey: some View {
+        VStack(alignment: .leading, spacing: Self.lineSpacing) {
+            Group {
+                if let key = song.key.flatMap(MusicKey.init) {
+                    SongsKeyPress(key: key, shift: shift, size: Self.keySize, pressed: false)
+                        .accessibilityLabel(key.transposed(shift).longName)
+                        .transition(.opacity)
+                } else {
+                    // Analyze reads the song's key.
+                    SongsKeyPress.column(size: Self.keySize) { SongsKeyWaiting(id: song.id) }
+                }
+            }
+            .frame(height: Self.titleLine)
+            if let widestLength {
+                ZStack(alignment: .leading) {
+                    Text(verbatim: widestLength).hidden()
+                    if song.duration > 0 { Text(timeText(song.duration)) }
+                }
+                .font(Theme.font(12.5, .medium))
+                .monospacedDigit()
+                .lineLimit(1)
+                .foregroundStyle(Theme.muted.opacity(CoverVeil.mutedOpacity))
+                .frame(height: Self.subtitleLine)
+            }
+        }
+        .frame(height: tiled ? Self.tileSize : nil, alignment: .top)
+    }
+
+    private var titleInk: Color {
+        guard leading == .track else { return Theme.ink }
+        return isCurrent ? Theme.honeyText : Theme.ink.opacity(0.94)
+    }
+
+    private var tileFill: Color {
+        if isCurrent { return Color(Theme.honey).opacity(0.22) }
+        return tint?.opacity(0.14) ?? Theme.fill
+    }
+
+    static let keySize: CGFloat = 15
+    static let lineSpacing: CGFloat = 2
+    static let subtitleFont = Theme.font(13, .medium)
+    static let numberFont = Font.system(size: 12.5, weight: .medium, design: .monospaced)
+
+    private static func rounded(_ size: CGFloat, _ weight: UIFont.Weight) -> UIFont {
+        let font = UIFont.systemFont(ofSize: size, weight: weight)
+        return font.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? font
+    }
+
+    static let titleLine = rounded(16, .semibold).lineHeight
+    static let subtitleLine = rounded(13, .medium).lineHeight
+    /// The height of a title of 16 points over a line of 13 points, 2 points apart.
+    static let tileSize = (titleLine + lineSpacing + subtitleLine).rounded()
+
+    /// A track number with zeros in front, as wide as the list's largest number and two digits at least: 01, 02, 117.
+    static func paddedNumber(_ number: Int, digits: Int) -> String {
+        let text = String(number)
+        return String(repeating: "0", count: max(0, max(2, digits) - text.count)) + text
+    }
 
     /// The track number sits on a tile: in a list with tiles, or beside a second line, which is the row's subtitle or the
     /// pill that takes its place.
@@ -180,13 +251,15 @@ struct SongsRow: View {
 
     @ViewBuilder private var trackNumber: some View {
         if isCurrent {
-            Image(systemName: "speaker.wave.2.fill")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Theme.honeyText)
+            SongsPlayingBars(playing: model.player.isPlaying)
         } else {
-            Text(song.trackNumber > 0 ? "\(song.trackNumber)" : "·")
-                // As faint as the veil over a cover allows, since the back of the riffle's cover lists these rows too.
-                .foregroundStyle(Theme.muted.opacity(CoverVeil.mutedOpacity))
+            Text(verbatim: song.trackNumber > 0 ? Self.paddedNumber(song.trackNumber, digits: numberDigits) : "·")
+                .font(Self.numberFont)
+                .kerning(0.25)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                // In the cover's tint, or as faint as the veil over a cover allows.
+                .foregroundStyle(tint ?? Theme.muted.opacity(CoverVeil.mutedOpacity))
         }
     }
 

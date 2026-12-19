@@ -182,11 +182,14 @@ struct SongsKeyPress: View {
     let key: MusicKey
     var shift = 0
     var size: CGFloat = 19
+    /// The edge of the letters. The track lists of an album leave it out and draw the key smaller, in a stronger ink.
+    var pressed = true
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Self.column(size: size) { Self.name(key.transposed(shift), shift: shift, size: size) }
-            .shadow(color: scheme == .dark ? .black.opacity(0.75) : .white.opacity(0.95), radius: 0, y: scheme == .dark ? -1 : 1)
+        Self.column(size: size) { Self.name(key.transposed(shift), shift: shift, size: size, ink: pressed ? 0.62 : 0.7) }
+            .shadow(color: pressed ? scheme == .dark ? .black.opacity(0.75) : .white.opacity(0.95) : .clear,
+                    radius: 0, y: scheme == .dark ? -1 : 1)
     }
 
     /// A place in the column of keys, for a key or for what holds its place while the key is read.
@@ -198,8 +201,8 @@ struct SongsKeyPress: View {
         .fixedSize()
     }
 
-    private static func name(_ key: MusicKey, shift: Int, size: CGFloat) -> Text {
-        let ink = shift != 0 ? Theme.honeyText : Theme.ink.opacity(0.62)
+    private static func name(_ key: MusicKey, shift: Int, size: CGFloat, ink opacity: Double = 0.62) -> Text {
+        let ink = shift != 0 ? Theme.honeyText : Theme.ink.opacity(opacity)
         let name = key.tonicName
         let letter = Text(verbatim: String(name.prefix(1))).foregroundStyle(ink)
         let accidental = Text(verbatim: String(name.dropFirst())).foregroundStyle(ink.opacity(0.45))
@@ -231,6 +234,33 @@ struct SongsKeyPress: View {
         let key = keys.max { width($0) < width($1) } ?? MusicKey(tonic: 8, minor: true)
         widestBySize[size] = key
         return key
+    }
+}
+
+/// Three bars on the tile of the song that plays, which rise and fall while it plays and stand still while it is paused.
+/// Only the row of the current song draws them, so the timeline redraws one small view.
+struct SongsPlayingBars: View {
+    let playing: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The height of each bar at rest, and the period and phase of its movement.
+    private static let bars: [(rest: Double, period: Double, phase: Double)] = [(0.6, 0.9, 0.3), (1, 0.74, 1.9), (0.45, 1.1, 4.1)]
+
+    var body: some View {
+        let moving = playing && !reduceMotion
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !moving)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .bottom, spacing: 2.5) {
+                ForEach(0 ..< Self.bars.count, id: \.self) { i in
+                    let bar = Self.bars[i]
+                    let level = moving ? 0.3 + 0.35 * (1 + sin(2 * .pi * t / bar.period + bar.phase)) : bar.rest
+                    Capsule().frame(width: 3, height: 14 * level)
+                }
+            }
+            .frame(height: 14, alignment: .bottom)
+        }
+        .foregroundStyle(Theme.honeyText)
+        .accessibilityHidden(true)
     }
 }
 

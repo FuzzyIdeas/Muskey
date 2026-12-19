@@ -43,6 +43,10 @@ struct SleeveFlowBack: View {
 /// The back's contents, which only change with the album, so a frame of the turn moves them without building the
 /// list again.
 private struct SleeveFlowBackContent: View {
+    /// The space between the cover's edges and the well of songs, and between the well's edges and the rows.
+    static let wellInset: CGFloat = 6
+    static let rowInset: CGFloat = 12
+
     let album: Album
     let side: CGFloat
     let radius: CGFloat
@@ -55,6 +59,9 @@ private struct SleeveFlowBackContent: View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let inset = max(16, (side * 0.055).rounded())
         let cover = image ?? album.coverSong.flatMap(model.artwork.cachedThumbnail)
+        let tint = cover?.listTint()
+        // The songs sit in a well tinted with the cover's colour, a little inside the cover's edges.
+        let well = RoundedRectangle(cornerRadius: max(0, radius - Self.wellInset), style: .continuous)
         ZStack {
             SleeveFlowShadow(width: side, height: side, corner: radius, blur: side * 0.035, y: side * 0.025)
             VStack(alignment: .leading, spacing: 0) {
@@ -65,14 +72,9 @@ private struct SleeveFlowBackContent: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     // A swipe across the heading turns the cover back, since a swipe across a song shows its buttons.
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { flow.backHeading = $0 }
-                Rectangle()
-                    .fill(Theme.ink.opacity(0.14))
-                    .frame(height: 1)
-                    .padding(.horizontal, inset)
                 List {
-                    SongsAlbumSongs(album: album, state: state, rowBackground: .clear)
-                        .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset))
-                        .listRowSeparatorTint(Theme.ink.opacity(0.1))
+                    SongsAlbumSongs(album: album, state: state, rowBackground: .clear, tint: tint)
+                        .listRowInsets(EdgeInsets(top: 0, leading: Self.rowInset, bottom: 0, trailing: Self.rowInset))
                 }
                 .listStyle(.plain)
                 .songsTwoFingerPick(state: state)
@@ -92,6 +94,11 @@ private struct SleeveFlowBackContent: View {
                                            .init(color: .black, location: 0.9), .init(color: .clear, location: 1)],
                                    startPoint: .top, endPoint: .bottom)
                 }
+                .background {
+                    well.fill((tint ?? Theme.ink).opacity(tint == nil ? 0.04 : 0.08))
+                        .overlay { well.strokeBorder((tint ?? Theme.ink).opacity(tint == nil ? 0.1 : 0.2), lineWidth: 0.5) }
+                }
+                .padding([.horizontal, .bottom], Self.wellInset)
             }
             .frame(width: side, height: side)
             .background { CoverBackdrop(cover: cover, size: side) }

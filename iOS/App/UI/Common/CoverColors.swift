@@ -66,6 +66,51 @@ extension UIImage {
     }
 }
 
+extension UIImage {
+    /// The tint of an album's track list: the hue of the cover's most colourful tone at a low chroma, light enough for
+    /// the numbers in the dark appearance and dark enough in the light one. Nil for a grey cover. Worked out once for
+    /// each image.
+    @MainActor func listTint() -> Color? {
+        if let saved = ListTint.saved.object(forKey: self) { return saved.color }
+        let tint = ListTint.make(self)
+        ListTint.saved.setObject(ListTint.Saved(tint), forKey: self)
+        return tint
+    }
+}
+
+enum ListTint {
+    final class Saved {
+        let color: Color?
+
+        init(_ color: Color?) { self.color = color }
+    }
+
+    /// The tints already worked out, by cover image. The image is held weakly, so the entry goes with its cover.
+    @MainActor static let saved = NSMapTable<UIImage, Saved>.weakToStrongObjects()
+
+    static func make(_ image: UIImage) -> Color? {
+        guard let vivid = image.glowColors()?.vivid else { return nil }
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard UIColor(vivid).getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+        let (chroma, hue) = chromaAndHue(CoverVeil.RGB(Double(r), Double(g), Double(b)))
+        guard chroma > 0.02 else { return nil }
+        let c = min(0.06, max(0.035, chroma * 0.5))
+        return Theme.dynamic(light: Theme.oklch(0.5, c, hue), dark: Theme.oklch(0.77, c, hue))
+    }
+
+    /// OKLCH's chroma and hue in degrees of an sRGB colour.
+    static func chromaAndHue(_ rgb: CoverVeil.RGB) -> (Double, Double) {
+        let r = CoverVeil.linear(rgb.x), g = CoverVeil.linear(rgb.y), b = CoverVeil.linear(rgb.z)
+        let l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+        let m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+        let s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+        let A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+        let B = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+        let hue = atan2(B, A) * 180 / .pi
+        return ((A * A + B * B).squareRoot(), hue < 0 ? hue + 360 : hue)
+    }
+}
+
 /// The veil over a blurred cover that keeps the theme's text readable on it: white under the dark text of the light
 /// appearance and black under the light text of the dark one, only as strong as the cover needs, so a pale cover in
 /// light mode or a dark one in dark mode keeps most of its colour.

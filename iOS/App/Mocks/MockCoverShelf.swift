@@ -12,6 +12,7 @@ import Foundation
 ///       ]
 ///     }
 ///
+/// An album can name the artist of each song in `artists`, in the order of `songs`, for a playlist of several artists.
 /// Other keys of an album, such as its year or genre, are ignored. Without `playing`, the first song of the first
 /// album plays, with the built-in mock lyrics.
 enum MockCoverShelf {
@@ -27,6 +28,7 @@ enum MockCoverShelf {
             let album: String
             let artist: String
             let songs: [String]
+            let artists: [String]?
         }
 
         let playing: Playing?
@@ -64,11 +66,13 @@ enum MockCoverShelf {
             for (offset, title) in album.songs.enumerated() {
                 let n = offset + 1
                 let path = "\(album.artist)/\(album.album)/\(n) \(title).m4a"
-                songs.append(Song(id: local ? "local:\(path)" : "mac:mock:Music/\(path)",
-                                  source: local ? .local(path: path) : .mac(macID: "mock", songID: "Music/\(path)"),
-                                  title: title, artist: album.artist, album: album.album, trackNumber: n, discNumber: 1,
-                                  duration: 166 + Double(count * 37 % 140), size: 7_200_000, key: keys[count % keys.count],
-                                  bpm: 72 + Double(count * 13 % 64)))
+                var song = Song(id: local ? "local:\(path)" : "mac:mock:Music/\(path)",
+                                source: local ? .local(path: path) : .mac(macID: "mock", songID: "Music/\(path)"),
+                                title: title, artist: album.artists.flatMap { $0.indices.contains(offset) ? $0[offset] : nil } ?? album.artist, album: album.album, trackNumber: n,
+                                discNumber: 1, duration: 166 + Double(count * 37 % 140), size: 7_200_000, key: keys[count % keys.count],
+                                bpm: 72 + Double(count * 13 % 64))
+                if album.artists != nil { song.albumArtist = album.artist }
+                songs.append(song)
                 count += 1
             }
             albums.append(songs)

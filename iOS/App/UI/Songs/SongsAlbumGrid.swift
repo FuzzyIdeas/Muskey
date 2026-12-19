@@ -831,12 +831,17 @@ struct SongsAlbumTitle: View {
 
 /// The album's songs as rows of a list, numbered by track, with the swipes of every song row. A song plays with the
 /// album after it. While the album plays shuffled, the rows come in the order that plays, with their track numbers.
+/// Every row has a second line: the song's artist in an album of several artists, with the length under the key, and
+/// the length and tempo in an album of one artist.
 struct SongsAlbumSongs: View {
     let album: Album
     let state: SongsState
     let rowBackground: Color
+    /// The tint of the tiles, from the cover. Without one, the list loads the cover's thumbnail for it.
+    var tint: Color?
     /// The marks of each track of a session album, by file name.
     @State private var marks: [String: Int] = [:]
+    @State private var cover: UIImage?
     @Environment(AppModel.self) private var model
 
     /// The album's songs in the order that plays: the shuffled one while the album plays shuffled.
@@ -851,25 +856,37 @@ struct SongsAlbumSongs: View {
 
     var body: some View {
         let digits = String(album.songs.map(\.trackNumber).max() ?? 0).count
-        let tiles = album.session || album.songs.contains { album.otherArtist(of: $0) != nil }
+        let artists = !album.session && album.songs.contains { album.otherArtist(of: $0) != nil }
+        let tint = tint ?? (cover ?? album.coverSong.flatMap(model.artwork.cachedThumbnail))?.listTint()
+        let first = album.songs.first?.id
+        let widestLength = artists ? album.songs.map { timeText($0.duration) }.max { $0.count < $1.count } : nil
         ForEach(songs) { song in
-            // A track of a session album shows its length, tempo and marks under its name, and a song of an album of
-            // several artists shows its own artist.
+            // A track of a session album shows its length, tempo and marks under its name.
             let file = song.source.path.map { ($0 as NSString).lastPathComponent } ?? ""
             let selecting = state.albumSelecting == album.id
-            SongsRow(song: song, context: .album(id: album.id), leading: .track, numberDigits: digits, numberTiles: tiles,
-                     subtitle: album.session ? SessionAlbumInfo.trackLine(song, marks: marks[file]) : album.otherArtist(of: song),
+            SongsRow(song: song, context: .album(id: album.id), leading: .track, numberDigits: digits, numberTiles: true,
+                     tint: tint, widestLength: widestLength,
+                     subtitle: album.session ? SessionAlbumInfo.trackLine(song, marks: marks[file]) : artists ? song.artist : Self.lengthLine(song),
                      state: state, testID: "album", selected: selecting ? state.albumPicked.contains(song.id) : nil,
                      select: selecting ? { state.togglePicked(song) } : nil)
                 .songsSwipes(song, state: state)
                 .songsPickFrame(song, album: album, state: state)
                 .listRowBackground(rowBackground)
-                // Only the first row loads the marks of a session album's tracks.
-                .task(id: album.session && song.id == album.songs.first?.id ? album.id : "") {
-                    guard album.session, song.id == album.songs.first?.id else { return }
+                .listRowSeparator(.hidden)
+                // Only the first row loads the marks of a session album's tracks, and the cover for the tint.
+                .task(id: album.session && song.id == first ? album.id : "") {
+                    guard album.session, song.id == first else { return }
                     marks = await SessionAlbumInfo.marks(album)
                 }
+                .task(id: self.tint == nil && song.id == first ? album.coverSong?.coverID ?? "" : "") {
+                    guard self.tint == nil, song.id == first, let coverSong = album.coverSong else { return }
+                    cover = await model.artwork.thumbnail(for: coverSong)
+                }
         }
+    }
 
+    /// "3:12 · 92 BPM", leaving out what isn't known.
+    static func lengthLine(_ song: Song) -> String {
+        [song.duration > 0 ? timeText(song.duration) : nil, RecordingText.bpm(song.bpm)].compactMap { $0 }.joined(separator: " · ")
     }
 }
