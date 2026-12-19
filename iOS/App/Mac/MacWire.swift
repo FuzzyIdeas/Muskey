@@ -277,6 +277,21 @@ enum MacWire {
         var usable: Bool
     }
 
+    /// `GET /api/sync/size`: the Synced folder, or a folder that may become it, by its files' sizes. Missing from older
+    /// Macs, which answer 404.
+    struct SyncSize: Codable, Sendable {
+        struct File: Codable, Sendable {
+            var path: String
+            var size: Int64
+        }
+
+        var name: String
+        var bytes: Int64
+        var count: Int
+        /// Each file, for `files=1`.
+        var files: [File]?
+    }
+
     /// `POST /api/sync/folder`: the folder that became the Synced folder.
     struct SyncFolderSet: Codable, Sendable {
         var name: String

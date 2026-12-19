@@ -145,6 +145,12 @@ struct SettingsSheet: View {
             .task {
                 // Shifts saved since the last song change count towards the range.
                 model.voice.refresh()
+                // With mocks, `--pair-link=URL` opens the pairing sheet, which pairs that link, for a screenshot of its
+                // question about the Synced folder.
+                if SongsTestProbe.enabled, ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--pair-link=") }) {
+                    try? await Task.sleep(for: .milliseconds(400))
+                    pairing = true
+                }
                 // With mocks, `--settings-scroll=title|albums|voice|links` shows the lower sections for a screenshot.
                 guard SongsTestProbe.enabled,
                       let id = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--settings-scroll=") })?.dropFirst(18)

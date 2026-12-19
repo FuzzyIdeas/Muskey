@@ -271,6 +271,23 @@ enum SyncReplaceFailure: Equatable, Sendable {
     case backup, failed
 }
 
+/// The size of a folder on a Mac, shown before a sync of it is confirmed.
+struct SyncSize: Equatable, Sendable {
+    var bytes: Int64
+    var files: Int
+    /// The files of the Mac that the Muskey folder doesn't have at the same path with the same size, which a sync would
+    /// copy here. Nil when they weren't compared.
+    var missingBytes: Int64?
+    var missingFiles: Int?
+}
+
+/// A download from a Mac timed for a few seconds, right before a sync is confirmed.
+struct SyncSpeed: Equatable, Sendable {
+    var bytesPerSecond: Double
+    /// Seconds before the first byte arrived, which each file of a sync waits too, on a connection of its own.
+    var firstByte: Double
+}
+
 enum MacStatus: Equatable, Sendable {
     case connected
     case connecting
@@ -330,6 +347,11 @@ protocol MacService: AnyObject {
     func syncFolderName(of mac: MacInfo) -> String?
     /// The folders inside a folder of the Mac's home folder, or inside the home folder for nil, for the folder picker.
     func folders(at path: String?, on mac: MacInfo) async throws -> MacWire.Folders
+    /// The size of the Mac's Synced folder, or of the folder at `folder` on the Mac, by its files' sizes. With `compare`,
+    /// also the part that the Muskey folder doesn't have yet. Throws for a Mac too old to answer.
+    func syncSize(of mac: MacInfo, folder: String?, compare: Bool) async throws -> SyncSize
+    /// Times a download of about three seconds from the Mac. Throws for a Mac too old to answer.
+    func measureSpeed(of mac: MacInfo) async throws -> SyncSpeed
     /// The Replace picked in Settings > Synced folder, until a run of it finishes.
     var syncReplace: SyncReplace? { get }
     /// A run of the Replace is going on.

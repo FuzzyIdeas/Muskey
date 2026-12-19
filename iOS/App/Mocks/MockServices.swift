@@ -718,6 +718,31 @@ final class MockMac: MacService {
                                usable: here != home)
     }
 
+    /// The Studio Mac's Synced folder after 0.8 seconds: 18.6 GB in 2418 files, or N GB with `--sync-size-gb=N`.
+    /// `--sync-partial` stands for an iPhone that has 40% of it already, and `--fail=sync-size` for a Mac too old to
+    /// give sizes.
+    func syncSize(of mac: MacInfo, folder: String?, compare: Bool) async throws -> SyncSize {
+        try await Task.sleep(for: .milliseconds(800))
+        if MockServices.failing.contains("sync-size") || status(of: mac) == .unreachable { throw MacLink.Failure.mac("Not found") }
+        let args = ProcessInfo.processInfo.arguments
+        let gigabytes = args.first { $0.hasPrefix("--sync-size-gb=") }.flatMap { Double($0.dropFirst(15)) } ?? 18.6
+        let bytes = Int64(gigabytes * 1e9), files = max(1, Int(gigabytes * 130))
+        var size = SyncSize(bytes: bytes, files: files)
+        if compare {
+            let partial = args.contains("--sync-partial")
+            size.missingBytes = partial ? bytes * 6 / 10 : bytes
+            size.missingFiles = partial ? files * 6 / 10 : files
+        }
+        return size
+    }
+
+    /// 23.4 MB a second after 2.5 seconds of measuring. `--fail=speed` stands for a Mac that doesn't answer it.
+    func measureSpeed(of mac: MacInfo) async throws -> SyncSpeed {
+        try await Task.sleep(for: .milliseconds(2500))
+        if MockServices.failing.contains("speed") || status(of: mac) == .unreachable { throw MacLink.Failure.unreachable(mac.name) }
+        return SyncSpeed(bytesPerSecond: 23_400_000, firstByte: 0.012)
+    }
+
     /// `--replacing` stands for a Replace that runs until the app quits, and `--replace-failed` for one that failed.
     private(set) var syncReplace: SyncReplace? = {
         let args = ProcessInfo.processInfo.arguments

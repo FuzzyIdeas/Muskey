@@ -11,6 +11,10 @@ struct SyncedFolderRows: View {
     /// The folder picked in the folders sheet, which asks which side's files to keep once that sheet is gone.
     @State private var picked: SyncChoice?
     @State private var answeringSync = false
+    /// The size of the folder that syncs, from the Mac, and whether the Mac couldn't give it.
+    @State private var folderBytes: Int64?
+    @State private var sizeFailed = false
+    @State private var free: Int64?
 
     enum SyncSheet: Identifiable {
         case folders
@@ -44,11 +48,15 @@ struct SyncedFolderRows: View {
             }) { sheet in
                 switch sheet {
                 case .folders: browser
-                case let .replace(choice): SyncReplaceSheet(choice: choice) { source, backup in run(choice, from: source, backup: backup) }
+                case let .replace(choice):
+                    SyncReplaceSheet(choice: choice) { source, backup in run(choice, from: source, backup: backup) }
+                        .environment(model)
                 }
             }
             .task { await openForScreenshot() }
+            .task(id: sizeKey) { await loadSize() }
         if let mac = model.mac {
+            if mac.syncMac != nil { sizeRows }
             replaceReminder(mac)
             if let stop = mac.syncStop { syncStopRow(stop, replacing: mac.syncReplace != nil) }
         }
@@ -183,6 +191,58 @@ struct SyncedFolderRows: View {
         return (folder as NSString).lastPathComponent
     }
 
+    // MARK: Size
+
+    /// The Mac and the folder whose size shows, which a new pick or a finished Replace changes.
+    private var sizeKey: String? {
+        guard let mac = model.mac, let info = mac.syncMac else { return nil }
+        return "\(info.id)|\(mac.syncReplace?.folder ?? "")|\(model.settings.syncedFolder ?? "")"
+    }
+
+    /// The size of the folder on the Mac and the storage free on this iPhone or iPad, while a Mac is picked for the
+    /// sync. The size that showed last time shows while the Mac is asked again, and the row goes away when the Mac
+    /// can't give it.
+    @ViewBuilder private var sizeRows: some View {
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+        if !sizeFailed {
+            LabeledContent("Size") {
+                if let folderBytes {
+                    Pill(text: SyncText.size(folderBytes))
+                } else {
+                    Pill(text: "00.0 GB", textColor: .clear)
+                        .overlay { ProgressView().controlSize(.mini) }
+                        .accessibilityLabel("Measuring")
+                }
+            }
+            .accessibilityIdentifier("synced-size")
+            .listRowBackground(Theme.card)
+        }
+        if let free {
+            LabeledContent("Free on this \(device)") {
+                Pill(text: SyncText.size(free))
+            }
+            .accessibilityIdentifier("synced-free")
+            .listRowBackground(Theme.card)
+        }
+    }
+
+    private func loadSize() async {
+        free = SyncEstimate.freeBytes()
+        guard let mac = model.mac, let info = mac.syncMac, let key = sizeKey else { return }
+        folderBytes = SyncSizeMemory.bytes[key]
+        sizeFailed = false
+        do {
+            let size = try await mac.syncSize(of: info, folder: mac.syncReplace?.folder, compare: false)
+            SyncSizeMemory.bytes[key] = size.bytes
+            folderBytes = size.bytes
+        } catch {
+            guard !Task.isCancelled else { return }
+            SyncSizeMemory.bytes[key] = nil
+            folderBytes = nil
+            sizeFailed = true
+        }
+    }
+
     // MARK: Reminders
 
     /// While a Replace runs, a Syncing status. After it failed, a red status with Retry. The Replace waits for the next
@@ -260,9 +320,10 @@ struct SyncedFolderRows: View {
     }
 }
 
-/// Which side's files to keep after another folder or another Mac was picked: four choices and Cancel. A
-/// sheet instead of a confirmation dialog, because the dialog cuts each choice to one line and drops the middle of it.
-/// The two choices that replace without a backup first are red, since files go to the Trash on the side they replace.
+/// Which side's files to keep after another folder or another Mac was picked: four choices and Cancel, under the size
+/// of the Mac's folder and how long a copy of it takes. A sheet instead of a confirmation dialog, because the dialog cuts
+/// each choice to one line and drops the middle of it. The two choices that replace without a backup first are red,
+/// since files go to the Trash on the side they replace.
 private struct SyncReplaceSheet: View {
     let choice: SyncedFolderRows.SyncChoice
     let run: (SyncSource, Bool) -> Void
@@ -279,6 +340,11 @@ private struct SyncReplaceSheet: View {
                 .foregroundStyle(Theme.ink)
                 .padding(.bottom, 6)
                 .accessibilityAddTraits(.isHeader)
+            SyncEstimateRows(mac: choice.mac, folder: choice.folder)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 4)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.bottom, 6)
             option("Replace \(device) files with the contents of \(folder) on \(mac)", red: true, id: "replace-iphone") { run(.mac, false) }
             option("Replace \(folder)’s contents on \(mac) with the files from this \(device)", red: true, id: "replace-mac") { run(.iPhone, false) }
             option("Backup this \(device)’s files then replace with the contents of \(folder) on \(mac)", id: "backup-replace-iphone") { run(.mac, true) }

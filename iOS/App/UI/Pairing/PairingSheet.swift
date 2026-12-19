@@ -73,6 +73,11 @@ struct PairingSheet: View {
         .presentationBackground(Theme.background)
         .presentationDragIndicator(.visible)
         .task {
+            // With mocks, `--pair-link=URL` pairs that link as if it was pasted.
+            if SongsTestProbe.enabled, let pasted = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--pair-link=") })?.dropFirst(12) {
+                link = String(pasted)
+                pair(link, from: .link)
+            }
             camera = await CameraAccess.request()
             // iOS asks for Local Network access once Bonjour browsing starts, so the question comes after the camera's,
             // when someone is pairing, and never at the first launch.
@@ -241,8 +246,8 @@ struct PairingSheet: View {
 
     // MARK: Sync
 
-    /// Whether this device syncs the Mac's Synced folder, asked once after its first pairing. Either answer can be
-    /// changed later in Settings > Synced folder.
+    /// Whether this device syncs the Mac's Synced folder, asked once after its first pairing, with the folder's size
+    /// and how long a copy of it takes. Either answer can be changed later in Settings > Synced folder.
     private func syncQuestion(_ info: MacInfo) -> some View {
         let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
         let folder = model.mac?.syncFolderName(of: info) ?? ""
@@ -261,6 +266,7 @@ struct PairingSheet: View {
                 .themeFont(13)
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
+            SyncEstimateRows(mac: info, folder: nil)
             HStack(spacing: 8) {
                 SongsCapsuleButton(title: "Don't sync", tint: Theme.fill, textColor: Theme.ink, height: 40, fill: true) { chooseSync(nil) }
                     .accessibilityIdentifier("pair-no-sync")
