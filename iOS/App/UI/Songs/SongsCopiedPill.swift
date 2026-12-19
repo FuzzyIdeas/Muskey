@@ -21,10 +21,11 @@ struct SongsCopiedPill: View {
         // A song that the library has plays from there.
         let inLibrary = copied.details?.song.flatMap { state.librarySong(for: $0) } != nil
         let cover: CGFloat = wide ? 48 : 36
+        let (coverRadius, pillRadius) = radii
         // The whole pill is the button: a tap does what its mark stands for.
         Button { state.downloadCopied() } label: {
             HStack(spacing: 10) {
-                SongsLinkCover(address: copied.details?.cover, size: cover, radius: wide ? 10 : 8)
+                SongsLinkCover(address: copied.details?.cover, size: cover, radius: coverRadius)
                     .overlay(alignment: .bottomTrailing) {
                         // The closed pill has the room of one title, so its download mark sits on the cover.
                         if !wide {
@@ -59,7 +60,7 @@ struct SongsCopiedPill: View {
         }
         .buttonStyle(.plain)
         .disabled(progress != nil || reading)
-        .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: wide ? 22 : SongsFloatingControls.size / 2, style: .continuous))
+        .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: pillRadius, style: .continuous))
         .glassEffectID("copied", in: glass)
         .contextMenu {
             if !list, !reading { Button("Show in Add a Link", systemImage: SongsFloatingControls.linkSymbol) { state.openCopied() } }
@@ -75,6 +76,22 @@ struct SongsCopiedPill: View {
             if done { state.dismissCopied() }
         }
     }
+
+    /// The cover's corners and the pill's, which share a centre: the pill's radius is the cover's plus the space
+    /// around the cover (8 points in the wide pill, 6 in the closed one). Shots pass `--copied-radius=pill` for a less
+    /// round pill or `--copied-radius=cover` for a rounder cover.
+    private var radii: (cover: CGFloat, pill: CGFloat) {
+        let inset: CGFloat = wide ? 8 : 6
+        switch Self.radiusChoice {
+        case "pill": return wide ? (10, 10 + inset) : (8, 8 + inset)
+        case "cover": return wide ? (22 - inset, 22) : (SongsFloatingControls.size / 2 - inset, SongsFloatingControls.size / 2)
+        default: return wide ? (10, 22) : (8, SongsFloatingControls.size / 2)
+        }
+    }
+
+    private static let radiusChoice: String? = SongsTestProbe.enabled
+        ? ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--copied-radius=") }.map { String($0.dropFirst(16)) }
+        : nil
 
     /// `Album · Artist`, or under a wide pill, whose kind shows in a pill, `Artist · 12 songs`. While the link is read,
     /// `Playlist · YouTube Music`.
