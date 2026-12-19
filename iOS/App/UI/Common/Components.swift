@@ -7,10 +7,13 @@ enum Haptics {
     private static let selection = UISelectionFeedbackGenerator()
     private static let light = UIImpactFeedbackGenerator(style: .light)
     private static let medium = UIImpactFeedbackGenerator(style: .medium)
+    private static let notification = UINotificationFeedbackGenerator()
 
     static func tick() { selection.selectionChanged() }
     static func tap() { light.impactOccurred() }
     static func flip() { medium.impactOccurred() }
+    /// Something that was asked for didn't happen: a list with nothing to shuffle, an order that wasn't saved.
+    static func warning() { notification.notificationOccurred(.warning) }
 }
 
 /// The round glass button of the top row (Songs, Share), as in the web remote.
@@ -105,8 +108,9 @@ func quotedName(_ name: String) -> String {
     return standIn ? name : "“\(name)”"
 }
 
-/// Time as m:ss.
+/// Time as m:ss, or h:mm:ss from an hour, so a long mix or session never reads as hundreds of minutes.
 func timeText(_ t: TimeInterval) -> String {
     let s = max(0, Int(t.rounded(.down)))
-    return "\(s / 60):" + String(format: "%02d", s % 60)
+    guard s >= 3600 else { return "\(s / 60):" + String(format: "%02d", s % 60) }
+    return "\(s / 3600):" + String(format: "%02d:%02d", s / 60 % 60, s % 60)
 }

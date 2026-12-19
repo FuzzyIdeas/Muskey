@@ -84,13 +84,22 @@ final class PlayerRecordTests: PlayerFaceTestCase {
         waitFor(timeout: 1.5) { record.label == "Pause" }
     }
 
-    func testLongPressOnRecordRepeatsSong() {
+    /// A long press shuffles the album from the song that plays, which plays on at the top of the new order, and turns
+    /// the disc over to show that order. Repeat song stays on the long press of Loop.
+    func testLongPressOnRecordShufflesAndShowsTheNewOrder() {
         launch()
         let record = element("record")
+        waitFor { self.element("title").label.contains("Paper Lanterns") }
         record.press(forDuration: 0.8)
-        waitFor { self.value("record") == "Repeat song" }
-        record.press(forDuration: 0.8)
-        waitFor { self.value("record").isEmpty }
+        XCTAssertTrue(element("tracks").appears(within: 3))
+        waitFor { self.value("shuffle") == "Shuffled" }
+        let playing = element("track-Paper Lanterns")
+        XCTAssertTrue(playing.isSelected)
+        for other in ["Salt and Cedar", "Northbound", "Glass Orchard"] {
+            XCTAssertLessThan(playing.frame.minY, element("track-\(other)").frame.minY, "\(other) comes after the song that plays")
+        }
+        XCTAssertTrue(element("title").label.contains("Paper Lanterns"), "the song plays on")
+        XCTAssertNotEqual(value("record"), "Repeat song")
     }
 
     /// A slide down brings the lyrics onto the disc, and the page stays where it is: UI tests list the elements of a
@@ -195,6 +204,63 @@ final class PlayerRecordTests: PlayerFaceTestCase {
         XCTAssertTrue(app.staticTexts["Mira Os"].exists)
         XCTAssertTrue(app.staticTexts["June Harlow"].exists)
         XCTAssertTrue(element("track-Northbound").exists, "a song without an album artist stays in the album")
+    }
+
+    /// The songs of the mock album, top to bottom as the track list shows them.
+    private func trackOrder() -> [String] {
+        ["Paper Lanterns", "Salt and Cedar", "Northbound", "Glass Orchard"].sorted {
+            element("track-\($0)").frame.minY < element("track-\($1)").frame.minY
+        }
+    }
+
+    /// Shuffle beside the list's name draws a new order on each tap, and Save order shows once the order differs from
+    /// the album's. Saving makes it the album's order, which then plays without a shuffle.
+    func testShuffleOnTracksOffersSaveOrderThatKeepsTheOrder() {
+        launch("--tracks")
+        let shuffle = element("shuffle")
+        XCTAssertTrue(shuffle.appears(within: 3))
+        XCTAssertTrue(value("shuffle").isEmpty)
+        XCTAssertEqual(trackOrder(), ["Paper Lanterns", "Salt and Cedar", "Northbound", "Glass Orchard"])
+        let save = element("save-order")
+        // A shuffle of three songs after the one that plays comes out in the album's order once in six.
+        for _ in 0 ..< 10 where !save.exists {
+            shuffle.tap()
+            _ = save.appears(within: 1)
+        }
+        XCTAssertTrue(save.exists, "a shuffled order other than the album's offers Save order")
+        XCTAssertEqual(value("shuffle"), "Shuffled")
+        let shuffled = trackOrder()
+        XCTAssertEqual(shuffled.first, "Paper Lanterns", "the song that plays leads the new order")
+        shot("tracks-shuffled")
+        save.tap()
+        XCTAssertTrue(save.disappears(within: 5))
+        waitFor { self.value("shuffle").isEmpty }
+        XCTAssertEqual(trackOrder(), shuffled, "the album keeps the saved order as its own")
+    }
+
+    /// A long press on Shuffle offers Play in order, which puts the album back in its order while the song plays on.
+    func testPlayInOrderFromTheShuffleMenu() {
+        launch("--tracks")
+        let shuffle = element("shuffle")
+        XCTAssertTrue(shuffle.appears(within: 3))
+        shuffle.tap()
+        waitFor { self.value("shuffle") == "Shuffled" }
+        shuffle.press(forDuration: 1.0)
+        let inOrder = app.buttons["Play in order"]
+        XCTAssertTrue(inOrder.appears(within: 3))
+        inOrder.tap()
+        waitFor { self.value("shuffle").isEmpty }
+        XCTAssertFalse(element("save-order").exists)
+        XCTAssertEqual(trackOrder(), ["Paper Lanterns", "Salt and Cedar", "Northbound", "Glass Orchard"])
+    }
+
+    /// A list that runs for hours shows its length in hours and minutes, not in thousands of minutes.
+    func testTracksLengthReadsInHours() {
+        launch("--tracks", "--long-songs")
+        let length = element("tracksLength")
+        XCTAssertTrue(length.appears(within: 3))
+        XCTAssertTrue(length.label.contains("hour"), length.label)
+        XCTAssertFalse(length.label.contains(":"), length.label)
     }
 
     func testTapOnTrackPlaysItAndTurnsBack() {

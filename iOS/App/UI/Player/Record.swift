@@ -7,7 +7,8 @@ import UIKit
 ///
 /// A tap plays or pauses as soon as the finger lifts. A second tap soon after it acts as soon as it presses, by where
 /// it lands: on the left half it plays the previous song, on the right half the next one, each with its glyph, and on
-/// the label in the middle it starts the song over calmly. A long press turns Repeat song on or off.
+/// the label in the middle it starts the song over calmly. A long press shuffles the track list from the song that
+/// plays, and turns the disc over to show the new order.
 ///
 /// A slide down brings the lyrics down onto the disc and a slide up turns the disc over to the songs of the album. On
 /// the way down, the record follows the finger with some resistance and the lyrics peek in from above, firmer past
@@ -74,7 +75,7 @@ struct RecordView: View {
             .accessibilityIdentifier("record")
             .accessibilityAction { player.togglePlay() }
             .accessibilityAction(named: "From the start") { player.fromTheStart() }
-            .accessibilityAction(named: "Repeat song") { player.repeatSong.toggle() }
+            .accessibilityAction(named: "Shuffle") { shuffle() }
             .accessibilityAction(named: "Lyrics") { slide(down: true) }
             .accessibilityAction(named: "Tracks") { ui.showTracks(true, of: model) }
             .accessibilityAction(named: "Next song") { Task { await player.next() } }
@@ -143,6 +144,16 @@ struct RecordView: View {
         .modifier(FlightEffect(pose: slid(drag, at: date, reach: reach), reach: smear))
     }
 
+    /// A long press: the track list is shuffled from the song that plays, which plays on, and the disc turns over to
+    /// show the new order. Repeat song stays on the long press of Loop in the dock. A song with no list to shuffle
+    /// gets a light warning and nothing else.
+    private func shuffle() {
+        let player = model.player
+        guard player.song != nil else { return }
+        guard player.reshuffle() else { return Haptics.warning() }
+        if model.discFace == .tracks { Haptics.flip() } else { ui.showTracks(true, of: model) }
+    }
+
     /// The record's touches, with what each of them does.
     private func touches(middle: CGFloat) -> RecordTouch {
         let player = model.player
@@ -154,11 +165,7 @@ struct RecordView: View {
                 Haptics.tap()
             },
             doubleTap: { zone in doubleTapped(zone) },
-            longPress: {
-                guard player.song != nil else { return }
-                withAnimation(.snappy(duration: 0.25)) { player.repeatSong.toggle() }
-                Haptics.flip()
-            },
+            longPress: { shuffle() },
             slide: { down in slide(down: down) },
             pull: { dy in
                 // Only where the slide down does something; on the disc, the lyrics peek in on the way.

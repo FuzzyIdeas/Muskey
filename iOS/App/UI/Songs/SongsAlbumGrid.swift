@@ -365,7 +365,7 @@ private struct QueueLabelStyle: LabelStyle {
 
 /// The buttons of an open album's heading, in their order from the left.
 enum SongsAlbumAction: CaseIterable {
-    case fullAlbum, analyze, queue, openIn, more
+    case fullAlbum, analyze, queue, shuffle, openIn, more
 }
 
 /// The heading over an open album's songs: the artist, which plays all of the artist's albums on a tap, Queue, which
@@ -383,6 +383,7 @@ struct SongsOpenAlbumHeader: View {
                 SongsArtistPlay(album: album, state: state)
                 SongsPlaylistSyncButton(album: album, state: state)
                 Spacer(minLength: 0)
+                SongsSaveOrder(album: album)
                 SongsAlbumActions(album: album, state: state)
             }
             .frame(minHeight: 28)
@@ -431,6 +432,9 @@ struct SongsAlbumActions: View {
                 if has(.queue) && !queueInMore {
                     queueButton
                 }
+                if has(.shuffle) && album.songs.count > 1 {
+                    shuffleControls
+                }
                 if has(.openIn) && !openInMore {
                     OpenInButton(subjects: OpenIn.album(album))
                 }
@@ -467,9 +471,6 @@ struct SongsAlbumActions: View {
         SongsMoreMenu {
             // Edit first, since it is used the most.
             Button { state.editTags(album) } label: { Label("Edit Album", systemImage: "pencil") }
-            if album.songs.count > 1 {
-                Button { state.shuffleAlbum(album) } label: { Label("Shuffle album", systemImage: "shuffle") }
-            }
             if analyzeInMore {
                 Button {
                     Haptics.tap()
@@ -526,6 +527,14 @@ struct SongsAlbumActions: View {
         fullAlbumHere || oneRow && model.keys.isRunning(album.songs)
     }
 
+    /// Shuffle, which plays the album in a new smart shuffle and lists its songs in that order.
+    @ViewBuilder private var shuffleControls: some View {
+        let player = model.player
+        ShuffleButton(shuffled: player.context == .album(id: album.id) && player.isShuffled,
+                      shuffle: { state.shuffleAlbum(album, turnsPage: false) },
+                      playInOrder: { withAnimation(.snappy(duration: 0.35)) { player.playInOrder() } })
+    }
+
     private var queueButton: some View {
         Button {
             state.queueAlbum(album)
@@ -543,6 +552,20 @@ struct SongsAlbumActions: View {
         .fixedSize()
         .accessibilityLabel("Queue album")
         .accessibilityIdentifier("album-queue")
+    }
+}
+
+/// Save order in an album's heading, while the album plays in a shuffled order that differs from its own.
+struct SongsSaveOrder: View {
+    let album: Album
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let player = model.player
+        if player.context == .album(id: album.id), player.canSaveOrder {
+            SaveOrderButton(state: player.orderSave) { Task { await player.saveOrder() } }
+                .transition(.opacity)
+        }
     }
 }
 
@@ -790,6 +813,9 @@ struct SongsAlbumTitle: View {
                 SongsArtistPlay(album: album, state: state)
                 SongsPlaylistSyncButton(album: album, state: state)
                 Spacer(minLength: 0)
+                // On the artist's row, whose width never decides the heading, so the buttons beside the title stay
+                // where they are when it shows.
+                SongsSaveOrder(album: album)
                 SongsAlbumActions(album: album, state: state, actions: Array(all.dropLast(raised)))
             }
             .frame(minHeight: 28)
@@ -804,16 +830,27 @@ struct SongsAlbumTitle: View {
 }
 
 /// The album's songs as rows of a list, numbered by track, with the swipes of every song row. A song plays with the
-/// album after it.
+/// album after it. While the album plays shuffled, the rows come in the order that plays, with their track numbers.
 struct SongsAlbumSongs: View {
     let album: Album
     let state: SongsState
     let rowBackground: Color
     /// The marks of each track of a session album, by file name.
     @State private var marks: [String: Int] = [:]
+    @Environment(AppModel.self) private var model
+
+    /// The album's songs in the order that plays: the shuffled one while the album plays shuffled.
+    private var songs: [Song] {
+        let player = model.player
+        guard player.isShuffled, player.context == .album(id: album.id) else { return album.songs }
+        let byID = Dictionary(album.songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let ordered = player.contextSongs.compactMap { byID[$0.id] }
+        let listed = Set(ordered.map(\.id))
+        return ordered + album.songs.filter { !listed.contains($0.id) }
+    }
 
     var body: some View {
-        ForEach(album.songs) { song in
+        ForEach(songs) { song in
             // A track of a session album shows its length, tempo and marks under its name, and a song of an album of
             // several artists shows its own artist.
             let file = song.source.path.map { ($0 as NSString).lastPathComponent } ?? ""

@@ -65,7 +65,7 @@ struct GestureGroup: Identifiable {
             GestureLine("Double tap on the left side", "Previous song"),
             GestureLine("Double tap on the right side", "Next song"),
             GestureLine("Double tap on the top, bottom or middle", "Start over"),
-            GestureLine("Long press", "Repeat song on or off"),
+            GestureLine("Long press", "Shuffle the track list", "only while the song plays from an album or a list"),
             GestureLine("Slide down", "Show the lyrics"),
             GestureLine("Slide up", "Show the track list", "only while the song plays from an album or a list"),
             GestureLine("Slide left", "Next song"),
@@ -97,6 +97,7 @@ struct GestureGroup: Identifiable {
             GestureLine("Slide down on the heading", "Show the record"),
             GestureLine("Pull down past the top", "Show the record"),
             GestureLine("Swipe left or right", "Show the record"),
+            GestureLine("Long press on Shuffle", "Play in order", "only while the list plays shuffled"),
         ]),
         GestureGroup(title: "Dock", lines: [
             GestureLine("Tap the top edge", "Open or close the dock"),

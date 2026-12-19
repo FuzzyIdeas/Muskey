@@ -696,6 +696,9 @@ final class Player {
     private(set) var shuffleOrder: [String]?
     /// The order that the next `begin` takes, from `shuffle`.
     private var pendingShuffle: [String]?
+    /// Save order writes the shuffled order into the album's songs, or the last write of it failed.
+    private(set) var orderSave: OrderSave = .idle
+    enum OrderSave { case idle, saving, failed }
     private(set) var isPlaying = false
     private(set) var time: TimeInterval = 0
     private(set) var duration: TimeInterval = 0
@@ -840,6 +843,7 @@ final class Player {
         } else if context != self.context || !context.startsAfresh {
             shuffleOrder = nil
         }
+        if shuffleOrder == nil { orderSave = .idle }
         self.song = song
         self.context = context
         if !demo {
@@ -1334,8 +1338,10 @@ final class Player {
         return order.compactMap { byID[$0] } + songs.filter { !shuffled.contains($0.id) }
     }
 
-    /// Plays the songs of a list in a smart shuffle, from a random song. Songs played lately come later.
+    /// Plays the songs of a list in a smart shuffle, from a random song. Songs played lately come later. The list that
+    /// plays already is shuffled from the song that plays, which plays on.
     func shuffle(_ songs: [Song], context: PlaybackContext) async {
+        if song != nil, context == shuffleTarget, reshuffle() { return }
         let playable = songs.filter(canPlay)
         let order = SmartShuffle.order(playable.map(\.shuffleItem), recent: library.recentIDs)
         guard let first = order.first.flatMap({ id in playable.first { $0.id == id } }) else { return }
@@ -1343,8 +1349,104 @@ final class Player {
         await play(first, context: context)
     }
 
+    /// The list that the song plays in a shuffled order. The order lasts while the list plays, and is never saved
+    /// unless Save order writes it into the album.
+    var isShuffled: Bool { shuffleOrder != nil }
+
+    /// The list that Shuffle shuffles: the one that the song plays among, or its album for a song played alone or from
+    /// a search. Nil for Recents, which change their order as songs play, and without a song.
+    var shuffleTarget: PlaybackContext? {
+        guard let song else { return nil }
+        switch context {
+        case .album, .artist, .folder, .queue: return context
+        case .recents: return nil
+        case .search, .single: return library.album(of: song).map { .album(id: $0.id) }
+        }
+    }
+
+    /// The list has another song that a shuffle can put after the song that plays.
+    var canShuffle: Bool {
+        guard let song, let target = shuffleTarget else { return false }
+        return songs(of: target).contains { $0.id != song.id && canPlay($0) }
+    }
+
+    /// Shuffles the list that the song plays among, from the song that plays: it plays on, and the other songs follow it
+    /// in a new smart shuffle each time. A song played alone or from a search shuffles its album, which it then plays
+    /// among. The Queue is shuffled in place, since Next follows the Queue itself. False when there is nothing to
+    /// shuffle.
+    @discardableResult
+    func reshuffle() -> Bool {
+        guard canShuffle, let song, let target = shuffleTarget else { return false }
+        if target == .queue {
+            let ids = library.queueIDs
+            let rest = ids.filter { $0 != song.id }
+            let items = rest.compactMap { library.song(id: $0) }.map(\.shuffleItem)
+            let order = SmartShuffle.order(items, recent: library.recentIDs)
+            library.queueIDs = (ids.contains(song.id) ? [song.id] : []) + order + rest.filter { !order.contains($0) }
+            updateUpcoming(now: true)
+            return true
+        }
+        var songs = songs(of: target).filter { $0.id == song.id || canPlay($0) }
+        if !songs.contains(where: { $0.id == song.id }) { songs.insert(song, at: 0) }
+        shuffleOrder = SmartShuffle.order(songs.map(\.shuffleItem), first: song.id, recent: library.recentIDs)
+        // The song plays on as a song of the list, so Next and Previous follow the new order.
+        context = target
+        orderSave = .idle
+        refreshLevel()
+        return true
+    }
+
+    /// The list plays in its own order again, from the song that plays.
+    func playInOrder() {
+        guard shuffleOrder != nil else { return }
+        shuffleOrder = nil
+        orderSave = .idle
+        refreshLevel()
+    }
+
+    /// The album plays in a shuffled order that differs from its own, which Save order can make its order. Not for
+    /// Singles and Live, whose songs belong to different albums.
+    var canSaveOrder: Bool {
+        guard shuffleOrder != nil, case let .album(id) = context, let album = library.album(id: id), album.shelf == nil,
+              !album.session, album.songs.count > 1 else { return false }
+        return contextSongs.map(\.id) != album.songs.map(\.id)
+    }
+
+    /// Writes the shuffled order into the album's songs as track numbers 1…n, so the album plays in this order from now
+    /// on, on every device that syncs it. Songs of several discs all go on one disc, or the discs would keep their
+    /// order. The shuffle ends once the order is written, since the album has it now.
+    func saveOrder() async {
+        guard canSaveOrder, orderSave != .saving, let model else { return }
+        let ordered = contextSongs
+        let discs = Set(ordered.map(\.discNumber)).count > 1
+        let edits = ordered.enumerated().map { index, song in
+            var change = TagEdit.Change()
+            change.track = index + 1
+            change.trackCount = ordered.count
+            if discs {
+                change.disc = 1
+                change.discCount = 1
+            }
+            return (song: song, change: change)
+        }
+        orderSave = .saving
+        let saved = await model.tags.save(edits, order: ordered, album: true)
+        guard saved.failed.isEmpty else {
+            orderSave = .failed
+            Haptics.warning()
+            return
+        }
+        orderSave = .idle
+        shuffleOrder = nil
+        refreshLevel()
+        Haptics.tap()
+    }
+
     /// Songs of the list that the current song was started from, in its order.
-    private var listSongs: [Song] {
+    private var listSongs: [Song] { songs(of: context) }
+
+    /// Songs of a list, in its order.
+    private func songs(of context: PlaybackContext) -> [Song] {
         switch context {
         // A song that moved between Singles and its album since it started, or since a launch saved the album's id,
         // goes on with the album that lists it now.

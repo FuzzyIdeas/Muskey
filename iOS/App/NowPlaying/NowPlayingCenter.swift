@@ -145,6 +145,20 @@ final class NowPlayingCenter {
             Task { await player.previous(restart: true) }
             return .success
         }
+        // CarPlay's Shuffle and the Lock Screen's: a new smart shuffle from the song that plays, or the list in order.
+        let shuffle = center.changeShuffleModeCommand
+        shuffle.isEnabled = true
+        commandTargets.append((shuffle, shuffle.addTarget { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let player = self?.model?.player, player.song != nil,
+                      let event = event as? MPChangeShuffleModeCommandEvent else { return .noActionableNowPlayingItem }
+                if event.shuffleType == .off {
+                    player.playInOrder()
+                    return .success
+                }
+                return player.reshuffle() ? .success : .noSuchContent
+            }
+        }))
         let position = center.changePlaybackPositionCommand
         position.isEnabled = true
         commandTargets.append((position, position.addTarget { [weak self] event in
@@ -155,9 +169,9 @@ final class NowPlayingCenter {
                 return .success
             }
         }))
-        // Muskey has no ratings, skips by interval or shuffle, so those stay off and CarPlay doesn't show them.
+        // Muskey has no ratings or skips by interval, so those stay off and CarPlay doesn't show them.
         for command in [center.skipForwardCommand, center.skipBackwardCommand, center.seekForwardCommand, center.seekBackwardCommand,
-                        center.changeShuffleModeCommand, center.changeRepeatModeCommand, center.likeCommand, center.dislikeCommand,
+                        center.changeRepeatModeCommand, center.likeCommand, center.dislikeCommand,
                         center.bookmarkCommand, center.ratingCommand, center.changePlaybackRateCommand] {
             command.isEnabled = false
         }
@@ -180,6 +194,8 @@ final class NowPlayingCenter {
         let index = player.song.flatMap { song in list.firstIndex { $0.id == song.id } }
         center.nextTrackCommand.isEnabled = index.map { $0 + 1 < list.count } ?? false || !player.library.queueIDs.isEmpty
         center.previousTrackCommand.isEnabled = player.song != nil
+        center.changeShuffleModeCommand.isEnabled = player.canShuffle
+        center.changeShuffleModeCommand.currentShuffleType = player.isShuffled ? .items : .off
     }
 
     /// Removes the handlers (tests attach their own model).

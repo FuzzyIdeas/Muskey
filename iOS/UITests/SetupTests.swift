@@ -133,7 +133,7 @@ final class SongsHelpTests: SongsFaceTestCase {
         XCTAssertTrue(gestures.appears(within: 3))
         gestures.tap()
         XCTAssertTrue(app.navigationBars["Gestures"].appears(within: 3))
-        XCTAssertTrue(app.descendants(matching: .any)["Repeat song on or off"].firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any)["Shuffle the track list"].firstMatch.exists)
         shot("help-gestures-player")
         app.segmentedControls["gestures-face"].buttons["Songs"].tap()
         // The vinyl cabinet's lines come after the grid's, below the first screen.

@@ -128,6 +128,11 @@ struct TrackListDisc: View {
                     guard let current else { return }
                     withAnimation(.smooth(duration: 0.4)) { reader.scrollTo(current, anchor: .center) }
                 }
+                // A shuffle puts the song that plays first, so the list shows it at the top with the new order under it.
+                .onChange(of: list.songs.map(\.id)) {
+                    guard let current else { return }
+                    withAnimation(.smooth(duration: 0.4)) { reader.scrollTo(current, anchor: .center) }
+                }
             }
             .mask {
                 LinearGradient(stops: [
@@ -183,24 +188,45 @@ struct TrackListDisc: View {
     private func header(_ list: TrackList) -> some View {
         let total = list.songs.reduce(0) { $0 + max(0, $1.duration) }
         return VStack(alignment: .leading, spacing: 2) {
-            Text(list.name)
-                .font(Theme.font(17, .heavy))
-                .foregroundStyle(Theme.ink)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("tracksName")
-            // On a small disc the length of the list gives way first, so the artist keeps its whole name beside the
-            // buttons, and only an artist too long for what is left gets cut.
+            HStack(alignment: .top, spacing: 8) {
+                Text(list.name)
+                    .font(Theme.font(17, .heavy))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("tracksName")
+                shuffleControls
+                    // Centred on the first line of the name.
+                    .padding(.top, -2)
+            }
+            // On a small disc the length of the list gets shorter and then gives way first, so the artist keeps its
+            // whole name beside the buttons, and only an artist too long for what is left gets cut. A long list reads in
+            // hours and days (`11 hours 9 minutes`, then `11h 9m`), never as thousands of minutes.
             ViewThatFits(in: .horizontal) {
-                artistLine(list, total: total, cutsArtist: false)
+                artistLine(list, total: total > 0 ? ListLength.text(total) : nil, cutsArtist: false)
+                artistLine(list, total: total >= 3600 ? ListLength.short(total) : nil, cutsArtist: false)
                 artistLine(list, total: nil, cutsArtist: false)
                 artistLine(list, total: nil, cutsArtist: true)
             }
         }
     }
 
+    /// Shuffle beside the name of a list that has songs to shuffle, and Save order beside it while an album plays in a
+    /// shuffled order of its own.
+    @ViewBuilder private var shuffleControls: some View {
+        let player = model.player
+        if player.canShuffle {
+            HStack(spacing: 8) {
+                if player.canSaveOrder {
+                    SaveOrderButton(state: player.orderSave) { Task { await player.saveOrder() } }
+                }
+                ShuffleButton(shuffled: player.isShuffled, shuffle: { player.shuffleFromButton() }, playInOrder: { player.playInOrder() })
+            }
+        }
+    }
+
     /// The artist on the left, and Open in, Analyze and the length of the list on the right.
-    private func artistLine(_ list: TrackList, total: TimeInterval?, cutsArtist: Bool) -> some View {
+    private func artistLine(_ list: TrackList, total: String?, cutsArtist: Bool) -> some View {
         HStack(alignment: .lastTextBaseline, spacing: 10) {
             if let artist = list.artist {
                 Text(artist)
@@ -214,13 +240,14 @@ struct TrackListDisc: View {
             OpenInButton(subjects: list.subjects)
                 .alignmentGuide(.lastTextBaseline) { $0[VerticalAlignment.center] + 4 }
             SongsAnalyzeButton(songs: list.songs)
-            if let total, total > 0 {
-                Text(timeText(total))
+            if let total {
+                Text(total)
                     .font(Theme.font(12, .bold))
                     .monospacedDigit()
                     .foregroundStyle(Theme.muted.opacity(0.8))
                     .fixedSize()
-                    .accessibilityLabel("Total length \(timeText(total))")
+                    .accessibilityLabel("Total length \(total)")
+                    .accessibilityIdentifier("tracksLength")
             }
         }
     }
@@ -261,7 +288,9 @@ struct TrackListDisc: View {
                     .font(Theme.font(12, .semibold))
                     .monospacedDigit()
                     .foregroundStyle(Theme.muted.opacity(CoverVeil.mutedOpacity))
-                    .frame(width: 36, alignment: .trailing)
+                    // A song of an hour or more takes the width of its h:mm:ss.
+                    .frame(minWidth: 36, alignment: .trailing)
+                    .fixedSize()
             }
             .padding(.horizontal, Self.rowPad)
             .padding(.vertical, artist ? 6 : 8)

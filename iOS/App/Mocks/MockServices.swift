@@ -175,10 +175,13 @@ enum MockServices {
     } : allSongs
 
     static let allSongs: [Song] = {
+        // `--long-songs` makes each song last hours, for the length of a long list in the track list's heading.
+        let hours = ProcessInfo.processInfo.arguments.contains("--long-songs")
         func song(_ n: Int, _ title: String, _ artist: String, _ album: String, _ key: String, _ bpm: Double, local: Bool = true) -> Song {
             Song(id: (local ? "local:" : "mac:mock:") + "\(artist)/\(album)/\(n) \(title).m4a",
                  source: local ? .local(path: "\(artist)/\(album)/\(n) \(title).m4a") : .mac(macID: "mock", songID: "Music/\(artist)/\(album)/\(n) \(title).m4a"),
-                 title: title, artist: artist, album: album, trackNumber: n, discNumber: 1, duration: 180 + Double(n * 17 % 60), size: 6_400_000,
+                 title: title, artist: artist, album: album, trackNumber: n, discNumber: 1,
+                 duration: (hours ? 10_000 : 180) + Double(n * 17 % 60), size: 6_400_000,
                  key: key, bpm: bpm)
         }
         // `--long-titles` gives the first song a title and an artist too long for one line, which scroll.

@@ -620,6 +620,28 @@ final class SongsCoverBackTests: SongsFaceTestCase {
         XCTAssertTrue(coverBackTitle.appears(within: 3))
     }
 
+    /// Shuffle on the back of the front cover plays the album in a new smart shuffle and lists its songs in that order,
+    /// on the songs face. Another tap shuffles again from the song that plays, which plays on at the top of the list.
+    func testShuffleOnTheCoverBackPlaysAndListsTheNewOrder() {
+        launch("library", ["--albums=40", "--album-order=random", "--cover-flipped"])
+        XCTAssertTrue(sleeveFlow.appears(within: 4))
+        waitForProbe("cover=back")
+        let shuffle = app.buttons["shuffle"]
+        XCTAssertTrue(shuffle.appears(within: 3))
+        shuffle.tap()
+        waitForProbe("context=album:")
+        waitForProbe("shuffled=true")
+        waitForProbe("cover=back")
+        XCTAssertTrue(songsFaceUp, "Shuffle in the heading stays on the songs face")
+        let playing = probe.components(separatedBy: "|").first?.replacingOccurrences(of: "song=", with: "") ?? ""
+        XCTAssertFalse(playing.isEmpty)
+        shuffle.tap()
+        sleep(1)
+        waitForProbe("song=\(playing)|")
+        XCTAssertEqual(albumSongs.firstMatch.identifier, "album.\(playing)", "the song that plays leads the new order")
+        shot("cover-back-shuffled")
+    }
+
     /// Under a short list, a swipe across the empty part of the back turns the cover back, as one across its heading
     /// does.
     func testSwipeUnderAShortListTurnsTheCoverBack() {

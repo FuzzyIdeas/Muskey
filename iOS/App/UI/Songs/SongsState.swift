@@ -539,12 +539,19 @@ final class SongsState {
         play(first, .album(id: album.id))
     }
 
-    /// Plays an album in a smart shuffle (`SmartShuffle`), from a random song.
-    func shuffleAlbum(_ album: Album) {
+    /// Plays an album in a smart shuffle (`SmartShuffle`), from a random song, or shuffles the album that plays from
+    /// the song that plays, which plays on. The album's songs then list in the new order. Shuffle in an album's
+    /// heading stays on the songs face to show that order; VoiceOver's Shuffle on a sleeve turns the page.
+    func shuffleAlbum(_ album: Album, turnsPage: Bool = true) {
         if searching, !query.isEmpty { rememberSearch() }
-        Haptics.tap()
-        Task { await model.player.shuffle(album.songs, context: .album(id: album.id)) }
-        model.face = .player
+        let player = model.player
+        if player.shuffleTarget == .album(id: album.id) {
+            withAnimation(.snappy(duration: 0.35)) { player.shuffleFromButton() }
+        } else {
+            Haptics.tap()
+            Task { await player.shuffle(album.songs, context: .album(id: album.id)) }
+        }
+        if turnsPage { model.face = .player }
     }
 
     /// Plays every album of an artist from the first song that can play.
