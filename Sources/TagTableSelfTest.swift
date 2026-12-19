@@ -18,6 +18,7 @@ enum TagTableSelfTest {
             inspector(report)
             years(report)
             suggestedValues(report)
+            await cleanup(report)
             do {
                 try await files(root, report)
                 try await waiting(root, report)
@@ -50,6 +51,32 @@ enum TagTableSelfTest {
         let rows = [("Slow Signal", "June Harlow", 1), ("Low Tide", "June Harlow", 2), ("Paper Moon", "Mira Vale", 3), ("Lighthouse", "Dorian Sage", 4)]
             .map { TagTableModel.Row(id: $0.0, url: URL(fileURLWithPath: "/music/\($0.0).m4a"), tags: tags($0.0, $0.1, track: $0.2)) }
         return TagTableModel(mode: mode, rows: rows)
+    }
+
+    // MARK: Cleanup
+
+    /// A cleanup keeps each value that it replaced, which the cell shows and its arrow puts back, and a cleanup that
+    /// changes nothing keeps nothing. Self-tests run without the language model, so the rules clean up the title.
+    @MainActor private static func cleanup(_ report: TagEditSelfTest.Report) async {
+        let model = sample(.album)
+        let messy = TagCell(row: 0, field: .title)
+        let tidy = TagCell(row: 1, field: .title)
+        let video = "June Harlow - Slow Signal (Official Video)"
+        model.set(video, cells: [messy])
+        await model.clean([.title], rows: [0, 1])
+        report.check(model.value(messy) == "Slow Signal", "a cleanup tidies a video's title (\(model.value(messy)))")
+        report.check(model.cleanedOriginal(messy) == video, "a cleaned cell keeps the title from before the cleanup")
+        report.check(model.cleanedOriginal(tidy) == nil, "a title that the cleanup left alone keeps no original")
+        report.check(model.cleanedOriginal(TagCell(row: nil, field: .title)) == video, "the album's field shows the one original of its rows")
+        model.set("Slow Signal (Live)", cells: [messy])
+        report.check(model.cleanedOriginal(messy) == video, "the original stays while the cell is edited")
+        model.restoreCleaned([messy])
+        report.check(model.value(messy) == video && model.cleanedOriginal(messy) == nil, "the arrow puts the original back (\(model.value(messy)))")
+        model.undo()
+        report.check(model.value(messy) == "Slow Signal (Live)" && model.cleanedOriginal(messy) == video, "⌘Z takes back the restore")
+        model.undo()
+        model.undo()
+        report.check(model.value(messy) == video && model.cleanedOriginal(messy) == nil, "⌘Z takes back the cleanup with its original")
     }
 
     // MARK: The inspector

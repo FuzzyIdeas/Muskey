@@ -33,21 +33,30 @@ enum TagGrid {
     /// How far from the end of a year cell a click opens its menu of years, rather than selecting the cell.
     static let yearChevronHit: CGFloat = 18
 
-    /// The wand at the end of a song's Title and Artist cells, which cleans up the cell with the language model.
+    /// The wand at the end of a song's Title and Artist cells, which cleans up the cell with the language model. A cell
+    /// that a cleanup changed has an arrow in its place, which puts back the value from before.
     static let wand: CGFloat = 18
 
-    /// The room of the wand in this cell: none for other fields, for cells that can't be edited, and without the model.
+    /// The room of the wand in this cell: none for other fields, for cells that can't be edited, and in the store build.
     @MainActor static func wand(_ model: TagTableModel, _ cell: TagCell) -> CGFloat {
         cell.row != nil && (cell.field == .title || cell.field == .artist) && model.editable(cell) && TagSuggest.canClean ? wand : 0
     }
 
     /// The tooltip of the wand in a cell.
     static func wandHelp(_ field: TagField) -> String {
-        "Clean up this \(field.title.lowercased()) with Apple Intelligence (⌘Z to undo)"
+        "Clean up this \(field.title.lowercased()) (⌘Z to undo)"
     }
 
     /// The tooltip of the wand above the handles.
-    static let wandAllHelp = "Clean up the titles of every song with Apple Intelligence (⌘Z to undo)"
+    static let wandAllHelp = "Clean up the titles of every song (⌘Z to undo)"
+
+    /// The tooltip of the arrow that puts back the value that a cleanup replaced.
+    static func restoreHelp(_ field: TagField, _ original: String) -> String {
+        "Restore the original \(field.title.lowercased()): \(original.isEmpty ? "empty" : quotedName(original))"
+    }
+
+    /// The widest that the value from before a cleanup gets at the end of a cell, so the new value keeps most of it.
+    static let originalWidth: CGFloat = 150
 
     /// The room of the year chevron in this cell: none for other fields and for a year that can't be edited.
     @MainActor static func yearChevron(_ model: TagTableModel, _ cell: TagCell) -> CGFloat {
@@ -481,9 +490,9 @@ struct TagCellView: View {
                     if model.cleaning.contains(cell) {
                         ProgressView().controlSize(.mini)
                     } else {
-                        Image(systemName: "wand.and.sparkles")
+                        Image(systemName: model.cleanedOriginal(cell) == nil ? "wand.and.sparkles" : "arrow.uturn.backward")
                             .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(palette.muted.opacity(rowSelected ? 0.85 : 0.35))
+                            .foregroundStyle(palette.muted.opacity(rowSelected || model.cleanedOriginal(cell) != nil ? 0.85 : 0.35))
                     }
                 }
                 .frame(width: TagGrid.wand)
@@ -524,6 +533,12 @@ struct TagCellView: View {
                     Rectangle().fill(palette.ink).frame(width: 1.5, height: 14)
                 }
                 .font(font)
+            } else if let original = model.cleanedOriginal(cell) {
+                // The value from before the cleanup stays in sight while the cell is edited, to type from it.
+                HStack(spacing: 6) {
+                    TagCellEditor(model: model, cell: cell, palette: palette)
+                    originalText(original)
+                }
             } else {
                 TagCellEditor(model: model, cell: cell, palette: palette)
             }
@@ -538,7 +553,10 @@ struct TagCellView: View {
                     Text(placeholder).foregroundStyle(palette.muted.opacity(0.55))
                 } else {
                     Text(value).foregroundStyle(model.editable(cell) ? palette.ink : palette.muted)
-                    if model.active?.row == cell.row, cell.row != nil, let suggestion = model.suggestion(cell) {
+                    if let original = model.cleanedOriginal(cell) {
+                        Spacer(minLength: 0)
+                        originalText(original)
+                    } else if model.active?.row == cell.row, cell.row != nil, let suggestion = model.suggestion(cell) {
                         Spacer(minLength: 0)
                         Text(suggestion)
                             .font(.system(size: 10.5, weight: .medium, design: .rounded))
@@ -559,6 +577,21 @@ struct TagCellView: View {
 
     private var font: Font {
         .system(size: boxed ? 13 : 12.5, weight: cell.field == .title ? .semibold : .medium, design: .rounded)
+    }
+
+    /// The value that a cleanup replaced, muted at the end of the cell, until the sheet is saved or closed.
+    private func originalText(_ original: String) -> some View {
+        Text(original.isEmpty ? "Empty" : original)
+            .font(.system(size: 11, weight: .regular, design: .rounded))
+            .foregroundStyle(palette.muted.opacity(0.75))
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .frame(maxWidth: TagGrid.originalWidth, alignment: .trailing)
+            .fixedSize(horizontal: false, vertical: true)
+            .layoutPriority(1)
+            .help(TagGrid.restoreHelp(cell.field, original))
+            .accessibilityLabel("Original \(cell.field.title.lowercased())")
+            .accessibilityValue(original)
     }
 }
 
@@ -753,8 +786,10 @@ final class TagGridInputView: NSView {
     override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
 
     private var wandTips: [NSRect] = []
+    private var wandTexts: [String] = []
 
-    /// A tooltip over the wand of each Title and Artist cell, whose clicks this view takes.
+    /// A tooltip over the wand of each Title and Artist cell, or over the arrow that takes its place after a cleanup,
+    /// whose clicks this view takes.
     func updateWandTips() {
         guard let model, let layout else { return }
         var tips: [(NSRect, String)] = []
@@ -762,12 +797,14 @@ final class TagGridInputView: NSView {
             for field in [TagField.title, .artist] {
                 let cell = TagCell(row: row, field: field)
                 guard TagGrid.wand(model, cell) > 0, let frame = layout.frame(cell) else { continue }
-                tips.append((NSRect(x: frame.maxX - 2 - TagGrid.wand - 3, y: frame.minY, width: TagGrid.wand + 3, height: frame.height), TagGrid.wandHelp(field)))
+                let text = model.cleanedOriginal(cell).map { TagGrid.restoreHelp(field, $0) } ?? TagGrid.wandHelp(field)
+                tips.append((NSRect(x: frame.maxX - 2 - TagGrid.wand - 3, y: frame.minY, width: TagGrid.wand + 3, height: frame.height), text))
             }
         }
-        guard tips.map(\.0) != wandTips else { return }
+        guard tips.map(\.0) != wandTips || tips.map(\.1) != wandTexts else { return }
         removeAllToolTips()
         wandTips = tips.map(\.0)
+        wandTexts = tips.map(\.1)
         for (rect, text) in tips { addToolTip(rect, owner: text as NSString, userData: nil) }
     }
 
@@ -801,11 +838,16 @@ final class TagGridInputView: NSView {
             return
         }
         guard let cell = cell(at: point) else { return }
-        // The wand at the end of a Title or Artist cell cleans up that cell with the language model.
+        // The wand at the end of a Title or Artist cell cleans up that cell with the language model, and the arrow in
+        // its place after a cleanup puts back the value from before.
         if flags.isDisjoint(with: [.shift, .command]), model.editing != cell, TagGrid.wand(model, cell) > 0, let frame = layout.frame(cell),
            point.x >= frame.maxX - 2 - TagGrid.wand - 3, let row = cell.row
         {
-            Task { [model] in await model?.clean([cell.field], rows: [row]) }
+            if model.cleanedOriginal(cell) != nil {
+                model.restoreCleaned([cell])
+            } else {
+                Task { [model] in await model?.clean([cell.field], rows: [row]) }
+            }
             dragging = nil
             return
         }
@@ -867,6 +909,13 @@ final class TagGridInputView: NSView {
         let clear = menu.addItem(withTitle: "Clear", action: #selector(clearCells), keyEquivalent: "\u{8}")
         clear.keyEquivalentModifierMask = []
         clear.target = self
+        let cleaned = model.cleanedCells(Array(model.selection))
+        if !cleaned.isEmpty {
+            menu.addItem(.separator())
+            let restore = menu.addItem(withTitle: Self.restoreTitle(cleaned), action: #selector(restoreCells), keyEquivalent: "")
+            restore.target = self
+            restore.image = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: nil)
+        }
         addShelves(to: menu)
         NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
@@ -895,6 +944,14 @@ final class TagGridInputView: NSView {
     @objc private func copyCells() { TagGridKeys.copy(model) }
     @objc private func pasteCells() { TagGridKeys.paste(model, actions: actions) }
     @objc private func clearCells() { model.clearSelection() }
+    @objc private func restoreCells() { model.restoreCleaned(model.cleanedCells(Array(model.selection))) }
+
+    /// The menu item that puts back what a cleanup replaced in the selected cells.
+    static func restoreTitle(_ cells: [TagCell]) -> String {
+        let fields = Set(cells.map(\.field))
+        guard fields.count == 1, let field = fields.first else { return "Restore originals" }
+        return "Restore original \(field.title.lowercased())\(cells.count == 1 ? "" : "s")"
+    }
 
     override func keyDown(with event: NSEvent) {
         if !TagGridKeys.handle(event, model: model, actions: actions) { super.keyDown(with: event) }

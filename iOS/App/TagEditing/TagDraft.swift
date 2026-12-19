@@ -78,6 +78,9 @@ struct TagRow: Identifiable, Equatable, Sendable {
     var error: String?
     /// Single, Live or Album for the only song of an album, as picked: the file's mark until a pick changes it.
     var shelf: AlbumShelfMark?
+    /// The text that a cleanup replaced, by field, until the sheet is saved or closed, so the row can show what it held
+    /// and put it back.
+    var cleanedFrom: [TagField: String] = [:]
 
     init(id: String, tags: TagEdit.Tags, error: String? = nil) {
         self.id = id
@@ -216,6 +219,38 @@ struct TagDraft: Equatable, Sendable {
         guard cells.contains(where: { c in index(of: c.row).map { rows[$0].editable && rows[$0][c.field] != c.field.accepted(text) } ?? false }) else { return }
         if remember { checkpoint() }
         for c in cells { set(text, row: c.row, field: c.field, remember: false) }
+    }
+
+    // MARK: Cleanup
+
+    /// Writes the text of a cleanup as one step that ⌘Z takes back. Each row keeps the text that a field held before the
+    /// first cleanup that changed it, until the sheet is saved or closed. A cleanup that changes nothing leaves no step.
+    mutating func clean(_ values: [(row: String, field: TagField, text: String)]) {
+        let changing = values.filter { value in
+            index(of: value.row).map { rows[$0].editable && rows[$0][value.field] != value.field.accepted(value.text) } ?? false
+        }
+        guard !changing.isEmpty else { return }
+        checkpoint()
+        for value in changing {
+            guard let i = index(of: value.row) else { continue }
+            if rows[i].cleanedFrom[value.field] == nil { rows[i].cleanedFrom[value.field] = rows[i][value.field] }
+            set(value.text, row: value.row, field: value.field, remember: false)
+        }
+    }
+
+    /// The text that a cleanup replaced in the cell, while the cell holds other text.
+    func cleanedOriginal(_ cell: TagCell) -> String? {
+        guard let i = index(of: cell.row), let original = rows[i].cleanedFrom[cell.field] else { return nil }
+        let trimmed = { (text: String) in text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return trimmed(original) == trimmed(rows[i][cell.field]) ? nil : original
+    }
+
+    /// Puts back the text that a cleanup replaced in the cell, as one step that ⌘Z takes back.
+    mutating func restoreCleaned(_ cell: TagCell) {
+        guard let original = cleanedOriginal(cell), let i = index(of: cell.row), rows[i].editable else { return }
+        checkpoint()
+        rows[i][cell.field] = original
+        rows[i].cleanedFrom[cell.field] = nil
     }
 
     // MARK: Album

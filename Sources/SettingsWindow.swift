@@ -420,6 +420,9 @@ private struct LibraryPane: View {
                 AddToMusicRow(prefs: prefs)
                 Toggle("Play downloaded songs", isOn: $prefs.playDownloads)
             }
+            Section("Language model") {
+                LanguageModelRows()
+            }
             Section("Library") {
                 // What the library opens on. Each is also picked in the vinyl cabinet, which keeps the last pick.
                 LabeledContent("View") {
@@ -457,6 +460,125 @@ private struct LibraryPane: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// The language model that cleans up titles and artists in the tag editor and names downloaded videos: the provider,
+/// the server of an OpenAI-compatible one, the key, and the model, picked from the ones that the server lists. The server
+/// is asked for its models when the pane shows and when the key or the server changes, and a failure shows on the Model
+/// row with Retry.
+private struct LanguageModelRows: View {
+    private let settings = LanguageSettings.shared
+
+    var body: some View {
+        @Bindable var settings = settings
+        LabeledContent("Provider") {
+            Picker("Provider", selection: Binding(get: { settings.provider }, set: { settings.setProvider($0) })) {
+                ForEach(LanguageEndpoint.Provider.allCases) { Text($0.name).tag($0) }
+            }
+            .labelsHidden()
+            .fixedSize()
+        }
+        if settings.provider == .openAI {
+            TextField("Server URL", text: $settings.server, prompt: Text(verbatim: "https://api.openai.com/v1"))
+                .autocorrectionDisabled()
+        }
+        SecureField(text: $settings.key, prompt: Text(settings.provider.needsKey ? "Required" : "Optional")) {
+            HStack(spacing: 6) {
+                Text("API key")
+                if settings.provider == .gemini {
+                    Button { NSWorkspace.shared.open(LanguageEndpoint.geminiKeys) } label: {
+                        Image(systemName: "arrow.up.right.square")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Open Google AI Studio to create a key")
+                    .accessibilityLabel("Open Google AI Studio to create a key")
+                }
+            }
+        }
+        LabeledContent("Model") {
+            HStack(spacing: 10) {
+                LanguageModelStatus(status: settings.status)
+                if case .failed = settings.status {
+                    Button("Retry") { settings.check() }
+                }
+                Picker("Model", selection: $settings.model) {
+                    if settings.choices.isEmpty { Text("None").tag("") }
+                    ForEach(settings.choices, id: \.self) { Text(verbatim: $0).tag($0) }
+                }
+                .labelsHidden()
+                .fixedSize()
+                .disabled(settings.choices.isEmpty)
+            }
+        }
+        LanguageModelDetails()
+            .onAppear { settings.appear() }
+    }
+}
+
+/// The state of the language model's server on the Model row: a dot and the state's name in its colour, or a spinner
+/// while the server is asked.
+private struct LanguageModelStatus: View {
+    let status: LanguageSettings.Status
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        switch status {
+        case .idle: EmptyView()
+        case .checking:
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text("Checking").foregroundStyle(.secondary)
+            }
+        case .connected: dot("Connected", StripColors.text(.sage, colorScheme))
+        case let .failed(failure): dot(failure.text, StripColors.text(.red, colorScheme)).help(failure.detail)
+        }
+    }
+
+    private func dot(_ text: String, _ color: Color) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(text).foregroundStyle(color)
+        }
+        .font(.callout)
+        .fixedSize()
+    }
+}
+
+/// What the language model receives and what it does, under its rows, as Noiseblend integration shows them.
+private struct LanguageModelDetails: View {
+    var body: some View {
+        Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 7) {
+            GridRow {
+                Text("Data sent")
+                    .foregroundStyle(.secondary)
+                Text(LanguageFeature.sent)
+            }
+            GridRow {
+                // The chips' text sits 3 points under their top edge.
+                Text("Features")
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 3)
+                FlowRow(spacing: 5) {
+                    ForEach(LanguageFeature.allCases) { feature in
+                        HStack(spacing: 4) {
+                            Image(systemName: feature.symbol)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Text(feature.name)
+                                .font(.system(size: 11.5))
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(.primary.opacity(0.06)))
+                        .help(feature.help)
+                    }
+                }
+            }
+        }
+        .font(.callout)
+        .padding(.vertical, 2)
     }
 }
 

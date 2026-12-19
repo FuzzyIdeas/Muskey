@@ -139,8 +139,8 @@ struct TagSheet: View {
                     if editor.cleaning.isEmpty { Image(systemName: "wand.and.sparkles") } else { ProgressView() }
                 }
                 .disabled(!editor.cleaning.isEmpty || editor.saving)
-                .help(editor.isAlbum ? MagicButton.allHelp : "Clean up the title and the artist with Apple Intelligence")
-                .accessibilityLabel(editor.isAlbum ? MagicButton.allHelp : "Clean up the title and the artist with Apple Intelligence")
+                .help(editor.isAlbum ? MagicButton.allHelp : "Clean up the title and the artist")
+                .accessibilityLabel(editor.isAlbum ? MagicButton.allHelp : "Clean up the title and the artist")
                 .accessibilityIdentifier("tag-magic-all")
             }
             Button(editor.savedNow ? "Saved" : "Save") { Task { await save() } }
@@ -334,7 +334,8 @@ struct TagSheet: View {
                                  alternatives: editor.alternatives(field, row: row),
                                  pick: { editor.pick($0, field: field, row: editor.draft.rows.first { $0.id == row.id }) },
                                  magic: editor.canClean && editor.cleanedFields.contains(field) ? { Task { await editor.clean([field], rows: [row.id]) } } : nil,
-                                 magicking: editor.cleaning.contains(cell))
+                                 magicking: editor.cleaning.contains(cell), original: editor.cleanedOriginal(field, row: row.id),
+                                 restore: { editor.restoreCleaned(field, row: row.id) })
             .focused($focus, equals: cell)
             .onSubmit { advance(from: cell) }
             .listRowBackground(Self.background(changed))
@@ -458,12 +459,24 @@ struct TagSheet: View {
     private var songRows: some View {
         Section {
             ForEach(editor.draft.rows) { row in
-                HStack(spacing: 8) {
+                let original = editor.cleanedOriginal(.title, row: row.id)
+                HStack(alignment: .top, spacing: 8) {
                     songField(.track, row: row)
                         .frame(width: 30)
-                    songField(.title, row: row)
-                    if let error = row.error { errorPill(error) }
-                    if editor.canClean {
+                    // A title that a cleanup changed keeps its text from before under it, also while it is edited.
+                    VStack(alignment: .leading, spacing: 0) {
+                        songField(.title, row: row)
+                        if let original {
+                            TagOriginalText(original: original, name: TagField.title.name)
+                                .padding(.bottom, 8)
+                        }
+                    }
+                    if let error = row.error { errorPill(error).frame(minHeight: 38) }
+                    if let original {
+                        MagicButton(label: MagicButton.restoreHelp(TagField.title.name), symbol: "arrow.uturn.backward", identifier: "tag-restore",
+                                    disabled: !row.editable) { editor.restoreCleaned(.title, row: row.id) }
+                            .accessibilityValue(original)
+                    } else if editor.canClean {
                         MagicButton(label: MagicButton.help(.title), working: editor.cleaning.contains(TagCell(row: row.id, field: .title)), disabled: !row.editable) {
                             Task { await editor.clean([.title], rows: [row.id]) }
                         }

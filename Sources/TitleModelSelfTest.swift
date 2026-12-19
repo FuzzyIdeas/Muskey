@@ -4,6 +4,10 @@ import Foundation
 /// what the model changes. The model is asked about them again, the way an album is asked about, without the answers
 /// kept from downloads, and nothing is kept. The titles are invented, or read from a file with a title and a channel
 /// on each line, separated by a tab.
+///
+/// The model is the one that Settings sets up, or with `--key-stdin` another one, without changing Settings:
+///
+///     printf '%s' "$KEY" | Muskey --title-model-selftest --key-stdin [--provider gemini|openai] [--server URL] [--model NAME]
 enum TitleModelSelfTest {
     static let videos: [TitleModel.Video] = [
         .init(title: "Mira Vale - Low Tide (Official Video)", channel: "Mira Vale"),
@@ -38,6 +42,7 @@ enum TitleModelSelfTest {
     static func chosen() -> [TitleModel.Video] {
         let arguments = CommandLine.arguments
         guard let flag = arguments.firstIndex(of: "--title-model-selftest"), flag + 1 < arguments.count,
+              !["--key-stdin", "--provider", "--server", "--model"].contains(arguments[flag + 1]),
               !arguments[flag + 1].hasPrefix("-"), let text = try? String(contentsOfFile: arguments[flag + 1], encoding: .utf8) else { return videos }
         return text.split(separator: "\n").map { line in
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
@@ -45,13 +50,22 @@ enum TitleModelSelfTest {
         }
     }
 
+    /// The endpoint of `--key-stdin`, with the key read from standard input, or nil for the one of Settings.
+    static func givenEndpoint() -> LanguageEndpoint? {
+        guard TestFlags.has("--key-stdin") else { return nil }
+        let key = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let provider = TestFlags.value("--provider").flatMap(LanguageEndpoint.Provider.init(name:)) ?? .gemini
+        return LanguageEndpoint(provider: provider, server: TestFlags.value("--server") ?? "", model: TestFlags.value("--model") ?? provider.defaultModel, key: key)
+    }
+
     static func runAll() -> Never {
+        let endpoint = givenEndpoint()
         Task.detached {
-            print(TitleModel.describeModels())
+            print(TitleModel.describeModels(endpoint))
             print("")
             let videos = chosen()
             let started = Date()
-            let outcomes = await TitleModel.ask(videos)
+            let outcomes = await TitleModel.ask(videos, endpoint: endpoint)
             let seconds = Date().timeIntervalSince(started)
             for (video, outcome) in zip(videos, outcomes) {
                 let rules = AlbumNames.song(title: video.title, channel: video.channel)

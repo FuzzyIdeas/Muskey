@@ -35,6 +35,11 @@ struct TagInspectorField: View {
     var magic: (() -> Void)?
     /// The language model cleans up the field now.
     var magicking = false
+    /// The text that a cleanup replaced, shown muted under the field until the sheet is saved or closed, also while
+    /// the field is edited.
+    var original: String?
+    /// Puts the original back, for the arrow that takes the magic button's place after a cleanup.
+    var restore: (() -> Void)?
     @State private var width: CGFloat = 0
 
     var body: some View {
@@ -60,8 +65,19 @@ struct TagInspectorField: View {
                     .accessibilityLabel(name)
                     .frame(maxWidth: .infinity, minHeight: 38)
                 controls
-                if let magic { MagicButton(label: "Clean up this \(name.lowercased()) with Apple Intelligence", working: magicking, disabled: disabled, action: magic) }
+                if let original, let restore {
+                    MagicButton(label: MagicButton.restoreHelp(name), symbol: "arrow.uturn.backward", identifier: "tag-restore", disabled: disabled,
+                                action: restore)
+                        .accessibilityValue(original)
+                } else if let magic {
+                    MagicButton(label: "Clean up this \(name.lowercased())", working: magicking, disabled: disabled, action: magic)
+                }
                 if let trailing { trailing(room) }
+            }
+            .padding(.bottom, original == nil ? 0 : 20)
+            .overlay(alignment: .bottomLeading) {
+                // Under the typed text, where it stays while the field is edited, to type from it.
+                if let original { TagOriginalText(original: original, name: name).padding(.bottom, 4) }
             }
         }
         .opacity(disabled ? 0.5 : 1)
@@ -90,21 +106,47 @@ struct TagInspectorField: View {
     }
 }
 
+/// The text that a cleanup replaced in a field, muted under it, until the sheet is saved or closed.
+struct TagOriginalText: View {
+    let original: String
+    /// The field's name, for VoiceOver.
+    let name: String
+
+    var body: some View {
+        Text(original.isEmpty ? "Empty" : original)
+            .font(Theme.font(13))
+            .foregroundStyle(Theme.muted.opacity(0.85))
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .accessibilityLabel("Original \(name.lowercased())")
+            .accessibilityValue(original)
+            .accessibilityIdentifier("tag-original")
+    }
+}
+
 /// The wand at the end of a field, and in the toolbar, that cleans up titles and artists with the language model. A
-/// spinner takes its place while the model answers.
+/// spinner takes its place while the model answers. After a cleanup changed the field, an arrow takes its place and
+/// puts back the text from before.
 struct MagicButton: View {
     static let width: CGFloat = 28
 
     /// The label of a field's wand, also its tooltip under a pointer on iPad.
     static func help(_ field: TagField) -> String {
-        "Clean up this \(field.name.lowercased()) with Apple Intelligence"
+        "Clean up this \(field.name.lowercased())"
     }
 
     /// The label of the wand that cleans up every song's title.
-    static let allHelp = "Clean up the titles of every song with Apple Intelligence"
+    static let allHelp = "Clean up the titles of every song"
+
+    /// The label of the arrow that puts back what a cleanup replaced.
+    static func restoreHelp(_ name: String) -> String {
+        "Restore the original \(name.lowercased())"
+    }
 
     let label: String
     var working = false
+    var symbol = "wand.and.sparkles"
+    var identifier = "tag-magic"
     var disabled = false
     let action: () -> Void
 
@@ -114,7 +156,7 @@ struct MagicButton: View {
                 if working {
                     ProgressView().controlSize(.small)
                 } else {
-                    Image(systemName: "wand.and.sparkles")
+                    Image(systemName: symbol)
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(Theme.muted)
                 }
@@ -126,7 +168,7 @@ struct MagicButton: View {
         .disabled(disabled || working)
         .help(label)
         .accessibilityLabel(label)
-        .accessibilityIdentifier("tag-magic")
+        .accessibilityIdentifier(identifier)
     }
 }
 

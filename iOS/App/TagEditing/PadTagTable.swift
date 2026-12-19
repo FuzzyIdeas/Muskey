@@ -394,6 +394,7 @@ struct PadTagTable: View {
 
     @ViewBuilder private func cell(_ cell: TagCell, row: TagRow) -> some View {
         let picked = editor.draft.selection.contains(cell)
+        let original = editor.draft.cleanedOriginal(cell)
         ZStack(alignment: .leading) {
             if picked {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -405,38 +406,46 @@ struct PadTagTable: View {
                         .padding(3)
                 }
             }
-            if editing == cell {
-                TextField(cell.field.name, text: Binding(get: { fieldText }, set: { text in
-                    // A field that gets the focus can hand its text back unchanged, which must not reach the other cells.
-                    guard text != fieldText else { return }
-                    fieldText = text
-                    editor.draft.type(text, at: cell, remember: false)
-                }), prompt: Text(fieldMixed ? "Mixed" : "").foregroundStyle(Theme.muted.opacity(0.5)))
-                    .font(Theme.font(16, .medium))
-                    .foregroundStyle(Theme.ink)
-                    .keyboardType(cell.field.numeric ? .numberPad : .default)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .completesArtists(cell.field.completesArtists)
-                    .focused($fieldFocused, equals: cell)
-                    .padding(.horizontal, 10)
-                    .onSubmit { finishEditing(moving: 1) }
-                    .onKeyPress(.tab) {
-                        finishEditing(moving: 0, columns: 1)
-                        return .handled
-                    }
-                    .onKeyPress(.escape) {
-                        finishEditing(moving: 0)
-                        return .handled
-                    }
-                    .accessibilityIdentifier("tag-field")
-            } else {
-                Text(editor.draft[cell])
-                    .font(Theme.font(cell.field == .title ? 16 : 15, cell.field == .title ? .medium : .regular))
-                    .foregroundStyle(cell.field == .title ? Theme.ink : Theme.muted)
-                    .lineLimit(1)
-                    .padding(.horizontal, 10)
-                    .padding(.trailing, wands(cell, row: row) ? MagicButton.width - 6 : 0)
+            // A field that a cleanup changed keeps its text from before on a second line, also while it is edited.
+            VStack(alignment: .leading, spacing: 1) {
+                if editing == cell {
+                    TextField(cell.field.name, text: Binding(get: { fieldText }, set: { text in
+                        // A field that gets the focus can hand its text back unchanged, which must not reach the other cells.
+                        guard text != fieldText else { return }
+                        fieldText = text
+                        editor.draft.type(text, at: cell, remember: false)
+                    }), prompt: Text(fieldMixed ? "Mixed" : "").foregroundStyle(Theme.muted.opacity(0.5)))
+                        .font(Theme.font(16, .medium))
+                        .foregroundStyle(Theme.ink)
+                        .keyboardType(cell.field.numeric ? .numberPad : .default)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .completesArtists(cell.field.completesArtists)
+                        .focused($fieldFocused, equals: cell)
+                        .padding(.horizontal, 10)
+                        .onSubmit { finishEditing(moving: 1) }
+                        .onKeyPress(.tab) {
+                            finishEditing(moving: 0, columns: 1)
+                            return .handled
+                        }
+                        .onKeyPress(.escape) {
+                            finishEditing(moving: 0)
+                            return .handled
+                        }
+                        .accessibilityIdentifier("tag-field")
+                } else {
+                    Text(editor.draft[cell])
+                        .font(Theme.font(cell.field == .title ? 16 : 15, cell.field == .title ? .medium : .regular))
+                        .foregroundStyle(cell.field == .title ? Theme.ink : Theme.muted)
+                        .lineLimit(1)
+                        .padding(.horizontal, 10)
+                        .padding(.trailing, wands(cell, row: row) ? MagicButton.width - 6 : 0)
+                }
+                if let original {
+                    TagOriginalText(original: original, name: cell.field.name)
+                        .padding(.horizontal, 10)
+                        .padding(.trailing, wands(cell, row: row) ? MagicButton.width - 6 : 0)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -454,7 +463,13 @@ struct PadTagTable: View {
             }
         }
         .overlay(alignment: .trailing) {
-            if editing != cell, wands(cell, row: row) {
+            if editing != cell, let original, row.editable {
+                MagicButton(label: MagicButton.restoreHelp(cell.field.name), symbol: "arrow.uturn.backward", identifier: "tag-restore") {
+                    editor.restoreCleaned(cell.field, row: row.id)
+                }
+                .accessibilityValue(original)
+                .padding(.trailing, 2)
+            } else if editing != cell, wands(cell, row: row) {
                 MagicButton(label: MagicButton.help(cell.field), working: editor.cleaning.contains(cell)) {
                     Task { await editor.clean([cell.field], rows: [row.id]) }
                 }
@@ -475,6 +490,11 @@ struct PadTagTable: View {
                 paste()
             }
             .disabled(!row.editable)
+            if original != nil, row.editable {
+                Button("Restore original \(cell.field.name.lowercased())", systemImage: "arrow.uturn.backward") {
+                    editor.restoreCleaned(cell.field, row: row.id)
+                }
+            }
         }
         // The cell reads as one element, except while its field is open, which then takes the text.
         .accessibilityElement(children: editing == cell ? .contain : .combine)

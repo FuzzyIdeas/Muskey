@@ -4,8 +4,8 @@ import os
 private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "TagSuggest")
 
 /// Tags to suggest for a song, for the tag editor to offer next to its fields: from the song's file name, from the page
-/// of the link it was downloaded from, from Noiseblend's match in Spotify's catalogue, and from Apple's on-device
-/// language model, which `addingModel` adds once it answers. Shared by the Mac and the iPhone app.
+/// of the link it was downloaded from, from Noiseblend's match in Spotify's catalogue, and from the language model set
+/// up in Settings, which `addingModel` adds once it answers. Shared by the Mac and the iPhone app.
 ///
 ///     let suggestions = await TagSuggest.suggest(for: url, tags: tags, page: page, online: Preferences.shared.onlineKeys)
 ///
@@ -18,7 +18,7 @@ enum TagSuggest {
             case fileName
             case page
             case noiseblend
-            /// The artist and the title that Apple's on-device language model reads from a video's title.
+            /// The artist and the title that the language model reads from a video's title.
             case model
             /// A backing track's name from its title without its key, tempo, genre and tags, read without the model.
             case cleaned
@@ -29,7 +29,7 @@ enum TagSuggest {
                 case .fileName: "File name"
                 case .page: "Web page"
                 case .noiseblend: "Noiseblend"
-                case .model: "Apple Intelligence"
+                case .model: "Language model"
                 case .cleaned: "Cleaned title"
                 }
             }
@@ -130,37 +130,61 @@ enum TagSuggest {
         #endif
     }
 
-    /// The tag editor offers its buttons that clean up a title and an artist with the language model.
+    /// The tag editor offers its buttons that clean up a title and an artist: with the language model when Settings
+    /// sets one up, and with the rules that name downloads without one.
     static var canClean: Bool {
         #if APPSTORE
             false
         #else
-            TitleModel.available
+            true
         #endif
     }
 
+    /// A song's title and artist as they are typed, for cleaning them up. An empty title is read from `file`'s name.
+    struct Typed: Sendable {
+        var title: String
+        var artist: String?
+        var file: URL?
+    }
+
     /// The title and the artist that the language model reads from a song's title and artist as they are typed, for
-    /// the tag editor's buttons that clean them up. An empty title is read from the file name. Nil without the model, or
-    /// when it has no answer.
+    /// the tag editor's buttons that clean them up. An empty title is read from the file name. Without the model, or
+    /// when its answer was refused, the rules that name downloads tidy the title. Nil when nothing changes.
     static func cleaned(title: String, artist: String?, file url: URL?) async -> (title: String, artist: String?)? {
+        await cleaned([Typed(title: title, artist: artist, file: url)])[0]
+    }
+
+    /// `cleaned` for several songs, asked about in the calls of an album: a whole album is cleaned up in a few seconds.
+    static func cleaned(_ songs: [Typed]) async -> [(title: String, artist: String?)?] {
         #if APPSTORE
-            return nil
+            return songs.map { _ in nil }
         #else
-            var title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-            var artist = artist?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if title.isEmpty, let url {
-                let named = fileName(url)
-                title = named.title
-                if artist.isEmpty { artist = named.artist ?? "" }
+            let typed = songs.map { song -> (title: String, artist: String) in
+                var title = song.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                var artist = song.artist?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if title.isEmpty, let url = song.file {
+                    let named = fileName(url)
+                    title = named.title
+                    if artist.isEmpty { artist = named.artist ?? "" }
+                }
+                return (title, artist)
             }
-            guard !title.isEmpty else { return nil }
-            if let names = await TitleModel.suggestion(for: TitleModel.Video(title: title, channel: artist.isEmpty ? nil : artist)) {
-                return (names.title, names.artist)
+            let asked = typed.indices.filter { !typed[$0].title.isEmpty }
+            let videos = asked.map { TitleModel.Video(title: typed[$0].title, channel: typed[$0].artist.isEmpty ? nil : typed[$0].artist) }
+            let names = await TitleModel.names(for: videos, budget: min(90, 15 + 0.5 * Double(videos.count)), currentModel: true)
+            var results = [(title: String, artist: String?)?](repeating: nil, count: songs.count)
+            for (place, index) in asked.enumerated() {
+                let (title, artist) = typed[index]
+                if let names = names[place] {
+                    results[index] = (names.title, names.artist)
+                    continue
+                }
+                // The rules that name a download when the model's answer was refused, so a wand still tidies the title.
+                let song = AlbumNames.song(title: title, channel: artist.isEmpty ? nil : artist)
+                guard !song.title.isEmpty, song.title != title || (song.artist ?? "") != artist else { continue }
+                results[index] = (song.title, song.artist)
             }
-            // The rules that name a download when the model's answer was refused, so a wand still tidies the title.
-            let song = AlbumNames.song(title: title, channel: artist.isEmpty ? nil : artist)
-            guard !song.title.isEmpty, song.title != title || (song.artist ?? "") != artist else { return nil }
-            return (song.title, song.artist)
+            return results
         #endif
     }
 

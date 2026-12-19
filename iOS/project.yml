@@ -111,6 +111,9 @@ targets:
       # The artist and the title that the language model reads from a downloaded video's title, the same as on the Mac.
       - path: ../Sources/TitleModel.swift
         group: Mac
+      # The language model that Settings sets up, which TitleModel asks: Gemini or an OpenAI-compatible server.
+      - path: ../Sources/LanguageEndpoint.swift
+        group: Mac
       - path: ../Sources/FileClone.swift
         group: Mac
       # Take Out of Playlist and Add to Playlist, the same on the Mac.
@@ -258,6 +261,7 @@ targets:
           - YTDLPSelfTest.swift
           - LinkFetch.swift
           - TitleModel.swift
+          - LanguageEndpoint.swift
           - AlbumBackground.swift
           - LyricsSources.swift
           - DashboardActivity.swift
@@ -384,6 +388,7 @@ targets:
         EXCLUDED_SOURCE_FILE_NAMES:
           - YTDLPTests.swift
           - LiveActivityPushTests.swift
+          - LanguageEndpointTests.swift
 
   MuskeyAppStoreUITests:
     type: bundle.ui-testing

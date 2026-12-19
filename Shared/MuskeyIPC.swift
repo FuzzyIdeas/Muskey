@@ -58,6 +58,8 @@ struct CLIRequest: Codable {
         /// Scans the music folders for songs that they hold more than once and lists them (`muskey duplicates`). Answers
         /// with a job.
         case duplicates
+        /// Shows or sets up the language model that cleans up tags (`muskey language-model`). Answers with a job.
+        case languageModel
     }
 
     var command: Command
@@ -103,6 +105,22 @@ struct CLIRequest: Codable {
     var downloads: CLIDownloads?
     /// What `muskey duplicates` asks for.
     var duplicates: CLIDuplicates?
+    /// What `muskey language-model` asks for.
+    var languageModel: CLILanguageModel?
+}
+
+/// What `muskey language-model` asks for. A nil field stays as it is.
+struct CLILanguageModel: Codable {
+    /// gemini or openai.
+    var provider: String?
+    /// The base URL of an OpenAI-compatible server.
+    var server: String?
+    var model: String?
+    /// The API key, which the tool reads from standard input and never from an argument. An empty text removes it.
+    var key: String?
+    /// Ask the server for its models.
+    var check = false
+    var json = false
 }
 
 /// What `muskey duplicates` asks for.

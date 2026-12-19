@@ -124,6 +124,9 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         var editable = true
         /// Single, Live or Album for the only song of an album, as picked: the file's mark until a pick changes it.
         var shelf: AlbumShelfMark?
+        /// The values that a cleanup replaced, by field, until the sheet is saved or closed, so the row can show what it
+        /// held and put it back.
+        var cleanedFrom: [TagField: String] = [:]
 
         init(id: String, url: URL?, tags: TagEdit.Tags, download: Download? = nil, source: String? = nil) {
             self.id = id
@@ -560,7 +563,8 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         set(cells.map { ($0, text) })
     }
 
-    private func set(_ pairs: [(TagCell, String)]) {
+    /// With `cleanup`, each row keeps the value that it held before, the first time a cleanup changes it.
+    private func set(_ pairs: [(TagCell, String)], cleanup: Bool = false) {
         var next = rows
         var wrote = false
         for (cell, text) in pairs {
@@ -569,6 +573,7 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
             let targets = cell.row.map { [$0] } ?? Array(next.indices)
             for row in targets where next.indices.contains(row) && next[row].editable {
                 guard next[row].values[cell.field] != cleaned else { continue }
+                if cleanup, next[row].cleanedFrom[cell.field] == nil { next[row].cleanedFrom[cell.field] = next[row].value(cell.field) }
                 next[row].values[cell.field] = cleaned
                 next[row].failure = nil
                 wrote = true
@@ -588,17 +593,57 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         guard !cells.isEmpty else { return }
         cleaning.formUnion(cells)
         defer { cleaning.subtract(cells) }
+        // Every row is asked about at once, so a whole album is cleaned up in the few calls of an album add.
+        let asked = Set(cells.compactMap(\.row)).sorted().filter { rows.indices.contains($0) }
+        let ids = asked.map { rows[$0].id }
+        let typed = asked.map { TagSuggest.Typed(title: rows[$0].values[.title] ?? "", artist: rows[$0].values[.artist], file: rows[$0].url) }
+        let answers = await TagSuggest.cleaned(typed)
         var pairs: [(TagCell, String)] = []
-        for row in Set(cells.compactMap(\.row)).sorted() where rows.indices.contains(row) {
-            let id = rows[row].id
-            guard let names = await TagSuggest.cleaned(title: rows[row].values[.title] ?? "", artist: rows[row].values[.artist], file: rows[row].url),
-                  let now = rows.firstIndex(where: { $0.id == id })
-            else { continue }
+        for (place, row) in asked.enumerated() {
+            guard let names = answers[place], let now = rows.firstIndex(where: { $0.id == ids[place] }) else { continue }
             for field in fields where cells.contains(TagCell(row: row, field: field)) {
                 if let text = field == .title ? names.title : names.artist, !text.isEmpty { pairs.append((TagCell(row: now, field: field), text)) }
             }
         }
-        set(pairs)
+        set(pairs, cleanup: true)
+        log("tag table: a cleanup of \(cells.count) cell\(cells.count == 1 ? "" : "s") answered for \(pairs.count)")
+    }
+
+    /// The value that a cleanup replaced in the cell, while the cell holds another one. A field of the album's
+    /// fields has one when the cleanup replaced the same value in every row that it changed.
+    func cleanedOriginal(_ cell: TagCell) -> String? {
+        guard let row = cell.row else {
+            let originals = Set(rows.indices.compactMap { cleanedOriginal(TagCell(row: $0, field: cell.field)) })
+            return originals.count == 1 ? originals.first : nil
+        }
+        guard rows.indices.contains(row), let original = rows[row].cleanedFrom[cell.field] else { return nil }
+        return TagEdit.clean(original) == TagEdit.clean(rows[row].value(cell.field)) ? nil : original
+    }
+
+    /// The cells of the rows whose value a cleanup replaced, among `cells`. A cell of the album's fields stands for
+    /// that field in every row.
+    func cleanedCells(_ cells: [TagCell]) -> [TagCell] {
+        cells.flatMap { cell in cell.row == nil ? rows.indices.map { TagCell(row: $0, field: cell.field) } : [cell] }
+            .filter { cleanedOriginal($0) != nil && editable($0) }
+    }
+
+    /// Puts back the values that a cleanup replaced in the cells, as one step that ⌘Z takes back.
+    func restoreCleaned(_ cells: [TagCell]) {
+        var next = rows
+        var restored = 0
+        for cell in cleanedCells(cells) {
+            guard let row = cell.row, next.indices.contains(row), next[row].editable, let original = next[row].cleanedFrom[cell.field] else { continue }
+            next[row].values[cell.field] = original
+            next[row].cleanedFrom[cell.field] = nil
+            next[row].failure = nil
+            restored += 1
+        }
+        guard restored > 0 else { return }
+        if let editing, cells.contains(editing) { cancelEdit() }
+        remember()
+        rows = next
+        onChange()
+        log("tag table: put back \(restored) value\(restored == 1 ? "" : "s") from before a cleanup")
     }
 
     private func remember() {
@@ -974,6 +1019,7 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         for field in TagField.allCases where old.changed(field) { row.values[field] = old.value(field) }
         if old.shelfChanged { row.shelf = old.shelf }
         row.suggestion = old.suggestion
+        row.cleanedFrom = old.cleanedFrom
         rows[index] = row
     }
 
@@ -1005,6 +1051,10 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         let activeID = active?.row.flatMap { rows.indices.contains($0) ? rows[$0].id : nil }
         let field = active?.field
         let ids = Set(selection.compactMap { cell in cell.row.flatMap { rows.indices.contains($0) ? "\(rows[$0].id)|\(cell.field.rawValue)" : nil } })
+        // The rows that stay keep the values that a cleanup replaced in them.
+        let originals = Dictionary(rows.map { ($0.id, $0.cleanedFrom) }) { first, _ in first }
+        var next = next
+        for index in next.indices where next[index].cleanedFrom.isEmpty { next[index].cleanedFrom = originals[next[index].id] ?? [:] }
         rows = next
         selection = Set(rows.indices.flatMap { row in columns.compactMap { ids.contains("\(rows[row].id)|\($0.rawValue)") ? TagCell(row: row, field: $0) : nil } })
         if let activeID, let row = rows.firstIndex(where: { $0.id == activeID }), let field {

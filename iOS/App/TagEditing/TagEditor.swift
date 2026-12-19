@@ -634,28 +634,46 @@ final class TagEditor: Identifiable {
     /// The fields that the toolbar's magic button cleans up: the titles of an album's songs, or a song's title and artist.
     var cleanedFields: [TagField] { isAlbum ? [.title] : [.title, .artist] }
 
-    /// Cleans up `fields` of the rows with the language model, from the title and the artist that each row holds. The
-    /// rows that the model answers for change in one step that Undo takes back.
+    /// Cleans up `fields` of the rows with the language model, from the title and the artist that each row holds. Every
+    /// row is asked about at once, so a whole album is cleaned up in the few calls of an album add. The rows that the
+    /// model answers for change in one step that Undo takes back, and each changed field keeps its text from before,
+    /// which the sheet shows under it with a button that puts it back.
     func clean(_ fields: [TagField], rows ids: [String]) async {
         let ids = ids.filter { id in draft.rows.contains { $0.id == id && $0.editable } }
         let cells = ids.flatMap { id in fields.map { TagCell(row: id, field: $0) } }.filter { !cleaning.contains($0) }
         guard !cells.isEmpty else { return }
         cleaning.formUnion(cells)
         defer { cleaning.subtract(cells) }
+        let asked = Set(cells.map(\.row)).sorted(by: { a, b in (draft.index(of: a) ?? 0) < (draft.index(of: b) ?? 0) }).compactMap { id in
+            draft.rows.first(where: { $0.id == id }).map { row in
+                (id: id, typed: TagSuggest.Typed(title: row[.title], artist: row[.artist], file: songs.first(where: { $0.id == id }).flatMap { backend.file(of: $0) }))
+            }
+        }
+        let answers = await TagSuggest.cleaned(asked.map(\.typed))
         var values: [(row: String, field: TagField, text: String)] = []
-        for id in Set(cells.map(\.row)).sorted(by: { a, b in (draft.index(of: a) ?? 0) < (draft.index(of: b) ?? 0) }) {
-            guard let row = draft.rows.first(where: { $0.id == id }), let song = songs.first(where: { $0.id == id }) else { continue }
-            let file = backend.file(of: song)
-            guard let names = await TagSuggest.cleaned(title: row[.title], artist: row[.artist], file: file) else { continue }
-            for field in fields where cells.contains(TagCell(row: id, field: field)) {
+        for (song, names) in zip(asked, answers) {
+            guard let names else { continue }
+            for field in fields where cells.contains(TagCell(row: song.id, field: field)) {
                 let text = field == .title ? names.title : names.artist
-                if let text, !text.isEmpty { values.append((id, field, text)) }
+                if let text, !text.isEmpty { values.append((song.id, field, text)) }
             }
         }
         let before = draft.rows
-        draft.set(values)
+        draft.clean(values)
         Haptics.tap()
-        if draft.rows == before { log.info("tags: the language model left the fields as they were") }
+        let changed = zip(before, draft.rows).filter { $0 != $1 }.count
+        log.info("tags: a cleanup of \(asked.count, privacy: .public) songs changed \(changed, privacy: .public)")
+    }
+
+    /// The text that a cleanup replaced in a field, while the field holds other text.
+    func cleanedOriginal(_ field: TagField, row id: String) -> String? {
+        draft.cleanedOriginal(TagCell(row: id, field: field))
+    }
+
+    /// Puts back the text that a cleanup replaced in a field.
+    func restoreCleaned(_ field: TagField, row id: String) {
+        draft.restoreCleaned(TagCell(row: id, field: field))
+        Haptics.tick()
     }
 
     func save() async {

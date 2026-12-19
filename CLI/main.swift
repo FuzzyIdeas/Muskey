@@ -60,6 +60,8 @@ Tags:
                          List the link downloads that wait for Keep, keep them in the library or remove them
   muskey duplicates [--json]
                          List the songs that the music folders hold more than once
+  muskey language-model [--provider gemini|openai] [--model NAME] [--key-stdin] [--check]
+                         Show or set up the language model that cleans up titles and artists
 
 Debug logs:
   muskey logs persist on|off|status
@@ -305,6 +307,10 @@ if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "downloads" {
 // And `muskey duplicates`.
 if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "duplicates" {
     DuplicatesCommand.run(Array(CommandLine.arguments.dropFirst(2)))
+}
+// And `muskey language-model`.
+if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "language-model" {
+    LanguageModelCommand.run(Array(CommandLine.arguments.dropFirst(2)))
 }
 
 var options = parse(Array(CommandLine.arguments.dropFirst()))

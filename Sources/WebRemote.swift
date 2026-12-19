@@ -253,8 +253,8 @@ struct WebNotes: Encodable {
         "magnifyingglass", "person.fill", "square.stack", "arrow.up.right", "line.3.horizontal", "photo", "square.dashed",
         // The features of Noiseblend integration in Settings.
         "metronome", "tag", "calendar", "guitars", "arrow.up.right.square", "person.crop.square",
-        // The wand of the tag editor that cleans up titles and artists.
-        "wand.and.sparkles",
+        // The wand of the tag editor that cleans up titles and artists, and the arrow that puts back what it replaced.
+        "wand.and.sparkles", "arrow.uturn.backward",
         // The key's menu on the ring.
         "arrow.up", "arrow.down", "arrow.left.arrow.right",
         // Sync from YouTube Playlist, and its row in the card of the Mac's long operations, with Keep in the Stop menu.
@@ -794,11 +794,12 @@ struct WebNotes: Encodable {
         case "api/tags" where request.method == "POST" && id == "undo":
             return json(await shared.undoTags())
         case "api/tags" where reads && id == "clean":
-            // Whether the wands of the tag editor show: the on-device language model can be asked.
+            // Whether the wands of the tag editor show. Without a language model in Settings, they clean up with rules.
             return json(WebCleaned(available: TagSuggest.canClean))
         case "api/tags" where request.method == "POST" && id == "clean":
             // `{title, artist, song}`: the title and the artist that the language model reads from the typed ones, or
-            // from the song's file name when the title is empty.
+            // from the song's file name when the title is empty. `{songs: [{title, artist, song}]}` asks about several
+            // songs at once and answers with `songs`, an answer or null for each.
             guard let body = try? JSONDecoder().decode(WebClean.self, from: request.body) else { return .text("Unreadable request", status: 400) }
             return json(await shared.cleanTags(body))
         case "api/tags" where reads && id == "suggest":
@@ -1762,18 +1763,31 @@ struct WebNotes: Encodable {
         var title: String?
         var artist: String?
         var song: String?
+        /// Several songs to clean up at once, for the wand of an album's list.
+        var songs: [WebClean]?
     }
 
     struct WebCleaned: Encodable {
+        struct Song: Encodable {
+            var title: String
+            var artist: String?
+        }
+
         var available: Bool
         var title: String?
         var artist: String?
+        var songs: [Song?]?
     }
 
     func cleanTags(_ body: WebClean) async -> WebCleaned {
-        let file = if let song = body.song { await tagFiles([song])[song] } else { URL?.none }
-        let names = await TagSuggest.cleaned(title: body.title ?? "", artist: body.artist, file: file)
-        return WebCleaned(available: TagSuggest.canClean, title: names?.title, artist: names?.artist)
+        let asked = body.songs ?? [body]
+        let ids = asked.compactMap(\.song)
+        let files = ids.isEmpty ? [:] : await tagFiles(ids)
+        let answers = await TagSuggest.cleaned(asked.map { TagSuggest.Typed(title: $0.title ?? "", artist: $0.artist, file: $0.song.flatMap { files[$0] }) })
+        guard body.songs == nil else {
+            return WebCleaned(available: TagSuggest.canClean, songs: answers.map { $0.map { WebCleaned.Song(title: $0.title, artist: $0.artist) } })
+        }
+        return WebCleaned(available: TagSuggest.canClean, title: answers.first??.title, artist: answers.first??.artist)
     }
 
     struct WebSuggestion: Encodable {

@@ -355,6 +355,11 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "CLIService")
             log.info("cli: duplicates")
             Task { @MainActor in await DuplicatesModel.shared.run(request, job) }
             return job.response
+        case .languageModel:
+            let job = CLIJob()
+            jobs[job.id] = job
+            Task { @MainActor in await Self.languageModel(request.languageModel ?? CLILanguageModel(), job) }
+            return job.response
         case .tags:
             let job = CLIJob()
             jobs[job.id] = job
@@ -374,6 +379,58 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "CLIService")
             writer.write(request, job: job)
             return job.response
         }
+    }
+
+    /// `muskey language-model`: sets up the language model that Settings > Library shows, or prints how it is set up,
+    /// and with `check` the models that the server lists. The key is saved in the Keychain and never logged or printed.
+    private static func languageModel(_ options: CLILanguageModel, _ job: CLIJob) async {
+        let settings = LanguageSettings.shared
+        var provider: LanguageEndpoint.Provider?
+        if let name = options.provider {
+            guard let found = LanguageEndpoint.Provider(name: name) else { return job.fail("Unknown provider \(name): use gemini or openai") }
+            provider = found
+        }
+        if let server = options.server, !server.isEmpty, LanguageEndpoint.normalized(server) == nil {
+            return job.fail("\(server) is not the URL of a server")
+        }
+        if provider != nil || options.server != nil || options.model != nil || options.key != nil {
+            settings.apply(provider: provider, server: options.server, model: options.model, key: options.key)
+        }
+        log.info("cli: language model, \(settings.described, privacy: .public)")
+        var models: [String]?
+        var failure: LanguageEndpoint.Failure?
+        if options.check {
+            job.step = "Asking \(settings.provider.name) for its models"
+            do {
+                models = try await settings.endpoint.models()
+            } catch {
+                failure = error as? LanguageEndpoint.Failure ?? .unreachable(error.localizedDescription)
+                log.notice("cli: language model check: \(failure?.detail ?? "", privacy: .public)")
+            }
+        }
+        if options.json {
+            struct Answer: Encodable {
+                var provider: String
+                var server: String?
+                var model: String
+                var key: Bool
+                var ready: Bool
+                var models: [String]?
+                var error: String?
+            }
+            let answer = Answer(provider: settings.provider.rawValue, server: settings.provider == .openAI ? settings.server : nil, model: settings.model,
+                                key: !settings.key.isEmpty, ready: settings.endpoint.ready, models: models, error: failure?.text)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            return job.finish((try? encoder.encode(answer)).map { String(decoding: $0, as: UTF8.self) })
+        }
+        if let failure { return job.fail("\(settings.described). \(failure.text)") }
+        var lines = [settings.described]
+        if let models {
+            lines.append("Connected, \(models.count) model\(models.count == 1 ? "" : "s")")
+            lines += models.map { "  \($0)\($0 == settings.model ? " (picked)" : "")" }
+        }
+        job.finish(lines.joined(separator: "\n"))
     }
 
     /// `muskey --add`: Add Album for each link, the same as ⌘↩ in Open URL, into the synced folder or into the folder of

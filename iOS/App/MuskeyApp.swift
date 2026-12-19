@@ -14,6 +14,10 @@ struct MuskeyApp: App {
                 // A link that the Share sheet couldn't open the app with waits in the App Group.
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                     AppModel.shared.takeSharedLink()
+                    #if !APPSTORE
+                        // A setup of the language model copied into the app's container from a Mac.
+                        LanguageSettings.shared.importIfThere()
+                    #endif
                 }
         }
         .commands { ControlsCommands() }
@@ -28,6 +32,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             QuietTextInput.install()
             ArtistCompletion.install()
             Services.start()
+            #if !APPSTORE
+                LanguageSettings.shared.importIfThere()
+            #endif
         }
         Task.detached(priority: .utility) { LocalFolder.emptyTrash() }
         // Songs stored twice in the Muskey folder, from before the sync cloned them, take the space of one file.

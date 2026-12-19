@@ -573,7 +573,7 @@ struct TagSheetView: View {
         case .fileName: "From the file name"
         case .page: "From the web page"
         case .noiseblend: "From Noiseblend"
-        case .model: "From Apple Intelligence"
+        case .model: "From the language model"
         case .cleaned: "From the cleaned title"
         }
     }
@@ -618,9 +618,18 @@ struct TagSheetView: View {
             }
             .overlay(alignment: .trailing) {
                 if magic {
-                    TagSheetWand(label: "Clean up the \(cell.field.title.lowercased()) with Apple Intelligence (⌘Z to undo)", working: table.cleaning.contains { $0.field == cell.field && (cell.row == nil || $0.row == cell.row) },
-                                 palette: palette) { [table] in Task { await table.clean([cell.field], rows: cell.row.map { [$0] }) } }
+                    // After a cleanup changed the field, an arrow takes the wand's place and puts back the value from
+                    // before, which the field shows at its end.
+                    if let original = table.cleanedOriginal(cell), !table.cleaning.contains(where: { $0.field == cell.field }) {
+                        TagSheetWand(label: TagGrid.restoreHelp(cell.field, original), symbol: "arrow.uturn.backward", palette: palette) { [table] in
+                            table.restoreCleaned([cell])
+                        }
                         .padding(.trailing, end + 2)
+                    } else {
+                        TagSheetWand(label: "Clean up the \(cell.field.title.lowercased()) (⌘Z to undo)", working: table.cleaning.contains { $0.field == cell.field && (cell.row == nil || $0.row == cell.row) },
+                                     palette: palette) { [table] in Task { await table.clean([cell.field], rows: cell.row.map { [$0] }) } }
+                            .padding(.trailing, end + 2)
+                    }
                 }
             }
             .overlay(alignment: .trailing) { yearChevron(cell) }
@@ -1029,6 +1038,8 @@ struct TagSheetWand: View {
 
     let label: String
     var working = false
+    /// The wand, or the arrow that puts back what a cleanup replaced.
+    var symbol = "wand.and.sparkles"
     let palette: Palette
     var size: CGFloat = 11
     let action: () -> Void
@@ -1039,7 +1050,7 @@ struct TagSheetWand: View {
                 if working {
                     ProgressView().controlSize(.mini)
                 } else {
-                    Image(systemName: "wand.and.sparkles")
+                    Image(systemName: symbol)
                         .font(.system(size: size, weight: .medium))
                         .foregroundStyle(palette.muted)
                 }

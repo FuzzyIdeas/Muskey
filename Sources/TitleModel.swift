@@ -1,27 +1,24 @@
 import Foundation
 import os
-#if canImport(FoundationModels)
-    import FoundationModels
-#endif
 #if os(macOS)
     import Security
 #endif
 
 private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "TitleModel")
 
-/// The artist and the title of a downloaded video, read from the video's title by Apple's on-device language model, the
-/// same on the Mac and on the iPhone. Whoever uploads a video writes its title in any order and with any decoration, and
-/// the rules of `AlbumNames.song` read some titles wrong: a backing track whose title only names a style and a key comes
-/// out with that style as its artist, and a channel that writes the song before the artist swaps the two.
+/// The artist and the title of a downloaded video, read from the video's title by the language model that Settings sets
+/// up (`LanguageEndpoint`), the same on the Mac and on the iPhone. Whoever uploads a video writes its title in any order
+/// and with any decoration, and the rules of `AlbumNames.song` read some titles wrong: a backing track whose title only
+/// names a style and a key comes out with that style as its artist, and a channel that writes the song before the artist
+/// swaps the two.
 ///
 /// A backing track or a beat is named by its title, cleaned of its key, its tempo, its tags and the artist that it
-/// imitates. The model only picks its name when the cleaned title has more than one part, for all such tracks of an
-/// album in one call. A song is asked about on its own, since the model copies the shape of one answer into the next
-/// ones when it names several songs at once. An answer is used only when its artist and its title are made of the words
-/// of the video's title, its channel and the names that the site gives, so the model can fix the order and the capitals
-/// of a name but never invent one. Without the model, when it doesn't answer within a few seconds, or when the answer
-/// has other words, the rules name the song as before. Answers are kept in `Caches/Muskey/title-names-2.json`, so a
-/// video is asked about once.
+/// imitates. The model only picks its name when the cleaned title has more than one part. Songs are asked about ten at a
+/// time and backing tracks twenty at a time, and a long album runs a few calls at once. An answer is used only when its
+/// artist and its title are made of the words of the video's title, its channel and the names that the site gives, so
+/// the model can fix the order and the capitals of a name but never invent one. Without a language model, when it
+/// doesn't answer in time, or when the answer has other words, the rules name the song as before. Answers are kept in
+/// `Caches/Muskey/title-names-3.json`, so a video is asked about once.
 enum TitleModel {
     /// What a site says about a video.
     struct Video: Hashable, Codable, Sendable {
@@ -80,6 +77,16 @@ enum TitleModel {
             case .names, .rejected: true
             case .unavailable, .timedOut, .failed: false
             }
+        }
+
+        var unavailable: Bool {
+            if case .unavailable = self { return true }
+            return false
+        }
+
+        var timedOut: Bool {
+            if case .timedOut = self { return true }
+            return false
         }
     }
 
@@ -428,15 +435,21 @@ enum TitleModel {
 
     // MARK: Asking
 
-    /// Seconds that a song waits for an answer.
-    static let wait: Double = 6
+    /// Seconds that a call about one video waits for an answer. A call about several videos waits a little longer for
+    /// each of the others.
+    static let wait: Double = 12
     /// Backing tracks whose names the model picks in one call.
     static let picksPerCall = 20
-    /// Songs named in one call. A list of songs comes back with the shape of one answer copied into the next ones, as
-    /// the whole title as the song's name or the channel as every artist, so each song is asked about on its own.
-    static let songsPerCall = 1
-    /// Self-tests and unit tests name their songs with the rules, so that their results don't depend on the models of
-    /// the device that runs them, and they leave the kept answers alone.
+    /// Songs named in one call.
+    static let songsPerCall = 10
+    /// Calls that run at the same time for a long album.
+    static let parallelCalls = 4
+
+    /// The seconds that a call about `count` videos waits.
+    static func seconds(for count: Int) -> Double { wait + 0.5 * Double(max(0, count - 1)) }
+
+    /// Self-tests and unit tests name their songs with the rules, so that their results don't depend on the language
+    /// model that the device is set up with, and they leave the kept answers alone.
     static let off: Bool = {
         let arguments = ProcessInfo.processInfo.arguments.dropFirst()
         return ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -459,14 +472,20 @@ enum TitleModel {
         }
     }
 
-    /// The on-device model can be asked now.
-    static var available: Bool { !off && Models.available(device: true) }
+    /// A language model is set up.
+    static var available: Bool { !off && LanguageEndpoint.current != nil }
 
-    /// The names for a song in the tag editor's suggestions: an answer kept from before, or the model's. Songs are asked
-    /// about one at a time, so a list of downloads takes turns instead of asking about every song at once.
+    /// The names for a song in the tag editor's suggestions: an answer that the model set up now gave before, or its
+    /// answer now. Songs are asked about one at a time, so a list of downloads takes turns instead of asking about every
+    /// song at once.
     static func suggestion(for video: Video) async -> Names? {
         guard !off, way(video) != .notAsked else { return nil }
-        return await Turns.shared.run { await names(for: video) }
+        return await Turns.shared.run {
+            guard way(video) != .cleaned else { return cleanedNames(video) }
+            let outcome = await Asker.shared.outcomes(for: [video], seconds: wait, currentModel: true)[0]
+            await Asker.shared.save()
+            return outcome.names ?? (way(video) == .picked ? cleanedNames(video) : nil)
+        }
     }
 
     /// Questions that wait for the one before them to finish.
@@ -485,13 +504,14 @@ enum TitleModel {
         }
     }
 
-    /// The names for the videos of an album within `budget` seconds for all of them: the backing tracks whose names the
-    /// model picks in a few calls, then the songs one at a time. A song without an answer by then keeps the rules'
-    /// names, so a long playlist starts downloading after a short wait, and a backing track takes the first part of its
-    /// cleaned title. The album stops asking once the model can't be asked or two questions took too long. Answers
-    /// kept from before always count, and without `asking` they are the only ones: an add that goes on from one that
-    /// stopped names its songs as that one did, so the songs that it wrote are found again.
-    static func names(for videos: [Video], budget: Double? = nil, asking: Bool = true) async -> [Names?] {
+    /// The names for the videos of an album within `budget` seconds for all of them, asked about in calls of several
+    /// videos, a few calls at once. A song without an answer by then keeps the rules' names, so a long playlist starts
+    /// downloading after a short wait, and a backing track takes the first part of its cleaned title. The album stops
+    /// asking once the model can't be asked or two calls took too long. Answers kept from before always count, and
+    /// without `asking` they are the only ones: an add that goes on from one that stopped names its songs as that one
+    /// did, so the songs that it wrote are found again. With `currentModel`, only the answers of the model set up now
+    /// count, for the tag editor's cleanup after another model was picked.
+    static func names(for videos: [Video], budget: Double? = nil, asking: Bool = true, currentModel: Bool = false) async -> [Names?] {
         var answers = [Names?](repeating: nil, count: videos.count)
         guard !off else { return answers }
         var picks: [Int] = []
@@ -502,7 +522,7 @@ enum TitleModel {
             case .notAsked: break
             case .cleaned: answers[index] = cleanedNames(video)
             case .picked, .song:
-                if let kept = await Asker.shared.keptNames(for: video) {
+                if let kept = await Asker.shared.keptNames(for: video, currentModel: currentModel) {
                     answers[index] = kept
                 } else if way == .picked {
                     picks.append(index)
@@ -513,23 +533,37 @@ enum TitleModel {
         }
         if asking, !(picks.isEmpty && songs.isEmpty), await Asker.shared.canAsk() {
             let started = Date()
-            let deadline = started.addingTimeInterval(budget ?? min(30, 5 + 2 * Double(songs.count) + 0.5 * Double(picks.count)))
+            let deadline = started.addingTimeInterval(budget ?? min(40, 10 + 0.5 * Double(songs.count + picks.count)))
             let calls = chunks(picks, picksPerCall) + chunks(songs, songsPerCall)
-            var slow = 0
-            for call in calls {
-                let left = deadline.timeIntervalSinceNow
-                guard left > 1 else { break }
-                let outcomes = await Asker.shared.outcomes(for: call.map { videos[$0] }, seconds: min(wait + 0.5 * Double(call.count - 1), left))
-                for (index, outcome) in zip(call, outcomes) { answers[index] = outcome.names }
-                if outcomes.contains(where: { if case .unavailable = $0 { true } else { false } }) { break }
-                if outcomes.contains(where: { if case .timedOut = $0 { true } else { false } }) {
-                    slow += 1
-                    if slow >= 2 { break }
+            var made = 0
+            await withTaskGroup(of: (call: [Int], outcomes: [Outcome]).self) { group in
+                var next = 0
+                var slow = 0
+                var stop = false
+                func start() {
+                    guard !stop, next < calls.count else { return }
+                    let left = deadline.timeIntervalSinceNow
+                    guard left > 1 else { return stop = true }
+                    let call = calls[next]
+                    next += 1
+                    let questions = call.map { videos[$0] }
+                    group.addTask { (call, await Asker.shared.outcomes(for: questions, seconds: min(seconds(for: call.count), left), currentModel: currentModel)) }
+                }
+                for _ in 0 ..< parallelCalls { start() }
+                for await (call, outcomes) in group {
+                    made += 1
+                    for (index, outcome) in zip(call, outcomes) { answers[index] = outcome.names }
+                    if outcomes.contains(where: \.unavailable) { stop = true }
+                    if outcomes.contains(where: \.timedOut) {
+                        slow += 1
+                        if slow >= 2 { stop = true }
+                    }
+                    start()
                 }
             }
             await Asker.shared.save()
             let named = (picks + songs).filter { answers[$0] != nil }.count
-            log.info("\(String(format: "the language model named %d of %d songs in %d calls, %.1f s", named, picks.count + songs.count, calls.count, Date().timeIntervalSince(started)), privacy: .public)")
+            log.info("\(String(format: "the language model named %d of %d songs in %d calls, %.1f s", named, picks.count + songs.count, made, Date().timeIntervalSince(started)), privacy: .public)")
         }
         for index in picks where answers[index] == nil { answers[index] = cleanedNames(videos[index]) }
         return answers
@@ -539,9 +573,9 @@ enum TitleModel {
         stride(from: 0, to: items.count, by: max(1, size)).map { Array(items[$0 ..< min($0 + max(1, size), items.count)]) }
     }
 
-    /// Asks about videos without the kept answers and without keeping any, for the self-test, the same way an album is
-    /// asked about.
-    static func ask(_ videos: [Video]) async -> [Outcome] {
+    /// Asks about videos without the kept answers and without keeping any, for the self-test, in the same calls as an
+    /// album, of the endpoint that Settings sets up or of `endpoint`.
+    static func ask(_ videos: [Video], endpoint given: LanguageEndpoint? = nil) async -> [Outcome] {
         var outcomes = [Outcome](repeating: .rejected("the site names the track and the artist, the model isn't asked"), count: videos.count)
         var picks: [Int] = []
         var songs: [Int] = []
@@ -553,17 +587,28 @@ enum TitleModel {
             case .song: songs.append(index)
             }
         }
-        for call in chunks(picks, picksPerCall) + chunks(songs, songsPerCall) {
-            let batch = await Models.ask(call.map { videos[$0] }, seconds: wait + 0.5 * Double(call.count - 1), device: true)
-            for (index, outcome) in zip(call, batch.outcomes) { outcomes[index] = outcome }
+        guard let endpoint = given ?? LanguageEndpoint.current else {
+            for index in picks + songs { outcomes[index] = .unavailable("no language model is set up") }
+            return outcomes
+        }
+        await withTaskGroup(of: (call: [Int], outcomes: [Outcome]).self) { group in
+            for call in chunks(picks, picksPerCall) + chunks(songs, songsPerCall) {
+                let questions = call.map { videos[$0] }
+                group.addTask { (call, await Models.ask(questions, seconds: seconds(for: call.count), endpoint: endpoint).outcomes) }
+            }
+            for await (call, answers) in group {
+                for (index, outcome) in zip(call, answers) { outcomes[index] = outcome }
+            }
         }
         return outcomes
     }
 
-    /// The model that can be asked, for the self-test.
-    static func describeModels() -> String { Models.describe() }
+    /// The language model that is asked, for the self-test.
+    static func describeModels(_ endpoint: LanguageEndpoint? = nil) -> String {
+        (endpoint ?? LanguageEndpoint.current)?.summary ?? "no language model is set up"
+    }
 
-    /// The answers kept, the questions that run, and the model paused after an error.
+    /// The answers kept, the questions that run, and the endpoints paused after an error.
     private actor Asker {
         static let shared = Asker()
 
@@ -574,33 +619,41 @@ enum TitleModel {
         }
 
         private static let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "Muskey")
-        /// Answers to the prompts before the current ones stay in the file before this one, which is deleted.
-        private static let file = folder.appending(path: "title-names-2.json")
+        /// Answers to the prompts before the current ones stay in the files before this one, which are deleted.
+        private static let file = folder.appending(path: "title-names-3.json")
         private static let limit = 5000
         private var kept: [String: Kept]?
         private var changed = false
         private var running: [String: Task<Outcome, Never>] = [:]
-        /// The model is asked again after this date, after it was busy, slow or not ready.
-        private var devicePaused = Date.distantPast
+        /// An endpoint is asked again after its date, after it refused the key, was busy, slow or not reachable. A
+        /// change in Settings makes another endpoint, which isn't paused.
+        private var paused: [String: Date] = [:]
 
-        func canAsk() -> Bool {
-            Models.available(device: devicePaused < Date())
+        /// The endpoint that can be asked now.
+        private func endpoint() -> LanguageEndpoint? {
+            guard let endpoint = LanguageEndpoint.current else { return nil }
+            return (paused[endpoint.identity] ?? .distantPast) < Date() ? endpoint : nil
         }
 
-        /// The answer kept for a video, nil when it wasn't asked about or the answer was rejected.
-        func keptNames(for video: Video) -> Names? {
+        func canAsk() -> Bool { endpoint() != nil }
+
+        /// The answer kept for a video, nil when it wasn't asked about or the answer was rejected. With
+        /// `currentModel`, only an answer of the model set up now.
+        func keptNames(for video: Video, currentModel: Bool = false) -> Names? {
             if kept == nil { kept = Self.load() }
-            return kept?[video.key]?.names
+            guard let names = kept?[video.key]?.names else { return nil }
+            return !currentModel || names.model == LanguageEndpoint.current?.model ? names : nil
         }
 
         /// The outcomes for videos of one way, asked about in one call, with the answers kept from before and the
         /// questions about the same videos that run already.
-        func outcomes(for videos: [Video], seconds: Double) async -> [Outcome] {
+        func outcomes(for videos: [Video], seconds: Double, currentModel: Bool = false) async -> [Outcome] {
             if kept == nil { kept = Self.load() }
+            let model = LanguageEndpoint.current?.model
             var outcomes = [Outcome?](repeating: nil, count: videos.count)
             var asked: [Int] = []
             for (index, video) in videos.enumerated() {
-                if let found = kept?[video.key] {
+                if let found = kept?[video.key], !currentModel || found.names == nil || found.names?.model == model {
                     outcomes[index] = found.names.map(Outcome.names) ?? .rejected("rejected before")
                 } else if let task = running[video.key] {
                     outcomes[index] = await task.value
@@ -608,28 +661,31 @@ enum TitleModel {
                     asked.append(index)
                 }
             }
-            if !asked.isEmpty {
-                let questions = asked.map { videos[$0] }
-                let device = devicePaused < Date()
-                let batch = Task.detached(priority: .utility) { await Models.ask(questions, seconds: seconds, device: device) }
-                for (place, video) in questions.enumerated() { running[video.key] = Task { await batch.value.outcomes[place] } }
-                let result = await batch.value
-                for video in questions { running[video.key] = nil }
-                if let pause = result.devicePause { devicePaused = Date().addingTimeInterval(pause) }
-                for (place, index) in asked.enumerated() {
-                    let outcome = result.outcomes[place]
-                    switch outcome {
-                    case let .rejected(reason): log.info("the language model's answer was rejected: \(reason, privacy: .public)")
-                    case let .failed(reason): log.error("the language model failed: \(reason, privacy: .public)")
-                    case let .timedOut(model): log.notice("\(model, privacy: .public) didn't answer in time")
-                    default: break
-                    }
-                    if outcome.kept {
-                        kept?[questions[place].key] = Kept(names: outcome.names, date: Date())
-                        changed = true
-                    }
-                    outcomes[index] = outcome
+            guard !asked.isEmpty else { return outcomes.map { $0 ?? .failed("not asked") } }
+            guard let endpoint = endpoint() else {
+                let reason = LanguageEndpoint.current == nil ? "no language model is set up" : "the language model is paused after an error"
+                for index in asked { outcomes[index] = .unavailable(reason) }
+                return outcomes.map { $0 ?? .failed("not asked") }
+            }
+            let questions = asked.map { videos[$0] }
+            let batch = Task.detached(priority: .utility) { await Models.ask(questions, seconds: seconds, endpoint: endpoint) }
+            for (place, video) in questions.enumerated() { running[video.key] = Task { await batch.value.outcomes[place] } }
+            let result = await batch.value
+            for video in questions { running[video.key] = nil }
+            if let pause = result.pause { paused[endpoint.identity] = Date().addingTimeInterval(pause) }
+            for (place, index) in asked.enumerated() {
+                let outcome = result.outcomes[place]
+                switch outcome {
+                case let .rejected(reason): log.info("the language model's answer was rejected: \(reason, privacy: .public)")
+                case let .failed(reason), let .unavailable(reason): log.error("the language model failed: \(reason, privacy: .public)")
+                case let .timedOut(model): log.notice("\(model, privacy: .public) didn't answer in time")
+                case .names: break
                 }
+                if outcome.kept {
+                    kept?[questions[place].key] = Kept(names: outcome.names, date: Date())
+                    changed = true
+                }
+                outcomes[index] = outcome
             }
             return outcomes.map { $0 ?? .failed("not asked") }
         }
@@ -647,7 +703,7 @@ enum TitleModel {
         }
 
         private static func load() -> [String: Kept] {
-            try? FileManager.default.removeItem(at: folder.appending(path: "title-names.json"))
+            for old in ["title-names.json", "title-names-2.json"] { try? FileManager.default.removeItem(at: folder.appending(path: old)) }
             return (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: Kept].self, from: $0) } ?? [:]
         }
     }
@@ -657,10 +713,10 @@ enum TitleModel {
 
 extension TitleModel {
     enum Models {
-        /// The outcomes of one call, by the place of each video, and how long to leave the model alone after an error.
+        /// The outcomes of one call, by the place of each video, and how long to leave the endpoint alone after an error.
         struct Batch: Sendable {
             var outcomes: [Outcome]
-            var devicePause: TimeInterval?
+            var pause: TimeInterval?
         }
 
         static let songInstructions = """
@@ -701,10 +757,12 @@ extension TitleModel {
         Channel: Ada Brook - Topic
 
         Example answer:
-        {"video": 1, "artist": "Ada Brook", "title": "Paper Moon"}
-        {"video": 2, "artist": "Ada Brook", "title": "Paper Moon (Attic Sessions)"}
-        {"video": 3, "artist": "Ada Brook", "title": "Paper Moon (feat. Tom Reyes)"}
+        {"songs": [
+        {"video": 1, "artist": "Ada Brook", "title": "Paper Moon"},
+        {"video": 2, "artist": "Ada Brook", "title": "Paper Moon (Attic Sessions)"},
+        {"video": 3, "artist": "Ada Brook", "title": "Paper Moon (feat. Tom Reyes)"},
         {"video": 4, "artist": "Ada Brook", "title": "Paper Moon (Remastered)"}
+        ]}
         """
 
         static let pickInstructions = """
@@ -727,10 +785,12 @@ extension TitleModel {
         Track 4: Smooth Funk - Groove
 
         Example answer:
-        {"track": 1, "name": "Night Drive"}
-        {"track": 2, "name": "Sunset"}
-        {"track": 3, "name": "Rainy Window"}
+        {"tracks": [
+        {"track": 1, "name": "Night Drive"},
+        {"track": 2, "name": "Sunset"},
+        {"track": 3, "name": "Rainy Window"},
         {"track": 4, "name": "Smooth Funk"}
+        ]}
         """
 
         static func songPrompt(_ videos: [Video]) -> String {
@@ -746,66 +806,75 @@ extension TitleModel {
             videos.enumerated().map { "Track \($0 + 1): \(cleaned($1).names.joined(separator: " - "))" }.joined(separator: "\n")
         }
 
-        static func available(device: Bool) -> Bool {
-            #if canImport(FoundationModels)
-                return device && SystemLanguageModel.default.availability == .available
-            #else
-                return false
-            #endif
+        static let songSchema = LanguageEndpoint.Schema(name: "songs", list("songs", of: [
+            "video": ["type": "integer", "description": "The number of the video"],
+            "artist": ["type": "string", "description": "The singer, the band or the performer, with words copied from the inputs"],
+            "title": ["type": "string", "description": "The song's name, with words copied from the video title"],
+        ]))
+
+        static let pickSchema = LanguageEndpoint.Schema(name: "tracks", list("tracks", of: [
+            "track": ["type": "integer", "description": "The number of the track"],
+            "name": ["type": "string", "description": "The track's name, with words copied from its title"],
+        ]))
+
+        /// The schema of an object that holds a list of objects with these fields, all of them required, as OpenAI's
+        /// strict schemas want them.
+        private static func list(_ name: String, of fields: [String: [String: String]]) -> [String: Any] {
+            let item: [String: Any] = ["type": "object", "properties": fields, "required": fields.keys.sorted(), "additionalProperties": false]
+            return ["type": "object", "properties": [name: ["type": "array", "items": item]], "required": [name], "additionalProperties": false]
         }
 
-        static func deviceName() -> String {
-            #if canImport(FoundationModels)
-                if #available(macOS 27, iOS 27, *) { return "on-device \(SystemLanguageModel.default.variant.displayName)" }
-            #endif
-            return "on-device"
+        struct SongList: Decodable {
+            struct Song: Decodable {
+                var video: Int
+                var artist: String
+                var title: String
+            }
+
+            var songs: [Song]
         }
 
-        static func describe() -> String {
-            #if canImport(FoundationModels)
-                let device = SystemLanguageModel.default.availability
-                return "\(deviceName()): \(device == .available ? "available" : "\(device)")"
-            #else
-                return "FoundationModels isn't part of this build"
-            #endif
+        struct NameList: Decodable {
+            struct Pick: Decodable {
+                var track: Int
+                var name: String
+            }
+
+            var tracks: [Pick]
         }
 
-        /// Asks the on-device model about videos of one way in one call: songs, or backing tracks whose names it picks.
-        /// A call that the model refuses is asked again in halves, so that one title doesn't leave the others without
-        /// an answer. A model that fails is paused for a while, so the next songs don't wait for it.
-        static func ask(_ videos: [Video], seconds: Double, device: Bool) async -> Batch {
-            #if canImport(FoundationModels)
-                guard !videos.isEmpty else { return Batch(outcomes: []) }
-                guard available(device: device) else {
-                    return Batch(outcomes: videos.map { _ in .unavailable("the on-device language model isn't available") })
+        /// Asks the language model about videos of one way in one call: songs, or backing tracks whose names it picks.
+        /// A call whose answer can't be read is asked again in halves, so that one title doesn't leave the others
+        /// without an answer. An endpoint that fails is paused for a while, so the next songs don't wait for it.
+        static func ask(_ videos: [Video], seconds: Double, endpoint: LanguageEndpoint) async -> Batch {
+            guard !videos.isEmpty else { return Batch(outcomes: []) }
+            let model = endpoint.model
+            guard seconds > 0.5 else { return Batch(outcomes: videos.map { _ in .timedOut(model) }) }
+            let deadline = Date().addingTimeInterval(seconds)
+            let picking = way(videos[0]) == .picked
+            switch await within(seconds + 0.5, { try await respond(videos, picking: picking, endpoint: endpoint, seconds: seconds) }) {
+            case let .success(guesses)?:
+                return Batch(outcomes: videos.indices.map { index in
+                    guard let guess = guesses[index] else { return .rejected("\(model) gave no answer about \(videos[index].title)") }
+                    return judge(guess, videos[index], model: model, picking: picking)
+                })
+            case nil:
+                // Left alone for half a minute, so the next song, or the same one when its download ends, doesn't wait
+                // again.
+                return Batch(outcomes: videos.map { _ in .timedOut(model) }, pause: 30)
+            case let .failure(error)?:
+                let failed = failure(error, model: model)
+                guard failed.split, videos.count > 1 else {
+                    return Batch(outcomes: videos.map { _ in failed.outcome }, pause: failed.pause)
                 }
-                let model = deviceName()
-                guard seconds > 0.5 else { return Batch(outcomes: videos.map { _ in .timedOut(model) }) }
-                let deadline = Date().addingTimeInterval(seconds)
-                let picking = way(videos[0]) == .picked
-                switch await within(seconds, { try await respond(videos, picking: picking) }) {
-                case let .success(guesses)?:
-                    return Batch(outcomes: videos.indices.map { index in
-                        guard let guess = guesses[index] else { return .rejected("\(model) gave no answer about \(videos[index].title)") }
-                        return judge(guess, videos[index], model: model, picking: picking)
-                    })
-                case nil:
-                    // Left alone for a minute, so the next song, or the same one when its download ends, doesn't wait
-                    // again.
-                    return Batch(outcomes: videos.map { _ in .timedOut(model) }, devicePause: 60)
-                case let .failure(error)?:
-                    let failed = failure(error, model: model)
-                    guard failed.split, videos.count > 1 else {
-                        return Batch(outcomes: videos.map { _ in failed.outcome }, devicePause: failed.pause)
-                    }
-                    let half = videos.count / 2
-                    let first = await ask(Array(videos[..<half]), seconds: deadline.timeIntervalSinceNow, device: true)
-                    let second = await ask(Array(videos[half...]), seconds: deadline.timeIntervalSinceNow, device: first.devicePause == nil)
-                    return Batch(outcomes: first.outcomes + second.outcomes, devicePause: first.devicePause ?? second.devicePause)
+                let half = videos.count / 2
+                let first = await ask(Array(videos[..<half]), seconds: deadline.timeIntervalSinceNow, endpoint: endpoint)
+                guard first.pause == nil else {
+                    return Batch(outcomes: first.outcomes + videos[half...].map { _ in .unavailable("\(model) is paused") }, pause: first.pause)
                 }
-            #else
-                return Batch(outcomes: videos.map { _ in .unavailable("FoundationModels isn't part of this build") })
-            #endif
+                let second = await ask(Array(videos[half...]), seconds: deadline.timeIntervalSinceNow, endpoint: endpoint)
+                return Batch(outcomes: first.outcomes + second.outcomes, pause: second.pause)
+            }
         }
 
         static func judge(_ guess: Guess, _ video: Video, model: String, picking: Bool) -> Outcome {
@@ -818,8 +887,8 @@ extension TitleModel {
             return .rejected("\(model) answered \(guess.artist) / \(guess.title)")
         }
 
-        /// The value of `work`, or nil once `seconds` pass first. The work is cancelled then but never waited for, since
-        /// a model that doesn't stop at once would hold the download for as long as it takes.
+        /// The value of `work`, or nil once `seconds` pass first. The work is cancelled then but never waited for, so a
+        /// server that keeps the connection open doesn't hold the download.
         static func within<T: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () async throws -> T) async -> Result<T, Error>? {
             await withCheckedContinuation { continuation in
                 let finished = OSAllocatedUnfairLock(initialState: false)
@@ -841,101 +910,49 @@ extension TitleModel {
             }
         }
 
-        #if canImport(FoundationModels)
-            @available(macOS 26.0, iOS 26.0, *)
-            @Generable(description: "The songs of the videos")
-            struct SongList {
-                @Guide(description: "One entry for each video of the input")
-                var songs: [SongGuess]
-            }
-
-            @available(macOS 26.0, iOS 26.0, *)
-            @Generable(description: "The song of one video")
-            struct SongGuess {
-                @Guide(description: "The number of the video")
-                var video: Int
-                @Guide(description: "The singer, the band or the performer, with words copied from the inputs")
-                var artist: String
-                @Guide(description: "The song's name, with words copied from the video title")
-                var title: String
-            }
-
-            @available(macOS 26.0, iOS 26.0, *)
-            @Generable(description: "The names of the tracks")
-            struct NameList {
-                @Guide(description: "One entry for each track of the input")
-                var tracks: [NamePick]
-            }
-
-            @available(macOS 26.0, iOS 26.0, *)
-            @Generable(description: "The name of one track")
-            struct NamePick {
-                @Guide(description: "The number of the track")
-                var track: Int
-                @Guide(description: "The track's name, with words copied from its title")
-                var name: String
-            }
-
-            /// The answers by the place of each video in `videos`. A number that the model gives twice keeps its last
-            /// answer, and a video without an answer has none.
-            @available(macOS 26.0, iOS 26.0, *)
-            static func respond(_ videos: [Video], picking: Bool) async throws -> [Int: Guess] {
-                let options = GenerationOptions(samplingMode: .greedy)
-                var guesses: [Int: Guess] = [:]
-                if picking {
-                    let session = LanguageModelSession(model: SystemLanguageModel.default, instructions: pickInstructions)
-                    let answer = try await session.respond(to: pickPrompt(videos), generating: NameList.self, options: options).content
-                    for pick in answer.tracks where videos.indices.contains(pick.track - 1) {
-                        guesses[pick.track - 1] = Guess(artist: "", title: pick.name, song: false)
-                    }
-                } else {
-                    let session = LanguageModelSession(model: SystemLanguageModel.default, instructions: songInstructions)
-                    let answer = try await session.respond(to: songPrompt(videos), generating: SongList.self, options: options).content
-                    for song in answer.songs where videos.indices.contains(song.video - 1) {
-                        let video = videos[song.video - 1]
-                        guesses[song.video - 1] = Guess(artist: unlabelled(song.artist, "artist", video), title: unlabelled(song.title, "title", video), song: true)
-                    }
+        /// The answers by the place of each video in `videos`. A number that the model gives twice keeps its last
+        /// answer, and a video without an answer has none.
+        static func respond(_ videos: [Video], picking: Bool, endpoint: LanguageEndpoint, seconds: Double) async throws -> [Int: Guess] {
+            var guesses: [Int: Guess] = [:]
+            if picking {
+                let answer = try await endpoint.respond(NameList.self, system: pickInstructions, prompt: pickPrompt(videos), schema: pickSchema,
+                                                        effort: .low, timeout: seconds)
+                for pick in answer.tracks where videos.indices.contains(pick.track - 1) {
+                    guesses[pick.track - 1] = Guess(artist: "", title: pick.name, song: false)
                 }
-                return guesses
+            } else {
+                let answer = try await endpoint.respond(SongList.self, system: songInstructions, prompt: songPrompt(videos), schema: songSchema,
+                                                        effort: .low, timeout: seconds)
+                for song in answer.songs where videos.indices.contains(song.video - 1) {
+                    let video = videos[song.video - 1]
+                    guesses[song.video - 1] = Guess(artist: unlabelled(song.artist, "artist", video), title: unlabelled(song.title, "title", video), song: true)
+                }
             }
-        #endif
+            return guesses
+        }
 
-        /// An answer without the name of its field in front, as in "artist Mira Vale", which the model writes at times.
+        /// An answer without the name of its field in front, as in "artist Mira Vale", which a small model writes at
+        /// times.
         static func unlabelled(_ text: String, _ field: String, _ video: Video) -> String {
             let text = text.trimmingCharacters(in: .whitespaces)
             guard text.lowercased().hasPrefix(field + " "), !words(video.title).contains(field) else { return text }
             return String(text.dropFirst(field.count + 1)).trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ":")))
         }
 
-        /// The outcome of an error, how long the model is left alone after it, and whether a call about several videos
-        /// is asked again in halves. A title that the model refuses is kept as rejected, so it isn't asked about again.
+        /// The outcome of an error, how long the endpoint is left alone after it, and whether a call about several
+        /// videos is asked again in halves. An endpoint that can't be asked stops an album from asking about the rest.
         static func failure(_ error: Error, model: String) -> (outcome: Outcome, pause: TimeInterval?, split: Bool) {
-            #if canImport(FoundationModels)
-                if let error = error as? LanguageModelSession.GenerationError {
-                    switch error {
-                    case .guardrailViolation: return (.rejected("\(model) refused: \(error.localizedDescription)"), nil, true)
-                    case .exceededContextWindowSize: return (.failed("\(model): the titles are too long"), nil, true)
-                    case .rateLimited: return (.failed("\(model) is busy"), 60, false)
-                    // The language may be the device's and not the title's, so the title is asked about again later.
-                    case .unsupportedLanguageOrLocale:
-                        return (.failed("\(model) doesn't support the language: \(error.localizedDescription)"), nil, false)
-                    default: break
-                    }
-                }
-                if #available(macOS 27, iOS 27, *) {
-                    if let error = error as? LanguageModelError {
-                        switch error {
-                        case .rateLimited: return (.failed("\(model) is busy"), 60, false)
-                        case .guardrailViolation, .refusal: return (.rejected("\(model) refused: \(error.localizedDescription)"), nil, true)
-                        case .unsupportedLanguageOrLocale:
-                            return (.failed("\(model) doesn't support the language: \(error.localizedDescription)"), nil, false)
-                        default: break
-                        }
-                    }
-                    if error is SystemLanguageModel.Error { return (.failed("\(model) isn't ready"), 300, false) }
-                }
-            #endif
-            return (.failed("\(model): \(error.localizedDescription)"), nil, false)
+            guard let failure = error as? LanguageEndpoint.Failure else {
+                return (.failed("\(model): \(error.localizedDescription)"), nil, false)
+            }
+            switch failure {
+            case .notSetUp: return (.unavailable("no language model is set up"), nil, false)
+            case .refused, .notFound: return (.unavailable("\(model): \(failure.detail)"), 600, false)
+            case .unreachable, .busy: return (.unavailable("\(model): \(failure.detail)"), 60, false)
+            case .timedOut: return (.timedOut(model), 30, false)
+            case let .status(code, _): return (.failed("\(model): \(failure.detail)"), code >= 500 ? 30 : nil, code == 400)
+            case .unreadable: return (.failed("\(model): \(failure.detail)"), nil, true)
+            }
         }
     }
 }

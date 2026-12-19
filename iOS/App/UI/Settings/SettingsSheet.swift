@@ -86,6 +86,14 @@ struct SettingsSheet: View {
                 } header: {
                     SongsHeader("Integrations")
                 }
+                #if !APPSTORE
+                Section {
+                    SettingsLanguageRows()
+                } header: {
+                    SongsHeader("Language model")
+                }
+                .id("language")
+                #endif
                 modelsSection
                 voiceSection
                 #if !APPSTORE
@@ -854,6 +862,137 @@ private struct SettingsMacRow: View {
         }
     }
 }
+
+#if !APPSTORE
+    /// The language model that cleans up titles and artists in the tag editor and names downloaded videos on this
+    /// iPhone: the provider, the server of an OpenAI-compatible one, the key, and the model, picked from the ones that
+    /// the server lists. The server is asked for its models when Settings shows and when the key or the server changes,
+    /// and a failure shows under the Model row with Retry.
+    private struct SettingsLanguageRows: View {
+        private let settings = LanguageSettings.shared
+
+        var body: some View {
+            @Bindable var settings = settings
+            SettingsMenuPicker(title: "Provider", selection: Binding(get: { settings.provider }, set: { settings.setProvider($0) }),
+                               value: settings.provider.name) {
+                ForEach(LanguageEndpoint.Provider.allCases) { Text($0.name).tag($0) }
+            }
+            .accessibilityIdentifier("language-provider")
+            .listRowBackground(Theme.card)
+            if settings.provider == .openAI {
+                SettingsTextRow(title: "Server URL", text: $settings.server, prompt: "https://api.openai.com/v1")
+                    .keyboardType(.URL)
+                    .accessibilityIdentifier("language-server")
+                    .listRowBackground(Theme.card)
+            }
+            SettingsTextRow(title: "API key", text: $settings.key, prompt: settings.provider.needsKey ? "Required" : "Optional", secure: true)
+                .accessibilityIdentifier("language-key")
+                .listRowBackground(Theme.card)
+            VStack(alignment: .leading, spacing: 8) {
+                SettingsMenuPicker(title: "Model", selection: $settings.model, value: settings.model.isEmpty ? "None" : settings.model) {
+                    if settings.choices.isEmpty { Text("None").tag("") }
+                    ForEach(settings.choices, id: \.self) { Text(verbatim: $0).tag($0) }
+                }
+                .disabled(settings.choices.isEmpty)
+                .accessibilityIdentifier("language-model")
+                .frame(minHeight: 44)
+                switch settings.status {
+                case .idle: EmptyView()
+                case .checking: SettingsStatus(text: "Checking", color: Theme.muted, id: "language-status")
+                case .connected: SettingsStatus(text: "Connected", color: Theme.sageText, id: "language-status")
+                case let .failed(failure):
+                    HStack(spacing: 10) {
+                        SettingsStatus(text: failure.text, color: Theme.redText, id: "language-status")
+                        SettingsRetryButton { settings.check() }
+                            .accessibilityIdentifier("language-retry")
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: 30)
+                }
+                SettingsLanguageDetails()
+                    .padding(.bottom, 8)
+            }
+            .listRowBackground(Theme.card)
+            .onAppear { settings.appear() }
+        }
+    }
+
+    /// A title on the left and a text field on the right, in the colour of the values.
+    private struct SettingsTextRow: View {
+        let title: String
+        @Binding var text: String
+        let prompt: String
+        var secure = false
+
+        var body: some View {
+            HStack(spacing: 12) {
+                Text(title)
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                Group {
+                    if secure {
+                        SecureField(title, text: $text, prompt: Text(prompt).foregroundStyle(Theme.muted.opacity(0.6)))
+                    } else {
+                        TextField(title, text: $text, prompt: Text(prompt).foregroundStyle(Theme.muted.opacity(0.6)))
+                    }
+                }
+                .multilineTextAlignment(.trailing)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.done)
+                .themeFont(16)
+                .foregroundStyle(Theme.honeyText)
+            }
+            .frame(minHeight: 44)
+        }
+    }
+
+    /// What the language model receives and what it does, under its Model row, as Noiseblend integration shows them.
+    private struct SettingsLanguageDetails: View {
+        var body: some View {
+            Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 8) {
+                GridRow {
+                    label("Data sent")
+                    Text(LanguageFeature.sent)
+                        .themeFont(13)
+                        .foregroundStyle(Theme.ink.opacity(0.85))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                GridRow {
+                    // The chips' text sits 4 points under their top edge.
+                    label("Features")
+                        .padding(.top, 4)
+                    FlowRow(spacing: 6) {
+                        ForEach(LanguageFeature.allCases) { feature in
+                            HStack(spacing: 5) {
+                                Image(systemName: feature.symbol)
+                                    .symbolFont(11, .medium)
+                                    .foregroundStyle(Theme.muted.opacity(0.8))
+                                Text(feature.name)
+                                    .themeFont(12.5, .medium)
+                                    .foregroundStyle(Theme.ink)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Theme.fill, in: .capsule)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityHint(feature.help)
+                        }
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("language-details")
+        }
+
+        private func label(_ text: String) -> some View {
+            Text(text)
+                .themeFont(13)
+                .foregroundStyle(Theme.muted.opacity(0.8))
+        }
+    }
+#endif
 
 /// A state in Settings: a dot and the state's name in its colour, with no background, so that it never reads as a
 /// button. Buttons are filled capsules.

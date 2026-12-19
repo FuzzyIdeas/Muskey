@@ -29,6 +29,50 @@ final class TagDraftTests: XCTestCase {
 
     private func cell(_ row: String, _ field: TagField) -> TagCell { TagCell(row: row, field: field) }
 
+    // MARK: Cleanup
+
+    func testACleanupKeepsTheTextThatItReplacedUntilItIsRestored() {
+        var draft = draft()
+        draft.clean([(row: "a", field: .title, text: "Paper Lanterns (Live)"), (row: "b", field: .title, text: "Northbound")])
+        XCTAssertEqual(draft.rows.map { $0[.title] }, ["Paper Lanterns (Live)", "Northbound", "Harbour Lights"])
+        XCTAssertEqual(draft.cleanedOriginal(cell("a", .title)), "Paper Lanterns")
+        XCTAssertNil(draft.cleanedOriginal(cell("b", .title)), "a title that the cleanup left alone keeps no original")
+        draft.set("Paper Lanterns (Live at the Dome)", row: "a", field: .title)
+        XCTAssertEqual(draft.cleanedOriginal(cell("a", .title)), "Paper Lanterns", "the original stays while the field is edited")
+        draft.clean([(row: "a", field: .title, text: "Paper Lanterns (Dome)")])
+        XCTAssertEqual(draft.cleanedOriginal(cell("a", .title)), "Paper Lanterns", "a second cleanup keeps the first original")
+        draft.restoreCleaned(cell("a", .title))
+        XCTAssertEqual(draft.rows[0][.title], "Paper Lanterns")
+        XCTAssertNil(draft.cleanedOriginal(cell("a", .title)))
+        XCTAssertFalse(draft.changed, "the restored title is the file's again")
+        draft.undo()
+        XCTAssertEqual(draft.rows[0][.title], "Paper Lanterns (Dome)", "Undo takes back the restore")
+        XCTAssertEqual(draft.cleanedOriginal(cell("a", .title)), "Paper Lanterns")
+    }
+
+    func testUndoTakesBackACleanupWithItsOriginals() {
+        var draft = draft()
+        draft.clean([(row: "a", field: .title, text: "Paper Lanterns (Live)")])
+        draft.undo()
+        XCTAssertEqual(draft.rows[0][.title], "Paper Lanterns")
+        XCTAssertTrue(draft.rows[0].cleanedFrom.isEmpty)
+        XCTAssertFalse(draft.canUndo)
+    }
+
+    func testACleanupThatChangesNothingLeavesNoStep() {
+        var draft = draft()
+        draft.clean([(row: "a", field: .title, text: "Paper Lanterns")])
+        XCTAssertFalse(draft.canUndo)
+        XCTAssertTrue(draft.rows[0].cleanedFrom.isEmpty)
+    }
+
+    func testARowThatCantBeEditedIsNotCleanedUp() {
+        var draft = draft(lockedLast: true)
+        draft.clean([(row: "c", field: .title, text: "Harbour")])
+        XCTAssertEqual(draft.rows[2][.title], "Harbour Lights")
+        XCTAssertNil(draft.cleanedOriginal(cell("c", .title)))
+    }
+
     // MARK: Album-wide fields
 
     func testSharedFieldIsNilWhenTheRowsDiffer() {

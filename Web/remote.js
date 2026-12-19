@@ -884,16 +884,32 @@
         const only = songs.length === 1 ? songs[0] : null;
         if (albumRow) albumRow.append(...(answer.playlist ? [tagPlaylistMark()] : tagReleaseMenu(current, albumRow, songs, only)));
         if (only && (await canCleanTags()) && tagForm === current) {
+            // A field that a wand changed shows its text from before under it, with an arrow in the wand's place that
+            // puts it back, until the form is saved or closed.
+            current.originals = {};
             const input = (name) => block.querySelector(`input.tag-field[name="${name}"]`);
             for (const name of ["title", "artist"]) {
                 const field = input(name);
                 if (!field) continue;
-                const label = `Clean up this ${name} with Apple Intelligence (⌘Z to undo)`;
-                field.closest(".tag-irow")?.append(tagWand(label, async () => {
+                const wand = tagWand(`Clean up this ${name} (⌘Z to undo)`, async () => {
                     const names = await cleanedTags(only.id, input("title")?.value ?? "", input("artist")?.value ?? "");
                     const value = names?.[name];
-                    if (value && value !== field.value && tagForm === current) typeIntoField(field, value);
-                }));
+                    if (!value || value === field.value || tagForm !== current) return;
+                    if (!(name in current.originals)) current.originals[name] = field.value;
+                    typeIntoField(field, value);
+                    drawTagFieldOriginal(current, field);
+                });
+                const restore = tagWand(`Restore the original ${name}`, () => {
+                    const original = current.originals[name];
+                    if (original === undefined) return;
+                    delete current.originals[name];
+                    typeIntoField(field, original);
+                    drawTagFieldOriginal(current, field);
+                }, "arrow.uturn.backward");
+                restore.classList.add("tag-restore");
+                restore.hidden = true;
+                field.closest(".tag-irow")?.append(wand, restore);
+                field.addEventListener("input", () => drawTagFieldOriginal(current, field));
             }
         }
         parts.push(block);
@@ -1064,7 +1080,7 @@
         }
     }
 
-    /** Whether the Mac can clean up titles and artists with its on-device language model, asked once. */
+    /** Whether the Mac offers the wands that clean up titles and artists, asked once. */
     let tagCleanAvailable = null;
     async function canCleanTags() {
         if (tagCleanAvailable === null) {
@@ -1088,14 +1104,52 @@
         }
     }
 
-    /** The wand that cleans up a title or an artist, with a spinner while the Mac answers. */
-    function tagWand(label, action) {
+    /**
+     * `cleanedTags` for several songs at once, `[{song, title, artist}]`, which the Mac asks about in the few calls of
+     * an album add. An answer for each song, null where nothing changes, or null when the Mac didn't answer.
+     */
+    async function cleanedTagList(songs) {
+        try {
+            return (await api("/api/tags/clean", { songs }, 120000)).songs ?? null;
+        } catch (error) {
+            report(`tags clean: ${error.message}`);
+            return null;
+        }
+    }
+
+    /** The text that a wand replaced in a field of one song, muted under it, while the field holds other text. */
+    function drawTagFieldOriginal(form, field) {
+        const row = field.closest(".tag-irow");
+        if (!row) return;
+        const original = form.originals?.[field.name];
+        const shown = original !== undefined && original.trim() !== field.value.trim();
+        let line = row.querySelector(":scope > .tag-original");
+        if (shown && !line) {
+            line = document.createElement("span");
+            line.className = "tag-original";
+            row.append(line);
+        }
+        if (shown) {
+            line.textContent = original || "Empty";
+            line.setAttribute("aria-label", `Original ${field.name}: ${original}`);
+        } else {
+            line?.remove();
+        }
+        row.classList.toggle("has-original", shown);
+        const wand = row.querySelector(".tag-wand:not(.tag-restore)");
+        const restore = row.querySelector(".tag-restore");
+        if (wand) wand.hidden = shown;
+        if (restore) restore.hidden = !shown;
+    }
+
+    /** The wand that cleans up a title or an artist, with a spinner while the Mac answers, or the arrow that puts one back. */
+    function tagWand(label, action, symbol = "wand.and.sparkles") {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "tag-wand";
         button.title = label;
         button.setAttribute("aria-label", label);
-        button.append(icon("wand.and.sparkles"));
+        button.append(icon(symbol));
         button.onclick = async (event) => {
             event.preventDefault();
             if (button.classList.contains("working")) return;
@@ -1404,7 +1458,7 @@
         return mark;
     }
 
-    const tagSources = { fileName: "File name", page: "Web page", noiseblend: "Noiseblend", model: "Apple Intelligence", cleaned: "Cleaned title" };
+    const tagSources = { fileName: "File name", page: "Web page", noiseblend: "Noiseblend", model: "Language model", cleaned: "Cleaned title" };
 
     function tagSuggested(set, key) {
         if (key === "track") return set.track ? `${set.track}${set.trackCount ? `/${set.trackCount}` : ""}` : "";
@@ -1641,18 +1695,24 @@
         heading.className = "tag-order-heading";
         heading.textContent = "Track order";
         form.titles = {};
+        // The title of each song before the first wand that changed it, until Save or Cancel.
+        form.originals = {};
         form.titleHistory = [];
         if (cleans) {
-            // The wand above the handles cleans up the title of every song, as one step of ⌘Z.
+            // The wand above the handles cleans up the title of every song in one request, as one step of ⌘Z.
             heading.classList.add("with-wand");
-            heading.prepend(tagWand("Clean up the titles of every song with Apple Intelligence (⌘Z to undo)", async () => {
-                const before = { ...form.titles };
+            heading.prepend(tagWand("Clean up the titles of every song (⌘Z to undo)", async () => {
+                const items = [...wrap.querySelectorAll(".tag-order-row")];
+                const answers = await cleanedTagList(items.map((item) => ({ song: item.dataset.id, title: tagRowTitle(form, item), artist: item.dataset.artist ?? "" })));
+                if (!answers || tagForm !== form) return;
+                const before = tagTitleSnapshot(form);
                 let changed = false;
-                for (const item of [...wrap.querySelectorAll(".tag-order-row")]) {
-                    if (tagForm !== form) return;
-                    if (await cleanTagRow(form, item, false)) changed = true;
-                }
-                if (changed) form.titleHistory.push(before);
+                items.forEach((item, index) => {
+                    if (setCleanedTitle(form, item, answers[index]?.title)) changed = true;
+                });
+                if (!changed) return;
+                form.titleHistory.push(before);
+                drawTagTitles(form);
                 drawTagUndo();
             }));
         }
@@ -1667,25 +1727,75 @@
         return wrap;
     }
 
-    /** Cleans up the title of a song of the album's list, which Save writes. True when the title changed. */
-    async function cleanTagRow(form, item, remember = true) {
-        const song = item.dataset.id;
-        const shown = item.querySelector(".tag-order-title");
-        const names = await cleanedTags(song, shown.textContent, item.dataset.artist ?? "");
-        if (!names?.title || names.title === shown.textContent || tagForm !== form) return false;
-        if (remember) form.titleHistory.push({ ...form.titles });
-        form.titles[song] = names.title;
-        drawTagTitles(form);
-        if (remember) drawTagUndo();
+    /** The title of a song of the album's list as it is typed or cleaned up now. */
+    const tagRowTitle = (form, item) => form.titles[item.dataset.id] ?? item.dataset.title;
+
+    /** The titles and their originals, which ⌘Z puts back. */
+    const tagTitleSnapshot = (form) => ({ titles: { ...form.titles }, originals: { ...form.originals } });
+
+    /** Writes a cleaned-up title into a row, keeping the title from before the first cleanup. True when it changed. */
+    function setCleanedTitle(form, item, title) {
+        const id = item.dataset.id;
+        const current = tagRowTitle(form, item);
+        if (!title || title === current) return false;
+        if (!(id in form.originals)) form.originals[id] = current;
+        form.titles[id] = title;
         return true;
     }
 
-    /** The titles of the album's list as cleaned up, tinted where they differ from the song's. */
+    /** Cleans up the title of a song of the album's list, which Save writes, as one step of ⌘Z. */
+    async function cleanTagRow(form, item) {
+        const names = await cleanedTags(item.dataset.id, tagRowTitle(form, item), item.dataset.artist ?? "");
+        if (tagForm !== form) return;
+        const before = tagTitleSnapshot(form);
+        if (!setCleanedTitle(form, item, names?.title)) return;
+        form.titleHistory.push(before);
+        drawTagTitles(form);
+        drawTagUndo();
+    }
+
+    /** Puts back the title that a wand replaced in a row, as one step of ⌘Z. */
+    function restoreTagRow(form, item) {
+        const id = item.dataset.id;
+        const original = form.originals[id];
+        if (original === undefined) return;
+        form.titleHistory.push(tagTitleSnapshot(form));
+        if (original === item.dataset.title) delete form.titles[id];
+        else form.titles[id] = original;
+        delete form.originals[id];
+        drawTagTitles(form);
+        drawTagUndo();
+    }
+
+    /**
+     * The titles of the album's list as typed or cleaned up, tinted where they differ from the song's. A title that a
+     * wand changed shows its text from before under it, muted, with an arrow in the wand's place that puts it back.
+     */
     function drawTagTitles(form) {
         for (const item of form.element.querySelectorAll(".tag-order-row")) {
-            const title = form.titles[item.dataset.id];
-            item.querySelector(".tag-order-title").textContent = title ?? item.dataset.title;
-            item.classList.toggle("changed", title !== undefined && title !== item.dataset.title);
+            const title = tagRowTitle(form, item);
+            const field = item.querySelector(".tag-order-title");
+            if (field.value !== title) field.value = title;
+            item.classList.toggle("changed", title !== item.dataset.title);
+            const original = form.originals[item.dataset.id];
+            const shown = original !== undefined && original.trim() !== title.trim();
+            let line = item.querySelector(".tag-original");
+            if (shown && !line) {
+                line = document.createElement("span");
+                line.className = "tag-original";
+                item.querySelector(".tag-order-text").append(line);
+            }
+            if (shown) {
+                line.textContent = original || "Empty";
+                line.setAttribute("aria-label", `Original title: ${original}`);
+            } else {
+                line?.remove();
+            }
+            item.classList.toggle("has-original", shown);
+            const wand = item.querySelector(".tag-wand:not(.tag-restore)");
+            const restore = item.querySelector(".tag-restore");
+            if (wand) wand.hidden = shown;
+            if (restore) restore.hidden = !shown;
         }
     }
 
@@ -1701,13 +1811,41 @@
         handle.append(icon("line.3.horizontal"));
         const number = document.createElement("span");
         number.className = "tag-order-number";
-        const name = document.createElement("span");
+        // The title can be typed into, and the title from before a cleanup shows under it while it is edited.
+        const text = document.createElement("span");
+        text.className = "tag-order-text";
+        const name = document.createElement("input");
         name.className = "tag-order-title";
-        name.textContent = title;
-        item.dataset.title = title;
+        name.value = song.tags.title ?? "";
+        name.placeholder = "Untitled";
+        name.autocomplete = "off";
+        name.spellcheck = false;
+        name.setAttribute("aria-label", "Title");
+        // Typing into a title is one step of ⌘Z each time it gets the focus, as on the iPhone.
+        name.addEventListener("focus", () => (name.dataset.remembered = ""));
+        name.addEventListener("input", () => {
+            if (!name.dataset.remembered) {
+                form.titleHistory.push(tagTitleSnapshot(form));
+                name.dataset.remembered = "1";
+                drawTagUndo();
+            }
+            if (name.value === item.dataset.title) delete form.titles[song.id];
+            else form.titles[song.id] = name.value;
+            drawTagTitles(form);
+        });
+        name.addEventListener("keydown", (event) => {
+            if (event.key === "Enter") name.blur();
+        });
+        text.append(name);
+        item.dataset.title = song.tags.title ?? "";
         item.dataset.artist = song.tags.artist ?? "";
-        item.append(handle, number, name);
-        if (cleans) item.append(tagWand("Clean up this title with Apple Intelligence (⌘Z to undo)", () => cleanTagRow(form, item)));
+        item.append(handle, number, text);
+        if (cleans) {
+            const restore = tagWand("Restore the original title", () => restoreTagRow(form, item), "arrow.uturn.backward");
+            restore.classList.add("tag-restore");
+            restore.hidden = true;
+            item.append(tagWand("Clean up this title (⌘Z to undo)", () => cleanTagRow(form, item)), restore);
+        }
         handle.onpointerdown = (event) => dragTagRow(event, form, list, live, item, handle);
         handle.onkeydown = (event) => {
             if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
@@ -1735,7 +1873,7 @@
         live.textContent = "";
         clearTimeout(live.timer);
         live.timer = setTimeout(() => {
-            live.textContent = `${item.querySelector(".tag-order-title").textContent}, ${rows.indexOf(item) + 1} of ${rows.length}`;
+            live.textContent = `${item.querySelector(".tag-order-title").value || "Untitled"}, ${rows.indexOf(item) + 1} of ${rows.length}`;
         }, 300);
         item.scrollIntoView({ block: "nearest" });
     }
@@ -1884,7 +2022,7 @@
             if (mark !== form.startShelf) set.shelf = mark ?? "";
         }
         const ordered = form.ordered === true;
-        const titles = Object.entries(form.titles ?? {}).filter(([id, title]) => {
+        const titles = Object.entries(form.titles ?? {}).map(([id, title]) => [id, title.trim()]).filter(([id, title]) => {
             const item = form.element.querySelector(`.tag-order-row[data-id="${CSS.escape(id)}"]`);
             return item && title !== item.dataset.title;
         });
@@ -1912,7 +2050,9 @@
     async function undoTags() {
         // Titles that a wand cleaned up go back first, before the last save.
         if (tagForm?.titleHistory?.length) {
-            tagForm.titles = tagForm.titleHistory.pop();
+            const last = tagForm.titleHistory.pop();
+            tagForm.titles = last.titles;
+            tagForm.originals = last.originals;
             drawTagTitles(tagForm);
             drawTagUndo();
             return;
@@ -9100,7 +9240,7 @@
     });
 
     // The song view's symbols are fetched while the home view shows, so that its icons are there when a song opens.
-    for (const name of [...ALL_STEMS.map((s) => s.symbol), "chevron.down", "wand.and.sparkles", "arrow.clockwise", "chevron.left", "chevron.right", "play.fill", "pause.fill", "macbook", "iphone", "music.note", "minus", "plus", "gobackward.5", "goforward.5", "repeat", "checkmark", "exclamationmark.triangle.fill", "square.and.arrow.up", "arrow.counterclockwise", "mic.fill", "stop.fill", "trash", ...KINDS.map((k) => k.symbol)]) {
+    for (const name of [...ALL_STEMS.map((s) => s.symbol), "chevron.down", "wand.and.sparkles", "arrow.uturn.backward", "arrow.clockwise", "chevron.left", "chevron.right", "play.fill", "pause.fill", "macbook", "iphone", "music.note", "minus", "plus", "gobackward.5", "goforward.5", "repeat", "checkmark", "exclamationmark.triangle.fill", "square.and.arrow.up", "arrow.counterclockwise", "mic.fill", "stop.fill", "trash", ...KINDS.map((k) => k.symbol)]) {
         new Image().src = `/api/symbol/${name}`;
     }
 
