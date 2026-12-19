@@ -1987,16 +1987,20 @@ final class SongsPhoneLinkTests: SongsFaceTestCase {
         shot("empty")
     }
 
-    /// A link in the search bar reads as what it holds and its site while nobody edits it, and a tap shows the address.
+    /// A link in the search bar reads as its title over its site and what it holds while nobody edits it, and a tap shows
+    /// the address.
     func testLinkInTheBarReadsAsKindAndSite() {
         launch("library")
         // Return closes the keyboard and leaves the link in the bar.
         openSearch().typeText("https://music.youtube.com/playlist?list=OLAK5uy_mock\n")
         let field = app.textFields["search"]
         var value: String { (field.value as? String) ?? "" }
-        XCTAssertTrue(poll(4) { value == "Album, YouTube Music" }, value)
+        XCTAssertTrue(poll(6) { value.hasSuffix("YouTube Music, Album") && !value.hasPrefix("Reading") }, value)
         shot("link-bar")
-        field.tap()
+        // A touch on the bar, as a finger makes it. The element's own tap leaves the field as it is while the title
+        // covers its text, though a touch at the same point opens it.
+        XCTAssertTrue(poll(3) { self.app.keyboards.count == 0 })
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(poll(3) { value.contains("music.youtube.com") }, value)
     }
 

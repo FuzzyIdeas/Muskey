@@ -370,15 +370,11 @@ struct SongsFloatingControls: View {
 
     private var searchBar: some View {
         let link = state.linkMode
-        // A link reads as its site and what it holds while nobody edits it. A tap shows the address to edit.
+        // A link reads as its title over its site and what it holds while nobody edits it. A tap shows the address to edit.
         let readable = focused ? nil : state.linkInQuery
-        let mark = readable.flatMap { LinkTagPill.mark(of: CopiedLink.site(of: $0)) }
-        return HStack(spacing: 8) {
-            if let mark {
-                Image(mark)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 18, height: 18)
+        return HStack(spacing: 10) {
+            if let readable {
+                SongsLinkBarMark(site: CopiedLink.site(of: readable))
             } else {
                 Image(systemName: link || readable != nil ? Self.linkSymbol : "magnifyingglass")
                     .font(.system(size: 16, weight: .semibold))
@@ -428,7 +424,8 @@ struct SongsFloatingControls: View {
                 .accessibilityIdentifier("search-clear")
             }
         }
-        .padding(.leading, 16)
+        // The mark's tile sits as far from the bar's edge as from its top and bottom.
+        .padding(.leading, readable != nil ? (Self.size - SongsLinkBarMark.size) / 2 : 16)
         .padding(.trailing, state.query.isEmpty ? 16 : 6)
         .frame(height: Self.size)
         .frame(maxWidth: .infinity)
@@ -483,30 +480,33 @@ struct SongsControlsCatcher: View {
     }
 }
 
-/// A link in the search bar while nobody edits it: what it holds in its coloured pill, then the site's name.
+/// A link in the search bar while nobody edits it: its title, and under it the site and what the link holds.
 private struct SongsLinkBarLabel: View {
     let url: URL
     let state: SongsState
 
     var body: some View {
-        let site = CopiedLink.site(of: url)
-        let kind = kind
-        // The site's name goes when the bar is too narrow for it, since its mark stays before the pill.
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                LinkTagPill(kind: kind).fixedSize()
-                Text(site)
-                    .themeFont(15)
-                    .foregroundStyle(Theme.muted.opacity(0.8))
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            LinkTagPill(kind: kind).fixedSize()
+        let title = Self.title(of: url, state)
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title ?? "Reading link…")
+                .themeFont(15, .semibold)
+                .foregroundStyle(title == nil ? Theme.muted.opacity(0.6) : Theme.ink)
+            Text("\(CopiedLink.site(of: url)) · \(Self.kind(of: url, state))")
+                .themeFont(12)
+                .foregroundStyle(Theme.muted.opacity(0.75))
         }
+        .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var kind: String { Self.kind(of: url, state) }
+    /// The title of the song or the list once the link is read. A link that couldn't be read shows its site instead.
+    static func title(of url: URL, _ state: SongsState) -> String? {
+        switch state.lookup {
+        case let .ready(details): details.song?.title ?? details.title
+        case .reading: nil
+        default: CopiedLink.site(of: url)
+        }
+    }
 
     /// What the link holds: a song once the link is read as one, else what its address says.
     static func kind(of url: URL, _ state: SongsState) -> String {
@@ -515,6 +515,32 @@ private struct SongsLinkBarLabel: View {
     }
 
     static func spoken(_ url: URL, _ state: SongsState) -> String {
-        "\(kind(of: url, state)), \(CopiedLink.site(of: url))"
+        "\(title(of: url, state) ?? "Reading link"), \(CopiedLink.site(of: url)), \(kind(of: url, state))"
+    }
+}
+
+/// The site's mark on a faint tile of its colour, as tall as the two lines beside it.
+private struct SongsLinkBarMark: View {
+    static let size: CGFloat = 34
+    let site: String
+
+    var body: some View {
+        let tag = LinkTagPill(site: site)
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(tag.hue.map(Theme.tagTint) ?? Theme.fill)
+            if let mark = tag.mark {
+                Image(mark)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 18, height: 18)
+            } else {
+                Image(systemName: SongsFloatingControls.linkSymbol)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.muted.opacity(0.7))
+            }
+        }
+        .frame(width: Self.size, height: Self.size)
+        .accessibilityHidden(true)
     }
 }
