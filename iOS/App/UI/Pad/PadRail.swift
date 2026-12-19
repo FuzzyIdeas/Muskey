@@ -156,22 +156,7 @@ struct PadRail: View {
         } else {
             SongsSleeveFlow(albums: albums, shelf: shelf.count, hidden: hidden.count, state: state,
                             rail: SleeveFlowRail(flow: rail.flow, captions: rail.showsWide, resize: Self.spring))
-                // The sleeves of the stacks reach the ends of the riffle and fade into the glass there, over the room
-                // that the front sleeve keeps from each end.
-                .mask { Self.ends }
-                .clipShape(.rect(cornerRadius: 18, style: .continuous))
                 .frame(maxHeight: .infinity)
-        }
-    }
-
-    private static var ends: some View {
-        let fade = SleeveFlowLayout.margin
-        return VStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                .frame(height: fade)
-            Color.black
-            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                .frame(height: fade)
         }
     }
 

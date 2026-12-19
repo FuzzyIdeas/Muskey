@@ -200,6 +200,21 @@ private struct SleeveFlowHeight<Content: View>: View, Animatable {
     var body: some View { content(height) }
 }
 
+/// The rail's riffle fades into the glass at both ends, over the room that the front sleeve keeps from each end, where
+/// the sleeves of the stacks reach.
+private struct SleeveFlowRailEnds: View {
+    var body: some View {
+        let fade = SleeveFlowLayout.margin
+        VStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                .frame(height: fade)
+            Color.black
+            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: fade)
+        }
+    }
+}
+
 /// The flow of the songs face lays out under the status bar and the home indicator, which its stacks reach.
 private struct FullScreenFlow: ViewModifier {
     let on: Bool
@@ -623,7 +638,7 @@ struct SongsSleeveFlow: View {
                 let layout = height == shown.height ? layout
                     : SleeveFlowLayout(size: CGSize(width: shown.width, height: height), vertical: vertical, insets: insets,
                                        rail: rail != nil, side: layout.side)
-                ZStack(alignment: .topLeading) {
+                let layers = ZStack(alignment: .topLeading) {
                     SleeveFlowStage(albums: albums, flow: flow, layout: layout, expandedID: state.expandedAlbumID,
                                     playingID: model.player.song.map(model.library.albumID(of:)), spinning: model.player.isPlaying, waitingID: waitingID,
                                     flippedID: flipped == nil ? nil : flippedID, boxImage: boxImage)
@@ -643,7 +658,20 @@ struct SongsSleeveFlow: View {
                         .opacity((state.searching && rail == nil) || flippedID != nil || rail?.captions == false ? 0 : 1)
                         .animation(.easeOut(duration: 0.2), value: state.searching || flippedID != nil)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                if rail != nil {
+                    // The rail's riffle stands on the rail's foot, which stays still while Recents opens or closes
+                    // above it, so its top edge moves down or up with the riffle's height. Laid out from the frame's
+                    // new top, the sleeves landed there in the first frame. Its fade and corners move with it.
+                    GeometryReader { room in
+                        layers
+                            .frame(width: room.size.width, height: height, alignment: .topLeading)
+                            .mask { SleeveFlowRailEnds() }
+                            .clipShape(.rect(cornerRadius: 18, style: .continuous))
+                            .offset(y: room.size.height - height)
+                    }
+                } else {
+                    layers.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
             }
             .modifier(SleeveFlowVoiceOver(front: front, value: boxInFront ? box?.voiceValue ?? "" : front.map(value) ?? "", flow: flow, state: state,
                                           rowID: Self.rowID, box: boxInFront, openRecordings: openRecordings))
