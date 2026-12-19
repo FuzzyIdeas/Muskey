@@ -322,6 +322,25 @@ enum SyncPlanner {
         return sent
     }
 
+    /// Names that the iPhone now spells with other capitals than the Mac, while the Mac's copy is still as the last sync
+    /// left it: the iPhone renamed its copy, as a tag edit that changes only capitals does. The plan leaves names that
+    /// the two sides spell differently alone, so these moves rename the Mac's copy the same way first, and the iPhone's
+    /// content then goes up as a change of it. They cover moves that the iPhone's journal lacks. `local`, `remote` and
+    /// `base` give hashes by path.
+    static func caseRenames(local: [String: String], remote: [String: String], base: [String: String], now: Date) -> [SyncMove] {
+        var mine: [String: [String]] = [:], theirs: [String: [String]] = [:]
+        for path in local.keys { mine[fold(path), default: []].append(path) }
+        for path in remote.keys { theirs[fold(path), default: []].append(path) }
+        var moves: [SyncMove] = []
+        for (name, paths) in mine where paths.count == 1 {
+            guard let others = theirs[name], others.count == 1 else { continue }
+            let to = paths[0], from = others[0]
+            guard from != to, local[from] == nil, remote[to] == nil, base[to] == nil, let old = base[from], remote[from] == old else { continue }
+            moves.append(SyncMove(from: from, to: to, fromHash: old, toHash: local[to], date: now.timeIntervalSince1970))
+        }
+        return moves.sorted { $0.to < $1.to }
+    }
+
     /// `Song (Studio Mac).mp3`, or `Song (Studio Mac 2).mp3` when that is taken too, by a name that differs only by
     /// case as well.
     static func conflictName(_ path: String, macName: String, taken: Set<String>) -> String {
@@ -422,19 +441,32 @@ enum SyncJournal {
 
     /// Keeps a move inside the folder `root`. Paths outside it are left out.
     static func record(from: URL, to: URL, fromHash: String?, toHash: String?, root: URL, now: Date = Date()) {
-        let prefixes = Set([root.path, root.standardizedFileURL.path, root.resolvingSymlinksInPath().path]).map { $0 + "/" }
-        func inside(_ url: URL) -> String? {
-            for path in Set([url.path, url.standardizedFileURL.path]) {
-                if let prefix = prefixes.first(where: { path.hasPrefix($0) }) { return String(path.dropFirst(prefix.count)) }
-            }
-            return nil
-        }
-        guard from.path != to.path, let old = inside(from), let new = inside(to) else { return }
+        guard from.path != to.path, let old = relative(from, in: root), let new = relative(to, in: root) else { return }
         var moves = load(now: now)
         moves.append(SyncMove(from: old, to: new, fromHash: fromHash, toHash: toHash, date: now.timeIntervalSince1970))
         if moves.count > 2000 { moves.removeFirst(moves.count - 2000) }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(moves).write(to: url, options: .atomic)
+    }
+
+    /// The path of `url` inside the folder `root`, or nil outside it. A tag edit names files by their real path, which
+    /// starts with `/private/var` on an iPhone, while the app's folder is named from `/var`, so both spellings count.
+    static func relative(_ url: URL, in root: URL) -> String? {
+        let roots: [String?] = [root.path, root.standardizedFileURL.path, root.resolvingSymlinksInPath().path, realPath(root.path)]
+        let prefixes = Set(roots.compactMap { $0 }).map { $0 + "/" }
+        let paths: [String?] = [url.path, url.standardizedFileURL.path, url.resolvingSymlinksInPath().path,
+                                realPath(url.deletingLastPathComponent().path).map { $0 + "/" + url.lastPathComponent }]
+        for path in Set(paths.compactMap { $0 }) {
+            if let prefix = prefixes.first(where: { path.hasPrefix($0) }) { return String(path.dropFirst(prefix.count)) }
+        }
+        return nil
+    }
+
+    /// The path with every link resolved, `/var` written as `/private/var`, or nil when it isn't there.
+    private static func realPath(_ path: String) -> String? {
+        guard let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 }
 
@@ -827,7 +859,9 @@ enum SyncRun {
         }
         // The iPhone's moves: the Mac renames its copy, and the iPhone's new content goes up as a change of it.
         let remoteHashes = Dictionary(listing.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
-        for move in SyncPlanner.send(ownMoves, local: Set(scan.files.map(\.path)), remote: remoteHashes, base: base) {
+        let movedHashes = Dictionary(scan.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
+        let caseMoves = source != nil ? [] : SyncPlanner.caseRenames(local: movedHashes, remote: remoteHashes, base: base, now: now)
+        for move in SyncPlanner.send(ownMoves + caseMoves, local: Set(scan.files.map(\.path)), remote: remoteHashes, base: base) {
             guard let index = listing.files.firstIndex(where: { $0.path == move.from }) else { continue }
             do {
                 try await remote.moveAfterTagEdit(move.from, to: move.to, hash: listing.files[index].hash)

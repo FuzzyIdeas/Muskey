@@ -785,6 +785,56 @@ final class FolderSyncTests: XCTestCase {
             || world.contents(world.mac).values.contains("edited on the iPhone"))
     }
 
+    func testARenameThatChangesOnlyCapitalsRenamesTheMacCopy() async throws {
+        world.write(world.phone, "Ada Brook/Lanterns/03 Paper Moon.m4a", "moon")
+        try await world.sync()
+        // A tag edit that changed only capitals, with no move in the iPhone's journal.
+        let old = world.phone.appendingPathComponent("Ada Brook/Lanterns/03 Paper Moon.m4a")
+        let new = world.phone.appendingPathComponent("Ada Brook/Lanterns/03 Paper moon.m4a")
+        XCTAssertEqual(rename(old.path, new.path), 0)
+        try Data("moon 2".utf8).write(to: new)
+        world.moves = []
+        let report = try await world.sync()
+        XCTAssertTrue(report.failures.isEmpty)
+        XCTAssertEqual(report.moved.map(\.to), ["Ada Brook/Lanterns/03 Paper moon.m4a"])
+        XCTAssertEqual(report.actions, [.upload("Ada Brook/Lanterns/03 Paper moon.m4a")])
+        XCTAssertEqual(world.contents(world.mac), ["Ada Brook/Lanterns/03 Paper moon.m4a": "moon 2"])
+        XCTAssertEqual(world.contents(world.phone), ["Ada Brook/Lanterns/03 Paper moon.m4a": "moon 2"])
+        let again = try await world.sync()
+        XCTAssertTrue(again.actions.isEmpty && again.moved.isEmpty, "\(again.actions)")
+    }
+
+    func testCaseRenamesThatTheMacCopyFollows() {
+        let now = Date(timeIntervalSince1970: 5)
+        let moves = SyncPlanner.caseRenames(local: ["a/Song.m4a": "new"], remote: ["a/SONG.m4a": "old"], base: ["a/SONG.m4a": "old"], now: now)
+        XCTAssertEqual(moves.map(\.from), ["a/SONG.m4a"])
+        XCTAssertEqual(moves.map(\.to), ["a/Song.m4a"])
+        // The Mac's copy changed since the last sync.
+        XCTAssertTrue(SyncPlanner.caseRenames(local: ["a/Song.m4a": "new"], remote: ["a/SONG.m4a": "other"], base: ["a/SONG.m4a": "old"], now: now).isEmpty)
+        // The Mac renamed its copy: the iPhone's spelling is the one that the last sync left.
+        XCTAssertTrue(SyncPlanner.caseRenames(local: ["a/Song.m4a": "old"], remote: ["a/SONG.m4a": "old"], base: ["a/Song.m4a": "old"], now: now).isEmpty)
+        // Two spellings on the iPhone, or none in the last sync.
+        XCTAssertTrue(SyncPlanner.caseRenames(local: ["a/Song.m4a": "1", "a/song.m4a": "2"], remote: ["a/SONG.m4a": "old"], base: ["a/SONG.m4a": "old"], now: now).isEmpty)
+        XCTAssertTrue(SyncPlanner.caseRenames(local: ["a/Song.m4a": "new"], remote: ["a/SONG.m4a": "old"], base: [:], now: now).isEmpty)
+    }
+
+    func testJournalPathsWrittenWithTheRealPathOfTheFolder() throws {
+        // A tag edit names files by their real path (`/private/var` on an iPhone), and the app names its folder through
+        // a link (`/var`).
+        let top = FileManager.default.temporaryDirectory.appendingPathComponent("journal-\(UUID().uuidString)")
+        let real = top.appendingPathComponent("private/Muskey"), link = top.appendingPathComponent("var")
+        try FileManager.default.createDirectory(at: real.appendingPathComponent("Ada"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: top.appendingPathComponent("private"))
+        defer { try? FileManager.default.removeItem(at: top) }
+        let root = link.appendingPathComponent("Muskey")
+        try Data("x".utf8).write(to: real.appendingPathComponent("Ada/new.m4a"))
+        XCTAssertEqual(SyncJournal.relative(real.appendingPathComponent("Ada/new.m4a"), in: root), "Ada/new.m4a")
+        // The old place of a moved file is gone.
+        XCTAssertEqual(SyncJournal.relative(real.appendingPathComponent("Ada/old.m4a"), in: root), "Ada/old.m4a")
+        XCTAssertEqual(SyncJournal.relative(root.appendingPathComponent("Ada/new.m4a"), in: root), "Ada/new.m4a")
+        XCTAssertNil(SyncJournal.relative(top.appendingPathComponent("elsewhere.m4a"), in: root))
+    }
+
     func testMovesThatPlannersFollow() {
         let move = SyncMove(from: "a/1.m4a", to: "b/1.m4a", fromHash: "old", toHash: "new", date: 1)
         XCTAssertEqual(SyncPlanner.follow([move], local: ["a/1.m4a": "old"], remote: ["b/1.m4a"], base: ["a/1.m4a": "old"]), [move])
