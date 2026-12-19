@@ -359,6 +359,9 @@ private struct SongsLinkEntryRow: View {
         let adding = list.flatMap { state.addingAlbum?.url == $0 ? state.addingAlbum : nil }
         let track = number.flatMap { adding?.track(for: entry, at: $0 - 1) }
         let downloading = track?.state == .downloading
+        // A song that the album add hasn't brought into the library yet waits for the add, rather than downloading a
+        // second time on its own and landing in Singles.
+        let waitsForAdd = adding?.running == true && track != nil && inLibrary == nil
         // Without a Mac and without yt-dlp on the iPhone, only the songs that are in the library can play.
         let blocked = !state.canPlay(entry)
         HStack(spacing: 8) {
@@ -416,8 +419,7 @@ private struct SongsLinkEntryRow: View {
                 .opacity(blocked ? 0.45 : 1)
             }
             .buttonStyle(SongsPressStyle())
-            // A song that the album downloads now would download a second time.
-            .disabled(job != nil || blocked || downloading)
+            .disabled(job != nil || blocked || downloading || waitsForAdd)
             .accessibilityIdentifier(number == nil ? "link-song" : "link-entry.\(entry.title)")
             if failed {
                 SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { download() }

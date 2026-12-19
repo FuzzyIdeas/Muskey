@@ -349,6 +349,11 @@ final class SongsState {
     /// The search bar is open as Add a Link: it takes a pasted link, and a card above it says what a link adds, in place
     /// of the songs and the results.
     var linkMode = false
+    /// The search bar has the keyboard.
+    var barEditing = false
+    /// The text of the search bar when it started being edited while it held a link. Leaving the bar without a new link
+    /// puts it back, and meanwhile a tap outside the bar only ends the editing.
+    var linkBeforeEdit: String?
     /// Rows whose swipe buttons show, by row and edge. The record and the glass button at the bottom right fade out
     /// meanwhile, so they don't cover the buttons of a row at their height.
     private(set) var openSwipes: Set<String> = []
@@ -1049,9 +1054,20 @@ final class SongsState {
         }
     }
 
+    /// The search bar stopped being edited. A bar that held a link and is left empty, or without a link in Add a Link,
+    /// gets the link back, so leaving the bar never loses the list that it showed.
+    func endBarEditing() {
+        barEditing = false
+        defer { linkBeforeEdit = nil }
+        guard let before = linkBeforeEdit else { return }
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty || linkMode && linkInQuery == nil { query = before }
+    }
+
     /// The search bar's close button, or a tap on the sleeves while it is open and empty: the text goes and the keyboard
     /// with it.
     func closeSearch() {
+        linkBeforeEdit = nil
         query = ""
         searching = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)

@@ -7404,6 +7404,8 @@
             place.hidden = !running;
             rows.forEach((row, index) => {
                 const track = albumTrack(status, row, index);
+                // A song that the add hasn't added yet waits for it, rather than downloading a second time on its own.
+                row.toggleAttribute("data-waits", !!(running && track && track.state !== "done" && track.state !== "skipped"));
                 const pills = row.querySelector(".pills");
                 if (!pills) return;
                 pills.querySelector(".track")?.remove();
@@ -7577,7 +7579,7 @@
 
     /** A Spotify song plays in Spotify on the Mac, and a song of another site in Muskey Player. */
     async function playEntry(entry, row, details) {
-        if (row.classList.contains("working")) return;
+        if (row.classList.contains("working") || row.hasAttribute("data-waits")) return;
         const artist = row.querySelector(".song-artist");
         const link = details.site === "Spotify" && entry.uri ? entry.uri : entry.link;
         preferPhone();
@@ -8968,6 +8970,31 @@
         $("link-play").disabled = !$("link").value.trim();
         readLinkSoon();
     };
+    // While a link that shows its songs is edited, a tap outside the field only ends the editing, so the tap that puts
+    // the keyboard away never plays or downloads the song under it. A field left empty gets its link back.
+    let linkBeforeEdit = null;
+    let linkLeftAt = 0;
+    $("link").addEventListener("focus", () => {
+        linkBeforeEdit = !$("link-details").hidden && $("link").value.trim() ? $("link").value : null;
+    });
+    $("link").addEventListener("blur", () => {
+        if (linkBeforeEdit == null) return;
+        linkLeftAt = performance.now();
+        if (!$("link").value.trim()) {
+            $("link").value = linkBeforeEdit;
+            $("link").dispatchEvent(new Event("input"));
+        }
+        linkBeforeEdit = null;
+    });
+    document.addEventListener(
+        "click",
+        (event) => {
+            if (performance.now() - linkLeftAt > 400 || event.target.closest?.("#link-form")) return;
+            event.preventDefault();
+            event.stopPropagation();
+        },
+        true
+    );
     $("link-play").disabled = true;
     $("upload").onclick = chooseFile;
     $("upload-file").onchange = () => {

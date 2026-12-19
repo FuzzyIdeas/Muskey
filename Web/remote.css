@@ -639,6 +639,7 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 #link-add-album.started .icon { display: none; }
 /* The number sits on a tile as tall as the title and the artist beside it, so it lines up with both lines. */
 .link-entry { --inset: 62px; min-height: 48px; }
+.link-entry[data-waits] { cursor: default; }
 .link-entry .number { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: calc(10px * var(--rk, 1)); background: var(--fill); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--muted) 70%, transparent); }
 .link-reading .song-title { color: color-mix(in srgb, var(--muted) 80%, transparent); font-weight: 500; }
 /* What went wrong, under the control that failed: a tinted notice with a warning symbol, in full sentences. */

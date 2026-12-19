@@ -130,6 +130,7 @@ private struct SongsFaceContent: View {
         } : nil)
         .overlay(alignment: .topLeading) { SongsTestProbe(state: state) }
         .overlay { SongsControlsCatcher(state: state) }
+        .overlay { SongsEditCatcher(state: state) }
         // The album's sheet shows its own Select bar.
         .overlay(alignment: .bottom) { SongsToastView(state: state, selectBar: !(riffle && state.expandedAlbumID != nil)) }
         .overlay(alignment: .bottomTrailing) {

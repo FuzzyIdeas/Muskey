@@ -60,6 +60,39 @@ final class SongsAlbumAddTests: SongsFaceTestCase {
         shot("album-add-songs")
     }
 
+    /// While an add runs, the link in the bar is edited and cleared with the ✕. A tap on a song then only puts the
+    /// keyboard away and the link back, and a song that the add hasn't added doesn't download on its own.
+    func testATapOutsideTheEditedLinkOnlyEndsTheEditing() {
+        launch("songs", ["--album-holds"])
+        startAdd()
+        let progress = app.descendants(matching: .any)["link-album-progress"]
+        XCTAssertTrue(waitForLabel(progress, "3 of 6", timeout: 8), progress.label)
+        hideKeyboard()
+        let search = app.textFields["search"]
+        search.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.appears(within: 3))
+        app.buttons["search-clear"].tap()
+        XCTAssertFalse(app.descendants(matching: .any)["link-list"].exists)
+        // The rows are gone with the link, so the tap lands where the album's head was.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["link-list"].appears(within: 6))
+        XCTAssertTrue(waitForLabel(progress, "3 of 6", timeout: 6), progress.label)
+        // Edited again, a tap on a song that waits for the add only ends the editing.
+        search.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.appears(within: 3))
+        let waiting = row("Empty Lanes")
+        waiting.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(waiting.label.contains("Waiting"), waiting.label)
+        XCTAssertFalse(app.buttons["link-stop"].exists)
+        // With the keyboard down, the song still waits for the add rather than downloading as a single.
+        XCTAssertFalse(waiting.isEnabled)
+        waiting.tap()
+        XCTAssertFalse(app.buttons["link-stop"].waitForExistence(timeout: 1))
+        XCTAssertTrue(waiting.label.contains("Waiting"), waiting.label)
+    }
+
     func testASongWithoutProgressSaysSlow() {
         launch("songs", ["--album-slow"])
         startAdd()

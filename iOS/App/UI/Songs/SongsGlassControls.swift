@@ -439,7 +439,17 @@ struct SongsFloatingControls: View {
             focused = true
         }
         .onChange(of: focused) { _, now in
-            if !now, state.query.isEmpty, state.searching, !state.linkMode { withAnimation(morph) { state.searching = false } }
+            if now {
+                state.barEditing = true
+                state.linkBeforeEdit = state.linkInQuery != nil ? state.query : nil
+                return
+            }
+            state.endBarEditing()
+            if state.query.isEmpty, state.searching, !state.linkMode { withAnimation(morph) { state.searching = false } }
+        }
+        // A tap outside the bar ends the editing of a link.
+        .onChange(of: state.barEditing) { _, now in
+            if !now, focused { focused = false }
         }
     }
 }
@@ -455,6 +465,23 @@ private struct SongsReminderDot: View {
             .background(Theme.background, in: .circle)
             .offset(x: -6, y: 6)
             .transition(.scale.combined(with: .opacity))
+    }
+}
+
+/// While a link in the search bar is edited, a tap or a drag anywhere else on the songs face only ends the editing, so the
+/// tap that hides the keyboard never plays or downloads the song under it.
+struct SongsEditCatcher: View {
+    let state: SongsState
+
+    var body: some View {
+        if state.barEditing, state.linkBeforeEdit != nil {
+            Color.clear
+                .contentShape(Rectangle())
+                .ignoresSafeArea()
+                .onTapGesture { state.barEditing = false }
+                .gesture(DragGesture(minimumDistance: 6).onChanged { _ in state.barEditing = false })
+                .accessibilityHidden(true)
+        }
     }
 }
 
