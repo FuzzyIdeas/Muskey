@@ -7259,7 +7259,7 @@
             const done = status?.done && !status.error;
             const running = status && !status.done;
             const kept = status?.ended === "kept" ? (status.added === 1 ? "1 song added" : `${spaced(status.added)} songs added`) : null;
-            label.textContent = kept || (done ? "Added" : running && status.total > 0 ? `${status.completed} of ${status.total}` : status?.stopped ? "Resume" : "Add Album");
+            label.textContent = kept || (done ? "Added" : running && status.total > 0 ? `${status.completed} of ${status.total}` : status?.stopped ? "Resume" : "Add to Library");
             button.classList.toggle("added", !!done);
             button.disabled = !!done;
             progress(button, running ? (status.total > 0 ? status.progress : undefined) : null);
