@@ -481,7 +481,10 @@ struct SongsSleeveFlow: View {
     }
 
     var body: some View {
-        let vertical = rail != nil || (!Self.forcedRow && verticalSizeClass != .compact)
+        // A row whenever the room is wider than tall: an iPhone held sideways, and an iPad in landscape, whose size
+        // class stays regular both ways.
+        let wide = size != .zero && size.width > size.height
+        let vertical = rail != nil || (!Self.forcedRow && verticalSizeClass != .compact && !wide)
         let layout = SleeveFlowLayout(size: size == .zero ? CGSize(width: 402, height: 874) : size, vertical: vertical, insets: insets,
                                       rail: rail != nil)
         let box = box
