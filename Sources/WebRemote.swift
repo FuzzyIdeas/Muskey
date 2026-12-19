@@ -62,6 +62,9 @@ struct WebNotes: Encodable {
     var playingFile: () -> String? = { nil }
     /// The waveform of the song that plays, as the HUD draws it.
     var waveform: () -> SongWaveform? = { nil }
+    /// The waveform of the file that Muskey Player plays, read for a phone while the HUD keeps none, with its waveform
+    /// turned off. Set by the app.
+    var fileWaveform: () async -> SongWaveform? = { nil }
     /// The instruments whose rows of levels the phone gets, from the rows of the waveform's stems.
     var waveLanes: (SongWaveform) -> [Stem] = { _ in [] }
     /// The phone shows the song that plays, where a tap on an instrument can come at any moment.
@@ -746,7 +749,10 @@ struct WebNotes: Encodable {
             // The levels as the HUD keeps them, 50 a second and one byte each, 0 for a moment that wasn't heard yet.
             // While some instruments are off, the row of each instrument comes with them, on the same scale, and the
             // phone shows the ones that play.
-            guard let (wave, lanes) = await MainActor.run(body: { shared.waveform().map { ($0, shared.waveLanes($0)) } }) else { return .notFound }
+            var found = await MainActor.run(body: { shared.waveform().map { ($0, shared.waveLanes($0)) } })
+            // With the HUD's waveform turned off, a file of Muskey Player still gives the phone its whole waveform.
+            if found == nil, let wave = await shared.readFileWaveform() { found = (wave, []) }
+            guard let (wave, lanes) = found else { return .notFound }
             let rows = lanes.compactMap { stem -> WebWave.Lane? in
                 guard let data = wave.stems?[stem.rawValue] else { return nil }
                 return WebWave.Lane(name: stem.name.lowercased(), levels: data.base64EncodedString())
@@ -1885,6 +1891,8 @@ struct WebNotes: Encodable {
         }
         return files
     }
+
+    func readFileWaveform() async -> SongWaveform? { await fileWaveform() }
 
     func tags(_ ids: [String]) async -> WebTags {
         let files = await tagFiles(ids)

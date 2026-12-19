@@ -5092,6 +5092,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WebRemote.shared.scaleBPM = { [weak self] in self?.remoteScaleBPM(up: $0) }
         WebRemote.shared.playingFile = { [weak self] in self.flatMap { $0.playsInFilePlayer ? $0.filePlayer.current?.path : nil } }
         WebRemote.shared.waveform = { [weak self] in self?.model.wave.waveform }
+        WebRemote.shared.fileWaveform = { [weak self] in await self?.remoteFileWaveform() }
         WebRemote.shared.waveLanes = { [weak self] in self?.remoteLanes($0) ?? [] }
         WebRemote.shared.known = { [weak self] songs in songs.map { self?.knownSong($0) } }
         WebRemote.shared.storeMelody = { [weak self] song, low, high, key in
@@ -5386,12 +5387,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             recordingDenied: AudioCapturePermission.status == .denied ? true : nil,
             loop: model.loop.map { WebRemote.State.Loop(start: $0.start, end: $0.end) },
             mic: remoteMicState(), recording: remoteRecordingState(),
-            // Changes when more of the song is heard, and when the phone's waveforms per instrument change or fill in.
-            wave: model.wave.waveform.map { wave in
-                remoteLanes(wave).reduce(wave.levels.count &* 7919 &+ wave.levels.reduce(0) { $0 + ($1 > 0 ? 1 : 0) }) { hash, stem in
-                    hash &* 31 &+ (stem.rawValue &+ 1) &* 1_000_003 &+ (wave.stems?[stem.rawValue]?.reduce(0) { $0 + ($1 > 0 ? 1 : 0) } ?? 0)
-                }
-            },
+            wave: remoteWaveVersion(),
             source: remoteSource(track).kind, sourceApp: remoteSource(track).app,
             rewinds: remoteRewinds, rewindAgo: remoteRewinds > 0 ? Date().timeIntervalSince(remoteRewoundAt) : nil,
             rewindSoon: playing && (model.stemsProgress != nil || model.lyricsWaiting != nil || karaokeRestart == .waitingForModel || {
@@ -5607,6 +5603,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor private func remoteLanes(_ wave: SongWaveform) -> [Stem] {
         guard let stems = wave.stems, !model.stemsMuted.isEmpty || model.stemVolumes.values.contains(where: { $0 <= 0.01 }) else { return [] }
         return Stem.shown.filter { stems[$0.rawValue]?.isEmpty == false }
+    }
+
+    /// The version of the waveform that `/api/waveform` gives the phone. It changes when more of the song is heard, and
+    /// when the phone's waveforms per instrument change or fill in. With the HUD's waveform turned off, a file of Muskey
+    /// Player has a version of its own, since the phone gets the waveform read from the file.
+    @MainActor private func remoteWaveVersion() -> Int? {
+        guard let wave = model.wave.waveform else {
+            guard playsInFilePlayer, let path = filePlayer.current?.path else { return nil }
+            return path.hashValue
+        }
+        return remoteLanes(wave).reduce(wave.levels.count &* 7919 &+ wave.levels.reduce(0) { $0 + ($1 > 0 ? 1 : 0) }) { hash, stem in
+            hash &* 31 &+ (stem.rawValue &+ 1) &* 1_000_003 &+ (wave.stems?[stem.rawValue]?.reduce(0) { $0 + ($1 > 0 ? 1 : 0) } ?? 0)
+        }
+    }
+
+    /// The waveform of the file that Muskey Player plays, for a phone while the HUD keeps none: from the cache of
+    /// waveforms, or read from the file once. A file that can't be read isn't read again for every request.
+    private var remoteFileWave: (key: String, waveform: SongWaveform?)?
+
+    @MainActor private func remoteFileWaveform() async -> SongWaveform? {
+        guard playsInFilePlayer, let path = filePlayer.current?.path, let key = WaveformStore.key(file: path) else { return nil }
+        if let kept = remoteFileWave, kept.key == key { return kept.waveform }
+        var waveform = WaveformStore.load(key)
+        if waveform == nil {
+            waveform = await WaveformReader.read(URL(fileURLWithPath: path))
+            if let waveform { WaveformStore.save(waveform, as: key) }
+        }
+        remoteFileWave = (key, waveform)
+        return waveform
     }
 
     /// The phone showed the song that plays a moment ago: its state is asked for every 1.5 seconds while it does.

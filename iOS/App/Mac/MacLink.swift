@@ -1263,7 +1263,7 @@ final class MacLink: MacService {
         // last song's key for a moment after a change.
         let key = streaming?.song != nil && state.song == streaming?.song && state.listening == false ? state.key : nil
         playback = MacPlayback(song: state.song, title: state.title, playing: state.playing, position: state.position, duration: state.duration,
-                               speed: state.speed, shift: state.shift, separating: state.separating, key: key, at: Date())
+                               speed: state.speed, shift: state.shift, separating: state.separating, key: key, wave: state.wave, at: Date())
         if let volumes = state.stemVolumes {
             sentVolumes = Dictionary(uniqueKeysWithValues: Stem.live.map { ($0, Float(volumes[$0.name.lowercased()] ?? 1)) })
         }
@@ -1327,6 +1327,18 @@ final class MacLink: MacService {
     func leave(_ mac: MacInfo? = nil) async {
         guard let mac = mac ?? streaming?.mac ?? current else { return }
         _ = try? await post("/api/leave", ["client": clientID], mac: mac)
+    }
+
+    /// The bars of the song that streams, from the levels that the Mac keeps of it, once the Mac plays that song. Nil
+    /// while the Mac has no levels, or still has those of the song before.
+    func streamWaveform() async -> [Float]? {
+        guard let current = streaming, current.seen, playback?.song == current.song || current.song == nil,
+              let wave: MacWire.Wave = try? await get("/api/waveform", mac: current.mac, timeout: 8),
+              streaming?.mac.id == current.mac.id
+        else { return nil }
+        // Levels of another length belong to the song that played before.
+        if let duration = playback?.duration, duration > 0, abs(wave.duration - duration) > max(2, duration * 0.02) { return nil }
+        return await Task.detached { wave.bars() }.value
     }
 
     func send(_ command: RemoteCommand) async {

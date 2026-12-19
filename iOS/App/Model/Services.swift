@@ -386,6 +386,9 @@ protocol MacService: AnyObject {
     func send(_ command: RemoteCommand) async
     /// The song that the Mac plays from another app (Spotify, Music), which can only stream.
     func nowPlaying() async -> Song?
+    /// Bars of the song that streams from the Mac, for the waveform while the iPhone has no file of it, 0…1 each and
+    /// -1 for a moment that the Mac hasn't heard yet. Nil while the Mac has none of the song.
+    func streamWaveform() async -> [Float]?
     /// Cover art of a Mac song's album.
     func cover(for song: Song) async -> Data?
     /// Copies the stems that the Mac already separated for a song, if it has them.

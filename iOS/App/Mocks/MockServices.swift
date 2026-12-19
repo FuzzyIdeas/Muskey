@@ -18,6 +18,7 @@ enum MockServices {
                              models: MockModels(), recorder: MockRecorder(), studio: MockRecordingStudio(), notes: MockNotes(),
                              settings: AppSettings(defaults: defaults),
                              memory: SongMemoryStore(url: memoryFile), voice: MyVoice(url: voiceFile), links: MockPhoneLinks.make())
+        (model.player.engine as? MockEngine)?.shownSong = { [weak model] in model?.player.song?.id }
         // Every mock launch starts without the keys that Analyze found in another one.
         SongAnalysisStore.shared.reset()
         model.keys.readFile = { song, _ in await foundKey(song) }
@@ -244,11 +245,20 @@ final class MockEngine: AudioEngine {
     var semitones: Double = 0
     var onEnd: (() -> Void)?
     var onChange: (() -> Void)?
+    /// The song that the player shows. Set only for the engine of the main mock model, whose waveform then waits for a
+    /// file loaded for that song, as the live engine's does: none while a stream plays, or while the Mac plays the song.
+    /// The tour's engines draw at once.
+    var shownSong: (() -> String?)?
+    /// The player's song that the file was loaded for, and whether the engine plays a stream instead of a file.
+    private var loadedFor: String?
+    private var streaming = false
 
     func load(_ url: URL) async throws -> TimeInterval {
         pause()
         offset = 0
         songFile = url
+        loadedFor = shownSong?()
+        streaming = false
         let song = (MockServices.songs + MockCoverShelf.songs).first { url.path.hasSuffix(($0.source.path ?? "")) }
         duration = song?.duration ?? 200
         bpm = song?.bpm ?? 100
@@ -256,8 +266,15 @@ final class MockEngine: AudioEngine {
         return duration
     }
 
-    func loadStream(_ url: URL, headers: [String: String]) async throws { _ = try await load(url) }
-    func switchToFile(_ url: URL, at time: TimeInterval) async throws {}
+    func loadStream(_ url: URL, headers: [String: String]) async throws {
+        _ = try await load(url)
+        streaming = true
+    }
+
+    func switchToFile(_ url: URL, at time: TimeInterval) async throws {
+        streaming = false
+        loadedFor = shownSong?()
+    }
 
     var isPlaying: Bool { start != nil }
     var currentTime: TimeInterval {
@@ -360,6 +377,9 @@ final class MockEngine: AudioEngine {
     func setLoop(_ range: ClosedRange<TimeInterval>?) { loop = range; onChange?() }
 
     func waveform(bins: Int) async -> [Float] {
+        while let shownSong, streaming || loadedFor != shownSong(), !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
         let squares = (0 ..< bins).map { i in Self.meanSquare(of: Stem.live, at: (Double(i) + 0.5) / Double(bins)) }
         return WaveLevels.song(squares, rate: Double(bins) / max(1, duration)).levels
     }
@@ -380,7 +400,7 @@ final class MockEngine: AudioEngine {
     /// breakdown without drums and bass, a last chorus and an outro. Each instrument plays at an RMS for each part, the
     /// drums on the beat and the vocals in phrases, and instruments played together add up as the powers of sounds that
     /// don't line up do.
-    private static func meanSquare(of instruments: [Stem], at x: Double) -> Float {
+    fileprivate static func meanSquare(of instruments: [Stem], at x: Double) -> Float {
         // Intro, verse, chorus, breakdown, outro.
         let part = switch x {
         case ..<0.06: 0
@@ -846,6 +866,18 @@ final class MockMac: MacService {
     var kept: Set<String> = []
     func send(_ command: RemoteCommand) async { sent.append(command) }
     func nowPlaying() async -> Song? { statuses["mock"] == .unreachable ? nil : nowPlayingSong }
+
+    /// The Studio Mac's levels of the made-up song that streams, 50 a second and one byte each as a Mac keeps them, read
+    /// the way a Mac's answer is.
+    func streamWaveform() async -> [Float]? {
+        guard statuses["mock"] != .unreachable, let duration = AppModel.shared?.player.song?.duration, duration > 0 else { return nil }
+        let count = Int((duration * 50).rounded(.up))
+        let bytes = (0 ..< count).map { i -> UInt8 in
+            let rms = MockEngine.meanSquare(of: Stem.live, at: (Double(i) + 0.5) / Double(count)).squareRoot()
+            return UInt8(1 + (min(1, (rms / 0.7).squareRoot()) * 254).rounded())
+        }
+        return MacWire.Wave(duration: duration, rate: 50, levels: Data(bytes).base64EncodedString()).bars()
+    }
     func cover(for song: Song) async -> Data? {
         statuses["mock"] == .unreachable ? nil : MockCoverShelf.cover(for: song) ?? MockServices.cover(for: song.album)
     }

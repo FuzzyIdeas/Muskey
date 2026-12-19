@@ -141,10 +141,56 @@ final class WaveModel {
     /// the beats.
     static let bins = 4000
 
+    /// The song whose bars `levels` holds, so that new bars of the same song grow out of them.
+    @ObservationIgnored private var levelsSong: String?
+
     func load(player: Player) async {
         self.player = player
         reset()
-        levels = await player.engine.waveform(bins: Self.bins)
+        let song = player.song?.id
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.followMac(player: player, song: song) }
+            let file = await player.engine.waveform(bins: Self.bins)
+            // The file's bars stay: the Mac's, still on their way, never replace them.
+            group.cancelAll()
+            setLevels(file, of: Task.isCancelled ? nil : song)
+        }
+    }
+
+    /// While the song streams from a Mac, the engine has no file to read its bars from: not until the copy arrives, and
+    /// never with Stream directly or with the sound on the Mac. The Mac sends its levels of the song instead, again
+    /// whenever they change, as they do while it hears a song from another app for the first time.
+    private func followMac(player: Player, song: String?) async {
+        guard let song else { return }
+        var fetched: Int?? = .none
+        var tried = Date.distantPast
+        while !Task.isCancelled, player.song?.id == song {
+            if player.streaming, let mac = player.model?.mac {
+                let version = player.model?.macPlayback?.wave
+                let changed = fetched.map { $0 != version } ?? true
+                let shown = levelsSong == song, waited = Date().timeIntervalSince(tried)
+                // New levels are asked for at most every 3 seconds once bars show, since a Mac that hears a song changes
+                // them 4 times a second. A Mac that had nothing for the song is asked again every 5 seconds.
+                if changed && (!shown || waited >= 3) || !shown && waited >= 5 {
+                    fetched = .some(version)
+                    tried = Date()
+                    if let bars = await mac.streamWaveform(), !Task.isCancelled, player.song?.id == song, player.streaming {
+                        setLevels(bars, of: song)
+                    }
+                }
+            }
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    /// New bars for the waveform. Bars that replace others of the same song, the Mac's with the file's or with more of
+    /// what the Mac heard, grow out of them as the lanes do.
+    private func setLevels(_ next: [Float], of song: String?) {
+        let same = song != nil && song == levelsSong
+        levelsSong = song
+        guard next != levels else { return }
+        if same, !levels.isEmpty, lanes.isEmpty { rowsChange() }
+        levels = next
     }
 
     /// The instruments that the waveform shows, in the order of the instruments row: those that still play while some
@@ -181,10 +227,15 @@ final class WaveModel {
 
     private func show(_ next: [Lane]) {
         guard next != lanes else { return }
-        lastRows = (rows, .now)
-        lanesChanging = true
+        rowsChange()
         // The names and the height of the rows change with the bars.
         withAnimation(.easeInOut(duration: 0.25)) { lanes = next }
+    }
+
+    /// The rows that show now are the ones that the next rows grow out of, over `laneChange` seconds.
+    private func rowsChange() {
+        lastRows = (rows, .now)
+        lanesChanging = true
         laneSettle?.cancel()
         laneSettle = Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.laneChange))
