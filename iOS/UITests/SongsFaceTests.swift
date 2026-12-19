@@ -1621,7 +1621,6 @@ final class SongsLinkTests: SongsFaceTestCase {
         XCTAssertTrue(song.label.contains("Lighthouse Keeper"), song.label)
         XCTAssertTrue(song.label.contains("Ferris Lane"), song.label)
         XCTAssertTrue(song.label.contains("3:33"), song.label)
-        XCTAssertTrue(app.staticTexts["YouTube"].exists)
         shot("link-song")
         song.tap()
         XCTAssertTrue(app.descendants(matching: .any)["link-progress"].appears(within: 3))
@@ -1986,6 +1985,19 @@ final class SongsPhoneLinkTests: SongsFaceTestCase {
         XCTAssertTrue(app.textFields["search"].appears(within: 3))
         XCTAssertTrue(app.buttons["link-paste"].exists)
         shot("empty")
+    }
+
+    /// A link in the search bar reads as what it holds and its site while nobody edits it, and a tap shows the address.
+    func testLinkInTheBarReadsAsKindAndSite() {
+        launch("library")
+        // Return closes the keyboard and leaves the link in the bar.
+        openSearch().typeText("https://music.youtube.com/playlist?list=OLAK5uy_mock\n")
+        let field = app.textFields["search"]
+        var value: String { (field.value as? String) ?? "" }
+        XCTAssertTrue(poll(4) { value == "Album, YouTube Music" }, value)
+        shot("link-bar")
+        field.tap()
+        XCTAssertTrue(poll(3) { value.contains("music.youtube.com") }, value)
     }
 
     /// A search that played a song is listed under Recent searches when the search bar opens again with no text, and a

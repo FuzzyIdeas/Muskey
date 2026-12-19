@@ -72,6 +72,7 @@ struct SongsLinkSections: View {
                         SongsLinkPairRow(url: url, state: state)
                     }
                 }
+                // The search bar names the site and what the link holds, so the section has no header.
                 Section {
                     if let song = details.song {
                         SongsLinkEntryRow(entry: song, details: details, pasted: url, state: state)
@@ -86,8 +87,6 @@ struct SongsLinkSections: View {
                             SongsLinkEntryRow(entry: entry, details: details, number: index + 1, list: url, state: state)
                         }
                     }
-                } header: {
-                    SongsHeader(details.site)
                 }
             case let read:
                 Section {

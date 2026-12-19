@@ -370,13 +370,32 @@ struct SongsFloatingControls: View {
 
     private var searchBar: some View {
         let link = state.linkMode
+        // A link reads as its site and what it holds while nobody edits it. A tap shows the address to edit.
+        let readable = focused ? nil : state.linkInQuery
+        let mark = readable.flatMap { LinkTagPill.mark(of: CopiedLink.site(of: $0)) }
         return HStack(spacing: 8) {
-            Image(systemName: link ? Self.linkSymbol : "magnifyingglass")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Theme.muted.opacity(0.6))
+            if let mark {
+                Image(mark)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 18, height: 18)
+            } else {
+                Image(systemName: link || readable != nil ? Self.linkSymbol : "magnifyingglass")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.muted.opacity(0.6))
+            }
             TextField(link ? "Paste a link" : "Search", text: $state.query)
                 .font(Theme.font(17))
-                .foregroundStyle(Theme.ink)
+                .foregroundStyle(readable == nil ? Theme.ink : .clear)
+                .overlay(alignment: .leading) {
+                    if let readable {
+                        SongsLinkBarLabel(url: readable, state: state)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                // VoiceOver reads the link as the bar shows it, and the address once the bar is edited.
+                .accessibilityValue(readable.map { SongsLinkBarLabel.spoken($0, state) } ?? state.query)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(link ? .URL : .default)
@@ -461,5 +480,41 @@ struct SongsControlsCatcher: View {
     private func close() {
         guard state.controlsOpen else { return }
         withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .bouncy(duration: 0.42, extraBounce: 0.05)) { state.controlsOpen = false }
+    }
+}
+
+/// A link in the search bar while nobody edits it: what it holds in its coloured pill, then the site's name.
+private struct SongsLinkBarLabel: View {
+    let url: URL
+    let state: SongsState
+
+    var body: some View {
+        let site = CopiedLink.site(of: url)
+        let kind = kind
+        // The site's name goes when the bar is too narrow for it, since its mark stays before the pill.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                LinkTagPill(kind: kind).fixedSize()
+                Text(site)
+                    .themeFont(15)
+                    .foregroundStyle(Theme.muted.opacity(0.8))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            LinkTagPill(kind: kind).fixedSize()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var kind: String { Self.kind(of: url, state) }
+
+    /// What the link holds: a song once the link is read as one, else what its address says.
+    static func kind(of url: URL, _ state: SongsState) -> String {
+        if case let .ready(details) = state.lookup { return details.song != nil ? "Track" : CopiedLink.kind(of: url, list: true) }
+        return CopiedLink.kind(of: url)
+    }
+
+    static func spoken(_ url: URL, _ state: SongsState) -> String {
+        "\(kind(of: url, state)), \(CopiedLink.site(of: url))"
     }
 }
