@@ -23,7 +23,8 @@ final class PlaybackOrderTests: XCTestCase {
     func testPlaybackGain() {
         XCTAssertEqual(ReplayGain.playbackGain(loudness: -8, peak: 1), -6, accuracy: 0.001)
         XCTAssertEqual(ReplayGain.playbackGain(loudness: -30, peak: nil), ReplayGain.mostBoost, accuracy: 0.001)
-        XCTAssertLessThanOrEqual(ReplayGain.playbackGain(loudness: -20, peak: 0.9), -1 - 20 * log10(0.9) + 0.001)
+        XCTAssertEqual(ReplayGain.playbackGain(loudness: -20, peak: 0.5), -1 - 20 * log10(0.5), accuracy: 0.001)
+        XCTAssertEqual(ReplayGain.playbackGain(loudness: -20, peak: 0.9), 0, accuracy: 0.001, "a quiet song never plays quieter")
     }
 
     /// The tags of a file of the Muskey folder read back as a song's key, tempo and loudness.
