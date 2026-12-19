@@ -79,6 +79,8 @@ struct Pill: View {
     var height: CGFloat?
     /// Whether the pill widens to its share of the row, with its whole text centred on one line.
     var fill = false
+    /// The corner radius beside buttons that match a cover's corners. Without one, the pill is a capsule.
+    var radius: CGFloat?
 
     var body: some View {
         Text(text)
@@ -89,7 +91,7 @@ struct Pill: View {
             .padding(.horizontal, height == nil ? 10 : 12)
             .padding(.vertical, 5)
             .frame(maxWidth: fill ? .infinity : nil, minHeight: height)
-            .background(tint, in: .capsule)
+            .background(tint, in: radius.map { AnyShape(RoundedRectangle(cornerRadius: $0, style: .continuous)) } ?? AnyShape(Capsule()))
     }
 }
 

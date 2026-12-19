@@ -72,7 +72,8 @@ struct SongsLinkSections: View {
                         SongsLinkPairRow(url: url, state: state)
                     }
                 }
-                // The search bar names the site and what the link holds, so the section has no header.
+                // The search bar names the site and what the link holds, so the section has no header. A list's head and
+                // its buttons are one card, and its songs are a second card close under it.
                 Section {
                     if let song = details.song {
                         SongsLinkEntryRow(entry: song, details: details, pasted: url, state: state)
@@ -83,7 +84,12 @@ struct SongsLinkSections: View {
                                 SongsLinkSyncRow(url: url, state: state)
                             }
                         #endif
-                        ForEach(Array((details.entries ?? []).enumerated()), id: \.offset) { index, entry in
+                    }
+                }
+                .listSectionSpacing(.custom(details.song == nil ? 8 : 14))
+                if details.song == nil, let entries = details.entries, !entries.isEmpty {
+                    Section {
+                        ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
                             SongsLinkEntryRow(entry: entry, details: details, number: index + 1, list: url, state: state)
                         }
                     }
@@ -123,9 +129,11 @@ private struct SongsLinkFill: View {
 private struct SongsLinkProgress: View {
     let progress: Double
     var height: CGFloat?
+    var fill = false
+    var radius: CGFloat?
 
     var body: some View {
-        Pill(text: "\(Int((progress * 100).rounded()))%", tint: Theme.honeyTint, textColor: Theme.honeyText, height: height)
+        Pill(text: "\(Int((progress * 100).rounded()))%", tint: Theme.honeyTint, textColor: Theme.honeyText, height: height, fill: fill, radius: radius)
             .accessibilityIdentifier("link-progress")
     }
 }
@@ -336,49 +344,36 @@ private struct SongsLinkListHeader: View {
         let failed = job?.failed == true
         let album = state.addingAlbum?.url == url ? state.addingAlbum : nil
         let albumFailed = album?.failed == true
-        // The count goes first in the album's line once an add started (`3 of 12`, Added, Retry or Resume). Beside Add
-        // Album it stays under the artist, where the title keeps its width.
-        let countBeside = album != nil || !state.canAddAlbum(url)
-        VStack(alignment: .leading, spacing: 8) {
-            // The buttons and the pills stack on the right of the title, where the row has room, and a long name breaks
-            // between words in the width that is left. When the album's line (the count, `3 of 12` and Stop) would leave
-            // the title less than its smallest width, the line fills the column under the artist instead.
-            // Each pill keeps its whole text and the line shares out what is left, so a long count like `100 of 150
-            // songs` takes more of it. When even that doesn't fit, the count goes back under the artist.
-            ViewThatFits(in: .horizontal) {
-                head(job: job, failed: failed, albumFailed: albumFailed, album: album, countBeside: countBeside, albumBeside: true)
-                head(job: job, failed: failed, albumFailed: albumFailed, album: album, countBeside: countBeside, albumBeside: false)
-                head(job: job, failed: failed, albumFailed: albumFailed, album: album, countBeside: false, albumBeside: false)
+        VStack(alignment: .leading, spacing: 12) {
+            head(failed: failed || albumFailed)
+            // The buttons take the whole width under the head, which leaves the title the whole width beside the cover.
+            // Each button and pill takes an equal share of the line, and the ✕ and Stop keep their own width.
+            HStack(spacing: 8) {
+                playControls(job: job, failed: failed)
+                albumControl(album)
             }
-            // What failed goes on its own line under the head, filling the column from the title's edge to the buttons'
-            // edge, as the album's line does: on the right it would leave an empty space on its left, and under the
-            // cover it would leave the cover's column.
+            // What failed, where the add runs and where its songs went go on their own lines under the buttons.
             if failed {
-                Pill(text: SongsFailure.downloadFailed.text, tint: Theme.redTint, textColor: Theme.redText, height: Self.buttonHeight, fill: true)
-                    .padding(.leading, Self.coverSize + Self.coverSpacing)
+                Pill(text: SongsFailure.downloadFailed.text, tint: Theme.redTint, textColor: Theme.redText, height: Self.buttonHeight, fill: true,
+                     radius: Self.buttonRadius)
                     .accessibilityIdentifier("link-failure")
             } else if let album, albumFailed {
-                Pill(text: album.failure, tint: Theme.redTint, textColor: Theme.redText, height: Self.buttonHeight, fill: true)
-                    .padding(.leading, Self.coverSize + Self.coverSpacing)
+                Pill(text: album.failure, tint: Theme.redTint, textColor: Theme.redText, height: Self.buttonHeight, fill: true, radius: Self.buttonRadius)
                     .accessibilityIdentifier("link-album-failure")
             }
-            // Whether the add keeps going when Muskey leaves the screen, which depends on where it runs. It starts where
-            // the title and the artist start, past the cover, and it is dimmer than the artist, since it only says
-            // where the work happens.
-            // It is written to fit on one line beside the cover; on a narrower screen it breaks at its dot rather than
-            // in the middle of `keep Muskey open`. With a long Mac name the Mac's line breaks there too.
+            // Whether the add keeps going when Muskey leaves the screen, which depends on where it runs. It is dimmer
+            // than the artist, since it only says where the work happens. On a narrow screen it breaks at its dot rather
+            // than in the middle of `keep Muskey open`.
             if let album, album.running {
                 ViewThatFits(in: .horizontal) {
                     placeText(album.placeLine, line: album.placeLine)
                     placeText(album.placeLine.replacingOccurrences(of: " · ", with: "\n"), line: album.placeLine)
                 }
-                .padding(.leading, Self.coverSize + Self.coverSpacing)
             }
-            // A Mac without a synced folder keeps the album in its Downloads folder, which the iPhone doesn't get. The
-            // pill goes on its own line under Added, filling the same column as the failures.
+            // A Mac without a synced folder keeps the album in its Downloads folder, which the iPhone doesn't get.
             if let album, album.added, album.status?.synced == false {
-                Pill(text: "In Downloads on \(album.mac ?? "the Mac")", tint: Theme.honeyTint, textColor: Theme.honeyText, height: Self.buttonHeight, fill: true)
-                    .padding(.leading, Self.coverSize + Self.coverSpacing)
+                Pill(text: "In Downloads on \(album.mac ?? "the Mac")", tint: Theme.honeyTint, textColor: Theme.honeyText, height: Self.buttonHeight,
+                     fill: true, radius: Self.buttonRadius)
                     .accessibilityIdentifier("link-album-downloads")
             }
         }
@@ -390,48 +385,71 @@ private struct SongsLinkListHeader: View {
 
     private static let coverSize: CGFloat = 64
     private static let coverSpacing: CGFloat = 12
-    /// The width under which the title would break into slivers, as beside `7 songs`, `2 of 6` and Stop on an iPhone.
-    private static let titleWidth: CGFloat = 100
-    /// The height of Play all, Add Album, Stop and the ✕, which the pills beside them take.
-    private static let buttonHeight: CGFloat = 30
+    /// The height of Play all, Add to Library, Stop, the ✕ and the pills beside them.
+    private static let buttonHeight: CGFloat = 40
+    /// The cover's corner radius, which the buttons under it share.
+    private static let buttonRadius: CGFloat = 12
 
-    /// The cover, then the title and the artist with the buttons on their right. The album's line goes under the buttons
-    /// where it fits beside the title, and otherwise across the column under the artist, from the title's edge to the
-    /// buttons' edge, with its pills widened to fill it.
-    private func head(job: LinkJob?, failed: Bool, albumFailed: Bool, album: AlbumAdding?, countBeside: Bool, albumBeside: Bool) -> some View {
+    /// The cover, then the title, the artist and a line with what the list is, its count of songs and its length.
+    private func head(failed: Bool) -> some View {
         HStack(alignment: .top, spacing: Self.coverSpacing) {
-            SongsLinkCover(address: details.cover, size: Self.coverSize, radius: 12)
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top, spacing: Self.coverSpacing) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(details.title)
-                            .font(Theme.font(17, .bold))
-                            .foregroundStyle(failed || albumFailed ? Theme.failedText : Theme.ink)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if let artist = details.artist, !artist.isEmpty {
-                            Marquee {
-                                Text(artist)
-                                    .font(Theme.font(14))
-                                    .foregroundStyle(Theme.muted.opacity(0.8))
-                            }
-                        }
-                        if !countBeside { countPill(height: nil, fill: false) }
+            SongsLinkCover(address: details.cover, size: Self.coverSize, radius: Self.buttonRadius)
+            VStack(alignment: .leading, spacing: 3) {
+                title.foregroundStyle(failed ? Theme.failedText : Theme.ink)
+                if let artist = details.artist, !artist.isEmpty {
+                    Marquee {
+                        Text(artist)
+                            .font(Theme.font(14))
+                            .foregroundStyle(Theme.muted.opacity(0.8))
                     }
-                    // The ideal width is what ViewThatFits measures, so the album's line stays beside the title only
-                    // when the title keeps at least this much.
-                    .frame(minWidth: Self.titleWidth, idealWidth: Self.titleWidth, maxWidth: .infinity, alignment: .leading)
-                    VStack(alignment: .trailing, spacing: 8) {
-                        playControls(job: job, failed: failed)
-                        if albumBeside { albumLine(album, countBeside: countBeside, fill: false) }
-                    }
-                    .fixedSize()
                 }
-                if !albumBeside {
-                    albumLine(album, countBeside: countBeside, fill: true)
-                }
+                Text(info)
+                    .font(Theme.font(13))
+                    .foregroundStyle(Theme.muted.opacity(0.7))
+                    .lineLimit(1)
+                    .accessibilityIdentifier("link-count")
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    /// The title at 21 points, smaller down to 16 to stay on one line, and on two lines at 16 when even that is too wide.
+    private var title: some View {
+        ViewThatFits(in: .horizontal) {
+            titleLine(21)
+            titleLine(20)
+            titleLine(19)
+            titleLine(18)
+            titleLine(17)
+            titleLine(16)
+            Text(details.title)
+                .font(Theme.font(16, .bold))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func titleLine(_ size: CGFloat) -> some View {
+        Text(details.title).font(Theme.font(size, .bold)).lineLimit(1).fixedSize()
+    }
+
+    /// `Album · 12 songs · 47 minutes`. The length is left out while some songs have none, or the site lists part of
+    /// the list.
+    private var info: String {
+        [CopiedLink.kind(of: url, list: true), count, length].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private var length: String? {
+        let entries = details.entries ?? []
+        guard !entries.isEmpty, (details.count ?? entries.count) <= entries.count else { return nil }
+        let durations = entries.compactMap(\.duration)
+        guard durations.count == entries.count else { return nil }
+        let total = Int((durations.reduce(0, +) / 60).rounded())
+        let hours = total / 60, minutes = total % 60
+        let minutesText = minutes == 1 ? "1 minute" : "\(minutes) minutes"
+        guard hours > 0 else { return minutesText }
+        let hoursText = hours == 1 ? "1 hour" : "\(hours) hours"
+        return minutes == 0 ? hoursText : "\(hoursText) \(minutesText)"
     }
 
     private func placeText(_ text: String, line: String) -> some View {
@@ -443,59 +461,47 @@ private struct SongsLinkListHeader: View {
             .accessibilityIdentifier("link-album-place")
     }
 
-    /// Play all, or its progress, or Retry and an ✕ after it failed.
-    private func playControls(job: LinkJob?, failed: Bool) -> some View {
-        HStack(spacing: 8) {
-            if failed {
-                SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText) { state.playAll(details, from: url) }
-                SongsDismissButton { state.playingAll = nil }
-            } else if let progress = job?.progress {
-                SongsLinkProgress(progress: progress, height: Self.buttonHeight)
-                SongsDismissButton(label: "Stop the download") { state.stopPlayAll() }
-                    .accessibilityIdentifier("link-play-all-stop")
-            } else {
-                SongsCapsuleButton(title: "Play all", systemImage: "play.fill", tint: Theme.honeyTint, textColor: Theme.honeyText) {
-                    state.playAll(details, from: url)
-                }
-                .disabled(!(details.entries ?? []).contains(where: state.canPlay))
-                .accessibilityIdentifier("link-play-all")
+    /// Play all, or its progress, or Retry and an ✕ after it failed. The views go straight into the line of buttons.
+    @ViewBuilder private func playControls(job: LinkJob?, failed: Bool) -> some View {
+        if failed {
+            SongsCapsuleButton(title: "Retry", tint: Theme.redTint, textColor: Theme.redText, height: Self.buttonHeight, fill: true,
+                               radius: Self.buttonRadius, textSize: 15) { state.playAll(details, from: url) }
+            SongsDismissButton(size: Self.buttonHeight, radius: Self.buttonRadius) { state.playingAll = nil }
+        } else if let progress = job?.progress {
+            SongsLinkProgress(progress: progress, height: Self.buttonHeight, fill: true, radius: Self.buttonRadius)
+            SongsDismissButton(label: "Stop the download", size: Self.buttonHeight, radius: Self.buttonRadius) { state.stopPlayAll() }
+                .accessibilityIdentifier("link-play-all-stop")
+        } else {
+            SongsCapsuleButton(title: "Play all", systemImage: "play.fill", tint: Theme.honeyTint, textColor: Theme.honeyText, height: Self.buttonHeight,
+                               fill: true, radius: Self.buttonRadius, textSize: 15) {
+                state.playAll(details, from: url)
             }
+            .disabled(!(details.entries ?? []).contains(where: state.canPlay))
+            .accessibilityIdentifier("link-play-all")
         }
     }
 
-    /// The control for adding the album, with the count of songs before it when the control is a pill. Filled, every
-    /// pill and Stop take an equal share of the line.
-    private func albumLine(_ album: AlbumAdding?, countBeside: Bool, fill: Bool) -> some View {
-        HStack(spacing: 8) {
-            if countBeside { countPill(height: Self.buttonHeight, fill: fill) }
-            albumControl(album, fill: fill)
-        }
-    }
-
-    /// The count of songs, as tall as the buttons when it sits beside them.
-    private func countPill(height: CGFloat?, fill: Bool) -> some View {
-        Pill(text: count, height: height, fill: fill).accessibilityIdentifier("link-count")
-    }
-
-    /// Add Album, then `3 of 12` while the songs download, then Added. A failure gives Retry, which adds the songs
-    /// that are still missing, and an ✕. The views go straight into the album's line, so a filled line shares its width
-    /// between all of them.
-    @ViewBuilder private func albumControl(_ album: AlbumAdding?, fill: Bool) -> some View {
+    /// Add to Library, then `3 of 12` while the songs download, then Added. A failure gives Retry, which adds the songs
+    /// that are still missing, and an ✕. The views go straight into the line of buttons, which shares its width between
+    /// them.
+    @ViewBuilder private func albumControl(_ album: AlbumAdding?) -> some View {
+        let fill = true
         if let album {
             if album.failed {
-                SongsCapsuleButton(title: album.stopped ? "Resume" : "Retry", tint: Theme.redTint, textColor: Theme.redText, fill: fill) {
+                SongsCapsuleButton(title: album.stopped ? "Resume" : "Retry", tint: Theme.redTint, textColor: Theme.redText, height: Self.buttonHeight,
+                                   fill: fill, radius: Self.buttonRadius, textSize: 15) {
                     state.addAlbum(details, from: url)
                 }
                 .accessibilityIdentifier(album.stopped ? "link-album-resume" : "link-album-retry")
-                SongsDismissButton { state.dismissAlbum() }
+                SongsDismissButton(size: Self.buttonHeight, radius: Self.buttonRadius) { state.dismissAlbum() }
             } else if album.added {
                 let kept = album.keptSongs
                 Pill(text: kept.map { $0 == 1 ? "1 song added" : "\(spacedCount($0)) songs added" } ?? "Added", tint: Theme.sageTint, textColor: Theme.sageText,
-                     height: Self.buttonHeight, fill: fill)
+                     height: Self.buttonHeight, fill: fill, radius: Self.buttonRadius)
                     .accessibilityIdentifier("link-album-added")
             } else {
                 if let count = album.count {
-                    Pill(text: count, tint: Theme.honeyTint, textColor: Theme.honeyText, height: Self.buttonHeight, fill: fill)
+                    Pill(text: count, tint: Theme.honeyTint, textColor: Theme.honeyText, height: Self.buttonHeight, fill: fill, radius: Self.buttonRadius)
                         .accessibilityLabel("Adding album, \(count)")
                         .accessibilityIdentifier("link-album-progress")
                 } else {
@@ -521,20 +527,20 @@ private struct SongsLinkListHeader: View {
                         }
                         .fixedSize()
                         .foregroundStyle(Theme.ink)
-                        .padding(.horizontal, 12)
-                        .frame(maxWidth: fill ? .infinity : nil)
+                        .padding(.horizontal, 14)
                         .frame(height: Self.buttonHeight)
-                        .background(Theme.fill, in: .capsule)
-                        .contentShape(.capsule)
+                        .background(Theme.fill, in: buttonShape(Self.buttonRadius))
+                        .contentShape(buttonShape(Self.buttonRadius))
                     }
-                    .fixedSize(horizontal: !fill, vertical: true)
+                    .fixedSize()
                     .accessibilityLabel("Stop adding the album")
                     .accessibilityIdentifier("link-album-stop")
                 }
             }
         } else if state.canAddAlbum(url) {
             #if !APPSTORE
-                SongsCapsuleButton(title: "Add to Library", systemImage: "plus") { state.addAlbum(details, from: url) }
+                SongsCapsuleButton(title: "Add to Library", systemImage: "plus", height: Self.buttonHeight, fill: true, radius: Self.buttonRadius,
+                                   textSize: 15) { state.addAlbum(details, from: url) }
                     .accessibilityIdentifier("link-add-album")
             #endif
         }

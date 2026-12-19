@@ -6999,6 +6999,12 @@
     function renderLink() {
         const box = $("link-details");
         const read = linkRead;
+        // The songs of a list go in a card of their own under its head, which splits the Open card in two.
+        const list = $("link-rows");
+        if (!read?.details?.entries || read.details.kind === "song") {
+            list.hidden = true;
+            list.replaceChildren();
+        }
         if (!read || read.error) {
             box.hidden = true;
             box.replaceChildren();
@@ -7036,12 +7042,12 @@
         const listed = details.entries.length;
         const total = Math.max(details.count || listed, listed);
         const count = total > listed ? `${spaced(listed)} of ${spaced(total)} songs` : listed === 1 ? "1 song" : `${spaced(listed)} songs`;
-        const pills = document.createElement("div");
-        pills.className = "pills";
-        const countPill = pill(count);
-        countPill.id = "link-count";
-        pills.append(countPill);
-        names.append(pills);
+        // What the list is, its count of songs and its length, on a dim line under the artist.
+        const info = document.createElement("div");
+        info.className = "link-info";
+        info.id = "link-count";
+        info.textContent = [listKind(read.link), count, listLength(details.entries, total)].filter(Boolean).join(" · ");
+        names.append(info);
         const all = document.createElement("button");
         all.className = "button compact primary";
         all.id = "link-play-all";
@@ -7069,10 +7075,72 @@
         place.className = "link-place";
         place.id = "link-album-place";
         place.hidden = true;
-        if (details.album) actions.append(albumButton(read.link, pills, countPill, rows, place));
+        if (details.album) actions.append(albumButton(read.link, rows, place));
         head.append(linkCover(details.cover, true), names, actions, place);
         const sync = details.playlist ? playlistSync(read.link, details.title, place) : [];
-        box.replaceChildren(head, ...sync, ...rows);
+        box.replaceChildren(head, ...sync);
+        list.replaceChildren(...rows);
+        list.hidden = rows.length === 0;
+        const title = names.querySelector(".song-title");
+        fitTitle(title);
+        titleFit.observe(title);
+    }
+
+    /** A pasted list's title on one line at 21 points, smaller down to 16 to stay on one line, and on two lines at 16
+     * when even that is too wide. */
+    function fitTitle(title) {
+        title.classList.remove("wraps");
+        for (let size = 21; size >= 16; size--) {
+            title.style.fontSize = `${size}px`;
+            if (title.scrollWidth <= title.clientWidth) return;
+        }
+        title.style.fontSize = "";
+        title.classList.add("wraps");
+    }
+
+    /** Fits the title again when its width changes, as when the phone turns. */
+    const titleFit = new ResizeObserver((entries) =>
+        entries.forEach((entry) => {
+            if (entry.target.fittedWidth === entry.contentRect.width) return;
+            entry.target.fittedWidth = entry.contentRect.width;
+            fitTitle(entry.target);
+        })
+    );
+
+    /** What a pasted list is, named as on the iPhone: Album, Playlist or Artist. */
+    function listKind(link) {
+        if (/^spotify:/i.test(link)) return /^spotify:album:/i.test(link) ? "Album" : /^spotify:artist:/i.test(link) ? "Artist" : "Playlist";
+        let url;
+        try {
+            url = new URL(link);
+        } catch {
+            return "Playlist";
+        }
+        const host = url.host.toLowerCase().replace(/^www\./, "");
+        const path = url.pathname.toLowerCase();
+        if (host.endsWith("spotify.com")) return path.includes("/album/") ? "Album" : path.includes("/artist/") ? "Artist" : "Playlist";
+        if (host.endsWith("soundcloud.com")) {
+            const parts = path.split("/").filter(Boolean);
+            return !parts.includes("sets") && parts.length === 1 && host !== "on.soundcloud.com" ? "Artist" : "Playlist";
+        }
+        if (host.endsWith("bandcamp.com")) return path.startsWith("/album/") || path.startsWith("/track/") ? "Album" : "Artist";
+        if (host.endsWith("youtube.com") || host === "youtu.be") {
+            if (/^\/(@|channel\/|c\/|user\/)/.test(path)) return "Artist";
+            if (url.searchParams.get("list")?.startsWith("OLAK5uy_") || path.startsWith("/browse/mpreb")) return "Album";
+        }
+        return "Playlist";
+    }
+
+    /** `47 minutes` or `1 hour 5 minutes`, when every song of the list has a length and the site listed them all. */
+    function listLength(entries, total) {
+        if (!entries.length || total > entries.length || entries.some((entry) => entry.duration == null)) return null;
+        const all = Math.round(entries.reduce((sum, entry) => sum + entry.duration, 0) / 60);
+        const hours = Math.floor(all / 60);
+        const minutes = all % 60;
+        const minutesText = minutes === 1 ? "1 minute" : `${minutes} minutes`;
+        if (!hours) return minutesText;
+        const hoursText = hours === 1 ? "1 hour" : `${hours} hours`;
+        return minutes ? `${hoursText} ${minutesText}` : hoursText;
     }
 
     // MARK: Playlist sync
@@ -7245,7 +7313,7 @@
      * brings over. The button shows the songs done (`3 of 12`), then Added, and each row shows where its song got to.
      * A failure turns it red with Retry, which downloads the songs that are still missing, and an add that stopped
      * gets Resume, which goes on from where it stopped. */
-    function albumButton(link, pills, count, rows, place) {
+    function albumButton(link, rows, place) {
         const button = document.createElement("button");
         button.className = "button compact";
         button.id = "link-add-album";
@@ -7263,12 +7331,9 @@
             button.classList.toggle("added", !!done);
             button.disabled = !!done;
             progress(button, running ? (status.total > 0 ? status.progress : undefined) : null);
-            // Once an add started, the count goes before the button (the songs done, Added, Retry or Resume) and the
-            // line fills the column under the artist. Beside Add Album it stays under the artist.
-            if (status) button.before(count);
-            else pills.prepend(count);
-            button.classList.toggle("beside", !!status);
-            // Under the count and Added, on a line of its own that fills the same width.
+            // Once an add started, the button reads like the iPhone's pill: `2 of 6` or Added, with no plus.
+            button.classList.toggle("started", !!status);
+            // Under the buttons, on a line of its own that fills the same width.
             line.querySelector(".pill.downloads")?.remove();
             if (status?.total > 0 && !status.synced) line.append(pill("In Downloads on the Mac", "honey downloads"));
             // The Mac adds the album whatever the page does meanwhile.

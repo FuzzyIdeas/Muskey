@@ -25,8 +25,11 @@ enum MockLinks {
             MacWire.LinkDetails.Entry(title: song.title, artist: song.artist, duration: song.duration, cover: spotify ? nil : cover(song.title),
                                       link: "https://www.youtube.com/watch?v=mock\(index)", uri: spotify ? "spotify:track:mock\(index)" : nil)
         }
-        // A link with `longtitle` in it gives a list whose name is one long word, for checking how the name wraps.
-        let title = text.contains("longtitle") ? "Neverendingsummer" : "Night Drive"
+        // A link with `longtitle` in it gives a list whose name is one long word, for checking how the name wraps, and
+        // `midname` and `longname` give names that shrink to fit one line and that wrap to two.
+        let title = text.contains("longtitle") ? "Neverendingsummer"
+            : text.contains("longname") ? "Everything We Left Behind at the Harbour"
+            : text.contains("midname") ? "Songs for the Long Way Home" : "Night Drive"
         // A link with `partial` in it gives a list of 150 songs, of which the site lists only the first ones.
         return MacWire.LinkDetails(kind: .list, site: site, title: title, artist: "Coastal Radio", cover: cover("Night Drive"),
                                    uri: spotify ? "spotify:playlist:mock" : nil, count: text.contains("partial") ? 150 : entries.count,

@@ -248,14 +248,18 @@ struct SongsCapsuleButton: View {
     var height: CGFloat = 30
     /// Whether the button widens to its share of the row, with its title centred.
     var fill = false
+    /// The corner radius of a button that matches a cover's corners. Without one, the button is a capsule.
+    var radius: CGFloat?
+    var textSize: CGFloat = 14
     let action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
+        let shape = buttonShape(radius)
         Button(action: action) {
             HStack(spacing: 5) {
-                if let systemImage { Image(systemName: systemImage).font(.system(size: height * 0.4, weight: .bold)) }
-                Text(title).themeFont(14, .bold)
+                if let systemImage { Image(systemName: systemImage).font(.system(size: min(height * 0.4, textSize), weight: .bold)) }
+                Text(title).themeFont(textSize, .bold)
             }
             .fixedSize()
             .foregroundStyle(textColor)
@@ -263,8 +267,8 @@ struct SongsCapsuleButton: View {
             .padding(.horizontal, 12)
             .frame(maxWidth: fill ? .infinity : nil)
             .frame(height: height)
-            .background(tint, in: .capsule)
-            .contentShape(.capsule)
+            .background(tint, in: shape)
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .fixedSize(horizontal: !fill, vertical: true)
@@ -275,20 +279,29 @@ struct SongsCapsuleButton: View {
 struct SongsDismissButton: View {
     /// What the ✕ does, for VoiceOver: a failure goes, or a download stops.
     var label = "Dismiss"
+    var size: CGFloat = 30
+    /// The corner radius beside buttons that match a cover's corners. Without one, the ✕ is a circle.
+    var radius: CGFloat?
     let action: () -> Void
 
     var body: some View {
+        let shape = buttonShape(radius)
         Button(action: action) {
             Image(systemName: "xmark")
-                .font(.system(size: 11, weight: .bold))
+                .font(.system(size: size > 30 ? 13 : 11, weight: .bold))
                 .foregroundStyle(Theme.muted)
-                .frame(width: 30, height: 30)
-                .background(Theme.fill, in: .circle)
-                .contentShape(.circle)
+                .frame(width: size, height: size)
+                .background(Theme.fill, in: shape)
+                .contentShape(shape)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
     }
+}
+
+/// A capsule, or a rounded rectangle for buttons that match a cover's corners.
+func buttonShape(_ radius: CGFloat?) -> AnyShape {
+    radius.map { AnyShape(RoundedRectangle(cornerRadius: $0, style: .continuous)) } ?? AnyShape(Capsule())
 }
 
 /// Counts of five digits and more grouped by a narrow no-break space, as everywhere in Muskey.

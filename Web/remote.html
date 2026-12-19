@@ -52,12 +52,15 @@
 
     <section class="section">
         <div class="label">Open</div>
-        <div class="card">
+        <div class="card open-card">
             <form class="row" id="link-form" novalidate>
                 <textarea class="field link-field" id="link" rows="2" inputmode="url" enterkeyhint="go" placeholder="Paste a link to a Spotify song, YouTube video, etc." autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Link"></textarea>
                 <button class="button primary" id="link-play" type="submit"><span class="label-text">Play</span></button>
             </form>
             <div id="link-details" hidden></div>
+        </div>
+        <div class="card link-rows" id="link-rows" hidden></div>
+        <div class="card open-rest">
             <button class="row open-row" id="upload"><span class="icon" style="--symbol: url(/api/symbol/iphone)"></span><span class="grow label-text">Open a file from this phone</span><span class="dismiss" id="upload-dismiss" role="button" aria-label="Dismiss"><span class="icon" style="--symbol: url(/api/symbol/xmark)"></span></span><span class="icon chevron"></span></button>
             <button class="row open-row" id="mac-files"><span class="icon" style="--symbol: url(/api/symbol/macbook)"></span><span class="grow">Open a file from the Mac</span><span class="icon chevron"></span></button>
         </div>

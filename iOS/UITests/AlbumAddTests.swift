@@ -33,30 +33,25 @@ final class SongsAlbumAddTests: SongsFaceTestCase {
         XCTAssertTrue(row("Midnight Static").label.contains("Added"), row("Midnight Static").label)
         XCTAssertTrue(row("Empty Lanes").label.contains("Waiting"), row("Empty Lanes").label)
         XCTAssertEqual(app.staticTexts["link-album-place"].label, "Downloading on Studio Mac · safe to leave")
-        // The title keeps its width beside the buttons, and the count, the progress and Stop sit on one line, clear of
-        // the title and of the line that says where the add runs.
+        // The count goes on the line under the artist. Play all, the progress and Stop share one line of buttons under
+        // the head, as tall as each other, and the line that says where the add runs goes under them.
         let title = app.descendants(matching: .any)["link-list"].staticTexts["Night Drive"].frame
         let count = app.descendants(matching: .any)["link-count"].frame
         let stop = app.descendants(matching: .any)["link-album-stop"].frame
         let place = app.staticTexts["link-album-place"].frame
-        XCTAssertGreaterThan(title.width, 60, "\(title)")
-        XCTAssertEqual(count.midY, progress.frame.midY, accuracy: 2)
-        XCTAssertEqual(stop.midY, progress.frame.midY, accuracy: 2)
-        XCTAssertLessThan(count.maxX, progress.frame.minX)
-        XCTAssertLessThan(progress.frame.maxX, stop.minX)
-        // The pills are as tall as Stop, so their tops and bottoms line up, and the line fills the column from the
-        // title's edge to Play all's edge, right under the artist. The line under it fits on one line.
-        XCTAssertEqual(count.height, stop.height, accuracy: 1)
-        XCTAssertEqual(progress.frame.height, stop.height, accuracy: 1)
         let playAll = app.buttons["link-play-all"].frame
+        XCTAssertGreaterThan(title.width, 60, "\(title)")
         XCTAssertEqual(count.minX, title.minX, accuracy: 1)
-        XCTAssertEqual(stop.maxX, playAll.maxX, accuracy: 1)
-        XCTAssertEqual(place.minX, title.minX, accuracy: 1)
+        XCTAssertLessThan(count.maxY, playAll.minY)
+        XCTAssertEqual(progress.frame.midY, playAll.midY, accuracy: 2)
+        XCTAssertEqual(stop.midY, playAll.midY, accuracy: 2)
+        XCTAssertLessThan(playAll.maxX, progress.frame.minX)
+        XCTAssertLessThan(progress.frame.maxX, stop.minX)
+        XCTAssertEqual(progress.frame.height, stop.height, accuracy: 1)
+        XCTAssertEqual(playAll.height, stop.height, accuracy: 1)
+        XCTAssertEqual(place.minX, playAll.minX, accuracy: 1)
+        XCTAssertGreaterThan(place.minY, playAll.maxY)
         XCTAssertLessThan(place.height, 22, "\(place)")
-        for pill in [count, progress.frame, stop] {
-            XCTAssertFalse(pill.intersects(title), "\(pill) over the title \(title)")
-            XCTAssertFalse(pill.intersects(place), "\(pill) over the line \(place)")
-        }
         hideKeyboard()
         shot("album-add-songs")
     }
@@ -90,13 +85,13 @@ final class SongsAlbumAddTests: SongsFaceTestCase {
         XCTAssertTrue(waitForLabel(progress, "3 of 6", timeout: 8), progress.label)
         shot("album-add-long-count")
         let count = app.descendants(matching: .any)["link-count"]
-        XCTAssertEqual(count.label, "6 of 150 songs")
+        XCTAssertEqual(count.label, "Playlist · 6 of 150 songs")
         let stop = app.descendants(matching: .any)["link-album-stop"].frame
         let title = app.descendants(matching: .any)["link-list"].staticTexts["Night Drive"].frame
         XCTAssertFalse(count.frame.intersects(progress.frame), "\(count.frame) over \(progress.frame)")
         XCTAssertFalse(progress.frame.intersects(stop), "\(progress.frame) over \(stop)")
         XCTAssertEqual(count.frame.minX, title.minX, accuracy: 1)
-        XCTAssertLessThanOrEqual(stop.maxX, app.buttons["link-play-all"].frame.maxX + 1)
+        XCTAssertLessThanOrEqual(stop.maxX, app.descendants(matching: .any)["link-list"].frame.maxX)
     }
 
     func testAStoppedAddGoesOnFromWhereItStopped() {
@@ -111,13 +106,12 @@ final class SongsAlbumAddTests: SongsFaceTestCase {
         XCTAssertFalse(app.staticTexts["link-album-place"].exists)
         let resume = app.buttons["link-album-resume"]
         XCTAssertTrue(resume.exists)
-        // The count, Resume and the ✕ fill one line under the artist, and the pill under them fills the same width.
-        let title = app.descendants(matching: .any)["link-list"].staticTexts["Night Drive"].frame
-        let count = app.descendants(matching: .any)["link-count"].frame
-        XCTAssertEqual(count.midY, resume.frame.midY, accuracy: 2)
-        XCTAssertEqual(count.minX, title.minX, accuracy: 1)
-        XCTAssertEqual(failure.frame.minX, title.minX, accuracy: 1)
-        XCTAssertEqual(failure.frame.maxX, app.buttons["link-play-all"].frame.maxX, accuracy: 1)
+        // Resume and the ✕ share the line of buttons with Play all, and the pill under them starts where Play all starts.
+        let playAll = app.buttons["link-play-all"].frame
+        XCTAssertEqual(resume.frame.midY, playAll.midY, accuracy: 2)
+        XCTAssertEqual(failure.frame.minX, playAll.minX, accuracy: 1)
+        XCTAssertGreaterThan(failure.frame.maxX, resume.frame.maxX)
+        XCTAssertGreaterThan(failure.frame.minY, playAll.maxY)
         shot("album-add-stopped")
         resume.tap()
         // The songs that were added stay added, rather than the count starting again from 0.

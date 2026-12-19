@@ -1746,12 +1746,12 @@ final class SongsLinkTests: SongsFaceTestCase {
         // The Simulator has no background tasks, so the songs download while Muskey is open.
         let place = app.staticTexts["link-album-place"]
         XCTAssertEqual(place.label, "On this iPhone · keep Muskey open")
-        // The count sits before the progress pill, and the dim line starts where the artist starts.
-        let count = app.descendants(matching: .any)["link-count"].frame
+        // The progress pill sits beside Play all, and the dim line starts under Play all.
+        let playAll = app.buttons["link-play-all"].frame
         let progress = app.descendants(matching: .any)["link-album-progress"].frame
-        XCTAssertEqual(count.midY, progress.midY, accuracy: 2)
-        XCTAssertLessThan(count.maxX, progress.minX)
-        XCTAssertEqual(place.frame.minX, app.staticTexts["Coastal Radio"].frame.minX, accuracy: 1)
+        XCTAssertEqual(progress.midY, playAll.midY, accuracy: 2)
+        XCTAssertLessThan(playAll.maxX, progress.minX)
+        XCTAssertEqual(place.frame.minX, playAll.minX, accuracy: 1)
         shot("link-album-place-iphone")
         waitForProbe("query=|open=Night Drive", timeout: 12)
     }

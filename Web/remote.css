@@ -557,30 +557,33 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 /* What a pasted link holds: the song, or a playlist's head with Play all and a row for each of its songs. */
 #link-details { border-top: 0.5px solid var(--sep); }
 #link-details[hidden] { display: none; }
-/* Play all and Add Album sit under the album's name, beside nothing, so a long name has the whole width and breaks
-   between words. They line up with the name, past the cover, and go under each other when one line is too narrow. */
-/* The cover, the title and the artist, and the buttons stacked on their right. While the album is added, its line
-   (the count, `3 of 12` and Stop) fills the column under the artist, from the title's edge to Play all's edge, and
-   the line about the Mac goes under it, from the same edge. */
-.link-head { --inset: 14px; padding: 10px 14px; display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; column-gap: 12px; row-gap: 8px; align-items: start; }
-.link-head > .cover { grid-column: 1; grid-row: 1 / span 2; }
-.link-head > .grow { grid-column: 2; grid-row: 1 / span 2; min-width: 0; }
-.link-head > .link-actions { grid-column: 3; grid-row: 1 / span 2; }
-.link-head .song-title { font-size: 17px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.link-head .pills { margin-top: 5px; }
-.link-head:has(#link-add-album.beside) > .grow { grid-row: 1; }
-.link-head:has(#link-add-album.beside) > .link-actions { display: contents; }
-.link-head:has(#link-add-album.beside) #link-play-all { grid-column: 3; grid-row: 1; justify-self: end; }
-.link-head:has(#link-add-album.beside) .link-album-line { grid-column: 2 / 4; grid-row: 2; }
-.link-head:has(#link-add-album.beside) .link-album-line > * { flex: 1 1 auto; height: 34px; border-radius: 17px; corner-shape: round; justify-content: center; }
-.link-head:has(#link-add-album.beside) .link-album-line > .pill.downloads { flex: 1 0 100%; }
-.link-head:has(#link-add-album.beside) #link-add-album.working .label-text { flex: 1; text-align: center; }
-.link-head:has(#link-add-album.beside) .album-choice { grid-column: 2 / 4; }
-.link-place { grid-column: 2 / 4; min-width: 0; font-size: 13px; color: var(--muted); opacity: 0.55; white-space: normal; }
+/* The Open card, which a pasted list splits in two: the head of the list and its buttons stay with the link, and the
+   songs go in a card of their own under it, above the card of the rows that open a file. Without a list, the cards
+   join into one. */
+.open-card:has(+ #link-rows[hidden]) { border-bottom: 0; border-end-start-radius: 0; border-end-end-radius: 0; }
+#link-rows[hidden] { display: none; }
+/* The second card reaches 1 pixel over the first, since their edges meet between two pixels and would show a seam. */
+#link-rows[hidden] + .open-rest { margin-top: -1px; border-top: 0; border-start-start-radius: 0; border-start-end-radius: 0; }
+#link-rows:not([hidden]) { margin-top: 8px; }
+#link-rows:not([hidden]) + .open-rest { margin-top: 14px; }
+/* The cover beside the title, the artist and a dim line of what the list is. Play all and Add to Library share the
+   whole width under them, with the cover's corners, and the line about the Mac goes under the buttons. */
+.link-head { --inset: 14px; padding: 12px 14px 14px; display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: 12px; row-gap: 12px; align-items: start; }
+.link-head > .cover { grid-column: 1; grid-row: 1; }
+.link-head > .grow { grid-column: 2; grid-row: 1; min-width: 0; }
+.link-head .song-title { font-size: 21px; font-weight: 700; }
+.link-head .song-title.wraps { font-size: 16px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.link-head .song-artist { margin-top: 1px; }
+.link-info { margin-top: 2px; font-size: 13px; color: color-mix(in srgb, var(--muted) 70%, transparent); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link-head > .link-actions { grid-column: 1 / -1; grid-row: 2; }
+.link-actions > .button, .link-album-line > .button, .link-album-line > .pill { flex: 1 1 0; min-width: 0; height: 40px; border-radius: calc(14px * var(--rk, 1)); corner-shape: inherit; font-size: 15px; justify-content: center; }
+.link-album-line { display: contents; }
+.link-album-line > .pill.downloads { flex: 1 0 100%; }
+.link-actions > .album-choice { flex: 1 0 100%; }
+#link-add-album.working .label-text { flex: 1; text-align: center; }
+.link-place { grid-column: 1 / -1; min-width: 0; font-size: 13px; color: var(--muted); opacity: 0.55; white-space: normal; }
 .link-head.failed .song-artist { color: var(--failed); font-weight: 600; }
-.link-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex: 0 0 auto; }
-.link-actions .button { justify-content: center; }
-.link-album-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.link-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 /* The ✕ of a download that runs, inside the control that started it. */
 .stop-download { display: none; flex: none; place-items: center; width: 22px; height: 22px; margin-right: -6px; border-radius: 50%; corner-shape: round; background: var(--fill); color: var(--muted); }
 .stop-download .icon { width: 9px; height: 9px; }
@@ -597,10 +600,8 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 .link-album-line .pill { margin: 0; }
 #link-add-album { font-variant-numeric: tabular-nums; min-width: 112px; }
 #link-add-album.added { background: var(--sage-tint); color: var(--sage-text); opacity: 1; }
-/* Beside the count, the button reads like the iPhone's pill: only the width of `2 of 6` or Added, with no plus, which
-   leaves the title its two lines. */
-#link-add-album.beside { min-width: 0; }
-#link-add-album.beside .icon { display: none; }
+/* Once an add started, the button reads like the iPhone's pill: `2 of 6` or Added, with no plus. */
+#link-add-album.started .icon { display: none; }
 .link-entry { --inset: 50px; min-height: 48px; }
 .link-entry .number { flex: none; min-width: 24px; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--muted) 60%, transparent); }
 .link-reading .song-title { color: color-mix(in srgb, var(--muted) 80%, transparent); font-weight: 500; }
