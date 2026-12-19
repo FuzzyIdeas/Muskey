@@ -37,14 +37,14 @@ final class PadLayoutRuleTests: XCTestCase {
         XCTAssertEqual(PadPlayer(size: size, mode: mode(744, 1089), rail: lyrics, below: true)?.lyricsBeside, true)
     }
 
-    func testUprightDockStaysOpenWhileTheDiscStillFillsTheWidth() {
-        // Now Playing on a 13-inch iPad is 870 points wide inside its margins, with Tempo and Instruments side by side
-        // in the dock, and 736 points stay for the disc over the open dock: more than 82% of the width.
+    func testUprightDockStaysOpenUnderASmallerDisc() {
+        // The dock starts open in a room of its own on a 13-inch iPad, an 11-inch and an iPad mini, under a disc that
+        // gets smaller to make room for it.
         XCTAssertEqual(PadPlayer(size: CGSize(width: 1032, height: 1332), mode: mode(1032, 1332), rail: narrowRail, below: true)?.pinsDock, true)
-        XCTAssertEqual(PadPlayer(size: CGSize(width: 1032, height: 1300), mode: mode(1032, 1300), rail: narrowRail, below: true)?.pinsDock, false)
-        // On an iPad mini, Tempo and Instruments stack in the narrower dock, and the disc keeps the whole width over
-        // the closed dock instead.
-        XCTAssertEqual(PadPlayer(size: CGSize(width: 744, height: 1089), mode: mode(744, 1089), rail: narrowRail, below: true)?.pinsDock, false)
+        XCTAssertEqual(PadPlayer(size: CGSize(width: 820, height: 1180), mode: mode(820, 1180), rail: narrowRail, below: true)?.pinsDock, true)
+        XCTAssertEqual(PadPlayer(size: CGSize(width: 744, height: 1089), mode: mode(744, 1089), rail: narrowRail, below: true)?.pinsDock, true)
+        // A window too short for a 300-point disc above the open dock closes the dock to its handle, as on an iPhone.
+        XCTAssertEqual(PadPlayer(size: CGSize(width: 820, height: 900), mode: mode(820, 900), rail: narrowRail, below: true)?.pinsDock, false)
     }
 
     func testSidewaysTheLyricsAndTheDockStayBesideTheRecord() {

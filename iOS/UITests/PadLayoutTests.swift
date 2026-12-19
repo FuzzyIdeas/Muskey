@@ -121,7 +121,8 @@ final class PadLayoutTests: XCTestCase {
 
     // MARK: Keys
 
-    func testSpaceAndArrowsPlayAndSeek() {
+    /// The plain arrows change the key, as on the Mac, so seeking takes Shift.
+    func testSpaceAndShiftArrowsPlayAndSeek() {
         launch(.landscapeLeft)
         let play = element("playButton")
         XCTAssertEqual(play.label, "Play")
@@ -130,10 +131,10 @@ final class PadLayoutTests: XCTestCase {
         app.typeKey(XCUIKeyboardKey.space.rawValue, modifierFlags: [])
         waitFor({ play.label == "Play" }, "Space pauses")
         let start = elapsed()
-        app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: [])
-        waitFor({ self.elapsed() >= start + 4.5 }, "→ goes forward 5 seconds")
-        app.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: [])
-        waitFor({ self.elapsed() < start + 1 }, "← goes back 5 seconds")
+        app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: .shift)
+        waitFor({ self.elapsed() >= start + 4.5 }, "⇧→ goes forward 5 seconds")
+        app.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: .shift)
+        waitFor({ self.elapsed() < start + 1 }, "⇧← goes back 5 seconds")
     }
 
     /// The elapsed time, from the waveform's value, in seconds.
