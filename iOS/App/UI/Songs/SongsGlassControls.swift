@@ -286,10 +286,10 @@ struct SongsFloatingControls: View {
         .accessibilityValue(failure?.text ?? "")
     }
 
-    /// The vinyl cabinet or the grid, as on the grid's first heading. A tap closes the controls, which open on it again
-    /// in the other view.
+    /// The vinyl cabinet or the grid, as on the grid's first heading. The controls stay open after a tap, so the switch
+    /// is still under the finger in the other view, where the eye goes right after the switch.
     private var viewSwitch: some View {
-        AlbumViewSwitch(state: state, height: Self.size - 6) { setOpen(false) }
+        AlbumViewSwitch(state: state, height: Self.size - 6) {}
             .faceGlass(.regular.interactive(), in: .capsule)
             .glassEffectID("view", in: glass)
     }
@@ -298,8 +298,8 @@ struct SongsFloatingControls: View {
     private var orderMenu: some View {
         let order = model.settings.songsAlbums
         return Menu {
+            // The controls stay open after a pick, like after a view switch.
             Picker("Album order", selection: Binding(get: { order }, set: { new in
-                setOpen(false)
                 withAnimation(.snappy(duration: 0.3)) { state.setAlbumOrder(new) }
             })) {
                 ForEach(AlbumOrder.allCases, id: \.self) { Text($0.title).tag($0) }
