@@ -256,16 +256,35 @@ struct TrackListDisc: View {
         }
     }
 
+    /// The height of a title of 15 points over an artist of 12 points, 1 point apart.
+    static let tileSize: CGFloat = {
+        func line(_ size: CGFloat, _ weight: UIFont.Weight) -> CGFloat {
+            let font = UIFont.systemFont(ofSize: size, weight: weight)
+            return (font.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? font).lineHeight
+        }
+        return (line(15, .semibold) + 1 + line(12, .medium)).rounded()
+    }()
+
     private func row(_ song: Song, number: Int, digits: Int, lengths: String, current: Bool, artist: Bool,
                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                SongsNumberColumn(digits: digits) {
-                    Text(verbatim: "\(number)")
-                        // The faintest text that the veil over the cover keeps readable.
-                        .foregroundStyle(current ? Theme.honeyText : Theme.muted.opacity(CoverVeil.mutedOpacity))
+                let numeral = Text(verbatim: "\(number)")
+                    // The faintest text that the veil over the cover keeps readable.
+                    .foregroundStyle(current ? Theme.honeyText : Theme.muted.opacity(CoverVeil.mutedOpacity))
+                if artist {
+                    // A tile as tall as the title and the artist beside it, with the number in its middle.
+                    numeral
+                        .font(Theme.font(12, .bold))
+                        .monospacedDigit()
+                        .minimumScaleFactor(0.7)
+                        .lineLimit(1)
+                        .frame(width: Self.tileSize, height: Self.tileSize)
+                        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                } else {
+                    SongsNumberColumn(digits: digits) { numeral }
+                        .font(Theme.font(12, .bold))
                 }
-                .font(Theme.font(12, .bold))
                 VStack(alignment: .leading, spacing: 1) {
                     // One size for every row, so a title never wraps differently when it becomes the one that plays.
                     Marquee(active: current) {
@@ -308,17 +327,14 @@ struct TrackListDisc: View {
         .accessibilityIdentifier("track-\(song.title)")
     }
 
-    /// The key that the song plays in: with the shift that plays for the current song, and the saved shift for the
-    /// others, in honey when shifted. While Analyze reads it, a spinner or a dot holds its place, and it fades in.
+    /// The key that the song plays in, as the song rows show it: with the shift that plays for the current song, and
+    /// the saved shift for the others, in honey when shifted. While Analyze reads it, a spinner or a dot holds its place,
+    /// and it fades in.
     private func key(of song: Song, current: Bool) -> some View {
-        SongsKeyColumn {
+        SongsKeyPress.column(size: Self.keySize) {
             if let key = song.key.flatMap(MusicKey.init) {
                 let shift = current ? model.player.semitones : (model.player.memory[song]?.semitones ?? 0)
-                SongsKeyName(key: key.transposed(shift))
-                    .font(Theme.font(13, .bold))
-                    .foregroundStyle(shift != 0 ? Theme.honeyText : Theme.ink)
-                    .lineLimit(1)
-                    .fixedSize()
+                SongsKeyPress(key: key, shift: shift, size: Self.keySize)
                     .transition(.opacity)
             } else {
                 SongsKeyWaiting(id: song.id)
@@ -326,6 +342,9 @@ struct TrackListDisc: View {
         }
         .animation(.easeOut(duration: 0.35), value: song.key)
     }
+
+    /// The size of a key beside a title of 15 points, in the same proportion as on the song rows.
+    static let keySize: CGFloat = 16
 
     /// Plays the song from the same list and turns the disc back to the record.
     private func choose(_ song: Song, in list: TrackList) {

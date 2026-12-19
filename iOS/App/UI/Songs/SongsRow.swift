@@ -31,6 +31,9 @@ struct SongsRow: View {
     var leading: SongsRowLeading = .cover
     /// The digits of the list's largest track number, which the column of numbers is as wide as.
     var numberDigits = 2
+    /// Every track number of the list sits on a tile, because some rows of the list have a second line. The titles then
+    /// start on the same line down the list.
+    var numberTiles = false
     var subtitle: String?
     /// A pill in place of the key, like the Mac's name on the song that the Mac plays from another app.
     var pill: String?
@@ -100,21 +103,22 @@ struct SongsRow: View {
                 SongsCover(song: song, size: 44, radius: 10)
                     .opacity(dim)
             case .track:
-                SongsNumberColumn(digits: numberDigits) {
-                    if isCurrent {
-                        Image(systemName: "speaker.wave.2.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Theme.honeyText)
-                    } else {
-                        Text(song.trackNumber > 0 ? "\(song.trackNumber)" : "·")
-                            // As faint as the veil over a cover allows, since the back of the riffle's cover lists
-                            // these rows too.
-                            .foregroundStyle(Theme.muted.opacity(CoverVeil.mutedOpacity))
-                    }
+                if tiled {
+                    // A tile as tall as the title and the line under it, with the number in its middle.
+                    trackNumber
+                        .font(Theme.font(15, .semibold))
+                        .monospacedDigit()
+                        .minimumScaleFactor(0.7)
+                        .lineLimit(1)
+                        .frame(width: Self.tileSize, height: Self.tileSize)
+                        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .opacity(dim)
+                } else {
+                    SongsNumberColumn(digits: numberDigits) { trackNumber }
+                        .font(Theme.font(15, .semibold))
+                        .frame(minWidth: 24, alignment: .trailing)
+                        .opacity(dim)
                 }
-                .font(Theme.font(15, .semibold))
-                .frame(minWidth: 24, alignment: .trailing)
-                .opacity(dim)
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
@@ -139,6 +143,8 @@ struct SongsRow: View {
                     .opacity(dim)
                 }
             }
+            // The line between rows starts at the title when a tile holds the number, rather than at the number.
+            .modifier(SongsSeparatorAtText(on: leading == .track && tiled))
             Spacer(minLength: 6)
             if state.keeping.contains(song.id) || state.checking.contains(song.id) || state.working.contains(.song(song.id)) || state.moving.contains(song.id) {
                 ProgressView().controlSize(.small)
@@ -149,18 +155,39 @@ struct SongsRow: View {
                 Pill(text: pill, tint: Theme.blueTint, textColor: Theme.blueText)
                     .opacity(dim)
             } else if let key = song.key.flatMap(MusicKey.init) {
-                SongsKeyPill(key: key, shift: shift, column: true)
+                SongsKeyPress(key: key, shift: shift)
                     .opacity(dim)
                     .accessibilityLabel(key.transposed(shift).longName)
                     .transition(.opacity)
             } else {
                 // Analyze reads the song's key.
-                SongsKeyWaiting(id: song.id)
+                SongsKeyPress.column { SongsKeyWaiting(id: song.id) }
             }
         }
         .animation(.easeOut(duration: 0.35), value: song.key)
         .frame(minHeight: 44)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The height of a title of 16 points over a line of 14 points, 2 points apart.
+    static let tileSize: CGFloat = 38
+
+    /// The track number sits on a tile: in a list with tiles, or beside a second line, which is the row's subtitle or the
+    /// pill that takes its place.
+    private var tiled: Bool {
+        numberTiles || state.rowFailures[song.id]?.pill != nil || !(subtitle ?? "").isEmpty
+    }
+
+    @ViewBuilder private var trackNumber: some View {
+        if isCurrent {
+            Image(systemName: "speaker.wave.2.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.honeyText)
+        } else {
+            Text(song.trackNumber > 0 ? "\(song.trackNumber)" : "·")
+                // As faint as the veil over a cover allows, since the back of the riffle's cover lists these rows too.
+                .foregroundStyle(Theme.muted.opacity(CoverVeil.mutedOpacity))
+        }
     }
 
     @ViewBuilder private var badge: some View {
@@ -228,5 +255,18 @@ extension View {
             state.swipesShown(key, shown)
         }
         .onDisappear { state.swipesShown(key, false) }
+    }
+}
+
+/// Starts the line between rows of a list at the leading edge of this view.
+private struct SongsSeparatorAtText: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if on {
+            content.alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        } else {
+            content
+        }
     }
 }

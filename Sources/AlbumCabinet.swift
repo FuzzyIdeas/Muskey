@@ -3803,15 +3803,34 @@ private struct CabinetBackContent: View, Equatable {
         .onDisappear { button("save", nil) }
     }
 
+    /// The size of a key on a row: larger than the title, in a lighter ink, as the iPhone's song rows show it.
+    private static let keySize: CGFloat = 14.5
+    private static let keyModeSize: CGFloat = 9.5
+
     /// The key name that is the widest in the font of the rows. The column of keys takes its width, so that the letter
     /// of every key starts on the same line down the list: C, Cm and C♯m alike.
     private static let widestKey: String = {
-        let base = NSFont.systemFont(ofSize: 10.5, weight: .heavy)
-        let font = NSFont(descriptor: base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor, size: 10.5) ?? base
-        func width(_ name: String) -> CGFloat { (name as NSString).size(withAttributes: [.font: font]).width }
+        func rounded(_ size: CGFloat) -> NSFont {
+            let base = NSFont.systemFont(ofSize: size, weight: .semibold)
+            return NSFont(descriptor: base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor, size: size) ?? base
+        }
+        let name = rounded(keySize), mode = rounded(keyModeSize)
+        func width(_ key: String) -> CGFloat {
+            let tonic = key.hasSuffix("m") ? String(key.dropLast()) : key
+            return (tonic as NSString).size(withAttributes: [.font: name]).width
+                + (key.hasSuffix("m") ? ("m" as NSString).size(withAttributes: [.font: mode]).width : 0)
+        }
         let names = (0 ..< 12).flatMap { [DetectedKey(pitchClass: $0, minor: false).short, DetectedKey(pitchClass: $0, minor: true).short] }
         return names.max { width($0) < width($1) } ?? "G♯m"
     }()
+
+    /// A key name with its sharp or flat faded and a small m for minor, as the HUD writes it.
+    private static func keyText(_ key: String) -> Text {
+        let minor = key.hasSuffix("m")
+        let tonic = minor ? String(key.dropLast()) : key
+        let letter = String(tonic.prefix(1)), accidental = String(tonic.dropFirst())
+        return Text("\(Text(verbatim: letter))\(Text(verbatim: accidental).foregroundStyle(.secondary))\(Text(verbatim: minor ? "m" : "").font(.system(size: keyModeSize, weight: .semibold, design: .rounded)))")
+    }
 
     private func row(_ song: MacAlbum.Song, at index: Int, key: String?, digits: Int, palette: Palette) -> some View {
         let current = song.url.standardizedFileURL.path == playing
@@ -3846,12 +3865,15 @@ private struct CabinetBackContent: View, Equatable {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
+                // The key with no background, pressed into the card: a light edge under it, or a dark one over it in the
+                // dark.
                 ZStack(alignment: .leading) {
-                    Text(verbatim: Self.widestKey).hidden()
-                    Text(key ?? "")
+                    Self.keyText(Self.widestKey).hidden()
+                    Self.keyText(key ?? "")
                 }
-                .font(.system(size: 10.5, weight: .heavy, design: .rounded))
-                .foregroundStyle(palette.ink.opacity(0.85))
+                .font(.system(size: Self.keySize, weight: .semibold, design: .rounded))
+                .foregroundStyle(palette.ink.opacity(0.62))
+                .shadow(color: colorScheme == .dark ? .black.opacity(0.75) : .white.opacity(0.95), radius: 0, y: colorScheme == .dark ? -1 : 1)
                 .fixedSize()
                 .opacity(openIn ? 0 : 1)
             }

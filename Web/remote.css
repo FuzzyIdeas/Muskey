@@ -40,11 +40,14 @@
     --rim: rgb(255 255 255 / 0.55);
     --rim-soft: rgb(255 255 255 / 0.14);
     --shadow: rgb(0 0 0 / 0.14);
+    /* A key pressed into the page: a light edge under its letters. */
+    --press: 0 1px 0 rgb(255 255 255 / 0.95);
     accent-color: var(--honey);
 }
 
 @media (prefers-color-scheme: dark) {
     :root {
+        --press: 0 -1px 0 rgb(0 0 0 / 0.75);
         --ink: rgb(255 247 245);
         --muted: rgb(232 217 219);
         --bg: rgb(17 15 16);
@@ -387,6 +390,12 @@ html.offline #output-button.phone { color: var(--failed); background: color-mix(
 }
 .marquee-text { display: inline-flex; gap: 40px; }
 .song-row .pills { margin: 0; flex-wrap: nowrap; }
+/* A song's key in a list, with no background: larger and lighter than the title, pressed into the card. The column is as
+   wide as the widest key, and every key starts on the same line. */
+.key-press { display: inline-grid; justify-items: start; align-items: center; font-size: 19px; font-weight: 600; color: color-mix(in srgb, var(--ink) 62%, transparent); text-shadow: var(--press); white-space: nowrap; }
+.key-press > * { grid-area: 1 / 1; }
+.key-press .tpl { visibility: hidden; }
+.key-press .kn .m { font-size: 12px; }
 .chevron { --symbol: url(/api/symbol/chevron.right); width: 12px; height: 12px; color: color-mix(in srgb, var(--muted) 45%, transparent); }
 .empty { padding: 18px 14px; text-align: center; color: color-mix(in srgb, var(--muted) 70%, transparent); font-size: 15px; }
 .empty .retry { display: flex; margin: 12px auto 0; color: var(--ink); }
@@ -1444,9 +1453,9 @@ html[data-song-title="cover"] .repeat-badge { top: 73%; }
 /* Where a recent song's key goes: a faint dot while it has none, a spinner while Analyze reads it. */
 .key-waiting { display: inline-block; width: 5px; height: 5px; margin: 0 8px; border-radius: 50%; corner-shape: round; background: color-mix(in srgb, var(--muted) 45%, transparent); }
 .key-reading { display: inline-block; width: 12px; height: 12px; margin: 0 4px; border: 1.5px solid color-mix(in srgb, var(--muted) 35%, transparent); border-top-color: var(--muted); border-radius: 50%; corner-shape: round; animation: spin 0.8s linear infinite; }
-.song-row .pills .pill.fresh { animation: key-in 0.35s ease-out; }
+.song-row .pills .pill.fresh, .song-row .pills .key-press.fresh { animation: key-in 0.35s ease-out; }
 @keyframes key-in { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .key-reading { animation: none; } .song-row .pills .pill.fresh { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .key-reading { animation: none; } .song-row .pills .pill.fresh, .song-row .pills .key-press.fresh { animation: none; } }
 
 /* Tag editing in Recent songs and Files: a tap picks a row while its list is edited, and the fields open under the
    picked rows. A picked row gets a filled circle and a warm tint, never a stripe. */

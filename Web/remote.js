@@ -2100,10 +2100,42 @@
     const keyMissing = (item) => !parseKey(item.key) && !keysAsked.has(item.id);
 
     /** The key pill of a recent song, a faint dot while it has none, or a spinner while Analyze reads it. */
+    /** The key whose name is the widest in the font of the lists, measured once. */
+    let widestKey = null;
+    function widestKeyName() {
+        if (widestKey) return widestKey;
+        const probe = document.createElement("span");
+        probe.className = "key-press";
+        probe.style.cssText = "position:absolute;visibility:hidden;left:-9999px";
+        document.body.append(probe);
+        let best = { pitch: 8, minor: true }, width = 0;
+        for (const minor of [false, true]) {
+            for (let pitch = 0; pitch < 12; pitch++) {
+                probe.replaceChildren(keyName({ pitch, minor }));
+                const w = probe.getBoundingClientRect().width;
+                if (w > width) { width = w; best = { pitch, minor }; }
+            }
+        }
+        probe.remove();
+        widestKey = best;
+        return best;
+    }
+
+    /** A song's key in a list: no background, in a column as wide as the widest key, so every key starts on one line. */
+    function keyPress(key, className = "") {
+        const span = document.createElement("span");
+        span.className = `key-press ${className}`;
+        const widest = keyName(widestKeyName());
+        widest.classList.add("tpl");
+        widest.setAttribute("aria-hidden", "true");
+        span.append(widest, keyName(key));
+        return span;
+    }
+
     function drawSongKey(pills, item, fresh = false) {
         const key = parseKey(item.key);
         if (key) {
-            pills.replaceChildren(pill(keyName(key), fresh ? "fresh" : ""));
+            pills.replaceChildren(keyPress(key, fresh ? "fresh" : ""));
             return;
         }
         if (keysAsked.has(item.id) && analyzeRun?.reading !== item.id) return pills.replaceChildren();

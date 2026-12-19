@@ -851,12 +851,13 @@ struct SongsAlbumSongs: View {
 
     var body: some View {
         let digits = String(album.songs.map(\.trackNumber).max() ?? 0).count
+        let tiles = album.session || album.songs.contains { album.otherArtist(of: $0) != nil }
         ForEach(songs) { song in
             // A track of a session album shows its length, tempo and marks under its name, and a song of an album of
             // several artists shows its own artist.
             let file = song.source.path.map { ($0 as NSString).lastPathComponent } ?? ""
             let selecting = state.albumSelecting == album.id
-            SongsRow(song: song, context: .album(id: album.id), leading: .track, numberDigits: digits,
+            SongsRow(song: song, context: .album(id: album.id), leading: .track, numberDigits: digits, numberTiles: tiles,
                      subtitle: album.session ? SessionAlbumInfo.trackLine(song, marks: marks[file]) : album.otherArtist(of: song),
                      state: state, testID: "album", selected: selecting ? state.albumPicked.contains(song.id) : nil,
                      select: selecting ? { state.togglePicked(song) } : nil)
