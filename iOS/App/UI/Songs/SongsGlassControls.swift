@@ -554,7 +554,9 @@ private struct SongsLinkBarMark: View {
     var body: some View {
         let tag = LinkTagPill(site: site)
         ZStack {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            // Concentric with the bar's capsule: the tile sits as far from the bar's edge as from its top and bottom,
+            // so its corners take the bar's radius less that gap, which makes it round, like the ✕ at the other end.
+            Circle()
                 .fill(tag.hue.map(Theme.tagTint) ?? Theme.fill)
             if let mark = tag.mark {
                 Image(mark)
