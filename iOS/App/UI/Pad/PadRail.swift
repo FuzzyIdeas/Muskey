@@ -242,24 +242,55 @@ private struct PadRailSwitch: View {
     let pick: (Bool) -> Void
 
     var body: some View {
-        HStack(spacing: 2) {
-            segment("square.stack", label: "Albums", selected: !lyrics, identifier: "railAlbums") { pick(false) }
-            segment("quote.bubble", label: "Lyrics", selected: lyrics, identifier: "railLyricsButton") { pick(true) }
+        PadSwitch {
+            PadSwitchSegment(glyph: "square.stack", label: "Albums", selected: !lyrics, identifier: "railAlbums") { pick(false) }
+            PadSwitchSegment(glyph: "quote.bubble", label: "Lyrics", selected: lyrics, identifier: "railLyricsButton") { pick(true) }
         }
-        .padding(3)
-        .background(Theme.fill, in: .rect(cornerRadius: 20, style: .continuous))
     }
+}
 
-    private func segment(_ glyph: String, label: String, selected: Bool, identifier: String, action: @escaping () -> Void) -> some View {
+/// Segments in a capsule, with the one that shows selected on a card: Albums and Lyrics at the top of the rail, and the
+/// tabs at the top of the songs face's sidebar.
+struct PadSwitch<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(spacing: 2) { content }
+            .padding(3)
+            .background(Theme.fill, in: .rect(cornerRadius: 20, style: .continuous))
+    }
+}
+
+/// One segment of a `PadSwitch`: a glyph beside its name, or over it when `stacked`, with a count on the glyph's corner.
+struct PadSwitchSegment: View {
+    let glyph: String
+    let label: String
+    let selected: Bool
+    let identifier: String
+    var stacked = false
+    var count = 0
+    /// What VoiceOver reads for the count.
+    var countValue = ""
+    let action: () -> Void
+
+    var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: glyph)
-                    .font(.system(size: 13, weight: .semibold))
-                Text(label)
-                    .font(Theme.font(14, .semibold))
+            Group {
+                if stacked {
+                    VStack(spacing: 4) {
+                        icon.font(.system(size: 15, weight: .semibold))
+                        Text(label).font(Theme.font(12, .semibold))
+                    }
+                    .frame(height: 46)
+                } else {
+                    HStack(spacing: 6) {
+                        icon.font(.system(size: 13, weight: .semibold))
+                        Text(label).font(Theme.font(14, .semibold))
+                    }
+                    .frame(height: 32)
+                }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 32)
             .lineLimit(1)
             .foregroundStyle(selected ? Theme.ink : Theme.muted.opacity(0.75))
             .background(selected ? Theme.card : .clear, in: .rect(cornerRadius: 17, style: .continuous))
@@ -268,8 +299,20 @@ private struct PadRailSwitch: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .accessibilityValue(count > 0 ? countValue : "")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier(identifier)
+    }
+
+    private var icon: some View {
+        Image(systemName: glyph)
+            .overlay(alignment: .topTrailing) {
+                if count > 0 {
+                    // Beside the glyph's top right corner, clear of the glyph.
+                    SongsCountBadge(count: count)
+                        .offset(x: 16, y: -7)
+                }
+            }
     }
 }
 

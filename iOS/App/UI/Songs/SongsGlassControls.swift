@@ -439,13 +439,46 @@ struct SongsFloatingControls: View {
 
     private var searchBar: some View {
         let link = state.linkMode
+        return SongsSearchField(state: state, link: link, focused: $focused, animation: morph) {
+            withAnimation(morph) { state.closeSearch() }
+        } editingEnded: {
+            if state.query.isEmpty, state.searching, !state.linkMode { withAnimation(morph) { state.searching = false } }
+        }
+        .faceGlass(.regular.interactive(), in: .capsule)
+        .glassEffectID(link ? "link" : "search", in: glass)
+        .task {
+            // Search opens with the keyboard up. A link from the Share sheet fills the bar without it, and so does Add a
+            // Link, whose card has the Paste button.
+            guard state.searching, state.query.isEmpty, !link else { return }
+            try? await Task.sleep(for: .milliseconds(60))
+            focused = true
+        }
+    }
+}
+
+/// The search bar's field: the magnifier, the text and the ✕ that clears it. A link reads as its title over its site and
+/// what it holds while nobody edits it, and a tap shows the address to edit. The glass controls put it in the bar at the
+/// bottom, and the iPad's sidebar at the top of its Search and Activity tabs.
+struct SongsSearchField: View {
+    @Bindable var state: SongsState
+    /// The field takes a link, for Add a Link.
+    let link: Bool
+    @FocusState.Binding var focused: Bool
+    var height: CGFloat = SongsFloatingControls.size
+    var animation: Animation = .snappy(duration: 0.25)
+    /// The return key on an empty field.
+    var submitEmpty: () -> Void = {}
+    /// The keyboard went down, after the link that was edited without a new one was put back.
+    var editingEnded: () -> Void = {}
+
+    var body: some View {
         // A link reads as its title over its site and what it holds while nobody edits it. A tap shows the address to edit.
         let readable = focused ? nil : state.linkInQuery
-        return HStack(spacing: 10) {
+        HStack(spacing: 10) {
             if let readable {
                 SongsLinkBarMark(site: CopiedLink.site(of: readable))
             } else {
-                Image(systemName: link || readable != nil ? Self.linkSymbol : "magnifyingglass")
+                Image(systemName: link || readable != nil ? SongsFloatingControls.linkSymbol : "magnifyingglass")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Theme.muted.opacity(0.6))
             }
@@ -468,7 +501,7 @@ struct SongsFloatingControls: View {
                 .focused($focused)
                 .onSubmit {
                     if state.query.isEmpty {
-                        withAnimation(morph) { state.closeSearch() }
+                        submitEmpty()
                     } else if !link {
                         state.playFirstResult()
                     }
@@ -477,7 +510,7 @@ struct SongsFloatingControls: View {
             // Clears the text and leaves the bar open; Home beside the bar closes it.
             if !state.query.isEmpty {
                 Button {
-                    withAnimation(morph) { state.query = "" }
+                    withAnimation(animation) { state.query = "" }
                     if !link { focused = true }
                 } label: {
                     Image(systemName: "xmark")
@@ -494,19 +527,10 @@ struct SongsFloatingControls: View {
             }
         }
         // The mark's tile sits as far from the bar's edge as from its top and bottom.
-        .padding(.leading, readable != nil ? (Self.size - SongsLinkBarMark.size) / 2 : 16)
+        .padding(.leading, readable != nil ? (height - SongsLinkBarMark.size) / 2 : 16)
         .padding(.trailing, state.query.isEmpty ? 16 : 6)
-        .frame(height: Self.size)
+        .frame(height: height)
         .frame(maxWidth: .infinity)
-        .faceGlass(.regular.interactive(), in: .capsule)
-        .glassEffectID(link ? "link" : "search", in: glass)
-        .task {
-            // Search opens with the keyboard up. A link from the Share sheet fills the bar without it, and so does Add a
-            // Link, whose card has the Paste button.
-            guard state.searching, state.query.isEmpty, !link else { return }
-            try? await Task.sleep(for: .milliseconds(60))
-            focused = true
-        }
         .onChange(of: focused) { _, now in
             if now {
                 state.barEditing = true
@@ -514,7 +538,7 @@ struct SongsFloatingControls: View {
                 return
             }
             state.endBarEditing()
-            if state.query.isEmpty, state.searching, !state.linkMode { withAnimation(morph) { state.searching = false } }
+            editingEnded()
         }
         // A tap outside the bar ends the editing of a link.
         .onChange(of: state.barEditing) { _, now in

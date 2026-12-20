@@ -271,11 +271,7 @@ struct SongsList: View {
             }
         }
         .listSectionIndexVisibility(indexed ? .visible : .hidden)
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .listSectionSpacing(14)
-        .environment(\.defaultMinListRowHeight, 40)
-        .scrollDismissesKeyboard(.immediately)
+        .songsListStyle()
         // A library of a few songs keeps the glass controls open, and their row of the album view and order then needs
         // room too.
         // The left column of an upright iPad window ends above the row of buttons, with nothing floating over it.
@@ -302,26 +298,7 @@ struct SongsList: View {
     }
 
     @ViewBuilder private var queueSection: some View {
-        let queue = library.queue
-        if !queue.isEmpty {
-            Section {
-                ForEach(Array(queue.enumerated()), id: \.offset) { index, song in
-                    SongsRow(song: song, context: .queue, subtitle: song.artist, state: state, testID: "queue",
-                             selected: state.queueSelecting ? state.queueSelection.contains(index) : nil,
-                             select: state.queueSelecting ? { state.toggleQueueSelection(index) } : nil)
-                        .songsSwipeActions("queue.\(index)", state: state) {
-                            Button(role: .destructive) { state.removeFromQueue(at: index) } label: {
-                                Label("Remove", systemImage: "minus.circle")
-                            }
-                            .tint(SongsTints.remove)
-                        }
-                        .listRowBackground(Theme.card)
-                }
-                .onMove { state.moveQueue(from: $0, to: $1) }
-            } header: {
-                SongsQueueHeader(count: queue.count, state: state)
-            }
-        }
+        SongsQueueSection(state: state)
     }
 
     @ViewBuilder private var recentsSection: some View {
@@ -495,7 +472,7 @@ struct SongsRecentRecord: View {
 }
 
 /// Search results, or what a pasted link holds, which the Mac downloads.
-private struct SongsSearchSections: View {
+struct SongsSearchSections: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
 
@@ -509,11 +486,7 @@ private struct SongsSearchSections: View {
         if results.isEmpty {
             if link == nil {
                 Section {
-                    Text("No songs, albums or artists match")
-                        .font(Theme.font(15))
-                        .foregroundStyle(Theme.muted.opacity(0.7))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
+                    SongsEmptyLine("No songs, albums or artists match")
                 }
                 .listRowBackground(Color.clear)
             }
@@ -631,46 +604,5 @@ struct SongsTestProbe: View {
                 .accessibilityLabel(Text(verbatim: text))
                 .accessibilityIdentifier("probe")
         }
-    }
-}
-
-/// The Queue's heading with its count, Select and Clear. While Select is on, Remove takes away the picked rows and
-/// Done ends it.
-private struct SongsQueueHeader: View {
-    let count: Int
-    let state: SongsState
-
-    var body: some View {
-        // The count stays beside the title, and the buttons go to the right.
-        HStack(spacing: 8) {
-            Text("Queue")
-                .font(Theme.font(13, .semibold))
-                .foregroundStyle(Theme.muted.opacity(0.8))
-                .lineLimit(1)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("queue-heading")
-            Pill(text: spacedCount(count)).accessibilityIdentifier("queue-count")
-            Spacer(minLength: 0)
-            HStack(spacing: 6) {
-                if state.queueSelecting {
-                    let picked = state.queueSelection.count
-                    SongsCapsuleButton(title: picked == 0 ? "Remove" : "Remove \(spacedCount(picked))", tint: picked == 0 ? Theme.fill : Theme.redTint,
-                                       textColor: picked == 0 ? Theme.muted.opacity(0.5) : Theme.redText, height: 26) {
-                        state.removeSelectedFromQueue()
-                    }
-                    .disabled(picked == 0)
-                    .accessibilityIdentifier("queue-remove")
-                    SongsCapsuleButton(title: "Done", height: 26) { state.toggleQueueSelecting() }
-                        .accessibilityIdentifier("queue-done")
-                } else {
-                    SongsCapsuleButton(title: "Select", height: 26) { state.toggleQueueSelecting() }
-                        .accessibilityIdentifier("queue-select")
-                    SongsCapsuleButton(title: "Clear", height: 26) { state.clearQueue() }
-                        .accessibilityIdentifier("queue-clear")
-                }
-            }
-        }
-        .textCase(nil)
-        .frame(minHeight: 28)
     }
 }

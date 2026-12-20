@@ -234,15 +234,8 @@ struct SongsWorkDisc: View {
         .frame(width: 40, height: 40)
         .overlay(alignment: .topTrailing) {
             if count > 1 {
-                Text(verbatim: "\(count)")
-                    .font(Theme.font(11, .bold))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.honeyText)
-                    .padding(.horizontal, 5)
-                    .frame(minWidth: 18, minHeight: 18)
-                    .background(Theme.honeyTint, in: .capsule)
+                SongsCountBadge(count: count)
                     .offset(x: 5, y: -3)
-                    .accessibilityHidden(true)
             }
         }
     }
@@ -269,6 +262,24 @@ struct SongsWorkDisc: View {
             .foregroundStyle(Theme.muted)
             .frame(width: 30, height: 30)
             .background(Theme.fill, in: .circle)
+    }
+}
+
+/// A small count on the corner of a glyph: the operations on the pill's ring, and the songs of the Queue and the
+/// operations on the tabs of the iPad's sidebar. VoiceOver reads the count from the view that it sits on.
+struct SongsCountBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text(verbatim: spacedCount(count))
+            .font(Theme.font(11, .bold))
+            .monospacedDigit()
+            .foregroundStyle(Theme.honeyText)
+            .padding(.horizontal, 5)
+            .frame(minWidth: 18, minHeight: 18)
+            .background(Theme.honeyTint, in: .capsule)
+            .fixedSize()
+            .accessibilityHidden(true)
     }
 }
 
