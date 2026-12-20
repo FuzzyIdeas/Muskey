@@ -19,6 +19,15 @@ struct SongsAlbumGroup: Identifiable {
     static let shelfTitle = "Top shelf"
     static let hiddenTitle = "Hidden"
 
+    /// The sections of the grid: the top shelf, with the Recordings box first while there are recordings and the
+    /// shelf's albums after it, newest first, then the other albums under letters in A–Z or under one heading in the
+    /// other orders, and the hidden albums last. `shelf` comes oldest first, as the vinyl cabinet stands it.
+    static func sections(shelf: [Album], albums: [Album], hidden: [Album], box: RecordingsBox?, alphabetical: Bool) -> [SongsAlbumGroup] {
+        let top = shelf.isEmpty && box == nil ? [] : [SongsAlbumGroup(title: shelfTitle, albums: shelf.reversed(), shelf: true, box: box)]
+        let bottom = hidden.isEmpty ? [] : [SongsAlbumGroup(title: hiddenTitle, albums: hidden, hidden: true)]
+        return top + (alphabetical ? groups(albums) : drawn(albums)) + bottom
+    }
+
     /// Up to this many albums show under one Albums heading, without letters.
     static let unlettered = 24
 

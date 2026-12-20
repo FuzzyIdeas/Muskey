@@ -16,6 +16,10 @@ struct RecordingsBox: Equatable {
         count = recordings.count
     }
 
+    /// The id that the flow turns the box over by, as it turns an album's cover by the album's id. Only the Apple TV turns
+    /// it over, to the recordings on its back.
+    static let flipID = "recordings-box"
+
     /// "12 recordings", or "1 recording".
     var countText: String { count == 1 ? "1 recording" : "\(spacedCount(count)) recordings" }
 

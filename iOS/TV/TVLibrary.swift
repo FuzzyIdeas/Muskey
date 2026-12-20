@@ -7,8 +7,10 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "TVLibra
 
 /// The library of the Mac that an iPhone shared with this TV: its songs as the Mac lists them at `/api/library`, grouped
 /// into albums as the iPhone groups them (AlbumGrouping), in the order picked under the flow, Smart by default. The
-/// covers come from the Mac too, and the artwork store keeps, trims and styles them as on the iPhone. The listing is
-/// kept in the caches, so the albums show at launch before the Mac answers.
+/// albums of the iPhone's top shelf come first and its hidden albums last, as in the iPhone's vinyl cabinet, and the
+/// Mac's recordings stand before them in the Recordings box (`GET /api/recordings`). The covers come from the Mac too,
+/// and the artwork store keeps, trims and styles them as on the iPhone. The listing is kept in the caches, so the
+/// albums show at launch before the Mac answers.
 @MainActor @Observable
 final class TVLibrary: CoverSupply, CoverSources {
     enum Phase: Equatable {
@@ -26,9 +28,19 @@ final class TVLibrary: CoverSupply, CoverSources {
     private(set) var phase = Phase.noMac
     /// The Mac whose albums show.
     private(set) var mac: MacInfo?
-    /// The albums in the order that the flow shows them.
+    /// The albums in the order that the flow shows them: the top shelf's, oldest first, then the others in the order
+    /// picked, then the hidden ones, newest first.
     private(set) var albums: [Album] = []
+    /// How many albums at the start of `albums` stand on the top shelf, and how many at its end are hidden.
+    private(set) var shelfCount = 0
+    private(set) var hiddenCount = 0
+    /// The Mac's recordings, newest first, as the songs of an album, which the Recordings box before the top shelf holds.
+    private(set) var recordings: Album?
+    /// The box that the flow and the grid show for the recordings, while the Mac has any.
+    private(set) var recordingsBox: RecordingsBox?
     private(set) var order: AlbumOrder
+    /// The vinyl cabinet or the grid, picked under the flow.
+    private(set) var view: AlbumView
     /// Goes up with each new order, so the flow goes back to its first album.
     private(set) var draws = 0
     /// The Mac answered the last request, so a cover that it didn't give is missing.
@@ -44,6 +56,11 @@ final class TVLibrary: CoverSupply, CoverSources {
     @ObservationIgnored private var drawn: [String] = []
     /// The Mac's own entry of each song, by the song's id, with the id that `/api/file` takes.
     @ObservationIgnored private var entries: [String: MacWire.LibrarySong] = [:]
+    /// The Mac's entry of each recording, by the id of its song.
+    @ObservationIgnored private var recordingEntries: [String: MacWire.Recording] = [:]
+    @ObservationIgnored private var recordingsTask: Task<Void, Never>?
+    /// The top shelf and the hidden albums of `--mock-library`.
+    @ObservationIgnored var mockShelves = TVHandoff.Shelves()
     /// The albums that have a cover in one of their songs, by album id.
     @ObservationIgnored private var covered: Set<String> = []
     @ObservationIgnored private var refreshing: Task<Void, Never>?
@@ -61,6 +78,9 @@ final class TVLibrary: CoverSupply, CoverSources {
         configuration.waitsForConnectivity = false
         session = URLSession(configuration: configuration)
         order = UserDefaults.standard.string(forKey: "albumOrder").flatMap(AlbumOrder.init(rawValue:)) ?? .smart
+        let grid = UserDefaults.standard.string(forKey: "albumView").flatMap(AlbumView.init(rawValue:)) == .grid
+        let mockGrid = TVMockLibrary.argument("--mock-grid") != nil || TVMockLibrary.argument("--mock-grid-open") != nil
+        view = grid || mockGrid ? .grid : .cabinet
         plays = defaults.dictionary(forKey: "albumPlays") as? [String: Int] ?? [:]
         playTimes = defaults.dictionary(forKey: "albumPlayTimes") as? [String: [Double]] ?? [:]
         artwork.sources = self
@@ -86,13 +106,18 @@ final class TVLibrary: CoverSupply, CoverSources {
             self.mac = mac
             all = []
             albums = []
+            shelfCount = 0
+            hiddenCount = 0
             drawn = []
             entries = [:]
+            setRecordings([], of: mac.id)
             draws += 1
         }
         if albums.isEmpty { phase = .loading }
         refreshing?.cancel()
         refreshing = Task { [weak self] in await self?.load(mac) }
+        recordingsTask?.cancel()
+        recordingsTask = Task { [weak self] in await self?.loadRecordings(mac) }
     }
 
     private func load(_ mac: MacInfo) async {
@@ -132,7 +157,71 @@ final class TVLibrary: CoverSupply, CoverSources {
         arrange()
     }
 
+    // MARK: Recordings
+
+    /// The Mac's recordings, which an older Mac doesn't list. They stay as they were while the Mac doesn't answer.
+    private func loadRecordings(_ mac: MacInfo) async {
+        do {
+            let data = try await get("/api/recordings", mac: mac)
+            let list = try JSONDecoder().decode([MacWire.Recording].self, from: data)
+            guard !Task.isCancelled, self.mac?.id == mac.id else { return }
+            setRecordings(list, of: mac.id)
+        } catch let error as URLError where error.code == .badServerResponse {
+            guard !Task.isCancelled, self.mac?.id == mac.id else { return }
+            setRecordings([], of: mac.id)
+        } catch {
+            log.error("the recordings didn't load: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// The recordings as the songs of the album that the Recordings box holds: each named as on the Mac, with the day it
+    /// was recorded in the artist's place, which the rows on the back of the box and Now Playing show under the name.
+    func setRecordings(_ list: [MacWire.Recording], of macID: String) {
+        let sorted = list.sorted { $0.date > $1.date }
+        let count = sorted.count == 1 ? "1 recording" : "\(spacedCount(sorted.count)) recordings"
+        var entries: [String: MacWire.Recording] = [:]
+        let songs = sorted.enumerated().map { i, recording in
+            let date = Date(timeIntervalSince1970: recording.date)
+            let song = Song(id: "recording:\(macID):\(recording.id)", source: .mac(macID: macID, songID: recording.id), title: recording.name,
+                            artist: SessionSleeveSource.longDate(date), album: "Recordings", trackNumber: i + 1, discNumber: 1,
+                            duration: recording.duration, size: 0, key: nil, bpm: nil, melodyLow: nil, melodyHigh: nil, contentHash: nil,
+                            untagged: false, albumFromFolder: false, downloadedAlone: false, added: date)
+            entries[song.id] = recording
+            return song
+        }
+        recordingEntries = entries
+        let album = songs.isEmpty ? nil : Album(id: RecordingsBox.flipID, title: "Recordings", artist: count, songs: songs)
+        guard album != recordings else { return }
+        recordings = album
+        recordingsBox = RecordingsBox(songs.map { song in
+            StudioRecording(id: song.id, name: song.title, duration: song.duration, date: song.added ?? .distantPast, unsaved: false,
+                            file: nil, peaks: [])
+        })
+    }
+
     // MARK: Order
+
+    func setView(_ new: AlbumView) {
+        guard new != view else { return }
+        view = new
+        // Screenshots with `--mock-library` leave the view of the next launch as it was.
+        if !TVMockLibrary.enabled { defaults.set(new.rawValue, forKey: "albumView") }
+    }
+
+    /// An iPhone sent another top shelf or other hidden albums with a song.
+    func shelvesChanged() { arrange() }
+
+    private var shelves: TVHandoff.Shelves {
+        if TVMockLibrary.enabled { return mockShelves }
+        return mac.flatMap { macs.shelves[$0.id] } ?? TVHandoff.Shelves()
+    }
+
+    /// The albums of the top shelf, oldest first.
+    var shelfAlbums: ArraySlice<Album> { albums.prefix(shelfCount) }
+    /// The albums in the order picked, between the two shelves.
+    var orderedAlbums: ArraySlice<Album> { albums[min(shelfCount, albums.count) ..< max(shelfCount, albums.count - hiddenCount)] }
+    /// The hidden albums, newest first.
+    var hiddenAlbums: ArraySlice<Album> { albums.suffix(hiddenCount) }
 
     func setOrder(_ new: AlbumOrder) {
         guard new != order || new.draws else { return }
@@ -143,21 +232,41 @@ final class TVLibrary: CoverSupply, CoverSources {
         draws += 1
     }
 
-    /// The albums in the order picked. A draw of Smart or Random stays until another order is picked, and the albums
-    /// that came after it go at its end, as on the iPhone.
+    /// The albums of the top shelf in the order that they were put there, the other albums in the order picked, and the
+    /// hidden albums, newest first. A draw of Smart or Random stays until another order is picked, and the albums that
+    /// came after it go at its end, as on the iPhone. The albums of both shelves stay out of the draws, so they only come
+    /// up from their shelf.
     private func arrange() {
+        let shelves = shelves
+        let hiddenIDs = Set(shelves.hidden)
+        var top: [(album: Album, time: Double)] = [], rest: [Album] = [], hidden: [String: Album] = [:]
+        for album in all {
+            if hiddenIDs.contains(album.id) {
+                hidden[album.id] = album
+            } else if let time = shelves.top[album.id], time > 0 {
+                top.append((album, time))
+            } else {
+                rest.append(album)
+            }
+        }
+        let shelf = top.sorted { $0.time < $1.time }.map(\.album)
+        let bottom = shelves.hidden.compactMap { hidden[$0] }
+        let ordered: [Album]
         switch order {
         case .alphabetical:
-            albums = all
+            ordered = rest
         case .added:
-            albums = AlbumOrder.recentlyAdded(all)
+            ordered = AlbumOrder.recentlyAdded(rest)
         case .smart, .random:
             if drawn.isEmpty {
                 let now = Date()
-                drawn = AlbumOrder.draw(all, order) { [self] in signals(of: $0, now: now) }
+                drawn = AlbumOrder.draw(rest, order) { [self] in signals(of: $0, now: now) }
             }
-            albums = AlbumOrder.arrange(all, drawn: drawn)
+            ordered = AlbumOrder.arrange(rest, drawn: drawn)
         }
+        shelfCount = shelf.count
+        hiddenCount = bottom.count
+        albums = shelf + ordered + bottom
     }
 
     /// What the Smart order knows about an album: its plays on this TV and when its newest song came to the Mac.
@@ -175,6 +284,8 @@ final class TVLibrary: CoverSupply, CoverSources {
 
     /// A song of the album started playing on the TV.
     func countPlay(of albumID: String) {
+        // The recordings are no album of the Smart order.
+        guard albumID != RecordingsBox.flipID else { return }
         let now = Date()
         plays[albumID, default: 0] += 1
         playTimes[albumID] = [recentPlays(playTimes[albumID], now: now) + 1, now.timeIntervalSince1970]
@@ -184,7 +295,7 @@ final class TVLibrary: CoverSupply, CoverSources {
 
     // MARK: Songs
 
-    func album(id: String) -> Album? { albums.first { $0.id == id } }
+    func album(id: String) -> Album? { id == RecordingsBox.flipID ? recordings : albums.first { $0.id == id } }
 
     /// Opens the library on the album, over Now Playing.
     func show(_ albumID: String) { shownAlbumID = albumID }
@@ -195,7 +306,8 @@ final class TVLibrary: CoverSupply, CoverSources {
         return shownAlbumID
     }
 
-    func album(at index: Int) -> Album? { albums.indices.contains(index) ? albums[index] : nil }
+    /// The album at a place of the flow, where -1 is the Recordings box.
+    func album(at index: Int) -> Album? { index == -1 ? recordings : albums.indices.contains(index) ? albums[index] : nil }
 
     /// The album that lists the song, Singles and Live included.
     func album(of entry: String) -> Album? {
@@ -204,12 +316,18 @@ final class TVLibrary: CoverSupply, CoverSources {
 
     /// The Mac's id of the song, which the player plays it by.
     func entry(of song: Song) -> String? {
-        song.macID == TVMockLibrary.macID ? TVPlayer.mockEntry + song.id : entries[song.id]?.id
+        if song.macID == TVMockLibrary.macID { return TVPlayer.mockEntry + song.id }
+        if let recording = recordingEntries[song.id] { return TVPlayer.recordingEntry + recording.id }
+        return entries[song.id]?.id
     }
 
     /// The song as the TV's player takes it, with the Mac's id of the song.
     func handoff(_ song: Song) -> TVHandoff.Song? {
         if song.macID == TVMockLibrary.macID { return TVMockLibrary.handoff(song) }
+        if let recording = recordingEntries[song.id] {
+            return TVHandoff.Song(entry: TVPlayer.recordingEntry + recording.id, title: song.title, artist: song.artist, album: song.album,
+                                  duration: song.duration, ext: recording.ext.isEmpty ? nil : recording.ext, cover: nil, key: nil, bpm: nil)
+        }
         guard let entry = entries[song.id] else { return nil }
         let ext = (entry.path as NSString).pathExtension
         return TVHandoff.Song(entry: entry.id, title: song.title, artist: song.artist, album: song.album,

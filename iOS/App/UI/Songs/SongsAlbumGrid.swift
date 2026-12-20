@@ -48,10 +48,8 @@ struct SongsAlbumGrid: View {
     /// other orders, and the hidden albums last.
     @MainActor static func groups(state: SongsState, model: AppModel) -> [SongsAlbumGroup] {
         let (shelf, albums, hidden) = state.shelvedAlbums()
-        let box = RecordingsBox(model.studio?.recordings ?? [])
-        let top = shelf.isEmpty && box == nil ? [] : [SongsAlbumGroup(title: SongsAlbumGroup.shelfTitle, albums: shelf.reversed(), shelf: true, box: box)]
-        let bottom = hidden.isEmpty ? [] : [SongsAlbumGroup(title: SongsAlbumGroup.hiddenTitle, albums: hidden, hidden: true)]
-        return top + (model.settings.songsAlbums == .alphabetical ? SongsAlbumGroup.groups(albums) : SongsAlbumGroup.drawn(albums)) + bottom
+        return SongsAlbumGroup.sections(shelf: shelf, albums: albums, hidden: hidden, box: RecordingsBox(model.studio?.recordings ?? []),
+                                        alphabetical: model.settings.songsAlbums == .alphabetical)
     }
 
     /// The id of the row of sleeves that holds an album, for a list `width` wide.

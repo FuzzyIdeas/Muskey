@@ -3,9 +3,14 @@ import UIKit
 /// `--mock-library` fills the library with made-up albums whose covers are drawn here, in muted colours and simple
 /// shapes, for screenshots in the simulator without a Mac. Their songs play the mock song of `--mock-now-playing`.
 ///
+/// Two of the albums stand on the top shelf and two are hidden, as an iPhone would send them with a song, and six
+/// made-up recordings fill the Recordings box. `--mock-top-shelf=Title,Title` and `--mock-hidden=Title,Title` pick
+/// other albums, an empty list picks none, and `--mock-recordings=0` leaves the box out.
+///
 /// With it, `--mock-flow-at=7.4` holds the flow between two sleeves, as in the middle of a riffle, `--mock-front=5`
-/// stands it on an album, `--mock-flipped` turns the front cover over to its tracks with the third one highlighted,
-/// `--mock-sort-row` moves the focus down to the order under the flow, `--mock-play` plays the front album, and
+/// stands it on an album, counted from the first album of the top shelf and -1 for the Recordings box,
+/// `--mock-flipped` turns the front cover over to its tracks with the third one highlighted, `--mock-sort-row` moves
+/// the focus down to the order under the flow, `--mock-grid` shows the grid, `--mock-play` plays the front album, and
 /// `--mock-back=4` comes back to the library from Now Playing after 4 seconds, as the Back button does.
 enum TVMockLibrary {
     static let enabled = ProcessInfo.processInfo.arguments.contains("--mock-library")
@@ -60,8 +65,33 @@ enum TVMockLibrary {
             albums.append(Album(id: songs[0].albumID, title: entry.album, artist: entry.artist, songs: songs))
         }
         let mac = MacInfo(id: macID, name: "MacBook Pro", addresses: ["127.0.0.1"], port: 25471, key: "mock", https: false)
+        let top = list("--mock-top-shelf") ?? ["Granite", "Tin Roof"]
+        let hidden = list("--mock-hidden") ?? ["Cinder Block", "Moth & Lamp"]
+        let now = Date().timeIntervalSince1970
+        var shelf: [String: Double] = [:]
+        for (i, title) in top.enumerated() {
+            if let album = albums.first(where: { $0.title == title }) { shelf[album.id] = now - Double(top.count - i) * day }
+        }
+        library.mockShelves = TVHandoff.Shelves(top: shelf, hidden: hidden.compactMap { title in albums.first { $0.title == title }?.id })
         library.mock(albums: albums, mac: mac)
+        let count = argument("--mock-recordings").flatMap(Int.init) ?? recordingNames.count
+        library.setRecordings(recordingNames.prefix(max(count, 0)).enumerated().map { i, recording in
+            MacWire.Recording(id: "mac/\(recording.name).m4a", name: recording.name, date: now - 3600 - Double(i) * day * 1.7,
+                              duration: recording.minutes * 60, ext: "m4a")
+        }, of: macID)
     }
+
+    /// The titles of a flag like `--mock-top-shelf=Granite,Tin Roof`, an empty list for `--mock-top-shelf=`, or nil
+    /// without the flag.
+    private static func list(_ name: String) -> [String]? {
+        argument(name).map { $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
+    }
+
+    /// The made-up recordings of the Recordings box, newest first, with their lengths in minutes.
+    private static let recordingNames: [(name: String, minutes: Double)] = [
+        ("Recording 21:40", 6.5), ("Chorus harmony", 2.1), ("Bass line idea", 3.4), ("Kitchen jam", 12.8), ("Warm-up scales", 4.2),
+        ("Recording 09:15", 1.3),
+    ]
 
     /// Holds the flow in the place that the flags ask for, once the library shows: `--mock-flow-at=7.4` between two
     /// sleeves, `--mock-flipped` with the front cover turned over and its third track highlighted, and `--mock-play`

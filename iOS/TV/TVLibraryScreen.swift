@@ -2,29 +2,51 @@ import QuartzCore
 import SwiftUI
 
 /// The library of the Mac that an iPhone shared with this TV: its albums in the vinyl cabinet of the iPhone, laid out as
-/// a row across the screen, with the order of the albums under it. Playing an album shows Now Playing, and the Back
-/// button on Now Playing comes back here while the music plays on.
+/// a row across the screen, with the order of the albums and the album view under it, or in the iPhone's grid with
+/// those controls above it. Playing an album shows Now Playing, and the Back button on Now Playing comes back here
+/// while the music plays on.
 struct TVLibraryScreen: View {
     @Environment(TVLibrary.self) private var library
     @Environment(TVPlayer.self) private var player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
     @FocusState private var control: TVLibraryControl?
+    /// The sleeve of the grid that has the focus, by its album's id.
+    @FocusState private var tile: String?
+    /// The sleeve that the grid scrolls to and focuses.
+    @State private var reveal: String?
     /// The flow has the focus, which the controls under it take after a click down.
     @State private var flowFocused = true
+    /// The album that a click in the grid opened in the vinyl cabinet, turned over to its tracks. Turning it back shows
+    /// the grid again.
+    @State private var fromGrid: String?
+    /// The Recordings box drawn once into a picture for the flow, with the key of what it was drawn from.
+    @State private var boxPicture: (key: String, image: UIImage)?
     let showNowPlaying: () -> Void
 
-    /// The room under the flow for the order and the Now Playing button.
+    /// The room under the flow for the order, the album view and the Now Playing button.
     static let controlsHeight: CGFloat = 150
 
     var body: some View {
         GeometryReader { box in
             let layout = SleeveFlowLayout(size: box.size, vertical: false,
                                           insets: EdgeInsets(top: 70, leading: 0, bottom: Self.controlsHeight, trailing: 0), textScale: 1.45)
+            let boxKey = library.recordingsBox.map { RecordingsBoxPicture.key($0, side: layout.side, scale: displayScale) }
             ZStack(alignment: .topLeading) {
                 switch content {
+                case .albums where showsGrid:
+                    TVAlbumGrid(tile: $tile, reveal: $reveal, playingID: playingAlbumID, spinning: player.playing, open: openFromGrid,
+                                play: { album in play(album) }) {
+                        controls
+                    }
+                    .frame(width: box.size.width, height: box.size.height)
+                    // Back on a sleeve goes up to the controls, and Back on the controls leaves the app, as tvOS expects.
+                    .onExitCommand(perform: tile == nil ? nil : { control = .view(.grid) })
                 case .albums:
-                    TVFlow(albums: library.albums, flow: library.flow, layout: layout, playingID: playingAlbumID, spinning: player.playing,
-                           backTrack: library.backTrack, playingEntry: player.song?.entry, artwork: library.artwork)
+                    TVFlow(albums: library.albums, recordings: library.recordings,
+                           boxImage: boxPicture?.key == boxKey ? boxPicture?.image : nil, flow: library.flow, layout: layout,
+                           playingID: playingAlbumID, spinning: player.playing, backTrack: library.backTrack,
+                           playingEntry: player.song?.entry, artwork: library.artwork)
                         // The sleeves dim a little while the controls under them have the focus.
                         .opacity(flowFocused ? 1 : 0.55)
                         .animation(.easeOut(duration: 0.25), value: flowFocused)
@@ -42,17 +64,22 @@ struct TVLibraryScreen: View {
                                     action: "Try again") { library.refresh() }
                         .frame(width: box.size.width, height: box.size.height - Self.controlsHeight)
                 }
-                TVLibraryControls(focus: $control, showNowPlaying: showNowPlaying)
-                    .frame(width: box.size.width, height: Self.controlsHeight, alignment: .top)
-                    .offset(y: box.size.height - Self.controlsHeight)
+                if !(content == .albums && showsGrid) {
+                    controls
+                        .frame(width: box.size.width, height: Self.controlsHeight, alignment: .top)
+                        .offset(y: box.size.height - Self.controlsHeight)
+                }
                 if library.phase == .unreachable, !library.albums.isEmpty {
                     TVLibraryStatus(text: "\(quotedName(library.mac?.name ?? "Mac")) not reachable")
                         .frame(width: box.size.width - 120, alignment: .trailing)
                         .offset(x: 60, y: 40)
                 }
             }
+            .animation(.easeInOut(duration: 0.3), value: showsGrid)
             .onAppear { setUp(layout) }
-            .onChange(of: library.albums.count) { _, count in library.flow.setCount(count) }
+            .onChange(of: shelfLayout) { _, shelves in
+                library.flow.setLead(shelves.lead, shelf: shelves.shelf, hidden: shelves.hidden, count: shelves.count)
+            }
             .onChange(of: library.draws) {
                 library.flow.unflip()
                 library.flow.setCount(library.albums.count)
@@ -60,14 +87,24 @@ struct TVLibraryScreen: View {
             }
             .onChange(of: library.flow.front) {
                 // A cover turned over turns back once another album comes to the front.
-                if let id = library.flow.flippedID, library.albums.indices.contains(library.flow.front), library.albums[library.flow.front].id != id {
-                    library.flow.unflip()
-                }
+                if let id = library.flow.flippedID, library.album(at: library.flow.front)?.id != id { library.flow.unflip() }
+            }
+            // A cover that a click in the grid turned over, turned back: the grid shows again, on that album.
+            .onChange(of: library.flow.flippedID) { _, id in
+                guard id == nil, let opened = fromGrid else { return }
+                fromGrid = nil
+                focusTile(opened)
             }
             .onChange(of: control) { _, control in flowFocused = control == nil }
+            .onChange(of: boxKey, initial: true) { _, key in
+                guard let key, let box = library.recordingsBox else { return boxPicture = nil }
+                guard boxPicture?.key != key, let image = RecordingsBoxPicture.image(box, side: layout.side, scale: displayScale) else { return }
+                boxPicture = (key, image)
+            }
             // A click on an album of the Top Shelf while the library shows.
             .onChange(of: library.shownAlbumID) { _, id in
                 guard id != nil, let id = library.takeShownAlbum(), let index = library.albums.firstIndex(where: { $0.id == id }) else { return }
+                if showsGrid { return focusTile(id) }
                 control = nil
                 library.flow.unflip()
                 if reduceMotion { library.flow.jump(to: index) } else { library.flow.goTo(index) }
@@ -79,12 +116,25 @@ struct TVLibraryScreen: View {
     private enum Content { case albums, loading, unreachable, empty }
 
     private var content: Content {
-        if !library.albums.isEmpty { return .albums }
+        if !library.albums.isEmpty || library.recordings != nil { return .albums }
         switch library.phase {
         case .loading, .noMac: return .loading
         case .unreachable: return .unreachable
         case .ready: return .empty
         }
+    }
+
+    /// The grid shows, unless a click in it opened an album in the vinyl cabinet.
+    private var showsGrid: Bool { library.view == .grid && fromGrid == nil }
+
+    private var controls: some View {
+        TVLibraryControls(focus: $control, showNowPlaying: showNowPlaying, pickView: pickView)
+    }
+
+    /// The Recordings box before the albums, the albums of the top shelf and the hidden albums, which the flow stands
+    /// behind soft stops.
+    private var shelfLayout: TVShelfLayout {
+        TVShelfLayout(lead: library.recordings == nil ? 0 : 1, shelf: library.shelfCount, hidden: library.hiddenCount, count: library.albums.count)
     }
 
     /// The album of the song that plays, which spins the record beside its sleeve.
@@ -96,13 +146,20 @@ struct TVLibraryScreen: View {
     private func setUp(_ layout: SleeveFlowLayout) {
         let flow = library.flow
         flow.vertical = false
-        flow.setCount(library.albums.count)
+        let shelves = shelfLayout
+        flow.setLead(shelves.lead, shelf: shelves.shelf, hidden: shelves.hidden, count: shelves.count)
         TVMockLibrary.pose(library, player: player)
         // An album that a Top Shelf item opened stands in front. Back from Now Playing, the album that plays does, still
         // turned over to its tracks when they were what it was played from.
-        if let id = library.takeShownAlbum() ?? playingAlbumID, let index = library.albums.firstIndex(where: { $0.id == id }) {
+        let shown = library.takeShownAlbum() ?? playingAlbumID
+        if let id = shown, let index = id == RecordingsBox.flipID ? -1 : library.albums.firstIndex(where: { $0.id == id }) {
             if flow.flippedID != id { flow.unflip() }
             flow.jump(to: index)
+        }
+        if showsGrid {
+            flow.unflip()
+            if let shown { focusTile(shown) }
+            mockGrid()
         }
         if TVMockLibrary.argument("--mock-sort-row") != nil {
             Task {
@@ -112,13 +169,74 @@ struct TVLibraryScreen: View {
         }
     }
 
+    // MARK: Grid
+
+    /// The vinyl cabinet or the grid, from the controls. The focus stays on the control that was picked, which moves
+    /// from under the flow to above the grid.
+    private func pickView(_ view: AlbumView) {
+        fromGrid = nil
+        library.flow.unflip()
+        library.setView(view)
+        Task {
+            try? await Task.sleep(for: .seconds(0.05))
+            control = .view(view)
+        }
+    }
+
+    /// A click on a sleeve of the grid: the vinyl cabinet shows with the album in front, and turns it over to its tracks.
+    private func openFromGrid(_ id: String) {
+        let flow = library.flow
+        guard let index = id == RecordingsBox.flipID ? -1 : library.albums.firstIndex(where: { $0.id == id }),
+              let album = library.album(at: index) else { return }
+        flow.unflip()
+        flow.jump(to: index)
+        library.backTrack = player.song.flatMap { song in album.songs.firstIndex { library.entry(of: $0) == song.entry } } ?? 0
+        fromGrid = id
+        control = nil
+        Task {
+            // Once the flow shows, so the cover turns in sight.
+            try? await Task.sleep(for: .seconds(0.15))
+            guard fromGrid == id else { return }
+            if reduceMotion { flow.holdFlip(id: id, at: 1) } else { flow.showBack(true, id: id) }
+        }
+    }
+
+    /// `--mock-grid=Title` focuses that album's sleeve in the grid, or the Recordings box for `Recordings`, and
+    /// `--mock-grid-open=Title` clicks it 2 seconds after launch, as the simulator takes no presses without
+    /// Simulator.app.
+    private func mockGrid() {
+        func id(_ title: String) -> String? {
+            title == "Recordings" ? RecordingsBox.flipID : library.albums.first { $0.title == title }?.id
+        }
+        if let title = TVMockLibrary.argument("--mock-grid"), let id = id(title) { focusTile(id) }
+        if let title = TVMockLibrary.argument("--mock-grid-open"), let id = id(title) {
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                openFromGrid(id)
+            }
+        }
+    }
+
+    private func focusTile(_ id: String) {
+        reveal = id
+    }
+
+    private func play(_ album: Album) {
+        if album.id == playingAlbumID {
+            player.togglePlay()
+        } else {
+            player.play(album)
+        }
+    }
+
     // MARK: Remote
 
     private func actions(layout: SleeveFlowLayout) -> TVFlowRemote.Actions {
         let flow = library.flow
         return TVFlowRemote.Actions(
             step: { by in
-                let to = min(max(flow.front + by, 0), library.albums.count - 1)
+                // The Recordings box stands at -1, one step before the first album of the top shelf.
+                let to = min(max(flow.front + by, -flow.lead), library.albums.count - 1)
                 guard to != flow.front || abs(flow.pos - Double(to)) > 0.01 else { return }
                 if reduceMotion { flow.jump(to: to) } else { flow.goTo(to) }
             },
@@ -140,8 +258,7 @@ struct TVLibraryScreen: View {
                 }
             },
             turn: { back in
-                guard library.albums.indices.contains(flow.front) else { return }
-                let album = library.albums[flow.front]
+                guard let album = library.album(at: flow.front) else { return }
                 if back {
                     // The highlight starts on the song that plays, when the album plays.
                     library.backTrack = player.song.flatMap { song in album.songs.firstIndex { library.entry(of: $0) == song.entry } } ?? 0
@@ -161,11 +278,7 @@ struct TVLibraryScreen: View {
             },
             playPause: {
                 guard let album = library.album(at: flow.front) else { return }
-                if album.id == playingAlbumID {
-                    player.togglePlay()
-                } else {
-                    player.play(album)
-                }
+                play(album)
             },
             showsTracks: { flow.flippedID != nil },
             focused: { focused in if focused { flowFocused = true } }
@@ -177,20 +290,34 @@ struct TVLibraryScreen: View {
     static let surfaceGain = 1.6
 }
 
+/// What the flow stands before its first album and after its last: the Recordings box, the albums of the top shelf and
+/// the hidden albums.
+private struct TVShelfLayout: Equatable {
+    var lead: Int
+    var shelf: Int
+    var hidden: Int
+    var count: Int
+}
+
 enum TVLibraryControl: Hashable {
     case order(AlbumOrder)
+    case view(AlbumView)
     case nowPlaying
 }
 
-/// The row under the flow: the order of the albums, and the way back to Now Playing while a song plays.
+/// The row under the flow and above the grid: the order of the albums, the vinyl cabinet or the grid, and the way back
+/// to Now Playing while a song plays.
 private struct TVLibraryControls: View {
     @Environment(TVLibrary.self) private var library
     @Environment(TVPlayer.self) private var player
     var focus: FocusState<TVLibraryControl?>.Binding
     let showNowPlaying: () -> Void
+    let pickView: (AlbumView) -> Void
 
     /// Smart first, as the library opens in it, then the orders of the iPhone.
     static let orders: [AlbumOrder] = [.smart, .alphabetical, .added, .random]
+    /// The album views of the iPhone's switch, without Adaptive.
+    static let views: [AlbumView] = [.cabinet, .grid]
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 60) {
@@ -204,6 +331,19 @@ private struct TVLibraryControls: View {
                         Button(order.title) { library.setOrder(order) }
                             .buttonStyle(TVChipStyle(selected: library.order == order))
                             .focused(focus, equals: .order(order))
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                Text("View")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(Theme.muted)
+                    .padding(.leading, 8)
+                HStack(spacing: 16) {
+                    ForEach(Self.views, id: \.self) { view in
+                        Button(view.name) { pickView(view) }
+                            .buttonStyle(TVChipStyle(selected: library.view == view))
+                            .focused(focus, equals: .view(view))
                     }
                 }
             }

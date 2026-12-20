@@ -707,14 +707,19 @@ struct SleeveFlowStage: View {
         let radians = turn * .pi / 180
         let stacks = layout.revealedStacks
         return ZStack {
-            // The box at -1, as a sleeve of its own without a record, a sheen or wear.
+            // The box at -1, as a sleeve of its own without a record, a sheen or wear. Only the Apple TV turns it over, to
+            // the recordings on its back, as a cover turns.
             if let box {
                 let placement = geometry.place(-1 - pos)
+                let turned = flippedID == RecordingsBox.flipID
+                let face = !turned ? 1 : reduceMotion ? (1 + cos(radians)) / 2 : cos(radians) >= 0 ? 1.0 : 0
+                let shade = turned && !reduceMotion ? abs(sin(radians)) * 0.35 : 0
                 SleeveFlowBoxFace(image: box, side: side, radius: layout.radius)
                     .equatable()
-                    .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade)) }
-                    .projectionEffect(ProjectionTransform(placement.transform))
-                    .opacity(placement.opacity)
+                    .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade + shade)) }
+                    .projectionEffect(ProjectionTransform(turned && !reduceMotion
+                            ? CATransform3DConcat(geometry.turn(turn), placement.transform) : placement.transform))
+                    .opacity(placement.opacity * face)
                     .zIndex(placement.zIndex)
             }
             ForEach(drawn, id: \.album.id) { album, d in

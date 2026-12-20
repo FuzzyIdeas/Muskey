@@ -9,9 +9,14 @@ extension SleeveFlowLayout {
 /// The iPhone's vinyl cabinet laid out as a row across the whole TV screen, from its left edge to its right: the
 /// sleeves that Core Animation draws in the stacks (SleeveFlowStacks), the front sleeve and its neighbours with the
 /// record beside it (SleeveFlowStage), the title and artist under the front sleeve (SleeveFlowCaption), and the cover
-/// turned over to its tracks (TVCoverBack). The Siri Remote moves it through TVFlowRemote.
+/// turned over to its tracks (TVCoverBack). The albums of the top shelf come first and the hidden ones last, each
+/// behind a soft stop, and the Recordings box stands before them at -1, where it turns over to the recordings. The
+/// Siri Remote moves it through TVFlowRemote.
 struct TVFlow: View {
     let albums: [Album]
+    /// The recordings that the box holds, and the box's picture once it is drawn.
+    let recordings: Album?
+    let boxImage: UIImage?
     let flow: SleeveFlowModel
     let layout: SleeveFlowLayout
     let playingID: String?
@@ -25,33 +30,41 @@ struct TVFlow: View {
 
     var body: some View {
         let flippedID = flow.flippedID
-        let flipped = flippedID.flatMap { id in albums.firstIndex { $0.id == id } }
+        let flipped = flippedID == RecordingsBox.flipID ? (recordings == nil ? nil : -1) : flippedID.flatMap { id in albums.firstIndex { $0.id == id } }
         let turned = flipped == nil ? nil : flippedID
+        let box = flow.lead > 0 ? boxImage : nil
         ZStack(alignment: .topLeading) {
             SleeveFlowStacks(albums: albums, flow: flow, layout: layout, near: SleeveFlowStage.rowNear, expandedID: nil, waitingID: nil,
-                             flippedID: turned, boxImage: nil, focus: .bands(start: Self.edgeBand, end: Self.edgeBand), artwork: artwork)
+                             flippedID: turned, boxImage: box, focus: .bands(start: Self.edgeBand, end: Self.edgeBand), artwork: artwork)
                 .frame(width: layout.size.width, height: layout.size.height)
                 .allowsHitTesting(false)
             SleeveFlowStage(albums: albums, flow: flow, layout: layout, expandedID: nil, playingID: playingID, spinning: spinning,
-                            waitingID: nil, flippedID: turned, boxImage: nil, near: SleeveFlowStage.rowNear)
+                            waitingID: nil, flippedID: turned, boxImage: box, near: SleeveFlowStage.rowNear)
                 .transaction { $0.animation = nil }
             SleeveFlowCaption(albums: albums, flow: flow, layout: layout, waitingID: nil)
                 .opacity(flippedID != nil ? 0 : 1)
                 .animation(.easeOut(duration: 0.2), value: flippedID != nil)
-            if let flipped {
-                TVCoverBack(album: albums[flipped], index: flipped, flow: flow, layout: layout, track: backTrack, playingEntry: playingEntry)
+            if let flipped, let album = flipped == -1 ? recordings : albums[flipped] {
+                TVCoverBack(album: album, index: flipped, flow: flow, layout: layout, track: backTrack, playingEntry: playingEntry,
+                            cover: flipped == -1 ? boxImage : nil)
             }
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Albums")
-        .accessibilityValue(albums.indices.contains(flow.front) ? "\(albums[flow.front].title), \(albums[flow.front].artist)" : "")
+        .accessibilityValue(accessibilityValue)
+    }
+
+    private var accessibilityValue: String {
+        if flow.front == -1, let recordings { return "Recordings, \(recordings.artist)" }
+        return albums.indices.contains(flow.front) ? "\(albums[flow.front].title), \(albums[flow.front].artist)" : ""
     }
 }
 
 /// The back of the front cover, turned over to the album's tracks, as the iPhone's riffle turns it (SleeveFlowBack):
 /// its title and artist over its tracks, in a well tinted with the cover's colour over the cover blurred under a veil.
 /// The clicks up and down on the Siri Remote move the highlight through the tracks, which scroll to keep it in sight.
+/// The Recordings box turns over the same way, to its recordings with the day of each under its name.
 struct TVCoverBack: View {
     let album: Album
     let index: Int
@@ -59,6 +72,8 @@ struct TVCoverBack: View {
     let layout: SleeveFlowLayout
     let track: Int
     let playingEntry: String?
+    /// The picture under the veil in place of the album's cover, as the box's own picture for the recordings.
+    var cover: UIImage?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -69,7 +84,7 @@ struct TVCoverBack: View {
         let shows = cos(radians) < 0
         let ready = flow.backReady
         let transform = reduceMotion ? placement.transform : CATransform3DConcat(geometry.turn(angle - 180), placement.transform)
-        TVCoverBackContent(album: album, side: layout.side, radius: layout.radius, track: track, playingEntry: playingEntry)
+        TVCoverBackContent(album: album, side: layout.side, radius: layout.radius, track: track, playingEntry: playingEntry, picture: cover)
             .overlay {
                 // Shaded as it turns edge-on, like the front.
                 if !reduceMotion, !ready {
@@ -90,6 +105,7 @@ private struct TVCoverBackContent: View {
     let radius: CGFloat
     let track: Int
     let playingEntry: String?
+    let picture: UIImage?
     @Environment(\.covers) private var covers
     @Environment(TVLibrary.self) private var library
     @State private var image: UIImage?
@@ -106,7 +122,7 @@ private struct TVCoverBackContent: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let inset = max(28, (side * 0.055).rounded())
-        let cover = image ?? album.coverSong.flatMap { covers?.artwork.cachedThumbnail($0) }
+        let cover = picture ?? image ?? album.coverSong.flatMap { covers?.artwork.cachedThumbnail($0) }
         let tint = cover?.listTint()
         let well = RoundedRectangle(cornerRadius: max(0, radius + 10 - Self.wellInset), style: .continuous)
         // Every number sits on a tile when some rows name another artist under the title, so the titles line up.
