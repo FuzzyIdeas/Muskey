@@ -115,6 +115,8 @@ final class TVOutput {
     @ObservationIgnored private var endTaken = false
     /// The last song handed to the TV, which goes again to a TV that connects again and plays something else.
     @ObservationIgnored private var lastPlay: TVHandoff.Play?
+    /// The Mac that has the song on the TV, and the Mac's id of the song, for the waveform on the iPhone.
+    var source: (mac: MacInfo, entry: String)? { lastPlay.map { ($0.mac, $0.song.entry) } }
     @ObservationIgnored private var resyncing = false
     /// The failure of the last report, so a failure that every report repeats shows once, and its pill stays dismissed.
     @ObservationIgnored private var lastFailure: TVHandoff.Failure?

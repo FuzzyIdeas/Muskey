@@ -159,13 +159,23 @@ final class WaveModel {
 
     /// While the song streams from a Mac, the engine has no file to read its bars from: not until the copy arrives, and
     /// never with Stream directly or with the sound on the Mac. The Mac sends its levels of the song instead, again
-    /// whenever they change, as they do while it hears a song from another app for the first time.
+    /// whenever they change, as they do while it hears a song from another app for the first time. For a song on an
+    /// Apple TV, the Mac that has the song reads its bars from the file.
     private func followMac(player: Player, song: String?) async {
         guard let song else { return }
         var fetched: Int?? = .none
         var tried = Date.distantPast
         while !Task.isCancelled, player.song?.id == song {
-            if player.streaming, let mac = player.model?.mac {
+            // A song on an Apple TV: the Mac that has it reads the bars from its file, once.
+            if player.streaming, player.streamOutput == .tv, let model = player.model, let source = model.tvOutput.source {
+                if levelsSong != song, Date().timeIntervalSince(tried) >= 5, let link = model.macLink {
+                    tried = Date()
+                    if let bars = await link.libraryWaveform(source.entry, mac: source.mac, duration: model.macPlayback?.duration),
+                       !Task.isCancelled, player.song?.id == song, player.streaming {
+                        setLevels(bars, of: song)
+                    }
+                }
+            } else if player.streaming, let mac = player.model?.mac {
                 let version = player.model?.macPlayback?.wave
                 let changed = fetched.map { $0 != version } ?? true
                 let shown = levelsSong == song, waited = Date().timeIntervalSince(tried)

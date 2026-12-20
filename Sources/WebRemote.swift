@@ -785,7 +785,15 @@ struct WebNotes: Encodable {
             // The levels as the HUD keeps them, 50 a second and one byte each, 0 for a moment that wasn't heard yet.
             // While some instruments are off, the row of each instrument comes with them, on the same scale, and the
             // phone shows the ones that play.
-            var found = await MainActor.run(body: { shared.waveform().map { ($0, shared.waveLanes($0)) } })
+            var found: (SongWaveform, [Stem])?
+            if let song = request.query["song"] {
+                // A song of the folders that plays somewhere else, such as on an Apple TV: the whole waveform of its
+                // file, which the phone draws while the TV plays it.
+                guard let wave = await shared.libraryWaveform(song) else { return .notFound }
+                found = (wave, [])
+            } else {
+                found = await MainActor.run(body: { shared.waveform().map { ($0, shared.waveLanes($0)) } })
+            }
             // With the HUD's waveform turned off, a file of Muskey Player still gives the phone its whole waveform.
             if found == nil, let wave = await shared.readFileWaveform() { found = (wave, []) }
             guard let (wave, lanes) = found else { return .notFound }
@@ -1929,6 +1937,15 @@ struct WebNotes: Encodable {
     }
 
     func readFileWaveform() async -> SongWaveform? { await fileWaveform() }
+
+    /// The waveform of a song of the folders, read from its file once and then kept with the HUD's waveforms.
+    func libraryWaveform(_ song: String) async -> SongWaveform? {
+        guard let path = await libraryFile(song), let key = WaveformStore.key(file: path) else { return nil }
+        if let kept = WaveformStore.load(key) { return kept }
+        guard let waveform = await WaveformReader.read(URL(fileURLWithPath: path)) else { return nil }
+        WaveformStore.save(waveform, as: key)
+        return waveform
+    }
 
     func tags(_ ids: [String]) async -> WebTags {
         let files = await tagFiles(ids)

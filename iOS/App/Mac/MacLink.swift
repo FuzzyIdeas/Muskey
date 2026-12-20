@@ -1292,6 +1292,15 @@ final class MacLink: MacService {
         return await Task.detached { wave.bars() }.value
     }
 
+    /// The bars of a song of the Mac's folders that plays somewhere else, such as on an Apple TV, read from its file.
+    func libraryWaveform(_ entry: String, mac: MacInfo, duration: Double?) async -> [Float]? {
+        guard let wave: MacWire.Wave = try? await get("/api/waveform", query: [URLQueryItem(name: "song", value: entry)], mac: mac, timeout: 15)
+        else { return nil }
+        // A file that changed on the Mac since the song was handed over has another length.
+        if let duration, duration > 0, abs(wave.duration - duration) > max(2, duration * 0.02) { return nil }
+        return await Task.detached { wave.bars() }.value
+    }
+
     func send(_ command: RemoteCommand) async {
         guard let mac = streaming?.mac ?? current else { return }
         switch command {
