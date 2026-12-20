@@ -19,8 +19,8 @@ struct MuskeyTVApp: App {
         _library = State(initialValue: library)
         server = TVServer(player: player)
         server.start()
-        // The Play/Pause button on an item of the home screen's Top Shelf.
-        TVShelfLinks.onPlay = { [player] link in TVShelfPlay.play(link, on: player) }
+        // The items of the home screen's Top Shelf.
+        TVLibraryLinks.connect(library: library, player: player)
         TVShelfMock.setUp()
     }
 

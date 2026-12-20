@@ -65,6 +65,13 @@ struct TVLibraryScreen: View {
                 }
             }
             .onChange(of: control) { _, control in flowFocused = control == nil }
+            // A click on an album of the Top Shelf while the library shows.
+            .onChange(of: library.shownAlbumID) { _, id in
+                guard id != nil, let id = library.takeShownAlbum(), let index = library.albums.firstIndex(where: { $0.id == id }) else { return }
+                control = nil
+                library.flow.unflip()
+                if reduceMotion { library.flow.jump(to: index) } else { library.flow.goTo(index) }
+            }
         }
         .ignoresSafeArea()
     }
@@ -91,9 +98,9 @@ struct TVLibraryScreen: View {
         flow.vertical = false
         flow.setCount(library.albums.count)
         TVMockLibrary.pose(library, player: player)
-        // Back from Now Playing, the album that plays stands in front, still turned over to its tracks when they were
-        // what it was played from.
-        if let id = playingAlbumID, let index = library.albums.firstIndex(where: { $0.id == id }) {
+        // An album that a Top Shelf item opened stands in front. Back from Now Playing, the album that plays does, still
+        // turned over to its tracks when they were what it was played from.
+        if let id = library.takeShownAlbum() ?? playingAlbumID, let index = library.albums.firstIndex(where: { $0.id == id }) {
             if flow.flippedID != id { flow.unflip() }
             flow.jump(to: index)
         }

@@ -59,7 +59,10 @@ struct TVRootView: View {
             .opacity(screen == .library ? 0 : 1)
         }
         .background(Theme.background.ignoresSafeArea())
-        .onChange(of: player.starts) { nowPlaying = true }
+        // Also a play that a Top Shelf item started as it launched the app, before this view showed.
+        .onChange(of: player.starts, initial: true) { if player.starts > 0 { nowPlaying = true } }
+        // A click on an album of the Top Shelf.
+        .onChange(of: library.shownAlbumID) { _, id in if id != nil { nowPlaying = false } }
         .onChange(of: macs.macs.first?.id, initial: true) { library.refresh() }
         .task {
             guard let seconds = TVMockLibrary.argument("--mock-back").flatMap(Double.init) else { return }

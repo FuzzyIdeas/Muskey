@@ -26,8 +26,9 @@ enum TVShelfLinks {
     }
 }
 
-/// Plays the first song of a Top Shelf item's album through the player, as an iPhone's hand-over does, until the
-/// library screen plays the whole album with its queue.
+/// Plays the first song of a Top Shelf item's album through the player, as an iPhone's hand-over does, when the album
+/// isn't one of the library's: a Mac other than the one that the library shows, or an album that the Mac doesn't list
+/// yet. TVLibraryLinks plays the library's albums with their next songs.
 @MainActor
 enum TVShelfPlay {
     private static var task: Task<Void, Never>?

@@ -35,6 +35,8 @@ final class TVLibrary: CoverSupply, CoverSources {
     private(set) var answers = false
     /// The track that the clicks up and down move to on the back of the turned cover.
     var backTrack = 0
+    /// An album that a Top Shelf item opened, which the flow brings to the front once the library shows.
+    private(set) var shownAlbumID: String?
 
     @ObservationIgnored private let macs: TVMacs
     /// Every album, by artist in A–Z, as the grouping gives them.
@@ -183,6 +185,15 @@ final class TVLibrary: CoverSupply, CoverSources {
     // MARK: Songs
 
     func album(id: String) -> Album? { albums.first { $0.id == id } }
+
+    /// Opens the library on the album, over Now Playing.
+    func show(_ albumID: String) { shownAlbumID = albumID }
+
+    /// The album that a Top Shelf item opened, once: the flow stands on it.
+    func takeShownAlbum() -> String? {
+        defer { shownAlbumID = nil }
+        return shownAlbumID
+    }
 
     func album(at index: Int) -> Album? { albums.indices.contains(index) ? albums[index] : nil }
 
