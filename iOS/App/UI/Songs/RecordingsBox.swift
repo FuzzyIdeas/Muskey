@@ -216,7 +216,10 @@ struct SongsRecordingsTile: View {
                     .frame(width: layout.sleeve, height: layout.sleeve)
                     .clipShape(shape)
                     .overlay { shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.75) }
-                    .modifier(SongsShadow(on: true, radius: layout.sleeve * 0.035, y: layout.sleeve * 0.025))
+                    .background {
+                        SleeveFlowShadow(width: layout.sleeve, height: layout.sleeve, corner: SongsSleeve.radius,
+                                         blur: layout.sleeve * 0.035, y: layout.sleeve * 0.025)
+                    }
                     .padding(.bottom, 6)
                 Text(box.countText)
                     .font(Theme.font(13, .semibold))

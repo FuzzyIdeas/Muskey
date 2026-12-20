@@ -311,8 +311,9 @@ struct SongsSleeveTile: View {
     }
 }
 
-/// A record sleeve: the cover printed on thin card, with a paper edge and a soft shadow. The sleeves of the flow go
-/// without the shadow, since it would be drawn again on every frame that they move.
+/// A record sleeve: the cover printed on thin card, with a paper edge and a soft shadow. The shadow is a picture
+/// blurred once (SleeveFlowShadow): a live shadow has no outline that Core Animation knows, so it was drawn offscreen
+/// again on every frame that the grid scrolled, once for each sleeve on screen.
 struct SongsSleeve: View {
     let song: Song?
     let side: CGFloat
@@ -338,26 +339,9 @@ struct SongsSleeve: View {
             }
             .overlay { shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.75) }
             .overlay { shape.strokeBorder(SongsPalette.honey, lineWidth: open ? 3 : 0) }
-            .modifier(SongsShadow(on: shadow, radius: side * 0.035, y: side * 0.025))
-    }
-}
-
-/// The soft shadow under a sleeve or a record, left out where it would be drawn on every frame of a motion.
-struct SongsShadow: ViewModifier {
-    let on: Bool
-    let radius: CGFloat
-    let y: CGFloat
-    /// One shadow for the whole view, rather than one for each of its layers.
-    var composite = true
-
-    func body(content: Content) -> some View {
-        if !on {
-            content
-        } else if composite {
-            content.compositingGroup().shadow(color: Theme.shadow, radius: radius, y: y)
-        } else {
-            content.shadow(color: Theme.shadow, radius: radius, y: y)
-        }
+            .background {
+                if shadow { SleeveFlowShadow(width: side, height: side, corner: radius, blur: side * 0.035, y: side * 0.025) }
+            }
     }
 }
 

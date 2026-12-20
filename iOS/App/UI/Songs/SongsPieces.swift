@@ -97,7 +97,11 @@ struct SongsRecord: View {
                 .allowsHitTesting(false)
         }
         .frame(width: size, height: size)
-        .modifier(SongsShadow(on: shadow, radius: size * 0.06, y: size * 0.04, composite: false))
+        // A picture blurred once, as under the sleeves: a live shadow fell on each layer of the record, and was drawn
+        // offscreen again on every frame of a scroll.
+        .background {
+            if shadow { SleeveFlowShadow(width: size, height: size, circle: true, blur: size * 0.06, y: size * 0.04) }
+        }
         .task(id: model.coverRequest(song)) {
             guard let song else { return }
             image = model.artwork.cachedThumbnail(song)
@@ -112,6 +116,56 @@ struct SongsRecord: View {
     }
 }
 
+/// The vinyl and grooves of a small record, drawn once for each size and appearance and then shown as a picture. A
+/// Canvas drew some twenty grooves again for every record that scrolled into the grid.
+struct SongsVinyl: View {
+    let size: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var scale
+
+    @MainActor private static var cache: [String: UIImage] = [:]
+
+    var body: some View {
+        Image(uiImage: Self.image(size: size, scale: scale, dark: colorScheme == .dark))
+            .resizable()
+            .frame(width: size, height: size)
+    }
+
+    @MainActor static func image(size: CGFloat, scale: CGFloat, dark: Bool) -> UIImage {
+        let key = "\(Int(size * 4))|\(Int(scale))|\(dark)"
+        if let image = cache[key] { return image }
+        let traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
+        let vinyl = UIColor(Theme.vinyl).resolvedColor(with: traits)
+        let groove = UIColor(Theme.groove).resolvedColor(with: traits)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: format).image { context in
+            let cg = context.cgContext
+            let r = size / 2
+            func circle(_ radius: CGFloat) -> CGRect { CGRect(x: r - radius, y: r - radius, width: radius * 2, height: radius * 2) }
+            cg.setFillColor(vinyl.cgColor)
+            cg.fillEllipse(in: circle(r))
+            cg.setStrokeColor(groove.cgColor)
+            cg.setLineWidth(0.8)
+            var radius = r * 0.58
+            while radius < r - 1 {
+                cg.strokeEllipse(in: circle(radius))
+                radius += 2.4
+            }
+            cg.setStrokeColor(UIColor(white: 1, alpha: 0.04).cgColor)
+            cg.setLineWidth(0.6)
+            cg.strokeEllipse(in: circle(r * 0.62))
+            // The web remote's inset rim, a little stronger, because the vinyl is nearly as dark as the page in dark mode.
+            cg.setStrokeColor(UIColor(white: 1, alpha: 0.1).cgColor)
+            cg.setLineWidth(1.5)
+            cg.strokeEllipse(in: circle(r - 0.75))
+        }
+        cache[key] = image
+        return image
+    }
+}
+
 /// The small record's vinyl, grooves and label, drawn like the web remote's `.record`.
 struct SongsDisc: View, Equatable {
     let size: CGFloat
@@ -121,30 +175,16 @@ struct SongsDisc: View, Equatable {
 
     var body: some View {
         ZStack {
-            Canvas { context, canvas in
-                let r = canvas.width / 2
-                let center = CGPoint(x: r, y: r)
-                func circle(_ radius: CGFloat) -> Path {
-                    Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
-                }
-                context.fill(circle(r), with: .color(Theme.vinyl))
-                var groove = r * 0.58
-                while groove < r - 1 {
-                    context.stroke(circle(groove), with: .color(Theme.groove), lineWidth: 0.8)
-                    groove += 2.4
-                }
-                context.stroke(circle(r * 0.62), with: .color(.white.opacity(0.04)), lineWidth: 0.6)
-                // The web remote's inset rim, a little stronger, because the vinyl is nearly as dark as the page in dark mode.
-                context.stroke(circle(r - 0.75), with: .color(.white.opacity(0.1)), lineWidth: 1.5)
-            }
+            SongsVinyl(size: size)
             label
                 .frame(width: size * 0.54, height: size * 0.54)
                 .clipShape(Circle())
                 .overlay(Circle().stroke(Color(white: 0, opacity: 0.35), lineWidth: max(1.5, size * 0.02)))
+            // The spindle's shadow is a dark dot half a point lower, rather than a live shadow drawn on every frame.
             Circle()
                 .fill(Theme.background)
                 .frame(width: max(3, size * 0.045), height: max(3, size * 0.045))
-                .shadow(color: Color(white: 0, opacity: 0.5), radius: 0.5, y: 0.5)
+                .background { Circle().fill(Color(white: 0, opacity: 0.5)).offset(y: 0.5) }
         }
     }
 

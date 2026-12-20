@@ -272,6 +272,7 @@ struct SongsList: View {
         }
         .listSectionIndexVisibility(indexed ? .visible : .hidden)
         .songsListStyle()
+        .onAppear { SleeveFlowListMeter.start() }
         // A library of a few songs keeps the glass controls open, and their row of the album view and order then needs
         // room too.
         // The left column of an upright iPad window ends above the row of buttons, with nothing floating over it.

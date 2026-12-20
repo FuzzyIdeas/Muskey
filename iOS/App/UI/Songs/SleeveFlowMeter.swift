@@ -94,6 +94,20 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "FlowMet
         try? handle.close()
     }
 
+    /// The sweep has run all its strokes.
+    static func done() {
+        finish()
+        log.notice("flow sweep done")
+        FileHandle.standardError.write(Data("flow sweep done\n".utf8))
+        guard let file, let handle = try? FileHandle(forWritingTo: file) else { return }
+        handle.seekToEndOfFile()
+        handle.write(Data("done\n".utf8))
+        try? handle.close()
+    }
+
+    /// A part is being measured.
+    static var measuring: Bool { part != nil }
+
     /// The main thread's CPU time so far, in seconds.
     private static func mainCPU() -> Double {
         var info = thread_basic_info()
@@ -138,14 +152,7 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "FlowMet
             MainActor.assumeIsolated {
                 let now = CACurrentMediaTime()
                 guard stroke < strokes.count else {
-                    finish()
-                    log.notice("flow sweep done")
-                    FileHandle.standardError.write(Data("flow sweep done\n".utf8))
-                    if let file, let handle = try? FileHandle(forWritingTo: file) {
-                        handle.seekToEndOfFile()
-                        handle.write(Data("done\n".utf8))
-                        try? handle.close()
-                    }
+                    done()
                     timer?.invalidate()
                     timer = nil
                     return
@@ -175,5 +182,103 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "FlowMet
             }
         }
         RunLoop.main.add(timer!, forMode: .common)
+    }
+}
+
+/// With the meter on, the scrolling of the list on screen is measured too, such as the grid of sleeves: a display link
+/// watches the tallest list and counts each scroll, from its first frame in motion to 12 frames at rest, as one part.
+/// With mocks, `--grid-sweep` scrolls that list without a finger: slowly down, faster back up, a flick down, and slowly
+/// up again, at speeds that a finger gives.
+@MainActor final class SleeveFlowListMeter: NSObject {
+    private static var shared: SleeveFlowListMeter?
+    private static let sweeps = SongsTestProbe.enabled && ProcessInfo.processInfo.arguments.contains("--grid-sweep")
+
+    private var link: CADisplayLink?
+    private weak var list: UIScrollView?
+    private var lastOffset: CGFloat?
+    private var still = 0
+    private var frames = 0
+    private var lastTime: CFTimeInterval = 0
+
+    /// The strokes of the sweep: a label, a speed in points a second (down is positive), seconds, and a rest after it.
+    private static let strokes: [(label: String, speed: CGFloat, seconds: Double, rest: Double)] = [
+        ("slow-down", 500, 3, 0.8),
+        ("medium-up", -1500, 1.2, 0.8),
+        ("flick-down", 4000, 1.2, 0.8),
+        ("slow-up", -500, 2.5, 0.5),
+    ]
+    private var stroke = 0
+    private var phaseEnds: CFTimeInterval = 0
+    private var moving = false
+
+    static func start() {
+        guard SleeveFlowMeter.enabled, shared == nil else { return }
+        let meter = SleeveFlowListMeter()
+        shared = meter
+        let link = CADisplayLink(target: meter, selector: #selector(tick))
+        link.add(to: .main, forMode: .common)
+        meter.link = link
+        meter.phaseEnds = CACurrentMediaTime() + 3
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        frames += 1
+        if list == nil || list?.window == nil || (frames % 60 == 0 && !SleeveFlowMeter.measuring) { list = Self.tallestList() }
+        guard let list else { return }
+        if Self.sweeps { drive(list, at: link.timestamp) }
+        let offset = list.contentOffset.y
+        defer { lastOffset = offset }
+        if let lastOffset, abs(offset - lastOffset) > 0.01 {
+            still = 0
+            if !SleeveFlowMeter.measuring { SleeveFlowMeter.begin(Self.sweeps ? Self.strokes[min(stroke, Self.strokes.count - 1)].label : "list") }
+            SleeveFlowMeter.frame(link)
+        } else if SleeveFlowMeter.measuring, !Self.sweeps {
+            still += 1
+            SleeveFlowMeter.frame(link)
+            if still >= 12 { SleeveFlowMeter.finish() }
+        }
+    }
+
+    /// Moves the list by each stroke's speed, as a finger drag does, then rests, and logs that it is done at the end.
+    private func drive(_ list: UIScrollView, at now: CFTimeInterval) {
+        defer { lastTime = now }
+        guard stroke < Self.strokes.count else { return }
+        let s = Self.strokes[stroke]
+        if !moving {
+            guard now >= phaseEnds else { return }
+            moving = true
+            phaseEnds = now + s.seconds
+            SleeveFlowMeter.begin(s.label)
+            return
+        }
+        let dt = lastTime > 0 ? min(now - lastTime, 0.1) : 0
+        let top = -list.adjustedContentInset.top
+        let bottom = max(top, list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height)
+        let y = min(max(list.contentOffset.y + s.speed * CGFloat(dt), top), bottom)
+        list.contentOffset = CGPoint(x: list.contentOffset.x, y: y)
+        guard now >= phaseEnds else { return }
+        SleeveFlowMeter.finish()
+        moving = false
+        stroke += 1
+        phaseEnds = now + s.rest
+        if stroke == Self.strokes.count { SleeveFlowMeter.done() }
+    }
+
+    /// The list that scrolls up and down and shows the most of the screen.
+    private static func tallestList() -> UIScrollView? {
+        var best: (UIScrollView, CGFloat)?
+        func visit(_ view: UIView) {
+            if let scroll = view as? UIScrollView, !view.isHidden, view.alpha > 0.01,
+               scroll.contentSize.height > scroll.bounds.height * 1.5, scroll.bounds.width > 200 {
+                let area = scroll.bounds.width * scroll.bounds.height
+                if area > (best?.1 ?? 0) { best = (scroll, area) }
+            }
+            for sub in view.subviews { visit(sub) }
+        }
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windows = (scene as? UIWindowScene)?.windows else { continue }
+            for window in windows where !window.isHidden { visit(window) }
+        }
+        return best?.0
     }
 }
