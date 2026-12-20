@@ -336,10 +336,13 @@ final class SongsState {
     var controlsOpen = false
     /// The work that a swipe took out of the songs face's pill, until it ends or fails.
     var sweptWork: Set<SongsWork.Swept> = []
-    /// The library has so few songs that Search and Settings show from the start, without a tap on the glass button:
-    /// the songs leave the bottom of the face free. On the top level only, and not while searching.
+    /// The songs face fills a wide iPad window (`PadMode`), which has room for the glass controls to stay open.
+    var wideWindow = false
+    /// Search, Settings and the album controls show from the start, without a tap on the glass button: in a wide iPad
+    /// window, and in a library of so few songs that the songs leave the bottom of the face free. On the top level only,
+    /// and not while searching.
     var controlsPinned: Bool {
-        path.isEmpty && !searching && model.library.visibleSongs.count < Self.fewSongs
+        path.isEmpty && !searching && (wideWindow || model.library.visibleSongs.count < Self.fewSongs)
     }
     static let fewSongs = 5
     /// The search bar at the bottom is open, which it also is while the query has text.

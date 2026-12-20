@@ -6,7 +6,11 @@ import SwiftUI
 /// glass button at the bottom right. A tap on a song plays it and turns the page back.
 struct SongsFace: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var horizontal
+    @Environment(\.verticalSizeClass) private var vertical
     @State private var state: SongsState? = SongsState.kept
+    /// The face fills a wide iPad window, where the glass controls stay open.
+    @State private var wide = false
 
     var body: some View {
         ZStack {
@@ -15,9 +19,14 @@ struct SongsFace: View {
                 SongsFaceContent(state: state)
             }
         }
+        .onGeometryChange(for: Bool.self) { PadMode(size: $0.size, horizontal: horizontal, vertical: vertical) != nil } action: {
+            wide = $0
+            state?.wideWindow = $0
+        }
         .onAppear {
             // The rail beside Now Playing may have made the state before the songs face showed.
             let state = state ?? SongsState.shared(model: model)
+            state.wideWindow = wide
             guard !state.prepared else {
                 self.state = state
                 return

@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The songs face's controls in one Liquid Glass button at the bottom right, beside the playing record, with Record
-/// beside it at all times. With fewer than five songs, Search and Settings show from the start, since the songs leave
-/// the bottom of the face free, and the button isn't there. Otherwise a tap grows Search and Settings out of it, and
+/// beside it at all times. In a wide iPad window, and with fewer than five songs, Search, Settings and the album
+/// controls show from the start and the button isn't there. Otherwise a tap grows Search and Settings out of it, and
 /// above them the album view and the album order (with Shuffle in Smart and Random), over the vinyl cabinet and over the
 /// grid alike, so the switch between the two stays in the same place. The glass morphs between the shapes. Search turns
 /// into the search bar at the bottom, which rides over the keyboard.
