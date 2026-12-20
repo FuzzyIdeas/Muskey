@@ -45,5 +45,8 @@
 	<dict/>
 	<key>UIUserInterfaceStyle</key>
 	<string>Automatic</string>
+	<!-- HTTPS and the Keychain are the only encryption, which the system does. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>

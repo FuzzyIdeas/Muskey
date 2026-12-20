@@ -358,6 +358,8 @@ While a song plays on the TV, the iPhone draws its waveform from `GET /api/wavef
 
 Under the title, the TV shows the changes that it plays as names with their values ("Key +2 · Tempo 0.9x · Loop 1:02 to 1:30 · Vocals off"), and the status line shows "Separating instruments 42%" while the Mac separates. With `--mock-now-playing`, the flags `--mock-key=2`, `--mock-tempo=0.9` and `--mock-loop=4-12` play the mock song with those changes, and `--mock-stems=separating` or `--mock-stems=failed` shows the status of the instruments. A connection that ends while the iPhone was in the background is opened again without the Mac, and the iPhone sends the play again when the TV plays another song.
 
+The TV app ships under the bundle ID of the iPhone and iPad app (`com.lowtechguys.Muskey`), so App Store Connect lists it as the tvOS platform of the same app, bought once for all three. Its version and build number come from `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` at the top of `iOS/project.yml`, the same as the iPhone's. It doesn't need a store variant like MuskeyAppStore, which leaves out the downloads of links, yt-dlp and the language models. The TV app has none of them, so the MuskeyTV scheme archives the app that is uploaded to TestFlight. Its Info.plist sets `ITSAppUsesNonExemptEncryption` to false, and `iOS/TV/PrivacyInfo.xcprivacy` gives the reasons for the file dates, the system clock and the settings that it reads.
+
 A Mac can be paired with a TV from an iPhone, an iPad or the web remote, so a Mac without a display needs nobody at its screen. The Mac still does the pairing, through the same calls as its Settings > Remote > Apple TV:
 
 - `POST /api/tv/pair` with `{"tv": id}` starts pairing, and answers `{"ok": true}` once the TV shows its PIN.
