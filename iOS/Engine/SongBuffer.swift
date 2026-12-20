@@ -214,3 +214,14 @@ enum MP3Length {
         return frames > 0 && samples > 0 ? samples : nil
     }
 }
+
+extension SongBuffer {
+    /// The bars of the whole song, from the loudness of each part of it (see WaveLevels), and the scale they share
+    /// with the instruments' lanes. The iPhone's waveform and the TV's seek bar draw them.
+    nonisolated func waveLevels(bins: Int) -> (levels: [Float], scale: WaveLevels.Scale?) {
+        let frames = decoded
+        guard frames > 0 else { return ([], nil) }
+        let squares = WaveLevels.meanSquares([left, right].map { UnsafePointer($0) }, frames: frames, bins: bins)
+        return WaveLevels.song(squares, rate: Double(bins) * engineRate / Double(frames))
+    }
+}

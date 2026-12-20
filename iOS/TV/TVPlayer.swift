@@ -45,6 +45,9 @@ final class TVPlayer {
     private(set) var stemsFailed = false
     /// The moment that a swipe on the Siri Remote points at, shown instead of the position until the finger lifts.
     private(set) var scrubPosition: Double?
+    /// The bars of the song's waveform for the seek bar, from 0 to 1 and -1 for a moment that isn't known, worked out
+    /// as the iPhone's are. Nil until they arrive from the Mac, or from the file once it is decoded.
+    private(set) var wave: [Float]?
     /// The song is meant to be heard, also while it loads, until a pause from the iPhone or the TV.
     private var wantsPlaying = false
     var paused: Bool { !wantsPlaying }
@@ -65,6 +68,7 @@ final class TVPlayer {
     /// Counts the separations, so that the progress of one that was given up never shows.
     @ObservationIgnored private var separationID = 0
     @ObservationIgnored private var prefetchedAt = Date.distantPast
+    @ObservationIgnored private var waveTask: Task<Void, Never>?
 
     init() {
         do {
@@ -99,6 +103,7 @@ final class TVPlayer {
         ended = false
         loaded = nil
         source = (request.mac, request.base)
+        endWave()
         endSeparation()
         changes = request.changes ?? TVHandoff.Changes()
         speed = max(0.5, min(1.5, changes.speed))
@@ -206,6 +211,7 @@ final class TVPlayer {
     func stop() {
         load?.cancel()
         load = nil
+        endWave()
         endSeparation()
         source = nil
         changes = TVHandoff.Changes()
@@ -239,6 +245,12 @@ final class TVPlayer {
         return engine.currentTime
     }
 
+    /// The moment that is heard, read on every frame of the seek bar, which isn't redrawn by a change of it.
+    var heardTime: Double { currentPosition }
+
+    /// The loudness and the beat of the moment that is heard, which move the light of the seek bar's playhead.
+    var heardMeter: (level: Float, pulse: Float) { playing ? engine.heardMeter : (0, 0) }
+
     // MARK: Loading
 
     private func open(_ request: TVHandoff.Play) async {
@@ -249,6 +261,7 @@ final class TVPlayer {
         guard !Task.isCancelled else { return }
         phase = .loading
         changed()
+        fetchWave(base: route.base, key: request.mac.key, entry: request.song.entry)
         let url = Self.fileURL(route.base, entry: request.song.entry)
         guard let file = await download(url, key: request.mac.key, name: Self.fileName(mac: request.mac.id, entry: request.song.entry),
                                         ext: request.song.ext)
@@ -272,6 +285,7 @@ final class TVPlayer {
             phase = .ready
             // The loop goes with the song before, and the changes that the song starts with take its place.
             applyChanges()
+            waveFromFile()
             if wantsPlaying { engine.play() }
             refreshPlaying()
             updateNowPlaying()
@@ -400,6 +414,52 @@ final class TVPlayer {
 
     private func changed() { onChange?() }
 
+    // MARK: Waveform
+
+    /// The bins of the song's bars, as many as the iPhone's waveform has.
+    private static let waveBins = 4000
+
+    /// Asks the Mac for the song's waveform, which it reads from the file once and keeps.
+    private func fetchWave(base: URL, key: String, entry: String) {
+        guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return }
+        components.path = "/api/waveform"
+        components.queryItems = [URLQueryItem(name: "song", value: entry)]
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard let url = components.url else { return }
+        var request = URLRequest(url: url)
+        request.setValue(key, forHTTPHeaderField: MacReach.keyHeader)
+        request.timeoutInterval = 20
+        waveTask = Task { [weak self] in
+            guard let (data, response) = try? await URLSession.shared.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  let answer = try? JSONDecoder().decode(MacWave.self, from: data)
+            else { return }
+            let bars = await Task.detached(priority: .utility) { answer.bars() }.value
+            guard let self, !Task.isCancelled, song?.entry == entry, wave == nil, let bars else { return }
+            // Levels of another length belong to another version of the file.
+            if duration > 0, abs(answer.duration - duration) > max(2, duration * 0.02) { return }
+            wave = bars
+        }
+    }
+
+    /// The bars from the file, once the engine decoded it, for a Mac that sent none and for the mock song.
+    private func waveFromFile() {
+        guard wave == nil else { return }
+        let entry = song?.entry
+        Task { [weak self] in
+            guard let self else { return }
+            let bars = await engine.waveform(bins: Self.waveBins)
+            guard song?.entry == entry, wave == nil, !bars.isEmpty else { return }
+            wave = bars
+        }
+    }
+
+    private func endWave() {
+        waveTask?.cancel()
+        waveTask = nil
+        wave = nil
+    }
+
     // MARK: Instruments
 
     /// The stems of the song that plays, in the caches. Only the last song's stay, since each takes hundreds of MB.
@@ -524,7 +584,8 @@ final class TVPlayer {
         let file = path.isEmpty ? nil : URL(fileURLWithPath: path)
         let title = file?.deletingPathExtension().lastPathComponent ?? "Night Ferry"
         song = TVHandoff.Song(entry: "mock", title: title, artist: file == nil ? "Fen Ashby" : "", album: file == nil ? "Harbour Lights" : "",
-                              duration: 0, ext: file?.pathExtension)
+                              duration: 0, ext: file?.pathExtension, key: file == nil ? MusicKey(tonic: 0, minor: false) : nil,
+                              bpm: file == nil ? 96 : nil)
         cover = Self.mockCover()
         macName = "MacBook Pro"
         changes = Self.mockChanges

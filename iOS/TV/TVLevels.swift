@@ -3,8 +3,8 @@ import AVFoundation
 import Synchronization
 
 /// How the music that the TV plays sounds at the moment that is heard, for the backdrop behind the record. Each value
-/// goes from 0 to 1 and moves calmly: it rises over a fifth of a second or so, falls over most of a second, and is 0
-/// while the song is paused.
+/// goes from 0 to 1 and follows the music closely: it rises within a few hundredths of a second, falls over about a
+/// fifth of a second, and is 0 while the song is paused. The backdrop smooths it again as its look needs.
 struct TVLevels: Equatable, Sendable {
     /// Below 250 Hz: the kick drum and the bass.
     var bass: Float = 0
@@ -70,8 +70,8 @@ final class TVLevelAnalysis {
     nonisolated static let size = 2048
     private nonisolated static let log2n = vDSP_Length(11)
     /// Seconds for a value to move most of the way to a higher reading, and to a lower one.
-    static let rise: Float = 0.22
-    static let fall: Float = 0.8
+    static let rise: Float = 0.04
+    static let fall: Float = 0.22
     /// The decibels under its recent loudest that a band reads as 0.
     private static let range: Float = 30
 

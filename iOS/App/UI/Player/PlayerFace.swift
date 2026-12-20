@@ -244,21 +244,6 @@ struct Stage: View {
     }
 }
 
-/// Places its one child a little above the middle: the room above it and below it are as 1 to 1.6.
-private struct RaisedCenter: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        proposal.replacingUnspecifiedDimensions()
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard let child = subviews.first else { return }
-        let size = child.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
-        let free = max(0, bounds.height - size.height)
-        child.place(at: CGPoint(x: bounds.midX, y: bounds.minY + free / 2.6), anchor: .top,
-                    proposal: ProposedViewSize(width: bounds.width, height: size.height))
-    }
-}
-
 /// The key that plays once it changed, after the song's key and with the reset button before it. Under the title the row
 /// stays empty while the song plays in its key; between Key down and Key up it always shows the key.
 struct KeyChangeRow: View {

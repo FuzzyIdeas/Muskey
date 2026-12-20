@@ -761,7 +761,7 @@ final class LiveEngine: AudioEngine {
     func waveform(bins: Int) async -> [Float] {
         guard bins > 0, let song = await songToDraw() else { return [] }
         await song.waitUntilFinished()
-        let (levels, scale) = await Task.detached { Self.waveLevels(song, bins: bins) }.value
+        let (levels, scale) = await Task.detached { song.waveLevels(bins: bins) }.value
         if self.song === song { waveScale = (ObjectIdentifier(song), scale) }
         return levels
     }
@@ -779,22 +779,13 @@ final class LiveEngine: AudioEngine {
         return nil
     }
 
-    /// The bars of the whole song, from the loudness of each part of it (see WaveLevels), and the scale they share
-    /// with the instruments' lanes.
-    nonisolated static func waveLevels(_ song: SongBuffer, bins: Int) -> (levels: [Float], scale: WaveLevels.Scale?) {
-        let frames = song.decoded
-        guard frames > 0 else { return ([], nil) }
-        let squares = WaveLevels.meanSquares([song.left, song.right].map { UnsafePointer($0) }, frames: frames, bins: bins)
-        return WaveLevels.song(squares, rate: Double(bins) * engineRate / Double(frames))
-    }
-
     func waveform(of instruments: [Stem], bins: Int) async -> [Float] {
         guard let song, let stems, bins > 0, !instruments.isEmpty else { return [] }
         await song.waitUntilFinished()
         let known = waveScale.flatMap { $0.song == ObjectIdentifier(song) ? $0.scale : nil }
         return await Task.detached {
             // On the song's scale, so the instruments' lanes compare with the song and with each other.
-            let scale = known ?? Self.waveLevels(song, bins: bins).scale
+            let scale = known ?? song.waveLevels(bins: bins).scale
             let rate = Double(bins) * engineRate / Double(max(1, stems.frames))
             return WaveLevels.lane(stems.meanSquares(of: instruments, bins: bins), rate: rate, song: scale)
         }.value

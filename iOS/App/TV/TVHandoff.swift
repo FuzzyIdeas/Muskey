@@ -28,6 +28,9 @@ enum TVHandoff {
         var ext: String?
         /// The cover as a JPEG, at most `coverSide` pixels on its longest side.
         var cover: Data?
+        /// The song's original key and tempo, as its tags or the Mac's analysis have them. Nil when unknown.
+        var key: MusicKey?
+        var bpm: Double?
     }
 
     static let coverSide = 1000.0

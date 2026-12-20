@@ -359,8 +359,26 @@ targets:
         group: TV/Shared
       - path: App/Design/Theme.swift
         group: TV/Shared
-      # The record of the player face, which Now Playing turns on the TV.
+      # The player face's pieces that Now Playing shows on the TV: the record, the title, their place over the
+      # waveform, and the waveform as the seek bar with its shader and the levels that it draws.
       - path: App/UI/Player/RecordDisc.swift
+        group: TV/Shared
+      - path: App/UI/Player/SongNames.swift
+        group: TV/Shared
+      - path: App/UI/Common/Marquee.swift
+        group: TV/Shared
+      - path: App/UI/Player/RaisedCenter.swift
+        group: TV/Shared
+      - path: App/UI/Player/WaveBars.swift
+        group: TV/Shared
+      - path: App/UI/Player/Waveform.metal
+        group: TV/Shared
+      - path: ../Sources/WaveLevels.swift
+        group: TV/Shared
+      - path: App/Mac/MacWave.swift
+        group: TV/Shared
+      # The song's key, which the TV gets with the song.
+      - path: App/Model/MusicKey.swift
         group: TV/Shared
       # The iPhone's engine, which plays the song with its key, tempo, loop and instruments, and the stems files.
       - path: Engine/ios_engine.cpp

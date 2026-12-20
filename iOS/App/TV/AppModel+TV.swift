@@ -63,7 +63,8 @@ extension AppModel {
         let ext = (source.entry.path as NSString).pathExtension
         let handed = TVHandoff.Song(entry: source.entry.id, title: song.title, artist: song.artist, album: song.album,
                                     duration: song.duration > 0 ? song.duration : source.entry.duration, ext: ext.isEmpty ? nil : ext,
-                                    cover: await tvCover(for: song))
+                                    cover: await tvCover(for: song), key: song.key.flatMap(MusicKey.init),
+                                    bpm: song.bpm.flatMap { $0 > 0 ? $0 : nil })
         do {
             try await tvOutput.play(handed, mac: source.mac, base: macLink.answers(source.mac)?.base, position: resume?.time ?? 0,
                                     playing: resume?.playing ?? true, changes: tvChanges(of: player), on: tv, macLink: macLink)

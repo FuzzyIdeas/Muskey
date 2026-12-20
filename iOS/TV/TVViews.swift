@@ -48,36 +48,35 @@ struct TVWaiting: View {
     }
 }
 
+/// Now Playing, laid out as the iPhone's and iPad's player face: the record in the middle with the title under it, a
+/// little above the middle of the room over the waveform, and the waveform along the bottom as the seek bar.
 struct TVNowPlaying: View {
-    @Environment(TVPlayer.self) private var player
     let song: TVHandoff.Song
 
-    /// The record's size on a screen of 1920 by 1080 points: most of its height, read from a sofa.
-    static let recordSize: CGFloat = 780
+    /// The record's size on a screen of 1920 by 1080 points: about half of its height, read from a sofa.
+    static let recordSize: CGFloat = 500
+    /// The seek bar's width, and the widest that the title gets before it scrolls.
+    static let waveWidth: CGFloat = 1400
 
     var body: some View {
-        HStack(spacing: 110) {
-            TVRecord(size: Self.recordSize)
-            VStack(alignment: .leading, spacing: 18) {
-                Text(song.title)
-                    .font(Theme.font(68, .bold))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(2)
-                if !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(Theme.font(38, .medium))
-                        .foregroundStyle(Theme.muted)
-                        .lineLimit(1)
+        VStack(spacing: 0) {
+            RaisedCenter {
+                VStack(spacing: 0) {
+                    TVRecord(size: Self.recordSize)
+                    SongNames(title: song.title, artist: subtitle, titleFont: Theme.font(56, .heavy), artistFont: Theme.font(34, .semibold),
+                              tracking: -0.56, spacing: 6)
+                        .frame(width: Self.waveWidth)
+                        .padding(.top, 30)
+                    TVChangesLine()
+                        .padding(.top, 14)
+                    TVStatusLine()
+                        .padding(.top, 12)
                 }
-                TVChangesLine()
-                TVStatusLine()
-                    .padding(.top, 8)
-                TVProgress()
-                    .padding(.top, 48)
             }
-            .frame(maxWidth: 820, alignment: .leading)
+            TVWaveform()
+                .frame(width: Self.waveWidth)
+                .padding(.bottom, 10)
         }
-        .padding(.horizontal, 120)
     }
 
     private var subtitle: String {
@@ -175,7 +174,7 @@ struct TVChangesLine: View {
         if shift != 0 { parts.append(String(localized: "Key \(shift > 0 ? "+\(shift)" : "−\(-shift)")")) }
         if abs(changes.speed - 1) > 0.001 { parts.append(String(localized: "Tempo \(speedText(changes.speed))")) }
         if let loop = changes.loopRange {
-            parts.append(String(localized: "Loop \(TVProgress.time(loop.lowerBound)) to \(TVProgress.time(loop.upperBound))"))
+            parts.append(String(localized: "Loop \(TVWaveform.time(loop.lowerBound)) to \(TVWaveform.time(loop.upperBound))"))
         }
         if changes.instrumentsChanged {
             let changed = Stem.allCases.filter { abs(changes.volume(of: $0) - 1) > 0.001 }
@@ -197,36 +196,68 @@ struct TVChangesLine: View {
     }
 }
 
-struct TVProgress: View {
+/// The song's waveform as the seek bar, drawn as the iPhone draws it (WaveBars): the played part in the bright colour,
+/// the playhead with its light that moves with the music, and the loop's band. A swipe on the Siri Remote moves the
+/// playhead to the moment that it points at, and the song goes there once the finger lifts.
+struct TVWaveform: View {
     @Environment(TVPlayer.self) private var player
+    @Environment(\.displayScale) private var scale
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static let height: CGFloat = 110
 
     var body: some View {
-        let duration = max(player.duration, 0)
         let scrubbing = player.scrubPosition != nil
-        let shown = player.scrubPosition ?? player.position
-        let position = min(shown, duration > 0 ? duration : shown)
-        VStack(spacing: 16) {
-            GeometryReader { box in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Theme.fill)
-                    Capsule()
-                        .fill(Theme.honeyBar)
-                        .frame(width: duration > 0 ? box.size.width * position / duration : 0)
+        // About 30 frames a second while the song plays, for the light around the playhead, and a few with Reduce
+        // Motion, which keeps the light still.
+        TimelineView(.animation(minimumInterval: reduceMotion ? 1.0 / 12 : 1.0 / 30, paused: !player.playing && !scrubbing)) { _ in
+            let duration = max(0, player.duration)
+            let position = min(player.scrubPosition ?? player.heardTime, duration > 0 ? duration : .infinity)
+            VStack(spacing: 16) {
+                GeometryReader { box in
+                    ZStack(alignment: .topLeading) {
+                        bars(size: box.size, position: position, duration: duration)
+                        if duration > 0 {
+                            Capsule()
+                                .fill(Theme.ink)
+                                .frame(width: 4, height: box.size.height + 12)
+                                .offset(x: CGFloat(position / duration) * box.size.width - 2, y: -6)
+                        }
+                    }
                 }
+                .frame(height: Self.height)
+                HStack {
+                    Text(Self.time(position))
+                    Spacer()
+                    Text("-" + Self.time(max(0, duration - position)))
+                }
+                .font(Theme.font(28, .semibold))
+                .monospacedDigit()
+                .foregroundStyle(scrubbing ? Theme.ink : Theme.muted)
             }
-            // Taller while a swipe scrubs, so the bar reads as the thing that moves.
-            .frame(height: scrubbing ? 16 : 10)
-            HStack {
-                Text(Self.time(position))
-                Spacer()
-                Text("-" + Self.time(max(0, duration - position)))
-            }
-            .font(Theme.font(28, .semibold))
-            .monospacedDigit()
-            .foregroundStyle(Theme.muted)
         }
-        .animation(.linear(duration: 0.5), value: player.position)
-        .animation(.easeOut(duration: 0.12), value: player.scrubPosition)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Position")
+        .accessibilityValue("\(Self.time(player.position)) of \(Self.time(player.duration))")
+    }
+
+    private func bars(size: CGSize, position: Double, duration: Double) -> some View {
+        let style = WaveStyle.current
+        let pitch = style.pitch(scale: scale)
+        let grid = WaveBars.columnLevels([player.wave ?? []], width: size.width, range: (0, max(duration, 0.001)), duration: duration,
+                                         pitch: pitch)
+        let xOf = { (t: Double) in Float(t / max(0.001, duration) * size.width) }
+        let head: Float = duration > 0 ? xOf(position) : -1000
+        let loop = player.changes.loopRange
+        let marks = loop.map { SIMD4<Float>(head, xOf($0.lowerBound), xOf($0.upperBound), 1) } ?? SIMD4<Float>(head, 0, 0, 0)
+        let moves = player.playing && !reduceMotion
+        let meter = moves ? player.heardMeter : (level: Float(0), pulse: Float(0))
+        let motion = SIMD4<Float>(meter.level, meter.pulse, moves ? 1 : 0, scheme == .dark ? 1 : 0)
+        return WaveBars(size: size, levels: grid.levels, columns: grid.columns, offset: grid.offset, rows: 1, pitch: pitch, marks: marks,
+                        motion: motion, style: style)
+            .frame(width: size.width, height: size.height)
+            .allowsHitTesting(false)
     }
 
     /// Minutes and seconds, with hours before them from an hour on.

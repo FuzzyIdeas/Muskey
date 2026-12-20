@@ -226,24 +226,8 @@ extension MacWire {
 
     /// `GET /api/waveform`: the levels that the Mac keeps of the song that it plays, `rate` a second and one byte
     /// each (base64), as its Waveform.swift writes them. Only the whole song's row is read.
-    struct Wave: Codable, Sendable {
-        var duration: Double
-        var rate: Double
-        var levels: String
-
-        /// The heights of the bars, 0…1, and -1 for a moment that the Mac hasn't heard yet, worked out as the iPhone's
-        /// own waveform is (WaveLevels).
-        func bars() -> [Float]? {
-            guard rate > 0, let data = Data(base64Encoded: levels), !data.isEmpty else { return nil }
-            // A byte is 0 for a moment not heard, and otherwise 1 plus the square root of the RMS over 0.7 in 254 steps.
-            let squares = data.map { byte -> Float in
-                guard byte > 0 else { return -1 }
-                let rms = 0.7 * pow(Float(byte - 1) / 254, 2)
-                return rms * rms
-            }
-            return WaveLevels.song(squares, rate: rate).levels
-        }
-    }
+    /// `GET /api/waveform` (MacWave.swift, which the TV app compiles too).
+    typealias Wave = MacWave
 
     /// `GET /api/sync/folders`: the folders of a folder of the Mac's home folder, for the folder picker of Settings >
     /// Synced folder. Paths have their links followed.

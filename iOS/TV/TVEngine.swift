@@ -138,6 +138,27 @@ final class TVEngine {
     /// The core waits for frames that aren't decoded yet.
     var waiting: Bool { me_state(core).waiting != 0 }
 
+    /// The loudness (0 at -48 dBFS and below, 1 at full scale) and the beat (0 to 1, a jump on each hit) of the moment
+    /// that is heard, which move the light of the waveform as on the iPhone.
+    var heardMeter: (level: Float, pulse: Float) {
+        let state = me_state(core)
+        var frame = Double(state.hostFrame)
+        if state.hostTime > 0 {
+            frame += (min(Self.seconds(since: state.hostTime), 0.5) - outputLatency) * engineRate
+        }
+        let meter = me_meter(core, frame)
+        let level = meter.level > 0 ? max(0, min(1, (20 * log10(meter.level) + 48) / 48)) : 0
+        return (level, meter.pulse)
+    }
+
+    /// The bars of the whole song for the waveform, once it is decoded, worked out as the iPhone's are.
+    func waveform(bins: Int) async -> [Float] {
+        guard let song else { return [] }
+        await song.waitUntilFinished()
+        guard song === self.song else { return [] }
+        return await Task.detached(priority: .utility) { song.waveLevels(bins: bins).levels }.value
+    }
+
     /// How long the output takes to be heard, read from the audio session at most twice a second, which is soon
     /// enough after the output moves to other speakers.
     var outputLatency: Double {

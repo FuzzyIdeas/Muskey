@@ -2,43 +2,6 @@ import os
 import SwiftUI
 import UIKit
 
-/// How the waveform draws its columns, in the Metal shader `waveBars`. Only the default (phosphor: thin lines one pixel
-/// apart) shows in a release build; mock launches and debug builds can pick another
-/// with `--wave-style=phosphor|matrix|segments`.
-enum WaveStyle: Float {
-    case phosphor = 0, matrix = 1, segments = 2
-
-    static let current: WaveStyle = {
-        let arguments = ProcessInfo.processInfo.arguments
-        guard testable, let name = arguments.first(where: { $0.hasPrefix("--wave-style=") })?.dropFirst(13)
-        else { return .phosphor }
-        return switch name {
-        case "segments": .segments
-        case "matrix": .matrix
-        default: .phosphor
-        }
-    }()
-
-    /// Test flags work in mock launches, and in debug builds so the styles can be compared on real songs.
-    nonisolated static var testable: Bool {
-        #if DEBUG
-            true
-        #else
-            ProcessInfo.processInfo.arguments.contains("--mock")
-        #endif
-    }
-
-    /// The distance between two columns, a whole number of pixels: hairlines for the phosphor, dots for the matrix.
-    func pitch(scale: CGFloat) -> CGFloat {
-        let points: CGFloat = switch self {
-        case .phosphor: 1.34
-        case .matrix: 2.34
-        case .segments: 1.67
-        }
-        return max(2, (points * scale).rounded()) / scale
-    }
-}
-
 /// Counts the frames that the waveform draws and logs them once a second, for `--wave-fps` in mock launches and
 /// debug builds.
 @MainActor
@@ -89,7 +52,7 @@ final class WaveModel {
     /// The columns of the last two sets of rows that were drawn. They stay the same from frame to frame until the rows,
     /// the width or the part of the song in view change, so a song that isn't zoomed works them out once instead of 30
     /// times a second. Two, for the old and the new rows while the instruments change.
-    @ObservationIgnored private var columnCache: [(key: ColumnKey, grid: WaveformView.Columns)] = []
+    @ObservationIgnored private var columnCache: [(key: ColumnKey, grid: WaveBars.Columns)] = []
 
     private struct ColumnKey: Equatable {
         let rows: [[Float]]
@@ -101,11 +64,11 @@ final class WaveModel {
     }
 
     func columns(_ rows: [[Float]], width: CGFloat, range: (from: TimeInterval, span: TimeInterval), duration: TimeInterval,
-                 pitch: CGFloat) -> WaveformView.Columns {
+                 pitch: CGFloat) -> WaveBars.Columns {
         // Arrays that share their storage compare at once, and the rows are the stored arrays themselves.
         let key = ColumnKey(rows: rows, width: width, from: range.from, span: range.span, duration: duration, pitch: pitch)
         if let hit = columnCache.first(where: { $0.key == key }) { return hit.grid }
-        let grid = WaveformView.columnLevels(rows, width: width, range: range, duration: duration, pitch: pitch)
+        let grid = WaveBars.columnLevels(rows, width: width, range: range, duration: duration, pitch: pitch)
         columnCache = [(key, grid)] + columnCache.prefix(1)
         return grid
     }
@@ -546,7 +509,6 @@ struct WaveformView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The songs face covers the player: the waveform stops redrawing until it shows again.
     @Environment(\.pageCovered) private var covered
-    @Environment(\.self) private var environment
     /// The dock that a wide window keeps open leaves the waveform its closed height, for the record above it.
     @Environment(\.padPlayer) private var pad
     @Environment(\.tallWaveform) private var tall
@@ -707,21 +669,8 @@ struct WaveformView: View {
         let meter = moves ? player.engine.outputMeter : .silent
         let motion = SIMD4<Float>(meter.level, meter.pulse, moves ? 1 : 0, scheme == .dark ? 1 : 0)
         func bars(_ levels: [Float], rows: Int) -> some View {
-            let shader = ShaderLibrary.waveBars(
-                .float2(size.width, size.height),
-                .floatArray(levels),
-                .float4(Float(grid.columns), Float(rows), Float(pitch), Float(grid.offset)),
-                .float4(marks.x, marks.y, marks.z, marks.w),
-                .float4(motion.x, motion.y, motion.z, motion.w),
-                .float(style.rawValue),
-                .float(scale),
-                .color(Color(Theme.ink.resolve(in: environment))),
-                .color(Color(Theme.muted.resolve(in: environment))),
-                .color(Color(Theme.honey))
-            )
-            return Rectangle()
-                .fill(.white)
-                .colorEffect(shader)
+            WaveBars(size: size, levels: levels, columns: grid.columns, offset: grid.offset, rows: rows, pitch: pitch, marks: marks,
+                     motion: motion, style: style)
         }
         // The stack around it is taller than the waveform, by the loop's tabs, so the frame is set here.
         return ZStack {
@@ -734,40 +683,6 @@ struct WaveformView: View {
         }
         .frame(width: size.width, height: size.height)
         .allowsHitTesting(false)
-    }
-
-    /// The level of each column, row after row, for columns `pitch` points apart that each stand for the same moment
-    /// of the song while a close-up slides: the first column starts at a multiple of a column's length of time, at
-    /// `offset` points from the left edge. Columns past the end of the song are −1.
-    typealias Columns = (levels: [Float], columns: Int, offset: CGFloat)
-
-    static func columnLevels(_ rows: [[Float]], width: CGFloat, range: (from: TimeInterval, span: TimeInterval),
-                             duration: TimeInterval, pitch: CGFloat) -> Columns {
-        guard width > 0, duration > 0, range.span > 0 else { return ([-1], 1, 0) }
-        let columns = Int(width / pitch) + 2
-        let slot = range.span * Double(pitch / width)
-        let first = (range.from / slot).rounded(.down)
-        let offset = CGFloat((first * slot - range.from) / range.span) * width
-        var levels: [Float] = []
-        levels.reserveCapacity(columns * rows.count)
-        for row in rows {
-            for k in 0 ..< columns {
-                let start = (first + Double(k)) * slot
-                levels.append(start >= duration || start < 0 ? -1 : level(row, from: start / duration, to: (start + slot) / duration))
-            }
-        }
-        return (levels, columns, offset)
-    }
-
-    /// The loudest bin between two shares of the song.
-    static func level(_ levels: [Float], from a: Double, to b: Double) -> Float {
-        guard !levels.isEmpty else { return 0 }
-        let n = levels.count
-        let from = min(n - 1, max(0, Int(a * Double(n))))
-        let to = min(n, max(from + 1, Int(b * Double(n))))
-        var loudest: Float = 0
-        for i in from ..< to { loudest = max(loudest, levels[i]) }
-        return loudest
     }
 }
 
@@ -844,7 +759,7 @@ private struct ZoomStrip: View {
             let loop = player.loop ?? pending.map { min($0, position) ... max($0, position) }
             for k in 0 ..< count {
                 let a = Double(k) / Double(count), b = Double(k + 1) / Double(count)
-                let level = WaveformView.level(levels, from: a, to: b)
+                let level = WaveBars.level(levels, from: a, to: b)
                 let bar = max(1, CGFloat(level) * size.height)
                 let played = a * duration < position
                 let inLoop = loop.map { a * duration >= $0.lowerBound && a * duration <= $0.upperBound } ?? false
