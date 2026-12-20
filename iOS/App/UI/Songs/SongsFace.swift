@@ -62,6 +62,10 @@ struct SongsFace: View {
                     state.setRecentSearches(recent.split(separator: "|").map(String.init))
                 }
                 if args.contains(where: { $0.hasPrefix("--copied-link=") }) { model.settings.copiedLinks = true }
+                // `--pad-sidebar=queue|activity|search|recents` opens the sidebar of an upright iPad window on that tab.
+                if let tab = args.first(where: { $0.hasPrefix("--pad-sidebar=") })?.dropFirst(14) {
+                    state.padSidebar = PadSidebarTab(rawValue: String(tab))
+                }
             }
             // The tour shows on the first launch of an iPhone that no Mac was paired with. One that has a Mac from an
             // earlier version was set up already and skips it. Settings > Help opens the tour again.
@@ -120,7 +124,9 @@ private struct SongsFaceContent: View {
         let riffle = riffle
         NavigationStack(path: $state.path) {
             Group {
-                if state.linkMode, state.linkInQuery == nil {
+                if state.padColumns {
+                    PadSongsLayout(state: state)
+                } else if state.linkMode, state.linkInQuery == nil {
                     SongsLinkPrompt(state: state)
                 } else if state.searching, state.query.isEmpty, !state.recentSearches.isEmpty {
                     SongsRecentSearches(state: state)
@@ -197,15 +203,19 @@ private struct SongsFaceContent: View {
             if riffle { state.expandedAlbumID = nil }
         }
         // Search in the Controls menu, from a hardware keyboard.
-        .onReceive(NotificationCenter.default.publisher(for: .muskeySearch)) { _ in state.openSearch() }
+        .onReceive(NotificationCenter.default.publisher(for: .muskeySearch)) { _ in
+            if state.padColumns { state.padSidebar = .search } else { state.openSearch() }
+        }
         .accessibilityAction(.escape) { state.flipToPlayer() }
         .tint(Theme.honeyText)
     }
 }
 
-/// The scrolling part of the songs face.
-private struct SongsList: View {
+/// The scrolling part of the songs face. As the left column of an upright iPad window, it shows the grid and the
+/// folders only, since the sidebar has the Queue and Recents and the player stands on the right.
+struct SongsList: View {
     let state: SongsState
+    var column = false
     @Environment(AppModel.self) private var model
     /// The width of a row of the list, which sets how many sleeves fit in a row. A row of sleeves measures it.
     @State private var rowWidth: CGFloat = 0
@@ -248,12 +258,14 @@ private struct SongsList: View {
 
     private var list: some View {
         List {
-            if !state.query.isEmpty {
+            if !state.query.isEmpty, !column {
                 SongsSearchSections(state: state)
             } else {
-                nowPlayingSection
-                queueSection
-                recentsSection
+                if !column {
+                    nowPlayingSection
+                    queueSection
+                    recentsSection
+                }
                 SongsAlbumGrid(state: state, width: $rowWidth)
                 foldersSection
             }
@@ -266,7 +278,9 @@ private struct SongsList: View {
         .scrollDismissesKeyboard(.immediately)
         // A library of a few songs keeps the glass controls open, and their row of the album view and order then needs
         // room too.
-        .songsMiniPlayerRoom(model.player.song, albumRow: state.controlsPinned && state.query.isEmpty && state.hasAlbums)
+        // The left column of an upright iPad window ends above the row of buttons, with nothing floating over it.
+        .contentMargins(.bottom, column ? 16 : SongsMiniPlayer.room(model.player.song, albumRow: state.controlsPinned && state.query.isEmpty && state.hasAlbums),
+                        for: .scrollContent)
         .songsPullToFlip(song: model.player.song)
         .songsTwoFingerPick(state: state)
         .animation(.snappy(duration: 0.25), value: state.albumSelecting)

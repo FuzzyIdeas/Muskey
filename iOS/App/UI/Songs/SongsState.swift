@@ -342,7 +342,47 @@ final class SongsState {
     /// front album, or the sidebar, the right side.
     var uprightWindow = false
     /// The sidebar that takes the right side of an upright iPad window, open on one of its tabs, or closed.
-    var padSidebar: PadSidebarTab?
+    var padSidebar: PadSidebarTab? {
+        didSet { if let padSidebar { padSidebarLast = padSidebar } }
+    }
+    /// The tab that the sidebar showed last, which the sidebar button opens it on again: Queue at first.
+    var padSidebarLast: PadSidebarTab = .queue
+    /// The album that the right side of an upright iPad window shows: the riffle's front album, or the album picked in
+    /// the grid or under the back of its sleeve.
+    var padAlbumID: String?
+    /// When a sleeve last picked the album, while the riffle still riffles to it.
+    @ObservationIgnored var padPickedAt = Date.distantPast
+
+    /// The songs face shows two columns in an upright iPad window: the riffle or the grid on the left, and the front
+    /// album or the sidebar on the right, over one row of buttons. On the top level of a library with albums, while
+    /// the search bar is closed or the sidebar is open.
+    var padColumns: Bool {
+        uprightWindow && path.isEmpty && hasAlbums && (query.isEmpty && !searching || padSidebar != nil)
+    }
+
+    /// The sidebar button: opens the sidebar on the tab that it showed last, or closes it.
+    func toggleSidebar() {
+        controlsOpen = false
+        padSidebar = padSidebar == nil ? padSidebarLast : nil
+    }
+
+    /// Search or Add a Link in an upright iPad window: opens the sidebar on its tab, or closes the sidebar when it shows
+    /// that tab already.
+    func toggleSidebar(_ tab: PadSidebarTab) {
+        controlsOpen = false
+        padSidebar = padSidebar == tab ? nil : tab
+    }
+
+    /// A sleeve of the grid, or of the albums under the back, picks the album that the right side of an upright iPad
+    /// window shows. The riffle comes to it, so the album stays in front when the vinyl cabinet shows.
+    func pickPadAlbum(_ album: Album) {
+        Haptics.tap()
+        padAlbumID = album.id
+        padPickedAt = Date()
+        guard let index = orderedAlbums().firstIndex(where: { $0.id == album.id }) else { return }
+        if showsCabinet { albumFlow.goTo(index) } else { albumFlow.jump(to: index) }
+    }
+
     /// Search, Settings and the album controls show from the start, without a tap on the glass button: in a wide iPad
     /// window, and in a library of so few songs that the songs leave the bottom of the face free. On the top level only,
     /// and not while searching.
@@ -485,13 +525,15 @@ final class SongsState {
 
     /// Plays a song from a list and turns the page back to the record. The page turn plays its own haptic. A song
     /// that doesn't start leaves a red pill on its row, seen once the page turns back. The row of the song that plays
-    /// only turns the page back, since a double tap on the record is what starts a song over.
+    /// only turns the page back, since a double tap on the record is what starts a song over. The two columns of an
+    /// upright iPad window have the player beside the songs, so another song plays there without the page turn.
     func play(_ song: Song, _ context: PlaybackContext) {
         if searching, !query.isEmpty { rememberSearch() }
         guard model.canPlay(song) else { return unreachable(song, context) }
         rowFailures[song.id] = nil
-        model.face = .player
-        if model.player.song?.id == song.id, model.player.activity?.failed != true { return }
+        let loaded = model.player.song?.id == song.id && model.player.activity?.failed != true
+        if loaded || !padColumns { model.face = .player }
+        if loaded { return }
         Task {
             let player = model.player
             await player.play(song, context: context)

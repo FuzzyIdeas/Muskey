@@ -242,21 +242,7 @@ struct Transport: View {
                 Spacer()
                 SkipButton(forward: false, pair: skipPair, keeps: !singing, turn: $skipTurn)
                 Spacer()
-                Button {
-                    player.togglePlay()
-                    Haptics.tap()
-                } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 22, weight: .bold))
-                        .foregroundStyle(Color(Theme.honeyInk))
-                        .contentTransition(.symbolEffect(.replace))
-                        .frame(width: 56, height: 56)
-                }
-                // Busy while a Mac's song is copied before it can play.
-                .buttonStyle(OrbStyle(color: Color(Theme.honey), busy: player.activity.map { !$0.failed } ?? false))
-                .disabled(player.song == nil)
-                .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
-                .accessibilityIdentifier("playButton")
+                PlayPauseOrb()
                 Spacer()
                 SkipButton(forward: true, pair: skipPair, keeps: !singing, turn: $skipTurn)
                 Spacer()
@@ -282,10 +268,50 @@ struct Transport: View {
     }
 }
 
+/// A round honey button with a glyph, like Play in the dock. Busy while a Mac's song is copied before it can play.
+struct HoneyOrbButton: View {
+    let systemImage: String
+    let label: String
+    let identifier: String
+    var size: CGFloat = 56
+    var busy = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: (size * 22 / 56).rounded(), weight: .bold))
+                .foregroundStyle(Color(Theme.honeyInk))
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: size, height: size)
+        }
+        .buttonStyle(OrbStyle(color: Color(Theme.honey), busy: busy))
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+/// Play or Pause for the song that is loaded, in the dock and in the player of an upright iPad window's songs face.
+struct PlayPauseOrb: View {
+    @Environment(AppModel.self) private var model
+    var size: CGFloat = 56
+    var identifier = "playButton"
+
+    var body: some View {
+        let player = model.player
+        HoneyOrbButton(systemImage: player.isPlaying ? "pause.fill" : "play.fill", label: player.isPlaying ? "Pause" : "Play",
+                       identifier: identifier, size: size, busy: player.activity.map { !$0.failed } ?? false) {
+            player.togglePlay()
+            Haptics.tap()
+        }
+        .disabled(player.song == nil)
+    }
+}
+
 /// Back 5 seconds or Forward 5 seconds, or Previous song or Next song, as Skip buttons says, and the songs while the
 /// lyrics face shows its 30 second buttons. A swipe up or down on either one flips both to the other pair, a half turn
 /// around their horizontal middle, and Skip buttons keeps the choice, except over the lyrics.
-private struct SkipButton: View {
+struct SkipButton: View {
     @Environment(AppModel.self) private var model
     let forward: Bool
     /// The pair that shows before any swipe.
@@ -372,7 +398,7 @@ private struct FlipFaces<Back: View>: ViewModifier, Animatable {
 }
 
 /// The elapsed time, the loop and the time left, under the waveform.
-private struct Clocks: View {
+struct Clocks: View {
     @Environment(AppModel.self) private var model
     let wave: WaveModel
 

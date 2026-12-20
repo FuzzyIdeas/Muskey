@@ -25,7 +25,8 @@ struct SongsAlbumGrid: View {
                 sleeveRows(rows.prefix(open.map { $0 + 1 } ?? rows.count), layout: layout)
             } header: {
                 SongsHeader(group.title, id: group.hidden ? "hidden-heading" : nil) {
-                    if group.id == first { SongsAlbumOrderControls(state: state) }
+                    // The row of buttons under the two columns of an upright iPad window has them already.
+                    if group.id == first, !state.padColumns { SongsAlbumOrderControls(state: state) }
                 }
             }
             .sectionIndexLabel(group.indexLabel)
@@ -215,18 +216,23 @@ private struct SongsSleeveRow: View {
 }
 
 /// An album as a record in its sleeve: the cover printed on the sleeve and the record showing at its open side. The
-/// record slides further out while the album is open or plays, and turns while it plays.
-private struct SongsSleeveTile: View {
+/// record slides further out while the album is open or plays, and turns while it plays. In the two columns of an
+/// upright iPad window, a tap picks the album that the right side shows, and that album's sleeve has the honey ring.
+struct SongsSleeveTile: View {
     let album: Album
     /// The row that holds the sleeve, which the list scrolls to once the album opens.
     let rowID: String
     let layout: SongsSleeveLayout
     let state: SongsState
+    /// The line under the title in place of the artist, as the song count under the albums of one artist.
+    var subtitleText: String?
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var longPressed = false
 
     private var expanded: Bool { state.expandedAlbumID == album.id }
+    /// The album that the right side of an upright iPad window shows.
+    private var picked: Bool { state.padColumns && state.padAlbumID == album.id }
 
     var body: some View {
         let playing = model.player.song.map(model.library.albumID(of:)) == album.id
@@ -241,14 +247,18 @@ private struct SongsSleeveTile: View {
                 longPressed = false
                 return
             }
-            state.playAlbum(album, row: rowID)
+            if state.padColumns {
+                state.pickPadAlbum(album)
+            } else {
+                state.playAlbum(album, row: rowID)
+            }
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 ZStack(alignment: .leading) {
                     SongsRecord(song: album.coverSong, size: record, spinning: playing && model.player.isPlaying)
                         .offset(x: pulled)
                         .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: peek)
-                    SongsSleeve(song: album.coverSong, side: side, open: expanded)
+                    SongsSleeve(song: album.coverSong, side: side, open: expanded || picked)
                 }
                 .frame(width: layout.tile, height: side, alignment: .leading)
                 .padding(.bottom, 6)
@@ -285,7 +295,7 @@ private struct SongsSleeveTile: View {
         return tile
             .accessibilityLabel(album.title)
             .accessibilityValue(value)
-            .accessibilityAddTraits(expanded ? .isSelected : [])
+            .accessibilityAddTraits(expanded || picked ? .isSelected : [])
             .accessibilityAction(named: songs) { state.toggleAlbum(album.id, row: rowID) }
             .accessibilityAction(named: "Queue") { state.queueAlbum(album) }
             .accessibilityAction(named: model.library.isHidden(album) ? "Unhide album" : "Hide album") { state.toggleHidden(album) }
@@ -295,6 +305,7 @@ private struct SongsSleeveTile: View {
 
     /// The artist, or for a folder of songs without tags (named after the folder, like its artist), its song count.
     private var subtitle: String {
+        if let subtitleText { return subtitleText }
         guard album.untagged else { return album.artist }
         return album.songs.count == 1 ? "1 song" : "\(spacedCount(album.songs.count)) songs"
     }
@@ -839,6 +850,9 @@ struct SongsAlbumSongs: View {
     let rowBackground: Color
     /// The tint of the tiles, from the cover. Without one, the list loads the cover's thumbnail for it.
     var tint: Color?
+    /// Only these songs of the album's own order, for one side of the record on an upright iPad window. Every song
+    /// lists while the album plays shuffled.
+    var tracks: Range<Int>?
     /// The marks of each track of a session album, by file name.
     @State private var marks: [String: Int] = [:]
     @State private var cover: UIImage?
@@ -847,7 +861,10 @@ struct SongsAlbumSongs: View {
     /// The album's songs in the order that plays: the shuffled one while the album plays shuffled.
     private var songs: [Song] {
         let player = model.player
-        guard player.isShuffled, player.context == .album(id: album.id) else { return album.songs }
+        guard Self.shuffled(album, player) else {
+            guard let tracks else { return album.songs }
+            return Array(album.songs[tracks.clamped(to: album.songs.indices)])
+        }
         let byID = Dictionary(album.songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ordered = player.contextSongs.compactMap { byID[$0.id] }
         let listed = Set(ordered.map(\.id))
@@ -883,6 +900,11 @@ struct SongsAlbumSongs: View {
                     cover = await model.artwork.thumbnail(for: coverSong)
                 }
         }
+    }
+
+    /// The album plays in a shuffled order, which its list then follows.
+    static func shuffled(_ album: Album, _ player: Player) -> Bool {
+        player.isShuffled && player.context == .album(id: album.id)
     }
 
     /// "3:12 · 92 BPM", leaving out what isn't known.

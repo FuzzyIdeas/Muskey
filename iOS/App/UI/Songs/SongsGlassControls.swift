@@ -9,6 +9,8 @@ import SwiftUI
 /// into the search bar at the bottom, which rides over the keyboard.
 /// The Mac and its pairing live in Settings, and the button gets a red dot while the Mac doesn't answer or refuses the
 /// pairing key.
+/// In the two columns of an upright iPad window, the row reaches across both columns, the sidebar button ends it, and
+/// Search and Add a Link open their tabs of the sidebar.
 struct SongsFloatingControls: View {
     @Bindable var state: SongsState
     /// The library has albums, which show as the vinyl cabinet or the grid, and the controls carry the album view, the
@@ -43,8 +45,11 @@ struct SongsFloatingControls: View {
         let song = model.player.song != nil
         let toast = state.toast != nil
         let searchShown = state.searching || !state.query.isEmpty
-        // Beside the record and on its middle line, or over the keyboard, where the record doesn't follow.
-        let beside = song && !focused ? SongsMiniPlayer.outer + Self.spacing : 0
+        // Beside the record and on its middle line, or over the keyboard, where the record doesn't follow. The two
+        // columns of an upright iPad window have the player above the row instead of the record.
+        let columns = state.padColumns
+        let beside = song && !focused && !columns ? SongsMiniPlayer.outer + Self.spacing : 0
+        let edge = columns ? PadSongsLayout.margin : 16
         let lift = (SongsMiniPlayer.outer - Self.size) / 2
         GlassEffectContainer(spacing: Self.spacing) {
             if searchShown {
@@ -68,8 +73,8 @@ struct SongsFloatingControls: View {
                 }
             }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 16 + beside)
+        .padding(.leading, edge)
+        .padding(.trailing, edge + beside)
         .padding(.bottom, focused ? 8 : SongsMiniPlayer.bottom(toast: toast) + lift)
         .animation(.spring(duration: 0.35), value: toast)
         .animation(.spring(duration: 0.35), value: song)
@@ -91,6 +96,10 @@ struct SongsFloatingControls: View {
         // A wide iPad window has the width for the album view and order at the left of the buttons' row.
         let inRow = pinned && state.wideWindow
         let albumControls = open && albums && state.path.isEmpty
+        // The two columns of an upright iPad window keep the player above the right end of the row, so the pills that
+        // would float there go above the left end, over the foot of the riffle.
+        let columns = state.padColumns
+        let record = model.player.song != nil && !focused && !columns ? SongsMiniPlayer.outer + Self.spacing : 0
         return VStack(alignment: .trailing, spacing: Self.spacing) {
             if albumControls, !inRow {
                 HStack(spacing: Self.spacing) {
@@ -109,27 +118,29 @@ struct SongsFloatingControls: View {
                 - CGFloat(closedButtons) * (Self.size + Self.spacing)
             let pillBeside = !open && (width == 0 || closedRoom >= 200)
             if !pillBeside, let copied = state.copiedLink {
-                let record = model.player.song != nil && !focused ? SongsMiniPlayer.outer + Self.spacing : 0
                 SongsCopiedPill(copied: copied, state: state, wide: true, glass: glass)
-                    .frame(maxWidth: 560 + record)
+                    .frame(maxWidth: columns ? PadSongsLayout.columnWidth(width) : 560 + record)
                     .padding(.trailing, -record)
+                    .frame(maxWidth: columns ? .infinity : nil, alignment: .leading)
             }
             // The long operations take the place beside the buttons, or go above them while the copied link's pill or
             // the open controls take that place.
-            let work = SongsWorkPill.shows(model, state)
+            // The Activity tab of the sidebar lists the same work while it is open.
+            let work = SongsWorkPill.shows(model, state) && !(columns && state.padSidebar == .activity)
             let workBeside = work && pillBeside && state.copiedLink == nil
             if work, !workBeside {
-                let record = model.player.song != nil && !focused ? SongsMiniPlayer.outer + Self.spacing : 0
                 SongsWorkPill(state: state, glass: glass)
-                    .frame(maxWidth: 560 + record)
+                    .frame(maxWidth: columns ? PadSongsLayout.columnWidth(width) : 560 + record)
                     .padding(.trailing, -record)
+                    .frame(maxWidth: columns ? .infinity : nil, alignment: .leading)
             }
             // Add a Link goes before Search, or above it when the row wouldn't fit beside the record, as on a small
             // iPhone while a song plays.
-            let others = (open ? 2 : 0) + (model.studio != nil ? 1 : 0) + (pinned ? 0 : 1)
-            let beside = model.player.song != nil ? SongsMiniPlayer.outer + Self.spacing : 0
+            let others = (open ? 2 : 0) + (model.studio != nil ? 1 : 0) + (pinned ? 0 : 1) + (columns ? 1 : 0)
+            let beside = model.player.song != nil && !columns ? SongsMiniPlayer.outer + Self.spacing : 0
             let row = CGFloat(others + 1) * Self.size + CGFloat(others) * Self.spacing
-            let fits = width == 0 || 32 + beside + row + (inRow && albumControls ? Self.albumControlsWidth : 0) <= width
+            let edges = columns ? 2 * PadSongsLayout.margin : 32
+            let fits = width == 0 || edges + beside + row + (inRow && albumControls ? Self.albumControlsWidth : 0) <= width
             if open, !fits {
                 linkButton
                     .alignmentGuide(.trailing) { $0[.trailing] + CGFloat(others - 1) * (Self.size + Self.spacing) }
@@ -161,6 +172,13 @@ struct SongsFloatingControls: View {
                 if model.studio != nil { recordButton }
                 // Nothing to hide while the controls stay open for a few songs.
                 if !pinned { toggle }
+                if columns {
+                    Capsule()
+                        .fill(Theme.separator)
+                        .frame(width: 1.5, height: 24)
+                        .accessibilityHidden(true)
+                    sidebarButton
+                }
             }
         }
     }
@@ -169,9 +187,13 @@ struct SongsFloatingControls: View {
     private var linkButton: some View {
         Button {
             Haptics.tap()
-            withAnimation(morph) { state.openLinkBar() }
+            if state.padColumns {
+                withAnimation(PadSongsLayout.sidebarMotion(reduceMotion)) { state.toggleSidebar(.activity) }
+            } else {
+                withAnimation(morph) { state.openLinkBar() }
+            }
         } label: {
-            glyph(Self.linkSymbol)
+            glyph(Self.linkSymbol, on: state.padColumns && state.padSidebar == .activity)
         }
         .buttonStyle(.plain)
         .faceGlass(.regular.interactive(), in: .circle)
@@ -218,9 +240,13 @@ struct SongsFloatingControls: View {
         let album = state.albumReminder
         return Button {
             Haptics.tap()
-            withAnimation(morph) { state.openSearch() }
+            if state.padColumns {
+                withAnimation(PadSongsLayout.sidebarMotion(reduceMotion)) { state.toggleSidebar(.search) }
+            } else {
+                withAnimation(morph) { state.openSearch() }
+            }
         } label: {
-            glyph("magnifyingglass")
+            glyph("magnifyingglass", on: state.padColumns && state.padSidebar == .search)
                 .overlay(alignment: .topTrailing) {
                     if album != nil {
                         SongsReminderDot()
@@ -357,11 +383,37 @@ struct SongsFloatingControls: View {
         .accessibilityIdentifier("albums-shuffle")
     }
 
-    private func glyph(_ name: String) -> some View {
+    /// The sidebar of an upright iPad window, on the tab that it showed last, at the right end of the row. Honey while
+    /// the sidebar is open.
+    private var sidebarButton: some View {
+        let open = state.padSidebar
+        return Button {
+            Haptics.tap()
+            withAnimation(PadSongsLayout.sidebarMotion(reduceMotion)) { state.toggleSidebar() }
+        } label: {
+            glyph("sidebar.right", on: open != nil)
+        }
+        .buttonStyle(.plain)
+        .faceGlass(.regular.interactive(), in: .circle)
+        .glassEffectID("sidebar", in: glass)
+        .accessibilityLabel("Sidebar")
+        .accessibilityValue(open?.title ?? "")
+        .accessibilityAddTraits(open != nil ? .isSelected : [])
+        .accessibilityIdentifier("songs-sidebar")
+    }
+
+    private func glyph(_ name: String, on: Bool = false) -> some View {
+        Self.glyph(name, ink: on ? Theme.honeyText : Theme.ink)
+    }
+
+    /// A glyph on a round glass button of the songs face, `size` points wide. Honey ink marks a button whose panel is
+    /// open.
+    static func glyph(_ name: String, size: CGFloat = SongsFloatingControls.size, ink: Color = Theme.ink) -> some View {
         Image(systemName: name)
-            .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(Theme.ink)
-            .frame(width: Self.size, height: Self.size)
+            .font(.system(size: (size * 17 / 48).rounded(), weight: .semibold))
+            .foregroundStyle(ink)
+            .contentTransition(.symbolEffect(.replace))
+            .frame(width: size, height: size)
             .contentShape(.circle)
     }
 

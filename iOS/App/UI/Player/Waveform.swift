@@ -543,13 +543,16 @@ struct WaveformView: View {
     let wave: WaveModel
     /// A thin strip, under the full screen lyrics.
     var compact = false
+    /// The height of the bars whatever the dock and the instruments, for the player of an upright iPad window's songs
+    /// face, which shows the whole song without its instruments.
+    var fixedHeight: CGFloat?
 
     var body: some View {
         let player = model.player
         let rows = max(1, wave.lanes.count)
         // In the open dock the waveform keeps its tallest height: rows that came and went with the instruments moved
         // the Tempo and Instruments rows above it, and the next tap on an instrument landed beside it.
-        let height: CGFloat = compact ? 26 : tall || (model.dockOpen && pad?.pinsDock != true) || rows >= 3 ? 124 : rows == 2 ? 96 : 64
+        let height: CGFloat = fixedHeight ?? (compact ? 26 : tall || (model.dockOpen && pad?.pinsDock != true) || rows >= 3 ? 124 : rows == 2 ? 96 : 64)
         let touched = wave.scrub != nil || wave.selection != nil || wave.movingEnd != nil || wave.animating
         let moving = (player.isPlaying && !covered) || touched
         // The glow behind the playhead pulses with the song's beats, which needs about 30 frames a second while the

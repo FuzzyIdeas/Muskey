@@ -29,8 +29,9 @@ struct SongsMiniPlayer: View {
     var body: some View {
         ZStack {
             // Taken out rather than only faded while a row's swipe buttons or the Select bar show, so it leaves
-            // VoiceOver and can't be tapped while hidden.
-            if let song = model.player.song, !state.bottomCleared {
+            // VoiceOver and can't be tapped while hidden. The two columns of an upright iPad window have their own
+            // player above the row of buttons.
+            if let song = model.player.song, !state.bottomCleared, !state.padColumns {
                 Button {
                     Haptics.tap()
                     turnPage(.down)
