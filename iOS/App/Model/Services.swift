@@ -331,6 +331,10 @@ protocol MacService: AnyObject {
     var syncMac: MacInfo? { get }
     /// Settings > Synced folder > Mac: the Mac that the next sync runs with, or nil for no sync.
     func setSyncMac(_ mac: MacInfo?)
+    /// Settings' Delete on the Library on this iPhone row, before the songs are deleted: None is picked, a sync that
+    /// runs stops, and what the last syncs left is forgotten. A Mac picked again later then copies its songs back, and
+    /// never reads the songs missing here as deleted on this device.
+    func forgetSync() async
     /// This iPhone or iPad answered whether its library syncs: it has a Mac to sync with, or None was picked. Each
     /// device answers for itself, and nothing syncs before it did.
     var syncDecided: Bool { get }

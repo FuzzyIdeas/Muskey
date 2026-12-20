@@ -1607,6 +1607,18 @@ final class MacLink: MacService {
         try await task.value
     }
 
+    func forgetSync() async {
+        setSyncMac(nil)
+        if let running = syncTask {
+            stopSync()
+            _ = try? await running.value
+        }
+        try? FileManager.default.removeItem(at: SyncState.url)
+        try? FileManager.default.removeItem(at: SyncJournal.url)
+        log.info("sync: forgotten before the library was deleted")
+        onChange?()
+    }
+
     /// Stops the sync that runs, from the songs face's pill. The file that is being copied is left out, the files
     /// copied before it stay, and the next sync goes on from there. A Replace stays picked and runs with the next sync.
     func stopSync() {

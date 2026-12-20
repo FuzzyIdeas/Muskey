@@ -14,6 +14,8 @@ enum Haptics {
     static func flip() { medium.impactOccurred() }
     /// Something that was asked for didn't happen: a list with nothing to shuffle, an order that wasn't saved.
     static func warning() { notification.notificationOccurred(.warning) }
+    /// Something slow that was asked for is done: the library was deleted.
+    static func success() { notification.notificationOccurred(.success) }
 }
 
 /// The round glass button of the top row (Songs, Share), as in the web remote.

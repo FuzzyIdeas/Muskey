@@ -15,6 +15,11 @@ struct SyncedFolderRows: View {
     @State private var folderBytes: Int64?
     @State private var sizeFailed = false
     @State private var free: Int64?
+    /// The songs of the Muskey folder on this device, for Delete, and whether a delete runs or ran.
+    @State private var library: LibraryDeletion.Size?
+    @State private var askingDelete = false
+    @State private var deleting = false
+    @State private var deleted = false
 
     enum SyncSheet: Identifiable {
         case folders
@@ -55,11 +60,14 @@ struct SyncedFolderRows: View {
             }
             .task { await openForScreenshot() }
             .task(id: sizeKey) { await loadSize() }
+            .task(id: model.library.localSongs.count) { await measureLibrary() }
+        let sizesShow = model.mac?.syncMac != nil && hasFolder
         if let mac = model.mac {
-            if mac.syncMac != nil, hasFolder { sizeRows }
+            if sizesShow { sizeRows }
             replaceReminder(mac)
             if let stop = mac.syncStop { syncStopRow(stop, replacing: mac.syncReplace != nil) }
         }
+        libraryRows(freeShows: sizesShow)
     }
 
     @ViewBuilder private var browser: some View {
@@ -246,6 +254,108 @@ struct SyncedFolderRows: View {
             SyncSizeMemory.bytes[key] = nil
             folderBytes = nil
             sizeFailed = true
+        }
+    }
+
+    // MARK: Library on this device
+
+    private var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
+
+    /// The songs that this device holds, with Delete, while it holds any. After a delete, Deleted and the storage
+    /// that is free from then on.
+    @ViewBuilder private func libraryRows(freeShows: Bool) -> some View {
+        if let library, library.songs > 0 || library.bytes > 50_000_000 || deleting {
+            LabeledContent("Library on this \(device)") {
+                HStack(spacing: 8) {
+                    Pill(text: "\(spacedCount(library.songs)) \(library.songs == 1 ? "song" : "songs") · \(SyncText.size(library.bytes))")
+                    if deleting {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(width: 66, height: 30)
+                            .accessibilityLabel("Deleting")
+                    } else {
+                        SongsCapsuleButton(title: "Delete", tint: Theme.redTint, textColor: Theme.redText) {
+                            Haptics.tap()
+                            askingDelete = true
+                        }
+                        .accessibilityIdentifier("library-delete")
+                    }
+                }
+            }
+            .listRowBackground(Theme.card)
+            .alert("Delete the library from this \(device)?", isPresented: $askingDelete) {
+                Button(library.songs == 1 ? "Delete 1 Song" : "Delete \(spacedCount(library.songs)) Songs", role: .destructive) { deleteLibrary() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(deleteMessage(library))
+            }
+            if let free, !freeShows {
+                LabeledContent("Free storage on this device") { Pill(text: SyncText.size(free)) }
+                    .listRowBackground(Theme.card)
+            }
+        } else if deleted {
+            LabeledContent("Library on this \(device)") {
+                SettingsStatus(text: "Deleted", color: Theme.sageText, id: "library-deleted")
+            }
+            .listRowBackground(Theme.card)
+            if let free, !freeShows {
+                LabeledContent("Free storage on this device") { Pill(text: SyncText.size(free)) }
+                    .accessibilityIdentifier("library-free")
+                    .listRowBackground(Theme.card)
+            }
+        }
+    }
+
+    /// What happens to the songs: with a Mac for the sync, whether it has every song, by the songs that it lists.
+    private func deleteMessage(_ size: LibraryDeletion.Size) -> String {
+        var lines: [String] = []
+        if let mac = model.mac?.syncMac {
+            let name = "“\(mac.name)”"
+            let only = onlyHere
+            lines.append("The sync with \(name) stops.")
+            if only == 0 {
+                lines.append("The songs stay on \(name).")
+            } else {
+                lines.append("\(spacedCount(only)) \(only == 1 ? "song is" : "songs are") only on this \(device) and can't be brought back.")
+            }
+        } else {
+            lines.append("The songs can't be brought back.")
+        }
+        if size.recordings > 0 { lines.append("Recordings stay on this \(device).") }
+        return lines.joined(separator: " ")
+    }
+
+    /// The songs of this device that the Mac doesn't list, by their content or their name and size. Recordings stay,
+    /// so they don't count.
+    private var onlyHere: Int {
+        let local = model.library.localSongs.filter { !Library.inRecordings($0) }
+        // The local songs that no Mac song matches: the same match that hides a Mac song with a copy here.
+        return Library.withoutCopies(local, of: model.library.macSongs).count
+    }
+
+    private func measureLibrary() async {
+        let root = Library.folder, trash = LocalFolder.trash
+        let size = await Task.detached(priority: .utility) { LibraryDeletion.measure(root: root, trash: trash) }.value
+        if !deleting { library = size }
+    }
+
+    private func deleteLibrary() {
+        guard !deleting else { return }
+        Haptics.tap()
+        deleting = true
+        Task {
+            // The song that plays from the folder stops before its file goes.
+            if let song = model.player.song, case .local = song.source, !Library.inRecordings(song) { model.player.stop() }
+            await model.mac?.forgetSync()
+            let root = Library.folder, trash = LocalFolder.trash
+            await Task.detached(priority: .userInitiated) { LibraryDeletion.delete(root: root, trash: trash) }.value
+            await model.library.scanLocal()
+            free = SyncEstimate.freeBytes()
+            library = await Task.detached(priority: .utility) { LibraryDeletion.measure(root: root, trash: trash) }.value
+            deleting = false
+            deleted = true
+            Haptics.success()
+            state.version += 1
         }
     }
 

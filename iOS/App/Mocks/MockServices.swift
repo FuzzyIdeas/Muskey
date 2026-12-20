@@ -695,6 +695,10 @@ final class MockMac: MacService {
         onChange?()
     }
 
+    func forgetSync() async {
+        setSyncMac(nil)
+    }
+
     /// `--sync-stopped` stands for a sync that stopped before removing 120 files on the iPhone and 3 on the Mac.
     var syncStop: SyncStop? = ProcessInfo.processInfo.arguments.contains("--sync-stopped")
         ? SyncStop(onIPhone: (1 ... 120).map { "Album/\($0).m4a" }, onMac: ["One.m4a", "Two.m4a", "Three.m4a"]) : nil

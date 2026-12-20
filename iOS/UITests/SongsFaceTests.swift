@@ -1278,6 +1278,31 @@ final class SongsPageTests: SongsFaceTestCase {
         waitForProbe("mac=Laptop|syncmac=|")
     }
 
+    /// Delete on the Library on this iPhone row asks first, then deletes the songs, stops the sync and shows Deleted with
+    /// the free storage. The recording stays, so the alert says so.
+    func testLibraryDeleteStopsTheSyncAndDeletesTheSongs() {
+        launch("library", ["--synced-folder", "--seed-library"])
+        openSettings()
+        let delete = app.buttons["library-delete"]
+        // The row shows once the folder is measured, at the bottom of the card.
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        if !delete.isHittable { app.swipeUp() }
+        XCTAssertTrue(delete.appears(within: 3))
+        shot("settings-library-row")
+        delete.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.appears(within: 3))
+        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Recordings stay on this'")).firstMatch.exists)
+        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS 'The sync with “Studio Mac” stops.'")).firstMatch.exists)
+        shot("settings-library-alert")
+        alert.buttons.matching(NSPredicate(format: "label MATCHES 'Delete [0-9 ]+ Songs'")).firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["library-deleted"].appears(within: 10))
+        XCTAssertFalse(app.buttons["library-delete"].exists)
+        shot("settings-library-deleted")
+        app.buttons["Close"].tap()
+        waitForProbe("syncmac=|")
+    }
+
     /// Only the Mac that the folder syncs with has a Sync button on its row. A sync that fails turns the row's status to
     /// Sync failed and the button to Retry, with nothing to put away, and the Mac that doesn't answer has its own Retry.
     func testSyncButtonIsOnTheMacWithTheSyncedFolder() {

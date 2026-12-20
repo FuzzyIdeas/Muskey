@@ -88,6 +88,7 @@ enum Services {
         if args.contains("--mock") {
             // A link that an earlier share left behind would show up in the search bar of every test.
             ShareInbox.clear()
+            if args.contains("--seed-library") { LibraryDeletion.seedForTests() }
             AppModel.shared = MockServices.model(scenario: args.first { $0.hasPrefix("--scenario=") }.map { String($0.dropFirst(11)) })
             return
         }
