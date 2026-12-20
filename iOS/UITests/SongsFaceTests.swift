@@ -1837,6 +1837,12 @@ final class SongsLinkRowTests: SongsFaceTestCase {
         paste("https://www.youtube.com/playlist?list=PLmock")
         let row = app.buttons["link-entry.Motorway Hymn"]
         XCTAssertTrue(row.appears(within: 6))
+        // Under the list's head, the fourth song sits behind the search bar over the keyboard. A short drag on the list
+        // puts the keyboard away and brings the search bar down, so the tap reaches the row.
+        let list = app.collectionViews.firstMatch
+        let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -30)), withVelocity: .slow, thenHoldForDuration: 0.1)
+        _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 2)
         row.tap()
         XCTAssertTrue(onPlayerFace())
         backToSongs()
