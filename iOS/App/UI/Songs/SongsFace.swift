@@ -11,6 +11,8 @@ struct SongsFace: View {
     @State private var state: SongsState? = SongsState.kept
     /// The face fills a wide iPad window, where the glass controls stay open.
     @State private var wide = false
+    /// The wide iPad window is taller than wide.
+    @State private var upright = false
 
     var body: some View {
         ZStack {
@@ -23,10 +25,17 @@ struct SongsFace: View {
             wide = $0
             state?.wideWindow = $0
         }
+        .onGeometryChange(for: Bool.self) {
+            PadMode(size: $0.size, horizontal: horizontal, vertical: vertical) != nil && $0.size.height >= $0.size.width
+        } action: {
+            upright = $0
+            state?.uprightWindow = $0
+        }
         .onAppear {
             // The rail beside Now Playing may have made the state before the songs face showed.
             let state = state ?? SongsState.shared(model: model)
             state.wideWindow = wide
+            state.uprightWindow = upright
             guard !state.prepared else {
                 self.state = state
                 return

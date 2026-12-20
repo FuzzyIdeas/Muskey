@@ -338,6 +338,11 @@ final class SongsState {
     var sweptWork: Set<SongsWork.Swept> = []
     /// The songs face fills a wide iPad window (`PadMode`), which has room for the glass controls to stay open.
     var wideWindow = false
+    /// The songs face fills a wide iPad window that is taller than wide, where the riffle takes the left side and the
+    /// front album, or the sidebar, the right side.
+    var uprightWindow = false
+    /// The sidebar that takes the right side of an upright iPad window, open on one of its tabs, or closed.
+    var padSidebar: PadSidebarTab?
     /// Search, Settings and the album controls show from the start, without a tap on the glass button: in a wide iPad
     /// window, and in a library of so few songs that the songs leave the bottom of the face free. On the top level only,
     /// and not while searching.
