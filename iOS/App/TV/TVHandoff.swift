@@ -5,7 +5,9 @@ import Network
 /// advertises `serviceType` on the network. The iPhone connects to it and hands over the Mac that has the song, with
 /// the Mac's pairing key, and the song with the moment that it plays at. The TV plays the song from the Mac the way the
 /// iPhone does, at `/api/file`. Afterwards the iPhone sends play, pause and seek, and the changes of the key, the tempo,
-/// the loop and the instruments, and the TV reports where the song is and what it plays.
+/// the loop and the instruments, and the TV reports where the song is and what it plays. The Siri Remote changes the
+/// same on the TV, which the reports carry back to the iPhone (`Report.remoteChanges`), and asks the iPhone for the next
+/// song (`Request`). Every field added after the first version is optional, so an older app ignores it.
 ///
 /// Each message is one JSON object on a line of its own. The pairing key travels in the clear on the local network, as
 /// it does in the iPhone's own requests to the Mac over plain HTTP on the same network.
