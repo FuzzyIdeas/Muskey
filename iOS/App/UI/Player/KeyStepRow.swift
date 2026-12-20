@@ -119,6 +119,8 @@ private struct KeyCircle: View {
     /// When a long press last turned Lock key on or off. The double tap is ignored for a moment after it, since the
     /// lift of the long press and a quick tap after it can read as two taps.
     @State private var heldAt = Date.distantPast
+    /// When the second touch of a double tap reset the key as it landed, so the double tap gesture doesn't reset it again.
+    @State private var resetAt = Date.distantPast
     @State private var shakes = 0
 
     var body: some View {
@@ -129,6 +131,12 @@ private struct KeyCircle: View {
             .contentShape(.circle)
             .pressLook(down)
             .shake(shakes)
+            // A double tap whose second touch came too quickly for the drag below to see it land (XCUITest's taps do)
+            // resets the key when that touch lifts.
+            .onTapGesture(count: 2) {
+                guard Date.now.timeIntervalSince(resetAt) > 0.5, Date.now.timeIntervalSince(heldAt) > 1 else { return }
+                reset()
+            }
             .simultaneousGesture(DragGesture(minimumDistance: 0)
                 .updating($down) { _, down, _ in down = true }
                 .onChanged { _ in
@@ -136,6 +144,7 @@ private struct KeyCircle: View {
                     landedAt = .now
                     if Date.now.timeIntervalSince(tappedAt) < 0.35, Date.now.timeIntervalSince(heldAt) > 1 {
                         tappedAt = .distantPast
+                        resetAt = .now
                         reset()
                     }
                 }
