@@ -67,6 +67,9 @@ enum TVMockLibrary {
     /// sleeves, `--mock-flipped` with the front cover turned over and its third track highlighted, and `--mock-play`
     /// playing the front album, which shows Now Playing. They work on the albums of a real Mac too.
     @MainActor static func pose(_ library: TVLibrary, player: TVPlayer) {
+        // Once, so the way back from Now Playing stands on the album that plays.
+        guard !posed else { return }
+        posed = true
         let flow = library.flow
         if let at = argument("--mock-flow-at").flatMap(Double.init) {
             flow.stand(at: at)
@@ -81,6 +84,8 @@ enum TVMockLibrary {
             player.play(album, from: 0)
         }
     }
+
+    @MainActor private static var posed = false
 
     /// The song of a made-up album as the player takes it.
     static func handoff(_ song: Song) -> TVHandoff.Song {

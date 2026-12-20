@@ -188,11 +188,17 @@ final class TVLibrary: CoverSupply, CoverSources {
 
     /// The album that lists the song, Singles and Live included.
     func album(of entry: String) -> Album? {
-        albums.first { $0.songs.contains { entries[$0.id]?.id == entry } }
+        albums.first { $0.songs.contains { self.entry(of: $0) == entry } }
+    }
+
+    /// The Mac's id of the song, which the player plays it by.
+    func entry(of song: Song) -> String? {
+        song.macID == TVMockLibrary.macID ? TVPlayer.mockEntry + song.id : entries[song.id]?.id
     }
 
     /// The song as the TV's player takes it, with the Mac's id of the song.
     func handoff(_ song: Song) -> TVHandoff.Song? {
+        if song.macID == TVMockLibrary.macID { return TVMockLibrary.handoff(song) }
         guard let entry = entries[song.id] else { return nil }
         let ext = (entry.path as NSString).pathExtension
         return TVHandoff.Song(entry: entry.id, title: song.title, artist: song.artist, album: song.album,

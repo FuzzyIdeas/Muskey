@@ -134,7 +134,7 @@ private struct TVCoverBackContent: View {
                         ForEach(Array(album.songs.enumerated()), id: \.offset) { i, song in
                             TVTrackRow(song: song, number: Self.paddedNumber(song.trackNumber, digits: digits),
                                        subtitle: album.otherArtist(of: song), tile: tiles, highlighted: i == track,
-                                       playing: library.handoff(song)?.entry == playingEntry && playingEntry != nil, tint: tint)
+                                       playing: playingEntry != nil && library.entry(of: song) == playingEntry, tint: tint)
                                 .id(i)
                         }
                     }

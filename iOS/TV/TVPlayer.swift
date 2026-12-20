@@ -510,8 +510,7 @@ final class TVPlayer {
     private func playQueued(at index: Int) {
         guard let library, let mac = library.mac, queue.indices.contains(index) else { return }
         let next = queue[index]
-        let handed = next.macID == TVMockLibrary.macID ? TVMockLibrary.handoff(next) : library.handoff(next)
-        guard let handed else { return }
+        guard let handed = library.handoff(next) else { return }
         queueIndex = index
         let request = TVHandoff.Play(mac: mac, base: nil, song: handed, position: 0, playing: true, changes: nil)
         begin(request, cover: library.artwork.cached(next))

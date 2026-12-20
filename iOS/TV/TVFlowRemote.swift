@@ -107,6 +107,44 @@ final class TVFlowRemoteView: UIView {
         if window == nil { ring.stop() }
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, !Self.scripted, let script = TVMockLibrary.argument("--mock-remote") else { return }
+        Self.scripted = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            for step in script.split(separator: ",") {
+                guard let self else { return }
+                await self.perform(String(step))
+                try? await Task.sleep(for: .seconds(0.9))
+            }
+        }
+    }
+
+    // MARK: Scripted remote
+
+    /// The script of `--mock-remote` runs once, also after Now Playing covered the library.
+    private static var scripted = false
+
+    /// One step of `--mock-remote=right,up,down,select,swipe-left`, for the simulator, which has no Siri Remote: the
+    /// clicks go through the same handling as a press, and a swipe is a flick across about half of the touch surface.
+    private func perform(_ step: String) async {
+        let presses: [String: UIPress.PressType] = ["left": .leftArrow, "right": .rightArrow, "up": .upArrow, "down": .downArrow,
+                                                    "select": .select, "menu": .menu, "playpause": .playPause]
+        if let type = presses[step] {
+            _ = handle(type)
+            return
+        }
+        guard step == "swipe-left" || step == "swipe-right", let actions else { return }
+        let sign: CGFloat = step == "swipe-left" ? -1 : 1
+        actions.riffle(.down)
+        for _ in 0 ..< 12 {
+            try? await Task.sleep(for: .milliseconds(12))
+            actions.riffle(.moved(sign * 50, CACurrentMediaTime()))
+        }
+        actions.riffle(.lifted(CACurrentMediaTime()))
+    }
+
     /// While the cover shows its tracks, swipes and clicks belong to them, so the focus stays on the flow. During a
     /// swipe along the flow it stays too, so a riffle that drifts down doesn't land on the controls.
     override func shouldUpdateFocus(in context: UIFocusUpdateContext) -> Bool {

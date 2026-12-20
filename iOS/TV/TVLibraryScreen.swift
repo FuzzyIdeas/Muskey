@@ -90,12 +90,13 @@ struct TVLibraryScreen: View {
         let flow = library.flow
         flow.vertical = false
         flow.setCount(library.albums.count)
-        // Back from Now Playing, the album that plays stands in front.
+        TVMockLibrary.pose(library, player: player)
+        // Back from Now Playing, the album that plays stands in front, still turned over to its tracks when they were
+        // what it was played from.
         if let id = playingAlbumID, let index = library.albums.firstIndex(where: { $0.id == id }) {
-            flow.unflip()
+            if flow.flippedID != id { flow.unflip() }
             flow.jump(to: index)
         }
-        TVMockLibrary.pose(library, player: player)
         if TVMockLibrary.argument("--mock-sort-row") != nil {
             Task {
                 try? await Task.sleep(for: .seconds(0.6))
@@ -136,7 +137,7 @@ struct TVLibraryScreen: View {
                 let album = library.albums[flow.front]
                 if back {
                     // The highlight starts on the song that plays, when the album plays.
-                    library.backTrack = player.song.flatMap { song in album.songs.firstIndex { library.handoff($0)?.entry == song.entry } } ?? 0
+                    library.backTrack = player.song.flatMap { song in album.songs.firstIndex { library.entry(of: $0) == song.entry } } ?? 0
                     if reduceMotion { flow.holdFlip(id: album.id, at: 1) } else { flow.showBack(true, id: album.id) }
                 } else {
                     if reduceMotion { flow.unflip() } else { flow.showBack(false, id: nil) }
