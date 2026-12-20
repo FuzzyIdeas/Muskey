@@ -28,6 +28,10 @@ struct TVShelfEntry: Codable, Equatable, Sendable {
     /// The same album of the same Mac, also after it played again.
     var id: String { "\(mac)\u{1F}\(artist.lowercased())\u{1F}\(album.lowercased())" }
 
+    /// What the shelf shows once: a playlist by its name alone, since a song that played from it can name another
+    /// artist than the playlist's, and an album by `id`.
+    var shelfKey: String { kind == .playlist ? "\(mac)\u{1F}playlist\u{1F}\(album.lowercased())" : id }
+
     func link(_ action: TVShelfLink.Action) -> TVShelfLink {
         TVShelfLink(action: action, mac: mac, kind: kind, album: album, artist: artist, playlist: playlist)
     }
@@ -137,14 +141,21 @@ enum TVShelfStore {
     /// The sections that the Top Shelf shows, by their titles, without the empty ones. The extension shows them, and
     /// `--shelf-dump` prints them.
     static func sections(of state: TVShelfState) -> [(title: String, entries: [TVShelfEntry])] {
-        // A playlist that played lately comes first, then the Mac's order.
-        let playedAt = Dictionary(state.recent.map { ($0.id, $0.played ?? .distantPast) }, uniquingKeysWith: max)
-        let playlists = state.playlists.enumerated().sorted { a, b in
-            let playedA = playedAt[a.element.id] ?? .distantPast, playedB = playedAt[b.element.id] ?? .distantPast
-            return playedA != playedB ? playedA > playedB : a.offset < b.offset
-        }.map(\.element).prefix(keepPlaylists)
+        // Each album or playlist shows once on the shelf: a playlist that played lately is under "Recently played" only,
+        // and the rest of the Mac's playlists follow in the Mac's order.
+        // An album that played before the Mac's playlists were read is kept as an album, and counts as the playlist of
+        // the same name.
+        let playlistKeys = Set((state.playlists + state.recent).filter { $0.kind == .playlist }.map(\.shelfKey))
+        func key(_ entry: TVShelfEntry) -> String {
+            var asPlaylist = entry
+            asPlaylist.kind = .playlist
+            return playlistKeys.contains(asPlaylist.shelfKey) ? asPlaylist.shelfKey : entry.shelfKey
+        }
+        var seen = Set<String>()
+        let recent = state.recent.filter { seen.insert(key($0)).inserted }.prefix(keep)
+        let playlists = state.playlists.filter { seen.insert(key($0)).inserted }.prefix(keepPlaylists)
         return [
-            (String(localized: "Recently played"), Array(state.recent.prefix(keep))),
+            (String(localized: "Recently played"), Array(recent)),
             (String(localized: "Playlists"), Array(playlists)),
         ].filter { !$0.entries.isEmpty }
     }
@@ -159,7 +170,7 @@ enum TVShelfStore {
         return sections.isEmpty ? nil : TVTopShelfSectionedContent(sections: sections)
     }
 
-    /// An item of a section. A playlist that played lately is in both sections, with another identifier in each.
+    /// An item of a section, identified by its section too, so a section can change without the other one reloading.
     static func item(_ entry: TVShelfEntry, section: Int) -> TVTopShelfSectionedItem {
         let item = TVTopShelfSectionedItem(identifier: "\(section)|\(entry.id)")
         item.title = entry.album
