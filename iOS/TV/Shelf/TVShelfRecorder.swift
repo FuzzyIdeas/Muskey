@@ -22,6 +22,8 @@ final class TVShelfRecorder {
 
     /// Covers that are written now, which aren't in the state yet and stay when unused covers are deleted.
     private var writing: Set<String> = []
+    /// Albums that turned out to be playlists, by their old ids, so that a cover written for the album reaches them.
+    private var renamed: [String: String] = [:]
     private var readingPlaylists = false
     private let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
@@ -40,10 +42,12 @@ final class TVShelfRecorder {
         entry.played = Date()
         if let old = state.recent.first(where: { $0.id == entry.id }), TVShelfStore.coverURL(old.cover) != nil { entry.cover = old.cover }
         record(entry)
-        if let cover = song.cover {
+        // A playlist keeps the cover that it has, rather than the cover of each song that it plays, unless the cover was
+        // drawn because the Mac had none.
+        if let cover = song.cover, entry.kind == .album || entry.cover.map(Self.isDrawn) ?? true {
             write(cover, for: entry.id)
         } else if entry.cover == nil {
-            write(TVShelfArt.drawn(for: entry.album), for: entry.id)
+            write(TVShelfArt.drawn(for: entry.album), for: entry.id, drawn: true)
         }
         refreshPlaylists(of: mac, base: base)
     }
@@ -76,11 +80,13 @@ final class TVShelfRecorder {
         return min(1000, max(400, max(size.width, size.height) * 2))
     }()
 
-    /// Writes the cover in the shape that the Top Shelf shows, then gives it to the entries of `id`.
-    func write(_ data: Data, for id: String) {
-        let name = Self.coverName(data)
+    /// Writes the cover in the shape that the Top Shelf shows, then gives it to the entries of `id`. A drawn cover
+    /// gives way to a song's cover later.
+    func write(_ data: Data, for id: String, drawn: Bool = false) {
+        let name = (drawn ? Self.drawnPrefix : "") + Self.coverName(data)
         if TVShelfStore.coverURL(name) != nil {
-            change { state in Self.setCover(name, of: id, in: &state) }
+            let target = renamed[id] ?? id
+            change { state in Self.setCover(name, of: target, in: &state) }
             return
         }
         writing.insert(name)
@@ -89,14 +95,24 @@ final class TVShelfRecorder {
             let written = await Task.detached(priority: .utility) { Self.writeCover(data, name: name, side: side) }.value
             writing.remove(name)
             guard written else { return }
-            change { state in Self.setCover(name, of: id, in: &state) }
+            let target = renamed[id] ?? id
+            change { state in Self.setCover(name, of: target, in: &state) }
         }
     }
 
+    /// A drawn cover never takes the place of a real one, which can arrive first.
     private static func setCover(_ name: String, of id: String, in state: inout TVShelfState) {
-        for i in state.recent.indices where state.recent[i].id == id { state.recent[i].cover = name }
-        for i in state.playlists.indices where state.playlists[i].id == id { state.playlists[i].cover = name }
+        func update(_ entry: inout TVShelfEntry) {
+            guard entry.id == id else { return }
+            if isDrawn(name), let old = entry.cover, !isDrawn(old), TVShelfStore.coverURL(old) != nil { return }
+            entry.cover = name
+        }
+        for i in state.recent.indices { update(&state.recent[i]) }
+        for i in state.playlists.indices { update(&state.playlists[i]) }
     }
+
+    nonisolated static let drawnPrefix = "drawn-"
+    nonisolated static func isDrawn(_ name: String) -> Bool { name.hasPrefix(drawnPrefix) }
 
     /// Goes up when covers are drawn differently, so that they get new names.
     nonisolated static let coverVersion = 2
@@ -172,33 +188,39 @@ final class TVShelfRecorder {
         let old = TVShelfStore.load()
         let known = Dictionary((old.recent + old.playlists).filter { TVShelfStore.coverURL($0.cover) != nil }.map { ($0.id, $0.cover) },
                                uniquingKeysWith: { first, _ in first })
-        var playlists: [TVShelfEntry] = []
-        var missing: [TVShelfEntry] = []
-        for playlist in list.playlists.prefix(TVShelfStore.keepPlaylists) {
+        let playlists = list.playlists.prefix(TVShelfStore.keepPlaylists).map { playlist in
             var entry = TVShelfEntry(mac: mac.id, kind: .playlist, album: playlist.album, artist: playlist.artist, playlist: playlist.link)
             entry.cover = known[entry.id] ?? nil
-            if entry.cover == nil { missing.append(entry) }
-            playlists.append(entry)
+            return entry
         }
         change { state in
             state.playlists = playlists
             state.playlistsMac = mac.id
             state.playlistsChecked = Date()
-            // An album that played before its playlist was known turns into the playlist.
+            // An album that played before its playlist was known turns into the playlist, with the album's cover.
             for i in state.recent.indices where state.recent[i].mac == mac.id && state.recent[i].kind == .album {
                 guard let playlist = playlists.first(where: { $0.album.lowercased() == state.recent[i].album.lowercased() }) else { continue }
                 var entry = playlist
                 entry.played = state.recent[i].played
                 entry.cover = state.recent[i].cover ?? playlist.cover
+                renamed[state.recent[i].id] = entry.id
                 state.recent[i] = entry
             }
             var seen: Set<String> = []
             state.recent = state.recent.filter { seen.insert($0.id).inserted }
+            for i in state.playlists.indices where state.playlists[i].cover == nil {
+                state.playlists[i].cover = state.recent.first { $0.id == state.playlists[i].id }?.cover
+            }
         }
+        let missing = TVShelfStore.load().playlists.filter { $0.mac == mac.id && TVShelfStore.coverURL($0.cover) == nil }
         log.notice("playlists: \(playlists.count) from the Mac, \(missing.count) covers to read")
         for entry in missing {
             let cover = await get(route.base, path: "/api/albumcover", query: ["artist": entry.artist, "album": entry.album], key: mac.key)
-            write(cover ?? TVShelfArt.drawn(for: entry.album), for: entry.id)
+            if let cover {
+                write(cover, for: entry.id)
+            } else {
+                write(TVShelfArt.drawn(for: entry.album), for: entry.id, drawn: true)
+            }
         }
     }
 

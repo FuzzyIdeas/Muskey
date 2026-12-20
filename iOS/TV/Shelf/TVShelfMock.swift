@@ -9,12 +9,17 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "TVShelf
 /// - `--mock-shelf` fills the shelf with made-up albums and playlists of a Mac named "mock", with drawn covers.
 /// - `--shelf-dump` writes the sections that the extension returns to `TopShelf/dump.txt` in the App Group, and
 ///   prints them.
+/// - `--shelf-link=<muskey://tv/… link>` opens the link as an item of the Top Shelf does. `simctl openurl` asks
+///   "Open in Muskey?" first, and the simulator takes no remote presses to answer it.
 @MainActor
 enum TVShelfMock {
     static func setUp() {
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("--mock-shelf") { fill() }
         if arguments.contains("--shelf-dump") { dump() }
+        if let link = arguments.first(where: { $0.hasPrefix("--shelf-link=") }).flatMap({ URL(string: String($0.dropFirst("--shelf-link=".count))) }) {
+            TVShelfLinks.handle(url: link)
+        }
     }
 
     private static let albums: [(album: String, artist: String, hues: (Double, Double), pattern: Int)] = [
