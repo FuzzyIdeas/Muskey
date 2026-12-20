@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The songs face's controls in one Liquid Glass button at the bottom right, beside the playing record, with Record
 /// beside it at all times. In a wide iPad window, and with fewer than five songs, Search, Settings and the album
-/// controls show from the start and the button isn't there. Otherwise a tap grows Search and Settings out of it, and
+/// controls show from the start and the button isn't there; in the wide window the album view and order sit at the
+/// left end of the same row, so the controls take a single row. Otherwise a tap grows Search and Settings out of it, and
 /// above them the album view and the album order (with Shuffle in Smart and Random), over the vinyl cabinet and over the
 /// grid alike, so the switch between the two stays in the same place. The glass morphs between the shapes. Search turns
 /// into the search bar at the bottom, which rides over the keyboard.
@@ -27,6 +28,8 @@ struct SongsFloatingControls: View {
     static let spacing: CGFloat = 10
     /// Room under the last rows of a list for the glass button, while no record floats beside it.
     static let room: CGFloat = size + 32
+    /// About the width of the album view, the album order and Shuffle side by side.
+    static let albumControlsWidth: CGFloat = 250
     /// The symbol of Add a Link, on its button and on the card it opens.
     static let linkSymbol = "arrow.down.circle.dotted"
 
@@ -85,8 +88,11 @@ struct SongsFloatingControls: View {
     private var controls: some View {
         let pinned = state.controlsPinned
         let open = state.controlsOpen || pinned
+        // A wide iPad window has the width for the album view and order at the left of the buttons' row.
+        let inRow = pinned && state.wideWindow
+        let albumControls = open && albums && state.path.isEmpty
         return VStack(alignment: .trailing, spacing: Self.spacing) {
-            if open, albums, state.path.isEmpty {
+            if albumControls, !inRow {
                 HStack(spacing: Self.spacing) {
                     viewSwitch
                     orderMenu
@@ -123,12 +129,20 @@ struct SongsFloatingControls: View {
             let others = (open ? 2 : 0) + (model.studio != nil ? 1 : 0) + (pinned ? 0 : 1)
             let beside = model.player.song != nil ? SongsMiniPlayer.outer + Self.spacing : 0
             let row = CGFloat(others + 1) * Self.size + CGFloat(others) * Self.spacing
-            let fits = width == 0 || 32 + beside + row <= width
+            let fits = width == 0 || 32 + beside + row + (inRow && albumControls ? Self.albumControlsWidth : 0) <= width
             if open, !fits {
                 linkButton
                     .alignmentGuide(.trailing) { $0[.trailing] + CGFloat(others - 1) * (Self.size + Self.spacing) }
             }
             HStack(spacing: Self.spacing) {
+                if inRow {
+                    if albumControls {
+                        viewSwitch
+                        orderMenu
+                        if model.settings.songsAlbums.draws { shuffleButton }
+                    }
+                    Spacer(minLength: Self.spacing)
+                }
                 if pillBeside, let copied = state.copiedLink {
                     SongsCopiedPill(copied: copied, state: state, wide: false, glass: glass)
                         .frame(maxWidth: 560)
