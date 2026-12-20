@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The player face: the top row, the disc with the record or the lyrics inside the circle of fifths, the song title,
 /// and the dock floating over the bottom, as the web remote's song view lays them out. An iPad's window lays it out
-/// beside a rail upright, or with the lyrics beside the record sideways (PadLayout).
+/// beside a rail upright, and sideways with the disc in the middle between two cards (`PadCentreFace`), or with the
+/// lyrics beside the record in a window too narrow for the cards (PadLayout).
 struct PlayerFace: View {
     @Environment(AppModel.self) private var model
     @State private var ui = PlayerUI()
@@ -17,16 +18,25 @@ struct PlayerFace: View {
         GeometryReader { space in
             let below = model.settings.songTitle == .below
             let rail = PadRailState.shared.placement(in: space.size.width)
-            let pad = PadPlayer(size: space.size, mode: PadMode(size: space.size, horizontal: horizontal, vertical: vertical),
-                                rail: rail, below: below)
+            let found = PadPlayer(size: space.size, mode: PadMode(size: space.size, horizontal: horizontal, vertical: vertical),
+                                  rail: rail, below: below)
+            // Sideways with room for the cards, the iPhone's views in the middle lay out as on an iPhone, without PadPlayer.
+            let centre = found.map { !$0.upright } == true && PadCentreFace.fits(space.size)
+            let pad = centre ? nil : found
             let side = pad.flatMap { $0.upright ? nil : sideLayout(space.size, below: below) }
             let width = pad?.width ?? space.size.width
             ZStack(alignment: rail.trailing ? .topLeading : .topTrailing) {
-                face(pad: pad, side: side, size: CGSize(width: width, height: space.size.height), safeBottom: space.safeAreaInsets.bottom)
+                Group {
+                    if centre {
+                        PadCentreFace(ui: ui, size: space.size, safeBottom: space.safeAreaInsets.bottom)
+                    } else {
+                        face(pad: pad, side: side, size: CGSize(width: width, height: space.size.height), safeBottom: space.safeAreaInsets.bottom)
+                    }
+                }
                     .frame(width: width)
-                    .accessibilityHidden(ui.notes != nil && NotesScreen.fills(pad: pad, size: space.size))
+                    .accessibilityHidden(ui.notes != nil && !centre && NotesScreen.fills(pad: pad, size: space.size))
                 // An iPhone held sideways shows the notes over the whole screen, with a close and a play button of their own.
-                if let notes = ui.notes, NotesScreen.fills(pad: pad, size: space.size) {
+                if let notes = ui.notes, !centre, NotesScreen.fills(pad: pad, size: space.size) {
                     NotesScreen(ui: ui, sheet: notes, full: true)
                         .transition(.opacity)
                         .zIndex(3)
@@ -42,11 +52,11 @@ struct PlayerFace: View {
             }
             .frame(width: space.size.width, height: space.size.height)
             .environment(\.padPlayer, pad)
-            .environment(\.lyricsFont, lyricsFont(pad: pad, side: side))
+            .environment(\.lyricsFont, centre ? 24 : lyricsFont(pad: pad, side: side))
             .padSync(pad, ui: ui)
             // A title or a record that a finger slides is gone once its middle reaches the edge of Now Playing, or the
             // edge of the record's column sideways.
-            .onChange(of: side.map { $0.column / 2 } ?? width / 2, initial: true) { _, reach in
+            .onChange(of: centre ? PadCentreFace.column(width: width) / 2 : side.map { $0.column / 2 } ?? width / 2, initial: true) { _, reach in
                 ui.reach = reach
             }
         }
@@ -189,12 +199,14 @@ struct PlayerFace: View {
 }
 
 /// The disc with the title and the key under it, as one group a little above the middle of the room over the dock.
-private struct Stage: View {
+struct Stage: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
     let fullWidth: CGFloat
     /// Upright beside the rail on an iPad, where the disc is as wide as Now Playing.
     let pad: PadPlayer?
+    /// The largest disc, in the column between the cards of a window held sideways (`PadCentreFace`).
+    var size: CGFloat?
 
     var body: some View {
         GeometryReader { space in
@@ -205,8 +217,8 @@ private struct Stage: View {
             let buttons = lyrics ? KeyStepRow.buttonsHeight : 0
             let room = space.size.height - PadPlayer.under(below: below) - buttons
             // The web remote's `min(86cqw, 100cqh - 130px, 340px)`, where the box is the screen less 12 points.
-            let disc = pad != nil ? max(200, min(space.size.width, room)).rounded()
-                : max(160, min(0.86 * (fullWidth - 12), room, 340))
+            let disc = size.map { max(200, min($0, room)).rounded() } ?? (pad != nil ? max(200, min(space.size.width, room)).rounded()
+                : max(160, min(0.86 * (fullWidth - 12), room, 340)))
             RaisedCenter {
                 VStack(spacing: 10) {
                     Disc(ui: ui, size: disc)

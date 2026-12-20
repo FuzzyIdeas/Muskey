@@ -60,6 +60,8 @@ extension Stem {
 /// 150%, a tap mutes or plays, a double tap sets 100%, and a long press plays that instrument alone.
 struct InstrumentsSection: View {
     @Environment(AppModel.self) private var model
+    /// Beside the name, Run more accurate separation is a button instead of an item of a menu behind the name.
+    @Environment(\.accurateButton) private var accurateButton
     let ui: PlayerUI
     /// The question before the accurate separation starts, with the time that it takes.
     @State private var asking: AccurateQuestion?
@@ -74,7 +76,8 @@ struct InstrumentsSection: View {
             ViewThatFits(in: .horizontal) {
                 header(changed: changed, named: true, spacing: 10)
                 header(changed: changed, named: true, spacing: 6)
-                header(changed: changed, named: false, spacing: 10)
+                header(changed: changed, named: false, spacing: 8)
+                header(changed: changed, named: false, runNamed: false, spacing: 10)
             }
             .animation(.snappy(duration: 0.2), value: changed)
             .animation(.snappy(duration: 0.2), value: player.keepInstruments)
@@ -117,7 +120,7 @@ struct InstrumentsSection: View {
     /// The name of the section, with a menu behind it while the paired Mac offers the accurate separation.
     @ViewBuilder
     private var name: some View {
-        if let song = model.player.song, !model.player.streaming, let offer = model.accurate.offer(for: song) {
+        if !accurateButton, let song = model.player.song, !model.player.streaming, let offer = model.accurate.offer(for: song) {
             Menu {
                 switch offer {
                 case let .run(mac):
@@ -180,12 +183,17 @@ struct InstrumentsSection: View {
         asking = AccurateQuestion(song: song, mac: mac, message: message)
     }
 
-    /// The name with Transcribe or the separation's progress after it, then Play all and Lock instruments at the end.
-    private func header(changed: Bool, named: Bool, spacing: CGFloat) -> some View {
+    /// The name with Transcribe or the separation's progress after it, then Play all and Lock instruments at the end. With
+    /// `accurateButton`, Run more accurate separation follows the name, with its words while `runNamed`.
+    private func header(changed: Bool, named: Bool, runNamed: Bool = true, spacing: CGFloat) -> some View {
         let player = model.player
         return HStack(spacing: spacing) {
             HStack(spacing: spacing) {
                 name
+                if accurateButton, let song = player.song, !player.streaming, case let .run(mac) = model.accurate.offer(for: song) {
+                    runButton(named: runNamed) { ask(song, on: mac) }
+                        .transition(.opacity)
+                }
                 // The progress sits in the header, apart from the volume rings, which it would look like. It needs
                 // the room while it runs, and Transcribe waits for it anyway.
                 if player.instrumentsWaiting {
@@ -254,6 +262,43 @@ extension InstrumentsSection {
         .accessibilityLabel("Transcribe")
         .accessibilityIdentifier("transcribePill")
     }
+}
+
+extension InstrumentsSection {
+    /// Run more accurate separation, beside the name where the room allows it: a pill like Transcribe's, which asks
+    /// first, as the menu's item does.
+    private func runButton(named: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            Haptics.tick()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "wand.and.sparkles")
+                    .font(.system(size: 9, weight: .bold))
+                if named {
+                    Text("Run more accurate separation")
+                        .font(Theme.font(11, .bold))
+                }
+            }
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, 7)
+            .frame(height: 22)
+            .background(Theme.fill, in: .capsule)
+            .padding(.vertical, 10)
+            .contentShape(.capsule)
+            .padding(.vertical, -10)
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("Run more accurate separation")
+        .accessibilityIdentifier("accurateRun")
+    }
+}
+
+extension EnvironmentValues {
+    /// Run more accurate separation shows as a button beside Instruments, where a card has the room for it.
+    @Entry var accurateButton = false
 }
 
 /// The question before the accurate separation starts.

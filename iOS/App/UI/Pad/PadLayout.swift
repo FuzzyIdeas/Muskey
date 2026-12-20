@@ -5,9 +5,10 @@ import SwiftUI
 /// (Slide Over, a narrow Split View, a small Stage Manager window) keeps the iPhone's layout.
 ///
 /// A window taller than wide keeps the iPhone's Now Playing, as wide as the room allows, with a rail of albums or
-/// lyrics floating on one side (`PadRail`). A window wider than tall shows the lyrics beside the record, the transport
-/// under the record and the tempo and instruments under the lyrics (`PadSideStage`). The songs are a page turn away
-/// in both, as on an iPhone.
+/// lyrics floating on one side (`PadRail`). A window wider than tall shows the iPhone's disc and transport in the
+/// middle, with a card of tools on the left and a card of songs on the right (`PadCentreFace`), and a window too
+/// narrow for those cards shows the lyrics beside the record (`PadSideStage`). The songs are a page turn away in all
+/// of them, as on an iPhone.
 struct PadMode: Equatable {
     /// Taller than wide, or as tall as wide.
     var upright: Bool

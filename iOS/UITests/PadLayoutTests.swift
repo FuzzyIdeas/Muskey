@@ -1,8 +1,8 @@
 import XCTest
 
-/// The layout of a wide iPad window: sideways, the lyrics beside the record, the tracks on the record and the dock's
-/// two cards open for good; upright, Now Playing beside the rail of albums or lyrics, which moves to either side. They
-/// run only on an iPad; on an iPhone they are skipped.
+/// The layout of a wide iPad window: sideways, the disc in the middle between a card of tools and a card of songs,
+/// which open from their handles; upright, Now Playing beside the rail of albums or lyrics, which moves to either side.
+/// They run only on an iPad; on an iPhone they are skipped.
 final class PadLayoutTests: XCTestCase {
     var app: XCUIApplication!
 
@@ -32,20 +32,29 @@ final class PadLayoutTests: XCTestCase {
 
     // MARK: Sideways
 
-    func testLyricsShowBesideTheRecordSideways() {
+    /// The disc sits in the middle, with the tools in a closed card on its left and the songs in one on its right.
+    func testDiscSitsBetweenTwoClosedCardsSideways() {
         launch(.landscapeLeft)
         let record = element("record").frame
-        let lyrics = element("lyrics")
-        XCTAssertTrue(lyrics.appears(within: 4))
-        XCTAssertGreaterThan(lyrics.frame.minX, record.minX, "the lyrics' band starts beside the ring")
-        XCTAssertGreaterThan(element("lyric-0").frame.minX, record.maxX, "the lines start past the ring")
-        XCTAssertTrue(element("title").exists)
+        let tools = element("centreTools"), songs = element("centreSongs")
+        XCTAssertTrue(tools.appears(within: 4))
+        XCTAssertLessThan(tools.frame.maxX, record.minX, "the tools sit on the left of the disc")
+        XCTAssertGreaterThan(songs.frame.minX, record.maxX, "the songs sit on the right of the disc")
+        XCTAssertEqual(element("centreToolsHandle").value as? String, "Closed")
+        XCTAssertEqual(element("centreSongsHandle").value as? String, "Closed")
+        XCTAssertTrue(element("upNext.Salt and Cedar").exists, "Up next lists the next song of the album")
+        XCTAssertFalse(element("lyric-0").exists, "no lyrics while the songs card is closed")
         XCTAssertTrue(element("songsButton").takesTouch, "the page still turns to the songs")
         XCTAssertFalse(element("rail").exists, "no rail sideways")
     }
 
-    func testATapOnALinePlaysFromItSideways() {
+    /// The songs card opens on the album's songs, and its Lyrics tab plays from a line that is tapped.
+    func testSongsCardOpensOnItsTabsSideways() {
         launch(.landscapeLeft)
+        element("centreSongsHandle").tap()
+        waitFor({ self.element("centreSongsHandle").value as? String == "Open" }, "the handle opens the card")
+        XCTAssertTrue(element("centreTracks").appears(within: 4), "the album's songs fill the card")
+        element("centre-tab.lyrics").tap()
         let line = element("lyric-3")
         XCTAssertTrue(line.appears(within: 4))
         let before = elapsed()
@@ -57,16 +66,29 @@ final class PadLayoutTests: XCTestCase {
         launch(.landscapeLeft)
         element("record").swipeUp()
         XCTAssertTrue(element("tracks").appears(within: 4))
-        XCTAssertTrue(element("lyrics").takesTouch, "the lyrics stay beside the tracks")
-        XCTAssertFalse(element("panelTracks").exists, "no Lyrics and Tracks switch")
+        XCTAssertEqual(element("centreSongsHandle").value as? String, "Closed", "the songs card stays closed")
     }
 
-    func testDockCardsStayOpenWithoutAHandleSideways() {
+    /// Tempo shows in the closed tools card on the left of the transport, and Transcribe once the card opens.
+    func testToolsCardOpensFromItsHandleSideways() {
         launch(.landscapeLeft)
         XCTAssertTrue(element("tempo").appears(within: 4))
         XCTAssertTrue(element("tempo").takesTouch)
-        XCTAssertGreaterThan(element("tempo").frame.minX, element("playButton").frame.maxX, "the tools sit beside the transport")
-        XCTAssertFalse(element("dockHandle").takesTouch)
+        XCTAssertLessThan(element("tempo").frame.maxX, element("playButton").frame.minX, "Tempo sits on the left of the transport")
+        XCTAssertFalse(element("dockHandle").exists, "no dock sideways")
+        element("centreToolsHandle").tap()
+        waitFor({ self.element("centreToolsHandle").value as? String == "Open" }, "the handle opens the card")
+        XCTAssertTrue(element("transcribe").appears(within: 4))
+    }
+
+    /// Run more accurate separation is a button beside Instruments in the tools card, and asks first, as the menu does.
+    func testAccurateSeparationIsAButtonBesideInstrumentsSideways() {
+        launch(.landscapeLeft, ["--accurate-offer"])
+        let run = element("accurateRun")
+        XCTAssertTrue(run.appears(within: 4))
+        XCTAssertEqual(run.label, "Run more accurate separation")
+        run.tap()
+        XCTAssertTrue(app.alerts["Run more accurate stem separation?"].appears(within: 4))
     }
 
     // MARK: Upright
@@ -143,13 +165,13 @@ final class PadLayoutTests: XCTestCase {
         return parts.count == 2 ? parts[0] * 60 + parts[1] : -1
     }
 
-    func testLyricsKeyFillsTheScreenWithTheLyrics() {
+    /// Sideways, L shows the lyrics on the disc, as a slide down does, and L again brings the record back.
+    func testLyricsKeyShowsTheLyricsOnTheDiscSideways() {
         launch(.landscapeLeft)
         app.typeKey("l", modifierFlags: [])
-        XCTAssertTrue(element("closeLyrics").appears(within: 4), "L zooms into the full screen lyrics")
+        XCTAssertTrue(element("lyrics").appears(within: 4), "L shows the lyrics on the disc")
         app.typeKey("l", modifierFlags: [])
-        XCTAssertTrue(element("closeLyrics").disappears(within: 4), "L again zooms back out")
-        XCTAssertTrue(element("lyrics").takesTouch)
+        XCTAssertTrue(element("lyrics").disappears(within: 4), "L again brings the record back")
     }
 
     func testSpaceInTheSearchBarTypesASpace() {

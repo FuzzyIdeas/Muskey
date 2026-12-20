@@ -64,9 +64,12 @@ struct TrackListDisc: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
     let size: CGFloat
+    /// The list fills the songs card beside the disc of a wide window held sideways (`PadCentreFace`), without the
+    /// sleeve around it, and never turns the disc back.
+    var panel = false
 
     /// The margin on every side of the sleeve, so the list sits in the square with the same space all around.
-    private var inset: CGFloat { (size * 0.075).rounded() }
+    private var inset: CGFloat { panel ? 12 : (size * 0.075).rounded() }
     /// The rows' highlight reaches this far past the text on each side.
     private static let rowPad: CGFloat = 8
 
@@ -95,7 +98,7 @@ struct TrackListDisc: View {
                 DragGesture(minimumDistance: 12)
                     .onEnded { value in
                         let dx = value.translation.width, dy = value.translation.height
-                        guard dy > abs(dx) * 1.3, dy > 40 || value.predictedEndTranslation.height > 120 else { return }
+                        guard !panel, dy > abs(dx) * 1.3, dy > 40 || value.predictedEndTranslation.height > 120 else { return }
                         ui.showTracks(false, of: model)
                     }
             )
@@ -117,11 +120,11 @@ struct TrackListDisc: View {
                 .scrollBounceBehavior(.always, axes: .vertical)
                 // The pull that turns the disc back ends the scroll at once: a finger that kept scrolling the list
                 // while it turns edge-on gives UIKit a NaN offset, and the app crashed.
-                .scrollDisabled(model.discFace != .tracks)
+                .scrollDisabled(!panel && model.discFace != .tracks)
                 .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, top in
                     // A pull down past the top of the list turns the disc back, the opposite way of the slide up that
                     // turned it over.
-                    if top < -56 { ui.showTracks(false, of: model) }
+                    if !panel, top < -56 { ui.showTracks(false, of: model) }
                 }
                 .onAppear {
                     if let current { reader.scrollTo(current, anchor: .center) }
@@ -150,18 +153,18 @@ struct TrackListDisc: View {
             }
             .padding([.horizontal, .bottom], wellMargin)
         }
-        .frame(width: size, height: size)
-        .background { CoverBackdrop(cover: ui.cover, glow: ui.glow, size: size) }
-        .clipShape(shape)
-        .overlay { shape.strokeBorder(Theme.cardLine, lineWidth: 1) }
+        .frame(width: panel ? nil : size, height: panel ? nil : size)
+        .background { if !panel { CoverBackdrop(cover: ui.cover, glow: ui.glow, size: size) } }
+        .clipShape(panel ? AnyShape(Rectangle()) : AnyShape(shape))
+        .overlay { if !panel { shape.strokeBorder(Theme.cardLine, lineWidth: 1) } }
         .compositingGroup()
-        .shadow(color: .black.opacity(0.22), radius: 18, y: 8)
+        .shadow(color: .black.opacity(panel ? 0 : 0.22), radius: 18, y: 8)
         .contentShape(shape)
         .simultaneousGesture(
             DragGesture(minimumDistance: 24, coordinateSpace: .global)
                 .onEnded { value in
                     // A swipe from a side of the screen turns the page back to the albums instead.
-                    guard !EdgeSwipe.inBand(value.startLocation.x) else { return }
+                    guard !panel, !EdgeSwipe.inBand(value.startLocation.x) else { return }
                     let dx = value.translation.width, dy = value.translation.height
                     guard abs(dx) > abs(dy) * 1.3, abs(dx) > 50 || abs(value.predictedEndTranslation.width) > 120 else { return }
                     ui.showTracks(false, of: model)
@@ -169,7 +172,7 @@ struct TrackListDisc: View {
         )
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Tracks")
-        .accessibilityIdentifier("tracks")
+        .accessibilityIdentifier(panel ? "centreTracks" : "tracks")
         .accessibilityAction(named: "Record") { ui.showTracks(false, of: model) }
         // A list that empties while it shows (the Queue cleared, an album removed) turns the disc back to the record.
         .onChange(of: list.songs.isEmpty, initial: true) { _, empty in

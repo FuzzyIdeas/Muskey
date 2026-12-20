@@ -261,6 +261,11 @@ final class AccurateStems {
     /// The song has the stems of the accurate separation on the iPhone.
     func hasStems(_ song: Song) -> Bool { FileManager.default.fileExists(atPath: StemsCacheFile.accurateURL(key: song.memoryKey).path) }
 
+    /// For UI tests and screenshots: `--accurate-offer` offers the separation of every song, as a Mac with the model
+    /// would.
+    private static let mockOffer = ProcessInfo.processInfo.arguments.contains("--mock")
+        && ProcessInfo.processInfo.arguments.contains("--accurate-offer")
+
     /// What the instruments menu offers for `song`.
     enum Offer: Equatable {
         case run(MacInfo)
@@ -272,6 +277,7 @@ final class AccurateStems {
     }
 
     func offer(for song: Song) -> Offer? {
+        if Self.mockOffer { return .run(MacInfo(id: "mock", name: "Mac", addresses: [], port: 0, key: "", https: false)) }
         if let phase = phase(of: song) {
             switch phase {
             case .failed, .busy: break
