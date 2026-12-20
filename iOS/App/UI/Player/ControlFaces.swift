@@ -114,7 +114,7 @@ struct KeyPillFace: View {
     }
 }
 
-/// A large round button's glyph, of the row under the lyrics: easy to hit without looking while singing.
+/// A large round button's glyph, of the key row under the title: easy to hit without looking while singing.
 struct SingGlyph: View {
     static let size: CGFloat = 58
     let systemImage: String
@@ -130,38 +130,125 @@ struct SingGlyph: View {
 }
 
 /// The key that plays, in a circle as large as the buttons beside it. Once the key changed, the circle turns honey and
-/// shows the shift under the key. A song without a key shows its shift in semitones, as the ring's slices do.
+/// the shift sits raised at the top right of the key's name ("D♭" with a small "+1"), which stays in the middle of the
+/// circle by itself. A song without a key shows its shift in semitones, as the ring's slices do. While Lock key is on,
+/// a lock sits on the circle's edge.
 struct KeyCircleFace: View {
     /// The key that is heard, nil for a song whose key isn't known.
     let heard: MusicKey?
     let semitones: Int
     let changed: Bool
+    /// Lock key is on.
+    var locked = false
+    /// A new song waits for its key to be found before it moves to the locked key, and the lock shows a spinner.
+    var waiting = false
 
     var body: some View {
-        VStack(spacing: 0) {
+        let sizes = Self.sizes(heard: heard, semitones: semitones)
+        Group {
             if let heard {
-                KeyNameText(key: heard, size: KeySpelling.tonic(heard).count + (heard.minor ? 1 : 0) > 3 ? 15 : 18, weight: .bold)
-                    .contentTransition(.interpolate)
+                RaisedShiftLayout {
+                    KeyNameText(key: heard, size: sizes.name, weight: .bold)
+                        .contentTransition(.interpolate)
+                    if semitones != 0 {
+                        Text(FifthsRing.label(ofShift: semitones))
+                            .font(Theme.font(sizes.shift, .heavy))
+                            .monospacedDigit()
+                            .fixedSize()
+                            .contentTransition(.numericText(value: Double(semitones)))
+                            .transition(.scale(scale: 0.5, anchor: .bottomLeading).combined(with: .opacity))
+                    }
+                }
             } else {
                 Text(FifthsRing.label(ofShift: semitones))
                     .font(Theme.font(18, .bold))
                     .contentTransition(.numericText(value: Double(semitones)))
             }
-            if changed, heard != nil, semitones != 0 {
-                Text(FifthsRing.label(ofShift: semitones))
-                    .font(Theme.font(11, .heavy))
-                    .monospacedDigit()
-                    .contentTransition(.numericText(value: Double(semitones)))
-                    .transition(.scale.combined(with: .opacity))
-            }
         }
-        .lineLimit(1)
-        .minimumScaleFactor(0.7)
         .foregroundStyle(changed ? Theme.honeyText : Theme.ink)
         .frame(width: SingGlyph.size, height: SingGlyph.size)
         .background(changed ? Theme.honeyTint : Theme.fill, in: .circle)
+        .overlay(alignment: .topTrailing) {
+            if locked {
+                LockBadge(waiting: waiting)
+                    .transition(.scale.combined(with: .opacity))
+            }
+        }
         .animation(.snappy(duration: 0.25), value: semitones)
         .animation(.snappy(duration: 0.25), value: changed)
+        .animation(.snappy(duration: 0.25), value: locked)
+    }
+
+    /// The sizes of the name and of the shift beside it, smaller for a long name with a long shift ("C♯m" and "−12"),
+    /// so the shift stays inside the circle while the name keeps its middle.
+    static func sizes(heard: MusicKey?, semitones: Int) -> (name: CGFloat, shift: CGFloat) {
+        guard let heard, semitones != 0 else { return (18, 11) }
+        let length = KeySpelling.tonic(heard).count + (heard.minor ? 1 : 0) + FifthsRing.label(ofShift: semitones).count
+        return length <= 4 ? (18, 11) : length == 5 ? (16, 10) : (14, 9)
+    }
+}
+
+/// The lock on Key, Tempo or Instruments while its lock is on, in Lock key's red, at the top right of the control.
+/// `waiting` shows a spinner in it while a new song waits for its key to be found.
+struct LockBadge: View {
+    var waiting = false
+
+    var body: some View {
+        ZStack {
+            if waiting {
+                ProgressView()
+                #if !os(tvOS)
+                    .controlSize(.mini)
+                #endif
+                    .tint(Theme.redText)
+                    .scaleEffect(0.7)
+            } else {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 8, weight: .bold))
+            }
+        }
+        .foregroundStyle(Theme.redText)
+        .frame(width: 18, height: 18)
+        .background(Theme.redTint, in: .circle)
+        .background(Theme.background, in: .circle)
+        .offset(x: 2, y: -2)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The key's name in the middle of the circle, with the shift raised at its top right like an exponent. The shift
+/// hangs off the name rather than sitting beside it in a row, so the name stays centred; only a long name with a long
+/// shift ("C♯m" and "−12") moves left, as far as the shift needs to stay inside the circle.
+private struct RaisedShiftLayout: Layout {
+    /// The room kept between the shift and the circle's edge.
+    var inset: CGFloat = 3
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions(by: subviews.first?.sizeThatFits(.unspecified) ?? .zero)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let name = subviews.first else { return }
+        let nameSize = name.sizeThatFits(.unspecified)
+        var nameFrame = CGRect(x: bounds.midX - nameSize.width / 2, y: bounds.midY - nameSize.height / 2,
+                               width: nameSize.width, height: nameSize.height)
+        if subviews.count > 1 {
+            let shift = subviews[1], shiftSize = shift.sizeThatFits(.unspecified)
+            let over = max(0, nameFrame.maxX + 1 + shiftSize.width - (bounds.maxX - inset))
+            nameFrame.origin.x -= min(over, nameFrame.minX - bounds.minX - inset)
+            // The tops of the two lines of text line up, which puts the digits' tops a little over the letters' tops.
+            shift.place(at: CGPoint(x: nameFrame.maxX + 1, y: nameFrame.minY), anchor: .topLeading, proposal: .unspecified)
+        }
+        name.place(at: nameFrame.origin, anchor: .topLeading, proposal: .unspecified)
+    }
+}
+
+extension View {
+    /// A short shake sideways each time `trigger` changes: the control can't go further.
+    func shake(_ trigger: Int) -> some View {
+        keyframeAnimator(initialValue: 0.0, trigger: trigger) { view, x in view.offset(x: x) } keyframes: { _ in
+            KeyframeTrack { SpringKeyframe(5, duration: 0.06); SpringKeyframe(-4, duration: 0.08); SpringKeyframe(0, duration: 0.1) }
+        }
     }
 }
 

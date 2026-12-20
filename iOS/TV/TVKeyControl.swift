@@ -118,10 +118,7 @@ private struct TVKeyFace: View {
     let atBottom: Bool
 
     var body: some View {
-        KeyCircleFace(heard: heard, semitones: semitones, changed: semitones != 0)
-            .overlay(alignment: .topTrailing) {
-                if locked { TVLockBadge() }
-            }
+        KeyCircleFace(heard: heard, semitones: semitones, changed: semitones != 0, locked: locked)
             .overlay(alignment: .top) { arrow("chevron.compact.up", dim: atTop).alignmentGuide(.top) { $0[.bottom] + 3 } }
             .overlay(alignment: .bottom) { arrow("chevron.compact.down", dim: atBottom).alignmentGuide(.bottom) { $0[.top] - 3 } }
             .keyframeAnimator(initialValue: 0.0, trigger: shakes) { view, x in view.offset(x: x) } keyframes: { _ in
@@ -135,18 +132,5 @@ private struct TVKeyFace: View {
             .foregroundStyle(Theme.ink.opacity(dim ? 0.25 : 0.8))
             .opacity(focused ? 1 : 0)
             .animation(.snappy(duration: 0.2), value: focused)
-    }
-}
-
-/// The lock on Key, Tempo or Instruments in the row of controls while it is on, in Lock key's red.
-struct TVLockBadge: View {
-    var body: some View {
-        Image(systemName: "lock.fill")
-            .font(.system(size: 8, weight: .bold))
-            .foregroundStyle(Theme.redText)
-            .frame(width: 18, height: 18)
-            .background(Theme.redTint, in: .circle)
-            .background(Theme.background, in: .circle)
-            .offset(x: 2, y: -2)
     }
 }

@@ -60,11 +60,11 @@ struct TVControlStrip: View {
             control(.tempo, "Tempo", plate: .rounded(30), action: { open(.tempo) }) {
                 TempoValueFace(speed: changes.speed, bpm: player.song?.bpm, lit: true)
                     .frame(width: 104, height: 48)
-                    .overlay(alignment: .topTrailing) { if player.locks.tempo { TVLockBadge().offset(x: 6, y: -6) } }
+                    .overlay(alignment: .topTrailing) { if player.locks.tempo { LockBadge().offset(x: 6, y: -6) } }
             }
             control(.instruments, "Instruments", action: { open(.instruments) }) {
                 RoundGlyph(systemImage: "slider.vertical.3", lit: instrumentsChanged)
-                    .overlay(alignment: .topTrailing) { if player.locks.instruments { TVLockBadge() } }
+                    .overlay(alignment: .topTrailing) { if player.locks.instruments { LockBadge() } }
             }
         }
         .disabled(player.song == nil)

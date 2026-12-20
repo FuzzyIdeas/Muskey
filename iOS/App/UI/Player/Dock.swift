@@ -438,10 +438,16 @@ struct PressStyle: ButtonStyle {
     var fill = false
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(Circle().fill(fill && configuration.isPressed ? Theme.fill : .clear))
-            .brightness(configuration.isPressed && !fill ? -0.05 : 0)
-            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+        configuration.label.pressLook(configuration.isPressed, fill: fill)
+    }
+}
+
+extension View {
+    /// The look of `PressStyle` while a finger is down, for a control that tracks its own touches instead of a Button's.
+    func pressLook(_ pressed: Bool, fill: Bool = false) -> some View {
+        background(Circle().fill(fill && pressed ? Theme.fill : .clear))
+            .brightness(pressed && !fill ? -0.05 : 0)
+            .animation(.easeOut(duration: 0.14), value: pressed)
     }
 }
 
