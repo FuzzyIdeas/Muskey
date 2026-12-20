@@ -96,6 +96,43 @@ struct SongsWork: Identifiable, Equatable {
         return items.filter(\.failed) + items.filter { !$0.failed }
     }
 
+    /// The sections of the Activity tab in the iPad's sidebar, in this order.
+    enum ActivityGroup: String, CaseIterable, Identifiable {
+        case downloads = "Downloads"
+        case analyze = "Analyze"
+        case separation = "Instrument separation"
+        case playlists = "Playlist sync"
+        case sync = "Library sync"
+        case notes = "Transcribe"
+        var id: Self { self }
+    }
+
+    var group: ActivityGroup {
+        switch kind {
+        case .song, .album, .model: .downloads
+        case .analyze: .analyze
+        case .separation, .instruments: .separation
+        case .playlist: .playlists
+        case .sync: .sync
+        case .notes: .notes
+        }
+    }
+
+    /// Every long operation, for the Activity tab of the iPad's sidebar: the pill's work, also what a swipe took off the
+    /// pill, and the song of a link, which only the downloads under Add a Link list otherwise.
+    @MainActor static func activity(_ model: AppModel, _ state: SongsState) -> [SongsWork] {
+        (song(state).map { [$0] } ?? []) + collect(model, state)
+    }
+
+    /// The Activity tab's work under the name of its kind, failures first in each section.
+    @MainActor static func activityGroups(_ model: AppModel, _ state: SongsState) -> [(group: ActivityGroup, items: [SongsWork])] {
+        let items = activity(model, state)
+        return ActivityGroup.allCases.compactMap { group in
+            let matching = items.filter { $0.group == group }
+            return matching.isEmpty ? nil : (group, matching.filter(\.failed) + matching.filter { !$0.failed })
+        }
+    }
+
     // MARK: Sources
 
     @MainActor private static func song(_ state: SongsState) -> SongsWork? {

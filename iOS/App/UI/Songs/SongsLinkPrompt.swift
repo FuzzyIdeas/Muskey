@@ -5,7 +5,12 @@ import SwiftUI
 /// link holds.
 struct SongsLinkPrompt: View {
     let state: SongsState
+    /// The Activity tab of the iPad's sidebar: on the sidebar's glass, from the top, with every long operation under
+    /// the Paste button in sections by kind, where the iPhone lists only the downloads.
+    var sidebar = false
     @Environment(AppModel.self) private var model
+    /// The library sync's card, from a tap on its row.
+    @State private var syncShown = false
 
     #if APPSTORE
         static let subtitle: LocalizedStringKey = "Download MP3, AAC or FLAC files to your library from a link"
@@ -16,41 +21,58 @@ struct SongsLinkPrompt: View {
     #endif
 
     var body: some View {
-        let downloads = SongsWork.downloads(model, state)
+        let sections: [(group: SongsWork.ActivityGroup, items: [SongsWork])] = sidebar
+            ? SongsWork.activityGroups(model, state)
+            : [(.downloads, SongsWork.downloads(model, state))].filter { !$0.items.isEmpty }
         let recent = state.recentDownloads()
         GeometryReader { proxy in
             ScrollView {
                 VStack(spacing: 28) {
                     prompt
-                    if !downloads.isEmpty { list(downloads) }
+                    ForEach(sections.map { $0.group }, id: \.self) { group in
+                        list(sections.first { $0.group == group }?.items ?? [], title: group.rawValue,
+                             identifier: sidebar ? "activity-\(group)" : "link-downloads")
+                    }
                     if !recent.isEmpty { recentList(recent) }
                 }
-                .padding(.top, 24)
-                .padding(.bottom, SongsEmpty.controls + 24)
-                // Centred while it fits, and scrolled once the downloads make it taller than the screen.
-                .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                .padding(.top, sidebar ? 16 : 24)
+                .padding(.bottom, sidebar ? 16 : SongsEmpty.controls + 24)
+                // Centred while it fits, and scrolled once the downloads make it taller than the screen. The sidebar's
+                // starts at its top, under the link bar.
+                .frame(maxWidth: .infinity, minHeight: sidebar ? nil : proxy.size.height, alignment: .top)
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.immediately)
         }
-        .background(Theme.background)
-        .animation(.snappy(duration: 0.25), value: downloads.map(\.id))
+        .background(sidebar ? .clear : Theme.background)
+        .animation(.snappy(duration: 0.25), value: sections.flatMap(\.items).map(\.id))
         // A container of its own, or SwiftUI hands its identifier to every child and the Paste button loses its own.
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("link-prompt")
+        .accessibilityIdentifier(sidebar ? "activity" : "link-prompt")
     }
 
-    /// The downloads that run, and the ones that failed, as in the songs face's pill.
-    private func list(_ downloads: [SongsWork]) -> some View {
+    /// The work that runs, and the work that failed, as in the songs face's pill: the downloads under Add a Link, and
+    /// each kind of work in the iPad's sidebar.
+    private func list(_ downloads: [SongsWork], title: String, identifier: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            SectionLabel(text: "Downloads")
+            SectionLabel(text: title)
                 .padding(.horizontal, 4)
             VStack(spacing: 4) {
                 ForEach(downloads) { work in
                     SongsWorkRow(work: work, count: 1, state: state) {
-                        SongsWorkActions.open(work, model: model, state: state)
+                        // The library sync has nowhere to go, so a tap opens it in place, as on the pill.
+                        if work.kind == .sync {
+                            Haptics.tap()
+                            syncShown = true
+                        } else {
+                            SongsWorkActions.open(work, model: model, state: state)
+                        }
                     }
                     .frame(height: 52)
+                    .popover(isPresented: work.kind == .sync ? $syncShown : .constant(false), arrowEdge: .bottom) {
+                        SongsSyncCard(state: state) { syncShown = false }
+                            .presentationCompactAdaptation(.popover)
+                    }
                     .transition(.opacity)
                 }
             }
@@ -61,7 +83,7 @@ struct SongsLinkPrompt: View {
         .padding(.horizontal, 16)
         .frame(maxWidth: 480)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("link-downloads")
+        .accessibilityIdentifier(identifier)
     }
 
     /// Songs and albums that came from links before, newest first.
@@ -174,6 +196,8 @@ struct SongsRecentRow: View {
 /// The search bar open with no text: the searches that played a song, newest first. A tap searches again.
 struct SongsRecentSearches: View {
     let state: SongsState
+    /// The Search tab of the iPad's sidebar: on the sidebar's glass, without the room for the glass controls under it.
+    var sidebar = false
 
     var body: some View {
         ScrollView {
@@ -228,12 +252,12 @@ struct SongsRecentSearches: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 16)
-            .padding(.bottom, SongsEmpty.controls + 24)
+            .padding(.bottom, sidebar ? 16 : SongsEmpty.controls + 24)
             .frame(maxWidth: 480)
             .frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .background(Theme.background)
+        .background(sidebar ? .clear : Theme.background)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("recent-searches")
     }
