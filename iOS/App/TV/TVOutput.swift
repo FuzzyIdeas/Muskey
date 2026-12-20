@@ -296,7 +296,8 @@ final class TVOutput {
         lastFailure = nil
         playback = MacPlayback(song: song.entry, title: song.title, playing: false, position: position,
                                duration: song.duration > 0 ? song.duration : nil, speed: changes.speed, shift: changes.semitones, at: Date())
-        let play = TVHandoff.Play(mac: mac, base: base?.absoluteString, song: song, position: position, playing: playing, changes: changes)
+        let play = TVHandoff.Play(mac: mac, base: base?.absoluteString, song: song, position: position, playing: playing, changes: changes,
+                                  shelves: model?.library.tvShelves)
         lastPlay = play
         channel.send(TVHandoff.Message(play: play))
         // A play hides the lyrics on the TV, which get them again while the iPhone shows them.
@@ -535,5 +536,17 @@ final class TVOutput {
         }
         let locks = model.tvLocks
         if let theirs = report.locks, theirs != locks, !adopted { channel.send(TVHandoff.Message(locks: locks)) }
+    }
+}
+
+extension Library {
+    /// The albums of the top shelf with the time each was put there, and the hidden albums, newest first, which a play
+    /// on an Apple TV carries for the TV's library.
+    var tvShelves: TVHandoff.Shelves {
+        var top: [String: Double] = [:]
+        for album in artists.lazy.flatMap(\.albums) {
+            if let time = shelved(album) { top[album.id] = time }
+        }
+        return TVHandoff.Shelves(top: top, hidden: hidden.albumOrder)
     }
 }

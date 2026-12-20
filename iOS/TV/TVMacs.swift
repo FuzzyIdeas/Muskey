@@ -8,6 +8,8 @@ import Observation
 final class TVMacs {
     @ObservationIgnored private let defaults = UserDefaults.standard
     private(set) var macs: [MacInfo] = []
+    /// The top shelf and the hidden albums of the iPhone that handed a song of each Mac over last, by the Mac's id.
+    private(set) var shelves: [String: TVHandoff.Shelves] = [:]
     @ObservationIgnored private var routes: [String: (route: MacRoute, at: Date)] = [:]
     @ObservationIgnored private let session: URLSession
 
@@ -25,6 +27,7 @@ final class TVMacs {
         configuration.waitsForConnectivity = false
         session = URLSession(configuration: configuration)
         let stored = defaults.data(forKey: "macs").flatMap { try? JSONDecoder().decode([Stored].self, from: $0) } ?? []
+        shelves = defaults.data(forKey: "shelves").flatMap { try? JSONDecoder().decode([String: TVHandoff.Shelves].self, from: $0) } ?? [:]
         // `--mock-no-mac` shows the TV as it is before an iPhone shares a Mac with it.
         guard !ProcessInfo.processInfo.arguments.contains("--mock-no-mac") else { return }
         macs = stored.filter { $0.id != TVMockLibrary.macID }.compactMap { mac in
@@ -43,6 +46,13 @@ final class TVMacs {
         MacKeychain.set(mac.key, for: mac.id)
         let stored = macs.map { Stored(id: $0.id, name: $0.name, addresses: $0.addresses, port: $0.port, https: $0.https) }
         defaults.set(try? JSONEncoder().encode(stored), forKey: "macs")
+    }
+
+    /// Keeps the top shelf and the hidden albums that an iPhone sent with a song of the Mac.
+    func keep(_ new: TVHandoff.Shelves, of macID: String) {
+        guard macID != TVMockLibrary.macID, shelves[macID] != new else { return }
+        shelves[macID] = new
+        defaults.set(try? JSONEncoder().encode(shelves), forKey: "shelves")
     }
 
     /// The address that the Mac answers at with its key: the one that answered within the last minute, or else the

@@ -130,6 +130,7 @@ final class TVPlayer {
     // MARK: Commands from the iPhone
 
     func play(_ request: TVHandoff.Play) {
+        if let shelves = request.shelves { macs.keep(shelves, of: request.mac.id) }
         endQueue()
         starts += 1
         begin(request, cover: request.song.cover.flatMap(UIImage.init(data:)))
@@ -382,8 +383,13 @@ final class TVPlayer {
 
     static func fileURL(_ base: URL, entry: String) -> URL {
         var components = URLComponents(url: base, resolvingAgainstBaseURL: false)!
-        components.path = "/api/file"
-        components.queryItems = [URLQueryItem(name: "song", value: entry)]
+        if entry.hasPrefix(recordingEntry) {
+            components.path = "/api/recordings/file"
+            components.queryItems = [URLQueryItem(name: "id", value: String(entry.dropFirst(recordingEntry.count)))]
+        } else {
+            components.path = "/api/file"
+            components.queryItems = [URLQueryItem(name: "song", value: entry)]
+        }
         // URLComponents leaves + as it is, and the Mac reads it as a space.
         components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return components.url!
@@ -496,6 +502,13 @@ final class TVPlayer {
 
     /// The id that the songs of `--mock-library` start with.
     nonisolated static let mockEntry = "mock|"
+    /// The start of the entry of a recording of the Mac, which `/api/recordings/file` gives the file of.
+    nonisolated static let recordingEntry = "recording|"
+
+    /// The entry is one of the Mac's recordings, or a made-up one of `--mock-library`.
+    nonisolated static func isRecording(_ entry: String) -> Bool {
+        entry.hasPrefix(recordingEntry) || entry.hasPrefix(mockEntry + "recording:")
+    }
 
     /// Plays an album of the library from one of its songs, and the songs after it one after another, also on the
     /// Top Shelf's links. False when the library doesn't have the album, or shows another Mac.
@@ -596,6 +609,8 @@ final class TVPlayer {
 
     /// Asks the Mac for the song's waveform, which it reads from the file once and keeps.
     private func fetchWave(base: URL, key: String, entry: String) {
+        // The Mac keeps no waveform of a recording, which the file gives once it is decoded.
+        guard !Self.isRecording(entry) else { return }
         guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return }
         components.path = "/api/waveform"
         components.queryItems = [URLQueryItem(name: "song", value: entry)]

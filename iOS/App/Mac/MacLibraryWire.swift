@@ -63,3 +63,17 @@ extension MacWire {
         }
     }
 }
+
+extension MacWire {
+    /// `GET /api/recordings`: a recording of the Mac's Recordings tab, which `/api/recordings/file?id=` gives the file of.
+    /// The Apple TV lists them in its Recordings box. An older Mac answers 404.
+    struct Recording: Codable, Equatable, Sendable {
+        var id: String
+        var name: String
+        /// When it was recorded, in seconds since 1970.
+        var date: Double
+        /// In seconds, 0 when the Mac couldn't read it.
+        var duration: Double
+        var ext: String
+    }
+}

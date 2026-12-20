@@ -10,6 +10,8 @@ extension TVShelfStore {
     /// played", with the song's cover, and the Mac's playlists are read again when they were read over half an hour ago.
     @MainActor
     static func played(_ request: TVHandoff.Play) {
+        // A recording is no album or playlist that the Top Shelf could play again.
+        guard !TVPlayer.isRecording(request.song.entry) else { return }
         TVShelfRecorder.shared.played(request.song, mac: request.mac, base: request.base)
     }
 }
