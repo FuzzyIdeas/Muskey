@@ -986,12 +986,29 @@ html[data-song-title="grooves"] .groove-text { display: block; }
 .wheel-box { flex: 1; min-height: 0; width: calc(100% + 2 * var(--gutter) - 12px); container-type: size; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .wheel-box::before { content: ""; flex: 1; }
 .wheel-box::after { content: ""; flex: 1.6; }
-.wheel-box > .names, .wheel-box > .change-row { max-width: calc(100% - 2 * var(--gutter)); flex: none; }
-/* The disc: the circle of fifths with the record inside it. It leaves room under it for the title and the key. */
-.wheel { --disc: min(86cqw, calc(100cqh - 130px), 340px); position: relative; flex: none; width: var(--disc); aspect-ratio: 1; }
-html:not([data-song-title="below"]) .wheel { --disc: min(86cqw, calc(100cqh - 50px), 340px); }
-.change-row { display: flex; gap: 8px; align-items: center; justify-content: center; min-height: 28px; }
-.change-row:not(:has(:not([hidden]))) { display: none; }
+.wheel-box > .names, .wheel-box > .key-steps { max-width: calc(100% - 2 * var(--gutter)); flex: none; }
+/* The disc: the circle of fifths with the record inside it. It leaves room under it for the title and the key row. */
+.wheel { --disc: min(86cqw, calc(100cqh - 160px), 340px); position: relative; flex: none; width: var(--disc); aspect-ratio: 1; }
+html:not([data-song-title="below"]) .wheel { --disc: min(86cqw, calc(100cqh - 80px), 340px); }
+/* The key row under the title: Key down, the key that plays and Key up, as on the iPhone. It stays faint and a little
+   smaller, since the song view reads best as the record and the title alone, and comes up while a finger is on one
+   of its buttons. It fades back 3 seconds after the last finger lifts. */
+.key-steps { display: flex; gap: 10px; align-items: center; justify-content: center; opacity: 0.3; scale: 0.86; transition: opacity 0.6s ease-in-out, scale 0.6s ease-in-out; }
+.key-steps.awake { opacity: 1; scale: 1; transition-duration: 0.15s; transition-timing-function: ease-out; }
+.key-steps[hidden] { display: none; }
+.key-step, .key-circle { position: relative; display: grid; place-items: center; flex: none; width: 58px; height: 58px; border-radius: 50%; corner-shape: round; background: var(--fill); color: var(--ink); touch-action: manipulation; -webkit-touch-callout: none; }
+.key-step .icon { width: 22px; height: 22px; }
+.key-step:disabled { color: color-mix(in srgb, var(--ink) 30%, transparent); }
+.key-step:active:not(:disabled), .key-circle.down { filter: brightness(0.95); }
+.key-circle.changed { background: var(--honey-tint); color: var(--honey-text); }
+/* The key's name stays in the middle of the circle, and the shift hangs off its top right like an exponent. */
+.key-face { position: relative; font-size: 18px; font-weight: 750; line-height: 1.2; }
+.key-face .raised { position: absolute; left: calc(100% + 1px); top: 0; font-size: 0.61em; font-weight: 850; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.key-lock { position: absolute; top: -2px; right: -2px; display: none; place-items: center; width: 18px; height: 18px; border-radius: 50%; corner-shape: round; background: linear-gradient(var(--red-tint), var(--red-tint)), var(--bg); color: var(--red-text); }
+.key-lock .icon { width: 8px; height: 8px; }
+.key-circle.locked .key-lock { display: grid; }
+.key-step.shake, .key-circle.shake { animation: key-shake 0.24s; }
+@keyframes key-shake { 25% { translate: 5px; } 58% { translate: -4px; } 100% { translate: 0; } }
 .stage.notes > :not(#sheet) { display: none; }
 #sheet { flex: 1; min-height: 0; width: 100%; border-radius: calc(16px * var(--rk, 1)); overflow: hidden; }
 

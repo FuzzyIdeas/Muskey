@@ -638,7 +638,8 @@
     const transcriptions = new Map();
     /** Lock Key, Lock Tempo and Lock Instruments on the Mac: the next songs get the key, the tempo or the instruments. */
     let keeps = { keepKey: false, keepTempo: false, keepInstruments: false };
-    const KEEPS = [["keep-key", "keepKey"], ["keep-tempo", "keepTempo"], ["keep-instruments", "keepInstruments"]];
+    /** Lock tempo and Lock instruments, which are buttons of their own. Lock key is a hold on the key under the title. */
+    const KEEPS = [["keep-tempo", "keepTempo"], ["keep-instruments", "keepInstruments"]];
     const keepsOf = (state) => ({ keepKey: Boolean(state?.keepKey), keepTempo: Boolean(state?.keepTempo), keepInstruments: Boolean(state?.keepInstruments) });
     let sheet = null;
     /** A change made here a moment ago, which the next answers about the Mac's state don't undo. */
@@ -2855,12 +2856,12 @@
         drawSaveAndNotes();
     }
 
-    /** The locks: Lock key beside the key, and Lock tempo and Lock instruments at the end of the Tempo and Instruments
-     *  heads. Each shows while what it locks is changed, which is when its reset button shows, or while it is on, so it
-     *  can be turned off with nothing changed. */
+    /** The locks: Lock key as a lock on the key under the title, and Lock tempo and Lock instruments at the end of the
+     *  Tempo and Instruments heads. Those two show while what they lock is changed, which is when the reset button
+     *  shows, or while they are on, so they can be turned off with nothing changed. */
     function drawKeeps() {
         for (const [id, name] of KEEPS) $(id).setAttribute("aria-pressed", String(keeps[name]));
-        $("keep-key").hidden = !(state?.key && (shift !== 0 || relative)) && !keeps.keepKey;
+        drawKeyRow();
         $("keep-tempo").hidden = $("speed-reset").hidden && !keeps.keepTempo;
         $("keep-instruments").hidden = $("play-all").hidden && !keeps.keepInstruments;
     }
@@ -3039,27 +3040,147 @@
                 { duration: FLIP_SPRING.duration, easing: FLIP_SPRING.easing, delay, fill: "backwards" },
             ).finished.then(() => card.style.removeProperty("z-index"), () => {});
         }
-        // The key that plays once it changed, after the song's key. The row stays empty while the song plays in its key.
-        const change = $("change-pill");
-        change.hidden = !key || (shift === 0 && !relative);
-        $("key-reset").hidden = shift === 0 && !relative;
+        // The key row under the title, with the lock on its key.
         drawKeeps();
-        change.classList.toggle("honey", Boolean(key) && (shift !== 0 || relative));
-        if (key && shift === 0 && !relative) change.replaceChildren(keyName(key));
-        else if (key) {
-            const content = document.createElement("span");
-            content.style.display = "inline-flex";
-            content.style.gap = "4px";
-            content.style.alignItems = "baseline";
-            content.append(keyName(key), " → ", keyName(heardOf(key, shift, relative)));
-            if (shift) {
-                const badge = document.createElement("span");
-                badge.className = "shift";
-                badge.textContent = shown(shift);
-                content.append(badge);
-            }
-            change.replaceChildren(content);
+    }
+
+    // MARK: Key row
+
+    /** Lock key moves the next songs to the key that plays, so it turns on only once the key changed, and off at any time. */
+    const canKeepKey = () => keeps.keepKey || Boolean(state?.key && (shift !== 0 || relative));
+
+    function toggleKeepKey() {
+        keeps = { ...keeps, keepKey: !keeps.keepKey };
+        drawKeeps();
+        live({ keepKey: keeps.keepKey });
+    }
+
+    /**
+     * The row under the title: Key down, the key that plays and Key up, as on the iPhone. The key turns honey once it
+     * changed, with the shift raised at the top right of its name, and a lock sits on its edge while Lock key is on.
+     */
+    function drawKeyRow() {
+        const key = original();
+        const changed = shift !== 0 || relative;
+        $("key-steps").hidden = !state?.title;
+        $("key-down").disabled = shift <= -12;
+        $("key-up").disabled = shift >= 12;
+        const circle = $("key-circle");
+        circle.classList.toggle("changed", changed);
+        circle.classList.toggle("locked", keeps.keepKey);
+        const heard = key ? heardOf(key, shift, relative) : null;
+        const raised = Boolean(heard) && shift !== 0;
+        // A long name with a long shift ("C♯m" and "−12") is smaller, so the shift fits inside the circle.
+        const length = heard ? tonic(heard).length + (heard.minor ? 1 : 0) + (raised ? shown(shift).length : 0) : 0;
+        const face = $("key-face");
+        face.style.fontSize = `${length <= 4 ? 18 : length === 5 ? 16 : 14}px`;
+        if (heard) {
+            face.replaceChildren(keyName(heard));
+            if (raised) face.append(Object.assign(document.createElement("span"), { className: "raised", textContent: shown(shift) }));
+        } else face.replaceChildren(shown(shift));
+        face.style.translate = "";
+        // In the next frame, since the song view that opens shows only after it was drawn, and has no widths before.
+        requestAnimationFrame(placeKeyShift);
+        const spoken = heard ? [longKeyName(heard), ...(shift ? [shown(shift)] : [])] : [`${shown(shift)} semitones`];
+        if (keeps.keepKey) spoken.push("Locked");
+        circle.setAttribute("aria-description", spoken.join(", "));
+    }
+
+    /** The key's name keeps the middle of the circle, unless the shift beside it would pass the edge: then it moves
+     *  left as far as the shift needs. Layout widths, since the faint row is scaled. */
+    function placeKeyShift() {
+        const face = $("key-face");
+        const shiftWidth = face.querySelector(".raised")?.offsetWidth ?? 0;
+        face.style.translate = "";
+        if (!shiftWidth) return;
+        const half = face.offsetWidth / 2, room = $("key-circle").offsetWidth / 2 - 3;
+        const over = half + 1 + shiftWidth - room;
+        if (over > 0) face.style.translate = `${-Math.min(over, room - half)}px`;
+    }
+
+    /**
+     * Key down and Key up step a semitone on a tap and an octave on a hold of 450 ms, and shake when the octave would
+     * go past an octave from the song's key. The key in the middle sets the song back to its key on a double tap, and
+     * turns Lock key on or off on a hold; a tap alone does nothing. The faint row comes up while a finger is on any of
+     * its buttons, and fades back 3 seconds after the last finger lifts.
+     */
+    function keyRowGestures() {
+        const row = $("key-steps");
+        let sleep = 0;
+        const touched = (down) => {
+            clearTimeout(sleep);
+            if (down) row.classList.add("awake");
+            else sleep = setTimeout(() => row.classList.remove("awake"), 3000);
+        };
+        const shake = (element) => {
+            element.classList.remove("shake");
+            void element.offsetWidth;
+            element.classList.add("shake");
+        };
+        // Runs `hold` once a finger stays down 450 ms. The returned function says, on the click after the lift, whether
+        // the press was a hold, so the click doesn't also step or count as a tap.
+        const presses = (button, hold) => {
+            let timer = 0;
+            let held = false;
+            let down = false;
+            button.addEventListener("pointerdown", (event) => {
+                if (!event.isPrimary) return;
+                down = true;
+                held = false;
+                touched(true);
+                clearTimeout(timer);
+                timer = setTimeout(() => {
+                    held = true;
+                    hold();
+                }, 450);
+            });
+            const end = () => {
+                clearTimeout(timer);
+                if (!down) return;
+                down = false;
+                touched(false);
+            };
+            for (const type of ["pointerup", "pointercancel", "pointerleave"]) button.addEventListener(type, end);
+            button.addEventListener("contextmenu", (event) => event.preventDefault());
+            return () => {
+                const was = held;
+                held = false;
+                return was;
+            };
+        };
+        for (const [id, direction] of [["key-down", -1], ["key-up", 1]]) {
+            const button = $(id);
+            const wasHeld = presses(button, () => {
+                if (Math.abs(shift + 12 * direction) > 12) return shake(button);
+                navigator.vibrate?.(10);
+                setKey(shift + 12 * direction, relative);
+            });
+            button.addEventListener("click", () => {
+                if (!wasHeld()) setKey(shift + direction, relative);
+            });
         }
+        const circle = $("key-circle");
+        // The lift of a hold and a quick tap after it can read as two taps, so taps within a second of a hold don't count.
+        let heldAt = -Infinity;
+        let lastTap = -Infinity;
+        const wasHeld = presses(circle, () => {
+            heldAt = performance.now();
+            if (!canKeepKey()) return shake(circle);
+            navigator.vibrate?.(10);
+            toggleKeepKey();
+        });
+        circle.addEventListener("pointerdown", () => circle.classList.add("down"));
+        for (const type of ["pointerup", "pointercancel", "pointerleave"]) circle.addEventListener(type, () => circle.classList.remove("down"));
+        circle.addEventListener("click", (event) => {
+            if (wasHeld()) return;
+            const now = performance.now();
+            // Enter or Space, which a screen reader sends too, resets at once.
+            const reset = event.detail === 0 || (now - lastTap < 350 && now - heldAt > 1000);
+            lastTap = reset ? -Infinity : now;
+            if (!reset || (shift === 0 && !relative)) return;
+            navigator.vibrate?.(10);
+            setKey(0, false);
+        });
     }
 
     /**
@@ -3135,7 +3256,7 @@
         });
     }
 
-    /** The key's menu, under a long press on the ring or on the key pill. */
+    /** The key's menu, under a long press on the ring. */
     let keyMenu = null;
 
     /** "A minor", as a menu row writes a key under its name. */
@@ -3279,8 +3400,8 @@
                 keyMenuItem("arrow.down", "Octave down", null, Math.abs(shift - 12) <= 12, () => setKey(shift - 12, relative)),
             );
             if (key) rows.push(keyMenuItem("arrow.left.arrow.right", "Relative key", longKeyName(relativeOf(heardOf(key, shift, relative))), true, () => setKey(shift, !relative)));
-            // The next songs are moved to the key that plays, as the Lock key pill beside the key does.
-            const lock = keyMenuItem("lock.fill", "Lock key", null, !$("keep-key").hidden, () => $("keep-key").click());
+            // The next songs are moved to the key that plays, as a hold on the key under the title does.
+            const lock = keyMenuItem("lock.fill", "Lock key", null, canKeepKey(), toggleKeepKey);
             lock.setAttribute("role", "menuitemcheckbox");
             lock.setAttribute("aria-checked", String(keeps.keepKey));
             const check = icon("checkmark");
@@ -9439,8 +9560,8 @@
     tempoSlider();
     dockHandle();
     ringGestures();
+    keyRowGestures();
     $("speed-reset").onclick = () => setSpeed(1);
-    $("key-reset").onclick = () => setKey(0, false);
     // The Mac applies the kept key, tempo and instruments to every song that starts after this one.
     for (const [id, name] of KEEPS) {
         $(id).onclick = () => {
