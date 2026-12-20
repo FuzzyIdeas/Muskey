@@ -53,12 +53,23 @@ final class TVPlayer {
     /// The song is meant to be heard, also while it loads, until a pause from the iPhone or the TV.
     private var wantsPlaying = false
     var paused: Bool { !wantsPlaying }
+    /// The songs that the TV plays one after another when it plays an album from its library, and the place of the one
+    /// that plays. Empty while an iPhone hands the songs over, since the iPhone then plays the next song itself.
+    private(set) var queue: [Song] = []
+    private(set) var queueIndex = 0
+    /// The album of the library that the queue plays.
+    private(set) var queueAlbumID: String?
+    /// Goes up when a person starts a song, from the library or from an iPhone, which shows Now Playing. The next song
+    /// of the queue doesn't count, so it doesn't take Now Playing over the library.
+    private(set) var starts = 0
 
     /// Called after each change that the iPhone should hear about at once.
     @ObservationIgnored var onChange: (() -> Void)?
 
     @ObservationIgnored private let engine = TVEngine()
-    @ObservationIgnored private let macs = TVMacs()
+    @ObservationIgnored private let macs: TVMacs
+    /// The library that the queue's songs and covers come from.
+    @ObservationIgnored weak var library: TVLibrary?
     @ObservationIgnored private let analysis = TVLevelAnalysis()
     @ObservationIgnored private var load: Task<Void, Never>?
     @ObservationIgnored private var clock: Timer?
@@ -72,7 +83,8 @@ final class TVPlayer {
     @ObservationIgnored private var prefetchedAt = Date.distantPast
     @ObservationIgnored private var waveTask: Task<Void, Never>?
 
-    init() {
+    init(macs: TVMacs) {
+        self.macs = macs
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
         } catch {
@@ -93,10 +105,16 @@ final class TVPlayer {
     // MARK: Commands from the iPhone
 
     func play(_ request: TVHandoff.Play) {
+        endQueue()
+        starts += 1
+        begin(request, cover: request.song.cover.flatMap(UIImage.init(data:)))
+    }
+
+    private func begin(_ request: TVHandoff.Play, cover: UIImage?) {
         load?.cancel()
         macs.keep(request.mac)
         song = request.song
-        cover = request.song.cover.flatMap(UIImage.init(data:))
+        self.cover = cover
         macName = request.mac.name
         duration = request.song.duration
         position = max(0, request.position)
@@ -218,6 +236,7 @@ final class TVPlayer {
 
     /// Back to waiting for an iPhone.
     func stop() {
+        endQueue()
         load?.cancel()
         load = nil
         lyrics = nil
@@ -264,6 +283,12 @@ final class TVPlayer {
     // MARK: Loading
 
     private func open(_ request: TVHandoff.Play) async {
+        if request.song.entry.hasPrefix(TVPlayer.mockEntry) {
+            // A song of `--mock-library`, which plays the mock song.
+            phase = .loading
+            guard let url = await Task.detached(priority: .userInitiated, operation: { TVMockSong.make() }).value, !Task.isCancelled else { return }
+            return await start(url)
+        }
         guard let route = await macs.route(for: request.mac, hint: request.base) else {
             if !Task.isCancelled { fail(.macUnreachable) }
             return
@@ -378,6 +403,11 @@ final class TVPlayer {
     // MARK: Player events
 
     private func reachedEnd() {
+        // The TV plays the album's next song by itself.
+        if queueIndex + 1 < queue.count {
+            wantsPlaying = true
+            return playQueued(at: queueIndex + 1)
+        }
         if Self.mock != nil {
             // The mock song plays again from the start, for screenshots that take a while.
             engine.seek(to: 0)
@@ -423,6 +453,84 @@ final class TVPlayer {
     }
 
     private func changed() { onChange?() }
+
+    // MARK: Queue
+
+    /// The id that the songs of `--mock-library` start with.
+    nonisolated static let mockEntry = "mock|"
+
+    /// Plays an album of the library from one of its songs, and the songs after it one after another, also on the
+    /// Top Shelf's links. False when the library doesn't have the album, or shows another Mac.
+    @discardableResult
+    func playAlbum(macID: String, albumID: String, from index: Int = 0) -> Bool {
+        guard let library, library.mac?.id == macID, let album = library.album(id: albumID) else { return false }
+        play(album, from: index)
+        return true
+    }
+
+    /// Plays an album from the song at `index`, and its next songs after it.
+    func play(_ album: Album, from index: Int = 0) {
+        guard !album.songs.isEmpty else { return }
+        queue = album.songs
+        queueAlbumID = album.id
+        wantsPlaying = true
+        starts += 1
+        playQueued(at: min(max(index, 0), album.songs.count - 1))
+    }
+
+    /// The album's next song. False at its last song, and while an iPhone plays the songs.
+    @discardableResult
+    func nextSong() -> Bool {
+        guard queueIndex + 1 < queue.count else { return false }
+        playQueued(at: queueIndex + 1)
+        return true
+    }
+
+    /// The album's song before, or the start of the song that plays after its first seconds, as players do. False while
+    /// an iPhone plays the songs.
+    @discardableResult
+    func previousSong() -> Bool {
+        guard !queue.isEmpty else { return false }
+        if queueIndex == 0 || currentPosition > 3 {
+            control(.seek, seconds: 0)
+        } else {
+            playQueued(at: queueIndex - 1)
+        }
+        return true
+    }
+
+    /// The songs after the one that plays come in a random order. False with fewer than two of them.
+    @discardableResult
+    func shuffle() -> Bool {
+        guard queue.count - queueIndex > 2 else { return false }
+        queue = Array(queue[...queueIndex]) + queue[(queueIndex + 1)...].shuffled()
+        return true
+    }
+
+    private func playQueued(at index: Int) {
+        guard let library, let mac = library.mac, queue.indices.contains(index) else { return }
+        let next = queue[index]
+        let handed = next.macID == TVMockLibrary.macID ? TVMockLibrary.handoff(next) : library.handoff(next)
+        guard let handed else { return }
+        queueIndex = index
+        let request = TVHandoff.Play(mac: mac, base: nil, song: handed, position: 0, playing: true, changes: nil)
+        begin(request, cover: library.artwork.cached(next))
+        if let albumID = queueAlbumID { library.countPlay(of: albumID) }
+        guard cover == nil else { return }
+        let entry = handed.entry
+        Task { [weak self, artwork = library.artwork] in
+            let image = await artwork.image(for: next)
+            guard let self, self.song?.entry == entry, let image else { return }
+            self.cover = image
+            self.updateNowPlaying()
+        }
+    }
+
+    private func endQueue() {
+        queue = []
+        queueIndex = 0
+        queueAlbumID = nil
+    }
 
     // MARK: Waveform
 

@@ -1,13 +1,15 @@
 import Foundation
+import Observation
 
 /// The Macs that iPhones handed to this TV, with their pairing keys in the Keychain (MacKeychain), as the iPhone keeps
 /// its own. Only the last route that answered is kept apart, for a minute, so the next song doesn't ask the Mac again.
-@MainActor
+/// The library shows the albums of the first one, which an iPhone handed over last.
+@MainActor @Observable
 final class TVMacs {
-    private let defaults = UserDefaults.standard
+    @ObservationIgnored private let defaults = UserDefaults.standard
     private(set) var macs: [MacInfo] = []
-    private var routes: [String: (route: MacRoute, at: Date)] = [:]
-    private let session: URLSession
+    @ObservationIgnored private var routes: [String: (route: MacRoute, at: Date)] = [:]
+    @ObservationIgnored private let session: URLSession
 
     private struct Stored: Codable {
         var id: String
@@ -23,13 +25,17 @@ final class TVMacs {
         configuration.waitsForConnectivity = false
         session = URLSession(configuration: configuration)
         let stored = defaults.data(forKey: "macs").flatMap { try? JSONDecoder().decode([Stored].self, from: $0) } ?? []
-        macs = stored.compactMap { mac in
+        // `--mock-no-mac` shows the TV as it is before an iPhone shares a Mac with it.
+        guard !ProcessInfo.processInfo.arguments.contains("--mock-no-mac") else { return }
+        macs = stored.filter { $0.id != TVMockLibrary.macID }.compactMap { mac in
             MacKeychain.get(mac.id).map { MacInfo(id: mac.id, name: mac.name, addresses: mac.addresses, port: mac.port, key: $0, https: mac.https) }
         }
     }
 
-    /// Keeps the Mac that an iPhone handed over, in place of an older pairing of the same Mac.
+    /// Keeps the Mac that an iPhone handed over, in place of an older pairing of the same Mac. The made-up Mac of
+    /// `--mock-library` is never kept.
     func keep(_ mac: MacInfo) {
+        guard mac.id != TVMockLibrary.macID else { return }
         if let old = macs.first(where: { $0.id == mac.id }), old == mac { return }
         if macs.first(where: { $0.id == mac.id })?.key != mac.key { routes[mac.id] = nil }
         macs.removeAll { $0.id == mac.id }

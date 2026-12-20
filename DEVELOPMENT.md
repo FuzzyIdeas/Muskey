@@ -337,7 +337,7 @@ The page reports what goes wrong on the phone to `/api/log`, which writes it int
 
 #### Apple TV
 
-Muskey for Apple TV plays a song that an iPhone or iPad hands to it, from the Mac that has the song, and the iPhone stays its remote. The Output menu of the iPhone's Now Playing lists the Apple TVs that the current Mac is paired with (`GET /api/tv`), for a song of the Mac's folders and for a song of the iPhone's Muskey folder that the Mac lists too. The web remote has no TV in its Output menu, since a page can't reach a TV on the network.
+Muskey for Apple TV plays the albums of a Mac without an iPhone, once an iPhone or iPad has shared that Mac with it. It also plays a song that an iPhone or iPad hands to it, from the Mac that has the song, and the iPhone stays its remote. The Output menu of the iPhone's Now Playing lists the Apple TVs that the current Mac is paired with (`GET /api/tv`), for a song of the Mac's folders and for a song of the iPhone's Muskey folder that the Mac lists too. The web remote has no TV in its Output menu, since a page can't reach a TV on the network.
 
 When a TV is picked and isn't connected yet, the iPhone asks the Mac to open Muskey on it (`POST /api/tv/open`, through the Companion protocol), since no public API on an iPhone opens an app on a TV. While Muskey runs on the TV, it advertises `_muskey-tv._tcp` on the network. The iPhone looks for that service while the Mac opens the app, and gives up after 12 seconds with a red pill on Now Playing.
 
@@ -354,7 +354,25 @@ The backdrop behind the record is one of nine looks in `TVBackdrop.metal`, numbe
 
 While the iPhone shows the lyrics of the song that plays on the TV, it sends their lines to the TV (`TVHandoff.Lyrics`), again whenever they change, and lines with no words once it hides them. The lyrics take the record's place on the TV, in large lines that scroll with the song, with the iPhone's look (`LyricsLook.swift`): the line sung now in honey, and the others dimmer and softer the further they are from it. A play hides them until the iPhone sends the next song's lines. With `--mock-now-playing`, the flag `--mock-lyrics` shows made-up lyrics that scroll with the mock song.
 
-The Siri Remote works together with the iPhone (`TVRemote.swift`): Play/Pause and a click in the middle of the touch surface play or pause, a click on its left or right seeks 10 seconds back or forward, and a swipe scrubs through the song and seeks there once the finger lifts. A swipe across the whole touch surface covers half of the song, from 30 seconds to 3 minutes. The recognizers sit on the window, since nothing on the screen takes focus, and every change reaches the iPhone in the next report.
+The Siri Remote works together with the iPhone on Now Playing (`TVRemote.swift`): Play/Pause and a click in the middle of the touch surface play or pause, a click on its left or right seeks 10 seconds back or forward, and a swipe scrubs through the song and seeks there once the finger lifts. A swipe across the whole touch surface covers half of the song, from 30 seconds to 3 minutes. The recognizers sit on the window while Now Playing shows, since nothing on it takes focus, and every change reaches the iPhone in the next report.
+
+##### The library on the TV
+
+The TV keeps the Mac of every play that an iPhone hands over (`TVMacs`, which the player and the library share) and shows the albums of the first one (`TVLibrary`). It reads `GET /api/library` with the pairing key in its header, and keeps the listing in its caches, so the albums show at launch before the Mac answers. The songs are grouped into albums by the iPhone's code (`AlbumGrouping`, `AlbumShelves`), in Smart order by default, drawn from the plays of each album on this TV. The covers come from `GET /api/albumcover` through the iPhone's `ArtworkStore`, which reads covers from a `CoverSources` (the iPhone's is `PhoneCoverSources`), and the shared views find the store through the `\.covers` environment value (`CoverSupply.swift`). Without a Mac, the TV shows "Waiting for a Mac".
+
+The albums show in the iPhone's vinyl cabinet, laid out as a row across the screen (`TVFlow.swift`). The TV target compiles the iPhone's files for it: `SleeveFlowParts.swift` holds the layout, the motion model, the stage with the records, the caption and the shadows, and `SongsSleeve.swift` the sleeve. The back of the turned cover lists the tracks in rows sized for the TV (`TVCoverBack`).
+
+The Siri Remote on the library (`TVFlowRemote.swift`):
+
+- A swipe left or right riffles with momentum, and a click on the left or right steps one album.
+- A turn of the finger around the clickpad's ring steps one album for every twelfth of a turn, through the Game Controller framework. The simulator has no clickpad, so this works on a real Siri Remote only.
+- A swipe up or a click turns the front cover over to its tracks. The clicks up and down move through them, a click plays the highlighted track and the album after it, and a swipe down or Back turns the cover back.
+- Back on the flow leaves the app. A click down reaches the order under the flow, and a Now Playing button while a song is loaded.
+- Back on Now Playing comes back to the library while the music plays on, with the playing album in front.
+
+The TV's queue is in `TVPlayer`: `playAlbum(macID:albumID:from:)` plays an album of the library from one of its songs, and `play(_:from:)` plays an `Album`. The calls `nextSong()`, `previousSong()` and `shuffle()` move through the queue or shuffle the songs after the one that plays, and the next song plays when one ends. A play from an iPhone clears the queue, so the iPhone still plays its next song itself.
+
+With `--mock-library`, the TV shows 24 made-up albums with drawn covers, which play the mock song. With it, `--mock-front=5` stands the flow on an album, `--mock-flow-at=7.4` holds it between two sleeves, `--mock-flipped` turns the front cover over with its third track highlighted, `--mock-sort-row` moves the focus to the order, `--mock-play` plays the front album, and `--mock-back=4` comes back to the library from Now Playing after 4 seconds. These flags work on a real Mac's albums too. With `--mock-no-mac`, the TV ignores its Macs and shows the waiting screen.
 
 The TV's layered icon and its Top Shelf images are drawn by `iOS/Scripts/tv-art.swift` into `iOS/TV/Assets.xcassets` (run it with `swift iOS/Scripts/tv-art.swift iOS/TV/Assets.xcassets`). An Icon Composer document has no shape for the TV's icons of 5:3, so the script redraws the iPhone icon in three layers: the red background, the record, and the tonearm in front of it. The Top Shelf shows the same record in muted colours on the app's dark background.
 

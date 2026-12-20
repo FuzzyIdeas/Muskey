@@ -1,55 +1,93 @@
 import SwiftUI
 
-/// The TV's one screen: the song that plays, or the wait for an iPhone to hand one over.
+/// The TV's screens: the library of the Mac that an iPhone shared with it, Now Playing, or the wait for an iPhone to
+/// share a Mac.
 struct TVRootView: View {
     @Environment(TVPlayer.self) private var player
+    @Environment(TVLibrary.self) private var library
+    @Environment(TVMacs.self) private var macs
+    /// Now Playing covers the library. A song that a person starts shows it, and the Back button hides it again.
+    @State private var nowPlaying = false
+
+    private enum Screen: Equatable { case library, nowPlaying, waiting }
+
+    private var screen: Screen {
+        if player.song != nil, nowPlaying || macs.macs.isEmpty && !TVMockLibrary.enabled { return .nowPlaying }
+        return macs.macs.isEmpty && !TVMockLibrary.enabled ? .waiting : .library
+    }
 
     var body: some View {
+        let screen = screen
         ZStack {
-            if let song = player.song {
-                TVNowPlaying(song: song)
+            switch screen {
+            case .nowPlaying:
+                if let song = player.song {
+                    TVNowPlaying(song: song)
+                        .transition(.opacity)
+                        .focusable()
+                        .focusEffectDisabled()
+                        .onPlayPauseCommand { player.togglePlay() }
+                        // Back to the albums, while the music plays on.
+                        .onExitCommand(perform: macs.macs.isEmpty && !TVMockLibrary.enabled ? nil : { nowPlaying = false })
+                        .background {
+                            TVRemoteGestures(skip: { player.skip(by: $0) }, select: { player.togglePlay() }, scrub: { player.scrub($0) })
+                        }
+                }
+            case .library:
+                TVLibraryScreen { nowPlaying = true }
                     .transition(.opacity)
-            } else {
+            case .waiting:
                 TVWaiting()
                     .transition(.opacity)
+                    .focusable()
+                    .focusEffectDisabled()
             }
         }
         .animation(.easeInOut(duration: 0.4), value: player.song?.entry)
+        .animation(.easeInOut(duration: 0.4), value: screen)
         // The waiting screen is only as big as its text, and the backdrop takes the size of the view that it sits behind.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Under the waiting screen too, so the colours don't fade out and in again between songs. It sits in the
-        // background of the screens to learn where Now Playing puts the record.
+        // background of the screens to learn where Now Playing puts the record. The library has the plain background
+        // of the iPhone's songs face behind its sleeves.
         .backgroundPreferenceValue(TVRecordFrame.self) { anchor in
             GeometryReader { box in
                 TVBackdrop(record: anchor.map { box[$0] })
             }
             .ignoresSafeArea()
             .allowsHitTesting(false)
+            .opacity(screen == .library ? 0 : 1)
         }
         .background(Theme.background.ignoresSafeArea())
-        // Nothing on the screen takes focus, so the screen itself takes the Siri Remote's play and pause.
-        .focusable()
-        .focusEffectDisabled()
-        .onPlayPauseCommand { player.togglePlay() }
-        .background {
-            TVRemoteGestures(skip: { player.skip(by: $0) }, select: { player.togglePlay() }, scrub: { player.scrub($0) })
+        .onChange(of: player.starts) { nowPlaying = true }
+        .onChange(of: macs.macs.first?.id, initial: true) { library.refresh() }
+        .task {
+            guard let seconds = TVMockLibrary.argument("--mock-back").flatMap(Double.init) else { return }
+            try? await Task.sleep(for: .seconds(seconds))
+            nowPlaying = false
         }
     }
 }
 
+/// No Mac was shared with this TV yet. An iPhone or iPad that picks the TV in its Output menu shares its Mac with it.
 struct TVWaiting: View {
     var body: some View {
         VStack(spacing: 32) {
-            Image(systemName: "iphone")
+            Image(systemName: "macbook.and.iphone")
                 .font(.system(size: 120, weight: .light))
                 .foregroundStyle(Theme.muted)
-            Text("Waiting for an iPhone or iPad")
+            Text("Waiting for a Mac")
                 .font(Theme.font(56, .bold))
                 .foregroundStyle(Theme.ink)
             Text("Pick this Apple TV in the Output menu of Muskey on an iPhone or iPad")
                 .font(Theme.font(32, .medium))
                 .foregroundStyle(Theme.muted)
                 .multilineTextAlignment(.center)
+            Text("The iPhone shares its pairing with the Mac. From then on, the Apple TV plays the Mac's albums without the iPhone.")
+                .font(Theme.font(26, .medium))
+                .foregroundStyle(Theme.muted.opacity(0.8))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 1100)
         }
         .padding(120)
     }

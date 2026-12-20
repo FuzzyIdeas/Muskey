@@ -403,7 +403,55 @@ targets:
       # The Mac's playlist albums, which the Top Shelf lists, and the black bars cropped off the covers that it shows.
       - path: ../Shared/PlaylistSyncState.swift
         group: TV/Shared
+      # The library of the paired Mac as the iPhone shows it: its songs, albums, orders and covers.
+      - path: App/Model/Song.swift
+        group: TV/Shared
+      - path: App/Model/AlbumGrouping.swift
+        group: TV/Shared
+      - path: App/Model/AlbumOrder.swift
+        group: TV/Shared
+      - path: App/Model/Artwork.swift
+        group: TV/Shared
+      - path: App/Mac/MacLibraryWire.swift
+        group: TV/Shared
+      - path: ../Sources/SmartOrder.swift
+        group: TV/Shared
+      - path: ../Sources/SmartShuffle.swift
+        group: TV/Shared
+      - path: ../Sources/AlbumShelves.swift
+        group: TV/Shared
+      - path: ../Sources/SourceLinks.swift
+        group: TV/Shared
+      - path: App/Model/SongShelves.swift
+        group: TV/Shared
       - path: ../Sources/CoverTrim.swift
+        group: TV/Shared
+      # The vinyl cabinet of the iPhone: its motion, layout, sleeves, records, titles and the cover turned to its tracks.
+      - path: ../Sources/SleeveFlow.swift
+        group: TV/Shared
+      - path: ../Sources/SleeveStyles.swift
+        group: TV/Shared
+      - path: ../Sources/SleeveStyleDrawing.swift
+        group: TV/Shared
+      - path: App/UI/Songs/SleeveFlowParts.swift
+        group: TV/Shared
+      - path: App/UI/Songs/SleeveFlowStacks.swift
+        group: TV/Shared
+      - path: App/UI/Songs/SleeveFlowMeter.swift
+        group: TV/Shared
+      - path: App/UI/Songs/SleeveSheen.swift
+        group: TV/Shared
+      - path: App/UI/Songs/SongsSleeve.swift
+        group: TV/Shared
+      - path: App/UI/Songs/SongsPieces.swift
+        group: TV/Shared
+      - path: App/UI/Songs/CoverSupply.swift
+        group: TV/Shared
+      - path: App/UI/Common/Haptics.swift
+        group: TV/Shared
+      - path: App/UI/Common/Components.swift
+        group: TV/Shared
+      - path: App/UI/Common/CoverColors.swift
         group: TV/Shared
     settings:
       base:
