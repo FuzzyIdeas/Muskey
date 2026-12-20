@@ -60,6 +60,8 @@ final class TVPlayer {
     private(set) var queueIndex = 0
     /// The album of the library that the queue plays.
     private(set) var queueAlbumID: String?
+    /// Shuffle on the TV put the songs after the one that plays in a random order.
+    private(set) var queueShuffled = false
     /// Goes up when a person starts a song, from the library or from an iPhone, which shows Now Playing. The next song
     /// of the queue doesn't count, so it doesn't take Now Playing over the library.
     private(set) var starts = 0
@@ -70,8 +72,9 @@ final class TVPlayer {
     var locks = TVHandoff.Locks()
     /// The key that Lock key keeps, for the next song whose own key is known.
     @ObservationIgnored var keptKey: MusicKey?
-    /// The songs around this one, from the iPhone that drives the TV.
-    var queue = TVHandoff.Queue()
+    /// The songs around this one, from the iPhone that drives the TV. The TV's own queue counts instead while it plays an
+    /// album of its library (`songsAround`).
+    var phoneQueue = TVHandoff.Queue()
     /// The lyrics take the record's place: the iPhone shows them, or Lyrics was picked on the TV. It lasts from song to
     /// song.
     var lyricsShown = false
@@ -508,37 +511,56 @@ final class TVPlayer {
         guard !album.songs.isEmpty else { return }
         queue = album.songs
         queueAlbumID = album.id
+        queueShuffled = false
         wantsPlaying = true
         starts += 1
         playQueued(at: min(max(index, 0), album.songs.count - 1))
     }
 
-    /// The album's next song. False at its last song, and while an iPhone plays the songs.
+    /// The songs around the one that plays, for Previous, Next and Shuffle on the Siri Remote: the TV's queue while it
+    /// plays an album of its library, else the list of the iPhone that drives the TV.
+    var songsAround: TVHandoff.Queue {
+        guard !queue.isEmpty else { return phoneQueue }
+        return TVHandoff.Queue(hasPrevious: queueIndex > 0, hasNext: queueIndex + 1 < queue.count, canShuffle: queue.count - queueIndex > 2,
+                               shuffled: queueShuffled)
+    }
+
+    /// The next song: the album's next one, or the iPhone's next one while an iPhone plays the songs. False at the last
+    /// song.
     @discardableResult
     func nextSong() -> Bool {
-        guard queueIndex + 1 < queue.count else { return false }
-        playQueued(at: queueIndex + 1)
+        guard song != nil, songsAround.hasNext else { return false }
+        if queue.isEmpty { onRequest?(.next) } else { playQueued(at: queueIndex + 1) }
         return true
     }
 
-    /// The album's song before, or the start of the song that plays after its first seconds, as players do. False while
-    /// an iPhone plays the songs.
+    /// The song before. With `restart`, a song that played for more than 3 seconds, or the first song, starts over
+    /// instead, as the Previous button of every player does. A swipe on the record goes to the song before and does
+    /// nothing on the first one, as on the iPhone.
     @discardableResult
-    func previousSong() -> Bool {
-        guard !queue.isEmpty else { return false }
-        if queueIndex == 0 || currentPosition > 3 {
+    func previousSong(restart: Bool = true) -> Bool {
+        guard song != nil else { return false }
+        let hasPrevious = songsAround.hasPrevious
+        if restart, heardTime > 3 || !hasPrevious {
             control(.seek, seconds: 0)
-        } else {
-            playQueued(at: queueIndex - 1)
+            return true
         }
+        guard hasPrevious else { return false }
+        if queue.isEmpty { onRequest?(.previous) } else { playQueued(at: queueIndex - 1) }
         return true
     }
 
-    /// The songs after the one that plays come in a random order. False with fewer than two of them.
+    /// The songs after the one that plays come in a random order, on the TV or on the iPhone that drives it. False with
+    /// fewer than two of them.
     @discardableResult
     func shuffle() -> Bool {
-        guard queue.count - queueIndex > 2 else { return false }
-        queue = Array(queue[...queueIndex]) + queue[(queueIndex + 1)...].shuffled()
+        guard song != nil, songsAround.canShuffle else { return false }
+        if queue.isEmpty {
+            onRequest?(.shuffle)
+        } else {
+            queue = Array(queue[...queueIndex]) + queue[(queueIndex + 1)...].shuffled()
+            queueShuffled = true
+        }
         return true
     }
 
@@ -564,6 +586,7 @@ final class TVPlayer {
         queue = []
         queueIndex = 0
         queueAlbumID = nil
+        queueShuffled = false
     }
 
     // MARK: Waveform

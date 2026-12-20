@@ -292,7 +292,7 @@ struct TVNowPlaying: View {
 
     /// The record follows a sideways swipe, a little, and only a little more towards a side without a song.
     private func slideRecord(_ x: CGFloat) {
-        let available = x < 0 ? player.queue.hasNext : player.queue.hasPrevious
+        let available = x < 0 ? player.songsAround.hasNext : player.songsAround.hasPrevious
         remote.recordSlide = x * (available ? 0.45 : 0.12)
     }
 
@@ -300,7 +300,7 @@ struct TVNowPlaying: View {
     /// the iPhone's record, and the record flies off that way. Otherwise it springs back.
     private func releaseRecord(_ x: CGFloat, speed: CGFloat) {
         let forward = x < 0
-        let available = forward ? player.queue.hasNext : player.queue.hasPrevious
+        let available = forward ? player.songsAround.hasNext : player.songsAround.hasPrevious
         let flicked = forward ? speed < -1400 : speed > 1400
         guard available, abs(x) > 60, abs(x) > 480 || flicked else {
             withAnimation(.spring(duration: 0.35, bounce: 0.2)) { remote.recordSlide = 0 }

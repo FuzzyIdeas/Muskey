@@ -34,14 +34,14 @@ struct TVControlStrip: View {
             control(.previous, "Previous song", action: { player.previousSong(restart: true) }) {
                 RoundGlyph(systemImage: "backward.end")
             }
-            control(.next, "Next song", action: player.nextSong) {
+            control(.next, "Next song", action: { player.nextSong() }) {
                 RoundGlyph(systemImage: "forward.end")
             }
-            .disabled(!player.queue.hasNext)
-            control(.shuffle, "Shuffle", action: player.shuffle) {
-                RoundGlyph(systemImage: "shuffle", lit: player.queue.shuffled)
+            .disabled(!player.songsAround.hasNext)
+            control(.shuffle, "Shuffle", action: { player.shuffle() }) {
+                RoundGlyph(systemImage: "shuffle", lit: player.songsAround.shuffled)
             }
-            .disabled(!player.queue.canShuffle)
+            .disabled(!player.songsAround.canShuffle)
             Spacer().frame(width: 24)
             control(.lyrics, "Lyrics", action: player.toggleLyrics) {
                 RoundGlyph(systemImage: "quote.bubble", lit: player.lyricsShown)

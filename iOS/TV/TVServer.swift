@@ -88,7 +88,7 @@ final class TVServer {
             guard let self, self.channel === channel else { return }
             self.channel = nil
             // Without the iPhone, the TV has no songs before or after this one.
-            player.queue = TVHandoff.Queue()
+            player.phoneQueue = TVHandoff.Queue()
         }
         self.channel = channel
         channel.start()
@@ -108,7 +108,7 @@ final class TVServer {
         if message.retryStems == true { player.retryStems() }
         if let lyrics = message.lyrics { player.showLyrics(lyrics) }
         if let locks = message.locks { player.adoptLocks(locks) }
-        if let queue = message.queue { player.queue = queue }
+        if let queue = message.queue { player.phoneQueue = queue }
     }
 
     private func report() {
