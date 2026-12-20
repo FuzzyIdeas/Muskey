@@ -84,22 +84,26 @@ final class PlayerRecordTests: PlayerFaceTestCase {
         waitFor(timeout: 1.5) { record.label == "Pause" }
     }
 
-    /// A long press shuffles the album from the song that plays, which plays on at the top of the new order, and turns
-    /// the disc over to show that order. Repeat song stays on the long press of Loop.
-    func testLongPressOnRecordShufflesAndShowsTheNewOrder() {
+    /// A long press shuffles the album from the song that plays and then plays the first song of the new order, like
+    /// shaking an iPod, while the disc keeps showing the record. The song that played leads the order, so Previous goes
+    /// back to it. Repeat song stays on the long press of Loop.
+    func testLongPressOnRecordShufflesAndPlaysAnotherSong() {
         launch()
         let record = element("record")
         waitFor { self.element("title").label.contains("Paper Lanterns") }
-        record.press(forDuration: 0.8)
-        XCTAssertTrue(element("tracks").appears(within: 3))
-        waitFor { self.value("shuffle") == "Shuffled" }
-        let playing = element("track-Paper Lanterns")
-        XCTAssertTrue(playing.isSelected)
-        for other in ["Salt and Cedar", "Northbound", "Glass Orchard"] {
-            XCTAssertLessThan(playing.frame.minY, element("track-\(other)").frame.minY, "\(other) comes after the song that plays")
+        record.press(forDuration: 0.6)
+        // With SONGS_SHOTS set, the Shuffling glyph over the record, before the record flies off.
+        if let dir = ProcessInfo.processInfo.environment["SONGS_SHOTS"] {
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("shuffling.png"))
         }
-        XCTAssertTrue(element("title").label.contains("Paper Lanterns"), "the song plays on")
+        waitFor(timeout: 4) { !self.element("title").label.contains("Paper Lanterns") }
+        XCTAssertFalse(element("tracks").exists, "the disc keeps showing the record")
         XCTAssertNotEqual(value("record"), "Repeat song")
+        drag(element("record"), by: CGVector(dx: 0, dy: -200))
+        XCTAssertTrue(element("tracks").appears(within: 3))
+        XCTAssertEqual(value("shuffle"), "Shuffled")
+        XCTAssertEqual(trackOrder().first, "Paper Lanterns", "the song that played leads the new order")
     }
 
     /// A slide down brings the lyrics onto the disc, and the page stays where it is: UI tests list the elements of a

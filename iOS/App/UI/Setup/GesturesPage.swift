@@ -65,7 +65,7 @@ struct GestureGroup: Identifiable {
             GestureLine("Double tap on the left side", "Previous song"),
             GestureLine("Double tap on the right side", "Next song"),
             GestureLine("Double tap on the top, bottom or middle", "Start over"),
-            GestureLine("Long press", "Shuffle the track list", "only while the song plays from an album or a list"),
+            GestureLine("Long press", "Shuffle and play another song", "only while the song plays from an album or a list"),
             GestureLine("Slide down", "Show the lyrics"),
             GestureLine("Slide up", "Show the track list", "only while the song plays from an album or a list"),
             GestureLine("Slide left", "Next song"),

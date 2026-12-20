@@ -7,8 +7,9 @@ import UIKit
 ///
 /// A tap plays or pauses as soon as the finger lifts. A second tap soon after it acts as soon as it presses, by where
 /// it lands: on the left half it plays the previous song, on the right half the next one, each with its glyph, and on
-/// the label in the middle it starts the song over calmly. A long press shuffles the track list from the song that
-/// plays, and turns the disc over to show the new order.
+/// the label in the middle it starts the song over calmly. A long press shuffles the list that the song plays among and
+/// plays another song, like shaking an iPod: the record wobbles under a Shuffling glyph and flies off to the first song
+/// of the new order.
 ///
 /// A slide down brings the lyrics down onto the disc and a slide up turns the disc over to the songs of the album. On
 /// the way down, the record follows the finger with some resistance and the lyrics peek in from above, firmer past
@@ -27,6 +28,8 @@ struct RecordView: View {
     let size: CGFloat
     /// The previous or next glyph that a double tap shows on its side of the record.
     @State private var skip: SkipFlash?
+    /// Counts the long presses that shuffled, so each one wobbles the record and shows the Shuffling glyph again.
+    @State private var shuffles = 0
 
     /// The longest smear on each side of the record, in points.
     private var smear: CGFloat { size * 0.4 }
@@ -51,6 +54,22 @@ struct RecordView: View {
         .frame(width: size, height: size)
         // Outside the timeline, so that a finger that slides the record down only moves what is drawn already.
         .modifier(RecordPull(ui: ui, size: size, still: reduceMotion))
+        // A long press that shuffles shakes the record a little, as a hand shakes an iPod.
+        .keyframeAnimator(initialValue: 0.0, trigger: shuffles) { content, angle in
+            content.rotationEffect(.degrees(reduceMotion ? 0 : angle))
+        } keyframes: { _ in
+            CubicKeyframe(-7, duration: 0.07)
+            CubicKeyframe(6, duration: 0.09)
+            CubicKeyframe(-4, duration: 0.09)
+            CubicKeyframe(2, duration: 0.08)
+            CubicKeyframe(0, duration: 0.1)
+        }
+        .overlay {
+            if shuffles > 0 {
+                ShuffleGlyph(ui: ui, size: size)
+                    .id(shuffles)
+            }
+        }
         .overlay {
             if let skip {
                 SkipGlyph(ui: ui, forward: skip.forward, size: size)
@@ -144,14 +163,24 @@ struct RecordView: View {
         .modifier(FlightEffect(pose: slid(drag, at: date, reach: reach), reach: smear))
     }
 
-    /// A long press: the track list is shuffled from the song that plays, which plays on, and the disc turns over to
-    /// show the new order. Repeat song stays on the long press of Loop in the dock. A song with no list to shuffle
-    /// gets a light warning and nothing else.
+    /// A long press, like shaking an iPod: the list that the song plays among is shuffled from the song that plays, and
+    /// once the Shuffling glyph showed, the first song of the new order plays. The song that played stays before it,
+    /// so Previous goes back to it, and the list stays hidden: a slide up shows it. Repeat song stays on the long press
+    /// of Loop in the dock. A song with no list to shuffle gets a light warning and nothing else.
     private func shuffle() {
         let player = model.player
         guard player.song != nil else { return }
         guard player.reshuffle() else { return Haptics.warning() }
-        if model.discFace == .tracks { Haptics.flip() } else { ui.showTracks(true, of: model) }
+        Haptics.flip()
+        shuffles += 1
+        let shuffle = shuffles
+        Task { @MainActor in
+            // Long enough to read the glyph and feel the wobble before the record flies off.
+            try? await Task.sleep(for: .milliseconds(450))
+            guard shuffles == shuffle, player.hasNext else { return }
+            Haptics.tick()
+            ui.skip(forward: true, of: model)
+        }
     }
 
     /// The record's touches, with what each of them does.
@@ -679,6 +708,42 @@ private struct SkipGlyph: View {
                 }
                 gone = true
             }
+    }
+}
+
+/// The Shuffling glyph in the middle of the record, from the long press until the next song's record came in, then
+/// fading out.
+private struct ShuffleGlyph: View {
+    let ui: PlayerUI
+    let size: CGFloat
+    @State private var gone = false
+
+    var body: some View {
+        HStack(spacing: size * 0.02) {
+            Image(systemName: "shuffle")
+                .font(.system(size: max(13, size * 0.05), weight: .bold))
+            Text("Shuffling")
+                .font(Theme.font(max(14, size * 0.052), .bold))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, size * 0.05)
+        .frame(height: size * 0.13)
+        .background(.black.opacity(0.48), in: .capsule)
+        .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
+        .scaleEffect(gone ? 1.08 : 1)
+        .opacity(gone ? 0 : 1)
+        // The same fade as the skip glyph, for the same reason: started by a task, after the glyph was drawn.
+        .animation(.easeOut(duration: 0.4), value: gone)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task {
+            try? await Task.sleep(for: .milliseconds(550))
+            for _ in 0 ..< 40 {
+                guard let flight = ui.flight, flight.clock.elapsed < flight.leaving + 0.05 else { break }
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+            gone = true
+        }
     }
 }
 
