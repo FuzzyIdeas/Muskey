@@ -79,6 +79,7 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_muskey._tcp</string>
+		<string>_muskey-tv._tcp</string>
 	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
@@ -86,7 +87,7 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Muskey finds your Macs that run Muskey on this network.</string>
+	<string>Muskey finds your Macs and Apple TVs that run Muskey on this network.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Muskey scans the pairing code shown in Muskey's Settings on your Mac.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

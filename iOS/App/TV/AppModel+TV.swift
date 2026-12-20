@@ -1,0 +1,192 @@
+import Foundation
+import UIKit
+
+/// The moment that a song continues from on the TV, or on the iPhone after the TV, when the output moves.
+struct TVResume: Equatable {
+    var songID: String
+    var time: TimeInterval
+    var playing: Bool
+}
+
+/// Songs on an Apple TV, with the iPhone as the remote (TVOutput.swift). While the output is the TV, every song that a
+/// Mac has opens on the TV instead of the iPhone or the Mac, and the player face follows the TV's reports as it
+/// follows a Mac that plays the song. The key, the tempo and the instruments stay as the song is, since the TV plays
+/// the file as it is.
+extension AppModel {
+    /// The Mac that has the song, and the Mac's own entry of it: the song's Mac, or for a song of the Muskey folder the
+    /// current Mac when it lists the same file.
+    func tvSource(for song: Song) async -> (mac: MacInfo, entry: MacWire.LibrarySong)? {
+        guard let macLink else { return nil }
+        switch song.source {
+        case .mac:
+            guard let mac = macLink.mac(id: song.macID), let entry = await macLink.entry(of: song) else { return nil }
+            return (mac, entry)
+        case .local:
+            guard let mac = macLink.current, let entry = macLink.libraryEntry(of: song, on: mac.id, hash: nil) else { return nil }
+            return (mac, entry)
+        case .macStream:
+            return nil
+        }
+    }
+
+    /// The Output menu offers the TV for the song: a song of a Mac's folders, or one of the Muskey folder that the
+    /// current Mac has too. A song of another app plays only on its Mac.
+    func canPlayOnTV(_ song: Song) -> Bool {
+        guard !tvOutput.tvs.isEmpty else { return false }
+        guard let macLink else { return tvOutput.mocked && song.macID != nil }
+        switch song.source {
+        case .mac: return true
+        case .local: return macLink.current.map { macLink.libraryEntry(of: song, on: $0.id, hash: nil) != nil } ?? false
+        case .macStream: return false
+        }
+    }
+
+    /// Hands the song to the TV: the Mac opens Muskey there when the TV isn't connected, and the iPhone stops playing.
+    func openOnTV(_ song: Song, on player: Player) async throws {
+        endMacStream()
+        player.engine.pause()
+        player.setStreaming(false)
+        guard let macLink, let tv = tvOutput.current else { throw TVOutput.Failure.notFound(String(localized: "TV")) }
+        guard let source = await tvSource(for: song) else {
+            // The song before it stops on the TV, since the player face moved on.
+            tvOutput.send(.pause)
+            throw TVOutput.Failure.notOnMac(macLink.current?.name ?? String(localized: "Mac"))
+        }
+        let resume = tvResume?.songID == song.id ? tvResume : nil
+        tvResume = nil
+        if !tvOutput.connected(to: tv) {
+            let pill = String(localized: "Connecting to \(tv.name)")
+            tvPill = pill
+            player.setActivity(.init(title: pill, progress: nil))
+        }
+        let ext = (source.entry.path as NSString).pathExtension
+        let handed = TVHandoff.Song(entry: source.entry.id, title: song.title, artist: song.artist, album: song.album,
+                                    duration: song.duration > 0 ? song.duration : source.entry.duration, ext: ext.isEmpty ? nil : ext,
+                                    cover: await tvCover(for: song))
+        do {
+            try await tvOutput.play(handed, mac: source.mac, base: macLink.answers(source.mac)?.base, position: resume?.time ?? 0,
+                                    playing: resume?.playing ?? true, on: tv, macLink: macLink)
+        } catch {
+            // Retry starts the song on the TV from the same moment.
+            if let resume { tvResume = resume }
+            tvPill = nil
+            throw error
+        }
+        guard player.song?.id == song.id else { return }
+        player.setStreaming(true)
+        player.streamOutput = .tv
+        player.setDuration(handed.duration)
+        fetchLyrics(song, audio: nil)
+    }
+
+    /// The cover as a JPEG for the TV, at most `TVHandoff.coverSide` pixels on its longest side.
+    private func tvCover(for song: Song) async -> Data? {
+        guard let image = await artwork.image(for: song) else { return nil }
+        let width = image.size.width * image.scale, height = image.size.height * image.scale
+        guard width > 0, height > 0 else { return nil }
+        let scale = min(1, TVHandoff.coverSide / max(width, height))
+        let size = CGSize(width: (width * scale).rounded(), height: (height * scale).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.85) { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+    }
+
+    /// A command of the player face for the song on the TV. A play while the TV isn't connected hands the song over
+    /// again, as Retry does.
+    func sendToTV(_ command: RemoteCommand) {
+        switch command {
+        case .play:
+            if player.activity?.failed == true {
+                Task { await player.retry() }
+                return
+            }
+            tvOutput.send(.play)
+        case .pause:
+            tvOutput.send(.pause)
+        case .fromTheStart:
+            tvOutput.send(.seek, seconds: 0)
+            tvOutput.send(.play)
+        case let .seek(seconds):
+            tvOutput.send(.seek, seconds: max(0, seconds))
+        case .semitones, .speed, .volumes, .loop:
+            // The TV plays the file as it is.
+            break
+        }
+        player.refresh()
+    }
+
+    /// Picked in the Output menu: a TV, or another TV while one plays the song.
+    func pickTV(_ tv: TVOutput.TV) {
+        let before = tvOutput.current
+        tvOutput.pick(tv)
+        guard mac?.output == .tv else {
+            mac?.output = .tv
+            return
+        }
+        guard before?.id != tv.id, let song = player.song else { return }
+        // The song moves from the TV that played it to the new one, at the same moment.
+        tvResume = TVResume(songID: song.id, time: player.time, playing: player.isPlaying)
+        tvOutput.stop()
+        Task { await player.play(song, context: player.context) }
+    }
+
+    /// The output moved to the TV or away from it while a song is open: the song continues from the same moment where
+    /// it is heard now.
+    func tvOutputChanged(_ song: Song, from previous: MacOutput, to output: MacOutput) {
+        if output == .tv {
+            tvResume = TVResume(songID: song.id, time: player.time, playing: player.isPlaying || player.activity?.failed == true)
+            Task { await player.play(song, context: player.context) }
+            return
+        }
+        guard previous == .tv else { return }
+        let at = player.time
+        let playing = player.isPlaying
+        tvOutput.stop()
+        player.setStreaming(false)
+        player.streamOutput = nil
+        if player.activity != nil { player.setActivity(nil) }
+        Task { @MainActor in
+            await player.play(song, context: player.context)
+            guard player.song?.id == song.id else { return }
+            if at > 1 { player.seek(to: at) }
+            if !playing { player.pause() }
+        }
+    }
+
+    /// A report from the TV about the song that plays there.
+    func tvReported(_ report: TVHandoff.Report) {
+        guard player.streamOutput == .tv, let tv = tvOutput.current else { return }
+        if let failure = report.failure {
+            let macName = player.song.flatMap { mac?.mac(id: $0.macID)?.name } ?? mac?.current?.name ?? String(localized: "Mac")
+            tvFailed(failure == .macUnreachable ? .macUnreachable(tv: tv.name, mac: macName) : .unplayable(tv.name))
+            return
+        }
+        if !report.loading, let pill = tvPill, player.activity?.title == pill {
+            tvPill = nil
+            player.setActivity(nil)
+        }
+    }
+
+    /// The connection to the TV ended. The iPhone may only have been in the background, so it connects again first,
+    /// and the song stands still with a failure only when the TV doesn't answer.
+    func tvClosed() {
+        guard player.streamOutput == .tv, let song = player.song else { return }
+        Task { @MainActor in
+            if await tvOutput.reconnect(within: 6) { return }
+            guard player.song?.id == song.id, player.streamOutput == .tv, let tv = tvOutput.current else { return }
+            tvFailed(.unreachable(tv.name))
+        }
+    }
+
+    /// The song stands still where it was, with the failure in the pill, and Retry hands it to the TV again from there.
+    private func tvFailed(_ failure: TVOutput.Failure) {
+        guard let song = player.song else { return }
+        tvOutput.standStill()
+        tvResume = TVResume(songID: song.id, time: player.time, playing: true)
+        tvPill = nil
+        player.setActivity(.init(title: failure.errorDescription ?? "", progress: nil, failed: true))
+        player.refresh()
+    }
+}

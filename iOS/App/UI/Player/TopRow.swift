@@ -30,10 +30,10 @@ struct TopRow: View {
                 GlassRoundButton(systemImage: "music.note.list", label: "Songs") { turnPage(.down) }
                     .accessibilityIdentifier("songsButton")
             }
-            // AirPlay, or for a Mac's song the output, whose menu also opens AirPlay. The place stays taken, so the
-            // title doesn't move when a Mac's song starts.
+            // AirPlay, or for a Mac's song or one that an Apple TV can play the output, whose menu also opens AirPlay.
+            // The place stays taken, so the title doesn't move when a Mac's song starts.
             ZStack {
-                if model.player.song?.macID != nil { OutputButton() } else { AirPlayButton() }
+                if showsOutput { OutputButton() } else { AirPlayButton() }
             }
             .frame(width: 44, height: 44)
             // What the app is doing before the song plays takes the middle of the row, over the title when the
@@ -57,11 +57,18 @@ struct TopRow: View {
         }
         .frame(minHeight: 48)
         .padding(.top, 6)
+        // The Mac's Apple TVs, for the Output menu, asked again at most once a minute as songs change.
+        .task(id: model.player.song?.id) { model.tvOutput.refreshIfStale(model.macLink) }
+    }
+
+    private var showsOutput: Bool {
+        guard let song = model.player.song else { return false }
+        return song.macID != nil || model.player.streamOutput == .tv || model.canPlayOnTV(song)
     }
 }
 
-/// Where a Mac's song is heard: on the Mac, or streamed to this iPhone. It lives only as long as the app runs, since
-/// Muskey plays on the iPhone first: each launch starts on the iPhone.
+/// Where a Mac's song is heard: on the Mac, streamed to this iPhone, or on an Apple TV that the Mac is paired with. It
+/// lives only as long as the app runs, since Muskey plays on the iPhone first: each launch starts on the iPhone.
 struct OutputButton: View {
     @Environment(AppModel.self) private var model
     /// The Mac link isn't observable, so the button keeps its own copy of the output, read again at each song.
@@ -74,16 +81,26 @@ struct OutputButton: View {
     @State private var airPlay = 0
     @State private var route = AudioRoute()
 
+    /// A row of the menu: each Apple TV is a choice of its own.
+    private enum Choice: Hashable {
+        case mac, device
+        case tv(String)
+    }
+
     var body: some View {
-        let macName = model.player.song?.macID.flatMap { model.mac?.mac(id: $0)?.name } ?? model.mac?.current?.name ?? "Mac"
+        let song = model.player.song
+        let macName = song?.macID.flatMap { model.mac?.mac(id: $0)?.name } ?? model.mac?.current?.name ?? "Mac"
+        let tv = model.tvOutput.current
+        let tvs = output == .tv || song.map(model.canPlayOnTV) == true ? model.tvOutput.tvs : []
         Menu {
-            Picker("Output", selection: Binding(get: { output }, set: { picked in
-                Haptics.tick()
-                output = picked
-                model.mac?.output = picked
-            })) {
-                Label(macName, systemImage: "laptopcomputer").tag(MacOutput.mac)
-                Label(Self.device, systemImage: Self.deviceSymbol).tag(MacOutput.iPhone)
+            Picker("Output", selection: Binding(get: { choice }, set: pick)) {
+                if song?.macID != nil || output == .mac {
+                    Label(macName, systemImage: "laptopcomputer").tag(Choice.mac)
+                }
+                Label(Self.device, systemImage: Self.deviceSymbol).tag(Choice.device)
+                ForEach(tvs) { tv in
+                    Label(tv.name, systemImage: "appletv").tag(Choice.tv(tv.id))
+                }
             }
             .pickerStyle(.inline)
             // AirPlay sends what this device plays, so it moves the song to this device first.
@@ -93,7 +110,7 @@ struct OutputButton: View {
                 airPlay += 1
             }
         } label: {
-            Image(systemName: output == .mac ? "laptopcomputer" : route.airPlay ? "airplay.audio" : Self.deviceSymbol)
+            Image(systemName: output == .mac ? "laptopcomputer" : output == .tv ? "appletv" : route.airPlay ? "airplay.audio" : Self.deviceSymbol)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(Theme.ink)
                 .frame(width: 44, height: 44)
@@ -103,11 +120,38 @@ struct OutputButton: View {
         .buttonStyle(.plain)
         .faceGlass(.regular.interactive(), in: .circle)
         .accessibilityLabel("Output")
-        .accessibilityValue(output == .mac ? macName : Self.device)
+        .accessibilityValue(output == .mac ? macName : output == .tv ? tv?.name ?? "TV" : Self.device)
         .accessibilityIdentifier("output-button")
         .background { RoutePicker(trigger: airPlay, hidden: true).frame(width: 1, height: 1).opacity(0.01) }
-        .onAppear { output = model.mac?.output ?? .iPhone }
+        .onAppear {
+            output = model.mac?.output ?? .iPhone
+            model.tvOutput.refreshIfStale(model.macLink)
+        }
         .onChange(of: model.player.song?.id) { output = model.mac?.output ?? .iPhone }
+    }
+
+    private var choice: Choice {
+        switch output {
+        case .mac: .mac
+        case .iPhone: .device
+        case .tv: .tv(model.tvOutput.current?.id ?? "")
+        }
+    }
+
+    private func pick(_ picked: Choice) {
+        Haptics.tick()
+        switch picked {
+        case .mac:
+            output = .mac
+            model.mac?.output = .mac
+        case .device:
+            output = .iPhone
+            model.mac?.output = .iPhone
+        case let .tv(id):
+            guard let tv = model.tvOutput.tvs.first(where: { $0.id == id }) else { return }
+            output = .tv
+            model.pickTV(tv)
+        }
     }
 }
 

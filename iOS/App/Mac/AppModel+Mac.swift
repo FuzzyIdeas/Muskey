@@ -9,8 +9,8 @@ import Foundation
 extension AppModel {
     var macLink: MacLink? { mac as? MacLink }
 
-    /// Where the song that plays on the Mac is, from the Mac's last answer.
-    var macPlayback: MacPlayback? { macLink?.playback }
+    /// Where the song that plays on the Mac is, from the Mac's last answer, or on the TV, from its last report.
+    var macPlayback: MacPlayback? { player.streamOutput == .tv ? tvOutput.playback : macLink?.playback }
 
     /// The song's file on the iPhone: a song of the Muskey folder, or the copy of a song of a Mac's folders once it
     /// arrived. Nil while such a song plays on the Mac or streams ahead of its copy, and for a song of another app.
@@ -170,6 +170,8 @@ extension AppModel {
     /// the iPhone remembers nothing for the song. The iPhone's kept key, tempo and instruments win over the Mac's, and
     /// the Mac's own Keep toggles leave the song alone (`ownChanges` on `/api/play`), so no change applies twice.
     func startedOnMac(_ song: Song, remembered: SongMemory?, on player: Player) async {
+        // The TV plays the song as it is, and the handoff already said where and whether it plays.
+        guard player.streamOutput != .tv else { return }
         if remembered == nil, let playback = macPlayback, playback.shift != 0 || abs(playback.speed - 1) > 0.001 {
             player.adoptRemote(semitones: playback.shift, speed: playback.speed)
         }
@@ -182,7 +184,7 @@ extension AppModel {
 
     /// The key, tempo and instruments of the player, for the Mac, where they differ from what the Mac plays.
     func sendChanges(of player: Player) async {
-        guard let mac else { return }
+        guard let mac, player.streamOutput != .tv else { return }
         if player.semitones != macPlayback?.shift ?? 0 { await mac.send(.semitones(player.semitones)) }
         if abs(player.speed - (macPlayback?.speed ?? 1)) > 0.001 { await mac.send(.speed(player.speed)) }
         await mac.send(.volumes(player.volumes))
@@ -190,19 +192,32 @@ extension AppModel {
     }
 
     func sendToMac(_ command: RemoteCommand) {
+        if player.streamOutput == .tv {
+            sendToTV(command)
+            return
+        }
         Task { @MainActor in
             await mac?.send(command)
             player.refresh()
         }
     }
 
-    /// True once, when the song that streams ended on the Mac.
-    func macSongEnded() -> Bool { macLink?.streamEnded() ?? false }
+    /// True once, when the song that streams ended on the Mac, or on the TV.
+    func macSongEnded() -> Bool { player.streamOutput == .tv ? tvOutput.songEnded() : macLink?.streamEnded() ?? false }
 
-    /// The Output setting changed while a song of the Mac plays.
+    /// The Output setting changed while a song of the Mac plays. A move to the TV or away from it takes any song that
+    /// a Mac has (AppModel+TV.swift).
     func macOutputChanged() {
-        guard let mac, let song = player.song, song.macID != nil else { return }
+        guard let mac else { return }
         let output = mac.output
+        let previous = lastOutput
+        lastOutput = output
+        guard let song = player.song else { return }
+        if output == .tv || previous == .tv {
+            tvOutputChanged(song, from: previous, to: output)
+            return
+        }
+        guard song.macID != nil else { return }
         if player.streaming {
             guard player.streamOutput != output else { return }
             player.streamOutput = output

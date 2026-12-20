@@ -222,8 +222,9 @@ enum RemoteCommand: Sendable, Equatable {
     case loop(ClosedRange<TimeInterval>?)
 }
 
-/// Where a song that plays on the Mac is heard: the Mac's speakers, or the iPhone through the stream.
-enum MacOutput: String, Codable, Sendable { case mac, iPhone }
+/// Where a song that plays on the Mac is heard: the Mac's speakers, the iPhone through the stream, or an Apple TV that
+/// plays it from the Mac while the iPhone is its remote (TVOutput.swift).
+enum MacOutput: String, Codable, Sendable { case mac, iPhone, tv }
 
 /// What kind of Mac a paired Mac is, as the Mac names it, for the symbol beside its name in Settings > Synced folder.
 enum MacKind: String, Codable, Sendable {

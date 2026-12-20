@@ -820,8 +820,10 @@ final class Player {
                 try await model?.open(song, on: self)
             }
         } catch {
-            // A Mac that doesn't answer is named as the reason; another failure shows the song, and Retry plays it again.
-            activity = Activity(title: Self.unreachable(error) ? "Not reachable" : song.title, progress: nil, failed: true)
+            // A Mac that doesn't answer is named as the reason, and so is a TV that wasn't found; another failure shows the
+            // song, and Retry plays it again.
+            let title = (error as? TVOutput.Failure)?.errorDescription ?? (Self.unreachable(error) ? "Not reachable" : song.title)
+            activity = Activity(title: title, progress: nil, failed: true)
             return
         }
         await opened(song, remembered: remembered)
@@ -1767,6 +1769,14 @@ final class AppModel {
     let studio: RecordingStudio?
     let notes: NotesTranscriber?
     let artwork = ArtworkStore()
+    /// The Apple TVs of the Output menu, and the one that plays the songs while it is picked (TVOutput.swift).
+    let tvOutput = TVOutput()
+    /// The moment that the song continues from after the output moved to the TV or away from it.
+    @ObservationIgnored var tvResume: TVResume?
+    /// The pill that shows while the iPhone connects to the TV, which the TV's first report takes away.
+    @ObservationIgnored var tvPill: String?
+    /// The output before the last change, so a change away from the TV takes the song back from it.
+    @ObservationIgnored var lastOutput = MacOutput.iPhone
     /// Analyze in the lists of songs (KeyQueue.swift).
     let keys = KeyQueue()
     /// Songs whose key the listen that runs when they play reads now.
@@ -1847,6 +1857,7 @@ final class AppModel {
             self?.coverEdits += 1
         }
         player.model = self
+        tvOutput.model = self
         self.voice.model = self
         keys.model = self
         keys.readFile = { [weak self] song, url in
@@ -1976,6 +1987,11 @@ final class AppModel {
     /// Prepares a song: copies or streams Mac songs by the size rule, then loads it in the engine.
     func open(_ song: Song, on player: Player) async throws {
         lyrics = .loading
+        // With the TV picked in the Output menu, every song that a Mac has plays there (AppModel+TV.swift).
+        if mac?.output == .tv {
+            try await openOnTV(song, on: player)
+            return
+        }
         switch song.source {
         case let .local(path):
             endMacStream()
