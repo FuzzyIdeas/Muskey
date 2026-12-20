@@ -10,6 +10,10 @@ final class PlayerUI {
     /// The key that plays is named in the other mode, since it was picked while the ring showed the relatives. The
     /// notes are the same; only the name changes.
     var relative = false
+    /// The key row under the title shows at full size and opacity, from a touch on one of its buttons until 3 seconds
+    /// after the last touch ends (`KeyStepRow`).
+    var keyRowAwake = false
+    @ObservationIgnored private var keyRowSleep: Task<Void, Never>?
     /// The turn of the record, kept across pauses.
     var spin = RecordSpin()
     /// A finger is on the record, which dims and blurs the cover more.
@@ -95,6 +99,24 @@ final class PlayerUI {
     var ringHold: RingPose?
     /// Settings that screenshots and UI tests freeze in place (see PlayerTestHooks).
     @ObservationIgnored var frozenShare = false
+
+    // MARK: Key row
+
+    /// A finger went down on a button of the key row under the title (`down`), or lifted from it. The row comes up at
+    /// once, and fades back 3 seconds after the last finger lifts.
+    func keyRowTouched(_ down: Bool) {
+        keyRowSleep?.cancel()
+        keyRowSleep = nil
+        if down {
+            if !keyRowAwake { withAnimation(.easeOut(duration: 0.15)) { keyRowAwake = true } }
+            return
+        }
+        keyRowSleep = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.6)) { self?.keyRowAwake = false }
+        }
+    }
 
     // MARK: Record and lyrics
 

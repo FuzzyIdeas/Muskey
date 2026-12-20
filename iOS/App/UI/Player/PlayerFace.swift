@@ -213,82 +213,29 @@ struct Stage: View {
             let below = model.settings.songTitle == .below
             // Beside the rail, the lyrics show in the rail, and the disc keeps the record.
             let lyrics = PadPlayer.lyricsOnDisc(model.discFace, pad: pad)
-            // The lyrics face has a row of buttons under the key, which takes its height from the disc.
-            let buttons = lyrics ? KeyStepRow.buttonsHeight : 0
-            let room = space.size.height - PadPlayer.under(below: below) - buttons
-            // The web remote's `min(86cqw, 100cqh - 130px, 340px)`, where the box is the screen less 12 points.
+            let room = space.size.height - PadPlayer.under(below: below)
+            // The web remote's `min(86cqw, 100cqh - 160px, 340px)`, where the box is the screen less 12 points.
             let disc = size.map { max(200, min($0, room)).rounded() } ?? (pad != nil ? max(200, min(space.size.width, room)).rounded()
                 : max(160, min(0.86 * (fullWidth - 12), room, 340)))
             RaisedCenter {
                 VStack(spacing: 10) {
                     Disc(ui: ui, size: disc)
-                    // The title and the buttons under the lyrics streak too while the lyrics zoom to the full screen.
+                    // The title and the key row streak too while the lyrics zoom to the full screen.
                     if below {
                         SongTitle(ui: ui, place: .below)
                             .lyricsZoomBlur()
                             .padding(.top, 8)
                     }
-                    if lyrics {
-                        KeyStepRow(ui: ui)
-                            .frame(width: min(fullWidth - 32, max(disc, 336)))
-                            .lyricsZoomBlur()
-                            .transition(.opacity)
-                    } else {
-                        KeyChangeRow(ui: ui)
-                            .transition(.opacity)
-                    }
+                    // The same row on both faces, so Key down, the key and Key up stay in place when the face
+                    // turns. Under the record it spreads no wider than an iPhone's, since only its middle three
+                    // buttons show there.
+                    KeyStepRow(ui: ui, singing: lyrics)
+                        .frame(width: min(fullWidth - 32, max(disc, 336), lyrics ? .infinity : 340))
+                        .lyricsZoomBlur()
                 }
                 .animation(.spring(duration: 0.26, bounce: 0), value: model.discFace)
             }
         }
-    }
-}
-
-/// The key that plays once it changed, after the song's key and with the reset button before it. Under the title the row
-/// stays empty while the song plays in its key; between Key down and Key up it always shows the key.
-struct KeyChangeRow: View {
-    @Environment(AppModel.self) private var model
-    let ui: PlayerUI
-    /// Larger, between the Key down and Key up buttons under the lyrics.
-    var large = false
-
-    var body: some View {
-        let player = model.player
-        let changed = player.semitones != 0 || ui.relative
-        HStack(spacing: 8) {
-            if changed {
-                ResetButton(label: "Reset key", size: large ? 40 : 28) {
-                    ui.resetKey(player)
-                    Haptics.tick()
-                }
-                .accessibilityIdentifier("resetKey")
-                .transition(.scale.combined(with: .opacity))
-            }
-            if let key = player.originalKey, changed || large {
-                keyPill(key, changed: changed, player: player)
-            }
-            // Under the record only: between Key down and Key up under the lyrics there is no room for it.
-            if !large, player.canKeepKey {
-                LockToggle(title: "Lock key", isOn: player.keepKey, waiting: player.keyPending) {
-                    player.toggleKeepKey()
-                    Haptics.tick()
-                }
-                .accessibilityIdentifier("keepKey")
-                .transition(.opacity)
-            }
-        }
-        .frame(minHeight: 28)
-        .animation(.snappy(duration: 0.2), value: changed)
-        .animation(.snappy(duration: 0.2), value: player.canKeepKey)
-    }
-
-    private func keyPill(_ key: MusicKey, changed: Bool, player: Player) -> some View {
-        KeyPillFace(key: key, semitones: player.semitones, relative: ui.relative, large: large)
-            .contentShape(.capsule)
-            .contextMenu { KeyMenuItems(ui: ui) }
-            .accessibilityElement(children: .combine)
-            .keyMenuActions(ui: ui)
-            .accessibilityIdentifier("keyPill")
     }
 }
 

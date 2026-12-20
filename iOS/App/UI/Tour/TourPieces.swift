@@ -27,17 +27,18 @@ struct TourWelcomePiece: View {
     }
 }
 
-/// The ring of keys around the record, with the key that plays under it.
+/// The ring of keys around the record, with Key down, the key that plays and Key up under it, as under the player's
+/// title. The row stays fully shown here, since it is half of what the card is about.
 struct TourKeyPiece: View {
     let demo: TourDemo
     let room: CGSize
 
     var body: some View {
-        let size = min(room.width - 48, room.height - 64, 380)
+        let size = min(room.width - 48, room.height - 82, 380)
         VStack(spacing: 18) {
             Disc(ui: demo.ui, size: size)
-            KeyChangeRow(ui: demo.ui, large: true)
-                .frame(height: 40)
+            KeyStepRow(ui: demo.ui, quiet: false)
+                .frame(width: min(room.width - 32, 336), height: SingGlyph.size)
         }
         .frame(width: room.width, height: room.height)
     }

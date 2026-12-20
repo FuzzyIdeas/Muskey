@@ -168,7 +168,7 @@ struct KeyRing: View {
     }
 }
 
-/// The key's menu, which a long press on the ring, on the key pill or on the key between Key down and Key up opens: the
+/// The key's menu, which a long press on the ring opens (a long press on the key under the title turns Lock key on): the
 /// twelve keys, the key that Voice range detection suggests, an octave up or down, the relative of the key that plays
 /// (which the flick on the ring also picks), Lock key and the song's key.
 struct KeyMenuItems: View {
@@ -218,7 +218,7 @@ struct KeyMenuItems: View {
             }
         }
         Divider()
-        // The next songs are moved to the key that plays, as the Lock key pill under the record does.
+        // The next songs are moved to the key that plays, as a long press on the key under the title does.
         Toggle("Lock key", systemImage: "lock", isOn: Binding(get: { player.keepKey }, set: { _ in
             player.toggleKeepKey()
             Haptics.tick()

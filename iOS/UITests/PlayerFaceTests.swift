@@ -456,23 +456,21 @@ final class PlayerLyricsTests: PlayerFaceTestCase {
     func testKeyPillHidesTheShiftBeforeTheKeyChanges() {
         launch("--scenario=lyrics")
         XCTAssertTrue(element("lyrics").appears(within: 4))
-        let pill = element("keyPill")
-        XCTAssertTrue(pill.appears(within: 3))
-        XCTAssertFalse(pill.label.contains("0"))
+        XCTAssertTrue(element("keyPill").appears(within: 3))
+        XCTAssertFalse(value("keyPill").contains("0"))
         element("keyUp").tap()
-        waitFor { pill.label.contains("+1") }
+        waitFor { self.value("keyPill").contains("+1") }
     }
 
     /// Holding Key up under the lyrics jumps an octave, and a tap on Key down still steps one semitone.
     func testHoldingKeyUpJumpsAnOctave() {
         launch("--scenario=lyrics")
         XCTAssertTrue(element("lyrics").appears(within: 4))
-        let pill = element("keyPill")
-        XCTAssertTrue(pill.appears(within: 3))
+        XCTAssertTrue(element("keyPill").appears(within: 3))
         element("keyUp").press(forDuration: 0.9)
-        waitFor { pill.label.contains("+12") }
+        waitFor { self.value("keyPill").contains("+12") }
         element("keyDown").tap()
-        waitFor { pill.label.contains("+11") }
+        waitFor { self.value("keyPill").contains("+11") }
     }
 
     /// A long press on the ring opens the key's menu: Octave up moves the key up 12 semitones, Relative key names it in
@@ -492,14 +490,14 @@ final class PlayerLyricsTests: PlayerFaceTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Relative key'")).firstMatch.tap()
         waitFor { self.value("ring") == "C♯ minor, +12" }
         point(on: ring, slot: 0).press(forDuration: 1.0)
-        // The menu's row, not the reset button under the record, which has the same name.
-        let reset = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reset key' AND identifier != 'resetKey'")).firstMatch
+        let reset = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reset key'")).firstMatch
         XCTAssertTrue(reset.appears(within: 3))
         reset.tap()
         waitFor { self.value("ring") == "E major, 0" }
-        // The Key row opens the twelve keys, and a pick plays the song in that key.
+        // The Key row opens the twelve keys, and a pick plays the song in that key. Key down and Key up under the title
+        // have names that start the same way.
         point(on: ring, slot: 0).press(forDuration: 1.0)
-        let keys = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Key'")).firstMatch
+        let keys = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Key' AND identifier != 'keyDown' AND identifier != 'keyUp'")).firstMatch
         XCTAssertTrue(keys.appears(within: 3))
         keys.tap()
         let g = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'G major'")).firstMatch
@@ -508,7 +506,7 @@ final class PlayerLyricsTests: PlayerFaceTestCase {
         waitFor { self.value("ring") == "G major, +3" }
         // Lock key is a row of the menu too, once the key is changed.
         point(on: ring, slot: 0).press(forDuration: 1.0)
-        let lock = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Lock key' AND identifier != 'keepKey'")).firstMatch
+        let lock = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Lock key'")).firstMatch
         XCTAssertTrue(lock.appears(within: 3))
         XCTAssertTrue(lock.isEnabled)
     }
@@ -595,12 +593,12 @@ final class PlayerLyricsTests: PlayerFaceTestCase {
         XCTAssertTrue(up.appears(within: 4))
         up.tap()
         up.tap()
-        waitFor { self.element("keyPill").label.contains("+2") }
+        waitFor { self.value("keyPill").contains("+2") }
         element("keyDown").tap()
-        waitFor { self.element("keyPill").label.contains("+1") }
-        // The key in the middle of the row sets the song back to its key once it changed.
-        element("keyPill").tap()
-        waitFor { !self.element("keyPill").label.contains("+") }
+        waitFor { self.value("keyPill").contains("+1") }
+        // A double tap on the key in the middle of the row sets the song back to its key.
+        element("keyPill").doubleTap()
+        waitFor { !self.value("keyPill").contains("+") }
         XCTAssertFalse(element("lyricsVocals").exists)
     }
 
@@ -690,7 +688,7 @@ final class PlayerRingTests: PlayerFaceTestCase {
         waitFor(timeout: 2) { title.label.contains("Salt and Cedar") }
         sleep(2)
         point(on: element("ring"), slot: 1).tap()
-        waitFor { self.element("resetKey").exists }
+        waitFor { !self.value("ring").hasSuffix(", 0") }
     }
 
     func testSwipeBackGoesToThePreviousSongAfterAFewSeconds() {
@@ -727,7 +725,7 @@ final class PlayerRingTests: PlayerFaceTestCase {
         point(on: ring, slot: 0).press(forDuration: 0.05, thenDragTo: point(on: ring, slot: 2), withVelocity: .slow, thenHoldForDuration: 0.1)
         sleep(1)
         XCTAssertEqual(value("ring"), "E major, 0")
-        XCTAssertFalse(element("resetKey").exists)
+        XCTAssertEqual(value("keyPill"), "E major")
     }
 
     func testTapOnSlicePicksItsKey() {
@@ -735,7 +733,7 @@ final class PlayerRingTests: PlayerFaceTestCase {
         let ring = element("ring")
         point(on: ring, slot: 1).tap()
         waitFor { self.value("ring").hasPrefix("B major") }
-        element("resetKey").tap()
+        element("keyPill").doubleTap()
         waitFor { self.value("ring") == "E major, 0" }
     }
 

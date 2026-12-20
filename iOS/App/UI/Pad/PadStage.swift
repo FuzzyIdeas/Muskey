@@ -29,8 +29,8 @@ struct PadPlayer: Equatable {
     static func openDock(width: CGFloat) -> CGFloat { width - 56 >= PadDockRow.narrowest ? 400 : 480 }
     /// The smallest disc that the open dock leaves room for upright, below which the dock closes to its handle.
     static let smallestPinnedDisc: CGFloat = 300
-    /// The title and the key under the record, or the key alone while the title is in the top row.
-    static func under(below: Bool) -> CGFloat { below ? 130 : 50 }
+    /// The title and the key row under the record, or the key row alone while the title is in the top row.
+    static func under(below: Bool) -> CGFloat { below ? 160 : 80 }
 
     init?(size: CGSize, mode: PadMode?, rail: PadRailPlacement, below: Bool) {
         guard let mode else { return nil }
@@ -133,7 +133,9 @@ struct PadSideStage: View {
                         .lyricsZoomBlur()
                         .padding(.top, 8)
                 }
-                KeyChangeRow(ui: ui)
+                // The lyrics show beside the record, so the row keeps its faint look under the record on both faces.
+                KeyStepRow(ui: ui)
+                    .frame(width: min(layout.column, 340))
             }
             .frame(width: layout.column)
         }

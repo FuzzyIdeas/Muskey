@@ -257,7 +257,8 @@ final class SetupTests: SongsFaceTestCase {
         XCTAssertTrue(ring.appears(within: 3))
         // The slice to the right of the top one.
         ring.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.12)).tap()
-        XCTAssertTrue(app.buttons["resetKey"].appears(within: 3), "the key didn't change")
+        let key = app.descendants(matching: .any)["tour-page-key"].descendants(matching: .any)["keyPill"]
+        XCTAssertTrue(poll(3) { (key.value as? String ?? "").contains { "+−".contains($0) } }, "the key didn't change")
         shot("tour-key-changed")
         next()
         next()

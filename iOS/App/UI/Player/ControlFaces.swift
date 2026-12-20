@@ -67,53 +67,6 @@ struct ResetGlyph: View {
     }
 }
 
-/// The shift in semitones beside a key, in honey.
-struct ShiftChip: View {
-    let semitones: Int
-    var large = false
-
-    var body: some View {
-        Text(FifthsRing.label(ofShift: semitones))
-            .font(Theme.font(large ? 15 : 11, .bold))
-            .foregroundStyle(Color(Theme.honeyInk))
-            .padding(.horizontal, large ? 7 : 5)
-            .frame(height: large ? 24 : 17)
-            .background(Color(Theme.honey), in: .rect(cornerRadius: large ? 11 : 8))
-            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - (large ? 5 : 4) }
-    }
-}
-
-/// The key pill: the song's key, and once it changed, the key that plays after an arrow with the shift in a chip, all
-/// in honey.
-struct KeyPillFace: View {
-    let key: MusicKey
-    let semitones: Int
-    var relative = false
-    /// Larger, between the Key down and Key up buttons under the lyrics.
-    var large = false
-
-    var body: some View {
-        let changed = semitones != 0 || relative
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            KeyNameText(key: key, size: large ? 18 : 13, weight: .bold)
-            if changed {
-                Text("→")
-                KeyNameText(key: KeySpelling.heard(key, shift: semitones, relative: relative), size: large ? 18 : 13, weight: .bold)
-                if semitones != 0 {
-                    ShiftChip(semitones: semitones, large: large)
-                }
-            }
-        }
-        .font(Theme.font(large ? 18 : 13, .bold))
-        .foregroundStyle(changed ? Theme.honeyText : Theme.ink)
-        // Between Key down and Key up the row is narrow; the pill keeps its width and never truncates.
-        .fixedSize()
-        .padding(.horizontal, large ? 18 : 9)
-        .frame(height: large ? 44 : 24)
-        .background(changed ? Theme.honeyTint : Theme.fill, in: .capsule)
-    }
-}
-
 /// A large round button's glyph, of the key row under the title: easy to hit without looking while singing.
 struct SingGlyph: View {
     static let size: CGFloat = 58

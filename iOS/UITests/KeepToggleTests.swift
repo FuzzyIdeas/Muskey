@@ -1,28 +1,34 @@
 import XCTest
 
-/// Lock key under the record, and Lock tempo and Lock instruments in the dock: each turns on and off, and the next
-/// song plays with the locked key, tempo and instruments.
+/// Lock key on the key under the title, and Lock tempo and Lock instruments in the dock: each turns on and off, and
+/// the next song plays with the locked key, tempo and instruments.
 final class PlayerKeepTests: PlayerFaceTestCase {
 
-    /// Lock key shows only while the key is changed, and while it is on, so it can be turned off in the song's key.
-    func testKeepKeyShowsWhileTheKeyIsChanged() {
+    /// A long press on the key under the title turns Lock key on once the key changed, and off again at any time, also
+    /// after a double tap set the song back to its key.
+    func testLongPressOnTheKeyLocksIt() {
         launch()
         let ring = element("ring")
         waitFor { self.value("ring") == "E major, 0" }
-        XCTAssertFalse(element("keepKey").exists)
+        let key = element("keyPill")
+        XCTAssertTrue(key.appears(within: 3))
+        XCTAssertEqual(key.label, "Key")
+        // In the song's key there is nothing to lock, and the key shakes instead.
+        key.press(forDuration: 0.8)
+        sleep(1)
+        XCTAssertEqual(value("keyPill"), "E major")
         point(on: ring, slot: 1).tap()
         waitFor { self.value("ring").hasPrefix("B major") }
-        let keep = element("keepKey")
-        XCTAssertTrue(keep.appears(within: 4))
-        XCTAssertEqual(keep.label, "Lock key")
-        waitFor { self.value("keepKey") == "Off" }
-        keep.tap()
-        waitFor { self.value("keepKey") == "On" }
-        element("resetKey").tap()
+        key.press(forDuration: 0.8)
+        waitFor { self.value("keyPill").hasSuffix("Locked") }
+        // A double tap within a second of a long press is ignored, so the two never mix.
+        sleep(1)
+        key.doubleTap()
         waitFor { self.value("ring") == "E major, 0" }
-        XCTAssertEqual(value("keepKey"), "On")
-        keep.tap()
-        XCTAssertTrue(keep.disappears(within: 4))
+        XCTAssertEqual(value("keyPill"), "E major, Locked")
+        sleep(1)
+        key.press(forDuration: 0.8)
+        waitFor { self.value("keyPill") == "E major" }
     }
 
     func testKeptKeyMovesTheNextSong() {
@@ -31,13 +37,13 @@ final class PlayerKeepTests: PlayerFaceTestCase {
         waitFor { self.value("ring") == "E major, 0" }
         point(on: ring, slot: 1).tap()
         waitFor { self.value("ring").hasPrefix("B major") }
-        element("keepKey").tap()
-        waitFor { self.value("keepKey") == "On" }
+        element("keyPill").press(forDuration: 0.8)
+        waitFor { self.value("keyPill").hasSuffix("Locked") }
         // Salt and Cedar is in C♯ minor, and plays in G♯ minor, the relative of B major.
         element("title").swipeLeft()
         waitFor { self.element("title").label.contains("Salt and Cedar") }
         waitFor { self.value("ring").hasPrefix("G♯ minor") }
-        XCTAssertEqual(value("keepKey"), "On")
+        XCTAssertTrue(value("keyPill").hasSuffix("Locked"))
     }
 
     func testKeptTempoAndInstrumentsCarryToTheNextSongs() {
