@@ -283,34 +283,16 @@ struct KeyChangeRow: View {
     }
 
     private func keyPill(_ key: MusicKey, changed: Bool, player: Player) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            KeyNameText(key: key, size: large ? 18 : 13, weight: .bold)
-            if changed {
-                Text("→")
-                KeyNameText(key: KeySpelling.heard(key, shift: player.semitones, relative: ui.relative), size: large ? 18 : 13, weight: .bold)
-                if player.semitones != 0 {
-                    ShiftChip(semitones: player.semitones, large: large)
-                }
-            }
-        }
-        .font(Theme.font(large ? 18 : 13, .bold))
-        .foregroundStyle(changed ? Theme.honeyText : Theme.ink)
-        // Between Key down and Key up the row is narrow; the pill keeps its width and never truncates.
-        .fixedSize()
-        .padding(.horizontal, large ? 18 : 9)
-        .frame(height: large ? 44 : 24)
-        .background(changed ? Theme.honeyTint : Theme.fill, in: .capsule)
-        .contentShape(.capsule)
-        .contextMenu { KeyMenuItems(ui: ui) }
-        .accessibilityElement(children: .combine)
-        .keyMenuActions(ui: ui)
-        .accessibilityIdentifier("keyPill")
+        KeyPillFace(key: key, semitones: player.semitones, relative: ui.relative, large: large)
+            .contentShape(.capsule)
+            .contextMenu { KeyMenuItems(ui: ui) }
+            .accessibilityElement(children: .combine)
+            .keyMenuActions(ui: ui)
+            .accessibilityIdentifier("keyPill")
     }
 }
 
-/// Lock Key, Lock Tempo and Lock Instruments: a capsule with a lock, red while the next songs get the change. `waiting`
-/// shows a spinner while a new song waits for its key to be found. The `small` one sits at the end of a heading in the
-/// dock, beside the smaller pills there.
+/// Lock Key, Lock Tempo and Lock Instruments: the capsule of `LockLabel` as a button.
 struct LockToggle: View {
     let title: String
     let isOn: Bool
@@ -320,55 +302,16 @@ struct LockToggle: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 4) {
-                // The open lock is the wider glyph, and holds the place of the closed lock and the spinner, so the
-                // toggle keeps its width and the key row stays still when it turns on.
-                Image(systemName: "lock.open")
-                    .font(.system(size: small ? 8.5 : 10, weight: .bold))
-                    .hidden()
-                    .overlay {
-                        if waiting {
-                            ProgressView()
-                                .controlSize(.mini)
-                                .tint(Theme.redText)
-                        } else {
-                            Image(systemName: isOn ? "lock.fill" : "lock.open")
-                                .font(.system(size: small ? 8.5 : 10, weight: .bold))
-                        }
-                    }
-                Text(title)
-                    .font(Theme.font(small ? 11 : 13, .bold))
-            }
-            .foregroundStyle(isOn ? Theme.redText : Theme.muted)
-            .fixedSize()
-            .padding(.horizontal, small ? 7 : 9)
-            .frame(height: small ? 20 : 24)
-            .background(isOn ? Theme.redTint : Theme.fill, in: .capsule)
-            // A taller place to tap than the capsule shows, as the other pills have.
-            .padding(.vertical, small ? 12 : 10)
-            .contentShape(Rectangle())
-            .padding(.vertical, small ? -12 : -10)
+            LockLabel(title: title, isOn: isOn, waiting: waiting, small: small)
+                // A taller place to tap than the capsule shows, as the other pills have.
+                .padding(.vertical, small ? 12 : 10)
+                .contentShape(Rectangle())
+                .padding(.vertical, small ? -12 : -10)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
         .accessibilityValue(isOn ? "On" : "Off")
         .accessibilityAddTraits(.isToggle)
-    }
-}
-
-/// The shift in semitones beside a key, in honey.
-private struct ShiftChip: View {
-    let semitones: Int
-    var large = false
-
-    var body: some View {
-        Text(FifthsRing.label(ofShift: semitones))
-            .font(Theme.font(large ? 15 : 11, .bold))
-            .foregroundStyle(Color(Theme.honeyInk))
-            .padding(.horizontal, large ? 7 : 5)
-            .frame(height: large ? 24 : 17)
-            .background(Color(Theme.honey), in: .rect(cornerRadius: large ? 11 : 8))
-            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - (large ? 5 : 4) }
     }
 }
 
@@ -380,11 +323,7 @@ struct ResetButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "arrow.counterclockwise")
-                .font(.system(size: size * 0.43, weight: .bold))
-                .foregroundStyle(Theme.ink)
-                .frame(width: size, height: size)
-                .background(Theme.fill, in: .circle)
+            ResetGlyph(size: size)
                 .padding(8)
                 .contentShape(Rectangle())
                 .padding(-8)

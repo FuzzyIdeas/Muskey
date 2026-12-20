@@ -183,17 +183,6 @@ struct DockSheet: View {
     }
 }
 
-/// A section's name in the open dock, like "Tempo".
-struct SectionLabel: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .font(Theme.font(13, .semibold))
-            .foregroundStyle(Theme.muted.opacity(0.8))
-    }
-}
-
 /// The waveform, the clocks and the five buttons.
 struct Transport: View {
     @Environment(AppModel.self) private var model
@@ -435,10 +424,7 @@ struct RoundButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: size * 0.86, weight: .medium))
-                .foregroundStyle(Theme.ink)
-                .frame(width: 48, height: 48)
+            RoundGlyph(systemImage: systemImage, size: size)
                 .contentShape(.circle)
         }
         .buttonStyle(PressStyle(fill: true))
@@ -464,26 +450,12 @@ struct PressStyle: ButtonStyle {
 private struct LoopButton: View {
     @Environment(AppModel.self) private var model
     let wave: WaveModel
-    @State private var pulse = false
 
     var body: some View {
         let player = model.player
         let started = wave.loopStart != nil
         let on = player.loop != nil
-        Image(systemName: player.repeatSong ? "repeat.1" : "repeat")
-            .font(.system(size: 19, weight: .semibold))
-            .foregroundStyle(on ? Color(Theme.honeyInk) : started || player.repeatSong ? Theme.honeyText : Theme.ink)
-            .frame(width: 48, height: 48)
-            .background {
-                Circle().fill(on ? Color(Theme.honey) : player.repeatSong ? Theme.honeyTint : .clear)
-                if started {
-                    Circle().strokeBorder(Color(Theme.honey), lineWidth: 2)
-                        .opacity(pulse ? 0.35 : 1)
-                        .animation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true), value: pulse)
-                        .onAppear { pulse = true }
-                        .onDisappear { pulse = false }
-                }
-            }
+        LoopFace(on: on, started: started, repeatSong: player.repeatSong)
             .contentShape(.circle)
             .onTapGesture {
                 wave.pressLoop(player: player)
@@ -534,7 +506,6 @@ struct VocalsButton: View {
         let progress: Double? = if case let .separating(p) = player.shownStemsState { p } else { nil }
         // Honey only once the vocals are off for real: while the instruments are separated, the singing goes on.
         let lit = player.vocalsSilenced && !failed
-        let pending = off && !lit && !failed
         ZStack(alignment: .topTrailing) {
             Button {
                 if pressedLong {
@@ -549,35 +520,7 @@ struct VocalsButton: View {
                 }
                 Haptics.tick()
             } label: {
-                Image(systemName: "music.mic")
-                    .font(.system(size: 20 * size / 48, weight: .semibold))
-                    .foregroundStyle(failed ? Theme.redText : lit ? Color(Theme.honeyInk) : Theme.ink)
-                    .overlay {
-                        if off && !failed {
-                            Rectangle().fill(lit ? Color(Theme.honeyInk) : Theme.honeyText)
-                                .frame(width: 2.2, height: 28 * size / 48).rotationEffect(.degrees(-45))
-                        }
-                    }
-                    .frame(width: size, height: size)
-                    .background(Circle().fill(failed ? Theme.redTint : lit ? Color(Theme.honey) : background))
-                    .overlay {
-                        if let progress, pending || !off {
-                            // A faint full ring under the part that is done, as CarPlay's Vocals button draws it. The
-                            // part that is done pulses slowly, so a separation that moves it slowly never looks stalled.
-                            Circle()
-                                .stroke(Theme.ink.opacity(0.14), lineWidth: 3)
-                                .padding(1.5)
-                            Circle()
-                                .trim(from: 0, to: max(0.03, progress))
-                                .stroke(Theme.honeyText, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                                .rotationEffect(.degrees(-90))
-                                .padding(1.5)
-                                .phaseAnimator([false, true]) { arc, bright in
-                                    arc.opacity(bright ? 1 : 0.45)
-                                } animation: { _ in .easeInOut(duration: 1.4) }
-                                .animation(.linear(duration: 0.15), value: progress)
-                        }
-                    }
+                VocalsFace(off: off, lit: lit, failed: failed, progress: progress, size: size, background: background)
                     .contentShape(.circle)
             }
             .buttonStyle(PressStyle(fill: !lit))

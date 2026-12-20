@@ -40,7 +40,7 @@ struct KeyStepRow: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
     /// The height that the row adds under the title, beside the key pill of the other faces.
-    static let buttonsHeight: CGFloat = SingButton.size - 28
+    static let buttonsHeight: CGFloat = SingGlyph.size - 28
 
     var body: some View {
         let player = model.player
@@ -95,32 +95,8 @@ private struct KeyCircle: View {
             ui.resetKey(player)
             Haptics.tick()
         } label: {
-            VStack(spacing: 0) {
-                if let heard {
-                    KeyNameText(key: heard, size: KeySpelling.tonic(heard).count + (heard.minor ? 1 : 0) > 3 ? 15 : 18, weight: .bold)
-                        .contentTransition(.interpolate)
-                } else {
-                    // A song without a key shows its shift in semitones, as the ring's slices do.
-                    Text(FifthsRing.label(ofShift: player.semitones))
-                        .font(Theme.font(18, .bold))
-                        .contentTransition(.numericText(value: Double(player.semitones)))
-                }
-                if changed, heard != nil, player.semitones != 0 {
-                    Text(FifthsRing.label(ofShift: player.semitones))
-                        .font(Theme.font(11, .heavy))
-                        .monospacedDigit()
-                        .contentTransition(.numericText(value: Double(player.semitones)))
-                        .transition(.scale.combined(with: .opacity))
-                }
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .foregroundStyle(changed ? Theme.honeyText : Theme.ink)
-            .frame(width: SingButton.size, height: SingButton.size)
-            .background(changed ? Theme.honeyTint : Theme.fill, in: .circle)
-            .contentShape(.circle)
-            .animation(.snappy(duration: 0.25), value: player.semitones)
-            .animation(.snappy(duration: 0.25), value: changed)
+            KeyCircleFace(heard: heard, semitones: player.semitones, changed: changed)
+                .contentShape(.circle)
         }
         .buttonStyle(PressStyle())
         .contextMenu { KeyMenuItems(ui: ui) }
@@ -134,7 +110,6 @@ private struct KeyCircle: View {
 
 /// A button of the row under the lyrics: large and round, easy to hit without looking while singing.
 private struct SingButton: View {
-    static let size: CGFloat = 58
     let systemImage: String
     let label: String
     let identifier: String
@@ -156,11 +131,7 @@ private struct SingButton: View {
             action()
             Haptics.tick()
         } label: {
-            Image(systemName: systemImage)
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(Theme.ink.opacity(enabled ? 1 : 0.3))
-                .frame(width: Self.size, height: Self.size)
-                .background(Theme.fill, in: .circle)
+            SingGlyph(systemImage: systemImage, enabled: enabled)
                 .contentShape(.circle)
                 .keyframeAnimator(initialValue: 0.0, trigger: shake) { view, x in view.offset(x: x) } keyframes: { _ in
                     KeyframeTrack { SpringKeyframe(5, duration: 0.06); SpringKeyframe(-4, duration: 0.08); SpringKeyframe(0, duration: 0.1) }
