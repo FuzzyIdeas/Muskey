@@ -175,11 +175,10 @@ struct SleeveFlowLayout: Equatable {
     }
 }
 
-/// The rail's own flow, whether its sleeves are large enough for the title and the artist over them, and the
-/// animation of the rail's own changes, which the sleeves follow when the riffle gets taller or shorter.
+/// The rail's own flow, and the animation of the rail's own changes, which the sleeves follow when the riffle gets
+/// taller or shorter.
 struct SleeveFlowRail {
     let flow: SleeveFlowModel
-    let captions: Bool
     var resize: Animation?
 }
 
@@ -653,9 +652,8 @@ struct SongsSleeveFlow: View {
                             .accessibilityHidden(true)
                     }
                     // The search bar sits over the title while it is open, and the back of a turned cover has the title.
-                    // A narrow rail has no room for them on its small sleeves.
                     SleeveFlowCaption(albums: albums, flow: flow, layout: layout, waitingID: waitingID)
-                        .opacity((state.searching && rail == nil) || flippedID != nil || rail?.captions == false ? 0 : 1)
+                        .opacity((state.searching && rail == nil) || flippedID != nil ? 0 : 1)
                         .animation(.easeOut(duration: 0.2), value: state.searching || flippedID != nil)
                 }
                 if rail != nil {

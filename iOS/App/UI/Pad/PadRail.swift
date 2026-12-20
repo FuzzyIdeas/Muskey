@@ -11,25 +11,23 @@ struct PadRailPlacement: Equatable {
     var room: CGFloat { width + PadRailState.inset }
 }
 
-/// What the rail shows and where, kept across launches: its side, narrow or wide, the albums or the lyrics, and the
-/// Recents and folders section open or closed.
+/// What the rail shows and where, kept across launches: its side, the albums or the lyrics, and the Recents and
+/// folders section open or closed.
 @MainActor @Observable
 final class PadRailState {
     static let shared = PadRailState()
 
     var trailing: Bool { didSet { save(trailing, "trailing") } }
-    var wide: Bool { didSet { save(wide, "wide") } }
     var lyrics: Bool { didSet { save(lyrics, "lyrics") } }
     var more: Bool { didSet { save(more, "more") } }
 
     /// The flow of the rail's sleeves, apart from the songs face's, which lays them out larger.
     @ObservationIgnored let flow = SleeveFlowModel()
 
-    static let narrow: CGFloat = 112
     /// The room between the rail and the edge of the screen.
     static let inset: CGFloat = 10
 
-    /// With mocks, `--rail=trailing,wide,lyrics,more` sets the rail up for a screenshot, and nothing is kept.
+    /// With mocks, `--rail=trailing,lyrics,more` sets the rail up for a screenshot, and nothing is kept.
     /// `--rail-anchor=0.5` stands the riffle's front sleeve half way down it, as a drag leaves it.
     private static let mocked = SongsTestProbe.enabled
     private static let key = "padRail."
@@ -39,7 +37,6 @@ final class PadRailState {
             let arguments = ProcessInfo.processInfo.arguments
             let parts = arguments.first { $0.hasPrefix("--rail=") }?.dropFirst(7).split(separator: ",") ?? []
             trailing = parts.contains("trailing")
-            wide = parts.contains("wide")
             lyrics = parts.contains("lyrics")
             more = parts.contains("more")
             if let share = arguments.first(where: { $0.hasPrefix("--rail-anchor=") }).flatMap({ Double($0.dropFirst(14)) }) {
@@ -48,7 +45,6 @@ final class PadRailState {
         } else {
             let defaults = UserDefaults.standard
             trailing = defaults.bool(forKey: Self.key + "trailing")
-            wide = defaults.bool(forKey: Self.key + "wide")
             lyrics = defaults.bool(forKey: Self.key + "lyrics")
             more = defaults.bool(forKey: Self.key + "more")
         }
@@ -59,18 +55,19 @@ final class PadRailState {
         UserDefaults.standard.set(value, forKey: Self.key + name)
     }
 
-    /// The lyrics need the wide rail, which they make wide for as long as they show.
-    var showsWide: Bool { wide || lyrics }
+    /// The rail's width beside Now Playing, wide enough for the titles over its sleeves and for the lyrics.
+    static func width(in faceWidth: CGFloat) -> CGFloat {
+        min(380, max(280, (faceWidth * 0.36).rounded()))
+    }
 
     func placement(in faceWidth: CGFloat) -> PadRailPlacement {
-        let width = showsWide ? min(380, max(280, (faceWidth * 0.36).rounded())) : Self.narrow
-        return PadRailPlacement(trailing: trailing, width: width, lyrics: lyrics)
+        PadRailPlacement(trailing: trailing, width: Self.width(in: faceWidth), lyrics: lyrics)
     }
 }
 
 /// The rail that floats beside Now Playing in a window taller than wide: the albums as a riffle of sleeves, with Recents
 /// and the folders in a section above them that opens and closes, or the lyrics as tall as the screen. A drag on the
-/// grabber at its top moves it to the other side, and the button at its foot makes it wider for larger sleeves.
+/// grabber at its top moves it to the other side.
 struct PadRail: View {
     @Environment(AppModel.self) private var model
     @Environment(\.turnPage) private var turnPage
@@ -87,17 +84,16 @@ struct PadRail: View {
         let state = SongsState.shared(model: model)
         VStack(spacing: 10) {
             grabber
-            PadRailSwitch(lyrics: rail.lyrics, wide: rail.showsWide) { lyrics in
+            PadRailSwitch(lyrics: rail.lyrics) { lyrics in
                 withAnimation(Self.spring) { rail.lyrics = lyrics }
             }
             if rail.lyrics {
                 lyrics
             } else {
-                PadRailMore(state: state, wide: rail.showsWide, open: rail.more) {
+                PadRailMore(state: state, open: rail.more) {
                     withAnimation(Self.spring) { rail.more.toggle() }
                 }
                 albums(state: state)
-                widthButton
             }
         }
         .padding(.horizontal, 8)
@@ -155,7 +151,7 @@ struct PadRail: View {
             Spacer(minLength: 0)
         } else {
             SongsSleeveFlow(albums: albums, shelf: shelf.count, hidden: hidden.count, state: state,
-                            rail: SleeveFlowRail(flow: rail.flow, captions: rail.showsWide, resize: Self.spring))
+                            rail: SleeveFlowRail(flow: rail.flow, resize: Self.spring))
                 .frame(maxHeight: .infinity)
         }
     }
@@ -170,24 +166,6 @@ struct PadRail: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("railLyrics")
         }
-    }
-
-    /// Wider for larger sleeves with their titles over them, or narrower again.
-    private var widthButton: some View {
-        Button {
-            withAnimation(Self.spring) { rail.wide.toggle() }
-            Haptics.tick()
-        } label: {
-            Image(systemName: rail.wide ? "arrow.right.and.line.vertical.and.arrow.left" : "arrow.left.and.line.vertical.and.arrow.right")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.ink)
-                .frame(width: 40, height: 40)
-                .background(Theme.fill, in: .circle)
-                .contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(rail.wide ? "Narrower" : "Wider")
-        .accessibilityIdentifier("railWidth")
     }
 }
 
@@ -257,11 +235,10 @@ struct PadRailTint: View {
     }
 }
 
-/// Albums and Lyrics at the top of the rail, in a capsule with the one that shows selected: each a glyph over its
-/// name in the narrow rail, and beside it in the wide one.
+/// Albums and Lyrics at the top of the rail, in a capsule with the one that shows selected: each a glyph beside its
+/// name.
 private struct PadRailSwitch: View {
     let lyrics: Bool
-    let wide: Bool
     let pick: (Bool) -> Void
 
     var body: some View {
@@ -270,34 +247,22 @@ private struct PadRailSwitch: View {
             segment("quote.bubble", label: "Lyrics", selected: lyrics, identifier: "railLyricsButton") { pick(true) }
         }
         .padding(3)
-        .background(Theme.fill, in: .rect(cornerRadius: wide ? 20 : 14, style: .continuous))
+        .background(Theme.fill, in: .rect(cornerRadius: 20, style: .continuous))
     }
 
     private func segment(_ glyph: String, label: String, selected: Bool, identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Group {
-                if wide {
-                    HStack(spacing: 6) {
-                        Image(systemName: glyph)
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(label)
-                            .font(Theme.font(14, .semibold))
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 32)
-                } else {
-                    VStack(spacing: 2) {
-                        Image(systemName: glyph)
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(label)
-                            .font(Theme.font(10, .semibold))
-                    }
-                    .frame(width: 44, height: 40)
-                }
+            HStack(spacing: 6) {
+                Image(systemName: glyph)
+                    .font(.system(size: 13, weight: .semibold))
+                Text(label)
+                    .font(Theme.font(14, .semibold))
             }
+            .frame(maxWidth: .infinity)
+            .frame(height: 32)
             .lineLimit(1)
             .foregroundStyle(selected ? Theme.ink : Theme.muted.opacity(0.75))
-            .background(selected ? Theme.card : .clear, in: .rect(cornerRadius: wide ? 17 : 11, style: .continuous))
+            .background(selected ? Theme.card : .clear, in: .rect(cornerRadius: 17, style: .continuous))
             .shadow(color: selected ? Theme.shadow : .clear, radius: 3, y: 1)
             .contentShape(.rect)
         }
@@ -314,7 +279,6 @@ private struct PadRailMore: View {
     @Environment(AppModel.self) private var model
     @Environment(\.turnPage) private var turnPage
     let state: SongsState
-    let wide: Bool
     let open: Bool
     let toggle: () -> Void
 
@@ -324,19 +288,17 @@ private struct PadRailMore: View {
                 HStack(spacing: 6) {
                     Image(systemName: "clock.arrow.circlepath")
                         .font(.system(size: 14, weight: .semibold))
-                    if wide {
-                        Text("Recents and folders")
-                            .font(Theme.font(14, .semibold))
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
+                    Text("Recents and folders")
+                        .font(Theme.font(14, .semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 11, weight: .bold))
                         .rotationEffect(.degrees(open ? 180 : 0))
                 }
                 .foregroundStyle(Theme.ink)
                 .padding(.horizontal, 12)
-                .frame(maxWidth: wide ? .infinity : nil)
+                .frame(maxWidth: .infinity)
                 .frame(height: 36)
                 .background(Theme.fill, in: .capsule)
                 .contentShape(.capsule)
@@ -364,34 +326,15 @@ private struct PadRailMore: View {
     }
 
     @ViewBuilder private var recents: some View {
-        let songs = Array(model.library.recents.prefix(wide ? 20 : 8))
+        let songs = Array(model.library.recents.prefix(20))
         if !songs.isEmpty {
             header("Recents")
-            if wide {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 10) {
-                        ForEach(songs) { SongsRecentRecord(song: $0, state: state) }
-                    }
+            ScrollView(.horizontal) {
+                HStack(spacing: 10) {
+                    ForEach(songs) { SongsRecentRecord(song: $0, state: state) }
                 }
-                .scrollIndicators(.hidden)
-            } else {
-                VStack(spacing: 10) {
-                    ForEach(songs) { song in
-                        Button { state.play(song, .recents) } label: {
-                            SongsRecord(song: song, size: 64, spinning: model.player.song?.id == song.id && model.player.isPlaying)
-                        }
-                        .buttonStyle(SongsPressStyle())
-                        .contextMenu {
-                            Button { state.enqueue([song]) } label: { Label("Queue", systemImage: "text.line.last.and.arrowtriangle.forward") }
-                            OpenInMenu(subjects: OpenIn.song(song))
-                        }
-                        .accessibilityLabel(song.title)
-                        .accessibilityValue(song.artist)
-                        .accessibilityIdentifier("railRecent.\(song.title)")
-                    }
-                }
-                .frame(maxWidth: .infinity)
             }
+            .scrollIndicators(.hidden)
         }
     }
 
@@ -421,8 +364,8 @@ private struct PadRailMore: View {
         Text(text)
             .font(Theme.font(12, .semibold))
             .foregroundStyle(Theme.muted)
-            .frame(maxWidth: .infinity, alignment: wide ? .leading : .center)
-            .padding(.horizontal, wide ? 6 : 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 6)
     }
 
     /// A folder opens on the songs face, with the page turned to it.
@@ -432,26 +375,10 @@ private struct PadRailMore: View {
             state.path = [ref]
             turnPage(.down)
         } label: {
-            Group {
-                if wide {
-                    SongsFolderLabel(icon: icon, name: name, count: count, muted: muted)
-                        .padding(.horizontal, 10)
-                } else {
-                    VStack(spacing: 4) {
-                        Image(systemName: icon)
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(muted ? Theme.muted.opacity(0.45) : Theme.honeyText)
-                        Text(name)
-                            .font(Theme.font(11, .semibold))
-                            .foregroundStyle(Theme.ink)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                }
-            }
-            .background(Theme.card, in: .rect(cornerRadius: 14, style: .continuous))
-            .contentShape(.rect(cornerRadius: 14))
+            SongsFolderLabel(icon: icon, name: name, count: count, muted: muted)
+                .padding(.horizontal, 10)
+                .background(Theme.card, in: .rect(cornerRadius: 14, style: .continuous))
+                .contentShape(.rect(cornerRadius: 14))
         }
         .buttonStyle(SongsPressStyle())
         .accessibilityLabel(name)

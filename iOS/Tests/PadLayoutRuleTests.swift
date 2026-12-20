@@ -10,14 +10,17 @@ final class PadLayoutRuleTests: XCTestCase {
         PadMode(size: CGSize(width: width, height: height), horizontal: .regular, vertical: .regular)
     }
 
-    private let narrowRail = PadRailPlacement(trailing: false, width: PadRailState.narrow, lyrics: false)
+    /// The rail beside Now Playing in a window of that width.
+    private func rail(_ width: CGFloat) -> PadRailPlacement {
+        PadRailPlacement(trailing: false, width: PadRailState.width(in: width), lyrics: false)
+    }
 
     func testNarrowOrCompactWindowsKeepTheIPhoneLayout() {
         XCTAssertNil(mode(679, 1000))
         XCTAssertNil(PadMode(size: CGSize(width: 1376, height: 1000), horizontal: .compact, vertical: .regular), "Slide Over and narrow Split View")
         XCTAssertNil(PadMode(size: CGSize(width: 1376, height: 1000), horizontal: .regular, vertical: .compact))
         XCTAssertNil(PadMode(size: CGSize(width: 1376, height: 1000), horizontal: nil, vertical: nil))
-        XCTAssertNil(PadPlayer(size: CGSize(width: 1376, height: 1000), mode: nil, rail: narrowRail, below: true))
+        XCTAssertNil(PadPlayer(size: CGSize(width: 1376, height: 1000), mode: nil, rail: rail(1376), below: true))
     }
 
     func testTheWindowsShapePicksTheLayout() {
@@ -30,8 +33,10 @@ final class PadLayoutRuleTests: XCTestCase {
 
     func testUprightNowPlayingTakesTheRoomBesideTheRail() {
         let size = CGSize(width: 744, height: 1089)
-        let pad = PadPlayer(size: size, mode: mode(744, 1089), rail: narrowRail, below: true)
-        XCTAssertEqual(pad?.width, 744 - 112 - 10)
+        let pad = PadPlayer(size: size, mode: mode(744, 1089), rail: rail(744), below: true)
+        XCTAssertEqual(PadRailState.width(in: 744), 280, "the rail's narrowest")
+        XCTAssertEqual(PadRailState.width(in: 1032), 372)
+        XCTAssertEqual(pad?.width, 744 - 280 - 10)
         XCTAssertEqual(pad?.lyricsBeside, false, "the rail shows the albums")
         let lyrics = PadRailPlacement(trailing: true, width: 300, lyrics: true)
         XCTAssertEqual(PadPlayer(size: size, mode: mode(744, 1089), rail: lyrics, below: true)?.lyricsBeside, true)
@@ -40,15 +45,15 @@ final class PadLayoutRuleTests: XCTestCase {
     func testUprightDockStaysOpenUnderASmallerDisc() {
         // The dock starts open in a room of its own on a 13-inch iPad, an 11-inch and an iPad mini, under a disc that
         // gets smaller to make room for it.
-        XCTAssertEqual(PadPlayer(size: CGSize(width: 1032, height: 1332), mode: mode(1032, 1332), rail: narrowRail, below: true)?.pinsDock, true)
-        XCTAssertEqual(PadPlayer(size: CGSize(width: 820, height: 1180), mode: mode(820, 1180), rail: narrowRail, below: true)?.pinsDock, true)
-        XCTAssertEqual(PadPlayer(size: CGSize(width: 744, height: 1089), mode: mode(744, 1089), rail: narrowRail, below: true)?.pinsDock, true)
+        XCTAssertEqual(PadPlayer(size: CGSize(width: 1032, height: 1332), mode: mode(1032, 1332), rail: rail(1032), below: true)?.pinsDock, true)
+        XCTAssertEqual(PadPlayer(size: CGSize(width: 820, height: 1180), mode: mode(820, 1180), rail: rail(820), below: true)?.pinsDock, true)
+        XCTAssertEqual(PadPlayer(size: CGSize(width: 744, height: 1089), mode: mode(744, 1089), rail: rail(744), below: true)?.pinsDock, true)
         // A window too short for a 300-point disc above the open dock closes the dock to its handle, as on an iPhone.
-        XCTAssertEqual(PadPlayer(size: CGSize(width: 820, height: 900), mode: mode(820, 900), rail: narrowRail, below: true)?.pinsDock, false)
+        XCTAssertEqual(PadPlayer(size: CGSize(width: 820, height: 900), mode: mode(820, 900), rail: rail(820), below: true)?.pinsDock, false)
     }
 
     func testSidewaysTheLyricsAndTheDockStayBesideTheRecord() {
-        let pad = PadPlayer(size: CGSize(width: 1133, height: 700), mode: mode(1133, 700), rail: narrowRail, below: true)
+        let pad = PadPlayer(size: CGSize(width: 1133, height: 700), mode: mode(1133, 700), rail: rail(1133), below: true)
         XCTAssertEqual(pad?.lyricsBeside, true)
         XCTAssertEqual(pad?.pinsDock, true)
         XCTAssertEqual(pad?.width, 1133, "no rail sideways")

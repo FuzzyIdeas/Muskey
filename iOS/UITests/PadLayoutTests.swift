@@ -94,7 +94,6 @@ final class PadLayoutTests: XCTestCase {
         element("railLyricsButton").tap()
         XCTAssertTrue(element("railLyrics").appears(within: 4))
         XCTAssertTrue(element("record").takesTouch, "the record stays on the disc")
-        XCTAssertFalse(element("railWidth").exists, "the lyrics keep the rail wide")
         element("railAlbums").tap()
         XCTAssertTrue(element("rail-flow").appears(within: 4))
     }
