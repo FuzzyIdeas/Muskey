@@ -119,7 +119,7 @@ extension SongsState {
     /// An album that a search found fills the search bar, which shows it as a pasted album.
     func showFullAlbum(_ url: URL) {
         query = url.absoluteString
-        searching = true
+        if searchesInSidebar { padSidebar = .activity } else { searching = true }
     }
 }
 

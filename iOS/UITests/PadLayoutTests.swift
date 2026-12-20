@@ -176,6 +176,53 @@ final class PadLayoutTests: XCTestCase {
         XCTAssertTrue(element("lyrics").disappears(within: 4), "L again brings the record back")
     }
 
+    // MARK: Sidebar
+
+    /// The buttons of the row under the two columns open their tabs of the sidebar, also while the keyboard of the
+    /// sidebar's search bar is up, and the face keeps its two columns: the iPhone's search bar never opens. The keyboard
+    /// used to make the window wider than tall, which turned the face into the sideways one.
+    func testRowButtonsOpenTheirSidebarTabsUpright() throws {
+        XCUIDevice.shared.orientation = .portrait
+        app = XCUIApplication.mock(["--scenario=library", "--album-view=cabinet", "--albums=30"])
+        app.launch()
+        let search = element("songs-search")
+        let sidebar = element("songs-sidebar")
+        XCTAssertTrue(search.appears(within: 8))
+        search.tap()
+        XCTAssertTrue(element("sidebar-search-empty").appears(within: 4))
+        waitFor({ self.element("sidebar-tab.search").isSelected }, "Search opens its tab")
+        try padShot("sidebar-search")
+        app.typeKey("a", modifierFlags: [])
+        XCTAssertTrue(element("sidebar-results").appears(within: 4))
+        // The on-screen keyboard goes down once a hardware key types, and the row slides down with it.
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        try padShot("sidebar-results")
+        XCTAssertFalse(element("search-close").exists, "the iPhone's search bar stays closed")
+        XCTAssertTrue(sidebar.exists, "the row keeps its buttons")
+
+        element("songs-add-link").tap()
+        waitFor({ self.element("sidebar-tab.activity").isSelected }, "Add a Link opens Activity")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        search.tap()
+        waitFor({ self.element("sidebar-tab.search").isSelected }, "Search opens its tab again")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+
+        // Search on its own tab closes the sidebar, and its search with it.
+        search.tap()
+        waitFor({ !self.element("pad-sidebar").exists }, "the sidebar closes")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertFalse(element("search-close").exists, "the iPhone's search bar stays closed")
+        XCTAssertTrue(sidebar.exists, "the face keeps its two columns")
+        try padShot("sidebar-closed")
+    }
+
+    private func padShot(_ name: String) throws {
+        guard let dir = ProcessInfo.processInfo.environment["PAD_SHOTS"] else { return }
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+    }
+
     func testSpaceInTheSearchBarTypesASpace() {
         XCUIDevice.shared.orientation = .landscapeLeft
         app = XCUIApplication.mock(["--scenario=songs", "--paused", "--search-open"])
@@ -192,8 +239,9 @@ final class PadLayoutTests: XCTestCase {
 }
 
 /// The search bar with each kind of keyboard on an iPad: the on-screen one, and the bar of shortcuts that shows instead
-/// once a hardware keyboard types. The bar sits right above either, upright where the page turns and sideways beside
-/// Now Playing. With `PAD_SHOTS` set, each case leaves a screenshot there.
+/// once a hardware keyboard types. Sideways, the bar sits right above either, beside Now Playing. Upright, it sits at
+/// the top of the sidebar, which stays beside the riffle with either keyboard. With `PAD_SHOTS` set, each case leaves a
+/// screenshot there.
 final class PadKeyboardTests: XCTestCase {
     var app: XCUIApplication!
 
@@ -218,15 +266,22 @@ final class PadKeyboardTests: XCTestCase {
         XCUIDevice.shared.orientation = orientation
         app = XCUIApplication.mock(["--scenario=songs", "--search-open", "--paused"])
         app.launch()
-        let search = app.descendants(matching: .any)["search"].firstMatch
+        // The search bar's field, and not the Search button or the sidebar's Search tab, which have the same label.
+        let search = app.textFields["search"].firstMatch
         XCTAssertTrue(search.appears(within: 6))
         search.tap()
         let window = app.windows.firstMatch.frame
+        let upright = orientation == .portrait
 
         // The on-screen keyboard.
         let keyboard = app.keyboards.firstMatch
         if keyboard.appears(within: 3) {
-            XCTAssertTrue(poll(3) { abs(search.frame.maxY - keyboard.frame.minY) < 80 }, "right above the keyboard: \(search.frame) \(keyboard.frame)")
+            if upright {
+                XCTAssertTrue(poll(3) { search.isHittable && search.frame.maxY < keyboard.frame.minY }, "above the keyboard: \(search.frame) \(keyboard.frame)")
+                XCTAssertTrue(app.descendants(matching: .any)["pad-sidebar"].exists, "in the sidebar")
+            } else {
+                XCTAssertTrue(poll(3) { abs(search.frame.maxY - keyboard.frame.minY) < 80 }, "right above the keyboard: \(search.frame) \(keyboard.frame)")
+            }
             try shot("keyboard-\(name)")
         }
 
@@ -238,7 +293,10 @@ final class PadKeyboardTests: XCTestCase {
         let frame = search.frame
         XCTAssertTrue(search.isHittable)
         XCTAssertLessThan(frame.maxY, window.height, "on the screen: \(frame)")
-        if keyboard.exists {
+        if upright {
+            XCTAssertTrue(app.descendants(matching: .any)["pad-sidebar"].exists, "in the sidebar")
+            XCTAssertFalse(app.descendants(matching: .any)["search-close"].exists, "the iPhone's search bar stays closed")
+        } else if keyboard.exists {
             XCTAssertLessThan(abs(frame.maxY - keyboard.frame.minY), 80, "right above the keyboard: \(frame) \(keyboard.frame)")
         } else {
             // Only the bar of shortcuts is left, under 80 points tall.
@@ -280,3 +338,4 @@ final class PadShots: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 }
+

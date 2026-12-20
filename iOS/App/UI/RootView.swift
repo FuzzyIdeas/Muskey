@@ -22,6 +22,8 @@ extension EnvironmentValues {
     /// The other face covers this one: the page turned away from it and settled. Animations that only show on this
     /// face, such as a spinning record or the waveform, stop until the page turns back.
     @Entry var pageCovered = false
+    /// The size of the whole window, which the keyboard doesn't make shorter, unlike the space that each face gets.
+    @Entry var windowSize = CGSize.zero
 }
 
 /// The one screen: the player face, which turns over to the songs face like a page, in the style that the Transitions
@@ -162,6 +164,7 @@ struct RootView: View {
             .environment(\.turnPage, turnPage)
             .environment(\.pageCovered, covered)
             .environment(\.pageGlass, glass)
+            .environment(\.windowSize, size)
             .testAnimationsOff()
             .allowsHitTesting(shown)
             .accessibilityHidden(!shown)

@@ -8,6 +8,7 @@ struct SongsFace: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var horizontal
     @Environment(\.verticalSizeClass) private var vertical
+    @Environment(\.windowSize) private var window
     @State private var state: SongsState? = SongsState.kept
     /// The face fills a wide iPad window, where the glass controls stay open.
     @State private var wide = false
@@ -21,15 +22,14 @@ struct SongsFace: View {
                 SongsFaceContent(state: state)
             }
         }
-        .onGeometryChange(for: Bool.self) { PadMode(size: $0.size, horizontal: horizontal, vertical: vertical) != nil } action: {
-            wide = $0
-            state?.wideWindow = $0
-        }
-        .onGeometryChange(for: Bool.self) {
-            PadMode(size: $0.size, horizontal: horizontal, vertical: vertical) != nil && $0.size.height >= $0.size.width
-        } action: {
-            upright = $0
-            state?.uprightWindow = $0
+        // Worked out from the whole window, which the keyboard doesn't make shorter. The face's own space leaves the keyboard
+        // out, and the keyboard of the sidebar's search bar made an upright iPad window wider than tall: the face turned
+        // into the sideways one, with the riffle over the whole width and the iPhone's search bar.
+        .onChange(of: PadMode(size: window, horizontal: horizontal, vertical: vertical), initial: true) { _, mode in
+            wide = mode != nil
+            upright = mode?.upright == true
+            state?.wideWindow = wide
+            state?.uprightWindow = upright
         }
         .onAppear {
             // The rail beside Now Playing may have made the state before the songs face showed.
@@ -55,7 +55,7 @@ struct SongsFace: View {
                     state.queueSelection = Set(picked.split(separator: ",").compactMap { Int($0) })
                 }
                 state.controlsOpen = args.contains("--controls-open")
-                state.searching = args.contains("--search-open")
+                if args.contains("--search-open") { state.openSearch() }
                 if args.contains("--link-open") { state.openLinkBar() }
                 // `--recent-searches=a|b` fills Recent searches.
                 if let recent = args.first(where: { $0.hasPrefix("--recent-searches=") })?.dropFirst(18) {
@@ -117,8 +117,8 @@ private struct SongsFaceContent: View {
         model.library.allSongs.isEmpty && state.nowPlaying == nil && state.query.isEmpty && !state.searching
     }
 
-    /// Search or Add a Link is open.
-    private var searchShown: Bool { state.searching || !state.query.isEmpty }
+    /// Search or Add a Link is open, in the search bar at the bottom rather than in the sidebar of an upright iPad window.
+    private var searchShown: Bool { !state.padColumns && (state.searching || !state.query.isEmpty) }
 
     var body: some View {
         let riffle = riffle
@@ -204,7 +204,7 @@ private struct SongsFaceContent: View {
         }
         // Search in the Controls menu, from a hardware keyboard.
         .onReceive(NotificationCenter.default.publisher(for: .muskeySearch)) { _ in
-            if state.padColumns { state.padSidebar = .search } else { state.openSearch() }
+            state.openSearch()
         }
         .accessibilityAction(.escape) { state.flipToPlayer() }
         .tint(Theme.honeyText)

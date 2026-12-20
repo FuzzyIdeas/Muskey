@@ -340,10 +340,25 @@ final class SongsState {
     var wideWindow = false
     /// The songs face fills a wide iPad window that is taller than wide, where the riffle takes the left side and the
     /// front album, or the sidebar, the right side.
-    var uprightWindow = false
+    var uprightWindow = false {
+        didSet {
+            // A search or Add a Link that was open sideways carries on in the sidebar.
+            guard uprightWindow, !oldValue, searching, hasAlbums else { return }
+            let link = linkMode
+            searching = false
+            padSidebar = link ? .activity : .search
+        }
+    }
     /// The sidebar that takes the right side of an upright iPad window, open on one of its tabs, or closed.
     var padSidebar: PadSidebarTab? {
-        didSet { if let padSidebar { padSidebarLast = padSidebar } }
+        didSet {
+            if let padSidebar { padSidebarLast = padSidebar }
+            // Closing the sidebar closes its search, as Home does beside the iPhone's search bar.
+            else if oldValue != nil, uprightWindow {
+                linkBeforeEdit = nil
+                query = ""
+            }
+        }
     }
     /// The tab that the sidebar showed last, which the sidebar button opens it on again: Queue at first.
     var padSidebarLast: PadSidebarTab = .queue
@@ -354,11 +369,14 @@ final class SongsState {
     @ObservationIgnored var padPickedAt = Date.distantPast
 
     /// The songs face shows two columns in an upright iPad window: the riffle or the grid on the left, and the front
-    /// album or the sidebar on the right, over one row of buttons. On the top level of a library with albums, while
-    /// the search bar is closed or the sidebar is open.
+    /// album or the sidebar on the right, over one row of buttons. On the top level of a library with albums. Search
+    /// and Add a Link open in the sidebar there (`searchesInSidebar`), never in the iPhone's search bar.
     var padColumns: Bool {
-        uprightWindow && path.isEmpty && hasAlbums && (query.isEmpty && !searching || padSidebar != nil)
+        uprightWindow && path.isEmpty && hasAlbums
     }
+
+    /// Search and Add a Link open as tabs of the sidebar, since the face shows two columns once they open.
+    var searchesInSidebar: Bool { uprightWindow && hasAlbums }
 
     /// The sidebar button: opens the sidebar on the tab that it showed last, or closes it.
     func toggleSidebar() {
@@ -1026,9 +1044,9 @@ final class SongsState {
         controlsOpen = false
         path = []
         linkMode = false
-        searching = true
         // An add that stopped shows again with its link, where Resume is.
         if query.isEmpty, let reminder = albumReminder { query = reminder.url.absoluteString }
+        if searchesInSidebar { padSidebar = linkInQuery != nil ? .activity : .search } else { searching = true }
     }
 
     /// Add a Link, from its button beside Search and from the empty library: the search bar opens for a link, without
@@ -1037,6 +1055,7 @@ final class SongsState {
         controlsOpen = false
         path = []
         query = ""
+        if searchesInSidebar { return padSidebar = .activity }
         searching = true
         linkMode = true
     }
@@ -1939,8 +1958,8 @@ final class SongsState {
         controlsOpen = false
         path = []
         linkMode = false
-        searching = true
         query = adding.url.absoluteString
+        if searchesInSidebar { padSidebar = .activity } else { searching = true }
     }
 
     /// A failed or stopped add whose link isn't in the search bar, which the glass button and Search mark with a red

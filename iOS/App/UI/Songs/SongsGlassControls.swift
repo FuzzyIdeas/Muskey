@@ -44,7 +44,8 @@ struct SongsFloatingControls: View {
     var body: some View {
         let song = model.player.song != nil
         let toast = state.toast != nil
-        let searchShown = state.searching || !state.query.isEmpty
+        // The sidebar of an upright iPad window has its own search bar, and the row keeps its buttons beside it.
+        let searchShown = !state.padColumns && (state.searching || !state.query.isEmpty)
         // Beside the record and on its middle line, or over the keyboard, where the record doesn't follow. The two
         // columns of an upright iPad window have the player above the row instead of the record.
         let columns = state.padColumns
