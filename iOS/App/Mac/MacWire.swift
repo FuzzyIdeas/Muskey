@@ -354,6 +354,8 @@ struct MacPlayback: Equatable, Sendable {
     var wave: Int? = nil
     /// When the Mac answered.
     var at: Date
+    /// Why the instruments couldn't be separated for the Apple TV that plays the song.
+    var stemsFailure: String? = nil
 
     /// The moment that is heard: the Mac's position moved on by the time since it answered, and on the iPhone a
     /// little behind, since the stream reaches it later.

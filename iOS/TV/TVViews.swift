@@ -66,6 +66,7 @@ struct TVNowPlaying: View {
                         .foregroundStyle(Theme.muted)
                         .lineLimit(1)
                 }
+                TVChangesLine()
                 TVStatusLine()
                     .padding(.top, 8)
                 TVProgress()
@@ -139,10 +140,57 @@ struct TVStatusLine: View {
         case .loading:
             guard let loaded = player.loaded, loaded < 1 else { return ("Loading", false) }
             return ("Loading \(Int((loaded * 100).rounded(.down)))%", false)
-        case .ready: return player.paused && !player.ended ? ("Paused", false) : nil
+        case .ready:
+            if player.stemsFailed { return ("Couldn't separate instruments", true) }
+            if let separating = player.separating { return ("Separating instruments \(Int((separating * 100).rounded(.down)))%", false) }
+            return player.paused && !player.ended ? ("Paused", false) : nil
         case .failed(.macUnreachable): return ("\(mac) not reachable", true)
         case .failed(.unplayable): return ("Couldn't play the song", true)
         }
+    }
+}
+
+/// What plays differently from the song as it is, as names with their values: the key, the tempo, the loop and the
+/// instruments. Hidden while the song plays as it is.
+struct TVChangesLine: View {
+    @Environment(TVPlayer.self) private var player
+
+    var body: some View {
+        let parts = Self.parts(of: player.changes)
+        if !parts.isEmpty {
+            Text(parts.joined(separator: " · "))
+                .font(Theme.font(30, .semibold))
+                .monospacedDigit()
+                .foregroundStyle(Theme.honeyText)
+                .lineLimit(1)
+        }
+    }
+
+    static func parts(of changes: TVHandoff.Changes) -> [String] {
+        var parts: [String] = []
+        let shift = changes.semitones
+        if shift != 0 { parts.append(String(localized: "Key \(shift > 0 ? "+\(shift)" : "−\(-shift)")")) }
+        if abs(changes.speed - 1) > 0.001 { parts.append(String(localized: "Tempo \(speedText(changes.speed))")) }
+        if let loop = changes.loopRange {
+            parts.append(String(localized: "Loop \(TVProgress.time(loop.lowerBound)) to \(TVProgress.time(loop.upperBound))"))
+        }
+        if changes.instrumentsChanged {
+            let changed = Stem.allCases.filter { abs(changes.volume(of: $0) - 1) > 0.001 }
+            if changed.count == 1, let stem = changed.first, changes.volume(of: stem) < 0.01 {
+                parts.append(String(localized: "\(stem.name) off"))
+            } else {
+                parts.append(String(localized: "Instruments changed"))
+            }
+        }
+        return parts
+    }
+
+    /// The tempo as the iPhone's Tempo section writes it: "0.9x", "1.15x".
+    static func speedText(_ speed: Double) -> String {
+        var text = String(format: "%.2f", speed)
+        while text.hasSuffix("0") { text.removeLast() }
+        if text.hasSuffix(".") { text.removeLast() }
+        return text + "x"
     }
 }
 

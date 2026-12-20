@@ -37,6 +37,12 @@ final class TVPlayer {
     /// How the music sounds at the moment that is heard, for `TVBackdrop`: about 30 readings a second while the song
     /// plays, falling calmly to zero after a pause.
     private(set) var levels = TVLevels.zero
+    /// What plays differently from the song as it is, as the iPhone set it.
+    private(set) var changes = TVHandoff.Changes()
+    /// How far the Mac got with separating the instruments for the TV, from 0 to 1, while it separates them.
+    private(set) var separating: Double?
+    /// The instruments couldn't be separated, and they play as they are until the iPhone asks again.
+    private(set) var stemsFailed = false
     /// The song is meant to be heard, also while it loads, until a pause from the iPhone or the TV.
     private var wantsPlaying = false
     var paused: Bool { !wantsPlaying }
@@ -51,6 +57,12 @@ final class TVPlayer {
     @ObservationIgnored private var clock: Timer?
     @ObservationIgnored private var levelClock: Timer?
     @ObservationIgnored private var levelsAt = Date()
+    /// The Mac that has the song, and the address that the iPhone reached it at, for the separation of its instruments.
+    @ObservationIgnored private var source: (mac: MacInfo, base: String?)?
+    @ObservationIgnored private var separation: Task<Void, Never>?
+    /// Counts the separations, so that the progress of one that was given up never shows.
+    @ObservationIgnored private var separationID = 0
+    @ObservationIgnored private var prefetchedAt = Date.distantPast
 
     init() {
         do {
@@ -84,6 +96,10 @@ final class TVPlayer {
         playing = false
         ended = false
         loaded = nil
+        source = (request.mac, request.base)
+        endSeparation()
+        changes = request.changes ?? TVHandoff.Changes()
+        speed = max(0.5, min(1.5, changes.speed))
         phase = .connecting
         // The song before stops at once, rather than going on while this one downloads.
         engine.unload()
@@ -123,10 +139,40 @@ final class TVPlayer {
         control(wantsPlaying && !ended ? .pause : .play)
     }
 
+    /// The key, the tempo, the loop or the instruments changed on the iPhone. A change of the instruments has the Mac
+    /// separate them the first time, and the song plays as it is until their stems are there.
+    func apply(_ changes: TVHandoff.Changes) {
+        self.changes = changes
+        speed = max(0.5, min(1.5, changes.speed))
+        applyChanges()
+        updateNowPlaying()
+        changed()
+    }
+
+    /// Retry on the iPhone's Vocals button, after the instruments failed.
+    func retryStems() {
+        guard stemsFailed else { return }
+        stemsFailed = false
+        separateIfNeeded()
+        changed()
+    }
+
+    private func applyChanges() {
+        engine.setSemitones(changes.semitones)
+        engine.setSpeed(speed)
+        engine.setLoop(changes.loopRange)
+        engine.setVolumes(changes.volumes)
+        separateIfNeeded()
+    }
+
     /// Back to waiting for an iPhone.
     func stop() {
         load?.cancel()
         load = nil
+        endSeparation()
+        source = nil
+        changes = TVHandoff.Changes()
+        speed = 1
         wantsPlaying = false
         engine.unload()
         song = nil
@@ -146,7 +192,8 @@ final class TVPlayer {
         var failure: TVHandoff.Failure?
         if case let .failed(reason) = phase { failure = reason }
         return TVHandoff.Report(entry: song?.entry, playing: playing, position: currentPosition, duration: duration > 0 ? duration : nil,
-                                loading: phase == .connecting || phase == .loading, ended: ended, failure: failure)
+                                loading: phase == .connecting || phase == .loading, ended: ended, failure: failure, changes: changes,
+                                separating: separating, stemsFailed: stemsFailed ? true : nil)
     }
 
     /// The engine's time while the song is open, which is fresher than the last tick.
@@ -186,6 +233,8 @@ final class TVPlayer {
             if length > 0 { duration = length }
             loaded = nil
             phase = .ready
+            // The loop goes with the song before, and the changes that the song starts with take its place.
+            applyChanges()
             if wantsPlaying { engine.play() }
             refreshPlaying()
             updateNowPlaying()
@@ -199,6 +248,7 @@ final class TVPlayer {
 
     private func fail(_ failure: TVHandoff.Failure) {
         log.error("failed: \(failure.rawValue, privacy: .public)")
+        endSeparation()
         engine.unload()
         playing = false
         loaded = nil
@@ -294,6 +344,12 @@ final class TVPlayer {
         guard phase == .ready, !ended else { return }
         position = engine.currentTime
         refreshPlaying()
+        // The stems of the next seconds are read from the disk ahead of the audio thread, every few seconds.
+        if let stems = engine.stems, engine.stemsNeeded, Date().timeIntervalSince(prefetchedAt) > 3 {
+            prefetchedAt = Date()
+            let from = position
+            Task.detached(priority: .utility) { stems.prefetch(from: from) }
+        }
     }
 
     private func refreshPlaying() {
@@ -306,6 +362,74 @@ final class TVPlayer {
     }
 
     private func changed() { onChange?() }
+
+    // MARK: Instruments
+
+    /// The stems of the song that plays, in the caches. Only the last song's stay, since each takes hundreds of MB.
+    static var stemsFolder: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Stems", isDirectory: true)
+    }
+
+    /// Has the Mac separate the song's instruments, when an instrument plays at another volume than its own and the
+    /// stems aren't there yet.
+    private func separateIfNeeded() {
+        guard phase == .ready, changes.instrumentsChanged, engine.stems == nil, separation == nil, !stemsFailed,
+              let song, let source else { return }
+        let entry = song.entry
+        let file = Self.stemsFolder.appendingPathComponent(Self.fileName(mac: source.mac.id, entry: entry) + ".stems")
+        if FileManager.default.fileExists(atPath: file.path), adoptStems(file) { return }
+        separating = 0
+        changed()
+        separation = Task { [weak self] in
+            await self?.separate(entry, into: file, mac: source.mac, base: source.base)
+        }
+    }
+
+    private func separate(_ entry: String, into file: URL, mac: MacInfo, base: String?) async {
+        let id = separationID
+        let current = { [weak self] in self?.separationID == id && self?.song?.entry == entry }
+        do {
+            guard let route = await macs.route(for: mac, hint: base) else { throw TVStemsFetch.Failure(message: "\(mac.name) not reachable") }
+            let fm = FileManager.default
+            try? fm.removeItem(at: Self.stemsFolder)
+            try fm.createDirectory(at: Self.stemsFolder, withIntermediateDirectories: true)
+            _ = try await TVStemsFetch.stems(of: entry, base: route.base, key: mac.key, to: file) { [weak self] value in
+                guard let self, current(), abs(value - (separating ?? 0)) >= 0.01 || value >= 1 else { return }
+                separating = value
+                changed()
+            }
+            guard current() else { return }
+            separation = nil
+            separating = nil
+            if !adoptStems(file) { throw TVStemsFetch.Failure(message: "The stems belong to another song") }
+            changed()
+        } catch {
+            guard current(), !(error is CancellationError) else { return }
+            log.error("the instruments weren't separated: \(error.localizedDescription, privacy: .public)")
+            separation = nil
+            separating = nil
+            stemsFailed = true
+            changed()
+        }
+    }
+
+    /// Plays the instruments from a stems file of the song. False for a file that can't be read or belongs to another
+    /// version of the song.
+    private func adoptStems(_ file: URL) -> Bool {
+        guard let opened = try? StemsCacheFile(opening: file) else { return false }
+        let stems = TVStems(file: opened)
+        guard engine.useStems(stems) else { return false }
+        Task.detached(priority: .userInitiated) { [position] in stems.prefetch(from: position) }
+        return true
+    }
+
+    private func endSeparation() {
+        separationID += 1
+        separation?.cancel()
+        separation = nil
+        separating = nil
+        stemsFailed = false
+    }
 
     // MARK: Levels
 
@@ -339,10 +463,25 @@ final class TVPlayer {
     /// `--mock-now-playing` shows Now Playing without an iPhone or a Mac, for screenshots in the simulator: a song named
     /// Night Ferry, made up of chords, a bass line and drums, plays through the engine, so the record turns and the
     /// levels move. `--mock-now-playing=<path>` plays the audio file at that path instead, under its own name.
-    static let mock: String? = ProcessInfo.processInfo.arguments.lazy.compactMap { argument -> String? in
-        if argument == "--mock-now-playing" { return "" }
-        return argument.hasPrefix("--mock-now-playing=") ? String(argument.dropFirst(19)) : nil
-    }.first
+    ///
+    /// With it, `--mock-key=2`, `--mock-tempo=0.9` and `--mock-loop=4-12` play the song with those changes, as if an
+    /// iPhone had made them, and `--mock-stems=separating` or `--mock-stems=failed` shows the instruments' status.
+    static let mock: String? = argument("--mock-now-playing")
+
+    private static func argument(_ name: String) -> String? {
+        ProcessInfo.processInfo.arguments.lazy.compactMap { argument -> String? in
+            if argument == name { return "" }
+            return argument.hasPrefix(name + "=") ? String(argument.dropFirst(name.count + 1)) : nil
+        }.first
+    }
+
+    private static var mockChanges: TVHandoff.Changes {
+        var changes = TVHandoff.Changes()
+        if let key = argument("--mock-key").flatMap(Int.init) { changes.semitones = key }
+        if let tempo = argument("--mock-tempo").flatMap(Double.init) { changes.speed = tempo }
+        if let loop = argument("--mock-loop")?.split(separator: "-").compactMap({ Double($0) }), loop.count == 2 { changes.loop = loop }
+        return changes
+    }
 
     private func startMock(_ path: String) {
         let file = path.isEmpty ? nil : URL(fileURLWithPath: path)
@@ -351,6 +490,13 @@ final class TVPlayer {
                               duration: 0, ext: file?.pathExtension)
         cover = Self.mockCover()
         macName = "MacBook Pro"
+        changes = Self.mockChanges
+        speed = max(0.5, min(1.5, changes.speed))
+        switch Self.argument("--mock-stems") {
+        case "separating": separating = 0.42
+        case "failed": stemsFailed = true
+        default: break
+        }
         wantsPlaying = true
         phase = .loading
         load = Task { [weak self] in

@@ -97,6 +97,8 @@ final class TVServer {
         } else if message.hello == true {
             report()
         }
+        if let changes = message.changes { player.apply(changes) }
+        if message.retryStems == true { player.retryStems() }
     }
 
     private func report() {

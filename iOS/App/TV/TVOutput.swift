@@ -76,6 +76,9 @@ final class TVOutput {
         }
     }
 
+    /// The reason on the Vocals button when the TV's Mac didn't separate the instruments.
+    static var stemsFailure: String { String(localized: "Couldn't separate instruments") }
+
     /// Muskey on the TV gets this long to show up on the network after the Mac opens it.
     static let findSeconds = 12.0
 
@@ -272,7 +275,8 @@ final class TVOutput {
     // MARK: Playing
 
     /// Hands the song to the TV, after opening Muskey there and connecting when the TV isn't connected.
-    func play(_ song: TVHandoff.Song, mac: MacInfo, base: URL?, position: Double, playing: Bool, on tv: TV, macLink: MacLink) async throws {
+    func play(_ song: TVHandoff.Song, mac: MacInfo, base: URL?, position: Double, playing: Bool, changes: TVHandoff.Changes, on tv: TV,
+              macLink: MacLink) async throws {
         let channel = try await connect(to: tv, opening: mac, macLink: macLink, seconds: Self.findSeconds)
         entry = song.entry
         endReported = false
@@ -280,8 +284,8 @@ final class TVOutput {
         resyncing = false
         lastFailure = nil
         playback = MacPlayback(song: song.entry, title: song.title, playing: false, position: position,
-                               duration: song.duration > 0 ? song.duration : nil, speed: 1, shift: 0, at: Date())
-        let play = TVHandoff.Play(mac: mac, base: base?.absoluteString, song: song, position: position, playing: playing)
+                               duration: song.duration > 0 ? song.duration : nil, speed: changes.speed, shift: changes.semitones, at: Date())
+        let play = TVHandoff.Play(mac: mac, base: base?.absoluteString, song: song, position: position, playing: playing, changes: changes)
         lastPlay = play
         channel.send(TVHandoff.Message(play: play))
     }
@@ -297,6 +301,25 @@ final class TVOutput {
             playback = current
         }
         channel?.send(TVHandoff.Message(control: control, seconds: seconds))
+    }
+
+    /// The key, the tempo, the loop or the instruments changed. The time on screen moves on at the new tempo from now.
+    func sendChanges(_ changes: TVHandoff.Changes) {
+        if var current = playback {
+            current.position = current.heard(output: .tv)
+            current.speed = changes.speed
+            current.shift = changes.semitones
+            current.at = Date()
+            playback = current
+        }
+        // A TV that connects again and plays another song gets the song with these changes.
+        lastPlay?.changes = changes
+        channel?.send(TVHandoff.Message(changes: changes))
+    }
+
+    /// Asks the TV to have the instruments separated again, after they failed.
+    func retryStems() {
+        channel?.send(TVHandoff.Message(retryStems: true))
     }
 
     /// The song stops on the TV, which waits for an iPhone again, and the connection closes.
@@ -454,8 +477,12 @@ final class TVOutput {
             }
         }
         guard report.entry == entry else { return }
+        // The iPhone's changes win over the report's until the TV took them, so the time on screen doesn't jump back.
+        let changes = lastPlay?.changes ?? report.changes
         playback = MacPlayback(song: report.entry, title: playback?.title, playing: report.playing, position: report.position,
-                               duration: report.duration ?? playback?.duration, speed: 1, shift: 0, at: Date())
+                               duration: report.duration ?? playback?.duration, speed: changes?.speed ?? 1, shift: changes?.semitones ?? 0,
+                               separating: report.separating, at: Date())
+        playback?.stemsFailure = report.stemsFailed == true ? TVOutput.stemsFailure : nil
         if report.ended { endReported = true }
         let repeated = report.failure != nil && report.failure == lastFailure
         lastFailure = report.failure

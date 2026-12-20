@@ -4,7 +4,8 @@ import Network
 /// The connection between Muskey on an iPhone or iPad and Muskey on an Apple TV. While Muskey runs on the TV, it
 /// advertises `serviceType` on the network. The iPhone connects to it and hands over the Mac that has the song, with
 /// the Mac's pairing key, and the song with the moment that it plays at. The TV plays the song from the Mac the way the
-/// iPhone does, at `/api/file`. Afterwards the iPhone sends play, pause and seek, and the TV reports where the song is.
+/// iPhone does, at `/api/file`. Afterwards the iPhone sends play, pause and seek, and the changes of the key, the tempo,
+/// the loop and the instruments, and the TV reports where the song is and what it plays.
 ///
 /// Each message is one JSON object on a line of its own. The pairing key travels in the clear on the local network, as
 /// it does in the iPhone's own requests to the Mac over plain HTTP on the same network.
@@ -38,6 +39,29 @@ enum TVHandoff {
         var song: Song
         var position: Double
         var playing: Bool
+        /// The key, the tempo and the instruments that the song starts with, from the song's memory on the iPhone.
+        var changes: Changes?
+    }
+
+    /// What plays differently from the song as it is: the key, the tempo, the region loop and the volume of each
+    /// instrument. The iPhone sends all of them after any of them changes, and the TV reports the ones that it plays.
+    struct Changes: Codable, Equatable, Sendable {
+        var semitones = 0
+        var speed = 1.0
+        /// The region loop's start and end, in seconds of the song.
+        var loop: [Double]?
+        /// The volume of each instrument by the raw value of its `Stem`, from 0 to 1.5. A missing one plays at 100%.
+        var volumes: [Float] = []
+
+        var loopRange: ClosedRange<Double>? {
+            guard let loop, loop.count == 2, loop[1] > loop[0] else { return nil }
+            return loop[0] ... loop[1]
+        }
+
+        /// An instrument plays at another volume than its own, which needs the song's stems.
+        var instrumentsChanged: Bool { volumes.contains { abs($0 - 1) > 0.001 } }
+
+        func volume(of stem: Stem) -> Float { stem.rawValue < volumes.count ? volumes[stem.rawValue] : 1 }
     }
 
     enum Control: String, Codable, Sendable {
@@ -65,6 +89,12 @@ enum TVHandoff {
         /// The song played to its end.
         var ended: Bool
         var failure: Failure?
+        /// The changes that the TV plays. Nil from a TV that plays the song as it is.
+        var changes: Changes?
+        /// How far the Mac got with separating the instruments for the TV, from 0 to 1, while it separates them.
+        var separating: Double?
+        /// The instruments couldn't be separated, and they play as they are until the iPhone asks again.
+        var stemsFailed: Bool?
     }
 
     struct Message: Codable, Sendable {
@@ -76,13 +106,20 @@ enum TVHandoff {
         var report: Report?
         /// Asks the TV for a report at once, from an iPhone that connects again to a TV that plays already.
         var hello: Bool?
+        /// The key, the tempo, the loop and the instruments changed on the iPhone.
+        var changes: Changes?
+        /// Asks the TV to have the instruments separated again, after they failed.
+        var retryStems: Bool?
 
-        init(play: Play? = nil, control: Control? = nil, seconds: Double? = nil, report: Report? = nil, hello: Bool? = nil) {
+        init(play: Play? = nil, control: Control? = nil, seconds: Double? = nil, report: Report? = nil, hello: Bool? = nil,
+             changes: Changes? = nil, retryStems: Bool? = nil) {
             self.play = play
             self.control = control
             self.seconds = seconds
             self.report = report
             self.hello = hello
+            self.changes = changes
+            self.retryStems = retryStems
         }
     }
 

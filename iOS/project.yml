@@ -373,6 +373,9 @@ targets:
         group: TV/Shared
       - path: Engine/StemsCacheFile.swift
         group: TV/Shared
+      # The stems that the Mac separates for the TV arrive packed as AAC.
+      - path: ../Sources/StemsPack.swift
+        group: TV/Shared
       - path: App/Model/Stem.swift
         group: TV/Shared
     settings:

@@ -1284,6 +1284,8 @@ final class Player {
     /// Separates the song's instruments where the stems play soonest: on the iPhone, or on a paired Mac. After a
     /// failure, it tries again.
     func separateStems() {
+        // The TV has its Mac separate the song again, after it failed.
+        if streaming, streamOutput == .tv { return model?.retryTVStems() ?? () }
         // The tour's stems come with the app; nothing separates them.
         guard !streaming, !demo else { return }
         switch stemsState {
@@ -1708,8 +1710,9 @@ final class Player {
                 restart(at: max(0, target))
             }
         }
-        // The Mac separates the song that it plays, after a tap on Vocals.
+        // The Mac separates the song that it plays, after a tap on Vocals, or the song that an Apple TV plays.
         if streaming, let separating = model?.macPlayback?.separating { stemsState = .separating(progress: separating) }
+        if streaming, let failure = model?.macPlayback?.stemsFailure { stemsState = .failed(failure) }
         // The Mac found the key of the song that waits for the kept key.
         if streaming, keyPending, let key = model?.macPlayback?.key.flatMap(MusicKey.init) { keyFound(key) }
         // A Mac that separates, also after the iPhone failed and the retry went to the Mac, or the Instruments model

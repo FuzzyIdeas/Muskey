@@ -10,8 +10,8 @@ struct TVResume: Equatable {
 
 /// Songs on an Apple TV, with the iPhone as the remote (TVOutput.swift). While the output is the TV, every song that a
 /// Mac has opens on the TV instead of the iPhone or the Mac, and the player face follows the TV's reports as it
-/// follows a Mac that plays the song. The key, the tempo and the instruments stay as the song is, since the TV plays
-/// the file as it is.
+/// follows a Mac that plays the song. The key, the tempo, the loop and the instruments change on the TV, which plays
+/// the song through the iPhone's engine, and the Mac that has the song separates its instruments for the TV.
 extension AppModel {
     /// The Mac that has the song, and the Mac's own entry of it: the song's Mac, or for a song of the Muskey folder the
     /// current Mac when it lists the same file.
@@ -66,7 +66,7 @@ extension AppModel {
                                     cover: await tvCover(for: song))
         do {
             try await tvOutput.play(handed, mac: source.mac, base: macLink.answers(source.mac)?.base, position: resume?.time ?? 0,
-                                    playing: resume?.playing ?? true, on: tv, macLink: macLink)
+                                    playing: resume?.playing ?? true, changes: tvChanges(of: player), on: tv, macLink: macLink)
         } catch {
             // Retry starts the song on the TV from the same moment.
             if let resume { tvResume = resume }
@@ -112,10 +112,21 @@ extension AppModel {
         case let .seek(seconds):
             tvOutput.send(.seek, seconds: max(0, seconds))
         case .semitones, .speed, .volumes, .loop:
-            // The TV plays the file as it is.
-            break
+            // The player changed already: the TV gets all of its changes at once.
+            tvOutput.sendChanges(tvChanges(of: player))
         }
         player.refresh()
+    }
+
+    /// The key, the tempo, the loop and the instruments of the player, as the TV plays them.
+    func tvChanges(of player: Player) -> TVHandoff.Changes {
+        TVHandoff.Changes(semitones: player.semitones, speed: player.speed, loop: player.loop.map { [$0.lowerBound, $0.upperBound] },
+                          volumes: Stem.allCases.map { player.volumes[$0] ?? 1 })
+    }
+
+    /// The Vocals button's retry, after the TV's Mac didn't separate the instruments.
+    func retryTVStems() {
+        tvOutput.retryStems()
     }
 
     /// Picked in the Output menu: a TV, or another TV while one plays the song.
