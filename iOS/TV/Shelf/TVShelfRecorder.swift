@@ -40,7 +40,11 @@ final class TVShelfRecorder {
         entry.played = Date()
         if let old = state.recent.first(where: { $0.id == entry.id }), TVShelfStore.coverURL(old.cover) != nil { entry.cover = old.cover }
         record(entry)
-        if let cover = song.cover { write(cover, for: entry.id) }
+        if let cover = song.cover {
+            write(cover, for: entry.id)
+        } else if entry.cover == nil {
+            write(TVShelfArt.drawn(for: entry.album), for: entry.id)
+        }
         refreshPlaylists(of: mac, base: base)
     }
 
@@ -94,14 +98,24 @@ final class TVShelfRecorder {
         for i in state.playlists.indices where state.playlists[i].id == id { state.playlists[i].cover = name }
     }
 
-    /// Named by the cover's bytes, so that a new cover gets a new URL, which tvOS doesn't take from its cache.
+    /// Goes up when covers are drawn differently, so that they get new names.
+    nonisolated static let coverVersion = 2
+
+    /// Named by the cover's bytes and the way that it is drawn, so that a new cover gets a new URL, which tvOS doesn't
+    /// take from its cache.
     nonisolated static func coverName(_ data: Data) -> String {
-        SHA256.hash(data: data).prefix(10).map { String(format: "%02x", $0) }.joined() + ".jpg"
+        var hash = SHA256()
+        hash.update(data: data)
+        hash.update(data: Data("\(coverVersion)".utf8))
+        return hash.finalize().prefix(10).map { String(format: "%02x", $0) }.joined() + ".jpg"
     }
 
-    /// The cover drawn as a square of `side` pixels, cropped to its middle when it isn't square.
+    /// The cover drawn as a square of `side` pixels, without the black bars of a video thumbnail and cropped to its
+    /// middle when it isn't square.
     nonisolated static func writeCover(_ data: Data, name: String, side: CGFloat) -> Bool {
-        guard let folder = TVShelfStore.coversFolder, let image = UIImage(data: data), image.size.width > 0, image.size.height > 0 else { return false }
+        guard let folder = TVShelfStore.coversFolder, let decoded = UIImage(data: data) else { return false }
+        let image = decoded.cgImage.flatMap(CoverTrim.filled).map { UIImage(cgImage: $0) } ?? decoded
+        guard image.size.width > 0, image.size.height > 0 else { return false }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
@@ -183,9 +197,8 @@ final class TVShelfRecorder {
         }
         log.notice("playlists: \(playlists.count) from the Mac, \(missing.count) covers to read")
         for entry in missing {
-            guard let cover = await get(route.base, path: "/api/albumcover", query: ["artist": entry.artist, "album": entry.album], key: mac.key)
-            else { continue }
-            write(cover, for: entry.id)
+            let cover = await get(route.base, path: "/api/albumcover", query: ["artist": entry.artist, "album": entry.album], key: mac.key)
+            write(cover ?? TVShelfArt.drawn(for: entry.album), for: entry.id)
         }
     }
 

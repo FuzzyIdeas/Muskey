@@ -400,8 +400,10 @@ targets:
         group: TV/Shared
       - path: App/Model/Stem.swift
         group: TV/Shared
-      # The Mac's playlist albums, which the Top Shelf lists.
+      # The Mac's playlist albums, which the Top Shelf lists, and the black bars cropped off the covers that it shows.
       - path: ../Shared/PlaylistSyncState.swift
+        group: TV/Shared
+      - path: ../Sources/CoverTrim.swift
         group: TV/Shared
     settings:
       base:

@@ -63,48 +63,9 @@ enum TVShelfMock {
         log.notice("mock shelf: \(recent.count) recently played, \(playlistEntries.count) playlists")
     }
 
-    /// A drawn cover: two muted hues and a pattern of rings, stripes, a sun or waves.
+    /// A drawn cover, written as the recorder writes covers.
     private static func cover(_ hues: (Double, Double), pattern: Int) -> String? {
-        let side = 600.0
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let first = UIColor(hue: hues.0, saturation: 0.38, brightness: 0.62, alpha: 1)
-        let second = UIColor(hue: hues.1, saturation: 0.3, brightness: 0.3, alpha: 1)
-        let light = UIColor(hue: hues.0, saturation: 0.18, brightness: 0.9, alpha: 1)
-        let data = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).jpegData(withCompressionQuality: 0.9) { context in
-            let cg = context.cgContext
-            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [first.cgColor, second.cgColor] as CFArray, locations: [0, 1]) {
-                cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: side, y: side), options: [])
-            }
-            light.withAlphaComponent(0.75).setStroke()
-            light.withAlphaComponent(0.8).setFill()
-            switch pattern {
-            case 0:
-                for ring in 0 ..< 6 {
-                    let inset = 60 + Double(ring) * 34
-                    cg.setLineWidth(6)
-                    cg.strokeEllipse(in: CGRect(x: inset, y: inset, width: side - inset * 2, height: side - inset * 2))
-                }
-            case 1:
-                for stripe in 0 ..< 7 {
-                    cg.fill(CGRect(x: 0, y: 90 + Double(stripe) * 64, width: side, height: 22 - Double(stripe) * 2))
-                }
-            case 2:
-                cg.fillEllipse(in: CGRect(x: side * 0.3, y: side * 0.22, width: side * 0.4, height: side * 0.4))
-                second.withAlphaComponent(0.9).setFill()
-                cg.fill(CGRect(x: 0, y: side * 0.62, width: side, height: side * 0.38))
-            default:
-                cg.setLineWidth(8)
-                for wave in 0 ..< 5 {
-                    let y = 150 + Double(wave) * 70
-                    cg.move(to: CGPoint(x: 0, y: y))
-                    for x in stride(from: 0.0, through: side, by: 10) {
-                        cg.addLine(to: CGPoint(x: x, y: y + sin(x / 48 + Double(wave)) * 22))
-                    }
-                    cg.strokePath()
-                }
-            }
-        }
+        let data = TVShelfArt.drawn(hues: hues, pattern: pattern)
         let name = TVShelfRecorder.coverName(data)
         guard TVShelfRecorder.writeCover(data, name: name, side: TVShelfRecorder.coverSide) else { return nil }
         return name
