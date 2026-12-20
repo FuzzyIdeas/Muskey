@@ -85,8 +85,8 @@ struct SingGlyph: View {
 /// The key that plays, in a circle as large as the buttons beside it. Once the key changed, the circle turns honey and
 /// the shift sits raised at the top right of the key's name ("D♭" with a small "+1"). The name always stays in the
 /// middle of the circle, and gets smaller when a long name and a long shift wouldn't fit beside each other. A song
-/// without a key shows its shift in semitones, as the ring's slices do. While Lock key is on, a lock sits on the
-/// circle's edge.
+/// without a key shows its shift in semitones, as the ring's slices do. While Lock key is on, the circle turns Lock
+/// key's red instead, with a stronger red ring around it.
 struct KeyCircleFace: View {
     /// The key that is heard, nil for a song whose key isn't known.
     let heard: MusicKey?
@@ -94,7 +94,7 @@ struct KeyCircleFace: View {
     let changed: Bool
     /// Lock key is on.
     var locked = false
-    /// A new song waits for its key to be found before it moves to the locked key, and the lock shows a spinner.
+    /// A new song waits for its key to be found before it moves to the locked key, and an arc runs around the red ring.
     var waiting = false
 
     var body: some View {
@@ -119,18 +119,21 @@ struct KeyCircleFace: View {
                     .contentTransition(.numericText(value: Double(semitones)))
             }
         }
-        .foregroundStyle(changed ? Theme.honeyText : Theme.ink)
+        .foregroundStyle(locked ? Theme.redText : changed ? Theme.honeyText : Theme.ink)
         .frame(width: SingGlyph.size, height: SingGlyph.size)
-        .background(changed ? Theme.honeyTint : Theme.fill, in: .circle)
-        .overlay(alignment: .topTrailing) {
+        .background(locked ? Theme.redTint.opacity(0.6) : changed ? Theme.honeyTint : Theme.fill, in: .circle)
+        .overlay {
             if locked {
-                LockBadge(waiting: waiting)
-                    .transition(.scale.combined(with: .opacity))
+                Circle()
+                    .strokeBorder(Theme.redText.opacity(waiting ? 0.3 : 0.7), lineWidth: 1.5)
+                    .overlay { if waiting { WaitingArc() } }
+                    .transition(.opacity)
             }
         }
         .animation(.snappy(duration: 0.25), value: semitones)
         .animation(.snappy(duration: 0.25), value: changed)
         .animation(.snappy(duration: 0.25), value: locked)
+        .animation(.snappy(duration: 0.25), value: waiting)
     }
 
     /// The sizes of the name and of the shift beside it: the largest name, up to 18 points, whose half and the shift
@@ -160,31 +163,34 @@ struct KeyCircleFace: View {
     @MainActor private static var fits: [String: (name: CGFloat, shift: CGFloat)] = [:]
 }
 
-/// The lock on Key, Tempo or Instruments while its lock is on, in Lock key's red, at the top right of the control.
-/// `waiting` shows a spinner in it while a new song waits for its key to be found.
-struct LockBadge: View {
-    var waiting = false
+/// A short arc that runs around the key's red ring while a new song waits for its key to be found, before it moves
+/// to the locked key.
+private struct WaitingArc: View {
+    @State private var turned = false
 
     var body: some View {
-        ZStack {
-            if waiting {
-                ProgressView()
-                #if !os(tvOS)
-                    .controlSize(.mini)
-                #endif
-                    .tint(Theme.redText)
-                    .scaleEffect(0.7)
-            } else {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 8, weight: .bold))
-            }
-        }
-        .foregroundStyle(Theme.redText)
-        .frame(width: 18, height: 18)
-        .background(Theme.redTint, in: .circle)
-        .background(Theme.background, in: .circle)
-        .offset(x: 2, y: -2)
-        .accessibilityHidden(true)
+        Circle()
+            .trim(from: 0, to: 0.22)
+            .stroke(Theme.redText, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            .padding(0.75)
+            .rotationEffect(.degrees(turned ? 360 : 0))
+            .animation(.linear(duration: 1.1).repeatForever(autoreverses: false), value: turned)
+            .onAppear { turned = true }
+    }
+}
+
+/// The lock on the TV's Tempo or Instruments while its lock is on, in Lock key's red, at the top right of the control.
+/// The key shows Lock key by turning red itself (`KeyCircleFace`).
+struct LockBadge: View {
+    var body: some View {
+        Image(systemName: "lock.fill")
+            .font(.system(size: 8, weight: .bold))
+            .foregroundStyle(Theme.redText)
+            .frame(width: 18, height: 18)
+            .background(Theme.redTint, in: .circle)
+            .background(Theme.background, in: .circle)
+            .offset(x: 2, y: -2)
+            .accessibilityHidden(true)
     }
 }
 

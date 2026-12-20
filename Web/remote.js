@@ -2856,7 +2856,7 @@
         drawSaveAndNotes();
     }
 
-    /** The locks: Lock key as a lock on the key under the title, and Lock tempo and Lock instruments at the end of the
+    /** The locks: Lock key as the red key under the title, and Lock tempo and Lock instruments at the end of the
      *  Tempo and Instruments heads. Those two show while what they lock is changed, which is when the reset button
      *  shows, or while they are on, so they can be turned off with nothing changed. */
     function drawKeeps() {
@@ -3057,7 +3057,7 @@
 
     /**
      * The row under the title: Key down, the key that plays and Key up, as on the iPhone. The key turns honey once it
-     * changed, with the shift raised at the top right of its name, and a lock sits on its edge while Lock key is on.
+     * changed, with the shift raised at the top right of its name, and red with a stronger red ring while Lock key is on.
      */
     function drawKeyRow() {
         const key = original();
