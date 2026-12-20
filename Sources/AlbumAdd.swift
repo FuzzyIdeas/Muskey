@@ -69,10 +69,11 @@ enum AlbumReader {
     /// the album's artist. The covers are the playlist's square pictures, largest first (an album of YouTube Music
     /// has them), and otherwise the pictures of the first video, whose middle square is the cover of a song that a
     /// label uploaded.
-    static func plan(youtube data: Data, kind: AlbumNames.LinkKind) -> AlbumPlan? {
+    /// A synced playlist passes a higher `limit` than an add, since the songs added to it come at its end.
+    static func plan(youtube data: Data, kind: AlbumNames.LinkKind, limit: Int = LinkParse.maxEntries) -> AlbumPlan? {
         guard let page = try? JSONDecoder().decode(Page.self, from: data), let entries = page.entries else { return nil }
         let hidden: Set<String> = ["[Private video]", "[Deleted video]", "[Unavailable video]"]
-        let listed = entries.prefix(LinkParse.maxEntries).compactMap { entry -> (Page.Entry, (title: String, artist: String?))? in
+        let listed = entries.prefix(limit).compactMap { entry -> (Page.Entry, (title: String, artist: String?))? in
             guard let url = entry.url, url.hasPrefix("https://") || url.hasPrefix("http://"), let title = entry.title, !hidden.contains(title) else { return nil }
             return (entry, AlbumNames.song(title: title, channel: entry.uploader ?? entry.channel, plain: kind == .youtubeMusicAlbum))
         }
@@ -161,7 +162,7 @@ enum AlbumReader {
             log.error("yt-dlp couldn't read an album: \(result.error, privacy: .public)")
             throw Failure("The link has no album that Muskey can read")
         }
-        guard let plan = plan(youtube: result.output, kind: kind) else { throw Failure("The album has no songs that Muskey can download") }
+        guard let plan = plan(youtube: result.output, kind: kind, limit: limit) else { throw Failure("The album has no songs that Muskey can download") }
         return plan
     }
 

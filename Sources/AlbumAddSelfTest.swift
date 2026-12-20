@@ -103,9 +103,24 @@ enum AlbumAddSelfTest {
         report(plan?.title == "Homework" && plan?.artist == "Daft Punk" && plan?.songs.count == 2 && plan?.songs[1].tags.track == 2
             && plan?.songs[1].tags.tracks == 2 && plan?.covers.first?.contains("sddefault") == true && plan?.covers.last?.contains("/vi/zrtHaaVpRl8/") == true,
             "album plan       \(plan.map { "\($0.artist) / \($0.title): \($0.songs.map(\.tags.title)), \($0.covers.count) covers" } ?? "nothing")")
+
+        // An add keeps the first 200 songs of a long playlist, and a synced playlist keeps the songs past them.
+        let long = Samples.playlist(entries: 250)
+        let added = AlbumReader.plan(youtube: long, kind: .youtubePlaylist)?.songs.count
+        let synced = AlbumReader.plan(youtube: long, kind: .youtubePlaylist, limit: 5000)
+        report(added == 200 && synced?.songs.count == 250 && synced?.songs.last?.tags.track == 250,
+               "long playlist    \(added ?? 0) songs for an add, \(synced?.songs.count ?? 0) for a sync")
     }
 
     private enum Samples {
+        /// A YouTube playlist with `entries` songs.
+        static func playlist(entries: Int) -> Data {
+            let songs = (1 ... entries).map { n in
+                #"{"_type":"url","id":"v\#(n)","url":"https://www.youtube.com/watch?v=v\#(n)","title":"Song \#(n)","duration":200,"uploader":"Band"}"#
+            }
+            return Data(#"{"_type":"playlist","id":"PLlong","title":"Long","uploader":"Someone","entries":[\#(songs.joined(separator: ","))]}"#.utf8)
+        }
+
         static let album = #"""
         {"_type":"playlist","id":"OLAK5uy_mfg6NA2Q6rWf2THgxCy4kLKAu7gSy0OrA","title":"Album - Homework","uploader":null,"channel":null,
          "thumbnails":[{"url":"https://i9.ytimg.com/s_p/OLAK5uy_mfg6NA2Q6rWf2THgxCy4kLKAu7gSy0OrA/mqdefault.jpg","width":180,"height":180},
