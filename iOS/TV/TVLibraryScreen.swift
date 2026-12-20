@@ -47,8 +47,13 @@ struct TVLibraryScreen: View {
                            boxImage: boxPicture?.key == boxKey ? boxPicture?.image : nil, flow: library.flow, layout: layout,
                            playingID: playingAlbumID, spinning: player.playing, backTrack: library.backTrack,
                            playingEntry: player.song?.entry, artwork: library.artwork)
-                        // The sleeves dim a little while the controls under them have the focus.
-                        .opacity(flowFocused ? 1 : 0.55)
+                        // The sleeves dim a little while the controls under them have the focus. A veil of the
+                        // background's colour dims them as one picture: an opacity on the flow would apply to each
+                        // sleeve and record by itself, and the records would show through the front cover.
+                        .overlay {
+                            Theme.background.opacity(flowFocused ? 0 : 0.45)
+                                .allowsHitTesting(false)
+                        }
                         .animation(.easeOut(duration: 0.25), value: flowFocused)
                     TVFlowRemote(actions: actions(layout: layout))
                         .frame(width: box.size.width, height: box.size.height - Self.controlsHeight)
