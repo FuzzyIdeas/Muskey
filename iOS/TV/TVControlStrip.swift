@@ -30,6 +30,7 @@ struct TVControlStrip: View {
     private var controls: some View {
         let changes = player.changes
         let instrumentsChanged = changes.instrumentsChanged
+        let recording = player.playsRecording
         return HStack(spacing: 30) {
             control(.previous, "Previous song", action: { player.previousSong(restart: true) }) {
                 RoundGlyph(systemImage: "backward.end")
@@ -43,12 +44,15 @@ struct TVControlStrip: View {
             }
             .disabled(!player.songsAround.canShuffle)
             Spacer().frame(width: 24)
-            control(.lyrics, "Lyrics", action: player.toggleLyrics) {
-                RoundGlyph(systemImage: "quote.bubble", lit: player.lyricsShown)
-            }
-            control(.vocals, "Vocals", action: player.toggleVocals) {
-                VocalsFace(off: player.vocalsOff, lit: player.vocalsOff && !player.instrumentsWaiting && !player.stemsFailed,
-                           failed: player.stemsFailed, progress: player.separating)
+            // A recording has no lyrics, and the Mac separates no instruments from one.
+            if !recording {
+                control(.lyrics, "Lyrics", action: player.toggleLyrics) {
+                    RoundGlyph(systemImage: "quote.bubble", lit: player.lyricsShown)
+                }
+                control(.vocals, "Vocals", action: player.toggleVocals) {
+                    VocalsFace(off: player.vocalsOff, lit: player.vocalsOff && !player.instrumentsWaiting && !player.stemsFailed,
+                               failed: player.stemsFailed, progress: player.separating)
+                }
             }
             control(.loop, "Loop", action: player.pressLoop) {
                 LoopFace(on: changes.loopRange != nil, started: player.loopStart != nil)
@@ -62,9 +66,11 @@ struct TVControlStrip: View {
                     .frame(width: 104, height: 48)
                     .overlay(alignment: .topTrailing) { if player.locks.tempo { LockBadge().offset(x: 6, y: -6) } }
             }
-            control(.instruments, "Instruments", action: { open(.instruments) }) {
-                RoundGlyph(systemImage: "slider.vertical.3", lit: instrumentsChanged)
-                    .overlay(alignment: .topTrailing) { if player.locks.instruments { LockBadge() } }
+            if !recording {
+                control(.instruments, "Instruments", action: { open(.instruments) }) {
+                    RoundGlyph(systemImage: "slider.vertical.3", lit: instrumentsChanged)
+                        .overlay(alignment: .topTrailing) { if player.locks.instruments { LockBadge() } }
+                }
             }
         }
         .disabled(player.song == nil)

@@ -661,7 +661,7 @@ final class TVPlayer {
     /// stems aren't there yet.
     private func separateIfNeeded() {
         guard phase == .ready, changes.instrumentsChanged, engine.stems == nil, separation == nil, !stemsFailed,
-              let song, let source else { return }
+              let song, let source, !playsRecording else { return }
         let entry = song.entry
         let file = Self.stemsFolder.appendingPathComponent(Self.fileName(mac: source.mac.id, entry: entry) + ".stems")
         if FileManager.default.fileExists(atPath: file.path), adoptStems(file) { return }

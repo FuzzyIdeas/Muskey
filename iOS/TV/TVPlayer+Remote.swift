@@ -164,8 +164,13 @@ extension TVPlayer {
         lyricsTask?.cancel()
         lyricsTask = nil
         lyricsLookup = nil
-        if lyricsShown { findLyrics() }
+        // A recording has no lyrics to find, and the record shows while it plays even when the lyrics stay on for
+        // the songs after it.
+        if lyricsShown, !playsRecording { findLyrics() }
     }
+
+    /// One of the Mac's recordings plays, which has no lyrics and no instruments that the Mac separates.
+    var playsRecording: Bool { song.map { Self.isRecording($0.entry) } ?? false }
 
     /// Asks the song's Mac for its lyrics, as the iPhone does (`GET /api/lyrics`). The iPhone's lines win when they
     /// arrive.
