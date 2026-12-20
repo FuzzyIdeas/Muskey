@@ -349,6 +349,15 @@ The iPhone and the TV send each other one JSON message on each line (`TVHandoff`
 
 The key, the tempo and the instruments don't change on the TV. A connection that ends while the iPhone was in the background is opened again without the Mac, and the iPhone sends the play again when the TV plays another song.
 
+A Mac can be paired with a TV from an iPhone, an iPad or the web remote, so a Mac without a display needs nobody at its screen. The Mac still does the pairing, through the same calls as its Settings > Remote > Apple TV:
+
+- `POST /api/tv/pair` with `{"tv": id}` starts pairing, and answers `{"ok": true}` once the TV shows its PIN.
+- `POST /api/tv/pin` with `{"pin": "1234"}` sends the PIN, and answers `{"ok": true, "tv": name}` once the TV is paired.
+- `POST /api/tv/cancel` ends the pairing and the TV hides its PIN, and `POST /api/tv/unpair` with `{"tv": id}` forgets the pairing.
+- `GET /api/tv` also has `pairing` while a pairing runs: the TV, and the phase `connecting`, `pin`, `finishing` or `failed` with its reason, so a second device or a screen that was opened again shows the PIN field.
+
+A failure answers `{"ok": false, "error": text}`, with the reason that the Mac's Settings shows. The iPhone lists the current Mac's TVs under that Mac's row in Settings, and asks for them every 10 seconds while Settings shows. A TV that isn't paired is in the Output menu too, and opens a sheet with the same row, which plays the song on the TV once it is paired. The web remote has the same rows in its Settings. With mocks, `--mock-tv=unpaired` adds a TV named Living Room that isn't paired, and `--mock-tv=pin` shows its PIN field. The mock pairing takes any PIN except 0000, which fails as a wrong PIN.
+
 #### App Store link
 
 At launch and then once a day, Muskey asks the App Store's lookup (`itunes.apple.com/lookup?bundleId=com.lowtechguys.Muskey`) whether it lists Muskey for iPhone and iPad. The request carries no cookies and nothing about the person. While the App Store lists the app, Settings > Remote shows **View in App Store**, the web remote's page carries Safari's Smart App Banner (the `apple-itunes-app` meta tag), and the web remote's Settings show **Muskey on the App Store**, except on Android. An answer without the app removes all three. After a failed lookup, Muskey keeps the last answer and asks again at the next launch or a day later.
