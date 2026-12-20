@@ -43,6 +43,8 @@ final class TVPlayer {
     private(set) var separating: Double?
     /// The instruments couldn't be separated, and they play as they are until the iPhone asks again.
     private(set) var stemsFailed = false
+    /// The moment that a swipe on the Siri Remote points at, shown instead of the position until the finger lifts.
+    private(set) var scrubPosition: Double?
     /// The song is meant to be heard, also while it loads, until a pause from the iPhone or the TV.
     private var wantsPlaying = false
     var paused: Bool { !wantsPlaying }
@@ -137,6 +139,41 @@ final class TVPlayer {
 
     func togglePlay() {
         control(wantsPlaying && !ended ? .pause : .play)
+    }
+
+    // MARK: Siri Remote
+
+    /// A click on the left or the right of the Siri Remote's touch surface.
+    func skip(by seconds: Double) {
+        guard song != nil, phase == .ready || phase == .loading else { return }
+        control(.seek, seconds: max(0, currentPosition + seconds))
+    }
+
+    /// A swipe on the touch surface moves through this many seconds from one edge to the other: half of the song,
+    /// from 30 seconds to 3 minutes.
+    private var scrubSpan: Double { max(30, min(180, duration / 2)) }
+    /// The moment that the swipe started from.
+    @ObservationIgnored private var scrubFrom: Double?
+
+    func scrub(_ event: TVRemoteGestureView.Scrub) {
+        guard song != nil, duration > 0 else { return }
+        switch event {
+        case let .moved(points):
+            let from = scrubFrom ?? currentPosition
+            scrubFrom = from
+            // A touch that barely moves is a click, not a swipe.
+            guard scrubPosition != nil || abs(points) > 40 else { return }
+            scrubPosition = max(0, min(duration, from + Double(points) / 1920 * scrubSpan))
+        case .ended:
+            if let target = scrubPosition {
+                scrubPosition = nil
+                control(.seek, seconds: target)
+            }
+            scrubFrom = nil
+        case .cancelled:
+            scrubPosition = nil
+            scrubFrom = nil
+        }
     }
 
     /// The key, the tempo, the loop or the instruments changed on the iPhone. A change of the instruments has the Mac
@@ -543,6 +580,18 @@ final class TVPlayer {
         }
         center.togglePlayPauseCommand.addTarget { [weak self] _ in
             MainActor.assumeIsolated { self?.togglePlay() }
+            return .success
+        }
+        // The skip buttons that the TV's Control Center and the iPhone's Apple TV Remote show, as the clicks on the left
+        // and the right of the touch surface.
+        center.skipBackwardCommand.preferredIntervals = [10]
+        center.skipForwardCommand.preferredIntervals = [10]
+        center.skipBackwardCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.skip(by: -10) }
+            return .success
+        }
+        center.skipForwardCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.skip(by: 10) }
             return .success
         }
         center.changePlaybackPositionCommand.addTarget { [weak self] event in

@@ -24,6 +24,9 @@ struct TVRootView: View {
         .focusable()
         .focusEffectDisabled()
         .onPlayPauseCommand { player.togglePlay() }
+        .background {
+            TVRemoteGestures(skip: { player.skip(by: $0) }, select: { player.togglePlay() }, scrub: { player.scrub($0) })
+        }
     }
 }
 
@@ -199,7 +202,9 @@ struct TVProgress: View {
 
     var body: some View {
         let duration = max(player.duration, 0)
-        let position = min(player.position, duration > 0 ? duration : player.position)
+        let scrubbing = player.scrubPosition != nil
+        let shown = player.scrubPosition ?? player.position
+        let position = min(shown, duration > 0 ? duration : shown)
         VStack(spacing: 16) {
             GeometryReader { box in
                 ZStack(alignment: .leading) {
@@ -209,7 +214,8 @@ struct TVProgress: View {
                         .frame(width: duration > 0 ? box.size.width * position / duration : 0)
                 }
             }
-            .frame(height: 10)
+            // Taller while a swipe scrubs, so the bar reads as the thing that moves.
+            .frame(height: scrubbing ? 16 : 10)
             HStack {
                 Text(Self.time(position))
                 Spacer()
@@ -220,6 +226,7 @@ struct TVProgress: View {
             .foregroundStyle(Theme.muted)
         }
         .animation(.linear(duration: 0.5), value: player.position)
+        .animation(.easeOut(duration: 0.12), value: player.scrubPosition)
     }
 
     /// Minutes and seconds, with hours before them from an hour on.
