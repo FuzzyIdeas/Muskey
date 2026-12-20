@@ -267,6 +267,8 @@ struct WebNotes: Encodable {
         "arrow.triangle.2.circlepath", "tray.and.arrow.down",
         // The finer stems of the accurate separation, as the iPhone app draws them.
         "pianokeys.inverse", "tuningfork", "bell.fill", "sparkles",
+        // The Shuffling glyph of the record's long press.
+        "shuffle",
     ]
 
     /// The instruments that the page may name: the live stems and the finer stems of the accurate separation, which

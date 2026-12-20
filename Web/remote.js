@@ -3558,30 +3558,46 @@
     }
 
     /**
-     * The long press on the record: the Mac shuffles the songs that Muskey Player plays, and the song that plays plays
-     * on. The shuffle glyph shows in the middle of the record once the Mac shuffled them. When Muskey Player plays no
-     * list of songs, the Mac's answer shows over the bar.
+     * The long press on the record, like shaking an iPod: the Mac shuffles the songs that Muskey Player plays after
+     * the song that plays, and the record wobbles under a Shuffling glyph, then flies off to the first song of the new
+     * order, as on the iPhone. When Muskey Player plays no list of songs, the Mac's answer shows over the bar.
      */
+    let shuffles = 0;
     async function shuffleSongs() {
         if (!state?.title) return;
         try {
             await api("/api/shuffle", {});
-            skipGlyph(null, "shuffle");
         } catch (error) {
             $("song-error").textContent = error.message;
             $("song-error").hidden = false;
             setTimeout(() => { if (!offlineSince) $("song-error").hidden = true; }, 6000);
+            return;
         }
+        const shuffle = ++shuffles;
+        skipGlyph(null, "shuffle", "Shuffling", 1100);
+        const record = $("cover-wrap");
+        if (record.animate && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            record.animate([
+                { rotate: "0deg" }, { rotate: "-7deg", offset: 0.16 }, { rotate: "6deg", offset: 0.37 },
+                { rotate: "-4deg", offset: 0.58 }, { rotate: "2deg", offset: 0.77 }, { rotate: "0deg" },
+            ], { duration: 430, easing: "ease-in-out" });
+        }
+        // The Mac keeps the song that plays first in the new order, so a song always comes after it.
+        setTimeout(() => {
+            if (shuffle === shuffles && state?.title) skipSong(true);
+        }, 450);
     }
 
     /**
      * The previous or next glyph on its side of the record, at full strength the moment the tap presses, then fading.
-     * With no side, the glyph named `name` shows in the middle.
+     * With no side, the glyph named `name` shows in the middle, with `text` beside it in a pill when there is one.
      */
-    function skipGlyph(forward, name) {
+    function skipGlyph(forward, name, text = "", duration = 700) {
         const glyph = $("skip-glyph");
         glyph.classList.toggle("forward", forward === true);
         glyph.classList.toggle("middle", forward == null);
+        glyph.classList.toggle("named", Boolean(text));
+        glyph.querySelector(".name").textContent = text;
         glyph.querySelector(".icon").style.setProperty("--symbol", symbol(name ?? (forward ? "forward.fill" : "backward.fill")));
         glyph.getAnimations().forEach((animation) => animation.cancel());
         if (!glyph.animate) return;
@@ -3589,7 +3605,7 @@
             { opacity: 1, scale: 1, offset: 0 },
             { opacity: 1, scale: 1, offset: 0.43 },
             { opacity: 0, scale: 1.12, offset: 1 },
-        ], { duration: 700, easing: "ease-out" });
+        ], { duration, easing: "ease-out" });
     }
 
     // MARK: Skips

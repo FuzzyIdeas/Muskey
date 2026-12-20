@@ -1358,6 +1358,11 @@ html[data-song-title="cover"] .record:not(.playing):not(.hot) .record-glyph { op
 .skip-glyph.forward { translate: calc(-50% + 136%) -50%; }
 .skip-glyph.middle { translate: -50% -50%; }
 .skip-glyph .icon { width: 41%; height: 41%; }
+/* The Shuffling glyph of a long press: the shuffle symbol with its name, in a pill in the middle of the record. */
+.skip-glyph .name { display: none; }
+.skip-glyph.named { width: auto; aspect-ratio: auto; height: calc(var(--disc) * 0.68 * 0.13); padding-inline: calc(var(--disc) * 0.68 * 0.05); border-radius: 999px; display: flex; align-items: center; gap: 0.4em; font-size: max(14px, calc(var(--disc) * 0.68 * 0.052)); font-weight: 700; white-space: nowrap; background: rgb(0 0 0 / 0.48); }
+.skip-glyph.named .icon { width: 1.05em; height: 1.05em; }
+.skip-glyph.named .name { display: inline; }
 .record.rewinding .label .cover { filter: brightness(0.5) blur(3px); transform: scale(1.08); }
 .record.rewinding .record-glyph, .record.rewinding .on-disc, .record.rewinding .spindle { opacity: 0; }
 /* Repeat song: the loop of the whole song, marked under the label as the iPhone's record marks it. */
