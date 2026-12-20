@@ -17,6 +17,11 @@ final class TVServer {
     init(player: TVPlayer) {
         self.player = player
         player.onChange = { [weak self] in self?.report() }
+        // Next, Previous and Shuffle on the Siri Remote go to the iPhone, which hands the song over as usual.
+        player.onRequest = { [weak self] request in
+            guard let channel = self?.channel, channel.phase == .ready else { return }
+            channel.send(TVHandoff.Message(request: request))
+        }
     }
 
     func start() {
@@ -82,6 +87,8 @@ final class TVServer {
         channel.onClose = { [weak self, weak channel] in
             guard let self, self.channel === channel else { return }
             self.channel = nil
+            // Without the iPhone, the TV has no songs before or after this one.
+            player.queue = TVHandoff.Queue()
         }
         self.channel = channel
         channel.start()
@@ -100,6 +107,8 @@ final class TVServer {
         if let changes = message.changes { player.apply(changes) }
         if message.retryStems == true { player.retryStems() }
         if let lyrics = message.lyrics { player.showLyrics(lyrics) }
+        if let locks = message.locks { player.adoptLocks(locks) }
+        if let queue = message.queue { player.queue = queue }
     }
 
     private func report() {

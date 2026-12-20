@@ -1,0 +1,148 @@
+import SwiftUI
+
+/// The row of controls under the title on the TV, which the focus reaches from the record and the waveform: the songs,
+/// the lyrics, the vocals, the loop, and Key, Tempo and Instruments, which each open their row in its place until
+/// Back. Every control is the iPhone's, drawn larger (`TVControl`).
+struct TVControlStrip: View {
+    @Environment(TVPlayer.self) private var player
+    let remote: TVRemoteState
+    var focus: FocusState<TVFocus?>.Binding
+    let open: (TVSection) -> Void
+
+    var body: some View {
+        ZStack {
+            switch remote.section {
+            case nil: controls.transition(.opacity)
+            case .key: TVKeyRow(remote: remote, focus: focus).transition(.opacity)
+            case .tempo: tempoRow.transition(.opacity)
+            case .instruments: instrumentsRow.transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 44)
+        .padding(.vertical, 20)
+        .faceGlass(.regular, in: Capsule())
+        .focusSection()
+        .animation(.snappy(duration: 0.25), value: remote.section)
+    }
+
+    // MARK: Row of controls
+
+    private var controls: some View {
+        let changes = player.changes
+        let instrumentsChanged = changes.instrumentsChanged
+        return HStack(spacing: 30) {
+            control(.previous, "Previous song", action: { player.previousSong(restart: true) }) {
+                RoundGlyph(systemImage: "backward.end")
+            }
+            control(.next, "Next song", action: player.nextSong) {
+                RoundGlyph(systemImage: "forward.end")
+            }
+            .disabled(!player.queue.hasNext)
+            control(.shuffle, "Shuffle", action: player.shuffle) {
+                RoundGlyph(systemImage: "shuffle", lit: player.queue.shuffled)
+            }
+            .disabled(!player.queue.canShuffle)
+            Spacer().frame(width: 24)
+            control(.lyrics, "Lyrics", action: player.toggleLyrics) {
+                RoundGlyph(systemImage: "quote.bubble", lit: player.lyricsShown)
+            }
+            control(.vocals, "Vocals", action: player.toggleVocals) {
+                VocalsFace(off: player.vocalsOff, lit: player.vocalsOff && !player.instrumentsWaiting && !player.stemsFailed,
+                           failed: player.stemsFailed, progress: player.separating)
+            }
+            control(.loop, "Loop", action: player.pressLoop) {
+                LoopFace(on: changes.loopRange != nil, started: player.loopStart != nil)
+            }
+            Spacer().frame(width: 24)
+            // A click up or down changes the key here too, and Key opens the row with Lock key.
+            TVKeyControl(caption: "Key", showsLock: true, shakes: remote.keyShakes) { open(.key) }
+                .focused(focus, equals: .key)
+            control(.tempo, "Tempo", plate: .rounded(30), action: { open(.tempo) }) {
+                TempoValueFace(speed: changes.speed, bpm: player.song?.bpm, lit: true)
+                    .frame(width: 104, height: 48)
+                    .overlay(alignment: .topTrailing) { if player.locks.tempo { TVLockBadge().offset(x: 6, y: -6) } }
+            }
+            control(.instruments, "Instruments", action: { open(.instruments) }) {
+                RoundGlyph(systemImage: "slider.vertical.3", lit: instrumentsChanged)
+                    .overlay(alignment: .topTrailing) { if player.locks.instruments { TVLockBadge() } }
+            }
+        }
+        .disabled(player.song == nil)
+    }
+
+    // MARK: Tempo
+
+    /// The iPhone's Tempo capsule, with steps of 1% and 5% on each side of the BPM, and Lock tempo. A click up or down
+    /// on the BPM steps it by 1%, and a click on a changed tempo sets it back to the song's.
+    private var tempoRow: some View {
+        let speed = player.changes.speed
+        let changed = abs(speed - 1) > 0.001
+        return HStack(spacing: 34) {
+            SectionLabel(text: "Tempo").magnified()
+            TempoRow(scale: TVControlStyle.scale) {
+                step(-5, "5% slower")
+                step(-1, "1% slower")
+                control(.tempoValue, changed ? "Reset tempo" : "Tempo", plate: .rounded(30), inset: -4, action: { if changed { player.setSpeed(1) } }) {
+                    TempoValueFace(speed: speed, bpm: player.song?.bpm)
+                }
+                step(1, "1% faster")
+                step(5, "5% faster")
+            }
+            .frame(width: 330 * TVControlStyle.scale)
+            if changed || player.locks.tempo {
+                control(.lockTempo, nil, plate: .capsule, action: player.toggleKeepTempo) {
+                    LockLabel(title: "Lock tempo", isOn: player.locks.tempo)
+                }
+            }
+        }
+    }
+
+    private func step(_ percent: Int, _ caption: String) -> some View {
+        let speed = player.changes.speed
+        let disabled = percent < 0 ? speed <= 0.5 + 0.001 : speed >= 1.5 - 0.001
+        return control(.tempoStep(percent), caption, plate: .rounded(30), inset: -4, action: { player.setSpeed(speed + Double(percent) / 100) }) {
+            TempoStepFace(percent: percent)
+        }
+        .disabled(disabled)
+    }
+
+    // MARK: Instruments
+
+    /// The iPhone's instrument circles: a click mutes or plays one, and a click or a swipe up or down changes its volume.
+    /// Play all and Lock instruments follow them once an instrument changed.
+    private var instrumentsRow: some View {
+        let changed = player.changes.instrumentsChanged
+        return HStack(spacing: 30) {
+            SectionLabel(text: "Instruments").magnified()
+            ForEach(player.shownStems) { stem in
+                let focused = focus.wrappedValue == .stem(stem)
+                control(.stem(stem), nil, plate: .rounded(30), inset: -10, action: { player.toggleMute(stem) }) {
+                    StemCircleFace(stem: stem, volume: player.volume(of: stem), waiting: player.instrumentsWaiting,
+                                   adjusting: focused && remote.sliding) { color, volume in
+                        StemGlow(color: color, volume: volume, live: player.playing) { player.stemLevel(stem) }
+                    }
+                }
+                .accessibilityLabel(stem.name)
+                .accessibilityValue("\(Int((player.volume(of: stem) * 100).rounded()))%")
+            }
+            if changed {
+                control(.playAll, "Play all instruments", action: player.playAllInstruments) {
+                    ResetGlyph()
+                }
+            }
+            if changed || player.locks.instruments {
+                control(.lockInstruments, nil, plate: .capsule, action: player.toggleKeepInstruments) {
+                    LockLabel(title: "Lock instruments", isOn: player.locks.instruments)
+                }
+            }
+        }
+    }
+
+    // MARK: Pieces
+
+    private func control(_ target: TVFocus, _ caption: String?, plate: TVControlStyle.Plate = .circle, inset: CGFloat = -14,
+                         action: @escaping () -> Void, @ViewBuilder face: () -> some View) -> some View {
+        TVControl(caption: caption, plate: plate, inset: inset, action: action, face: face)
+            .focused(focus, equals: target)
+    }
+}

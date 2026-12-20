@@ -453,6 +453,17 @@ targets:
         group: TV/Shared
       - path: App/UI/Common/CoverColors.swift
         group: TV/Shared
+      # The controls of Now Playing: the looks of the iPhone's controls, which the TV draws larger and focuses.
+      - path: App/UI/Player/ControlFaces.swift
+        group: TV/Shared
+      - path: App/UI/Player/StemLook.swift
+        group: TV/Shared
+      - path: App/UI/Common/Orb.swift
+        group: TV/Shared
+      - path: App/UI/Common/KeyName.swift
+        group: TV/Shared
+      - path: App/UI/Common/FaceGlass.swift
+        group: TV/Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lowtechguys.Muskey

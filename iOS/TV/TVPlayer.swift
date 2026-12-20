@@ -48,8 +48,9 @@ final class TVPlayer {
     /// The bars of the song's waveform for the seek bar, from 0 to 1 and -1 for a moment that isn't known, worked out
     /// as the iPhone's are. Nil until they arrive from the Mac, or from the file once it is decoded.
     private(set) var wave: [Float]?
-    /// The timed lyrics of the song while the iPhone shows them, which take the record's place.
-    private(set) var lyrics: TVHandoff.Lyrics?
+    /// The timed lyrics of the song, from the iPhone that shows them or from the Mac, which take the record's place
+    /// while `lyricsShown`.
+    var lyrics: TVHandoff.Lyrics?
     /// The song is meant to be heard, also while it loads, until a pause from the iPhone or the TV.
     private var wantsPlaying = false
     var paused: Bool { !wantsPlaying }
@@ -63,11 +64,32 @@ final class TVPlayer {
     /// of the queue doesn't count, so it doesn't take Now Playing over the library.
     private(set) var starts = 0
 
+    // MARK: Siri Remote (TVPlayer+Remote.swift)
+
+    /// Lock key, Lock tempo and Lock instruments, set with the Siri Remote or by the iPhone.
+    var locks = TVHandoff.Locks()
+    /// The key that Lock key keeps, for the next song whose own key is known.
+    @ObservationIgnored var keptKey: MusicKey?
+    /// The songs around this one, from the iPhone that drives the TV.
+    var queue = TVHandoff.Queue()
+    /// The lyrics take the record's place: the iPhone shows them, or Lyrics was picked on the TV. It lasts from song to
+    /// song.
+    var lyricsShown = false
+    /// The Mac looks the lyrics up, or found none.
+    var lyricsLookup: TVLyricsLookup?
+    /// The start that Loop set, until Loop is picked again and ends the loop.
+    var loopStart: Double?
+    /// The changes that the Siri Remote made, counted for the iPhone (`Report.remoteChanges`).
+    var remoteChanges = 0
+    /// Sends Next, Previous or Shuffle to the iPhone that drives the TV, while one is connected.
+    @ObservationIgnored var onRequest: ((TVHandoff.Request) -> Void)?
+    @ObservationIgnored var lyricsTask: Task<Void, Never>?
+
     /// Called after each change that the iPhone should hear about at once.
     @ObservationIgnored var onChange: (() -> Void)?
 
     @ObservationIgnored private let engine = TVEngine()
-    @ObservationIgnored private let macs: TVMacs
+    @ObservationIgnored let macs: TVMacs
     /// The library that the queue's songs and covers come from.
     @ObservationIgnored weak var library: TVLibrary?
     @ObservationIgnored private let analysis = TVLevelAnalysis()
@@ -76,7 +98,7 @@ final class TVPlayer {
     @ObservationIgnored private var levelClock: Timer?
     @ObservationIgnored private var levelsAt = Date()
     /// The Mac that has the song, and the address that the iPhone reached it at, for the separation of its instruments.
-    @ObservationIgnored private var source: (mac: MacInfo, base: String?)?
+    @ObservationIgnored private(set) var source: (mac: MacInfo, base: String?)?
     @ObservationIgnored private var separation: Task<Void, Never>?
     /// Counts the separations, so that the progress of one that was given up never shows.
     @ObservationIgnored private var separationID = 0
@@ -111,6 +133,8 @@ final class TVPlayer {
     }
 
     private func begin(_ request: TVHandoff.Play, cover: UIImage?) {
+        // A song from the iPhone comes with the iPhone's changes, and one from the TV with what the locks keep.
+        let startChanges = request.changes ?? keptChanges(for: request.song)
         load?.cancel()
         macs.keep(request.mac)
         song = request.song
@@ -126,8 +150,9 @@ final class TVPlayer {
         lyrics = nil
         endWave()
         endSeparation()
-        changes = request.changes ?? TVHandoff.Changes()
+        changes = startChanges
         speed = max(0.5, min(1.5, changes.speed))
+        songStarted()
         phase = .connecting
         // The song before stops at once, rather than going on while this one downloads.
         engine.unload()
@@ -213,9 +238,12 @@ final class TVPlayer {
         changed()
     }
 
-    /// The lyrics that the iPhone shows for this song, or none.
+    /// The lyrics that the iPhone shows for this song, or none after the iPhone hides them.
     func showLyrics(_ lyrics: TVHandoff.Lyrics) {
-        self.lyrics = lyrics.entry == song?.entry && !lyrics.lines.isEmpty ? lyrics : nil
+        guard lyrics.entry == song?.entry else { return }
+        if !lyrics.lines.isEmpty { self.lyrics = lyrics }
+        lyricsShown = !lyrics.lines.isEmpty
+        lyricsLookup = nil
     }
 
     /// Retry on the iPhone's Vocals button, after the instruments failed.
@@ -265,7 +293,8 @@ final class TVPlayer {
         if case let .failed(reason) = phase { failure = reason }
         return TVHandoff.Report(entry: song?.entry, playing: playing, position: currentPosition, duration: duration > 0 ? duration : nil,
                                 loading: phase == .connecting || phase == .loading, ended: ended, failure: failure, changes: changes,
-                                separating: separating, stemsFailed: stemsFailed ? true : nil)
+                                separating: separating, stemsFailed: stemsFailed ? true : nil, locks: locks,
+                                remoteChanges: remoteChanges)
     }
 
     /// The engine's time while the song is open, which is fresher than the last tick.
@@ -279,6 +308,9 @@ final class TVPlayer {
 
     /// The loudness and the beat of the moment that is heard, which move the light of the seek bar's playhead.
     var heardMeter: (level: Float, pulse: Float) { playing ? engine.heardMeter : (0, 0) }
+
+    /// How loud an instrument plays now, for the glow of its circle.
+    func stemLevel(_ stem: Stem) -> Float { playing ? engine.stemLevel(stem) : 0 }
 
     // MARK: Loading
 
@@ -679,11 +711,12 @@ final class TVPlayer {
     /// levels move. `--mock-now-playing=<path>` plays the audio file at that path instead, under its own name.
     ///
     /// With it, `--mock-key=2`, `--mock-tempo=0.9` and `--mock-loop=4-12` play the song with those changes, as if an
-    /// iPhone had made them, `--mock-stems=separating` or `--mock-stems=failed` shows the instruments' status, and
-    /// `--mock-lyrics` shows made-up lyrics that scroll with the song.
+    /// iPhone had made them, `--mock-volumes=vocals:0,bass:1.3` plays the instruments at those volumes,
+    /// `--mock-stems=separating` or `--mock-stems=failed` shows the instruments' status, and `--mock-lyrics` shows
+    /// made-up lyrics that scroll with the song. TVPlayer+Remote.swift has the flags of the Siri Remote's controls.
     static let mock: String? = argument("--mock-now-playing")
 
-    private static func argument(_ name: String) -> String? {
+    static func argument(_ name: String) -> String? {
         ProcessInfo.processInfo.arguments.lazy.compactMap { argument -> String? in
             if argument == name { return "" }
             return argument.hasPrefix(name + "=") ? String(argument.dropFirst(name.count + 1)) : nil
@@ -695,6 +728,12 @@ final class TVPlayer {
         if let key = argument("--mock-key").flatMap(Int.init) { changes.semitones = key }
         if let tempo = argument("--mock-tempo").flatMap(Double.init) { changes.speed = tempo }
         if let loop = argument("--mock-loop")?.split(separator: "-").compactMap({ Double($0) }), loop.count == 2 { changes.loop = loop }
+        for part in argument("--mock-volumes")?.split(separator: ",") ?? [] {
+            let pair = part.split(separator: ":")
+            guard pair.count == 2, let stem = Stem.allCases.first(where: { $0.name.lowercased() == pair[0].lowercased() }),
+                  let volume = Float(pair[1]) else { continue }
+            changes.setVolume(volume, of: stem)
+        }
         return changes
     }
 
@@ -718,6 +757,7 @@ final class TVPlayer {
         case "failed": stemsFailed = true
         default: break
         }
+        remoteMocks()
         wantsPlaying = true
         phase = .loading
         load = Task { [weak self] in

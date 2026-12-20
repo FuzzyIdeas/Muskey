@@ -239,6 +239,14 @@ final class TVEngine {
 
     var stemsNeeded: Bool { volumes.contains { abs($0 - 1) > 0.001 } }
 
+    /// How loud an instrument plays at the moment that is rendered, from 0 to 1 over −48 to 0 dBFS, as the iPhone's
+    /// engine reads it for the instruments' glow. 0 while the song plays whole, without its stems.
+    func stemLevel(_ stem: Stem) -> Float {
+        let rms = me_stems_level(core, Int32(stem.rawValue))
+        guard rms > 0 else { return 0 }
+        return max(0, min(1, (20 * log10(rms) + 48) / 48))
+    }
+
     private func enableStems() {
         // Only stems that are all there: the core then crosses over at the moment that plays instead of stepping back.
         me_stems_enable(core, stems != nil && stemsNeeded ? 1 : 0)

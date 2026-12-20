@@ -1,0 +1,299 @@
+import Foundation
+import os
+
+private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "TVRemote")
+
+/// Looking up the lyrics on the Mac, after Lyrics was picked on the TV.
+enum TVLyricsLookup: Equatable {
+    case loading
+    /// The Mac found no lyrics, or the song is instrumental.
+    case unavailable
+}
+
+/// What the Siri Remote changes on Now Playing, without an iPhone: the key, the tempo, the instruments, the loop, the
+/// locks, the lyrics and the song. Each change plays at once, as one from the iPhone does, and the report tells the
+/// iPhone that drives the TV, which takes it into its player (`Report.remoteChanges`).
+extension TVPlayer {
+    // MARK: Key
+
+    /// The song's key moved by the shift, nil for a song whose key isn't known.
+    var heardKey: MusicKey? { song?.key?.transposed(changes.semitones) }
+
+    /// Lock key shows once the key changed on a song whose key is known, and while it is on, as on the iPhone.
+    var canKeepKey: Bool { locks.key || (changes.semitones != 0 && heardKey != nil) }
+
+    /// An octave up or down at most, as on the iPhone.
+    func setSemitones(_ value: Int) {
+        let shift = max(-12, min(12, value))
+        remoteChange { $0.semitones = shift }
+        if locks.key, let heard = heardKey { keptKey = heard }
+    }
+
+    func toggleKeepKey() {
+        locks.key.toggle()
+        keptKey = locks.key ? heardKey : nil
+        remoteChanged()
+    }
+
+    // MARK: Tempo
+
+    /// From half the song's tempo to one and a half times it, in steps of 1%.
+    func setSpeed(_ value: Double) {
+        let speed = (max(0.5, min(1.5, value)) * 100).rounded() / 100
+        remoteChange { $0.speed = speed }
+    }
+
+    func toggleKeepTempo() {
+        locks.tempo.toggle()
+        remoteChanged()
+    }
+
+    // MARK: Instruments
+
+    /// The instruments of the separation that the Mac does for the TV, in the order of the iPhone's row.
+    var shownStems: [Stem] { Stem.displayOrder.filter(Stem.live.contains) }
+
+    /// An instrument changed and still plays as it was, while the Mac separates the instruments.
+    var instrumentsWaiting: Bool { separating != nil && changes.instrumentsChanged }
+
+    func volume(of stem: Stem) -> Float { changes.volume(of: stem) }
+
+    /// From 0 to 150%, with a catch at 100% on the way through, as the iPhone's slide has.
+    func setVolume(_ volume: Float, of stem: Stem) {
+        var next = (max(0, min(1.5, volume)) * 100).rounded() / 100
+        if abs(next - 1) < 0.03 { next = 1 }
+        remoteChange { $0.setVolume(next, of: stem) }
+    }
+
+    /// Mutes an instrument that plays, or plays one that is off. The last instrument that plays stays on, since every
+    /// instrument muted plays nothing.
+    func toggleMute(_ stem: Stem) {
+        if volume(of: stem) < 0.01 {
+            setVolume(1, of: stem)
+        } else {
+            guard shownStems.contains(where: { $0 != stem && volume(of: $0) > 0.01 }) else { return }
+            setVolume(0, of: stem)
+        }
+    }
+
+    var vocalsOff: Bool { volume(of: .vocals) < 0.01 }
+
+    /// The Vocals button: the vocals off or on, and a retry after the instruments failed to separate.
+    func toggleVocals() {
+        if stemsFailed {
+            retryStems()
+            return
+        }
+        setVolume(vocalsOff ? 1 : 0, of: .vocals)
+    }
+
+    /// Plays that instrument alone, or every instrument again when it already plays alone.
+    func solo(_ stem: Stem) {
+        let alone = shownStems.allSatisfy { $0 == stem ? volume(of: $0) > 0.01 : volume(of: $0) < 0.01 }
+        remoteChange { changes in
+            for s in shownStems { changes.setVolume(alone ? 1 : (s == stem ? max(changes.volume(of: s), 1) : 0), of: s) }
+        }
+    }
+
+    func playAllInstruments() {
+        remoteChange { $0.volumes = [] }
+    }
+
+    func toggleKeepInstruments() {
+        locks.instruments.toggle()
+        remoteChanged()
+    }
+
+    // MARK: Loop
+
+    /// Loop, as on the iPhone and as R on the Mac: starts a loop where the song is, ends it, then clears it.
+    func pressLoop() {
+        guard song != nil else { return }
+        let position = heardTime
+        if let start = loopStart {
+            loopStart = nil
+            let end = max(position, start + 0.25)
+            remoteChange { $0.loop = [start, end] }
+        } else if changes.loopRange != nil {
+            remoteChange { $0.loop = nil }
+        } else {
+            loopStart = position
+        }
+    }
+
+    // MARK: Songs
+
+    /// Next on the Siri Remote: the next song of the list that the iPhone plays from.
+    func nextSong() {
+        guard song != nil, queue.hasNext else { return }
+        onRequest?(.next)
+    }
+
+    /// Previous on the Siri Remote. With `restart`, a song that played for more than 3 seconds, or the first song, starts
+    /// over instead, as the Previous button of every player does. A swipe on the record goes to the previous song and
+    /// does nothing on the first one, as on the iPhone.
+    func previousSong(restart: Bool) {
+        guard song != nil else { return }
+        if restart, heardTime > 3 || !queue.hasPrevious {
+            control(.seek, seconds: 0)
+            return
+        }
+        guard queue.hasPrevious else { return }
+        onRequest?(.previous)
+    }
+
+    func shuffle() {
+        guard song != nil, queue.canShuffle else { return }
+        onRequest?(.shuffle)
+    }
+
+    // MARK: Locks from the iPhone
+
+    /// The iPhone that drives the TV sent its locks, which differ from the TV's.
+    func adoptLocks(_ locks: TVHandoff.Locks) {
+        guard locks != self.locks else { return }
+        if locks.key, !self.locks.key { keptKey = heardKey }
+        if !locks.key { keptKey = nil }
+        self.locks = locks
+    }
+
+    /// The changes that the locks carry to the next song that the TV starts by itself. A song from an iPhone comes with
+    /// the iPhone's changes, since the iPhone keeps the same locks.
+    func keptChanges(for next: TVHandoff.Song) -> TVHandoff.Changes {
+        var kept = TVHandoff.Changes()
+        if locks.key {
+            if let heard = heardKey { keptKey = heard }
+            if let from = next.key, let to = keptKey { kept.semitones = from.shift(to: to) }
+        }
+        if locks.tempo { kept.speed = changes.speed }
+        if locks.instruments { kept.volumes = changes.volumes }
+        return kept
+    }
+
+    // MARK: Lyrics
+
+    /// Lyrics on the Siri Remote: the lyrics take the record's place, from the iPhone or from the Mac, and stay for the
+    /// next songs until Lyrics is picked again.
+    func toggleLyrics() {
+        lyricsShown.toggle()
+        if lyricsShown, lyrics == nil { findLyrics() } else if !lyricsShown { lyricsLookup = nil }
+    }
+
+    /// A new song: its lyrics are looked up while the lyrics show, and a loop that was started stays with the song before.
+    func songStarted() {
+        loopStart = nil
+        lyricsTask?.cancel()
+        lyricsTask = nil
+        lyricsLookup = nil
+        if lyricsShown { findLyrics() }
+    }
+
+    /// Asks the song's Mac for its lyrics, as the iPhone does (`GET /api/lyrics`). The iPhone's lines win when they
+    /// arrive.
+    private func findLyrics() {
+        guard let song, let source else {
+            lyricsLookup = .unavailable
+            return
+        }
+        lyricsTask?.cancel()
+        lyricsLookup = .loading
+        let entry = song.entry
+        lyricsTask = Task { [weak self] in
+            guard let self else { return }
+            let found = await Self.macLyrics(of: song, macs: macs, mac: source.mac, base: source.base)
+            guard !Task.isCancelled, self.song?.entry == entry else { return }
+            if let found {
+                // Lines from the iPhone arrived first.
+                if lyrics?.entry != entry { lyrics = found }
+                lyricsLookup = nil
+            } else if lyrics?.entry != entry {
+                lyricsLookup = .unavailable
+            }
+        }
+    }
+
+    private struct FoundLyrics: Decodable {
+        struct Line: Decodable {
+            let time: Double
+            let text: String
+        }
+
+        /// `found`, `instrumental`, `notFound` or `failed`.
+        let kind: String
+        let lines: [Line]?
+        let synced: Bool?
+    }
+
+    private static func macLyrics(of song: TVHandoff.Song, macs: TVMacs, mac: MacInfo, base: String?) async -> TVHandoff.Lyrics? {
+        guard let route = await macs.route(for: mac, hint: base),
+              var components = URLComponents(url: route.base, resolvingAgainstBaseURL: false)
+        else { return nil }
+        components.path = "/api/lyrics"
+        var items = [URLQueryItem(name: "title", value: song.title), URLQueryItem(name: "artist", value: song.artist)]
+        if !song.album.isEmpty { items.append(URLQueryItem(name: "album", value: song.album)) }
+        if song.duration > 0 { items.append(URLQueryItem(name: "duration", value: String(format: "%.3f", song.duration))) }
+        components.queryItems = items
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard let url = components.url else { return nil }
+        var request = URLRequest(url: url)
+        request.setValue(mac.key, forHTTPHeaderField: MacReach.keyHeader)
+        request.timeoutInterval = 30
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            let answer = try JSONDecoder().decode(FoundLyrics.self, from: data)
+            guard answer.kind == "found", let lines = answer.lines, !lines.isEmpty else { return nil }
+            return TVHandoff.Lyrics(entry: song.entry, lines: lines.map { LyricLine(time: $0.time, text: $0.text) },
+                                    estimated: answer.synced != true)
+        } catch {
+            log.notice("lyrics of \(song.title, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    // MARK: Changes
+
+    /// A change of the Siri Remote: it plays at once, and the next report tells the iPhone to take it.
+    private func remoteChange(_ edit: (inout TVHandoff.Changes) -> Void) {
+        var next = changes
+        edit(&next)
+        guard next != changes else { return }
+        remoteChanges += 1
+        apply(next)
+    }
+
+    /// A lock changed: the report tells the iPhone at once.
+    private func remoteChanged() {
+        remoteChanges += 1
+        onChange?()
+    }
+
+    // MARK: Mock
+
+    /// With `--mock-now-playing`: `--mock-locks=key,tempo,instruments` turns those locks on, `--mock-queue` acts as if an iPhone had songs before
+    /// and after this one, `--mock-shuffled` as if it played them shuffled, and `--mock-loop-start=8` as if Loop had been
+    /// picked once at 8 seconds.
+    func remoteMocks() {
+        if let names = Self.argument("--mock-locks")?.split(separator: ",").map(String.init) {
+            locks = TVHandoff.Locks(key: names.contains("key"), tempo: names.contains("tempo"), instruments: names.contains("instruments"))
+            keptKey = locks.key ? heardKey : nil
+        }
+        if Self.argument("--mock-queue") != nil { queue = TVHandoff.Queue(hasPrevious: true, hasNext: true, canShuffle: true, shuffled: false) }
+        if Self.argument("--mock-shuffled") != nil { queue = TVHandoff.Queue(hasPrevious: true, hasNext: true, canShuffle: true, shuffled: true) }
+        loopStart = Self.argument("--mock-loop-start").flatMap(Double.init)
+        if lyrics != nil { lyricsShown = true }
+        if Self.argument("--mock-lyrics-lookup") == "loading" { lyricsShown = true; lyricsLookup = .loading }
+        if Self.argument("--mock-lyrics-lookup") == "unavailable" { lyricsShown = true; lyricsLookup = .unavailable }
+    }
+}
+
+extension TVHandoff.Changes {
+    mutating func setVolume(_ volume: Float, of stem: Stem) {
+        if volumes.count < Stem.allCases.count {
+            volumes += [Float](repeating: 1, count: Stem.allCases.count - volumes.count)
+        }
+        volumes[stem.rawValue] = volume
+        // Every instrument at 100% is the song as it is, which needs no stems.
+        if !instrumentsChanged { volumes = [] }
+    }
+}

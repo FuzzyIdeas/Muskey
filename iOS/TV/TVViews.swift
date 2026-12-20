@@ -22,16 +22,13 @@ struct TVRootView: View {
             switch screen {
             case .nowPlaying:
                 if let song = player.song {
+                    // Now Playing focuses its record, its controls and its seek bar, and takes the remote's clicks and
+                    // swipes itself (TVRemoteGestures inside it).
                     TVNowPlaying(song: song)
                         .transition(.opacity)
-                        .focusable()
-                        .focusEffectDisabled()
                         .onPlayPauseCommand { player.togglePlay() }
-                        // Back to the albums, while the music plays on.
+                        // Back to the albums, while the music plays on. An open row of controls closes first.
                         .onExitCommand(perform: macs.macs.isEmpty && !TVMockLibrary.enabled ? nil : { nowPlaying = false })
-                        .background {
-                            TVRemoteGestures(skip: { player.skip(by: $0) }, select: { player.togglePlay() }, scrub: { player.scrub($0) })
-                        }
                 }
             case .library:
                 TVLibraryScreen { nowPlaying = true }
@@ -97,54 +94,245 @@ struct TVWaiting: View {
 }
 
 /// Now Playing, laid out as the iPhone's and iPad's player face: the record in the middle with the title under it, a
-/// little above the middle of the room over the waveform, and the waveform along the bottom as the seek bar.
+/// little above the middle of the room over the controls, and the waveform along the bottom as the seek bar. The Siri
+/// Remote's focus rests on the record, and moves down to the row of controls and the waveform (TVRemote.swift has
+/// what the clicks and the swipes do on each).
 struct TVNowPlaying: View {
     @Environment(TVPlayer.self) private var player
     let song: TVHandoff.Song
+    @State private var remote = TVRemoteState()
+    @FocusState private var focus: TVFocus?
+    /// A swipe on the touch surface: which way it goes, decided once it moved far enough, and the value that it slides
+    /// from.
+    @State private var swipe: (horizontal: Bool, from: Double)?
 
-    /// The record's size on a screen of 1920 by 1080 points: about half of its height, read from a sofa.
-    static let recordSize: CGFloat = 500
+    /// The record's size on a screen of 1920 by 1080 points: a little over a third of its height, which leaves room
+    /// for the title, the controls and the waveform.
+    static let recordSize: CGFloat = 380
     /// The seek bar's width, and the widest that the title gets before it scrolls.
     static let waveWidth: CGFloat = 1400
 
     var body: some View {
+        let open = remote.section != nil
         VStack(spacing: 0) {
             RaisedCenter {
                 VStack(spacing: 0) {
-                    // The lyrics take the record's place while the iPhone shows them, as the lyrics face of the
-                    // iPhone does.
-                    ZStack {
-                        if let lyrics = player.lyrics {
-                            TVLyrics(lyrics: lyrics)
-                                .transition(.opacity)
-                        } else {
-                            TVRecord(size: Self.recordSize)
-                                .transition(.opacity)
-                        }
-                    }
-                    .frame(width: Self.waveWidth, height: Self.recordSize)
-                    .animation(.easeInOut(duration: 0.35), value: player.lyrics == nil)
-                    // The record is centred in this row and as tall as it, which is all the backdrop needs: the
-                    // row's centre and the smaller of its sides.
-                    .anchorPreference(key: TVRecordFrame.self, value: .bounds) { $0 }
+                    stage
+                        .frame(width: Self.waveWidth, height: Self.recordSize)
+                        // The record is centred in this row and as tall as it, which is all the backdrop needs: the
+                        // row's centre and the smaller of its sides.
+                        .anchorPreference(key: TVRecordFrame.self, value: .bounds) { $0 }
+                        // As wide as the screen, so a click or a swipe to the side never moves the focus off the record.
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                        .focusable(!open)
+                        .focused($focus, equals: .record)
+                        .focusEffectDisabled()
                     SongNames(title: song.title, artist: subtitle, titleFont: Theme.font(56, .heavy), artistFont: Theme.font(34, .semibold),
                               tracking: -0.56, spacing: 6)
                         .frame(width: Self.waveWidth)
-                        .padding(.top, 30)
-                    TVChangesLine()
-                        .padding(.top, 14)
+                        .padding(.top, 26)
                     TVStatusLine()
                         .padding(.top, 12)
                 }
+                // Room between the title and the glass of the controls, which would bend the title's edge.
+                .padding(.bottom, 36)
             }
-            TVWaveform()
+            TVControlStrip(remote: remote, focus: $focus, open: openSection)
+                .padding(.bottom, 48)
+            TVWaveform(focused: focus == .waveform)
                 .frame(width: Self.waveWidth)
+                .frame(maxWidth: .infinity)
+                .focusable(!open)
+                .focused($focus, equals: .waveform)
+                .focusEffectDisabled()
                 .padding(.bottom, 10)
         }
+        .defaultFocus($focus, .record)
+        .onChange(of: focus, initial: true) { remote.focus = focus }
+        .onExitCommand(perform: open ? closeSection : nil)
+        .onChange(of: player.song?.entry) {
+            // The next song comes in where the record left.
+            remote.recordSlide = 0
+            withAnimation(.easeOut(duration: 0.35)) { remote.flown = 0 }
+        }
+        .background {
+            TVRemoteGestures(area: { remote.area }, press: { pressed($0, held: $1, $2) }, pan: panned)
+        }
+        .task { await mockFocus() }
     }
 
     private var subtitle: String {
         [song.artist, song.album].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// The lyrics take the record's place while they show, as the lyrics face of the iPhone does.
+    private var stage: some View {
+        ZStack {
+            if player.lyricsShown, let lyrics = player.lyrics, lyrics.entry == song.entry {
+                TVLyrics(lyrics: lyrics)
+                    .transition(.opacity)
+            } else {
+                TVRecord(size: Self.recordSize)
+                    .offset(x: remote.recordSlide + remote.flown * 1300)
+                    .opacity(1 - min(0.6, abs(remote.recordSlide) / 900) - abs(remote.flown))
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.35), value: player.lyricsShown && player.lyrics != nil)
+    }
+
+    // MARK: Rows
+
+    private func openSection(_ section: TVSection) {
+        remote.section = section
+        // The row's controls are on the screen before the focus moves to them.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(60))
+            focus = section.first
+        }
+    }
+
+    private func closeSection() {
+        let opener = remote.section?.opener
+        remote.section = nil
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(60))
+            focus = opener
+        }
+    }
+
+    // MARK: Siri Remote
+
+    private func pressed(_ type: UIPress.PressType, held: Bool, _ area: TVRemoteGestureView.Area) {
+        switch (area, type) {
+        case (.record, .leftArrow), (.waveform, .leftArrow): player.skip(by: -10)
+        case (.record, .rightArrow), (.waveform, .rightArrow): player.skip(by: 10)
+        case (.record, .select), (.waveform, .select): player.togglePlay()
+        case (.adjust, .upArrow): step(1, held: held)
+        case (.adjust, .downArrow): step(-1, held: held)
+        default: break
+        }
+    }
+
+    /// A click up or down on the key, the tempo or an instrument. A hold steps the key an octave, the tempo 5% and an
+    /// instrument to 0 or 100%.
+    private func step(_ direction: Int, held: Bool) {
+        switch remote.focus {
+        case .key, .keyCircle:
+            TVKeyControl.click(direction, held: held, player: player, remote: remote)
+        case .tempoValue:
+            player.setSpeed(player.changes.speed + Double(direction * (held ? 5 : 1)) / 100)
+        case let .stem(stem):
+            let volume = player.volume(of: stem)
+            player.setVolume(held ? (direction > 0 ? max(1, volume) : 0) : volume + Float(direction) / 10, of: stem)
+        default:
+            break
+        }
+    }
+
+    private func panned(_ event: TVRemoteGestureView.Pan, _ area: TVRemoteGestureView.Area) {
+        switch event {
+        case let .moved(moved):
+            // A swipe goes one way: sideways on the record and the waveform, up or down on a value.
+            if swipe == nil {
+                guard hypot(moved.x, moved.y) > 30 else { return }
+                swipe = (abs(moved.x) > abs(moved.y), startValue)
+            }
+            guard let swipe else { return }
+            switch area {
+            case .record where swipe.horizontal: slideRecord(moved.x)
+            case .waveform where swipe.horizontal: player.scrub(.moved(moved.x))
+            // Key in the row of controls takes clicks only, since a swipe up or down there moves the focus.
+            case .adjust where !swipe.horizontal && remote.section != nil: slide(-moved.y, from: swipe.from)
+            default: break
+            }
+        case let .ended(moved, velocity):
+            let horizontal = swipe?.horizontal == true
+            swipe = nil
+            remote.sliding = false
+            switch area {
+            case .record: releaseRecord(horizontal ? moved.x : 0, speed: horizontal ? velocity.x : 0)
+            case .waveform: player.scrub(horizontal ? .ended : .cancelled)
+            default: break
+            }
+        case .cancelled:
+            swipe = nil
+            remote.sliding = false
+            if area == .record { releaseRecord(0, speed: 0) }
+            if area == .waveform { player.scrub(.cancelled) }
+        }
+    }
+
+    /// The value of the focused control when a swipe on it starts.
+    private var startValue: Double {
+        switch remote.focus {
+        case .keyCircle: Double(player.changes.semitones)
+        case .tempoValue: player.changes.speed
+        case let .stem(stem): Double(player.volume(of: stem))
+        default: 0
+        }
+    }
+
+    /// A swipe up or down on a value slides it: a semitone every 160 points, 1% of tempo every 40, and the whole of an
+    /// instrument's volume over 800, about the height of the touch surface.
+    private func slide(_ up: CGFloat, from: Double) {
+        switch remote.focus {
+        case .keyCircle:
+            player.setSemitones(Int(from) + Int((up / 160).rounded(.towardZero)))
+        case .tempoValue:
+            player.setSpeed(from + (Double(up) / 40).rounded(.towardZero) / 100)
+        case let .stem(stem):
+            remote.sliding = true
+            player.setVolume(Float(from + Double(up) / 800), of: stem)
+        default:
+            break
+        }
+    }
+
+    /// The record follows a sideways swipe, a little, and only a little more towards a side without a song.
+    private func slideRecord(_ x: CGFloat) {
+        let available = x < 0 ? player.queue.hasNext : player.queue.hasPrevious
+        remote.recordSlide = x * (available ? 0.45 : 0.12)
+    }
+
+    /// Far enough, or flicked fast, a swipe plays the next song (to the left) or the previous one (to the right), as on
+    /// the iPhone's record, and the record flies off that way. Otherwise it springs back.
+    private func releaseRecord(_ x: CGFloat, speed: CGFloat) {
+        let forward = x < 0
+        let available = forward ? player.queue.hasNext : player.queue.hasPrevious
+        let flicked = forward ? speed < -1400 : speed > 1400
+        guard available, abs(x) > 60, abs(x) > 480 || flicked else {
+            withAnimation(.spring(duration: 0.35, bounce: 0.2)) { remote.recordSlide = 0 }
+            return
+        }
+        withAnimation(.easeIn(duration: 0.25)) {
+            remote.recordSlide = 0
+            remote.flown = forward ? -1 : 1
+        }
+        if forward { player.nextSong() } else { player.previousSong(restart: false) }
+        // The record comes back if no song follows.
+        let entry = player.song?.entry
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            guard remote.flown != 0, player.song?.entry == entry else { return }
+            withAnimation(.easeOut(duration: 0.35)) { remote.flown = 0 }
+        }
+    }
+
+    // MARK: Mock
+
+    /// `--mock-focus=<control>` (TVFocus(mock:)) focuses a control for screenshots, opening its row first, and
+    /// `--mock-sliding` shows a focused instrument as a swipe changes it.
+    private func mockFocus() async {
+        guard TVPlayer.mock != nil, let name = TVPlayer.argument("--mock-focus"), let target = TVFocus(mock: name) else { return }
+        try? await Task.sleep(for: .milliseconds(400))
+        if let section = target.section {
+            remote.section = section
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        focus = target
+        if TVPlayer.argument("--mock-sliding") != nil { remote.sliding = true }
     }
 }
 
@@ -291,6 +479,8 @@ struct TVStatusLine: View {
         case .ready:
             if player.stemsFailed { return ("Couldn't separate instruments", true) }
             if let separating = player.separating { return ("Separating instruments \(Int((separating * 100).rounded(.down)))%", false) }
+            if player.lyricsShown, player.lyricsLookup == .loading { return ("Loading lyrics", false) }
+            if player.lyricsShown, player.lyricsLookup == .unavailable { return ("Lyrics unavailable", false) }
             return player.paused && !player.ended ? ("Paused", false) : nil
         case .failed(.macUnreachable): return ("\(mac) not reachable", true)
         case .failed(.unplayable): return ("Couldn't play the song", true)
@@ -298,55 +488,13 @@ struct TVStatusLine: View {
     }
 }
 
-/// What plays differently from the song as it is, as names with their values: the key, the tempo, the loop and the
-/// instruments. Hidden while the song plays as it is.
-struct TVChangesLine: View {
-    @Environment(TVPlayer.self) private var player
-
-    var body: some View {
-        let parts = Self.parts(of: player.changes)
-        if !parts.isEmpty {
-            Text(parts.joined(separator: " · "))
-                .font(Theme.font(30, .semibold))
-                .monospacedDigit()
-                .foregroundStyle(Theme.honeyText)
-                .lineLimit(1)
-        }
-    }
-
-    static func parts(of changes: TVHandoff.Changes) -> [String] {
-        var parts: [String] = []
-        let shift = changes.semitones
-        if shift != 0 { parts.append(String(localized: "Key \(shift > 0 ? "+\(shift)" : "−\(-shift)")")) }
-        if abs(changes.speed - 1) > 0.001 { parts.append(String(localized: "Tempo \(speedText(changes.speed))")) }
-        if let loop = changes.loopRange {
-            parts.append(String(localized: "Loop \(TVWaveform.time(loop.lowerBound)) to \(TVWaveform.time(loop.upperBound))"))
-        }
-        if changes.instrumentsChanged {
-            let changed = Stem.allCases.filter { abs(changes.volume(of: $0) - 1) > 0.001 }
-            if changed.count == 1, let stem = changed.first, changes.volume(of: stem) < 0.01 {
-                parts.append(String(localized: "\(stem.name) off"))
-            } else {
-                parts.append(String(localized: "Instruments changed"))
-            }
-        }
-        return parts
-    }
-
-    /// The tempo as the iPhone's Tempo section writes it: "0.9x", "1.15x".
-    static func speedText(_ speed: Double) -> String {
-        var text = String(format: "%.2f", speed)
-        while text.hasSuffix("0") { text.removeLast() }
-        if text.hasSuffix(".") { text.removeLast() }
-        return text + "x"
-    }
-}
-
 /// The song's waveform as the seek bar, drawn as the iPhone draws it (WaveBars): the played part in the bright colour,
-/// the playhead with its light that moves with the music, and the loop's band. A swipe on the Siri Remote moves the
-/// playhead to the moment that it points at, and the song goes there once the finger lifts.
+/// the playhead with its light that moves with the music, and the loop's band. While it is focused, a swipe on the
+/// Siri Remote moves the playhead to the moment that it points at, and the song goes there once the finger lifts.
 struct TVWaveform: View {
     @Environment(TVPlayer.self) private var player
+    /// The Siri Remote's focus is on the waveform: the playhead is wider and the times are brighter.
+    var focused = false
     @Environment(\.displayScale) private var scale
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -365,24 +513,34 @@ struct TVWaveform: View {
                     ZStack(alignment: .topLeading) {
                         bars(size: box.size, position: position, duration: duration)
                         if duration > 0 {
+                            let width: CGFloat = focused ? 8 : 4
                             Capsule()
                                 .fill(Theme.ink)
-                                .frame(width: 4, height: box.size.height + 12)
-                                .offset(x: CGFloat(position / duration) * box.size.width - 2, y: -6)
+                                .frame(width: width, height: box.size.height + (focused ? 28 : 12))
+                                .offset(x: CGFloat(position / duration) * box.size.width - width / 2, y: focused ? -14 : -6)
+                                .shadow(color: .black.opacity(focused ? 0.4 : 0), radius: 10)
                         }
                     }
                 }
                 .frame(height: Self.height)
-                HStack {
+                HStack(alignment: .firstTextBaseline) {
                     Text(Self.time(position))
+                    Spacer()
+                    // The loop between the times, as under the iPhone's waveform.
+                    if let loop = player.changes.loopRange {
+                        Text("\(Self.time(loop.lowerBound)) to \(Self.time(loop.upperBound))")
+                            .font(Theme.font(28, .bold))
+                            .foregroundStyle(Theme.honeyText)
+                    }
                     Spacer()
                     Text("-" + Self.time(max(0, duration - position)))
                 }
                 .font(Theme.font(28, .semibold))
                 .monospacedDigit()
-                .foregroundStyle(scrubbing ? Theme.ink : Theme.muted)
+                .foregroundStyle(scrubbing || focused ? Theme.ink : Theme.muted)
             }
         }
+        .animation(.snappy(duration: 0.2), value: focused)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Position")
         .accessibilityValue("\(Self.time(player.position)) of \(Self.time(player.duration))")

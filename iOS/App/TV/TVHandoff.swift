@@ -76,6 +76,30 @@ enum TVHandoff {
         func volume(of stem: Stem) -> Float { stem.rawValue < volumes.count ? volumes[stem.rawValue] : 1 }
     }
 
+    /// Lock key, Lock tempo and Lock instruments: the next songs get the key, the tempo and the instruments that play
+    /// now. The iPhone sends its locks when they differ from the ones that the TV reports, and takes the TV's when they
+    /// were changed with the Siri Remote.
+    struct Locks: Codable, Equatable, Sendable {
+        var key = false
+        var tempo = false
+        var instruments = false
+    }
+
+    /// The songs around the one that plays, as the iPhone that drives the TV has them, for Previous, Next and Shuffle
+    /// on the TV. Sent when they change.
+    struct Queue: Codable, Equatable, Sendable {
+        var hasPrevious = false
+        var hasNext = false
+        var canShuffle = false
+        var shuffled = false
+    }
+
+    /// What the Siri Remote asks of the iPhone that drives the TV, which plays the next or the previous song of its
+    /// list, or shuffles it, and hands the song over as usual.
+    enum Request: String, Codable, Sendable {
+        case next, previous, shuffle
+    }
+
     enum Control: String, Codable, Sendable {
         case play, pause, seek
         /// The song stops on the TV, which waits for an iPhone again: the output moved back to the iPhone or the Mac.
@@ -107,6 +131,12 @@ enum TVHandoff {
         var separating: Double?
         /// The instruments couldn't be separated, and they play as they are until the iPhone asks again.
         var stemsFailed: Bool?
+        /// The TV's locks. Nil from a TV that has none.
+        var locks: Locks?
+        /// How many changes the Siri Remote made since Muskey opened on the TV: the key, the tempo, the loop, the
+        /// instruments or a lock. When it goes up, the iPhone takes the changes and the locks of this report into its
+        /// player.
+        var remoteChanges: Int?
     }
 
     struct Message: Codable, Sendable {
@@ -124,9 +154,16 @@ enum TVHandoff {
         var retryStems: Bool?
         /// The lyrics that the iPhone shows, or none after the iPhone hides them.
         var lyrics: Lyrics?
+        /// The iPhone's locks, from the iPhone.
+        var locks: Locks?
+        /// The songs around the one that plays, from the iPhone.
+        var queue: Queue?
+        /// From the TV: Next, Previous or Shuffle on the Siri Remote.
+        var request: Request?
 
         init(play: Play? = nil, control: Control? = nil, seconds: Double? = nil, report: Report? = nil, hello: Bool? = nil,
-             changes: Changes? = nil, retryStems: Bool? = nil, lyrics: Lyrics? = nil) {
+             changes: Changes? = nil, retryStems: Bool? = nil, lyrics: Lyrics? = nil, locks: Locks? = nil, queue: Queue? = nil,
+             request: Request? = nil) {
             self.play = play
             self.control = control
             self.seconds = seconds
@@ -135,6 +172,9 @@ enum TVHandoff {
             self.changes = changes
             self.retryStems = retryStems
             self.lyrics = lyrics
+            self.locks = locks
+            self.queue = queue
+            self.request = request
         }
     }
 
