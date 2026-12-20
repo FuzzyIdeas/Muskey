@@ -275,6 +275,32 @@ enum RecordingPlays {
     }
 }
 
+/// A recording as `GET /api/recordings` lists it for the Apple TV: the id that `/api/recordings/file?id=` takes, its
+/// name, when it was recorded, its length and the extension of its file.
+struct WebRecording: Encodable, Sendable {
+    let id: String
+    let name: String
+    /// Seconds since 1970.
+    let date: Double
+    let duration: Double
+    let ext: String
+
+    init(_ file: RecordingFile) {
+        id = Self.id(of: file)
+        name = file.name
+        date = file.date.timeIntervalSince1970
+        duration = file.duration
+        ext = file.url.pathExtension.lowercased()
+    }
+
+    /// The folder and the name of the file: `mac/` for the Mac's recordings folder, and `phone/` for the folder that the
+    /// folder sync writes the iPhone's recordings to.
+    static func id(of file: RecordingFile) -> String {
+        let mine = file.url.deletingLastPathComponent().standardizedFileURL.path == RecordingStore.folder.standardizedFileURL.path
+        return (mine ? "mac/" : "phone/") + file.url.lastPathComponent
+    }
+}
+
 /// The Mac's recordings that were copied into the folder that syncs with the iPhone's Recordings, so they reach the
 /// iPhone. A recording is copied once, when its song file is written, so a copy that someone deleted on the iPhone or
 /// the Mac never comes back. What is kept of each copy tells `RecordingShelf.list` which file to show.

@@ -1072,6 +1072,15 @@ struct WebNotes: Encodable {
             }
             guard let folders = await shared.unshare(name) else { return .text("No folder of that name", status: 404) }
             return json(["folders": folders])
+        case "api/recordings" where reads && parts.count == 2:
+            // The recordings of the library's Recordings tab, newest first, which the Apple TV plays from its Recordings box.
+            let files = await Task.detached(priority: .userInitiated) { RecordingShelf.list() }.value
+            return json(files.map(WebRecording.init))
+        case "api/recordings" where reads && id == "file":
+            guard let wanted = request.query["id"] else { return .notFound }
+            let files = await Task.detached(priority: .userInitiated) { RecordingShelf.list(durations: false) }.value
+            guard let file = files.first(where: { WebRecording.id(of: $0) == wanted }) else { return .notFound }
+            return WebLinks.file(file.url.path, request: request)
         case "api/albumcover" where reads && parts.count == 2:
             guard let artist = request.query["artist"], let album = request.query["album"] else { return .notFound }
             let index = await shared.folderIndex()
@@ -1239,7 +1248,7 @@ struct WebNotes: Encodable {
         }()
         // What the phone asked for and how it went, without the state, the jobs and the pictures that it asks for all
         // the time, and without the byte ranges of the audio unless one fails.
-        let quiet = ["api/state", "api/job", "api/symbol", "api/cover", "api/nowcover", "api/songs", "api/log", "api/hello", "api/library", "api/albumcover"].contains(route)
+        let quiet = ["api/state", "api/job", "api/symbol", "api/cover", "api/nowcover", "api/songs", "api/log", "api/hello", "api/library", "api/albumcover", "api/recordings"].contains(route)
             || route.hasPrefix("web/")
         let media = route == "api/song" || route == "api/file" || route == "api/stems" || route == "api/sync"
         if request.method == "POST" && route != "api/log" || media && response.status >= 400 || !quiet && !media && response.status >= 400 {
