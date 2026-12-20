@@ -225,17 +225,6 @@ enum RemoteCommand: Sendable, Equatable {
 /// Where a song that plays on the Mac is heard: the Mac's speakers, or the iPhone through the stream.
 enum MacOutput: String, Codable, Sendable { case mac, iPhone }
 
-/// A paired Mac as the songs face and Settings show it.
-struct MacInfo: Identifiable, Hashable, Codable, Sendable {
-    var id: String
-    var name: String
-    /// Addresses to try, in order: local network, then the tailnet name.
-    var addresses: [String]
-    var port: Int
-    var key: String
-    var https: Bool
-}
-
 /// What kind of Mac a paired Mac is, as the Mac names it, for the symbol beside its name in Settings > Synced folder.
 enum MacKind: String, Codable, Sendable {
     case laptop, imac, mini, studio, pro, desktop

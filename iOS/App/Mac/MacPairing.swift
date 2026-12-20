@@ -1,6 +1,17 @@
 import Foundation
 import Security
 
+/// A paired Mac as the songs face and Settings show it. An Apple TV keeps the Mac that an iPhone handed it the same way.
+struct MacInfo: Identifiable, Hashable, Codable, Sendable {
+    var id: String
+    var name: String
+    /// Addresses to try, in order: local network, then the tailnet name.
+    var addresses: [String]
+    var port: Int
+    var key: String
+    var https: Bool
+}
+
 /// Reads the pairing link of the Mac's Settings > Remote, from its QR code or pasted:
 /// `https://mac.example.ts.net:25471/pair/<key>?id=<id>&name=<name>&addr=192.168.1.5,100.101.102.103&ts=mac.example.ts.net&https=1`.
 /// The web remote opens the same link in a browser, which ignores everything after the key. A link from a Mac app
