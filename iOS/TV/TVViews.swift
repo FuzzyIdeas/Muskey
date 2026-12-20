@@ -6,11 +6,6 @@ struct TVRootView: View {
 
     var body: some View {
         ZStack {
-            Theme.background.ignoresSafeArea()
-            // Under the waiting screen too, so the colours don't fade out and in again between songs.
-            TVBackdrop()
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
             if let song = player.song {
                 TVNowPlaying(song: song)
                     .transition(.opacity)
@@ -20,6 +15,16 @@ struct TVRootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.4), value: player.song?.entry)
+        // Under the waiting screen too, so the colours don't fade out and in again between songs. It sits in the
+        // background of the screens to learn where Now Playing puts the record.
+        .backgroundPreferenceValue(TVRecordFrame.self) { anchor in
+            GeometryReader { box in
+                TVBackdrop(record: anchor.map { box[$0] })
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+        }
+        .background(Theme.background.ignoresSafeArea())
         // Nothing on the screen takes focus, so the screen itself takes the Siri Remote's play and pause.
         .focusable()
         .focusEffectDisabled()
@@ -76,6 +81,9 @@ struct TVNowPlaying: View {
                     }
                     .frame(width: Self.waveWidth, height: Self.recordSize)
                     .animation(.easeInOut(duration: 0.35), value: player.lyrics == nil)
+                    // The record is centred in this row and as tall as it, which is all the backdrop needs: the
+                    // row's centre and the smaller of its sides.
+                    .anchorPreference(key: TVRecordFrame.self, value: .bounds) { $0 }
                     SongNames(title: song.title, artist: subtitle, titleFont: Theme.font(56, .heavy), artistFont: Theme.font(34, .semibold),
                               tracking: -0.56, spacing: 6)
                         .frame(width: Self.waveWidth)

@@ -1,0 +1,235 @@
+#include <metal_stdlib>
+using namespace metal;
+
+// The backdrops behind the record on the TV. Each one is drawn into a small drawable (480 × 270 or so) that the
+// screen scales up, because every look here is blurry: the scaling is the blur, and the GPU shades about 130 000
+// pixels a frame instead of 8 million at 4K.
+//
+// Space: `p` has y from -0.5 at the bottom to 0.5 at the top and x scaled by the aspect ratio, so a circle is round.
+// The record's centre and radius come in that space too, so a look can flow out of the record or around it.
+
+struct BackdropUniforms {
+    float2 res;      // drawable size in pixels
+    float time;      // seconds, slowed down while paused
+    float gain;      // overall brightness of the light
+    float4 levels;   // bass, mids, highs, loudness, each 0...1 and already smoothed
+    float4 c0, c1, c2, c3;  // the cover's four colours
+    float4 bg;       // the dark base, tinted by the cover
+    float4 rec;      // record centre x, y and radius
+    int effect;      // which look to draw, 1 to 10 without a 7
+};
+
+struct BackdropOut {
+    float4 position [[position]];
+    float2 uv;
+};
+
+vertex BackdropOut backdropVertex(uint vid [[vertex_id]]) {
+    // One triangle that covers the screen, with uv going from the bottom of the screen up.
+    float2 p = float2((vid << 1) & 2, vid & 2);
+    BackdropOut o;
+    o.position = float4(p * 2.0 - 1.0, 0.0, 1.0);
+    o.uv = p;
+    return o;
+}
+
+namespace backdrop {
+
+struct Ctx {
+    constant BackdropUniforms &u;
+    texture2d<float> wave;   // 256 × 1: loudness, bass, mids, highs of the last 12.8 seconds, newest first
+    float2 uv;
+};
+
+constexpr sampler lin(filter::linear, address::clamp_to_edge);
+
+inline float aspect(Ctx c) { return c.u.res.x / c.u.res.y; }
+
+inline float sm(float a, float b, float x) {
+    float t = clamp((x - a) / (b - a), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+inline float3 pal(Ctx c, float t) {
+    t = fract(t) * 4.0;
+    float f = fract(t);
+    f = f * f * (3.0 - 2.0 * f);
+    if (t < 1.0) return mix(c.u.c0.rgb, c.u.c1.rgb, f);
+    if (t < 2.0) return mix(c.u.c1.rgb, c.u.c2.rgb, f);
+    if (t < 3.0) return mix(c.u.c2.rgb, c.u.c3.rgb, f);
+    return mix(c.u.c3.rgb, c.u.c0.rgb, f);
+}
+
+inline float h21(float2 p) {
+    p = fract(p * float2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+inline float noise(float2 p) {
+    float2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(h21(i), h21(i + float2(1, 0)), f.x), mix(h21(i + float2(0, 1)), h21(i + float2(1, 1)), f.x), f.y);
+}
+
+inline float fbm(float2 p) {
+    float a = 0.5, s = 0.0;
+    for (int i = 0; i < 5; i++) { s += a * noise(p); p = p * 2.02 + float2(1.7, 9.2); a *= 0.5; }
+    return s;
+}
+
+inline float4 wave(Ctx c, float u) { return c.wave.sample(lin, float2(clamp(u, 0.0, 1.0) * 0.996 + 0.002, 0.5)); }
+inline float reach(Ctx c) { return aspect(c) * 0.5 + abs(c.u.rec.x); }
+inline float sq(float x) { return x * x; }
+
+// 1 Aurora ribbon
+float3 aurora(Ctx c, float2 p) {
+    float4 L = c.u.levels; float T = c.u.time;
+    float3 col = 0; float y = p.y - c.u.rec.y;
+    for (int i = 0; i < 4; i++) {
+        float fi = float(i);
+        float ctr = 0.09 * sin(p.x * (1.1 + 0.35 * fi) + T * (0.13 + 0.04 * fi) + fi * 1.9)
+                  + 0.045 * sin(p.x * (2.6 + fi * 0.5) - T * (0.19 + 0.03 * fi) + fi * 4.0) * (0.6 + L.y);
+        float w = 0.045 + 0.075 * L.w + 0.05 * L.x * (fi < 0.5 ? 1.0 : 0.3);
+        float d = y - ctr;
+        col += pal(c, fi * 0.27 + p.x * 0.08 + T * 0.01) * exp(-d * d / (w * w * 2.0)) * (0.38 + 0.45 * L.w);
+    }
+    return col;
+}
+
+// 2 Waveform from the record
+float3 fromRecord(Ctx c, float2 p) {
+    float T = c.u.time;
+    float u = max(abs(p.x - c.u.rec.x) - c.u.rec.z * 0.55, 0.0) / reach(c);
+    float4 w = (wave(c, u - 0.02) + wave(c, u - 0.01) * 2 + wave(c, u) * 2 + wave(c, u + 0.01) * 2 + wave(c, u + 0.02)) / 8.0;
+    float h = 0.025 + 0.3 * w.r * (1.0 - 0.5 * u);
+    float y = abs(p.y - c.u.rec.y), d = y - h;
+    float body = sm(0.09, -0.06, d), glow = exp(-max(d, 0.0) * 9.0) * 0.5;
+    float core = exp(-y * y / (0.0008 + 0.002 * w.r)) * 0.55;
+    return pal(c, u * 0.9 + T * 0.015) * (body * 0.55 + glow * 0.6 + core) * sm(1.0, 0.55, u) * (0.8 + 0.6 * w.r);
+}
+
+// 3 Bass, mids and highs
+float3 threeBands(Ctx c, float2 p) {
+    float4 L = c.u.levels; float T = c.u.time;
+    float3 col = 0; float y = p.y - c.u.rec.y;
+    float b = 0.12 * sin(p.x * 0.9 + T * 0.12) * (0.4 + L.x), wb = 0.07 + 0.12 * L.x;
+    col += c.u.c0.rgb * exp(-sq((y - b) / wb)) * (0.35 + 0.6 * L.x);
+    float m = 0.1 * sin(p.x * 2.1 - T * 0.21 + 1.3) * (0.3 + L.y) + 0.03 * sin(p.x * 5.0 + T * 0.4), wm = 0.035 + 0.06 * L.y;
+    col += c.u.c1.rgb * exp(-sq((y - m) / wm)) * (0.3 + 0.6 * L.y);
+    float h = 0.07 * sin(p.x * 4.3 + T * 0.33 + 2.4) * (0.3 + L.z) + 0.02 * sin(p.x * 11.0 + T * 0.9), wh = 0.014 + 0.03 * L.z;
+    col += c.u.c2.rgb * exp(-sq((y - h) / wh)) * (0.35 + 0.7 * L.z);
+    return col * 1.15;
+}
+
+// 4 Liquid colour
+float3 liquid(Ctx c, float2 p) {
+    float4 L = c.u.levels; float T = c.u.time;
+    float3 acc = 0; float ws = 0;
+    for (int i = 0; i < 5; i++) {
+        float fi = float(i);
+        float2 q = float2(sin(T * (0.05 + 0.013 * fi) + fi * 2.4) * aspect(c) * 0.42, sin(T * (0.043 + 0.011 * fi) + fi * 1.3) * 0.36);
+        float r = 0.28 + 0.13 * L.x * (fi < 1.5 ? 1.0 : 0.4) + 0.05 * L.w;
+        float d = length(p - q), w = exp(-d * d / (r * r));
+        acc += pal(c, fi * 0.2 + 0.05) * w; ws += w;
+    }
+    return acc / max(ws, 0.001) * (0.3 + 0.25 * L.w) * (0.35 + 0.65 * clamp(ws, 0.0, 1.0));
+}
+
+// 5 Silk
+float3 silk(Ctx c, float2 p) {
+    float4 L = c.u.levels; float T = c.u.time;
+    float y = p.y - c.u.rec.y; float2 s = float2(p.x * 0.9, y * 2.2);
+    float2 q = float2(fbm(s + float2(T * 0.03, 0)), fbm(s + float2(5.2, 1.3) - float2(0, T * 0.025)));
+    float f = fbm(s * 1.3 + q * 2.2 + float2(T * 0.04, 0));
+    float folds = pow(0.5 + 0.5 * sin(f * 9.0 + q.x * 4.0 + T * 0.25), 3.0);
+    float mask = exp(-y * y / (0.02 + 0.05 * L.w + 0.02 * L.x));
+    return pal(c, f * 1.2 + q.y * 0.5 + T * 0.01) * mask * (0.25 + 0.55 * folds * (0.6 + 0.8 * L.z)) * (0.7 + 0.5 * L.w);
+}
+
+// 6 Horizon
+float3 horizon(Ctx c, float2 p) {
+    // The record sits on the horizon like a sun going down, so the reflection falls behind the title, dimly.
+    float T = c.u.time; float hy = c.u.rec.y - c.u.rec.z * 0.4;
+    float u = abs(p.x - c.u.rec.x) / reach(c);
+    float4 w = (wave(c, u - 0.015) + wave(c, u) * 2 + wave(c, u + 0.015)) / 4.0;
+    float line = hy + 0.02 * sin(p.x * 3.0 + T * 0.2) + 0.17 * w.r * (1.0 - 0.5 * u);
+    if (p.y > hy) {
+        float d = p.y - line, g = d < 0 ? 1.0 : exp(-d * 5.5), edge = exp(-abs(d) * 40.0);
+        float3 col = mix(pal(c, 0.05 + u * 0.3), pal(c, 0.55 + u * 0.2), clamp((p.y - hy) * 2.2, 0.0, 1.0));
+        return col * (g * (0.45 + 0.55 * w.r) + edge * 0.8);
+    }
+    float ry = hy - (p.y - hy), wob = 0.012 * sin(p.y * 60.0 + T * 1.3);
+    float uu = abs(p.x + wob - c.u.rec.x) / reach(c);
+    float4 w2 = wave(c, uu);
+    float d = ry - (hy + 0.17 * w2.r * (1.0 - 0.5 * uu)), g = d < 0 ? 1.0 : exp(-d * 5.5);
+    return pal(c, 0.1 + uu * 0.3) * g * 0.28 * (0.35 + 0.4 * w2.r) * sm(hy - 0.5, hy, p.y);
+}
+
+// 8 Ripples
+float3 ripples(Ctx c, float2 p) {
+    float4 L = c.u.levels; float T = c.u.time;
+    float2 d = p - c.u.rec.xy; float rr = max(length(d) - c.u.rec.z, 0.0);
+    float4 w = (wave(c, rr / 1.1 - 0.01) + wave(c, rr / 1.1) * 2 + wave(c, rr / 1.1 + 0.01)) / 4.0;
+    float a = atan2(d.y, d.x);
+    float rw = rr + 0.012 * sin(a * 5.0 + T * 0.3) + 0.008 * sin(a * 3.0 - T * 0.2);
+    // The rings travel at the speed of the history, so each ring keeps the loudness it left the record with.
+    float ring = pow(0.5 + 0.5 * cos((rw - T * 0.086) * 52.0), 5.0);
+    return pal(c, rw * 0.8 - T * 0.02 + 0.08 * sin(a)) * (ring * (0.15 + 0.9 * w.r) + exp(-rr * 4.0) * 0.35 * (0.4 + L.w)) * sm(1.2, 0.0, rr);
+}
+
+// 9 Dot field
+float3 dots(Ctx c, float2 p) {
+    float T = c.u.time; float cell = 0.032;
+    float2 g = p / cell, id = floor(g) + 0.5, f = g - id, cp = id * cell;
+    float u = abs(cp.x - c.u.rec.x) / reach(c);
+    float4 w = (wave(c, u - 0.01) + wave(c, u) * 2 + wave(c, u + 0.01)) / 4.0;
+    float h = 0.03 + 0.32 * w.r * (1.0 - 0.4 * u), y = abs(cp.y - c.u.rec.y);
+    float lit = sm(h + 0.06, h - 0.04, y), rad = 0.18 + 0.22 * lit;
+    float dm = sm(rad + 0.12, rad - 0.12, length(f));
+    return pal(c, u * 0.9 + T * 0.01 + y * 0.6) * dm * (0.08 + 0.9 * lit) * (0.6 + 0.5 * w.r);
+}
+
+// 10 Glow strings
+float3 strings(Ctx c, float2 p) {
+    float4 L = c.u.levels; float T = c.u.time;
+    float3 col = 0; float y = p.y - c.u.rec.y;
+    float env = sm(aspect(c) * 0.5 + 0.05, aspect(c) * 0.5 - 0.35, abs(p.x));
+    for (int i = 0; i < 5; i++) {
+        float fi = float(i);
+        float lv = fi < 1.5 ? L.x : (fi < 3.5 ? L.y : L.z);
+        float A = (0.04 + 0.2 * lv) * env;
+        float yi = A * sin(p.x * (1.6 + 0.55 * fi) + T * (0.35 + 0.11 * fi) + fi * 1.7) * (0.7 + 0.3 * sin(p.x * 0.7 - T * 0.1 + fi));
+        float w = 0.004 + 0.004 * lv, d = abs(y - yi);
+        col += pal(c, fi * 0.21 + 0.05) * (w / (d + w) * 0.5 + exp(-d * d / (w * w * 30.0)) * 0.6) * (0.25 + 0.5 * lv);
+    }
+    return col;
+}
+
+} // namespace backdrop
+
+fragment float4 backdropFragment(BackdropOut in [[stage_in]],
+                                 constant BackdropUniforms &u [[buffer(0)]],
+                                 texture2d<float> waveTex [[texture(0)]]) {
+    using namespace backdrop;
+    Ctx c = { u, waveTex, in.uv };
+    float2 p = float2((in.uv.x - 0.5) * aspect(c), in.uv.y - 0.5);
+    float3 light;
+    switch (u.effect) {
+        case 1: light = aurora(c, p); break;
+        case 2: light = fromRecord(c, p); break;
+        case 3: light = threeBands(c, p); break;
+        case 4: light = liquid(c, p); break;
+        case 5: light = silk(c, p); break;
+        case 6: light = horizon(c, p); break;
+        case 8: light = ripples(c, p); break;
+        case 9: light = dots(c, p); break;
+        default: light = strings(c, p); break;
+    }
+    // Light adds up on the dark base and rolls off softly instead of clipping, then the corners darken a little.
+    float3 col = 1.0 - exp(-(u.bg.rgb + light * u.gain) * 1.3);
+    col *= mix(0.5, 1.0, sm(1.3, 0.25, length(p * float2(0.82, 1.15))));
+    // A little noise keeps the dark gradients from banding once the picture is scaled up to the TV.
+    col += (h21(in.position.xy + fract(u.time * 7.0)) - 0.5) / 255.0;
+    return float4(col, 1.0);
+}
