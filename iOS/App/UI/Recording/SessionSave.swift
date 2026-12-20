@@ -54,3 +54,15 @@ enum SessionSave {
                                     photos: album.photos ?? [], format: album.format ?? format)
     }
 }
+
+extension SessionSleeveArt {
+    /// The sleeve as a square JPEG for the tracks' cover, nil when it can't be drawn.
+    @MainActor
+    static func cover(source: SessionSleeveSource, sleeve: SessionSleeve, name: String, photo: UIImage?) -> Data? {
+        let renderer = ImageRenderer(content: SessionSleeveArt(source: source, sleeve: sleeve, name: name, photo: photo).frame(width: 400, height: 400))
+        renderer.scale = 3
+        renderer.isOpaque = true
+        guard let image = renderer.uiImage, let jpeg = image.jpegData(compressionQuality: 0.9) else { return nil }
+        return TagEdit.cover(from: jpeg)
+    }
+}

@@ -464,6 +464,20 @@ targets:
         group: TV/Shared
       - path: App/UI/Common/FaceGlass.swift
         group: TV/Shared
+      # The library's grid and its Recordings box: the sections of the grid, the box of recordings and the sleeves that
+      # it fans out, drawn from what each recording sounds like.
+      - path: App/UI/Songs/SongsAlbumGroups.swift
+        group: TV/Shared
+      - path: App/UI/Songs/RecordingsBox.swift
+        group: TV/Shared
+      - path: App/Model/StudioRecording.swift
+        group: TV/Shared
+      - path: Engine/SessionSleeveSource.swift
+        group: TV/Shared
+      - path: App/UI/Recording/SessionSleeve.swift
+        group: TV/Shared
+      - path: ../Sources/RecordingAnalysis.swift
+        group: TV/Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lowtechguys.Muskey

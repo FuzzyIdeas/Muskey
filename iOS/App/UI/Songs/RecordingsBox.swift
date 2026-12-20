@@ -171,40 +171,31 @@ enum RecordingsBoxPicture {
     }
 }
 
-/// Recordings at the start of the top shelf in the grid: the box as one sleeve with the count under it, in the first
-/// place of the shelf's first row. A tap opens Recordings, as the box does in the vinyl cabinet.
-struct SongsRecordingsTile: View {
+/// Recordings at the start of the top shelf in the grid: the box as one sleeve with the count under it. The iPhone's
+/// and iPad's grid (SongsRecordingsTile) and the Apple TV's grid show it.
+struct SongsRecordingsTileFace: View {
     let box: RecordingsBox
     let layout: SongsSleeveLayout
-    @Environment(AppModel.self) private var model
+    var countFont = Theme.font(13, .semibold)
+    var countGap: CGFloat = 6
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: SongsSleeve.radius, style: .continuous)
-        Button {
-            Haptics.tap()
-            model.openRecordingScreen(onList: true)
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                RecordingsBoxArt(box: box, labelled: false)
-                    .frame(width: layout.sleeve, height: layout.sleeve)
-                    .clipShape(shape)
-                    .overlay { shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.75) }
-                    .background {
-                        SleeveFlowShadow(width: layout.sleeve, height: layout.sleeve, corner: SongsSleeve.radius,
-                                         blur: layout.sleeve * 0.035, y: layout.sleeve * 0.025)
-                    }
-                    .padding(.bottom, 6)
-                Text(box.countText)
-                    .font(Theme.font(13, .semibold))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-            }
-            .frame(width: layout.tile, alignment: .leading)
-            .contentShape(Rectangle())
+        VStack(alignment: .leading, spacing: 2) {
+            RecordingsBoxArt(box: box, labelled: false)
+                .frame(width: layout.sleeve, height: layout.sleeve)
+                .clipShape(shape)
+                .overlay { shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.75) }
+                .background {
+                    SleeveFlowShadow(width: layout.sleeve, height: layout.sleeve, corner: SongsSleeve.radius,
+                                     blur: layout.sleeve * 0.035, y: layout.sleeve * 0.025)
+                }
+                .padding(.bottom, countGap)
+            Text(box.countText)
+                .font(countFont)
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
         }
-        .buttonStyle(SongsPressStyle())
-        .accessibilityLabel("Recordings")
-        .accessibilityValue(box.countText)
-        .accessibilityIdentifier("recordings-box")
+        .frame(width: layout.tile, alignment: .leading)
     }
 }

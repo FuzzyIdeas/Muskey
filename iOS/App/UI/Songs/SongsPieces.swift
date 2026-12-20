@@ -354,17 +354,20 @@ struct SongsHeader<Trailing: View>: View {
     var trailing: () -> Trailing
     /// The heading's identifier for UI tests, where its words alone could match a pill with the same words.
     var id: String?
+    /// The size of its words: 13 on the iPhone and the iPad, larger on the Apple TV.
+    var size: CGFloat = 13
 
-    init(_ text: String, id: String? = nil, @ViewBuilder trailing: @escaping () -> Trailing) {
+    init(_ text: String, id: String? = nil, size: CGFloat = 13, @ViewBuilder trailing: @escaping () -> Trailing) {
         self.text = text
         self.id = id
+        self.size = size
         self.trailing = trailing
     }
 
     var body: some View {
         HStack(spacing: 8) {
             Text(text)
-                .themeFont(13, .semibold)
+                .themeFont(size, .semibold)
                 .foregroundStyle(Theme.muted.opacity(0.8))
                 .textCase(nil)
                 .lineLimit(1)
@@ -373,13 +376,14 @@ struct SongsHeader<Trailing: View>: View {
             Spacer(minLength: 0)
             trailing()
         }
-        .frame(minHeight: 28)
+        .frame(minHeight: 28 * size / 13)
     }
 }
 
 extension SongsHeader where Trailing == EmptyView {
-    init(_ text: String) {
+    init(_ text: String, size: CGFloat = 13) {
         self.text = text
+        self.size = size
         trailing = { EmptyView() }
     }
 }

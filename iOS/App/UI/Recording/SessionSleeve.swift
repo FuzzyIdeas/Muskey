@@ -18,16 +18,6 @@ struct SessionSleeveArt: View {
         .aspectRatio(1, contentMode: .fit)
         .accessibilityHidden(true)
     }
-
-    /// The sleeve as a square JPEG for the tracks' cover, nil when it can't be drawn.
-    @MainActor
-    static func cover(source: SessionSleeveSource, sleeve: SessionSleeve, name: String, photo: UIImage?) -> Data? {
-        let renderer = ImageRenderer(content: SessionSleeveArt(source: source, sleeve: sleeve, name: name, photo: photo).frame(width: 400, height: 400))
-        renderer.scale = 3
-        renderer.isOpaque = true
-        guard let image = renderer.uiImage, let jpeg = image.jpegData(compressionQuality: 0.9) else { return nil }
-        return TagEdit.cover(from: jpeg)
-    }
 }
 
 /// The colours of the sleeves: fixed, so a sleeve looks the same in light and dark mode and in the file.
@@ -72,7 +62,7 @@ private struct SessionSleevePainter {
     let photo: UIImage?
 
     var version: Int { ((sleeve.seed % 3) + 3) % 3 }
-    var date: String { SessionExport.longDate(source.date) }
+    var date: String { SessionSleeveSource.longDate(source.date) }
 
     func draw(_ context: inout GraphicsContext, side s: CGFloat) {
         let rect = CGRect(x: 0, y: 0, width: s, height: s)

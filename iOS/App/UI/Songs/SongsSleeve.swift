@@ -22,6 +22,13 @@ struct SongsSleeveLayout {
         tile = (room - Self.gutter * CGFloat(columns - 1)) / CGFloat(columns)
         sleeve = tile / (1 + Self.pulledPeek)
     }
+
+    /// `columns` sleeves across `width`, `gutter` apart, as the Apple TV's grid lays them out.
+    init(width: CGFloat, columns: Int, gutter: CGFloat) {
+        self.columns = columns
+        tile = (width - gutter * CGFloat(columns - 1)) / CGFloat(columns)
+        sleeve = tile / (1 + Self.pulledPeek)
+    }
 }
 
 /// A record sleeve: the cover printed on thin card, with a paper edge and a soft shadow. The shadow is a picture
@@ -57,5 +64,46 @@ struct SongsSleeve: View {
             .background {
                 if shadow { SleeveFlowShadow(width: side, height: side, corner: radius, blur: side * 0.035, y: side * 0.025) }
             }
+    }
+}
+
+/// An album in the grid as a record in its sleeve, with its title and artist under it: the cover printed on the sleeve
+/// and the record showing at its open side, further out while it is `pulled`. The iPhone's and iPad's grid
+/// (SongsSleeveTile) and the Apple TV's grid show it.
+struct SongsSleeveTileFace: View {
+    let album: Album
+    let layout: SongsSleeveLayout
+    let subtitle: String
+    /// The sleeve's mouth shows open, as for the album whose songs show under its row.
+    let open: Bool
+    let pulled: Bool
+    let spinning: Bool
+    var titleFont = Theme.font(13, .semibold)
+    var subtitleFont = Theme.font(12, .medium)
+    var textGap: CGFloat = 6
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let side = layout.sleeve
+        let record = side * 0.92
+        let peek = pulled ? SongsSleeveLayout.pulledPeek : SongsSleeveLayout.restingPeek
+        VStack(alignment: .leading, spacing: 2) {
+            ZStack(alignment: .leading) {
+                SongsRecord(song: album.coverSong, size: record, spinning: spinning)
+                    .offset(x: side * (1 + peek) - record)
+                    .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: peek)
+                SongsSleeve(song: album.coverSong, side: side, open: open)
+            }
+            .frame(width: layout.tile, height: side, alignment: .leading)
+            .padding(.bottom, textGap)
+            Text(album.title)
+                .font(titleFont)
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+            Text(subtitle)
+                .font(subtitleFont)
+                .foregroundStyle(Theme.muted.opacity(0.8))
+                .lineLimit(1)
+        }
     }
 }
