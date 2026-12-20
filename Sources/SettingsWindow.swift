@@ -365,6 +365,7 @@ private struct RemotePane: View {
                     }
                 }
             }
+            AppleTVSection()
             Section("Web remote") {
                 Toggle(isOn: $prefs.webRemote) {
                     Text("Web remote")
@@ -393,6 +394,9 @@ private struct RemotePane: View {
             }
         }
         .formStyle(.grouped)
+        // The Apple TV section lists the TVs on the network while the pane shows.
+        .onAppear { AppleTVs.shared.startBrowsing() }
+        .onDisappear { AppleTVs.shared.stopBrowsing() }
     }
 }
 
