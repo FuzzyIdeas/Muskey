@@ -140,6 +140,33 @@ extension AppModel {
         tvOutput.sendLyrics(TVHandoff.Lyrics(entry: entry, lines: lines, estimated: estimated))
     }
 
+    /// Next, Previous or Shuffle on the Siri Remote of the TV that plays the song. The TV restarts the song by itself
+    /// for a Previous after its first seconds.
+    func tvRequested(_ request: TVHandoff.Request) {
+        guard player.streaming, player.streamOutput == .tv else { return }
+        switch request {
+        case .next: Task { await player.next() }
+        case .previous: Task { await player.previous() }
+        case .shuffle: player.reshuffle()
+        }
+    }
+
+    /// The songs that the Siri Remote of the TV can go to, and whether Shuffle shuffled them.
+    var tvQueue: TVHandoff.Queue {
+        TVHandoff.Queue(hasPrevious: player.hasPrevious, hasNext: player.hasNext, canShuffle: player.canShuffle, shuffled: player.isShuffled)
+    }
+
+    var tvLocks: TVHandoff.Locks {
+        TVHandoff.Locks(key: player.keepKey, tempo: player.keepTempo, instruments: player.keepInstruments)
+    }
+
+    /// The Siri Remote changed the key, the tempo, the loop, the instruments or a lock on the TV: the player shows the
+    /// same.
+    func tvRemoteChanged(_ changes: TVHandoff.Changes, locks: TVHandoff.Locks?) {
+        guard player.streaming, player.streamOutput == .tv else { return }
+        player.adoptTV(changes, locks: locks)
+    }
+
     /// The Vocals button's retry, after the TV's Mac didn't separate the instruments.
     func retryTVStems() {
         tvOutput.retryStems()

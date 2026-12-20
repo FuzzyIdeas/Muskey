@@ -268,6 +268,9 @@ final class TVPlayer {
         load?.cancel()
         load = nil
         lyrics = nil
+        lyricsTask?.cancel()
+        lyricsLookup = nil
+        loopStart = nil
         endWave()
         endSeparation()
         source = nil

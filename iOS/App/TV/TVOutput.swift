@@ -122,6 +122,11 @@ final class TVOutput {
     @ObservationIgnored private var resyncing = false
     /// The lyrics sent last, so the same ones go out once.
     @ObservationIgnored private var lastLyrics: TVHandoff.Lyrics?
+    /// How many changes the Siri Remote made on the TV, as its last report counted them, nil before the first report of
+    /// a connection.
+    @ObservationIgnored private var remoteSeen: Int?
+    /// The songs that the Siri Remote can go to, as the TV last got them.
+    @ObservationIgnored private var sentQueue: TVHandoff.Queue?
     /// The failure of the last report, so a failure that every report repeats shows once, and its pill stays dismissed.
     @ObservationIgnored private var lastFailure: TVHandoff.Failure?
 
@@ -458,9 +463,12 @@ final class TVOutput {
     private func adopt(_ channel: TVChannel, tv: TV) {
         self.channel = channel
         channelTV = tv.id
+        remoteSeen = nil
+        sentQueue = nil
         channel.onMessage = { [weak self, weak channel] message in
-            guard let self, self.channel === channel, let report = message.report else { return }
-            received(report)
+            guard let self, self.channel === channel else { return }
+            if let request = message.request { model?.tvRequested(request) }
+            if let report = message.report { received(report) }
         }
         channel.onClose = { [weak self, weak channel] in
             guard let self, self.channel === channel else { return }
@@ -495,6 +503,15 @@ final class TVOutput {
             }
         }
         guard report.entry == entry else { return }
+        // The Siri Remote changed something on the TV since the report before: the player takes it.
+        let remote = report.remoteChanges ?? 0
+        let adopted = remoteSeen.map { remote > $0 } == true && report.changes != nil
+        if adopted, let changes = report.changes {
+            lastPlay?.changes = changes
+            model?.tvRemoteChanged(changes, locks: report.locks)
+        }
+        remoteSeen = remote
+        syncRemote(report, adopted: adopted)
         // The iPhone's changes win over the report's until the TV took them, so the time on screen doesn't jump back.
         let changes = lastPlay?.changes ?? report.changes
         playback = MacPlayback(song: report.entry, title: playback?.title, playing: report.playing, position: report.position,
@@ -505,5 +522,18 @@ final class TVOutput {
         let repeated = report.failure != nil && report.failure == lastFailure
         lastFailure = report.failure
         if !repeated { model?.tvReported(report) }
+    }
+
+    /// The TV gets the songs that its Siri Remote can go to whenever they change, and the iPhone's locks when they
+    /// differ from the TV's, unless the Siri Remote just changed them. A TV that doesn't report locks doesn't get them.
+    private func syncRemote(_ report: TVHandoff.Report, adopted: Bool) {
+        guard let model, let channel else { return }
+        let queue = model.tvQueue
+        if queue != sentQueue {
+            sentQueue = queue
+            channel.send(TVHandoff.Message(queue: queue))
+        }
+        let locks = model.tvLocks
+        if let theirs = report.locks, theirs != locks, !adopted { channel.send(TVHandoff.Message(locks: locks)) }
     }
 }

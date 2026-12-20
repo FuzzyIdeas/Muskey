@@ -874,6 +874,24 @@ final class Player {
         if keptSpeed == nil { self.speed = (max(0.5, min(1.5, speed)) * 100).rounded() / 100 }
     }
 
+    /// The key, the tempo, the loop and the instruments that the Siri Remote changed on the Apple TV that plays the
+    /// song, with the locks that it turned on or off. The TV plays them already, so nothing is sent back.
+    func adoptTV(_ changes: TVHandoff.Changes, locks: TVHandoff.Locks?) {
+        semitones = max(-12, min(12, changes.semitones))
+        speed = (max(0.5, min(1.5, changes.speed)) * 100).rounded() / 100
+        for stem in Stem.allCases {
+            volumes[stem] = changes.volumes.indices.contains(stem.rawValue) ? max(0, min(1.5, changes.volumes[stem.rawValue])) : 1
+        }
+        loop = changes.loopRange
+        keyPending = false
+        fromKeep = []
+        let locks = locks ?? TVHandoff.Locks(key: keepKey, tempo: keepTempo, instruments: keepInstruments)
+        keptKey = locks.key ? shiftedKey ?? keptKey : nil
+        keptSpeed = locks.tempo ? speed : nil
+        keptVolumes = locks.instruments ? volumes : nil
+        remember()
+    }
+
     // MARK: Keep
 
     var keepKey: Bool { keptKey != nil }
