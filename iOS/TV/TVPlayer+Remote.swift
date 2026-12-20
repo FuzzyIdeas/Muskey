@@ -181,6 +181,7 @@ extension TVPlayer {
 
     /// A new song: its lyrics are looked up while the lyrics show, and a loop that was started stays with the song before.
     func songStarted() {
+        runRemoteTest()
         loopStart = nil
         lyricsTask?.cancel()
         lyricsTask = nil
@@ -266,6 +267,46 @@ extension TVPlayer {
     private func remoteChanged() {
         remoteChanges += 1
         onChange?()
+    }
+
+    // MARK: Test
+
+    @MainActor private static var remoteTestStarted = false
+
+    /// `--test-remote=key+1@6,lock-key@8,next@12` does those Siri Remote actions that many seconds after the first song
+    /// starts, for a test of the hand-over without a remote. The actions: `next`, `previous`, `shuffle`, `key+1`,
+    /// `key-1`, `tempo+1`, `tempo-1`, `vocals`, `loop`, `lyrics`, `lock-key`, `lock-tempo`, `lock-instruments`.
+    private func runRemoteTest() {
+        #if DEBUG
+            guard !Self.remoteTestStarted, let plan = Self.argument("--test-remote") else { return }
+            Self.remoteTestStarted = true
+            for step in plan.split(separator: ",") {
+                let parts = step.split(separator: "@")
+                guard parts.count == 2, let seconds = Double(parts[1]) else { continue }
+                let action = String(parts[0])
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(seconds))
+                    guard let self else { return }
+                    log.notice("test remote: \(action, privacy: .public)")
+                    switch action {
+                    case "next": nextSong()
+                    case "previous": previousSong(restart: false)
+                    case "shuffle": shuffle()
+                    case "key+1": setSemitones(changes.semitones + 1)
+                    case "key-1": setSemitones(changes.semitones - 1)
+                    case "tempo+1": setSpeed(changes.speed + 0.01)
+                    case "tempo-1": setSpeed(changes.speed - 0.01)
+                    case "vocals": toggleVocals()
+                    case "loop": pressLoop()
+                    case "lyrics": toggleLyrics()
+                    case "lock-key": toggleKeepKey()
+                    case "lock-tempo": toggleKeepTempo()
+                    case "lock-instruments": toggleKeepInstruments()
+                    default: log.error("test remote: unknown action \(action, privacy: .public)")
+                    }
+                }
+            }
+        #endif
     }
 
     // MARK: Mock
