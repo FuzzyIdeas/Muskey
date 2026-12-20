@@ -347,6 +347,8 @@ The iPhone and the TV send each other one JSON message on each line (`TVHandoff`
 - Play, pause, seek and stop are sent from the iPhone to the TV. Stop is sent when the output moves back to the iPhone or the Mac, and the TV waits for an iPhone again.
 - A report is sent from the TV to the iPhone every second and after each change: the song, whether it is heard, the position, whether it is loading, whether it ended and what failed. The iPhone's player face reads it the same way as the state of a Mac that plays the song, and plays the next song when the report says that the song ended.
 
+On the TV, Now Playing shows the record of the iPhone's player face, with the cover as its label (`RecordDisc.swift`, which both apps compile). It turns while the song is heard and keeps its angle through a pause. `TVBackdrop` fills the screen behind it. With `--mock-now-playing`, the TV shows a song named Night Ferry without an iPhone or a Mac, for screenshots in the simulator.
+
 The key, the tempo and the instruments don't change on the TV. A connection that ends while the iPhone was in the background is opened again without the Mac, and the iPhone sends the play again when the TV plays another song.
 
 A Mac can be paired with a TV from an iPhone, an iPad or the web remote, so a Mac without a display needs nobody at its screen. The Mac still does the pairing, through the same calls as its Settings > Remote > Apple TV:

@@ -7,6 +7,10 @@ struct TVRootView: View {
     var body: some View {
         ZStack {
             Theme.background.ignoresSafeArea()
+            // Under the waiting screen too, so the colours don't fade out and in again between songs.
+            TVBackdrop()
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
             if let song = player.song {
                 TVNowPlaying(song: song)
                     .transition(.opacity)
@@ -45,38 +49,31 @@ struct TVNowPlaying: View {
     @Environment(TVPlayer.self) private var player
     let song: TVHandoff.Song
 
+    /// The record's size on a screen of 1920 by 1080 points: most of its height, read from a sofa.
+    static let recordSize: CGFloat = 780
+
     var body: some View {
-        ZStack {
-            // The cover, blurred over the whole screen, tints the background.
-            if let cover = player.cover {
-                Image(uiImage: cover)
-                    .resizable()
-                    .scaledToFill()
-                    .blur(radius: 90)
-                    .opacity(0.35)
-                    .ignoresSafeArea()
-            }
-            HStack(spacing: 90) {
-                TVCover(image: player.cover)
-                    .frame(width: 640, height: 640)
-                VStack(alignment: .leading, spacing: 18) {
-                    Text(song.title)
-                        .font(Theme.font(64, .bold))
-                        .foregroundStyle(Theme.ink)
-                        .lineLimit(2)
+        HStack(spacing: 110) {
+            TVRecord(size: Self.recordSize)
+            VStack(alignment: .leading, spacing: 18) {
+                Text(song.title)
+                    .font(Theme.font(68, .bold))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(2)
+                if !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(Theme.font(36, .medium))
+                        .font(Theme.font(38, .medium))
                         .foregroundStyle(Theme.muted)
                         .lineLimit(1)
-                    TVStatusLine()
-                        .padding(.top, 8)
-                    TVProgress()
-                        .padding(.top, 48)
                 }
-                .frame(maxWidth: 860, alignment: .leading)
+                TVStatusLine()
+                    .padding(.top, 8)
+                TVProgress()
+                    .padding(.top, 48)
             }
-            .padding(.horizontal, 120)
+            .frame(maxWidth: 820, alignment: .leading)
         }
+        .padding(.horizontal, 120)
     }
 
     private var subtitle: String {
@@ -84,25 +81,36 @@ struct TVNowPlaying: View {
     }
 }
 
-struct TVCover: View {
-    let image: UIImage?
+/// The record of the iPhone's player face, with the cover as its label. It turns while the song is heard, faster or
+/// slower with the tempo, and keeps its angle through a pause, with the play glyph over the label.
+struct TVRecord: View {
+    @Environment(TVPlayer.self) private var player
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let size: CGFloat
+    @State private var spin = RecordSpin()
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        let turning = player.playing && !reduceMotion
+        // Still while it loads, without the paused look, since the song is about to play.
+        let stopped = player.phase == .ready && (player.paused || player.ended)
         ZStack {
-            shape.fill(Theme.fill)
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                Image(systemName: "music.note")
-                    .font(.system(size: 160, weight: .light))
-                    .foregroundStyle(Theme.muted)
+            Vinyl(size: size)
+            // Only the label turns: the grooves are circles and the light stays where it is.
+            TimelineView(.animation(paused: !turning)) { context in
+                RecordLabel(image: player.cover, size: size * 0.54, state: stopped ? .paused : .playing)
+                    .rotationEffect(.degrees(spin.angle(at: context.date)))
             }
+            RecordSpindle(side: size * 0.03)
+            RecordSheen()
+            RecordGlyph(playing: false, shown: stopped, size: size)
+                .animation(.easeOut(duration: 0.2), value: stopped)
         }
-        .clipShape(shape)
-        .shadow(color: Theme.shadow, radius: 40, y: 20)
+        .frame(width: size, height: size)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(player.song?.title ?? ""))
+        .onAppear { spin.set(playing: turning, rate: player.speed) }
+        .onChange(of: turning) { spin.set(playing: turning, rate: player.speed) }
+        .onChange(of: player.speed) { spin.set(playing: turning, rate: player.speed) }
     }
 }
 

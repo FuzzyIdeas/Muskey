@@ -359,6 +359,9 @@ targets:
         group: TV/Shared
       - path: App/Design/Theme.swift
         group: TV/Shared
+      # The record of the player face, which Now Playing turns on the TV.
+      - path: App/UI/Player/RecordDisc.swift
+        group: TV/Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lowtechguys.Muskey

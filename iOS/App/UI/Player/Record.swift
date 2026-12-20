@@ -130,12 +130,10 @@ struct RecordView: View {
             if !onCover {
                 RecordLabel(image: cover, size: label, state: labelState(rewinding: rewinding))
                     .rotationEffect(.degrees(angle))
-                Circle()
-                    .fill(Color(white: 0.95).shadow(.inner(color: .black.opacity(0.5), radius: 1, y: 1)))
-                    .frame(width: 9, height: 9)
+                RecordSpindle()
                     .opacity(rewinding ? 0 : 1)
             }
-            Sheen()
+            RecordSheen()
             if onCover {
                 CoverTitle(title: title, artist: artist, size: size)
                     .opacity(rewinding || ui.hot ? 0 : 1)
@@ -268,13 +266,7 @@ struct RecordView: View {
     private func glyph(label: CGFloat, onCover: Bool, rewinding: Bool) -> some View {
         let playing = model.player.isPlaying || model.player.startingOver
         let shown = !rewinding && (ui.hot || (!playing && !onCover)) && model.player.song != nil
-        Image(systemName: playing ? "pause.fill" : "play.fill")
-            .font(.system(size: size * 0.54 * 0.36, weight: .bold))
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.6), radius: 4, y: 1)
-            .offset(x: playing ? 0 : size * 0.54 * 0.36 * 0.07)
-            .opacity(shown ? 1 : 0)
-            .allowsHitTesting(false)
+        RecordGlyph(playing: playing, shown: shown, size: size)
     }
 }
 
@@ -304,30 +296,6 @@ private struct RecordPull: ViewModifier {
     }
 }
 
-/// The black vinyl with its grooves, drawn once: the grooves are circles, so they look the same at any angle.
-private struct Vinyl: View {
-    let size: CGFloat
-
-    var body: some View {
-        Canvas { context, box in
-            let center = CGPoint(x: box.width / 2, y: box.height / 2)
-            let radius = box.width / 2
-            context.fill(Path(ellipseIn: CGRect(origin: .zero, size: box)), with: .color(Theme.vinyl))
-            var grooves = Path()
-            var r: CGFloat = 2
-            while r < radius - 0.4 {
-                grooves.addEllipse(in: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
-                r += 2.4
-            }
-            context.stroke(grooves, with: .color(Theme.groove), lineWidth: 0.8)
-        }
-        .frame(width: size, height: size)
-        .clipShape(.circle)
-        .overlay(Circle().strokeBorder(.white.opacity(0.04), lineWidth: 2))
-        .shadow(color: Theme.shadow, radius: 14, y: 10)
-    }
-}
-
 /// On cover: the cover over the whole disc, dimmed under fine grooves, which turns with the record.
 private struct CoverDisc: View {
     let image: UIImage
@@ -353,60 +321,6 @@ private struct CoverDisc: View {
             .overlay(Color(red: 12 / 255, green: 9 / 255, blue: 9 / 255).opacity(0.58))
             .clipShape(.circle)
             .shadow(color: Theme.shadow, radius: 14, y: 10)
-    }
-}
-
-/// The cover as the record's label, dimmed while paused and more under a finger or while the song rewinds.
-private struct RecordLabel: View {
-    enum State { case playing, paused, hot }
-    let image: UIImage?
-    let size: CGFloat
-    let state: State
-
-    var body: some View {
-        let dim: Double = switch state {
-        case .playing: 1
-        case .paused: 0.7
-        case .hot: 0.5
-        }
-        ZStack {
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                Theme.groove
-                Image(systemName: "music.note")
-                    .font(.system(size: size * 0.3, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.3))
-            }
-        }
-        .frame(width: size, height: size)
-        .colorMultiply(Color(white: dim))
-        .blur(radius: state == .hot ? 3 : state == .paused ? 0.6 : 0)
-        .scaleEffect(state == .hot ? 1.08 : state == .paused ? 1.04 : 1)
-        .frame(width: size, height: size)
-        .clipShape(.circle)
-        .background(Circle().fill(.black.opacity(0.35)).padding(-3))
-        .animation(.easeOut(duration: 0.2), value: state)
-    }
-}
-
-/// A light that stays still over the turning record.
-private struct Sheen: View {
-    var body: some View {
-        Circle()
-            .fill(AngularGradient(stops: [
-                .init(color: .clear, location: 0),
-                .init(color: .clear, location: 0.06),
-                .init(color: .white.opacity(0.13), location: 0.12),
-                .init(color: .clear, location: 0.2),
-                .init(color: .clear, location: 0.5),
-                .init(color: .white.opacity(0.1), location: 0.62),
-                .init(color: .clear, location: 0.7),
-                .init(color: .clear, location: 1),
-            ], center: .center, startAngle: .degrees(-50), endAngle: .degrees(310)))
-            .allowsHitTesting(false)
     }
 }
 

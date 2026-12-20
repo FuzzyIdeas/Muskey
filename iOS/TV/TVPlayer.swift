@@ -27,6 +27,8 @@ final class TVPlayer {
     private(set) var position: Double = 0
     private(set) var duration: Double = 0
     private(set) var ended = false
+    /// The tempo that the song plays at, 1 for its own.
+    private(set) var speed: Double = 1
     /// The song is meant to be heard, also while it loads, until a pause from the iPhone or the TV.
     private var wantsPlaying = false
     var paused: Bool { !wantsPlaying }
@@ -55,6 +57,7 @@ final class TVPlayer {
             Task { @MainActor in self?.statusChanged() }
         }
         setUpRemoteCommands()
+        if Self.mocked { startMock() }
     }
 
     // MARK: Commands from the iPhone
@@ -107,6 +110,11 @@ final class TVPlayer {
     }
 
     func togglePlay() {
+        if Self.mocked {
+            wantsPlaying.toggle()
+            playing = wantsPlaying
+            return
+        }
         control(wantsPlaying && !ended ? .pause : .play)
     }
 
@@ -276,6 +284,50 @@ final class TVPlayer {
     }
 
     private func changed() { onChange?() }
+
+    // MARK: Mock
+
+    /// `--mock-now-playing` shows Now Playing with a song named Night Ferry whose time moves, without an iPhone or a
+    /// Mac, for screenshots in the simulator. Play/Pause on the remote pauses it.
+    static let mocked = ProcessInfo.processInfo.arguments.contains("--mock-now-playing")
+    @ObservationIgnored private var mockClock: Timer?
+
+    private func startMock() {
+        song = TVHandoff.Song(entry: "mock", title: "Night Ferry", artist: "Fen Ashby", album: "Harbour Lights", duration: 241, ext: "m4a")
+        cover = Self.mockCover()
+        macName = "MacBook Pro"
+        duration = 241
+        position = 63
+        wantsPlaying = true
+        playing = true
+        phase = .ready
+        let timer = Timer(timeInterval: 0.5, repeats: true) { _ in
+            MainActor.assumeIsolated { [weak self] in
+                guard let self, playing else { return }
+                position = position + 0.5 > duration ? 0 : position + 0.5
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        mockClock = timer
+    }
+
+    /// A muted cover for the mock: dusk over a sea, with a low sun.
+    private static func mockCover() -> UIImage {
+        let side = 600.0
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
+            let cg = context.cgContext
+            let colors = [UIColor(red: 0.29, green: 0.32, blue: 0.38, alpha: 1).cgColor, UIColor(red: 0.62, green: 0.52, blue: 0.47, alpha: 1).cgColor]
+            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: [0, 1]) {
+                cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: side * 0.62), options: [.drawsAfterEndLocation])
+            }
+            UIColor(red: 0.86, green: 0.74, blue: 0.6, alpha: 1).setFill()
+            cg.fillEllipse(in: CGRect(x: side * 0.36, y: side * 0.4, width: side * 0.28, height: side * 0.28))
+            UIColor(red: 0.18, green: 0.22, blue: 0.27, alpha: 1).setFill()
+            cg.fill(CGRect(x: 0, y: side * 0.62, width: side, height: side * 0.38))
+        }
+    }
 
     // MARK: Now Playing
 
