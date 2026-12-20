@@ -537,6 +537,9 @@ enum AppleTVKeychain {
         }
 
         let id: String
+        /// The TV's name when pairing started, kept for the Keychain item, since the browse that found the TV can end
+        /// before the PIN comes, as it does for a pairing from the web remote.
+        let name: String
         var phase: Phase
     }
 
@@ -546,6 +549,9 @@ enum AppleTVKeychain {
     private var searchEnd: Task<Void, Never>?
     private var pairingConnection: CompanionConnection?
     private var pairingTask: Task<Void, Never>?
+    /// The TV of the last pairing that finished, which tells a finished pairing from a cancelled one once `pairing` is
+    /// nil, since the Keychain item can carry another identifier than the one that the TV announces.
+    private var finishedPairing: String?
 
     private init() {}
 
@@ -612,7 +618,8 @@ enum AppleTVKeychain {
 
     func pair(_ device: AppleTVDevice) {
         cancelPairing()
-        pairing = Pairing(id: device.id, phase: .connecting)
+        finishedPairing = nil
+        pairing = Pairing(id: device.id, name: device.name, phase: .connecting)
         let connection = CompanionConnection(endpoint: device.endpoint, label: device.name)
         pairingConnection = connection
         log.notice("pairing with \(device.name, privacy: .public) (\(device.model, privacy: .public))")
@@ -631,7 +638,7 @@ enum AppleTVKeychain {
 
     func submit(pin: String) {
         guard let pairing, pairing.phase == .waitingForPIN, let connection = pairingConnection else { return }
-        let name = found.first { $0.id == pairing.id }?.name ?? paired.first { $0.id == pairing.id }?.name ?? "Apple TV"
+        let name = pairing.name
         self.pairing?.phase = .finishing
         pairingTask = Task { @MainActor in
             do {
@@ -646,6 +653,7 @@ enum AppleTVKeychain {
                 guard AppleTVKeychain.save(credentials, name: name) else { return fail(AppleTVError.unreadable("keychain"), nil) }
                 log.notice("paired with \(name, privacy: .public)")
                 paired = AppleTVKeychain.list()
+                finishedPairing = pairing.id
                 self.pairing = nil
             } catch {
                 guard pairingConnection === connection else { return }
@@ -674,6 +682,52 @@ enum AppleTVKeychain {
         paired = AppleTVKeychain.list()
         if pairing?.id == id { cancelPairing() }
         log.notice("unpaired an Apple TV")
+    }
+
+    // MARK: Pairing from the web remote
+
+    /// `POST /api/tv/pair`, for a Mac without a screen: starts pairing with a TV on the network, and returns once the TV
+    /// shows its PIN. Returns the reason when it failed, or nil.
+    func startPairing(_ id: String) async -> String? {
+        guard let device = await device(id) else {
+            let name = paired.first { $0.id.caseInsensitiveCompare(id) == .orderedSame }?.name ?? "The Apple TV"
+            return AppleTVError.notFound(name).errorDescription
+        }
+        pair(device)
+        // Connecting usually takes under a second. The TV's address is known from the browse, so a TV that hasn't
+        // answered after 15 seconds is taken as gone, and the bound stays under the phone's 35 second timeout.
+        let deadline = Date().addingTimeInterval(15)
+        while pairing?.id == device.id, pairing?.phase == .connecting, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard let pairing, pairing.id == device.id else { return "Pairing cancelled" }
+        switch pairing.phase {
+        case .waitingForPIN: return nil
+        case let .failed(reason): return reason
+        case .connecting, .finishing:
+            cancelPairing()
+            return AppleTVError.timeout.errorDescription
+        }
+    }
+
+    /// `POST /api/tv/pin`: finishes the pairing that waits for the PIN. Returns the TV's name, or the reason when it
+    /// failed.
+    func finishPairing(pin: String) async -> (name: String?, error: String?) {
+        guard pin.count == 4, pin.allSatisfy(\.isASCII), pin.allSatisfy(\.isNumber) else { return (nil, "The PIN has 4 digits") }
+        guard let started = pairing, started.phase == .waitingForPIN else {
+            return (nil, "The Apple TV isn't waiting for a PIN, pair again")
+        }
+        submit(pin: pin)
+        // The TV checks the PIN in a few seconds, and the bound stays under the phone's 30 second timeout.
+        let deadline = Date().addingTimeInterval(20)
+        while pairing?.id == started.id, pairing?.phase == .finishing, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        if pairing == nil, finishedPairing == started.id { return (started.name, nil) }
+        guard let pairing, pairing.id == started.id else { return (nil, "Pairing cancelled") }
+        if case let .failed(reason) = pairing.phase { return (nil, reason) }
+        cancelPairing()
+        return (nil, AppleTVError.timeout.errorDescription)
     }
 
     // MARK: Commands
@@ -761,7 +815,18 @@ enum AppleTVKeychain {
             let found: Bool
         }
 
+        /// The pairing that runs, so a second phone, or Settings opened again, shows the PIN field while the TV shows
+        /// its PIN.
+        struct PairingState: Encodable {
+            let tv: String
+            let name: String
+            /// `connecting`, `pin`, `finishing` or `failed`.
+            let phase: String
+            let error: String?
+        }
+
         let tvs: [TV]
+        let pairing: PairingState?
     }
 
     func listing() async -> Listing {
@@ -775,6 +840,19 @@ enum AppleTVKeychain {
         for device in devices where !items.contains(where: { device.matches($0.id) }) {
             tvs.append(Listing.TV(id: device.id, name: device.name, model: device.model, paired: false, found: true))
         }
-        return Listing(tvs: tvs)
+        var state: Listing.PairingState?
+        if let pairing {
+            // The TV that shows its PIN is listed even when this browse missed it.
+            if !tvs.contains(where: { $0.id.caseInsensitiveCompare(pairing.id) == .orderedSame }) {
+                tvs.append(Listing.TV(id: pairing.id, name: pairing.name, model: nil, paired: false, found: true))
+            }
+            switch pairing.phase {
+            case .connecting: state = .init(tv: pairing.id, name: pairing.name, phase: "connecting", error: nil)
+            case .waitingForPIN: state = .init(tv: pairing.id, name: pairing.name, phase: "pin", error: nil)
+            case .finishing: state = .init(tv: pairing.id, name: pairing.name, phase: "finishing", error: nil)
+            case let .failed(reason): state = .init(tv: pairing.id, name: pairing.name, phase: "failed", error: reason)
+            }
+        }
+        return Listing(tvs: tvs, pairing: state)
     }
 }

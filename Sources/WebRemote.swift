@@ -587,7 +587,8 @@ struct WebNotes: Encodable {
             }
             return json(await LinkReader.shared.details(for: link))
         case "api/tv" where reads && parts.count == 2:
-            // The Apple TVs that Muskey is paired with, and the ones on the network, after a short browse.
+            // The Apple TVs that Muskey is paired with, and the ones on the network, after a short browse, with the
+            // pairing that runs.
             return json(await AppleTVs.shared.listing())
         case "api/tv" where request.method == "POST" && id == "open":
             // Opens Muskey, or the app of `bundle`, on the paired Apple TV named by `tv`, or the only one. The answer is
@@ -599,6 +600,26 @@ struct WebNotes: Encodable {
             } catch {
                 return json(WebTVOpen(ok: false, tv: nil, error: error.localizedDescription))
             }
+        case "api/tv" where request.method == "POST" && id == "pair":
+            // Pairing from the iPhone, the iPad or the web remote, for a Mac without a screen. The answer comes once
+            // the TV shows its PIN, or with the reason that it didn't.
+            let body = (try? JSONDecoder().decode([String: String].self, from: request.body)) ?? [:]
+            guard let tv = body["tv"], !tv.isEmpty else { return json(WebTVOpen(ok: false, tv: nil, error: "No Apple TV in the request")) }
+            let error = await AppleTVs.shared.startPairing(tv)
+            return json(WebTVOpen(ok: error == nil, tv: nil, error: error))
+        case "api/tv" where request.method == "POST" && id == "pin":
+            // The PIN that the TV shows, which ends the pairing. The PIN itself is never logged.
+            let body = (try? JSONDecoder().decode([String: String].self, from: request.body)) ?? [:]
+            let (name, error) = await AppleTVs.shared.finishPairing(pin: body["pin"] ?? "")
+            return json(WebTVOpen(ok: error == nil, tv: name, error: error))
+        case "api/tv" where request.method == "POST" && id == "cancel":
+            await AppleTVs.shared.cancelPairing()
+            return json(WebTVOpen(ok: true, tv: nil, error: nil))
+        case "api/tv" where request.method == "POST" && id == "unpair":
+            let body = (try? JSONDecoder().decode([String: String].self, from: request.body)) ?? [:]
+            guard let tv = body["tv"], !tv.isEmpty else { return json(WebTVOpen(ok: false, tv: nil, error: "No Apple TV in the request")) }
+            await AppleTVs.shared.unpair(tv)
+            return json(WebTVOpen(ok: true, tv: nil, error: nil))
         case "api/linkcover" where reads && parts.count == 2:
             // A cover that `/api/link` named, since the page may only load pictures from the Mac.
             guard let url = request.query["url"], let cover = await LinkReader.shared.cover(url) else { return .notFound }
@@ -2395,7 +2416,7 @@ private final class BoundedOnce: @unchecked Sendable {
     }
 }
 
-/// The answer of `POST /api/tv/open`.
+/// The answer of `POST /api/tv/open`, `pair`, `pin`, `cancel` and `unpair`.
 struct WebTVOpen: Encodable {
     let ok: Bool
     let tv: String?
