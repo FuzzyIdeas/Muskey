@@ -586,6 +586,19 @@ struct WebNotes: Encodable {
                 return json(LinkAnswer(error: "That isn't a link"))
             }
             return json(await LinkReader.shared.details(for: link))
+        case "api/tv" where reads && parts.count == 2:
+            // The Apple TVs that Muskey is paired with, and the ones on the network, after a short browse.
+            return json(await AppleTVs.shared.listing())
+        case "api/tv" where request.method == "POST" && id == "open":
+            // Opens Muskey, or the app of `bundle`, on the paired Apple TV named by `tv`, or the only one. The answer is
+            // `{"ok": true, "tv": name}` or `{"ok": false, "error": text}`.
+            let body = (try? JSONDecoder().decode([String: String].self, from: request.body)) ?? [:]
+            do {
+                let name = try await AppleTVs.shared.open(bundle: body["bundle"] ?? AppleTVs.muskeyBundle, tv: body["tv"])
+                return json(WebTVOpen(ok: true, tv: name, error: nil))
+            } catch {
+                return json(WebTVOpen(ok: false, tv: nil, error: error.localizedDescription))
+            }
         case "api/linkcover" where reads && parts.count == 2:
             // A cover that `/api/link` named, since the page may only load pictures from the Mac.
             guard let url = request.query["url"], let cover = await LinkReader.shared.cover(url) else { return .notFound }
@@ -2380,4 +2393,11 @@ private final class BoundedOnce: @unchecked Sendable {
             return !done
         }
     }
+}
+
+/// The answer of `POST /api/tv/open`.
+struct WebTVOpen: Encodable {
+    let ok: Bool
+    let tv: String?
+    let error: String?
 }
