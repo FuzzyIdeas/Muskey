@@ -3,6 +3,7 @@ options:
   bundleIdPrefix: com.lowtechguys
   deploymentTarget:
     iOS: "27.0"
+    tvOS: "27.0"
   createIntermediateGroups: true
   generateEmptyDirectories: true
 settings:
@@ -341,6 +342,31 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Share/MuskeyShare.entitlements
         SKIP_INSTALL: YES
 
+  # Muskey on Apple TV, with the iPhone app's bundle ID for one purchase on both. It plays the song that an iPhone hands
+  # over, from the Mac that has it, so it takes only the files that reach a Mac and the palette from the iPhone app.
+  MuskeyTV:
+    type: application
+    platform: tvOS
+    sources:
+      - path: TV
+      - path: App/TV/TVHandoff.swift
+        group: TV/Shared
+      - path: App/Mac/MacPairing.swift
+        group: TV/Shared
+      - path: App/Mac/MacHello.swift
+        group: TV/Shared
+      - path: App/Mac/MacReach.swift
+        group: TV/Shared
+      - path: App/Design/Theme.swift
+        group: TV/Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lowtechguys.Muskey
+        PRODUCT_NAME: Muskey
+        INFOPLIST_FILE: TV/Info.plist
+        TARGETED_DEVICE_FAMILY: "3"
+        SDKROOT: appletvos
+
   MuskeyTests:
     type: bundle.unit-test
     platform: iOS
@@ -423,6 +449,12 @@ targets:
           - ShareSheetTests.swift
 
 schemes:
+  MuskeyTV:
+    build:
+      targets:
+        MuskeyTV: all
+    run:
+      config: Debug
   Muskey:
     build:
       targets:

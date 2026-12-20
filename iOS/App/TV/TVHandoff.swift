@@ -1,0 +1,200 @@
+import Foundation
+import Network
+
+/// The connection between Muskey on an iPhone or iPad and Muskey on an Apple TV. While Muskey runs on the TV, it
+/// advertises `serviceType` on the network. The iPhone connects to it and hands over the Mac that has the song, with
+/// the Mac's pairing key, and the song with the moment that it plays at. The TV plays the song from the Mac the way the
+/// iPhone does, at `/api/file`. Afterwards the iPhone sends play, pause and seek, and the TV reports where the song is.
+///
+/// Each message is one JSON object on a line of its own. The pairing key travels in the clear on the local network, as
+/// it does in the iPhone's own requests to the Mac over plain HTTP on the same network.
+enum TVHandoff {
+    static let serviceType = "_muskey-tv._tcp"
+    /// Goes up when a message changes in a way that an older app can't read.
+    static let version = 1
+    /// A line longer than this ends the connection: the largest message is a play with its cover, about 300 KB.
+    static let maxLine = 4 * 1024 * 1024
+
+    /// The song that the TV plays, from the Mac's folders.
+    struct Song: Codable, Equatable, Sendable {
+        /// The Mac's id of the song, which `/api/file?song=` takes.
+        var entry: String
+        var title: String
+        var artist: String
+        var album: String
+        var duration: Double
+        /// The extension of the song's file, for the type of a URL that has none.
+        var ext: String?
+        /// The cover as a JPEG, at most `coverSide` pixels on its longest side.
+        var cover: Data?
+    }
+
+    static let coverSide = 1000.0
+
+    struct Play: Codable, Equatable, Sendable {
+        var mac: MacInfo
+        /// The address that the iPhone reached the Mac at last, which the TV tries along with the Mac's own addresses.
+        var base: String?
+        var song: Song
+        var position: Double
+        var playing: Bool
+    }
+
+    enum Control: String, Codable, Sendable {
+        case play, pause, seek
+        /// The song stops on the TV, which waits for an iPhone again: the output moved back to the iPhone or the Mac.
+        case stop
+    }
+
+    enum Failure: String, Codable, Sendable {
+        /// None of the Mac's addresses answered with the key.
+        case macUnreachable
+        /// The Mac answered, and the file didn't play.
+        case unplayable
+    }
+
+    /// What the TV plays, sent every second while an iPhone is connected, and at once after each change.
+    struct Report: Codable, Equatable, Sendable {
+        var entry: String?
+        /// The song is heard now, as opposed to paused or still loading.
+        var playing: Bool
+        var position: Double
+        var duration: Double?
+        /// The TV still looks for the Mac or loads the file.
+        var loading: Bool
+        /// The song played to its end.
+        var ended: Bool
+        var failure: Failure?
+    }
+
+    struct Message: Codable, Sendable {
+        var version = TVHandoff.version
+        var play: Play?
+        var control: Control?
+        /// The moment that `seek` moves the song to.
+        var seconds: Double?
+        var report: Report?
+        /// Asks the TV for a report at once, from an iPhone that connects again to a TV that plays already.
+        var hello: Bool?
+
+        init(play: Play? = nil, control: Control? = nil, seconds: Double? = nil, report: Report? = nil, hello: Bool? = nil) {
+            self.play = play
+            self.control = control
+            self.seconds = seconds
+            self.report = report
+            self.hello = hello
+        }
+    }
+
+    static func encode(_ message: Message) -> Data? {
+        guard var data = try? JSONEncoder().encode(message) else { return nil }
+        data.append(0x0A)
+        return data
+    }
+
+    /// Splits the bytes that arrive into lines, and decodes each line. A line that doesn't decode is skipped.
+    struct Lines {
+        private var buffer = Data()
+
+        /// Nil when a line grew past `maxLine`.
+        mutating func append(_ data: Data) -> [Message]? {
+            buffer.append(data)
+            var messages: [Message] = []
+            while let end = buffer.firstIndex(of: 0x0A) {
+                let line = buffer[buffer.startIndex ..< end]
+                buffer = Data(buffer[buffer.index(after: end)...])
+                if let message = try? JSONDecoder().decode(Message.self, from: line) { messages.append(message) }
+            }
+            return buffer.count > maxLine ? nil : messages
+        }
+    }
+}
+
+/// One connection between an iPhone and a TV, on either side. Its callbacks run on the main queue.
+@MainActor
+final class TVChannel {
+    enum Phase: Equatable { case starting, ready, closed }
+
+    let connection: NWConnection
+    private(set) var phase = Phase.starting
+    var onMessage: ((TVHandoff.Message) -> Void)?
+    var onClose: (() -> Void)?
+    private var lines = TVHandoff.Lines()
+    private var waiters: [CheckedContinuation<Bool, Never>] = []
+
+    init(_ connection: NWConnection) {
+        self.connection = connection
+    }
+
+    func start() {
+        connection.stateUpdateHandler = { [weak self] state in
+            MainActor.assumeIsolated { self?.changed(state) }
+        }
+        connection.start(queue: .main)
+        receive()
+    }
+
+    /// Waits until the connection is ready, at most `seconds`. A connection that is refused or waits for the network
+    /// ends at once, so the caller can try another address.
+    func waitUntilReady(seconds: Double) async -> Bool {
+        if phase != .starting { return phase == .ready }
+        let timeout = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, phase == .starting else { return }
+            close()
+        }
+        defer { timeout.cancel() }
+        return await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func send(_ message: TVHandoff.Message) {
+        guard phase != .closed, let data = TVHandoff.encode(message) else { return }
+        connection.send(content: data, completion: .contentProcessed { _ in })
+    }
+
+    func close() {
+        guard phase != .closed else { return }
+        phase = .closed
+        connection.cancel()
+        resume(false)
+        onClose?()
+    }
+
+    private func changed(_ state: NWConnection.State) {
+        switch state {
+        case .ready:
+            guard phase == .starting else { return }
+            phase = .ready
+            resume(true)
+        case .failed, .cancelled:
+            close()
+        case .waiting:
+            // A refused connection waits for the network to change, which never helps a TV that isn't listening.
+            if phase == .starting { close() }
+        default:
+            break
+        }
+    }
+
+    private func resume(_ ready: Bool) {
+        let waiting = waiters
+        waiters = []
+        for waiter in waiting { waiter.resume(returning: ready) }
+    }
+
+    private func receive() {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self] data, _, complete, error in
+            MainActor.assumeIsolated {
+                guard let self, self.phase != .closed else { return }
+                if let data, !data.isEmpty {
+                    guard let messages = self.lines.append(data) else {
+                        self.close()
+                        return
+                    }
+                    for message in messages { self.onMessage?(message) }
+                }
+                if complete || error != nil { self.close() } else { self.receive() }
+            }
+        }
+    }
+}

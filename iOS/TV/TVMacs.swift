@@ -1,0 +1,58 @@
+import Foundation
+
+/// The Macs that iPhones handed to this TV, with their pairing keys in the Keychain (MacKeychain), as the iPhone keeps
+/// its own. Only the last route that answered is kept apart, for a minute, so the next song doesn't ask the Mac again.
+@MainActor
+final class TVMacs {
+    private let defaults = UserDefaults.standard
+    private(set) var macs: [MacInfo] = []
+    private var routes: [String: (route: MacRoute, at: Date)] = [:]
+    private let session: URLSession
+
+    private struct Stored: Codable {
+        var id: String
+        var name: String
+        var addresses: [String]
+        var port: Int
+        var https: Bool
+    }
+
+    init() {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 10
+        configuration.waitsForConnectivity = false
+        session = URLSession(configuration: configuration)
+        let stored = defaults.data(forKey: "macs").flatMap { try? JSONDecoder().decode([Stored].self, from: $0) } ?? []
+        macs = stored.compactMap { mac in
+            MacKeychain.get(mac.id).map { MacInfo(id: mac.id, name: mac.name, addresses: mac.addresses, port: mac.port, key: $0, https: mac.https) }
+        }
+    }
+
+    /// Keeps the Mac that an iPhone handed over, in place of an older pairing of the same Mac.
+    func keep(_ mac: MacInfo) {
+        if let old = macs.first(where: { $0.id == mac.id }), old == mac { return }
+        if macs.first(where: { $0.id == mac.id })?.key != mac.key { routes[mac.id] = nil }
+        macs.removeAll { $0.id == mac.id }
+        macs.insert(mac, at: 0)
+        MacKeychain.set(mac.key, for: mac.id)
+        let stored = macs.map { Stored(id: $0.id, name: $0.name, addresses: $0.addresses, port: $0.port, https: $0.https) }
+        defaults.set(try? JSONEncoder().encode(stored), forKey: "macs")
+    }
+
+    /// The address that the Mac answers at with its key: the one that answered within the last minute, or else the
+    /// first of the iPhone's address and the Mac's own addresses to answer.
+    func route(for mac: MacInfo, hint: String?) async -> MacRoute? {
+        if let kept = routes[mac.id], Date().timeIntervalSince(kept.at) < 60 { return kept.route }
+        var candidates: [MacRoute] = []
+        if let hint, let url = URL(string: hint), let host = url.host {
+            candidates.append(MacRoute(base: url, local: MacReach.isLocal(host)))
+        }
+        for route in MacReach.routes(for: mac) where !candidates.contains(where: { $0.base == route.base }) { candidates.append(route) }
+        guard case let .found(route, _) = await MacReach.probe(candidates, key: mac.key, session: session) else { return nil }
+        routes[mac.id] = (route, Date())
+        return route
+    }
+
+    /// A request to the Mac failed at this route, so the next song asks again.
+    func forgetRoute(of mac: MacInfo) { routes[mac.id] = nil }
+}
