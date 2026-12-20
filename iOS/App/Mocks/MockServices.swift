@@ -888,7 +888,12 @@ final class MockMac: MacService {
         return MacWire.Wave(duration: duration, rate: 50, levels: Data(bytes).base64EncodedString()).bars()
     }
     func cover(for song: Song) async -> Data? {
-        statuses["mock"] == .unreachable ? nil : MockCoverShelf.cover(for: song) ?? MockServices.cover(for: song.album)
+        guard statuses["mock"] != .unreachable else { return nil }
+        // Drawn away from the main thread, where a Mac's answer arrives, so a riffle through new covers measures as it
+        // would with a Mac.
+        return await Task.detached(priority: .userInitiated) {
+            MockCoverShelf.cover(for: song) ?? MockServices.cover(for: song.album)
+        }.value
     }
     func stems(for song: Song) async -> URL? { nil }
     func keep(_ song: Song) async throws {

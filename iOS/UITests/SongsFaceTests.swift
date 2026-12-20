@@ -356,11 +356,10 @@ extension SongsFaceTestCase {
     var frontSleeve: XCUICoordinate { point(0.5, 0.45) }
 }
 
-/// Riffle motion: every album has its place from the top of the vinyl cabinet to its foot, so one slow drag from the
-/// top to the bottom passes every album, and one back up returns to the first. On an iPhone and in the column of an
-/// upright iPad, where Riffle is the default.
+/// Riffle motion: a slow drag down moves one album for about every fingertip of travel, toward the later albums, and a
+/// fast drag crosses the whole library. On an iPhone and in the column of an upright iPad, where Riffle is the default.
 final class CabinetRiffleTests: SongsFaceTestCase {
-    func testOneDragFromTopToBottomPassesEveryAlbum() {
+    func testSlowDragMovesAlbumByAlbumAndAFastOneCrossesTheLibrary() {
         launch("library", ["--albums=60", "--album-order=random", "--cabinet-motion=riffle", "--sleeve-flow-at=8"])
         let flow = sleeveFlow
         XCTAssertTrue(flow.appears(within: 4))
@@ -368,34 +367,29 @@ final class CabinetRiffleTests: SongsFaceTestCase {
         let first = flowValue()
         guard let start = flowPlace(first) else { return XCTFail("no place in \(first)") }
         shot("riffle-rest")
+        let height = max(flow.frame.height, 1)
         func at(_ y: CGFloat) -> XCUICoordinate { flow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y)) }
 
-        // Clear of the status bar, where a drag down opens Notification Center, and slow, as a riffle that reads covers.
-        at(0.12).press(forDuration: 0.15, thenDragTo: at(0.97), withVelocity: XCUIGestureVelocity(500), thenHoldForDuration: 0.3)
+        // 110 points down, slowly, as a riffle that reads covers: 22 points for each album.
+        at(0.35).press(forDuration: 0.15, thenDragTo: at(0.35 + 110 / height), withVelocity: XCUIGestureVelocity(120),
+                       thenHoldForDuration: 0.3)
+        let slow = flowValue()
+        guard let moved = flowPlace(slow)?.index else { return XCTFail("no place in \(slow)") }
+        XCTAssertTrue((start.index + 3 ... start.index + 7).contains(moved), "110 points down went from \(start.index) to \(moved)")
+        shot("riffle-slow")
+
+        // Clear of the status bar, where a drag down opens Notification Center, and fast: the last album.
+        at(0.15).press(forDuration: 0.02, thenDragTo: at(0.9), withVelocity: XCUIGestureVelocity(3000), thenHoldForDuration: 0.2)
         let bottom = flowValue()
         XCTAssertEqual(flowPlace(bottom)?.index, start.count, bottom)
         shot("riffle-bottom")
 
-        // From above the iPhone's search bar and mini player, which take the touches at the bottom of the screen, half
-        // way up and then the rest of the way.
-        at(0.72).press(forDuration: 0.15, thenDragTo: at(0.4), withVelocity: XCUIGestureVelocity(400), thenHoldForDuration: 0.3)
-        let up = flowValue()
-        shot("riffle-up")
-        // Past the top of the places, which start under the status bar: 62 points tall on an iPhone, 24 on an iPad.
-        let window = app.windows.firstMatch.frame
-        let above = (window.width > 700 ? 18 : 52) / max(flow.frame.height, 1)
-        at(0.4).press(forDuration: 0.15, thenDragTo: at(above), withVelocity: XCUIGestureVelocity(400), thenHoldForDuration: 0.3)
+        // From above the iPhone's search bar and mini player, which take the touches at the bottom of the screen, fast up:
+        // the Recordings box, which has no place among the albums, or the first album.
+        at(0.75).press(forDuration: 0.02, thenDragTo: at(0.08), withVelocity: XCUIGestureVelocity(3000), thenHoldForDuration: 0.2)
         let top = flowValue()
-        // The Recordings box, which has no place among the albums, or the first album.
-        XCTAssertLessThanOrEqual(flowPlace(top)?.index ?? 0, 1, "\(up) then \(top)")
+        XCTAssertLessThanOrEqual(flowPlace(top)?.index ?? 0, 1, top)
         shot("riffle-top")
-
-        // Half way down the places, the album near the middle comes to the front.
-        at(0.12).press(forDuration: 0.15, thenDragTo: at(0.47), withVelocity: XCUIGestureVelocity(400), thenHoldForDuration: 0.3)
-        let middle = flowValue()
-        guard let half = flowPlace(middle)?.index else { return XCTFail("no place in \(middle)") }
-        XCTAssertTrue((start.count / 4 ... start.count * 3 / 4).contains(half), "half way down went to \(half) of \(start.count)")
-        shot("riffle-middle")
     }
 }
 

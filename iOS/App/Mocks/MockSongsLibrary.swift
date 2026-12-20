@@ -122,16 +122,16 @@ extension MockServices {
 
     /// A cover for the Mac's albums, so the songs face shows covers next to the empty ones of iPhone songs. Each album
     /// keeps its cover between launches. Larger than the small covers, so they are scaled down as real covers are.
-    static func cover(for album: String) -> Data? {
+    nonisolated static func cover(for album: String) -> Data? {
         if let tone = toneCover(side: 300) { return tone.pngData() }
         return MockCovers.cover(for: album, side: 600).pngData()
     }
 
     /// With `--cover-tone=grey` every cover is a mid grey, and with `--cover-tone=bright` an almost white one, the two
     /// covers that the veil behind the lists has the most to do on, in the light and the dark appearance.
-    static let coverTone = ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--cover-tone=") }.map { String($0.dropFirst(13)) }
+    nonisolated static let coverTone = ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--cover-tone=") }.map { String($0.dropFirst(13)) }
 
-    static func toneCover(side: CGFloat) -> UIImage? {
+    nonisolated static func toneCover(side: CGFloat) -> UIImage? {
         guard let tone = coverTone, tone == "grey" || tone == "bright" else { return nil }
         let grey = tone == "grey"
         let size = CGSize(width: side, height: side)
