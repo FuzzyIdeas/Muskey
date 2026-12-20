@@ -51,6 +51,7 @@ struct TVWaiting: View {
 /// Now Playing, laid out as the iPhone's and iPad's player face: the record in the middle with the title under it, a
 /// little above the middle of the room over the waveform, and the waveform along the bottom as the seek bar.
 struct TVNowPlaying: View {
+    @Environment(TVPlayer.self) private var player
     let song: TVHandoff.Song
 
     /// The record's size on a screen of 1920 by 1080 points: about half of its height, read from a sofa.
@@ -62,7 +63,19 @@ struct TVNowPlaying: View {
         VStack(spacing: 0) {
             RaisedCenter {
                 VStack(spacing: 0) {
-                    TVRecord(size: Self.recordSize)
+                    // The lyrics take the record's place while the iPhone shows them, as the lyrics face of the
+                    // iPhone does.
+                    ZStack {
+                        if let lyrics = player.lyrics {
+                            TVLyrics(lyrics: lyrics)
+                                .transition(.opacity)
+                        } else {
+                            TVRecord(size: Self.recordSize)
+                                .transition(.opacity)
+                        }
+                    }
+                    .frame(width: Self.waveWidth, height: Self.recordSize)
+                    .animation(.easeInOut(duration: 0.35), value: player.lyrics == nil)
                     SongNames(title: song.title, artist: subtitle, titleFont: Theme.font(56, .heavy), artistFont: Theme.font(34, .semibold),
                               tracking: -0.56, spacing: 6)
                         .frame(width: Self.waveWidth)
@@ -81,6 +94,88 @@ struct TVNowPlaying: View {
 
     private var subtitle: String {
         [song.artist, song.album].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+/// The lyrics as the iPhone shows them, large enough to sing along from a sofa: the line sung now in honey and a little
+/// larger, the lines around it dimmer and softer the further they are, scrolling with the song. Lyrics with estimated
+/// times scroll by without a line marked as sung.
+struct TVLyrics: View {
+    @Environment(TVPlayer.self) private var player
+    let lyrics: TVHandoff.Lyrics
+
+    var body: some View {
+        // Ten readings a second find the line that is sung within a tenth of a second of the music.
+        TimelineView(.animation(minimumInterval: 0.1, paused: !player.playing)) { _ in
+            let time = player.heardTime
+            let focus = lyrics.lines.lastIndex { $0.time <= time }
+            TVLyricLines(lines: lyrics.lines, focus: focus, marked: !lyrics.estimated)
+        }
+    }
+}
+
+private struct TVLyricLines: View {
+    let lines: [LyricLine]
+    /// The line that started last, which the lines scroll to.
+    let focus: Int?
+    /// The focused line is marked as sung, in honey.
+    let marked: Bool
+    @State private var position = ScrollPosition(idType: Int.self)
+
+    static let fontSize: CGFloat = 60
+    /// The current line sits a little above the middle, so more of the lines to come show under it.
+    static let anchor = UnitPoint(x: 0.5, y: 0.4)
+
+    var body: some View {
+        GeometryReader { box in
+            ScrollView(.vertical) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(lines.indices, id: \.self) { i in
+                        let distance = focus.map { i - $0 } ?? 1
+                        let sung = marked && i == focus
+                        Text(lines[i].text)
+                            .font(Theme.font(Self.fontSize, .heavy))
+                            .foregroundStyle(sung ? Theme.honeyText : Theme.ink.opacity(LyricsLook.opacity(distance)))
+                            .multilineTextAlignment(.leading)
+                            .frame(width: box.size.width / LyricsLook.lift, alignment: .leading)
+                            .scaleEffect(sung ? LyricsLook.lift : 1, anchor: .leading)
+                            // The iPhone's blur, for lines more than twice as large.
+                            .blur(radius: LyricsLook.blur(distance) * 2)
+                            .padding(.vertical, 12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .id(i)
+                    }
+                }
+                .scrollTargetLayout()
+                .padding(.top, box.size.height * Self.anchor.y)
+                .padding(.bottom, box.size.height * (1 - Self.anchor.y))
+                .animation(.spring(duration: 0.45, bounce: 0.12), value: focus)
+            }
+            .scrollPosition($position, anchor: Self.anchor)
+            .scrollIndicators(.hidden)
+            // The Siri Remote's swipes scrub the song, and the lines follow it.
+            .scrollDisabled(true)
+            .onAppear {
+                // On the line that is sung, without scrolling there from the first line.
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { position.scrollTo(id: focus ?? 0, anchor: Self.anchor) }
+            }
+            .onChange(of: focus) {
+                withAnimation(.spring(duration: 0.55, bounce: 0.1)) {
+                    position.scrollTo(id: focus ?? 0, anchor: Self.anchor)
+                }
+            }
+            .mask {
+                // The lines fade out towards the top and the bottom, with no edge to the area that holds them.
+                LinearGradient(stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .black, location: 0.2),
+                    .init(color: .black, location: 0.8),
+                    .init(color: .clear, location: 1),
+                ], startPoint: .top, endPoint: .bottom)
+            }
+        }
     }
 }
 

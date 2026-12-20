@@ -48,6 +48,8 @@ final class TVPlayer {
     /// The bars of the song's waveform for the seek bar, from 0 to 1 and -1 for a moment that isn't known, worked out
     /// as the iPhone's are. Nil until they arrive from the Mac, or from the file once it is decoded.
     private(set) var wave: [Float]?
+    /// The timed lyrics of the song while the iPhone shows them, which take the record's place.
+    private(set) var lyrics: TVHandoff.Lyrics?
     /// The song is meant to be heard, also while it loads, until a pause from the iPhone or the TV.
     private var wantsPlaying = false
     var paused: Bool { !wantsPlaying }
@@ -103,6 +105,7 @@ final class TVPlayer {
         ended = false
         loaded = nil
         source = (request.mac, request.base)
+        lyrics = nil
         endWave()
         endSeparation()
         changes = request.changes ?? TVHandoff.Changes()
@@ -191,6 +194,11 @@ final class TVPlayer {
         changed()
     }
 
+    /// The lyrics that the iPhone shows for this song, or none.
+    func showLyrics(_ lyrics: TVHandoff.Lyrics) {
+        self.lyrics = lyrics.entry == song?.entry && !lyrics.lines.isEmpty ? lyrics : nil
+    }
+
     /// Retry on the iPhone's Vocals button, after the instruments failed.
     func retryStems() {
         guard stemsFailed else { return }
@@ -211,6 +219,7 @@ final class TVPlayer {
     func stop() {
         load?.cancel()
         load = nil
+        lyrics = nil
         endWave()
         endSeparation()
         source = nil
@@ -562,7 +571,8 @@ final class TVPlayer {
     /// levels move. `--mock-now-playing=<path>` plays the audio file at that path instead, under its own name.
     ///
     /// With it, `--mock-key=2`, `--mock-tempo=0.9` and `--mock-loop=4-12` play the song with those changes, as if an
-    /// iPhone had made them, and `--mock-stems=separating` or `--mock-stems=failed` shows the instruments' status.
+    /// iPhone had made them, `--mock-stems=separating` or `--mock-stems=failed` shows the instruments' status, and
+    /// `--mock-lyrics` shows made-up lyrics that scroll with the song.
     static let mock: String? = argument("--mock-now-playing")
 
     private static func argument(_ name: String) -> String? {
@@ -590,6 +600,11 @@ final class TVPlayer {
         macName = "MacBook Pro"
         changes = Self.mockChanges
         speed = max(0.5, min(1.5, changes.speed))
+        if Self.argument("--mock-lyrics") != nil {
+            let words = ["Lanterns on the water", "Rope against the pier", "Every light behind us", "Fading as we steer", "",
+                         "Hold the rail and listen", "Engines hum below", "Night ferry, carry me home"]
+            lyrics = TVHandoff.Lyrics(entry: "mock", lines: words.enumerated().map { LyricLine(time: Double($0.offset) * 2.5, text: $0.element) })
+        }
         switch Self.argument("--mock-stems") {
         case "separating": separating = 0.42
         case "failed": stemsFailed = true

@@ -133,11 +133,6 @@ struct SongFacts: Sendable, Equatable {
 }
 
 /// One timed lyrics line.
-struct LyricLine: Hashable, Codable, Sendable {
-    var time: TimeInterval
-    var text: String
-}
-
 enum LyricsState: Equatable, Sendable {
     case none
     case loading

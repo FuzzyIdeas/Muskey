@@ -377,8 +377,12 @@ targets:
         group: TV/Shared
       - path: App/Mac/MacWave.swift
         group: TV/Shared
-      # The song's key, which the TV gets with the song.
+      # The song's key, which the TV gets with the song, and its lyrics and their look.
       - path: App/Model/MusicKey.swift
+        group: TV/Shared
+      - path: App/Model/LyricLine.swift
+        group: TV/Shared
+      - path: App/UI/Player/LyricsLook.swift
         group: TV/Shared
       # The iPhone's engine, which plays the song with its key, tempo, loop and instruments, and the stems files.
       - path: Engine/ios_engine.cpp

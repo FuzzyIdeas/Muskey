@@ -125,6 +125,21 @@ extension AppModel {
                           volumes: Stem.allCases.map { player.volumes[$0] ?? 1 })
     }
 
+    /// The lyrics show on the TV while the iPhone shows them for the song that the TV plays, as large lines that scroll
+    /// with the song.
+    func tvLyricsChanged() {
+        // Lyrics that arrive for the next song before it is handed over wait for its play.
+        guard player.streaming, player.streamOutput == .tv, let entry = tvOutput.source?.entry, tvOutput.title == player.song?.title
+        else { return }
+        var lines: [LyricLine] = []
+        var estimated = false
+        if discFace == .lyrics, case let .ready(ready, _, guessed) = lyrics {
+            lines = ready
+            estimated = guessed
+        }
+        tvOutput.sendLyrics(TVHandoff.Lyrics(entry: entry, lines: lines, estimated: estimated))
+    }
+
     /// The Vocals button's retry, after the TV's Mac didn't separate the instruments.
     func retryTVStems() {
         tvOutput.retryStems()

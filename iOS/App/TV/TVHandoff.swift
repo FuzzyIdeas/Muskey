@@ -46,6 +46,15 @@ enum TVHandoff {
         var changes: Changes?
     }
 
+    /// The timed lyrics of the song on the TV while the iPhone shows them. No lines hide them, and so does the next play.
+    struct Lyrics: Codable, Equatable, Sendable {
+        /// The Mac's id of the song that they belong to.
+        var entry: String
+        var lines: [LyricLine]
+        /// The times are worked out from the length of each line, so the lines scroll by without one marked as sung.
+        var estimated = false
+    }
+
     /// What plays differently from the song as it is: the key, the tempo, the region loop and the volume of each
     /// instrument. The iPhone sends all of them after any of them changes, and the TV reports the ones that it plays.
     struct Changes: Codable, Equatable, Sendable {
@@ -113,9 +122,11 @@ enum TVHandoff {
         var changes: Changes?
         /// Asks the TV to have the instruments separated again, after they failed.
         var retryStems: Bool?
+        /// The lyrics that the iPhone shows, or none after the iPhone hides them.
+        var lyrics: Lyrics?
 
         init(play: Play? = nil, control: Control? = nil, seconds: Double? = nil, report: Report? = nil, hello: Bool? = nil,
-             changes: Changes? = nil, retryStems: Bool? = nil) {
+             changes: Changes? = nil, retryStems: Bool? = nil, lyrics: Lyrics? = nil) {
             self.play = play
             self.control = control
             self.seconds = seconds
@@ -123,6 +134,7 @@ enum TVHandoff {
             self.hello = hello
             self.changes = changes
             self.retryStems = retryStems
+            self.lyrics = lyrics
         }
     }
 

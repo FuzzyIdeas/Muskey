@@ -212,9 +212,7 @@ private struct LyricsLines: View {
         self.start = min(max(0, start ?? 0), max(0, lines.count - 1))
     }
 
-    /// How much larger the current line is drawn. Every line is laid out at the same size and weight and the current
-    /// one is only scaled up from its leading edge, so its words keep their places and line breaks as it becomes current.
-    private var lift: CGFloat { 1.05 }
+    private var lift: CGFloat { LyricsLook.lift }
 
     /// How long the lines stay where a finger left them before they scroll back to the current line.
     private static var browseTime: Duration { .seconds(10) }
@@ -240,11 +238,11 @@ private struct LyricsLines: View {
                     } label: {
                         Text(lines[i].text)
                             .font(Theme.font(font ?? LyricsLayout.fontSize(full: full), .heavy))
-                            .foregroundStyle(isCurrent ? Theme.honeyText : Theme.ink.opacity(Self.opacity(distance)))
+                            .foregroundStyle(isCurrent ? Theme.honeyText : Theme.ink.opacity(LyricsLook.opacity(distance)))
                             .multilineTextAlignment(.leading)
                             .frame(width: lineWidth, alignment: .leading)
                             .scaleEffect(isCurrent ? lift : 1, anchor: .leading)
-                            .blur(radius: Self.blur(distance))
+                            .blur(radius: LyricsLook.blur(distance))
                             .lyricsZoomBlur()
                             .padding(.vertical, gap)
                             .padding(.leading, margin)
@@ -349,28 +347,6 @@ private struct LyricsLines: View {
         browsed = nil
         withAnimation(.spring(duration: 0.55, bounce: 0.1)) {
             position.scrollTo(id: model.currentLyric.index ?? 0, anchor: anchor)
-        }
-    }
-
-    /// The line just before and the two after the sharp one are easy to read, so the next words can be seen coming;
-    /// the rest are dimmer. The sharp line itself is the current one, in honey, or the line that a finger scrolled to.
-    private static func opacity(_ distance: Int) -> Double {
-        switch distance {
-        case 0: 1
-        case 1: 0.62
-        case -1, 2: 0.46
-        case -2, 3: 0.34
-        default: 0.24
-        }
-    }
-
-    /// Lines away from the current one go out of focus, a little more for each line.
-    private static func blur(_ distance: Int) -> CGFloat {
-        switch abs(distance) {
-        case 0: 0
-        case 1: 0.5
-        case 2: 1.2
-        default: 2
         }
     }
 }

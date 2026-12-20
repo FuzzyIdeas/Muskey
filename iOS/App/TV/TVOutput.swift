@@ -117,7 +117,11 @@ final class TVOutput {
     @ObservationIgnored private var lastPlay: TVHandoff.Play?
     /// The Mac that has the song on the TV, and the Mac's id of the song, for the waveform on the iPhone.
     var source: (mac: MacInfo, entry: String)? { lastPlay.map { ($0.mac, $0.song.entry) } }
+    /// The title of the song on the TV, which the player's song has once it is handed over.
+    var title: String? { lastPlay?.song.title }
     @ObservationIgnored private var resyncing = false
+    /// The lyrics sent last, so the same ones go out once.
+    @ObservationIgnored private var lastLyrics: TVHandoff.Lyrics?
     /// The failure of the last report, so a failure that every report repeats shows once, and its pill stays dismissed.
     @ObservationIgnored private var lastFailure: TVHandoff.Failure?
 
@@ -290,6 +294,16 @@ final class TVOutput {
         let play = TVHandoff.Play(mac: mac, base: base?.absoluteString, song: song, position: position, playing: playing, changes: changes)
         lastPlay = play
         channel.send(TVHandoff.Message(play: play))
+        // A play hides the lyrics on the TV, which get them again while the iPhone shows them.
+        lastLyrics = nil
+        model?.tvLyricsChanged()
+    }
+
+    /// The lyrics that the iPhone shows, or none.
+    func sendLyrics(_ lyrics: TVHandoff.Lyrics) {
+        guard lyrics != lastLyrics, let channel else { return }
+        lastLyrics = lyrics
+        channel.send(TVHandoff.Message(lyrics: lyrics))
     }
 
     /// Sends a command of the player face, and moves the playback ahead of the TV's next report, so the time on screen
@@ -475,6 +489,8 @@ final class TVOutput {
                 play.position = playback?.heard(output: .tv) ?? play.position
                 play.playing = playback?.playing ?? play.playing
                 channel?.send(TVHandoff.Message(play: play))
+                lastLyrics = nil
+                model?.tvLyricsChanged()
                 return
             }
         }

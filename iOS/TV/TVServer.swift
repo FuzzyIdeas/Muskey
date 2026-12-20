@@ -99,6 +99,7 @@ final class TVServer {
         }
         if let changes = message.changes { player.apply(changes) }
         if message.retryStems == true { player.retryStems() }
+        if let lyrics = message.lyrics { player.showLyrics(lyrics) }
     }
 
     private func report() {

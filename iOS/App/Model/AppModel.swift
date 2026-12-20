@@ -1796,9 +1796,9 @@ final class AppModel {
         /// CarPlay's screen is connected.
         var carPlayConnected = false
     #endif
-    var discFace: DiscFace = .record
+    var discFace: DiscFace = .record { didSet { if discFace != oldValue { tvLyricsChanged() } } }
     var dockOpen = false
-    var lyrics: LyricsState = .none
+    var lyrics: LyricsState = .none { didSet { if lyrics != oldValue { tvLyricsChanged() } } }
     /// The key shift that Voice range detection suggests for the song that plays, if any.
     var suggestedShift: Int?
     /// The singer's range, learned from saved shifts, and the suggestion above.
