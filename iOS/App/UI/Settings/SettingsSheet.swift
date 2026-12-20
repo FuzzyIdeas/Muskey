@@ -258,6 +258,10 @@ struct SettingsSheet: View {
                 .accessibilityIdentifier("size-limit")
                 .listRowBackground(Theme.card)
             }
+        }
+        .listSectionSpacing(8)
+        // The synced folder gets a card of its own under Playback, without a header, like Playback under the Macs.
+        Section {
             SyncedFolderRows(state: state)
         }
         .listSectionSpacing(8)

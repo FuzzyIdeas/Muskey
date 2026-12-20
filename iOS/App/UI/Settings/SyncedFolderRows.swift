@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Settings > Macs > Synced folder: a row with `[folder ▾] on [Mac ▾]` on its right, at the bottom of the card under the
-/// Macs. The folder opens the folders of the Mac from its home folder, and the Mac is a menu of the paired Macs and None. Another folder or another Mac merges nothing: a sheet
+/// Settings > Synced folder: a row with `[folder ▾] on [Mac ▾]` on its right, in a card of its own under the Playback
+/// card. The folder opens the folders of the Mac from its home folder, and the Mac is a menu of the paired Macs and None. Another folder or another Mac merges nothing: a sheet
 /// asks which side's files to keep, with a backup of the other side first if picked, and the Replace runs once picked.
 /// A stopped sync and a failed Replace show their reminders under the row. The text follows the List's font.
 struct SyncedFolderRows: View {
@@ -210,9 +210,8 @@ struct SyncedFolderRows: View {
     /// sync. The size that showed last time shows while the Mac is asked again, and the row goes away when the Mac
     /// can't give it.
     @ViewBuilder private var sizeRows: some View {
-        let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
         if !sizeFailed {
-            LabeledContent("Size") {
+            LabeledContent("Size of the library") {
                 if let folderBytes {
                     Pill(text: SyncText.size(folderBytes))
                 } else {
@@ -225,7 +224,7 @@ struct SyncedFolderRows: View {
             .listRowBackground(Theme.card)
         }
         if let free {
-            LabeledContent("Free on this \(device)") {
+            LabeledContent("Free storage on this device") {
                 Pill(text: SyncText.size(free))
             }
             .accessibilityIdentifier("synced-free")

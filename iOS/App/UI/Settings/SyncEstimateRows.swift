@@ -45,18 +45,17 @@ struct SyncEstimateRows: View {
     }
 
     private var rows: [Row] {
-        let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
         // What a sync copies here: the files that this device lacks, or the whole folder when the Mac didn't list them.
         let copy = size.value.map { (bytes: $0.missingBytes ?? $0.bytes, files: $0.missingFiles ?? $0.files) }
         var rows: [Row] = []
-        if size != .failed { rows.append(Row(id: "sync-size", name: "Size", value: size.value.map { SyncText.size($0.bytes) })) }
+        if size != .failed { rows.append(Row(id: "sync-size", name: "Size of the library", value: size.value.map { SyncText.size($0.bytes) })) }
         if let size = size.value, let missing = size.missingBytes, missing < size.bytes {
             rows.append(Row(id: "sync-left", name: "Left to copy", value: SyncText.size(missing)))
         }
         if let free {
-            rows.append(Row(id: "sync-free", name: "Free on this \(device)", value: SyncText.size(free), red: copy.map { $0.bytes > free } ?? false))
+            rows.append(Row(id: "sync-free", name: "Free storage on this device", value: SyncText.size(free), red: copy.map { $0.bytes > free } ?? false))
         } else if !freeChecked {
-            rows.append(Row(id: "sync-free", name: "Free on this \(device)"))
+            rows.append(Row(id: "sync-free", name: "Free storage on this device"))
         }
         if speed != .failed { rows.append(Row(id: "sync-speed", name: "Speed", value: speed.value.map { SyncText.speed($0.bytesPerSecond) })) }
         if speed != .failed, size != .failed, copy?.bytes != 0 {
