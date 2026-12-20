@@ -15,6 +15,8 @@ struct TVRootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.4), value: player.song?.entry)
+        // The waiting screen is only as big as its text, and the backdrop takes the size of the view that it sits behind.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Under the waiting screen too, so the colours don't fade out and in again between songs. It sits in the
         // background of the screens to learn where Now Playing puts the record.
         .backgroundPreferenceValue(TVRecordFrame.self) { anchor in
