@@ -356,6 +356,49 @@ extension SongsFaceTestCase {
     var frontSleeve: XCUICoordinate { point(0.5, 0.45) }
 }
 
+/// Riffle motion: every album has its place from the top of the vinyl cabinet to its foot, so one slow drag from the
+/// top to the bottom passes every album, and one back up returns to the first. On an iPhone and in the column of an
+/// upright iPad, where Riffle is the default.
+final class CabinetRiffleTests: SongsFaceTestCase {
+    func testOneDragFromTopToBottomPassesEveryAlbum() {
+        launch("library", ["--albums=60", "--album-order=random", "--cabinet-motion=riffle", "--sleeve-flow-at=8"])
+        let flow = sleeveFlow
+        XCTAssertTrue(flow.appears(within: 4))
+        waitForProbe("motion=riffle")
+        let first = flowValue()
+        guard let start = flowPlace(first) else { return XCTFail("no place in \(first)") }
+        shot("riffle-rest")
+        func at(_ y: CGFloat) -> XCUICoordinate { flow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y)) }
+
+        // Clear of the status bar, where a drag down opens Notification Center, and slow, as a riffle that reads covers.
+        at(0.12).press(forDuration: 0.15, thenDragTo: at(0.97), withVelocity: XCUIGestureVelocity(500), thenHoldForDuration: 0.3)
+        let bottom = flowValue()
+        XCTAssertEqual(flowPlace(bottom)?.index, start.count, bottom)
+        shot("riffle-bottom")
+
+        // From above the iPhone's search bar and mini player, which take the touches at the bottom of the screen, half
+        // way up and then the rest of the way.
+        at(0.72).press(forDuration: 0.15, thenDragTo: at(0.4), withVelocity: XCUIGestureVelocity(400), thenHoldForDuration: 0.3)
+        let up = flowValue()
+        shot("riffle-up")
+        // Past the top of the places, which start under the status bar: 62 points tall on an iPhone, 24 on an iPad.
+        let window = app.windows.firstMatch.frame
+        let above = (window.width > 700 ? 18 : 52) / max(flow.frame.height, 1)
+        at(0.4).press(forDuration: 0.15, thenDragTo: at(above), withVelocity: XCUIGestureVelocity(400), thenHoldForDuration: 0.3)
+        let top = flowValue()
+        // The Recordings box, which has no place among the albums, or the first album.
+        XCTAssertLessThanOrEqual(flowPlace(top)?.index ?? 0, 1, "\(up) then \(top)")
+        shot("riffle-top")
+
+        // Half way down the places, the album near the middle comes to the front.
+        at(0.12).press(forDuration: 0.15, thenDragTo: at(0.47), withVelocity: XCUIGestureVelocity(400), thenHoldForDuration: 0.3)
+        let middle = flowValue()
+        guard let half = flowPlace(middle)?.index else { return XCTFail("no place in \(middle)") }
+        XCTAssertTrue((start.count / 4 ... start.count * 3 / 4).contains(half), "half way down went to \(half) of \(start.count)")
+        shot("riffle-middle")
+    }
+}
+
 /// The sleeves of Smart and Random, folders, search, and playing from the Queue and the Mac's Now Playing.
 final class SongsSleeveFlowTests: SongsFaceTestCase {
     /// Smart and Random fill the face with sleeves. A slow drag moves one album, the title goes to the part of the sleeve
@@ -2338,6 +2381,27 @@ final class SongsSettingsTests: SongsFaceTestCase {
         shot("skip-buttons")
         app.buttons["Close"].tap()
         waitForProbe("skip=songs")
+    }
+
+    /// Vinyl cabinet motion shows the iPhone's Scroll until it is picked, and keeps the pick.
+    func testSettingsCabinetMotion() {
+        launch("songs")
+        openSettings()
+        let picker = app.buttons["cabinet-motion"]
+        reveal(picker)
+        // The row can stop at the bottom edge with its middle off the screen.
+        for _ in 0 ..< 3 where picker.frame.maxY > app.windows.firstMatch.frame.height - 40 {
+            app.collectionViews.allElementsBoundByIndex.last?.swipeUp(velocity: .slow)
+            settle(picker)
+        }
+        XCTAssertTrue((picker.label + " " + (picker.value as? String ?? "")).contains("Scroll"), picker.debugDescription)
+        picker.tap()
+        let item = app.buttons["Riffle"]
+        XCTAssertTrue(item.appears(within: 3), app.debugDescription)
+        item.tap()
+        shot("cabinet-motion")
+        app.buttons["Close"].tap()
+        waitForProbe("motion=riffle")
     }
 
     #if !APPSTORE

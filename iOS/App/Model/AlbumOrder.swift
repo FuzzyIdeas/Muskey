@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// How the songs face shows its albums, in every order: as a grid of sleeves, or as the vinyl cabinet, the riffle of
 /// sleeves that fills the face. Adaptive shows the grid in A–Z and the vinyl cabinet in the other orders.
@@ -22,6 +23,27 @@ enum AlbumView: String, CaseIterable, Identifiable, Sendable {
         case .grid: false
         case .cabinet: true
         }
+    }
+}
+
+/// How the vinyl cabinet moves under the finger while it stands as a column: in Riffle, every album has its place from
+/// the top of the screen to its foot, and the finger picks the album at its height; in Scroll, the front sleeve stays in
+/// its place and the stacks move past it, with momentum after a flick. A row always scrolls.
+enum CabinetMotion: String, CaseIterable, Identifiable, Sendable {
+    case riffle, scroll
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .riffle: "Riffle"
+        case .scroll: "Scroll"
+        }
+    }
+
+    /// Riffle on an iPad, whose column is as tall as the screen, and Scroll on an iPhone, whose sleeves fill its width.
+    @MainActor static var standard: CabinetMotion {
+        UIDevice.current.userInterfaceIdiom == .pad ? .riffle : .scroll
     }
 }
 

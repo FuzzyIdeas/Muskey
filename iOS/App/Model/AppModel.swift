@@ -86,6 +86,11 @@ final class AppSettings {
     /// The grid or the vinyl cabinet on the songs face, or the one that suits the order. The vinyl cabinet when nothing
     /// was picked, since a value is only stored once the setting changes.
     var albumView: AlbumView { didSet { save("albumView", albumView.rawValue) } }
+    /// Riffle or Scroll for the vinyl cabinet's column, or the device's own (`CabinetMotion.standard`) while nothing was
+    /// picked.
+    var cabinetMotion: CabinetMotion? { didSet { save("cabinetMotion", cabinetMotion?.rawValue) } }
+    /// The vinyl cabinet's column riffles, as picked or as the device does by default.
+    var riffles: Bool { (cabinetMotion ?? .standard) == .riffle }
     /// Songs of a Mac's folders are copied to the iPhone as they play, or only streamed from the Mac.
     var macSongs: MacSongs { didSet { save("macSongs", macSongs.rawValue) } }
     /// Setup showed once, on the first launch, or was skipped.
@@ -122,6 +127,7 @@ final class AppSettings {
         carPlayAlbums = AlbumOrder(rawValue: defaults.string(forKey: "carPlayAlbums") ?? "") ?? .smart
         songsAlbums = AlbumOrder(rawValue: defaults.string(forKey: "songsAlbums") ?? "") ?? .alphabetical
         albumView = AlbumView(rawValue: defaults.string(forKey: "albumView") ?? "") ?? .cabinet
+        cabinetMotion = defaults.string(forKey: "cabinetMotion").flatMap(CabinetMotion.init(rawValue:))
         macSongs = MacSongs(rawValue: defaults.string(forKey: "macSongs") ?? "") ?? .download
         setupShown = defaults.bool(forKey: "setupShown")
         transcribeSeen = defaults.integer(forKey: "transcribeSeen")

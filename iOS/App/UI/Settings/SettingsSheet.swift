@@ -37,6 +37,13 @@ struct SettingsSheet: View {
                     .padding(.vertical, 6)
                     .listRowBackground(Theme.card)
                     .id("albums")
+                    let motion = settings.cabinetMotion ?? .standard
+                    SettingsMenuPicker(title: "Vinyl cabinet motion",
+                                       selection: Binding(get: { motion }, set: { settings.cabinetMotion = $0 }), value: motion.name) {
+                        ForEach(CabinetMotion.allCases) { motion in Text(motion.name).tag(motion) }
+                    }
+                    .accessibilityIdentifier("cabinet-motion")
+                    .listRowBackground(Theme.card)
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Song title")
                         SongTitleTiles(selection: $settings.songTitle)

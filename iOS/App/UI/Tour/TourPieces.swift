@@ -367,7 +367,7 @@ struct TourAlbumsPiece: View {
     var body: some View {
         ZStack {
             if shelf.covered {
-                SongsSleeveFlow(albums: shelf.albums, state: shelf.state, edgeBlur: false)
+                SongsSleeveFlow(albums: shelf.albums, state: shelf.state, edgeBlur: false, motion: .scroll)
                     .transition(.opacity)
             }
         }

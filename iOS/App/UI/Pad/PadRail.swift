@@ -28,7 +28,6 @@ final class PadRailState {
     static let inset: CGFloat = 10
 
     /// With mocks, `--rail=trailing,lyrics,more` sets the rail up for a screenshot, and nothing is kept.
-    /// `--rail-anchor=0.5` stands the riffle's front sleeve half way down it, as a drag leaves it.
     private static let mocked = SongsTestProbe.enabled
     private static let key = "padRail."
 
@@ -39,9 +38,6 @@ final class PadRailState {
             trailing = parts.contains("trailing")
             lyrics = parts.contains("lyrics")
             more = parts.contains("more")
-            if let share = arguments.first(where: { $0.hasPrefix("--rail-anchor=") }).flatMap({ Double($0.dropFirst(14)) }) {
-                flow.standAnchor(share)
-            }
         } else {
             let defaults = UserDefaults.standard
             trailing = defaults.bool(forKey: Self.key + "trailing")

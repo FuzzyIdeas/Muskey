@@ -112,6 +112,11 @@ enum MockServices {
             .flatMap({ AlbumView(rawValue: String($0.dropFirst(13))) }) {
             model.settings.albumView = view
         }
+        // `--cabinet-motion=riffle|scroll` sets Vinyl cabinet motion.
+        if let motion = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--cabinet-motion=") })
+            .flatMap({ CabinetMotion(rawValue: String($0.dropFirst(17))) }) {
+            model.settings.cabinetMotion = motion
+        }
         // `--mac-songs=stream` sets Mac songs to Stream.
         if let mode = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--mac-songs=") })
             .flatMap({ MacSongs(rawValue: String($0.dropFirst(12))) }) {

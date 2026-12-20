@@ -318,6 +318,24 @@ struct SleeveFlowMotion {
         return moving
     }
 
+    /// Springs on toward a place between the albums, which the finger moves on every event of a riffle that picks the
+    /// album under it (the iPhone's and iPad's Riffle motion). The spring catches up within a few frames, so a touch far
+    /// from the front riffles there quickly rather than jumping.
+    mutating func follow(_ place: Double, omega: Double = 30) {
+        guard count > 0 else { return }
+        target = min(max(place, 0), last)
+        self.omega = omega
+        mode = .spring
+    }
+
+    /// The finger lifts from such a riffle: the flow settles on the album nearest to where it was headed.
+    mutating func settleOnTarget() {
+        guard count > 0 else { return }
+        target = min(max(target.rounded(), 0), last)
+        omega = 13
+        mode = .spring
+    }
+
     /// Springs to an album, as a tap on a sleeve that isn't in front does.
     mutating func goTo(_ index: Int, omega: Double = 10) {
         guard count > 0 else { return }
@@ -359,6 +377,9 @@ struct SleeveFlowGeometry {
     var range = Self.range
     /// The space between two stacked sleeves, as a share of the side.
     var step = 0.05
+    /// The space between the stacked sleeves before the one in front, where it differs from `step`: in a riffle whose
+    /// stacks end at both ends of the screen, each one spreads over the room on its side.
+    var stepBefore: Double?
 
     /// As many as the Spine riffle mockup draws. Sleeves that fill the screen draw at least `screenRange` and at most
     /// `maxScreenRange`, as many as their stacks need to reach the edges of the screen.
@@ -377,7 +398,7 @@ struct SleeveFlowGeometry {
     func place(_ d: Double) -> Placement {
         let a = abs(d), f = min(max(d, -1), 1), s: Double = d < 0 ? -1 : 1
         let side = Double(side)
-        let along = f * 0.57 * side + s * max(0, a - 1) * step * side
+        let along = f * 0.57 * side + s * max(0, a - 1) * (d < 0 ? stepBefore ?? step : step) * side
         let depth = -0.32 * side * min(a, 1)
         let tilt = 84 * f * .pi / 180
         let fade = a <= range - 2 ? 1 : a >= range ? 0 : 1 - (a - range + 2) / 2
