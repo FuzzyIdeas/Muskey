@@ -23,6 +23,9 @@ if [ ! -f "$VENDOR/rubberband/single/RubberBandSingle.cpp" ]; then
     git -C "$VENDOR/rubberband" checkout -q FETCH_HEAD
 fi
 
+# Muskey for Apple TV builds only the engine, which needs nothing more than Rubber Band.
+[ "${1:-}" = --rubberband ] && exit 0
+
 # Eigen is header-only and comes from Homebrew, as for the Mac build.
 if [ ! -e "$VENDOR/eigen3/Eigen" ]; then
     EIGEN="$(brew --prefix eigen 2>/dev/null)/include/eigen3"

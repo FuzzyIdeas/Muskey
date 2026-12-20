@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 import MediaPlayer
 import Observation
 import os
@@ -6,8 +7,9 @@ import UIKit
 
 private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "TVPlayer")
 
-/// Plays the song that an iPhone handed over, from the Mac that has it, with AVPlayer: the TV's speakers, AirPlay and
-/// the Siri Remote all work with it as with any other player of the TV.
+/// Plays the song that an iPhone handed over, from the Mac that has it. The song is downloaded whole from the Mac and
+/// plays through the iPhone's engine (TVEngine), so the key, the tempo, the loop and the instruments change on the TV
+/// as they do on the iPhone. The TV's speakers, AirPlay and the Siri Remote work with it as with any other player.
 @MainActor @Observable
 final class TVPlayer {
     enum Phase: Equatable {
@@ -23,12 +25,18 @@ final class TVPlayer {
     private(set) var song: TVHandoff.Song?
     private(set) var cover: UIImage?
     private(set) var macName: String?
+    /// The song is heard now, as opposed to paused, loading or waiting for frames that aren't decoded yet.
     private(set) var playing = false
     private(set) var position: Double = 0
     private(set) var duration: Double = 0
     private(set) var ended = false
     /// The tempo that the song plays at, 1 for its own.
     private(set) var speed: Double = 1
+    /// How much of the song arrived from the Mac, from 0 to 1, while it downloads.
+    private(set) var loaded: Double?
+    /// How the music sounds at the moment that is heard, for `TVBackdrop`: about 30 readings a second while the song
+    /// plays, falling calmly to zero after a pause.
+    private(set) var levels = TVLevels.zero
     /// The song is meant to be heard, also while it loads, until a pause from the iPhone or the TV.
     private var wantsPlaying = false
     var paused: Bool { !wantsPlaying }
@@ -36,28 +44,30 @@ final class TVPlayer {
     /// Called after each change that the iPhone should hear about at once.
     @ObservationIgnored var onChange: (() -> Void)?
 
-    @ObservationIgnored private let player = AVPlayer()
+    @ObservationIgnored private let engine = TVEngine()
     @ObservationIgnored private let macs = TVMacs()
+    @ObservationIgnored private let analysis = TVLevelAnalysis()
     @ObservationIgnored private var load: Task<Void, Never>?
-    @ObservationIgnored private var timeObserver: Any?
-    @ObservationIgnored private var endObserver: NSObjectProtocol?
-    @ObservationIgnored private var statusObserver: NSKeyValueObservation?
+    @ObservationIgnored private var clock: Timer?
+    @ObservationIgnored private var levelClock: Timer?
+    @ObservationIgnored private var levelsAt = Date()
 
     init() {
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
         } catch {
             log.error("audio session: \(error.localizedDescription, privacy: .public)")
         }
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] time in
-            MainActor.assumeIsolated { self?.ticked(time) }
+        engine.onEnd = { [weak self] in self?.reachedEnd() }
+        engine.onInterruption = { [weak self] in self?.interrupted() }
+        let timer = Timer(timeInterval: 0.25, repeats: true) { _ in
+            MainActor.assumeIsolated { [weak self] in self?.tick() }
         }
-        // KVO on AVPlayer can arrive on another thread.
-        statusObserver = player.observe(\.timeControlStatus) { [weak self] _, _ in
-            Task { @MainActor in self?.statusChanged() }
-        }
+        timer.tolerance = 0.05
+        RunLoop.main.add(timer, forMode: .common)
+        clock = timer
         setUpRemoteCommands()
-        if Self.mocked { startMock() }
+        if let mock = Self.mock { startMock(mock) }
     }
 
     // MARK: Commands from the iPhone
@@ -73,9 +83,10 @@ final class TVPlayer {
         wantsPlaying = request.playing
         playing = false
         ended = false
+        loaded = nil
         phase = .connecting
-        player.pause()
-        player.replaceCurrentItem(with: nil)
+        // The song before stops at once, rather than going on while this one downloads.
+        engine.unload()
         updateNowPlaying()
         changed()
         load = Task { [weak self] in await self?.open(request) }
@@ -88,33 +99,27 @@ final class TVPlayer {
             if ended {
                 ended = false
                 position = 0
-                if phase == .ready { player.seek(to: .zero) }
+                if phase == .ready { engine.seek(to: 0) }
             }
-            if phase == .ready { player.play() }
+            if phase == .ready { engine.play() }
         case .pause:
             wantsPlaying = false
-            player.pause()
+            engine.pause()
         case .seek:
             guard let seconds else { return }
             position = max(0, duration > 0 ? min(seconds, duration) : seconds)
             ended = false
-            if phase == .ready {
-                player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-            }
+            if phase == .ready { engine.seek(to: position) }
         case .stop:
             stop()
             return
         }
+        refreshPlaying()
         updateNowPlaying()
         changed()
     }
 
     func togglePlay() {
-        if Self.mocked {
-            wantsPlaying.toggle()
-            playing = wantsPlaying
-            return
-        }
         control(wantsPlaying && !ended ? .pause : .play)
     }
 
@@ -123,16 +128,17 @@ final class TVPlayer {
         load?.cancel()
         load = nil
         wantsPlaying = false
-        player.pause()
-        player.replaceCurrentItem(with: nil)
+        engine.unload()
         song = nil
         cover = nil
         playing = false
         ended = false
+        loaded = nil
         position = 0
         duration = 0
         phase = .waiting
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        startLevels()
         changed()
     }
 
@@ -143,11 +149,10 @@ final class TVPlayer {
                                 loading: phase == .connecting || phase == .loading, ended: ended, failure: failure)
     }
 
-    /// The player's own time while the song is open, which is fresher than the last tick.
+    /// The engine's time while the song is open, which is fresher than the last tick.
     private var currentPosition: Double {
         guard phase == .ready, !ended else { return position }
-        let seconds = player.currentTime().seconds
-        return seconds.isFinite ? max(0, seconds) : position
+        return engine.currentTime
     }
 
     // MARK: Loading
@@ -161,52 +166,42 @@ final class TVPlayer {
         phase = .loading
         changed()
         let url = Self.fileURL(route.base, entry: request.song.entry)
-        if await start(AVURLAsset(url: url, options: Self.streamOptions(url, key: request.mac.key))) { return }
-        guard !Task.isCancelled else { return }
-        // AVFoundation didn't open the stream, so the file comes over whole and plays from the TV.
-        log.notice("stream didn't open, downloading \(request.song.entry, privacy: .public)")
-        guard let file = await download(url, key: request.mac.key, ext: request.song.ext) else {
+        guard let file = await download(url, key: request.mac.key, name: Self.fileName(mac: request.mac.id, entry: request.song.entry),
+                                        ext: request.song.ext)
+        else {
             guard !Task.isCancelled else { return }
             macs.forgetRoute(of: request.mac)
             fail(.macUnreachable)
             return
         }
         guard !Task.isCancelled else { return }
-        if await start(AVURLAsset(url: file)) { return }
-        if !Task.isCancelled { fail(.unplayable) }
+        await start(file)
     }
 
-    /// Opens the asset in the player at the moment that the iPhone asked for, and plays it when the iPhone wants it
-    /// heard. False when the asset didn't open within 20 seconds.
-    private func start(_ asset: AVURLAsset) async -> Bool {
-        let item = AVPlayerItem(asset: asset)
-        player.replaceCurrentItem(with: item)
-        watchEnd(of: item)
-        let deadline = Date().addingTimeInterval(20)
-        while item.status == .unknown, Date() < deadline, !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(100))
+    /// Opens the file in the engine at the moment that the iPhone asked for, and plays it when the iPhone wants it heard.
+    private func start(_ file: URL) async {
+        do {
+            let length = try await engine.load(file, at: position)
+            guard !Task.isCancelled else { return }
+            if length > 0 { duration = length }
+            loaded = nil
+            phase = .ready
+            if wantsPlaying { engine.play() }
+            refreshPlaying()
+            updateNowPlaying()
+            changed()
+        } catch {
+            guard !Task.isCancelled, !(error is CancellationError) else { return }
+            log.error("the song didn't open: \(error.localizedDescription, privacy: .public)")
+            fail(.unplayable)
         }
-        guard item.status == .readyToPlay, !Task.isCancelled else {
-            if let error = item.error { log.error("item failed: \(error.localizedDescription, privacy: .public)") }
-            return false
-        }
-        if position > 0.5 {
-            await player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-        }
-        guard !Task.isCancelled else { return true }
-        let seconds = item.duration.seconds
-        if seconds.isFinite, seconds > 0 { duration = seconds }
-        phase = .ready
-        if wantsPlaying { player.play() }
-        updateNowPlaying()
-        changed()
-        return true
     }
 
     private func fail(_ failure: TVHandoff.Failure) {
         log.error("failed: \(failure.rawValue, privacy: .public)")
-        player.replaceCurrentItem(with: nil)
+        engine.unload()
         playing = false
+        loaded = nil
         phase = .failed(failure)
         changed()
     }
@@ -220,46 +215,64 @@ final class TVPlayer {
         return components.url!
     }
 
-    /// The pairing key goes in the cookie that the Mac's web remote reads, since AVFoundation has no public option for
-    /// the header that the iPhone sends it in.
-    static func streamOptions(_ url: URL, key: String) -> [String: Any] {
-        guard let host = url.host,
-              let cookie = HTTPCookie(properties: [.name: "muskey", .value: key, .domain: host, .path: "/", .originURL: url])
-        else { return [:] }
-        return [AVURLAssetHTTPCookiesKey: [cookie]]
+    /// The name of a song's file in the caches, the same for the same song of the same Mac.
+    static func fileName(mac: String, entry: String) -> String {
+        SHA256.hash(data: Data("\(mac)|\(entry)".utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Downloads the song into the caches, in place of the one downloaded before, since the TV keeps little space.
-    private func download(_ url: URL, key: String, ext: String?) async -> URL? {
+    /// The songs downloaded last, in the caches, which the system may empty when the TV needs space.
+    static var songsFolder: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Songs", isDirectory: true)
+    }
+
+    /// Downloads the song from the Mac, or takes the copy downloaded for an earlier play. Only the last few songs stay,
+    /// since the TV keeps little space.
+    private func download(_ url: URL, key: String, name: String, ext: String?) async -> URL? {
         let fm = FileManager.default
-        let folder = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Songs", isDirectory: true)
-        try? fm.removeItem(at: folder)
+        let folder = Self.songsFolder
         try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        let target = folder.appendingPathComponent("song." + (ext?.isEmpty == false ? ext! : "m4a"))
+        let target = folder.appendingPathComponent(name + "." + (ext?.isEmpty == false ? ext! : "m4a"))
+        if fm.fileExists(atPath: target.path) {
+            try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: target.path)
+            return target
+        }
         var request = URLRequest(url: url)
         request.setValue(key, forHTTPHeaderField: MacReach.keyHeader)
         request.timeoutInterval = 30
         do {
-            let (temporary, response) = try await URLSession.shared.download(for: request)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-            try fm.moveItem(at: temporary, to: target)
+            let file = try await TVDownload.file(for: request) { [weak self] fraction in
+                guard let self, phase == .loading else { return }
+                // A step of a percent is all that the status line shows.
+                if abs(fraction - (loaded ?? 0)) >= 0.01 || fraction >= 1 { loaded = fraction }
+            }
+            try? fm.removeItem(at: target)
+            try fm.moveItem(at: file, to: target)
+            Self.keepLatestSongs(in: folder)
             return target
         } catch {
-            log.error("download failed: \(error.localizedDescription, privacy: .public)")
+            if !(error is CancellationError) { log.error("download failed: \(error.localizedDescription, privacy: .public)") }
             return nil
+        }
+    }
+
+    private static func keepLatestSongs(in folder: URL, count: Int = 3) {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        let dated = files.map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
+        for (file, _) in dated.sorted(by: { $0.1 > $1.1 }).dropFirst(count) {
+            try? fm.removeItem(at: file)
         }
     }
 
     // MARK: Player events
 
-    private func watchEnd(of item: AVPlayerItem) {
-        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-        endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reachedEnd() }
-        }
-    }
-
     private func reachedEnd() {
+        if Self.mock != nil {
+            // The mock song plays again from the start, for screenshots that take a while.
+            engine.seek(to: 0)
+            engine.play()
+            return
+        }
         ended = true
         wantsPlaying = false
         playing = false
@@ -268,47 +281,88 @@ final class TVPlayer {
         changed()
     }
 
-    private func ticked(_ time: CMTime) {
-        guard phase == .ready, !ended, time.seconds.isFinite else { return }
-        position = max(0, time.seconds)
+    private func interrupted() {
+        wantsPlaying = false
+        refreshPlaying()
+        updateNowPlaying()
+        changed()
     }
 
-    private func statusChanged() {
-        let now = player.timeControlStatus == .playing
+    /// A few times a second: the engine's news and the time on screen.
+    private func tick() {
+        engine.tick()
+        guard phase == .ready, !ended else { return }
+        position = engine.currentTime
+        refreshPlaying()
+    }
+
+    private func refreshPlaying() {
+        let now = phase == .ready && !ended && engine.wantsPlay && !engine.waiting
         guard now != playing else { return }
         playing = now
-        // A pause from the Siri Remote or Control Center is the TV's own, and the iPhone hears of it in the report.
-        if player.timeControlStatus == .paused, phase == .ready, !ended { wantsPlaying = false }
+        startLevels()
         updateNowPlaying()
         changed()
     }
 
     private func changed() { onChange?() }
 
-    // MARK: Mock
+    // MARK: Levels
 
-    /// `--mock-now-playing` shows Now Playing with a song named Night Ferry whose time moves, without an iPhone or a
-    /// Mac, for screenshots in the simulator. Play/Pause on the remote pauses it.
-    static let mocked = ProcessInfo.processInfo.arguments.contains("--mock-now-playing")
-    @ObservationIgnored private var mockClock: Timer?
-
-    private func startMock() {
-        song = TVHandoff.Song(entry: "mock", title: "Night Ferry", artist: "Fen Ashby", album: "Harbour Lights", duration: 241, ext: "m4a")
-        cover = Self.mockCover()
-        macName = "MacBook Pro"
-        duration = 241
-        position = 63
-        wantsPlaying = true
-        playing = true
-        phase = .ready
-        let timer = Timer(timeInterval: 0.5, repeats: true) { _ in
-            MainActor.assumeIsolated { [weak self] in
-                guard let self, playing else { return }
-                position = position + 0.5 > duration ? 0 : position + 0.5
-            }
+    /// The levels are read about 30 times a second while the song is heard, and after it stops until they fall to 0.
+    private func startLevels() {
+        guard levelClock == nil, playing || !levels.isZero else { return }
+        levelsAt = Date()
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { _ in
+            MainActor.assumeIsolated { [weak self] in self?.measureLevels() }
         }
         RunLoop.main.add(timer, forMode: .common)
-        mockClock = timer
+        levelClock = timer
+    }
+
+    private func measureLevels() {
+        let now = Date()
+        let seconds = Float(min(0.2, max(0.001, now.timeIntervalSince(levelsAt))))
+        levelsAt = now
+        let delay = Int(engine.outputLatency * engineRate)
+        let next = analysis.next(meter: engine.meter, heard: playing, delay: delay, seconds: seconds)
+        // A reading that moves no value by more than a fifth of a percent isn't worth drawing again.
+        if next.distance(to: levels) > 0.002 || next.isZero != levels.isZero { levels = next }
+        if !playing, next.isZero {
+            levelClock?.invalidate()
+            levelClock = nil
+        }
+    }
+
+    // MARK: Mock
+
+    /// `--mock-now-playing` shows Now Playing without an iPhone or a Mac, for screenshots in the simulator: a song named
+    /// Night Ferry, made up of chords, a bass line and drums, plays through the engine, so the record turns and the
+    /// levels move. `--mock-now-playing=<path>` plays the audio file at that path instead, under its own name.
+    static let mock: String? = ProcessInfo.processInfo.arguments.lazy.compactMap { argument -> String? in
+        if argument == "--mock-now-playing" { return "" }
+        return argument.hasPrefix("--mock-now-playing=") ? String(argument.dropFirst(19)) : nil
+    }.first
+
+    private func startMock(_ path: String) {
+        let file = path.isEmpty ? nil : URL(fileURLWithPath: path)
+        let title = file?.deletingPathExtension().lastPathComponent ?? "Night Ferry"
+        song = TVHandoff.Song(entry: "mock", title: title, artist: file == nil ? "Fen Ashby" : "", album: file == nil ? "Harbour Lights" : "",
+                              duration: 0, ext: file?.pathExtension)
+        cover = Self.mockCover()
+        macName = "MacBook Pro"
+        wantsPlaying = true
+        phase = .loading
+        load = Task { [weak self] in
+            let url: URL
+            if let file {
+                url = file
+            } else {
+                guard let made = await Task.detached(priority: .userInitiated, operation: { TVMockSong.make() }).value else { return }
+                url = made
+            }
+            await self?.start(url)
+        }
     }
 
     /// A muted cover for the mock: dusk over a sea, with a low sun.
@@ -363,11 +417,51 @@ final class TVPlayer {
             MPMediaItemPropertyAlbumTitle: song.album,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentPosition,
-            MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: playing ? speed : 0.0,
         ]
         if let cover {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cover.size) { _ in cover }
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+}
+
+/// A download with its progress, which the async download of URLSession doesn't report.
+enum TVDownload {
+    private final class Box: @unchecked Sendable {
+        var task: URLSessionDownloadTask?
+        var observation: NSKeyValueObservation?
+    }
+
+    /// The downloaded file, in the temporary folder. `progress` gets the part that arrived, on the main actor.
+    static func file(for request: URLRequest, progress: @escaping @MainActor (Double) -> Void) async throws -> URL {
+        let box = Box()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
+                let task = URLSession.shared.downloadTask(with: request) { temporary, response, error in
+                    box.observation = nil
+                    if let error { return continuation.resume(throwing: error) }
+                    guard let temporary, (response as? HTTPURLResponse)?.statusCode == 200 else {
+                        return continuation.resume(throwing: URLError(.badServerResponse))
+                    }
+                    // The system removes the temporary file once this block returns.
+                    let kept = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                    do {
+                        try FileManager.default.moveItem(at: temporary, to: kept)
+                        continuation.resume(returning: kept)
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+                box.task = task
+                box.observation = task.progress.observe(\.fractionCompleted) { value, _ in
+                    let fraction = value.fractionCompleted
+                    Task { @MainActor in progress(fraction) }
+                }
+                task.resume()
+            }
+        } onCancel: {
+            box.task?.cancel()
+        }
     }
 }

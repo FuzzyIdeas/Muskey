@@ -362,6 +362,19 @@ targets:
       # The record of the player face, which Now Playing turns on the TV.
       - path: App/UI/Player/RecordDisc.swift
         group: TV/Shared
+      # The iPhone's engine, which plays the song with its key, tempo, loop and instruments, and the stems files.
+      - path: Engine/ios_engine.cpp
+        group: TV/Shared
+        compilerFlags: "-O3 -DNDEBUG"
+      - path: ../vendor/rubberband/single/RubberBandSingle.cpp
+        group: TV/Shared
+        compilerFlags: "-O3 -DNDEBUG -w"
+      - path: Engine/SongBuffer.swift
+        group: TV/Shared
+      - path: Engine/StemsCacheFile.swift
+        group: TV/Shared
+      - path: App/Model/Stem.swift
+        group: TV/Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lowtechguys.Muskey
@@ -369,6 +382,15 @@ targets:
         INFOPLIST_FILE: TV/Info.plist
         TARGETED_DEVICE_FAMILY: "3"
         SDKROOT: appletvos
+        SWIFT_OBJC_BRIDGING_HEADER: TV/MuskeyTV-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/../vendor/rubberband
+    preBuildScripts:
+      - name: Vendor
+        script: "\"$SRCROOT/Scripts/vendor.sh\" --rubberband"
+        basedOnDependencyAnalysis: false
+    dependencies:
+      - sdk: Accelerate.framework
 
   MuskeyTests:
     type: bundle.unit-test

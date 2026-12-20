@@ -136,7 +136,9 @@ struct TVStatusLine: View {
         switch player.phase {
         case .waiting: return nil
         case .connecting: return ("Connecting to \(mac)", false)
-        case .loading: return ("Loading", false)
+        case .loading:
+            guard let loaded = player.loaded, loaded < 1 else { return ("Loading", false) }
+            return ("Loading \(Int((loaded * 100).rounded(.down)))%", false)
         case .ready: return player.paused && !player.ended ? ("Paused", false) : nil
         case .failed(.macUnreachable): return ("\(mac) not reachable", true)
         case .failed(.unplayable): return ("Couldn't play the song", true)
