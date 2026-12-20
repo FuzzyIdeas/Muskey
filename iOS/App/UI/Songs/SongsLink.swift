@@ -513,14 +513,16 @@ private struct SongsLinkListHeader: View {
         }
     }
 
-    /// The forms of the count, from the longest to the shortest: `6 songs · 24 minutes`, `6 songs · 24m`, `6 songs`
-    /// and a note with `6`.
-    private enum CountForm: CaseIterable { case full, shortLength, songs, note }
+    /// The forms of the count, from the longest to the shortest: `6 songs · 2 unavailable · 24 minutes`,
+    /// `6 songs · 2 unavailable · 24m`, `6 songs · 2 unavailable`, `6 songs` and a note with `6`.
+    private enum CountForm: CaseIterable { case full, shortLength, songsUnavailable, songs, note }
 
     /// The artist, with the count of songs and the length on its right on the same line. The count gets shorter, one
     /// form at a time, until the whole artist fits, and the artist is cut only beside the shortest form.
     @ViewBuilder private var subline: some View {
-        let forms = CountForm.allCases.filter { length != nil || ($0 != .full && $0 != .shortLength) }
+        let forms = CountForm.allCases.filter {
+            (length != nil || ($0 != .full && $0 != .shortLength)) && (unavailable != nil || $0 != .songsUnavailable)
+        }
         if let artist = details.artist, !artist.isEmpty {
             ViewThatFits(in: .horizontal) {
                 ForEach(forms, id: \.self) { form in
@@ -552,8 +554,9 @@ private struct SongsLinkListHeader: View {
     @ViewBuilder private func countText(_ form: CountForm) -> some View {
         Group {
             switch form {
-            case .full: Text([count, length].compactMap { $0 }.joined(separator: " · "))
-            case .shortLength: Text([count, shortLength].compactMap { $0 }.joined(separator: " · "))
+            case .full: Text([count, unavailable, length].compactMap { $0 }.joined(separator: " · "))
+            case .shortLength: Text([count, unavailable, shortLength].compactMap { $0 }.joined(separator: " · "))
+            case .songsUnavailable: Text([count, unavailable].compactMap { $0 }.joined(separator: " · "))
             case .songs: Text(count)
             case .note:
                 HStack(spacing: 3) {
@@ -567,15 +570,21 @@ private struct SongsLinkListHeader: View {
         .foregroundStyle(Theme.muted.opacity(0.7))
         .lineLimit(1)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([count, length].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([count, unavailable, length].compactMap { $0 }.joined(separator: ", "))
         .accessibilityIdentifier("link-count")
     }
 
     /// `6`, or `100 of 150` when the site lists only part of the list.
     private var countNumber: String {
-        let listed = details.entries?.count ?? 0
-        let total = max(details.count ?? listed, listed)
-        return total > listed ? "\(spacedCount(listed)) of \(spacedCount(total))" : spacedCount(listed)
+        let songs = details.songCounts
+        return songs.playable > songs.listed ? "\(spacedCount(songs.listed)) of \(spacedCount(songs.playable))" : spacedCount(songs.listed)
+    }
+
+    /// `8 unavailable` for the songs that the site lists and that can't be played, like the videos of a YouTube
+    /// playlist that were taken down. Nil when every song can be played.
+    private var unavailable: String? {
+        let count = details.songCounts.unavailable
+        return count > 0 ? "\(spacedCount(count)) unavailable" : nil
     }
 
     /// The title at 21 points, smaller down to 16 to stay on one line, and on two lines at 16 when even that is too wide.
@@ -602,7 +611,7 @@ private struct SongsLinkListHeader: View {
     /// list.
     private var minutes: Int? {
         let entries = details.entries ?? []
-        guard !entries.isEmpty, (details.count ?? entries.count) <= entries.count else { return nil }
+        guard !entries.isEmpty, details.songCounts.playable <= entries.count else { return nil }
         let durations = entries.compactMap(\.duration)
         guard durations.count == entries.count else { return nil }
         return Int((durations.reduce(0, +) / 60).rounded())
@@ -708,12 +717,12 @@ private struct SongsLinkListHeader: View {
         }
     }
 
-    /// `13 songs`, or `100 of 150 songs` when the site lists only part of the list.
+    /// `13 songs`, or `100 of 150 songs` when the site lists only part of the list. The songs that can't be played
+    /// aren't counted.
     private var count: String {
-        let listed = details.entries?.count ?? 0
-        let total = max(details.count ?? listed, listed)
-        if total > listed { return "\(spacedCount(listed)) of \(spacedCount(total)) songs" }
-        return listed == 1 ? "1 song" : "\(spacedCount(listed)) songs"
+        let songs = details.songCounts
+        if songs.playable > songs.listed { return "\(spacedCount(songs.listed)) of \(spacedCount(songs.playable)) songs" }
+        return songs.listed == 1 ? "1 song" : "\(spacedCount(songs.listed)) songs"
     }
 }
 

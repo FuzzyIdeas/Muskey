@@ -117,7 +117,10 @@ enum YTDLPParse {
             return MacWire.LinkDetails(kind: .song, site: site, title: title, artist: named.artist, duration: page.duration,
                                        cover: cover(page.thumbnails, fallback: page.thumbnail), link: page.webpageURL ?? link)
         }
-        let songs: [MacWire.LinkDetails.Entry] = entries.prefix(maxEntries).compactMap { entry in
+        let read = entries.prefix(maxEntries)
+        // YouTube gives the videos that were taken down no title, or a title like `[Private video]`.
+        let unavailable = read.count { entry in entry.title.map(hidden) ?? true }
+        let songs: [MacWire.LinkDetails.Entry] = read.compactMap { entry in
             guard let url = entry.url ?? entry.webpageURL, url.hasPrefix("https://") || url.hasPrefix("http://"),
                   let raw = entry.title, !hidden(raw) else { return nil }
             let named = song(entry)
@@ -134,7 +137,8 @@ enum YTDLPParse {
         let artists = Set(songs.compactMap(\.artist))
         return MacWire.LinkDetails(kind: .list, site: site, title: title, artist: owner ?? (artists.count == 1 ? artists.first : nil),
                                    cover: cover(page.thumbnails, fallback: page.thumbnail) ?? songs.first?.cover,
-                                   count: max(page.playlistCount ?? songs.count, songs.count), entries: songs)
+                                   count: max(page.playlistCount ?? songs.count + unavailable, songs.count),
+                                   unavailable: unavailable > 0 ? unavailable : nil, entries: songs)
     }
 
     /// YouTube Music's search for albums, which yt-dlp reads as a list of the albums' links.

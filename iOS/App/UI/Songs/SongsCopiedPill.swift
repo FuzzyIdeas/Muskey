@@ -104,7 +104,8 @@ struct SongsCopiedPill: View {
             return parts.joined(separator: " · ")
         }
         if let artist = details.artist, !artist.isEmpty { parts.append(artist) }
-        if wide, details.kind == .list, let count = details.count ?? details.entries?.count {
+        // The songs that can be played, without the ones that the site took down.
+        if wide, details.kind == .list, case let count = details.songCounts.playable, count > 0 {
             parts.append(count == 1 ? "1 song" : "\(spacedCount(count)) songs")
         }
         return parts.joined(separator: " · ")

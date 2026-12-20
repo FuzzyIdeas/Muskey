@@ -38,6 +38,9 @@ struct LinkDetails: Codable, Equatable {
     var uri: String?
     /// For a list: how many songs the site says it holds, which can be more than `entries` lists.
     var count: Int?
+    /// For a list: how many of the songs that were read can't be played, like the videos of a YouTube playlist that
+    /// were taken down or made private. `count` includes them, and `entries` leaves them out. Nil when there are none.
+    var unavailable: Int?
     var entries: [Entry]?
     /// For a list: an album or a playlist that Add Album takes, which `/api/album` downloads into the synced folder.
     var album: Bool?
@@ -107,7 +110,10 @@ enum LinkParse {
             return LinkDetails(kind: .song, site: site, title: title, artist: named.artist, duration: page.duration,
                                cover: cover(page.thumbnails, fallback: page.thumbnail), link: page.webpage_url ?? link)
         }
-        let songs: [LinkDetails.Entry] = entries.prefix(maxEntries).compactMap { entry in
+        let read = entries.prefix(maxEntries)
+        // YouTube gives the videos that were taken down no title, or a title like `[Private video]`.
+        let unavailable = read.count { entry in entry.title.map(hidden) ?? true }
+        let songs: [LinkDetails.Entry] = read.compactMap { entry in
             guard let url = entry.url ?? entry.webpage_url, url.hasPrefix("https://") || url.hasPrefix("http://"),
                   let raw = entry.title, !hidden(raw) else { return nil }
             let named = LinkDownload.PageInfo(title: raw, track: entry.track, artist: entry.artist, album: nil, uploader: entry.uploader,
@@ -122,7 +128,8 @@ enum LinkParse {
         let owner = (page.uploader ?? page.channel).map(LinkDownload.PageInfo.channelName).flatMap { $0.isEmpty ? nil : $0 }
         return LinkDetails(kind: .list, site: site, title: title, artist: owner ?? sharedArtist(songs),
                            cover: cover(page.thumbnails, fallback: page.thumbnail) ?? songs.first?.cover,
-                           count: max(page.playlist_count ?? songs.count, songs.count), entries: songs)
+                           count: max(page.playlist_count ?? songs.count + unavailable, songs.count), unavailable: unavailable > 0 ? unavailable : nil,
+                           entries: songs)
     }
 
     /// YouTube lists private and deleted videos of a playlist by these titles, and they can't be played.

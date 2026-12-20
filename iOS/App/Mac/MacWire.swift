@@ -175,7 +175,19 @@ enum MacWire {
         var uri: String?
         /// How many songs the site says the list holds, which can be more than `entries`.
         var count: Int?
+        /// How many of the songs that were read can't be played, like the videos of a YouTube playlist that were taken
+        /// down or made private. `count` includes them, and `entries` leaves them out. Nil when there are none, and in
+        /// the answer of an older Mac.
+        var unavailable: Int?
         var entries: [Entry]?
+
+        /// The songs of a list: the ones listed, the ones that the site holds that can be played, which is more than
+        /// the listed ones when only the first part of a long list was read, and the ones that can't be played.
+        var songCounts: (listed: Int, playable: Int, unavailable: Int) {
+            let listed = entries?.count ?? 0
+            let unavailable = max(0, unavailable ?? 0)
+            return (listed, max((count ?? listed) - unavailable, listed), unavailable)
+        }
 
         /// The song itself as an entry, for a song link.
         var song: Entry? {

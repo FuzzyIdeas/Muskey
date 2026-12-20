@@ -31,12 +31,15 @@ enum MockLinks {
             : text.contains("longname") ? "Everything We Left Behind at the Harbour"
             : text.contains("midname") ? "Songs for the Long Way Home" : "Night Drive"
         // A link with `partial` in it gives a list of 150 songs, of which the site lists only the first ones, and
-        // `midartist` and `longartist` give artists that leave less room for the count beside them.
+        // `midartist` and `longartist` give artists that leave less room for the count beside them. A link with
+        // `unavailable` in it gives a list with 3 more videos that were taken down, which the count names.
         let artist = text.contains("longartist") ? "The Lantern Society Orchestra and Friends"
             : text.contains("midartist") ? "The Lantern Society Orchestra" : "Coastal Radio"
+        let unavailable = text.contains("unavailable") ? 3 : 0
         return MacWire.LinkDetails(kind: .list, site: site, title: title, artist: artist, cover: cover("Night Drive"),
-                                   uri: spotify ? "spotify:playlist:mock" : nil, count: text.contains("partial") ? 150 : entries.count,
-                                   entries: entries)
+                                   uri: spotify ? "spotify:playlist:mock" : nil,
+                                   count: (text.contains("partial") ? 150 : entries.count) + unavailable,
+                                   unavailable: unavailable > 0 ? unavailable : nil, entries: entries)
     }
 
     /// Ada Vale's Open Water as YouTube Music has it, with the four songs that `--shelves` downloaded one at a time.

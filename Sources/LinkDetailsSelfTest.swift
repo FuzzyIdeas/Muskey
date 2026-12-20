@@ -41,15 +41,21 @@ enum LinkDetailsSelfTest {
         let playlist = LinkParse.ytdlp(Data(Samples.playlist.utf8), link: "https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI")
         let songs = playlist?.entries ?? []
         report(playlist?.kind == .list && playlist?.title == "Popular Music Videos" && playlist?.artist == "Music" && playlist?.count == 182
-            && songs.count == 2 && playlist?.cover == "https://i.ytimg.com/vi/fOT0BUpITw8/hqdefault.jpg?w=336",
+            && playlist?.unavailable == 1 && songs.count == 2 && playlist?.cover == "https://i.ytimg.com/vi/fOT0BUpITw8/hqdefault.jpg?w=336",
             "link playlist    \(describe(playlist))")
         // `Title - Artist` on the artist's channel, and `Artist - Title ( Video Lyric )`.
         report(songs.first?.title == "BELLAKEO" && songs.first?.artist == "Peso Pluma, Anitta" && songs.first?.duration == 235
             && songs.first?.link == "https://www.youtube.com/watch?v=fOT0BUpITw8" && songs.last?.title == "FN8" && songs.last?.artist == "Arcángel",
             "link entries     \(songs.map { "\($0.artist ?? "") / \($0.title)" })")
 
+        // Videos taken down for a copyright claim have no title, and private or deleted ones have a title in brackets.
+        let takenDown = LinkParse.ytdlp(Data(Samples.takenDown.utf8), link: "https://www.youtube.com/playlist?list=PLtakendown")
+        report(takenDown?.count == 5 && takenDown?.unavailable == 3 && takenDown?.entries?.map(\.title) == ["Colind", "Steaua sus răsare"],
+               "link unavailable \(describe(takenDown)), count \(takenDown?.count ?? 0), unavailable \(takenDown?.unavailable ?? 0)")
+
         let album = LinkParse.ytdlp(Data(Samples.musicAlbum.utf8), link: "https://music.youtube.com/browse/MPREb_K8qWMWVqXGi")
         report(album?.site == "YouTube Music" && album?.title == "Random Access Memories" && album?.artist == "Daft Punk" && album?.count == 13
+            && album?.unavailable == nil
             && album?.cover == "https://i9.ytimg.com/s_p/OLAK5uy_kNhM2yaBTOVwrcZJepB1C9P3-n5_Sfy5c/sddefault.jpg",
             "link music album \(describe(album))")
 
@@ -123,6 +129,19 @@ enum LinkDetailsSelfTest {
            "title":"Arcángel - FN8 ( Video Lyric )","duration":650,"channel":"Arcangel","uploader":"Arcangel",
            "thumbnails":[{"url":"https://i.ytimg.com/vi/NFvDHYMzj9U/hqdefault.jpg?w=336","width":336,"height":188}]},
           {"_type":"url","ie_key":"Youtube","id":"x","url":"https://www.youtube.com/watch?v=x","title":"[Private video]","duration":null}]}
+        """#
+
+        static let takenDown = #"""
+        {"_type":"playlist","id":"PLtakendown","title":"A venit crăciunul","uploader":"Colinde","channel":"Colinde","playlist_count":5,
+         "webpage_url":"https://www.youtube.com/playlist?list=PLtakendown","extractor_key":"YoutubeTab",
+         "entries":[
+          {"_type":"url","ie_key":"Youtube","id":"a1","url":"https://www.youtube.com/watch?v=a1","title":"Colind","duration":180,
+           "channel":"Colinde","uploader":"Colinde"},
+          {"_type":"url","ie_key":"Youtube","id":"a2","url":"https://www.youtube.com/watch?v=a2","title":null,"duration":null},
+          {"_type":"url","ie_key":"Youtube","id":"a3","url":"https://www.youtube.com/watch?v=a3","title":"[Private video]","duration":null},
+          {"_type":"url","ie_key":"Youtube","id":"a4","url":"https://www.youtube.com/watch?v=a4","title":"Steaua sus răsare","duration":200,
+           "channel":"Colinde","uploader":"Colinde"},
+          {"_type":"url","ie_key":"Youtube","id":"a5","url":"https://www.youtube.com/watch?v=a5","title":"[Deleted video]","duration":null}]}
         """#
 
         static let musicAlbum = #"""

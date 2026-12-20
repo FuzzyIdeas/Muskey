@@ -7333,19 +7333,25 @@
         head.id = "link-head";
         const names = songTexts(details.title, details.artist);
         const listed = details.entries.length;
-        const total = Math.max(details.count || listed, listed);
-        const count = total > listed ? `${spaced(listed)} of ${spaced(total)} songs` : listed === 1 ? "1 song" : `${spaced(listed)} songs`;
+        // The songs that the site lists and that can't be played, like the videos of a YouTube playlist that were taken
+        // down, are left out of the count and named after it.
+        const unavailableCount = Math.max(0, details.unavailable || 0);
+        const playable = Math.max((details.count || listed) - unavailableCount, listed);
+        const count = playable > listed ? `${spaced(listed)} of ${spaced(playable)} songs` : listed === 1 ? "1 song" : `${spaced(listed)} songs`;
+        const unavailable = unavailableCount > 0 && `${spaced(unavailableCount)} unavailable`;
         // The count of songs and the length go on the artist's line, on its right, in the longest form that leaves the
         // whole artist showing.
-        const minutes = listMinutes(details.entries, total);
+        const minutes = listMinutes(details.entries, playable);
         const info = document.createElement("span");
         info.className = "link-info";
         info.id = "link-count";
-        info.setAttribute("aria-label", [count, minutes != null && lengthText(minutes)].filter(Boolean).join(", "));
-        const number = total > listed ? `${spaced(listed)} of ${spaced(total)}` : spaced(listed);
+        info.setAttribute("aria-label", [count, unavailable, minutes != null && lengthText(minutes)].filter(Boolean).join(", "));
+        const number = playable > listed ? `${spaced(listed)} of ${spaced(playable)}` : spaced(listed);
+        const joined = (...parts) => parts.filter(Boolean).join(" · ");
         info.forms = [
-            minutes != null && `${count} · ${lengthText(minutes)}`,
-            minutes != null && `${count} · ${shortLength(minutes)}`,
+            minutes != null && joined(count, unavailable, lengthText(minutes)),
+            minutes != null && joined(count, unavailable, shortLength(minutes)),
+            unavailable && joined(count, unavailable),
             count,
             () => [icon("music.note"), number],
         ].filter(Boolean);
@@ -7410,8 +7416,9 @@
         titleFit.observe(sub);
     }
 
-    /** The count beside the artist in its longest form that leaves the artist whole: `6 songs · 24 minutes`, then
-     * `6 songs · 24m`, `6 songs`, and a note with `6`, beside which the artist is cut. */
+    /** The count beside the artist in its longest form that leaves the artist whole: `6 songs · 2 unavailable ·
+     * 24 minutes`, then `6 songs · 2 unavailable · 24m`, `6 songs · 2 unavailable`, `6 songs`, and a note with `6`,
+     * beside which the artist is cut. */
     function fitCount(sub) {
         const artist = sub.querySelector(".song-artist");
         const info = sub.querySelector(".link-info");
