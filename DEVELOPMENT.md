@@ -335,6 +335,20 @@ While the song view shows, the page asks for the state with `view=song`, and Mus
 
 The page reports what goes wrong on the phone to `/api/log`, which writes it into Muskey's log as `remote page:` lines (at most 30 a minute), and every 10 seconds while it listens, the seconds of audio received, their peak level and how far ahead the phone plays.
 
+#### Apple TV
+
+Muskey for Apple TV plays a song that an iPhone or iPad hands to it, from the Mac that has the song, and the iPhone stays its remote. The Output menu of the iPhone's Now Playing lists the Apple TVs that the current Mac is paired with (`GET /api/tv`), for a song of the Mac's folders and for a song of the iPhone's Muskey folder that the Mac lists too. The web remote has no TV in its Output menu, since a page can't reach a TV on the network.
+
+When a TV is picked and isn't connected yet, the iPhone asks the Mac to open Muskey on it (`POST /api/tv/open`, through the Companion protocol), since no public API on an iPhone opens an app on a TV. While Muskey runs on the TV, it advertises `_muskey-tv._tcp` on the network. The iPhone looks for that service while the Mac opens the app, and gives up after 12 seconds with a red pill on Now Playing.
+
+The iPhone and the TV send each other one JSON message on each line (`TVHandoff`):
+
+- A play carries the Mac (its id, name, addresses, port, pairing key, and the address that the iPhone reached it at last), the Mac's id of the song with its tags, length and cover, and the moment and whether it plays. The TV keeps the Mac in its Keychain, asks the Mac's addresses for `/api/hello`, and streams `/api/file` with AVPlayer, with the pairing key in the web remote's cookie. A file that AVPlayer can't stream is downloaded whole first.
+- Play, pause, seek and stop are sent from the iPhone to the TV. Stop is sent when the output moves back to the iPhone or the Mac, and the TV waits for an iPhone again.
+- A report is sent from the TV to the iPhone every second and after each change: the song, whether it is heard, the position, whether it is loading, whether it ended and what failed. The iPhone's player face reads it the same way as the state of a Mac that plays the song, and plays the next song when the report says that the song ended.
+
+The key, the tempo and the instruments don't change on the TV. A connection that ends while the iPhone was in the background is opened again without the Mac, and the iPhone sends the play again when the TV plays another song.
+
 #### App Store link
 
 At launch and then once a day, Muskey asks the App Store's lookup (`itunes.apple.com/lookup?bundleId=com.lowtechguys.Muskey`) whether it lists Muskey for iPhone and iPad. The request carries no cookies and nothing about the person. While the App Store lists the app, Settings > Remote shows **View in App Store**, the web remote's page carries Safari's Smart App Banner (the `apple-itunes-app` meta tag), and the web remote's Settings show **Muskey on the App Store**, except on Android. An answer without the app removes all three. After a failed lookup, Muskey keeps the last answer and asks again at the next launch or a day later.
