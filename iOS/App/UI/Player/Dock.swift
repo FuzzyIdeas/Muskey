@@ -257,7 +257,8 @@ struct Transport: View {
     }
 }
 
-/// A round honey button with a glyph, like Play in the dock. Busy while a Mac's song is copied before it can play.
+/// A round honey button with a glyph, like Play in the dock, which acts as the finger lands. Busy while a Mac's song is
+/// copied before it can play.
 struct HoneyOrbButton: View {
     let systemImage: String
     let label: String
@@ -267,14 +268,13 @@ struct HoneyOrbButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        PressButton(style: OrbStyle(color: Color(Theme.honey), busy: busy), action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: (size * 22 / 56).rounded(), weight: .bold))
                 .foregroundStyle(Color(Theme.honeyInk))
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: size, height: size)
         }
-        .buttonStyle(OrbStyle(color: Color(Theme.honey), busy: busy))
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
     }

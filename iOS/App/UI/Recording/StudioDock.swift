@@ -579,7 +579,7 @@ private struct DockButtons: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button { state.record() } label: {
+            PressButton(style: PressStyle()) { state.record() } label: {
                 ZStack {
                     Circle().fill(Theme.failed)
                     if recording {
@@ -602,7 +602,6 @@ private struct DockButtons: View {
                 .animation(.snappy(duration: 0.2), value: recording)
                 .contentShape(.circle)
             }
-            .buttonStyle(PressStyle())
             .accessibilityLabel(recording ? "Pause" : "Record")
             .accessibilityIdentifier("rec-record")
             ZStack {
@@ -632,7 +631,7 @@ private struct DockRoundButton: View {
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        Button(action: action) {
+        PressButton(style: PressStyle(), action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: 19, weight: .bold))
                 .foregroundStyle(ink)
@@ -642,7 +641,6 @@ private struct DockRoundButton: View {
                 .opacity(isEnabled ? 1 : 0.4)
                 .contentShape(.circle)
         }
-        .buttonStyle(PressStyle())
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
     }

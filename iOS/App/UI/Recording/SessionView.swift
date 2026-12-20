@@ -1158,7 +1158,7 @@ private struct SessionBottomRow: View {
                     .fixedSize()
             }
             .accessibilityIdentifier("session-time")
-            Button {
+            PressButton(style: PressStyle()) {
                 state.togglePlay()
             } label: {
                 Image(systemName: studio.state == .playing ? "pause.fill" : "play.fill")
@@ -1168,7 +1168,6 @@ private struct SessionBottomRow: View {
                     .background(Color(Theme.honey), in: .circle)
                     .contentShape(.circle)
             }
-            .buttonStyle(.plain)
             .accessibilityLabel(studio.state == .playing ? "Pause" : "Play")
             .accessibilityIdentifier("session-play")
         }

@@ -8,8 +8,9 @@ import SwiftUI
 /// title alone. A finger on any of its buttons brings it up at once, and it fades back 3 seconds after the last finger
 /// lifts (`PlayerUI.keyRowAwake`). VoiceOver always gets the full row.
 ///
-/// A tap on Key down or Key up steps a semitone and a hold an octave, as ↓ and ↑ do on the Mac. A double tap on the key
-/// sets the song back to its key, and a long press on it turns Lock key on or off. The key's menu opens with a long
+/// A tap on Key down or Key up steps a semitone and a hold an octave, as ↓ and ↑ do on the Mac. The semitone comes as
+/// the finger lands (`PressButton`), and a hold turns it into the octave. A double tap on the key sets the song back to
+/// its key, as the second tap lands, and a long press on it turns Lock key on or off. The key's menu opens with a long
 /// press on the ring.
 struct KeyStepRow: View {
     @Environment(AppModel.self) private var model
@@ -20,6 +21,9 @@ struct KeyStepRow: View {
     /// Faint and smaller while no finger is on it. Off under the lyrics, where the row is for singing along, and in the
     /// tour, where the row is what the card shows.
     var quiet = true
+    /// The shift before the semitone that the last press of Key down or Key up stepped, which a hold of that press
+    /// turns into an octave from.
+    @State private var pressedFrom: Int?
 
     var body: some View {
         let player = model.player
@@ -30,12 +34,12 @@ struct KeyStepRow: View {
         HStack(spacing: 0) {
             Group {
                 seconds("gobackward.30", label: "Back 30 seconds", identifier: "back30", by: -30)
-                SingButton(systemImage: "minus", label: "Key down", identifier: "keyDown", touched: touched, hold: { octave(-1) }) { step(-1) }
+                SingButton(systemImage: "minus", label: "Key down", identifier: "keyDown", touched: touched, hold: { held(-1) }) { step(-1) }
                     .disabled(none || player.semitones <= -12)
                     .accessibilityAction(named: "Octave down") { octave(-1) }
                 KeyCircle(ui: ui, touched: touched)
                     .disabled(none)
-                SingButton(systemImage: "plus", label: "Key up", identifier: "keyUp", touched: touched, hold: { octave(1) }) { step(1) }
+                SingButton(systemImage: "plus", label: "Key up", identifier: "keyUp", touched: touched, hold: { held(1) }) { step(1) }
                     .disabled(none || player.semitones >= 12)
                     .accessibilityAction(named: "Octave up") { octave(1) }
                 seconds("goforward.30", label: "Forward 30 seconds", identifier: "forward30", by: 30)
@@ -68,7 +72,24 @@ struct KeyStepRow: View {
 
     private func step(_ semitones: Int) {
         let player = model.player
+        pressedFrom = player.semitones
         player.setSemitones(player.semitones + semitones)
+    }
+
+    /// A hold of Key down or Key up: the semitone that its press stepped becomes an octave from the key before it. When
+    /// that octave would pass an octave from the song's key, the key goes back to where the press found it and the button
+    /// shakes.
+    private func held(_ direction: Int) -> Bool {
+        let player = model.player
+        guard let from = pressedFrom else { return octave(direction) }
+        pressedFrom = nil
+        let target = from + 12 * direction
+        guard player.song != nil, abs(target) <= 12 else {
+            player.setSemitones(from)
+            return false
+        }
+        player.setSemitones(target)
+        return true
     }
 
     /// An octave up or down, while the key stays within an octave of the song's key. Past that, the button shakes.
@@ -83,11 +104,18 @@ struct KeyStepRow: View {
 /// The key that plays, in a circle as large as the buttons beside it, with the shift raised beside the key's name once
 /// it changed and a lock on its edge while Lock key is on. It isn't a button, since a single tap does nothing: a double
 /// tap sets the song back to its key, and a long press turns Lock key on or off.
+///
+/// The double tap acts as the second finger lands, not when it lifts, so it reads its own touches: a quick touch that
+/// stays still and lifts within 0.3 seconds is a tap, and a touch that lands within 0.35 seconds of a tap's lift resets.
 private struct KeyCircle: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
     let touched: (Bool) -> Void
-    @GestureState private var pressing = false
+    @GestureState private var down = false
+    /// When the finger that is down landed.
+    @State private var landedAt: Date?
+    /// When the last tap lifted, which the next touch counts from as the second tap.
+    @State private var tappedAt = Date.distantPast
     /// When a long press last turned Lock key on or off. The double tap is ignored for a moment after it, since the
     /// lift of the long press and a quick tap after it can read as two taps.
     @State private var heldAt = Date.distantPast
@@ -99,19 +127,34 @@ private struct KeyCircle: View {
         let heard = player.originalKey.map { KeySpelling.heard($0, shift: player.semitones, relative: ui.relative) }
         KeyCircleFace(heard: heard, semitones: player.semitones, changed: changed, locked: player.keepKey, waiting: player.keyPending)
             .contentShape(.circle)
-            .pressLook(pressing)
+            .pressLook(down)
             .shake(shakes)
-            .onTapGesture(count: 2) {
-                guard Date.now.timeIntervalSince(heldAt) > 1 else { return }
-                reset()
-            }
+            .simultaneousGesture(DragGesture(minimumDistance: 0)
+                .updating($down) { _, down, _ in down = true }
+                .onChanged { _ in
+                    guard landedAt == nil else { return }
+                    landedAt = .now
+                    if Date.now.timeIntervalSince(tappedAt) < 0.35, Date.now.timeIntervalSince(heldAt) > 1 {
+                        tappedAt = .distantPast
+                        reset()
+                    }
+                }
+                .onEnded { value in
+                    let quick = landedAt.map { Date.now.timeIntervalSince($0) < 0.3 } ?? false
+                    let still = hypot(value.translation.width, value.translation.height) < 12
+                    tappedAt = quick && still ? .now : .distantPast
+                    landedAt = nil
+                })
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.45)
-                .updating($pressing) { now, pressing, _ in pressing = now }
                 .onEnded { _ in
                     heldAt = .now
                     toggleLock()
                 })
-            .onChange(of: pressing) { _, now in touched(now) }
+            .onChange(of: down) { _, now in
+                // A touch that the system took back never ends the drag, so the next one starts clean.
+                if !now { landedAt = nil }
+                touched(now)
+            }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Key")
             .accessibilityValue(spokenValue(heard: heard, player: player))
@@ -150,28 +193,21 @@ private struct KeyCircle: View {
     }
 }
 
-/// A button of the key row: large and round, easy to hit without looking while singing.
+/// A button of the key row: large and round, easy to hit without looking while singing. It acts as the finger lands.
 private struct SingButton: View {
     let systemImage: String
     let label: String
     let identifier: String
     /// A finger went down on the button, or lifted from it, which wakes the faint row.
     let touched: (Bool) -> Void
-    /// What a hold does instead of the tap, which says whether it did anything.
+    /// What a hold does after the press acted, which says whether it did anything.
     var hold: (() -> Bool)?
     let action: () -> Void
     @Environment(\.isEnabled) private var enabled
-    /// The touch was held, so its end doesn't tap. A new touch clears it, also after a hold that ended off the button.
-    @State private var held = false
-    @GestureState private var pressing = false
     @State private var shake = 0
 
     var body: some View {
-        Button {
-            guard !held else {
-                held = false
-                return
-            }
+        PressButton(style: PressStyle(), touched: touched) {
             action()
             Haptics.tick()
         } label: {
@@ -179,27 +215,12 @@ private struct SingButton: View {
                 .contentShape(.circle)
                 .shake(shake)
         }
-        .buttonStyle(TouchStyle(touched: touched))
-        .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).updating($pressing) { now, pressing, _ in pressing = now }
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.45)
             .onEnded { _ in
                 guard let hold else { return }
-                held = true
                 if hold() { Haptics.flip() } else { shake += 1 }
             })
-        .onChange(of: pressing) { _, now in if now { held = false } }
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
-    }
-}
-
-/// `PressStyle`'s look, which also says when a finger goes down on the button and when it lifts. The button's own
-/// press lasts until the lift, also through a hold, where the long press beside it ends as soon as it is recognised.
-private struct TouchStyle: ButtonStyle {
-    let touched: (Bool) -> Void
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .pressLook(configuration.isPressed)
-            .onChange(of: configuration.isPressed) { _, now in touched(now) }
     }
 }

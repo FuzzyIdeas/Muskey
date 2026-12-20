@@ -801,7 +801,8 @@ private struct ClockMarkButton: View {
 
     var body: some View {
         let enabled = state.canMark
-        Button { state.mark() } label: {
+        // The mark lands where the finger lands.
+        PressButton(style: PressStyle()) { state.mark() } label: {
             Image(systemName: "flag.fill")
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(Theme.ink)
@@ -809,7 +810,6 @@ private struct ClockMarkButton: View {
                 .frame(width: 44, height: 44, alignment: .trailing)
                 .contentShape(.rect)
         }
-        .buttonStyle(PressStyle())
         .disabled(!enabled)
         .accessibilityLabel("Mark")
         .accessibilityIdentifier("rec-mark")

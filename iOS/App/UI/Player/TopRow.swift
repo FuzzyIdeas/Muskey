@@ -201,7 +201,7 @@ struct GlassRoundButton<Badge: View>: View {
     }
 
     var body: some View {
-        Button(action: action) {
+        PressButton(style: BareStyle(), action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(glyph)
@@ -209,7 +209,6 @@ struct GlassRoundButton<Badge: View>: View {
                 .overlay { badge }
                 .contentShape(.circle)
         }
-        .buttonStyle(.plain)
         .faceGlass(tint.map { .regular.tint($0).interactive() } ?? .regular.interactive(), in: .circle, tint: tint)
         .accessibilityLabel(label)
     }

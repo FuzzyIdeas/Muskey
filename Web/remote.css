@@ -1003,7 +1003,7 @@ html:not([data-song-title="below"]) .wheel { --disc: min(86cqw, calc(100cqh - 80
 .key-circle.changed { background: var(--honey-tint); color: var(--honey-text); }
 /* The key's name stays in the middle of the circle, and the shift hangs off its top right like an exponent. */
 .key-face { position: relative; font-size: 18px; font-weight: 750; line-height: 1.2; }
-.key-face .raised { position: absolute; left: calc(100% + 1px); top: 0; font-size: 0.61em; font-weight: 850; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.key-face .raised { position: absolute; left: calc(100% + 1px); top: 0; font-size: max(7px, 0.61em); font-weight: 850; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .key-lock { position: absolute; top: -2px; right: -2px; display: none; place-items: center; width: 18px; height: 18px; border-radius: 50%; corner-shape: round; background: linear-gradient(var(--red-tint), var(--red-tint)), var(--bg); color: var(--red-text); }
 .key-lock .icon { width: 8px; height: 8px; }
 .key-circle.locked .key-lock { display: grid; }

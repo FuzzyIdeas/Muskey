@@ -3070,39 +3070,40 @@
         circle.classList.toggle("locked", keeps.keepKey);
         const heard = key ? heardOf(key, shift, relative) : null;
         const raised = Boolean(heard) && shift !== 0;
-        // A long name with a long shift ("C♯m" and "−12") is smaller, so the shift fits inside the circle.
-        const length = heard ? tonic(heard).length + (heard.minor ? 1 : 0) + (raised ? shown(shift).length : 0) : 0;
         const face = $("key-face");
-        face.style.fontSize = `${length <= 4 ? 18 : length === 5 ? 16 : 14}px`;
+        face.style.fontSize = "18px";
         if (heard) {
             face.replaceChildren(keyName(heard));
             if (raised) face.append(Object.assign(document.createElement("span"), { className: "raised", textContent: shown(shift) }));
         } else face.replaceChildren(shown(shift));
-        face.style.translate = "";
         // In the next frame, since the song view that opens shows only after it was drawn, and has no widths before.
-        requestAnimationFrame(placeKeyShift);
+        requestAnimationFrame(fitKeyFace);
         const spoken = heard ? [longKeyName(heard), ...(shift ? [shown(shift)] : [])] : [`${shown(shift)} semitones`];
         if (keeps.keepKey) spoken.push("Locked");
         circle.setAttribute("aria-description", spoken.join(", "));
     }
 
-    /** The key's name keeps the middle of the circle, unless the shift beside it would pass the edge: then it moves
-     *  left as far as the shift needs. Layout widths, since the faint row is scaled. */
-    function placeKeyShift() {
+    /** The key's name always keeps the middle of the circle, with the shift hanging off its top right. A long name with
+     *  a long shift ("C♯m" and "−12") gets smaller until the shift fits inside the circle, as on the iPhone. Layout
+     *  widths, since the faint row is scaled. */
+    function fitKeyFace() {
         const face = $("key-face");
-        const shiftWidth = face.querySelector(".raised")?.offsetWidth ?? 0;
-        face.style.translate = "";
-        if (!shiftWidth) return;
-        const half = face.offsetWidth / 2, room = $("key-circle").offsetWidth / 2 - 3;
-        const over = half + 1 + shiftWidth - room;
-        if (over > 0) face.style.translate = `${-Math.min(over, room - half)}px`;
+        const raised = face.querySelector(".raised");
+        const circle = $("key-circle").offsetWidth;
+        if (!raised || !circle) return;
+        const room = circle / 2 - 2.5;
+        for (let size = 18; size >= 9; size--) {
+            face.style.fontSize = `${size}px`;
+            if (face.offsetWidth / 2 + 1 + raised.offsetWidth <= room) return;
+        }
     }
 
     /**
-     * Key down and Key up step a semitone on a tap and an octave on a hold of 450 ms, and shake when the octave would
-     * go past an octave from the song's key. The key in the middle sets the song back to its key on a double tap, and
-     * turns Lock key on or off on a hold; a tap alone does nothing. The faint row comes up while a finger is on any of
-     * its buttons, and fades back 3 seconds after the last finger lifts.
+     * Key down and Key up step a semitone as the finger lands, and a hold of 450 ms turns that step into an octave from
+     * where the press found the key, or puts the key back and shakes when the octave would go past an octave from the
+     * song's key. The key in the middle sets the song back to its key on a double tap, as the second tap lands, and turns
+     * Lock key on or off on a hold; a tap alone does nothing. The faint row comes up while a finger is on any of its
+     * buttons, and fades back 3 seconds after the last finger lifts.
      */
     function keyRowGestures() {
         const row = $("key-steps");
@@ -3117,69 +3118,100 @@
             void element.offsetWidth;
             element.classList.add("shake");
         };
-        // Runs `hold` once a finger stays down 450 ms. The returned function says, on the click after the lift, whether
-        // the press was a hold, so the click doesn't also step or count as a tap.
-        const presses = (button, hold) => {
+        // Runs `press` as a finger lands and `hold` once it stays down 450 ms. The returned function says, on the click
+        // after the lift, whether a press came before it; a click with none, from Enter, Space or a screen reader, acts
+        // as a tap. A press that slid off never gets its click, so it counts only while its lift is under a second old.
+        const presses = (button, press, hold) => {
             let timer = 0;
-            let held = false;
             let down = false;
+            let pressed = false;
+            let liftedAt = 0;
             button.addEventListener("pointerdown", (event) => {
-                if (!event.isPrimary) return;
+                if (!event.isPrimary || event.button > 0 || button.disabled) return;
                 down = true;
-                held = false;
+                pressed = true;
+                liftedAt = 0;
                 touched(true);
+                press(event);
                 clearTimeout(timer);
-                timer = setTimeout(() => {
-                    held = true;
-                    hold();
-                }, 450);
+                timer = setTimeout(hold, 450);
             });
             const end = () => {
                 clearTimeout(timer);
                 if (!down) return;
                 down = false;
+                liftedAt = performance.now();
                 touched(false);
             };
             for (const type of ["pointerup", "pointercancel", "pointerleave"]) button.addEventListener(type, end);
             button.addEventListener("contextmenu", (event) => event.preventDefault());
             return () => {
-                const was = held;
-                held = false;
+                const was = pressed && (liftedAt === 0 || performance.now() - liftedAt < 1000);
+                pressed = false;
                 return was;
             };
         };
         for (const [id, direction] of [["key-down", -1], ["key-up", 1]]) {
             const button = $(id);
-            const wasHeld = presses(button, () => {
-                if (Math.abs(shift + 12 * direction) > 12) return shake(button);
-                navigator.vibrate?.(10);
-                setKey(shift + 12 * direction, relative);
-            });
+            let from = null;
+            const wasPressed = presses(
+                button,
+                () => {
+                    from = shift;
+                    setKey(shift + direction, relative);
+                },
+                () => {
+                    if (from === null) return;
+                    const target = from + 12 * direction;
+                    if (Math.abs(target) > 12) {
+                        setKey(from, relative);
+                        return shake(button);
+                    }
+                    navigator.vibrate?.(10);
+                    setKey(target, relative);
+                },
+            );
             button.addEventListener("click", () => {
-                if (!wasHeld()) setKey(shift + direction, relative);
+                if (!wasPressed()) setKey(shift + direction, relative);
             });
         }
         const circle = $("key-circle");
         // The lift of a hold and a quick tap after it can read as two taps, so taps within a second of a hold don't count.
         let heldAt = -Infinity;
-        let lastTap = -Infinity;
-        const wasHeld = presses(circle, () => {
-            heldAt = performance.now();
-            if (!canKeepKey()) return shake(circle);
-            navigator.vibrate?.(10);
-            toggleKeepKey();
-        });
-        circle.addEventListener("pointerdown", () => circle.classList.add("down"));
-        for (const type of ["pointerup", "pointercancel", "pointerleave"]) circle.addEventListener(type, () => circle.classList.remove("down"));
-        circle.addEventListener("click", (event) => {
-            if (wasHeld()) return;
-            const now = performance.now();
-            // Enter or Space, which a screen reader sends too, resets at once.
-            const reset = event.detail === 0 || (now - lastTap < 350 && now - heldAt > 1000);
-            lastTap = reset ? -Infinity : now;
-            if (!reset || (shift === 0 && !relative)) return;
+        let landedAt = -Infinity;
+        let tappedAt = -Infinity;
+        const reset = () => {
+            if (shift === 0 && !relative) return;
             navigator.vibrate?.(10);
             setKey(0, false);
+        };
+        const wasPressed = presses(
+            circle,
+            () => {
+                const now = performance.now();
+                landedAt = now;
+                if (now - tappedAt < 350 && now - heldAt > 1000) {
+                    tappedAt = -Infinity;
+                    landedAt = -Infinity;
+                    reset();
+                }
+            },
+            () => {
+                heldAt = performance.now();
+                landedAt = -Infinity;
+                if (!canKeepKey()) return shake(circle);
+                navigator.vibrate?.(10);
+                toggleKeepKey();
+            },
+        );
+        circle.addEventListener("pointerdown", () => circle.classList.add("down"));
+        for (const type of ["pointerup", "pointercancel", "pointerleave"]) circle.addEventListener(type, () => circle.classList.remove("down"));
+        circle.addEventListener("click", () => {
+            // Enter or Space, which a screen reader sends too, resets at once.
+            if (!wasPressed()) return reset();
+            // A quick tap that isn't the second of a double tap is the first of the next one.
+            const now = performance.now();
+            tappedAt = now - landedAt < 300 ? now : -Infinity;
         });
     }
 
@@ -6048,6 +6080,29 @@
                 turns[index].cancel();
             });
         }, () => setSkipPair(next));
+    }
+
+    /**
+     * Runs `action` as a finger or the mouse goes down on `element`, for a control whose tap means one thing only: no
+     * hold, double tap or swipe of its own, and no scrolling list under it. The click after the lift is skipped; a
+     * click with no press before it, from Enter, Space, a screen reader or `element.click()`, still acts. A press that
+     * slid off never gets its click, so it counts only while its lift is under a second old.
+     */
+    function onPress(element, action) {
+        let pressed = false;
+        let liftedAt = 0;
+        element.addEventListener("pointerdown", (event) => {
+            if (!event.isPrimary || event.button > 0 || element.disabled) return;
+            pressed = true;
+            liftedAt = 0;
+            action(event);
+        });
+        for (const type of ["pointerup", "pointercancel"]) element.addEventListener(type, () => { liftedAt = performance.now(); });
+        element.addEventListener("click", (event) => {
+            const skip = pressed && (liftedAt === 0 || performance.now() - liftedAt < 1000);
+            pressed = false;
+            if (!skip) action(event);
+        });
     }
 
     /** The buttons beside play: 5 seconds back or forward, the previous or the next song, or while a tab is picked, its
@@ -9677,12 +9732,12 @@
     $("save").onclick = save;
     recordButton();
     for (const id of ["names", "bar-names"]) slideSideways($(id));
-    $("mac-play").onclick = () => {
+    onPress($("mac-play"), () => {
         if (!state) return;
         if (stopStartingOver(true)) return;
         if (!state.playing) preferPhone();
         setPlaying(!state.playing);
-    };
+    });
     // The playhead moves on every frame while the song view shows; the bars draw again only when one changes colour.
     // The frames stop with the song view, so that Home doesn't keep the phone drawing.
     let framing = false;
