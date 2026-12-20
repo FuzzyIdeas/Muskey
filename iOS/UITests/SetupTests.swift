@@ -369,7 +369,9 @@ final class SetupTests: SongsFaceTestCase {
         link.typeText("http://192.168.1.20:25471/pair/mock")
         app.buttons["Pair"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["paired"].appears(within: 5))
-        app.buttons["Done"].tap()
+        // The sheet closes once the Mac pairs, or first asks whether this iPhone syncs the Mac's Synced folder.
+        let noSync = app.buttons["pair-no-sync"]
+        if noSync.waitForExistence(timeout: 2) { noSync.tap() }
         let paired = app.descendants(matching: .any)["tour-paired"]
         XCTAssertTrue(paired.appears(within: 4))
         XCTAssertEqual(paired.label, "Paired with Studio Mac")
