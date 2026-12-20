@@ -12,12 +12,16 @@ struct MuskeyTVApp: App {
         _player = State(initialValue: player)
         server = TVServer(player: player)
         server.start()
+        // The Play/Pause button on an item of the home screen's Top Shelf.
+        TVShelfLinks.onPlay = { [player] link in TVShelfPlay.play(link, on: player) }
+        TVShelfMock.setUp()
     }
 
     var body: some Scene {
         WindowGroup {
             TVRootView()
                 .environment(player)
+                .onOpenURL { TVShelfLinks.handle(url: $0) }
         }
     }
 }

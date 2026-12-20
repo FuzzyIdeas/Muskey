@@ -1,0 +1,206 @@
+import CryptoKit
+import os
+import TVServices
+import UIKit
+
+private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "TVShelf")
+
+extension TVShelfStore {
+    /// A song started on the TV, handed over by an iPhone or chosen on the TV: its album goes first in "Recently
+    /// played", with the song's cover, and the Mac's playlists are read again when they were read over half an hour ago.
+    @MainActor
+    static func played(_ request: TVHandoff.Play) {
+        TVShelfRecorder.shared.played(request.song, mac: request.mac, base: request.base)
+    }
+}
+
+/// Writes the albums and playlists of the Top Shelf, which the extension reads, and has tvOS read them again after
+/// each change. Every change of the state is made on the main actor, and only the covers are written off it.
+@MainActor
+final class TVShelfRecorder {
+    static let shared = TVShelfRecorder()
+
+    /// Covers that are written now, which aren't in the state yet and stay when unused covers are deleted.
+    private var writing: Set<String> = []
+    private var readingPlaylists = false
+    private let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 15
+        configuration.waitsForConnectivity = false
+        return URLSession(configuration: configuration)
+    }()
+
+    func played(_ song: TVHandoff.Song, mac: MacInfo, base: String?) {
+        let album = song.album.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !album.isEmpty else { return }
+        let state = TVShelfStore.load()
+        // An album that the Mac made from a playlist goes on the shelf as the playlist, under the playlist's artist.
+        let playlist = state.playlistsMac == mac.id ? state.playlists.first { $0.album.lowercased() == album.lowercased() } : nil
+        var entry = playlist ?? TVShelfEntry(mac: mac.id, kind: .album, album: album, artist: song.artist)
+        entry.played = Date()
+        if let old = state.recent.first(where: { $0.id == entry.id }), TVShelfStore.coverURL(old.cover) != nil { entry.cover = old.cover }
+        record(entry)
+        if let cover = song.cover { write(cover, for: entry.id) }
+        refreshPlaylists(of: mac, base: base)
+    }
+
+    /// Puts the entry first in "Recently played", in place of the same album, and keeps the newest `TVShelfStore.keep`.
+    func record(_ entry: TVShelfEntry) {
+        change { state in
+            state.recent.removeAll { $0.id == entry.id }
+            state.recent.insert(entry, at: 0)
+            state.recent = Array(state.recent.prefix(TVShelfStore.keep))
+        }
+    }
+
+    /// Changes the state, saves it, deletes the covers that nothing uses any more, and has tvOS read the shelf again.
+    func change(_ apply: (inout TVShelfState) -> Void) {
+        var state = TVShelfStore.load()
+        let before = state
+        apply(&state)
+        guard state != before else { return }
+        TVShelfStore.save(state)
+        deleteUnusedCovers(state)
+        TVTopShelfContentProvider.topShelfContentDidChange()
+    }
+
+    // MARK: Covers
+
+    /// The side of a cover in pixels: the Top Shelf's square at 2x, as a 4K TV shows it.
+    static let coverSide: CGFloat = {
+        let size = TVTopShelfSectionedContent.imageSize(for: .square)
+        return min(1000, max(400, max(size.width, size.height) * 2))
+    }()
+
+    /// Writes the cover in the shape that the Top Shelf shows, then gives it to the entries of `id`.
+    func write(_ data: Data, for id: String) {
+        let name = Self.coverName(data)
+        if TVShelfStore.coverURL(name) != nil {
+            change { state in Self.setCover(name, of: id, in: &state) }
+            return
+        }
+        writing.insert(name)
+        let side = Self.coverSide
+        Task {
+            let written = await Task.detached(priority: .utility) { Self.writeCover(data, name: name, side: side) }.value
+            writing.remove(name)
+            guard written else { return }
+            change { state in Self.setCover(name, of: id, in: &state) }
+        }
+    }
+
+    private static func setCover(_ name: String, of id: String, in state: inout TVShelfState) {
+        for i in state.recent.indices where state.recent[i].id == id { state.recent[i].cover = name }
+        for i in state.playlists.indices where state.playlists[i].id == id { state.playlists[i].cover = name }
+    }
+
+    /// Named by the cover's bytes, so that a new cover gets a new URL, which tvOS doesn't take from its cache.
+    nonisolated static func coverName(_ data: Data) -> String {
+        SHA256.hash(data: data).prefix(10).map { String(format: "%02x", $0) }.joined() + ".jpg"
+    }
+
+    /// The cover drawn as a square of `side` pixels, cropped to its middle when it isn't square.
+    nonisolated static func writeCover(_ data: Data, name: String, side: CGFloat) -> Bool {
+        guard let folder = TVShelfStore.coversFolder, let image = UIImage(data: data), image.size.width > 0, image.size.height > 0 else { return false }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let jpeg = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).jpegData(withCompressionQuality: 0.85) { _ in
+            let scale = side / min(image.size.width, image.size.height)
+            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            image.draw(in: CGRect(x: (side - size.width) / 2, y: (side - size.height) / 2, width: size.width, height: size.height))
+        }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try jpeg.write(to: folder.appending(path: name), options: .atomic)
+            return true
+        } catch {
+            log.error("cover: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    private func deleteUnusedCovers(_ state: TVShelfState) {
+        guard let folder = TVShelfStore.coversFolder,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
+        let used = Set((state.recent + state.playlists).compactMap(\.cover)).union(writing)
+        for name in names where !used.contains(name) {
+            try? FileManager.default.removeItem(at: folder.appending(path: name))
+        }
+    }
+
+    // MARK: The Mac's playlists
+
+    /// Reads the playlist albums of the Mac that played last, and the covers of the ones that have none yet, at most
+    /// once every half an hour for the same Mac.
+    func refreshPlaylists(of mac: MacInfo, base: String?) {
+        let state = TVShelfStore.load()
+        if state.playlistsMac == mac.id, let checked = state.playlistsChecked, Date().timeIntervalSince(checked) < 30 * 60 { return }
+        guard !readingPlaylists else { return }
+        readingPlaylists = true
+        Task {
+            await readPlaylists(of: mac, base: base)
+            readingPlaylists = false
+        }
+    }
+
+    private func readPlaylists(of mac: MacInfo, base: String?) async {
+        guard let route = await TVMacs().route(for: mac, hint: base) else {
+            log.notice("playlists: the Mac didn't answer")
+            return
+        }
+        guard let data = await get(route.base, path: "/api/playlists", key: mac.key),
+              let list = try? JSONDecoder().decode(PlaylistSyncList.self, from: data)
+        else {
+            log.error("playlists: no list from the Mac")
+            return
+        }
+        let old = TVShelfStore.load()
+        let known = Dictionary((old.recent + old.playlists).filter { TVShelfStore.coverURL($0.cover) != nil }.map { ($0.id, $0.cover) },
+                               uniquingKeysWith: { first, _ in first })
+        var playlists: [TVShelfEntry] = []
+        var missing: [TVShelfEntry] = []
+        for playlist in list.playlists.prefix(TVShelfStore.keepPlaylists) {
+            var entry = TVShelfEntry(mac: mac.id, kind: .playlist, album: playlist.album, artist: playlist.artist, playlist: playlist.link)
+            entry.cover = known[entry.id] ?? nil
+            if entry.cover == nil { missing.append(entry) }
+            playlists.append(entry)
+        }
+        change { state in
+            state.playlists = playlists
+            state.playlistsMac = mac.id
+            state.playlistsChecked = Date()
+            // An album that played before its playlist was known turns into the playlist.
+            for i in state.recent.indices where state.recent[i].mac == mac.id && state.recent[i].kind == .album {
+                guard let playlist = playlists.first(where: { $0.album.lowercased() == state.recent[i].album.lowercased() }) else { continue }
+                var entry = playlist
+                entry.played = state.recent[i].played
+                entry.cover = state.recent[i].cover ?? playlist.cover
+                state.recent[i] = entry
+            }
+            var seen: Set<String> = []
+            state.recent = state.recent.filter { seen.insert($0.id).inserted }
+        }
+        log.notice("playlists: \(playlists.count) from the Mac, \(missing.count) covers to read")
+        for entry in missing {
+            guard let cover = await get(route.base, path: "/api/albumcover", query: ["artist": entry.artist, "album": entry.album], key: mac.key)
+            else { continue }
+            write(cover, for: entry.id)
+        }
+    }
+
+    private func get(_ base: URL, path: String, query: [String: String] = [:], key: String) async -> Data? {
+        guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
+        components.path = path
+        if !query.isEmpty {
+            components.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+            // URLComponents leaves + as it is, and the Mac reads it as a space.
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
+        guard let url = components.url else { return nil }
+        var request = URLRequest(url: url)
+        request.setValue(key, forHTTPHeaderField: MacReach.keyHeader)
+        guard let (data, response) = try? await session.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return data
+    }
+}

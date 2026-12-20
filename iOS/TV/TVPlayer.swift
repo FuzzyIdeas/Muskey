@@ -116,6 +116,7 @@ final class TVPlayer {
         updateNowPlaying()
         changed()
         load = Task { [weak self] in await self?.open(request) }
+        TVShelfStore.played(request)
     }
 
     func control(_ control: TVHandoff.Control, seconds: Double? = nil) {

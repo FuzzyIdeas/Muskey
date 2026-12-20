@@ -400,11 +400,16 @@ targets:
         group: TV/Shared
       - path: App/Model/Stem.swift
         group: TV/Shared
+      # The Mac's playlist albums, which the Top Shelf lists.
+      - path: ../Shared/PlaylistSyncState.swift
+        group: TV/Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lowtechguys.Muskey
         PRODUCT_NAME: Muskey
         INFOPLIST_FILE: TV/Info.plist
+        # The App Group that the Top Shelf extension reads the albums and playlists that played from.
+        CODE_SIGN_ENTITLEMENTS: TV/MuskeyTV.entitlements
         TARGETED_DEVICE_FAMILY: "3"
         SDKROOT: appletvos
         SWIFT_OBJC_BRIDGING_HEADER: TV/MuskeyTV-Bridging-Header.h
@@ -417,7 +422,28 @@ targets:
         script: "\"$SRCROOT/Scripts/vendor.sh\" --rubberband"
         basedOnDependencyAnalysis: false
     dependencies:
+      - target: MuskeyTVTopShelf
+        embed: true
       - sdk: Accelerate.framework
+
+  # The home screen's Top Shelf above Muskey's icon on Apple TV: the albums and playlists that played on the TV lately,
+  # which the app keeps in the App Group.
+  MuskeyTVTopShelf:
+    type: tv-app-extension
+    platform: tvOS
+    sources:
+      - path: TVTopShelf
+      - path: TV/Shelf/TVShelfStore.swift
+        group: TVTopShelf/Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lowtechguys.Muskey.TopShelf
+        PRODUCT_NAME: MuskeyTVTopShelf
+        INFOPLIST_FILE: TVTopShelf/Info.plist
+        CODE_SIGN_ENTITLEMENTS: TVTopShelf/MuskeyTVTopShelf.entitlements
+        TARGETED_DEVICE_FAMILY: "3"
+        SDKROOT: appletvos
+        SKIP_INSTALL: YES
 
   MuskeyTests:
     type: bundle.unit-test
