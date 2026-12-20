@@ -167,6 +167,14 @@ struct SettingsSheet: View {
                 let voice = model.voice
                 proxy.scrollTo(id == "voice" && voice.rangeText == nil ? voice.sampled.first?.id ?? "voice" : String(id), anchor: .top)
             }
+            .task(id: model.mac?.current?.id) {
+                // The current Mac's Apple TVs, asked again every 10 seconds while Settings shows, which also brings the
+                // PIN field of a pairing started on another device. The Mac looks for TVs for 2 seconds on each ask.
+                while !Task.isCancelled {
+                    await model.tvOutput.refresh(model.macLink)
+                    try? await Task.sleep(for: .seconds(10))
+                }
+            }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -224,6 +232,14 @@ struct SettingsSheet: View {
                         .tint(SongsTints.remove)
                     }
                     .listRowBackground(Theme.card)
+                    // The Apple TVs belong to the Mac that pairs them, so they are listed under its row, and only
+                    // under the current Mac, which the iPhone asks for them.
+                    if current {
+                        ForEach(tvRows) { tv in
+                            TVPairRow(tv: tv)
+                                .listRowBackground(Theme.card)
+                        }
+                    }
                 }
             }
             Button { pairing = true } label: {
@@ -272,6 +288,11 @@ struct SettingsSheet: View {
             SyncedFolderRows(state: state)
         }
         .listSectionSpacing(8)
+    }
+
+    /// The current Mac's Apple TVs, sorted by name as in the Mac's Settings.
+    private var tvRows: [TVOutput.TV] {
+        model.tvOutput.all.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     /// Retry while the Mac doesn't answer, Scan once it refuses the pairing key, and ✕ to put the reminder away.

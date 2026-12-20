@@ -29,10 +29,11 @@ extension AppModel {
         }
     }
 
-    /// The Output menu offers the TV for the song: a song of a Mac's folders, or one of the Muskey folder that the
-    /// current Mac has too. A song of another app plays only on its Mac.
+    /// The Output menu offers the TVs for the song: a song of a Mac's folders, or one of the Muskey folder that the
+    /// current Mac has too. A song of another app plays only on its Mac. A TV that isn't paired is offered too, and
+    /// leads to pairing.
     func canPlayOnTV(_ song: Song) -> Bool {
-        guard !tvOutput.tvs.isEmpty else { return false }
+        guard !tvOutput.all.isEmpty else { return false }
         guard let macLink else { return tvOutput.mocked && song.macID != nil }
         switch song.source {
         case .mac: return true

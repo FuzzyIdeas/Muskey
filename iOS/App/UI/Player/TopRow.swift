@@ -80,6 +80,9 @@ struct OutputButton: View {
     /// Counts the AirPlay item's taps, each of which opens the system's list of speakers and TVs.
     @State private var airPlay = 0
     @State private var route = AudioRoute()
+    /// A TV that the Mac sees but hasn't paired, picked in the menu: its pairing sheet shows, and the song plays there
+    /// once it is paired.
+    @State private var pairingTV: TVOutput.TV?
 
     /// A row of the menu: each Apple TV is a choice of its own.
     private enum Choice: Hashable {
@@ -91,7 +94,8 @@ struct OutputButton: View {
         let song = model.player.song
         let macName = song?.macID.flatMap { model.mac?.mac(id: $0)?.name } ?? model.mac?.current?.name ?? "Mac"
         let tv = model.tvOutput.current
-        let tvs = output == .tv || song.map(model.canPlayOnTV) == true ? model.tvOutput.tvs : []
+        // The TVs that the Mac sees but hasn't paired are listed too, and lead to pairing.
+        let tvs = output == .tv || song.map(model.canPlayOnTV) == true ? model.tvOutput.all : []
         Menu {
             Picker("Output", selection: Binding(get: { choice }, set: pick)) {
                 if song?.macID != nil || output == .mac {
@@ -99,7 +103,17 @@ struct OutputButton: View {
                 }
                 Label(Self.device, systemImage: Self.deviceSymbol).tag(Choice.device)
                 ForEach(tvs) { tv in
-                    Label(tv.name, systemImage: "appletv").tag(Choice.tv(tv.id))
+                    if tv.paired {
+                        Label(tv.name, systemImage: "appletv").tag(Choice.tv(tv.id))
+                    } else {
+                        Label {
+                            Text(tv.name)
+                            Text("Not paired")
+                        } icon: {
+                            Image(systemName: "appletv")
+                        }
+                        .tag(Choice.tv(tv.id))
+                    }
                 }
             }
             .pickerStyle(.inline)
@@ -128,6 +142,14 @@ struct OutputButton: View {
             model.tvOutput.refreshIfStale(model.macLink)
         }
         .onChange(of: model.player.song?.id) { output = model.mac?.output ?? .iPhone }
+        .sheet(item: $pairingTV) { tv in
+            TVPairSheet(tv: tv) {
+                guard let paired = model.tvOutput.tvs.first(where: { $0.id == tv.id || $0.name == tv.name }) else { return }
+                output = .tv
+                model.pickTV(paired)
+            }
+            .environment(model)
+        }
     }
 
     private var choice: Choice {
@@ -148,7 +170,11 @@ struct OutputButton: View {
             output = .iPhone
             model.mac?.output = .iPhone
         case let .tv(id):
-            guard let tv = model.tvOutput.tvs.first(where: { $0.id == id }) else { return }
+            guard let tv = model.tvOutput.all.first(where: { $0.id == id }) else { return }
+            guard tv.paired else {
+                pairingTV = tv
+                return
+            }
             output = .tv
             model.pickTV(tv)
         }

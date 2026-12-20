@@ -19,10 +19,37 @@ final class TVOutput {
         let found: Bool
     }
 
-    private struct Listing: Decodable {
-        let tvs: [TV]
+    /// The pairing that runs on the Mac: the Mac connects to the TV, the TV shows its PIN, the Mac sends the PIN, or
+    /// the pairing failed with a reason that the row shows.
+    struct Pairing: Equatable, Sendable {
+        enum Phase: String, Sendable {
+            case connecting, pin, finishing, failed
+        }
+
+        let tv: String
+        var phase: Phase
+        var error: String?
     }
 
+    /// A failed Unpair, whose reason shows under the TV's row while Unpair stays there to try again.
+    struct Notice: Equatable, Sendable {
+        let tv: String
+        let text: String
+    }
+
+    private struct Listing: Decodable {
+        struct WirePairing: Decodable {
+            let tv: String
+            let phase: String
+            let error: String?
+        }
+
+        let tvs: [TV]
+        /// Nil from a Mac that pairs only in its own Settings.
+        let pairing: WirePairing?
+    }
+
+    /// The answer of `POST /api/tv/open`, `pair`, `pin`, `cancel` and `unpair`.
     private struct Opened: Decodable {
         let ok: Bool
         let error: String?
@@ -52,8 +79,13 @@ final class TVOutput {
     /// Muskey on the TV gets this long to show up on the network after the Mac opens it.
     static let findSeconds = 12.0
 
-    /// The current Mac's paired TVs, from its last answer to `/api/tv`.
-    private(set) var tvs: [TV] = []
+    /// The current Mac's Apple TVs, paired or only on the network, from its last answer to `/api/tv`.
+    private(set) var all: [TV] = []
+    /// The TVs that play songs: the paired ones.
+    var tvs: [TV] { all.filter(\.paired) }
+    /// The pairing that runs on the current Mac, from this device or another one.
+    private(set) var pairing: Pairing?
+    private(set) var notice: Notice?
     /// The TV that the Output menu picked last, among `tvs`.
     private var pickedID: String?
     /// The TV that plays the songs while the output is the TV.
@@ -71,6 +103,8 @@ final class TVOutput {
     @ObservationIgnored private var listedMac: String?
     @ObservationIgnored private var listedAt: Date?
     @ObservationIgnored private var listing: Task<Void, Never>?
+    /// A Pair, PIN or Cancel waits for the Mac's answer, which a listing that answers meanwhile mustn't undo.
+    @ObservationIgnored private var acting = 0
     @ObservationIgnored private var connecting: (tv: String, task: Task<TVChannel, Error>)?
     /// The Mac's id of the song that plays on the TV, so the reports about the song before it are left out.
     @ObservationIgnored private var entry: String?
@@ -82,37 +116,152 @@ final class TVOutput {
     /// The failure of the last report, so a failure that every report repeats shows once, and its pill stays dismissed.
     @ObservationIgnored private var lastFailure: TVHandoff.Failure?
 
-    /// `--mock-tv` lists a TV named TV without a Mac, for screenshots of the Output menu with the mock songs.
-    let mocked = ProcessInfo.processInfo.arguments.contains("--mock-tv")
+    /// `--mock-tv` lists a paired TV named TV without a Mac, for screenshots of the Output menu with the mock songs.
+    /// `--mock-tv=unpaired` adds Living Room, which isn't paired, and `--mock-tv=pin` shows Living Room's PIN field. The
+    /// mock pairing takes any PIN except 0000, which fails as a wrong PIN.
+    let mocked: Bool
 
     init() {
-        if mocked { tvs = [TV(id: "mock-tv", name: "TV", model: "AppleTV14,1", paired: true, found: true)] }
+        let mock = ProcessInfo.processInfo.arguments.lazy.compactMap { argument -> String? in
+            if argument == "--mock-tv" { return "paired" }
+            return argument.hasPrefix("--mock-tv=") ? String(argument.dropFirst(10)) : nil
+        }.first
+        mocked = mock != nil
+        guard let mock else { return }
+        all = [TV(id: "mock-tv", name: "TV", model: "AppleTV14,1", paired: true, found: true)]
+        if mock == "unpaired" || mock == "pin" {
+            all.append(TV(id: "mock-living-room", name: "Living Room", model: "AppleTV11,1", paired: false, found: true))
+        }
+        if mock == "pin" { pairing = Pairing(tv: "mock-living-room", phase: .pin) }
     }
 
     // MARK: The Mac's TVs
 
     /// Asks the current Mac for its Apple TVs, at most once a minute, since the Mac looks for them on the network for 2
-    /// seconds before it answers. A failed answer keeps the TVs from the last one.
+    /// seconds before it answers.
     func refreshIfStale(_ macLink: MacLink?) {
         guard let macLink, let mac = macLink.current else { return }
+        guard listedMac != mac.id || Date().timeIntervalSince(listedAt ?? .distantPast) > 60 else { return }
+        Task { await refresh(macLink) }
+    }
+
+    /// Asks the current Mac for its Apple TVs and the pairing that runs, or waits for the listing that is asked for
+    /// already. A failed answer keeps the TVs from the last one.
+    func refresh(_ macLink: MacLink?) async {
+        guard !mocked, let macLink, let mac = macLink.current else { return }
         if listedMac != mac.id {
             listedMac = mac.id
             listedAt = nil
-            tvs = []
+            all = []
+            pairing = nil
+            notice = nil
         }
-        guard listing == nil, Date().timeIntervalSince(listedAt ?? .distantPast) > 60 else { return }
+        if let listing { return await listing.value }
         listedAt = Date()
-        listing = Task { @MainActor [weak self] in
+        let task = Task { @MainActor [weak self] in
             defer { self?.listing = nil }
             do {
                 let answer: Listing = try await macLink.get("/api/tv", mac: mac, timeout: 10)
                 guard let self, self.listedMac == mac.id else { return }
-                let paired = answer.tvs.filter(\.paired)
-                if paired != self.tvs { self.tvs = paired }
+                if answer.tvs != self.all { self.all = answer.tvs }
+                guard self.acting == 0 else { return }
+                let pairing = answer.pairing.flatMap { wire in
+                    Pairing.Phase(rawValue: wire.phase).map { Pairing(tv: wire.tv, phase: $0, error: wire.error) }
+                }
+                if pairing != self.pairing { self.pairing = pairing }
             } catch {
                 // A Mac without Apple TV support answers 404, and one that is away doesn't answer.
                 log.info("no TVs from \(mac.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
+        }
+        listing = task
+        await task.value
+    }
+
+    // MARK: Pairing
+
+    /// Pair on a TV's row: the Mac connects to the TV, which shows its PIN once the Mac answers.
+    func startPairing(_ tv: TV) async {
+        acting += 1
+        defer { acting -= 1 }
+        notice = nil
+        pairing = Pairing(tv: tv.id, phase: .connecting)
+        if mocked {
+            try? await Task.sleep(for: .milliseconds(800))
+            if pairing?.tv == tv.id { pairing = Pairing(tv: tv.id, phase: .pin) }
+            return
+        }
+        let error = await ask("/api/tv/pair", ["tv": tv.id], timeout: 35)
+        // Cancel on another row or device ended this pairing meanwhile.
+        guard pairing?.tv == tv.id else { return }
+        pairing = error.map { Pairing(tv: tv.id, phase: .failed, error: $0) } ?? Pairing(tv: tv.id, phase: .pin)
+    }
+
+    /// Pair beside the PIN field: the Mac sends the PIN to the TV. True once the TV is paired.
+    func submitPIN(_ pin: String, for tv: TV) async -> Bool {
+        acting += 1
+        defer { acting -= 1 }
+        pairing = Pairing(tv: tv.id, phase: .finishing)
+        let error: String?
+        if mocked {
+            try? await Task.sleep(for: .milliseconds(800))
+            error = pin == "0000" ? String(localized: "Wrong PIN") : nil
+        } else {
+            error = await ask("/api/tv/pin", ["pin": pin], timeout: 30)
+        }
+        guard pairing?.tv == tv.id else { return false }
+        if let error {
+            pairing = Pairing(tv: tv.id, phase: .failed, error: error)
+            return false
+        }
+        pairing = nil
+        replace(tv, paired: true)
+        // The Mac lists the TV under the identifier of its Keychain item from now on, which pairing can change.
+        if let macLink = model?.macLink { Task { await refresh(macLink) } }
+        return true
+    }
+
+    /// Cancel beside the PIN field: the pairing ends on the Mac, and the TV hides its PIN.
+    func cancelPairing() {
+        pairing = nil
+        guard !mocked else { return }
+        Task { _ = await ask("/api/tv/cancel", [:], timeout: 10) }
+    }
+
+    /// Unpair on a paired TV's row. A failure shows under the row, and Unpair stays there.
+    func unpair(_ tv: TV) async {
+        acting += 1
+        defer { acting -= 1 }
+        notice = nil
+        let error = mocked ? nil : await ask("/api/tv/unpair", ["tv": tv.id], timeout: 10)
+        if let error {
+            notice = Notice(tv: tv.id, text: error)
+            return
+        }
+        if pickedID == tv.id { pickedID = nil }
+        if tv.found { replace(tv, paired: false) } else { all.removeAll { $0.id == tv.id } }
+    }
+
+    private func replace(_ tv: TV, paired: Bool) {
+        guard let index = all.firstIndex(where: { $0.id == tv.id }) else { return }
+        all[index] = TV(id: tv.id, name: tv.name, model: tv.model, paired: paired, found: tv.found)
+    }
+
+    /// A POST about pairing to the current Mac, which answers `{"ok": …, "error": …}`. Returns the reason when it
+    /// failed, or nil.
+    private func ask(_ path: String, _ json: [String: Any], timeout: TimeInterval) async -> String? {
+        guard let macLink = model?.macLink, let mac = macLink.current else { return String(localized: "No Mac") }
+        do {
+            let (data, _) = try await macLink.call(path, method: "POST", json: json, mac: mac, timeout: timeout, asks: true)
+            let answer = try JSONDecoder().decode(Opened.self, from: data)
+            return answer.ok ? nil : answer.error ?? String(localized: "Pairing failed")
+        } catch {
+            log.error("\(path, privacy: .public) on \(mac.name, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            // The errors' own descriptions are sentences for the log. A Mac that answers 404 is older than pairing
+            // from a phone.
+            if MacLink.dropped(error) || SongsFailure.of(error) == .notReachable { return String(localized: "\(mac.name) not reachable") }
+            if SongsFailure.of(error) == .pairAgain { return SongsFailure.pairAgain.text }
+            return String(localized: "Pairing failed")
         }
     }
 
