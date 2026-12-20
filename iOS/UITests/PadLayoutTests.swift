@@ -81,12 +81,14 @@ final class PadLayoutTests: XCTestCase {
         XCTAssertTrue(element("transcribe").appears(within: 4))
     }
 
-    /// Run more accurate separation is a button beside Instruments in the tools card, and asks first, as the menu does.
+    /// Run more accurate separation is a button at the right end of the Instruments row in the tools card, and asks first, as the menu does.
     func testAccurateSeparationIsAButtonBesideInstrumentsSideways() {
         launch(.landscapeLeft, ["--accurate-offer"])
         let run = element("accurateRun")
         XCTAssertTrue(run.appears(within: 4))
         XCTAssertEqual(run.label, "Run more accurate separation")
+        let card = element("centreTools").frame
+        XCTAssertLessThan(card.maxX - run.frame.maxX, 30, "the button ends the row on the right: \(run.frame) in \(card)")
         run.tap()
         XCTAssertTrue(app.alerts["Run more accurate stem separation?"].appears(within: 4))
     }

@@ -60,7 +60,7 @@ extension Stem {
 /// 150%, a tap mutes or plays, a double tap sets 100%, and a long press plays that instrument alone.
 struct InstrumentsSection: View {
     @Environment(AppModel.self) private var model
-    /// Beside the name, Run more accurate separation is a button instead of an item of a menu behind the name.
+    /// Run more accurate separation is a button at the right end of the row instead of an item of a menu behind the name.
     @Environment(\.accurateButton) private var accurateButton
     let ui: PlayerUI
     /// The question before the accurate separation starts, with the time that it takes.
@@ -184,16 +184,12 @@ struct InstrumentsSection: View {
     }
 
     /// The name with Transcribe or the separation's progress after it, then Play all and Lock instruments at the end. With
-    /// `accurateButton`, Run more accurate separation follows the name, with its words while `runNamed`.
+    /// `accurateButton`, Run more accurate separation closes the row on the right, with its words while `runNamed`.
     private func header(changed: Bool, named: Bool, runNamed: Bool = true, spacing: CGFloat) -> some View {
         let player = model.player
         return HStack(spacing: spacing) {
             HStack(spacing: spacing) {
                 name
-                if accurateButton, let song = player.song, !player.streaming, case let .run(mac) = model.accurate.offer(for: song) {
-                    runButton(named: runNamed) { ask(song, on: mac) }
-                        .transition(.opacity)
-                }
                 // The progress sits in the header, apart from the volume rings, which it would look like. It needs
                 // the room while it runs, and Transcribe waits for it anyway.
                 if player.instrumentsWaiting {
@@ -227,6 +223,11 @@ struct InstrumentsSection: View {
                 .fixedSize()
                 .accessibilityIdentifier("keepInstruments")
                 .transition(.scale.combined(with: .opacity))
+            }
+            // At the right end of the row, where it stays whether Play all and Lock instruments show or not.
+            if accurateButton, let song = player.song, !player.streaming, case let .run(mac) = model.accurate.offer(for: song) {
+                runButton(named: runNamed) { ask(song, on: mac) }
+                    .transition(.opacity)
             }
         }
     }
@@ -265,8 +266,8 @@ extension InstrumentsSection {
 }
 
 extension InstrumentsSection {
-    /// Run more accurate separation, beside the name where the room allows it: a pill like Transcribe's, which asks
-    /// first, as the menu's item does.
+    /// Run more accurate separation, at the right end of the row of the name: a pill like Transcribe's, which asks first,
+    /// as the menu's item does. Its glyph alone where the row has no room for its name.
     private func runButton(named: Bool, action: @escaping () -> Void) -> some View {
         Button {
             action()
@@ -297,7 +298,7 @@ extension InstrumentsSection {
 }
 
 extension EnvironmentValues {
-    /// Run more accurate separation shows as a button beside Instruments, where a card has the room for it.
+    /// Run more accurate separation shows as a button in the row of Instruments, where a card has the room for it.
     @Entry var accurateButton = false
 }
 
