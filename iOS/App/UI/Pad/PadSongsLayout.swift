@@ -37,19 +37,27 @@ struct PadSongsLayout: View {
         GeometryReader { space in
             let width = Self.columnWidth(space.size.width)
             let height = max(0, space.size.height - Self.rowRoom)
-            HStack(alignment: .top, spacing: Self.margin) {
-                Group {
+            ZStack(alignment: .topLeading) {
+                // The riffle stands in a frame as tall as the screen, from its left edge to the middle of the gap
+                // between the columns, so its stacks go on under the status bar and the row of buttons, and their blur
+                // spreads past the column's sides.
+                if state.showsCabinet {
+                    SongsSleeveFlow(albums: all, shelf: shelf.count, hidden: hidden.count, state: state, bleed: Self.margin,
+                                    foot: Self.rowRoom)
+                        .frame(width: width + 2 * Self.margin, height: space.size.height)
+                }
+                HStack(alignment: .top, spacing: Self.margin) {
                     if state.showsCabinet {
-                        SongsSleeveFlow(albums: all, shelf: shelf.count, hidden: hidden.count, state: state)
+                        Color.clear.frame(width: width, height: height)
                     } else {
                         SongsList(state: state, column: true)
+                            .frame(width: width, height: height)
                     }
+                    right(all, width: width, height: height)
+                        .frame(width: width, height: height, alignment: .top)
                 }
-                .frame(width: width, height: height)
-                right(all, width: width, height: height)
-                    .frame(width: width, height: height, alignment: .top)
+                .padding(.horizontal, Self.margin)
             }
-            .padding(.horizontal, Self.margin)
         }
         .background { PadFrontWatcher(albums: all, state: state) }
     }
