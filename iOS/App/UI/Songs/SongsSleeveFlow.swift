@@ -20,11 +20,40 @@ struct SleeveFlowLayout: Equatable {
     /// The space between two stacked sleeves, as a share of the side, and the sleeves drawn on each side of the front.
     let step: Double
     let range: Double
-    /// In the iPad's rail, whose front sleeve moves along the riffle with the finger.
+    /// In the iPad's rail, whose front sleeve rests at the top of the riffle.
     let rail: Bool
+    /// In the left column of the songs face in an upright iPad window, whose front sleeve rests in the middle of the
+    /// column, and whose tilted sleeves stay inside it, clear of the album's details on the right.
+    let column: Bool
+
+    /// In the column: its ends that reach the screen's edge, under the status bar, where the stacks go on under a blur
+    /// as on an iPhone. Its other ends, above the row of buttons, fade into the page.
+    var reachesTop: Bool { insets.top > 0 }
+    var reachesBottom: Bool { insets.bottom > 0 }
+
+    /// The front sleeve moves along the flow with the finger, and stays where the finger left it: in the rail and in the
+    /// column. The stacks before and after it then fill the flow above and below it.
+    var atFinger: Bool { vertical && (rail || column) }
 
     /// The space between the front sleeve and the sides of the screen in portrait.
     static let margin: CGFloat = 12
+    /// The depth of the bands at the top and bottom of the screen where the stacks go on under a blur, past the safe
+    /// area, and past the mini player at the bottom (SleeveFlowEdges), and of the fade at the column's ends that stop
+    /// above the row of buttons.
+    static let edgeBand: CGFloat = 34
+    /// How much wider than its side a tilted sleeve shows at its edge nearest to the eye, the widest moment of its turn
+    /// included: about 8%, from the flow's perspective.
+    static let tiltedWidth: CGFloat = {
+        let side: CGFloat = 100
+        let geometry = SleeveFlowGeometry(side: side, vertical: true)
+        let corners = [CGPoint(x: 0, y: 0), CGPoint(x: side, y: 0), CGPoint(x: side, y: side), CGPoint(x: 0, y: side)]
+        var widest = side
+        for i in 1 ... 20 {
+            let xs = corners.map { SleeveFlowGeometry.project($0, geometry.place(Double(i) / 20).transform).x }
+            widest = max(widest, (xs.max() ?? side) - (xs.min() ?? 0))
+        }
+        return widest / side
+    }()
     /// The most space between two stacked sleeves, as a share of the side, before the stacks draw more sleeves instead.
     static let widestStep = 0.07
     /// The height under a row's front sleeve for its title and artist.
@@ -40,17 +69,21 @@ struct SleeveFlowLayout: Equatable {
 
     /// `side` keeps the sleeves at that size, for the frames of the rail's animated change of height: a new side on
     /// every frame would blur a new shadow for each one.
-    init(size: CGSize, vertical: Bool, insets: EdgeInsets = EdgeInsets(), rail: Bool = false, side fixedSide: CGFloat? = nil) {
+    init(size: CGSize, vertical: Bool, insets: EdgeInsets = EdgeInsets(), rail: Bool = false, column: Bool = false,
+         side fixedSide: CGFloat? = nil) {
         let w = max(size.width, 120), h = max(size.height, 120)
         self.size = CGSize(width: w, height: h)
         self.vertical = vertical
         self.insets = insets
         self.rail = rail
+        self.column = column
         let side: CGFloat, centre: CGPoint
         if vertical {
             // A third of the height or more is left to the stack above and below. On an iPhone the width is the
-            // limit; on an upright iPad the height is, and the sleeves come within a tenth of the sides.
-            side = fixedSide ?? max(40, min(w - 2 * Self.margin, h * 0.62).rounded())
+            // limit; on an upright iPad the height is, and the sleeves come within a tenth of the sides. In the column
+            // the tilted sleeves, wider than the front one, keep the margin from its sides.
+            let width = column ? ((w - 2 * Self.margin) / Self.tiltedWidth).rounded(.down) : w - 2 * Self.margin
+            side = fixedSide ?? max(40, min(width, h * 0.62).rounded())
             // In the iPad's rail the front sleeve rests at the top, as the first row of a list does, and the stack of
             // the albums after it fills the rail under it. A drag then brings it under the finger (`placed`).
             centre = rail ? CGPoint(x: w / 2, y: (insets.top + Self.margin + side / 2).rounded())
@@ -67,9 +100,16 @@ struct SleeveFlowLayout: Equatable {
         self.centre = centre
         // The farther edge of the screen from the front sleeve, along the flow. In the rail that is the foot, from the
         // front sleeve at rest, so both stacks reach the ends of the riffle wherever the finger takes the front sleeve,
-        // with the same spacing.
-        let reach = vertical ? max(centre.y - side / 2, h - centre.y - side / 2) : max(centre.x - side / 2, w - centre.x - side / 2)
-        (step, range) = rail ? Self.stack(side: side, vertical: vertical, reach: reach, widest: Self.railStep, most: Self.railRange)
+        // with the same spacing. In the column, the farther end from the highest and the lowest place of the front sleeve.
+        let reach: CGFloat
+        if vertical, column, !rail {
+            let span = Self.anchorSpan(height: h, side: side, insets: insets, column: true)
+            reach = max(h - span.lowerBound - side / 2, span.upperBound - side / 2)
+        } else {
+            reach = vertical ? max(centre.y - side / 2, h - centre.y - side / 2) : max(centre.x - side / 2, w - centre.x - side / 2)
+        }
+        (step, range) = vertical && (rail || column)
+            ? Self.stack(side: side, vertical: vertical, reach: reach, widest: Self.railStep, most: Self.railRange)
             : Self.stack(side: side, vertical: vertical, reach: reach)
     }
 
@@ -101,48 +141,73 @@ struct SleeveFlowLayout: Equatable {
     /// The length of the screen along the flow, of which one fast swipe crosses `SleeveFlowMotion.reach`.
     var screenLength: Double { Double(vertical ? size.height : size.width) }
     var pointsPerAlbum: Double {
-        guard rail else { return SleeveFlowMotion.pointsPerAlbum(side: Double(side)) }
-        // In the rail the front sleeve rides under the finger, and a slow drag moves it one album on for each gap of
-        // the stack, so the stacked sleeves stay where they are while the finger passes them, as records in a crate
-        // do. A short rail packs its stack tighter than a finger can pick, so the gap counts as 24 points at least.
+        guard atFinger else { return SleeveFlowMotion.pointsPerAlbum(side: Double(side)) }
+        // Where the front sleeve rides under the finger, a slow drag moves it one album on for each gap of the stack,
+        // so the stacked sleeves stay where they are while the finger passes them, as records in a crate do. A short
+        // rail packs its stack tighter than a finger can pick, so the gap counts as 24 points at least.
         let middle = CGPoint(x: side / 2, y: side / 2), geometry = geometry
         let gap = SleeveFlowGeometry.project(middle, geometry.place(3).transform).y - SleeveFlowGeometry.project(middle, geometry.place(2).transform).y
         return max(Double(gap), 24)
     }
 
-    /// In the iPad's rail: the heights that the centre of the front sleeve moves between with the finger, from its
-    /// place at rest at the top of the riffle to the same distance from its foot.
-    var anchorSpan: ClosedRange<CGFloat> {
-        let top = (insets.top + Self.margin + side / 2).rounded()
-        return top ... max(top, (size.height - insets.bottom - Self.margin - side / 2).rounded())
+    /// Where the front sleeve moves with the finger: the heights that its centre moves between. In the rail, from its
+    /// place at rest at the top of the riffle to the same distance from its foot. In the column, clear of its ends, where
+    /// the stacks go on under a blur at the screen's edge or fade into the page (`ends`).
+    var anchorSpan: ClosedRange<CGFloat> { Self.anchorSpan(height: size.height, side: side, insets: insets, column: column && !rail) }
+
+    private static func anchorSpan(height: CGFloat, side: CGFloat, insets: EdgeInsets, column: Bool) -> ClosedRange<CGFloat> {
+        let top = column ? insets.top + edgeBand + margin : insets.top + margin
+        let bottom = column ? insets.bottom + edgeBand + margin : insets.bottom + margin
+        let high = (top + side / 2).rounded()
+        return high ... max(high, (height - bottom - side / 2).rounded())
     }
 
-    /// The layout with its front sleeve at `anchor` of the rail's span, from 0 at the top to 1 at the foot. The flow of
-    /// the songs face keeps its front sleeve where it is.
+    /// The layout with its front sleeve at `anchor` of its span, from 0 at the top to 1 at the foot, where it moves with
+    /// the finger. The flow of the iPhone keeps its front sleeve where it is.
     func placed(_ anchor: Double) -> SleeveFlowLayout {
-        guard rail, vertical, anchor != 0 else { return self }
+        guard atFinger else { return self }
         var layout = self
         let span = anchorSpan
         layout.centre.y = span.lowerBound + (span.upperBound - span.lowerBound) * CGFloat(min(max(anchor, 0), 1))
         return layout
     }
 
-    /// The share of the rail's span at a height `y` of the flow, where a finger is.
+    /// The share of the span at a height `y` of the flow, where a finger is.
     func anchor(atY y: CGFloat) -> Double {
         let span = anchorSpan
         guard span.upperBound - span.lowerBound >= 1 else { return 0 }
         return Double(min(max((y - span.lowerBound) / (span.upperBound - span.lowerBound), 0), 1))
     }
 
-    /// In the rail: how much of the sleeves before the front sleeve show, and of those after it. Each stack shows once
-    /// the front sleeve has `railReveal` points between it and its end of the riffle, so a sliver of the shaded sleeve
-    /// next to it never darkens that end while the front sleeve stands there.
-    var railStacks: (before: Double, after: Double) {
-        guard rail, vertical else { return (1, 1) }
+    /// Where the front sleeve moves with the finger: how much of the sleeves before it show, and of those after it.
+    /// Each stack shows once the front sleeve has `railReveal` points between it and its end of the riffle, so a sliver
+    /// of the shaded sleeve next to it never darkens that end while the front sleeve stands there.
+    var revealedStacks: (before: Double, after: Double) {
+        guard atFinger else { return (1, 1) }
         let sleeve = front
         let before = (sleeve.minY - insets.top - Self.margin) / Self.railReveal
         let after = (size.height - insets.bottom - Self.margin - sleeve.maxY) / Self.railReveal
         return (Double(min(max(before, 0), 1)), Double(min(max(after, 0), 1)))
+    }
+
+    /// In the column: how many albums before and after the front sleeve the stacks reach before they leave the
+    /// flow's frame, plus one, so the sleeves past its ends aren't drawn. The column's stacks are as long as the whole
+    /// column, for the front sleeve at either end, and half of them lie past an end while it stands in the middle.
+    /// Elsewhere every sleeve of the range.
+    func shownStacks(_ geometry: SleeveFlowGeometry) -> (before: Double, after: Double) {
+        guard column, vertical, !rail else { return (geometry.range, geometry.range) }
+        let corners = [CGPoint(x: 0, y: 0), CGPoint(x: side, y: 0), CGPoint(x: side, y: side), CGPoint(x: 0, y: side)]
+        let top = front.minY, height = size.height
+        func reach(_ s: Double) -> Double {
+            var d = 1.0
+            while d < geometry.range {
+                let ys = corners.map { SleeveFlowGeometry.project($0, geometry.place(s * d).transform).y + top }
+                if s > 0 ? (ys.min() ?? 0) > height : (ys.max() ?? 0) < 0 { return d }
+                d += 1
+            }
+            return geometry.range
+        }
+        return (reach(-1), reach(1))
     }
 
     static let railReveal: CGFloat = 24
@@ -200,16 +265,24 @@ private struct SleeveFlowHeight<Content: View>: View, Animatable {
 }
 
 /// The rail's riffle fades into the glass at both ends, over the room that the front sleeve keeps from each end, where
-/// the sleeves of the stacks reach.
-private struct SleeveFlowRailEnds: View {
+/// the sleeves of the stacks reach. The column of an upright iPad window fades into the page at the ends that stop
+/// short of the screen's edges.
+private struct SleeveFlowEnds: View {
+    var top = true
+    var bottom = true
+    var fade = SleeveFlowLayout.margin
+
     var body: some View {
-        let fade = SleeveFlowLayout.margin
         VStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                .frame(height: fade)
+            if top {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: fade)
+            }
             Color.black
-            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                .frame(height: fade)
+            if bottom {
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: fade)
+            }
         }
     }
 }
@@ -249,11 +322,13 @@ final class SleeveFlowModel {
     private(set) var textSide: SleeveFlowTextSide = .left
     /// The flow stands as a column, and not as a row. The songs face's probe reports it for UI tests.
     var vertical = true
-    /// In the iPad's rail: where the front sleeve stands along the riffle, from 0 at its top, where it rests until the
-    /// first drag, to 1 at its foot. A drag brings it under the finger, and it stays there once the finger lifts, so
-    /// the next drag starts from there. A share rather than points, so it keeps its place while the riffle gets
-    /// taller or shorter.
+    /// Where the front sleeve moves with the finger, in the iPad's rail and in the column of an upright iPad window: where
+    /// it stands along the riffle, from 0 at its top, where the rail's rests until the first drag, to 1 at its foot. A
+    /// drag brings it under the finger, and it stays there once the finger lifts, so the next drag starts from there. A
+    /// share rather than points, so it keeps its place while the riffle gets taller or shorter.
     private(set) var anchor: Double = 0
+    /// A drag or a screenshot flag has placed the front sleeve, which then no longer goes back to its place at rest.
+    @ObservationIgnored private var anchorPlaced = false
     /// Where the finger is along the riffle, and how far the front sleeve still is from it. The distance shrinks on
     /// every frame, so the sleeve glides to the finger when a drag starts away from it, and from then on rides with it
     /// exactly, without trailing behind.
@@ -351,9 +426,18 @@ final class SleeveFlowModel {
     /// A drag in the rail starts with the finger at `share` of the riffle: the front sleeve glides there from where
     /// it stands.
     func catchAnchor(_ share: Double) {
+        anchorPlaced = true
         anchorLag = anchor - share
         anchorTarget = share
         run()
+    }
+
+    /// The front sleeve stands at `share` of the riffle until a drag moves it, as the column's does in its middle.
+    func restAnchor(_ share: Double) {
+        guard !anchorPlaced else { return }
+        anchorLag = 0
+        anchorTarget = min(max(share, 0), 1)
+        setAnchor(anchorTarget)
     }
 
     /// The finger moved to `share` of the riffle, and the front sleeve moves with it.
@@ -362,8 +446,9 @@ final class SleeveFlowModel {
         setAnchor(share + anchorLag)
     }
 
-    /// Stands the rail's front sleeve at `share` of the riffle at once, for screenshots.
+    /// Stands the front sleeve at `share` of the riffle at once, for screenshots.
     func standAnchor(_ share: Double) {
+        anchorPlaced = true
         anchorLag = 0
         anchorTarget = min(max(share, 0), 1)
         setAnchor(anchorTarget)
@@ -572,6 +657,11 @@ struct SongsSleeveFlow: View {
     /// whose edges aren't the screen's. The rail never has it: the blur lays the page's colour under the sleeves, which
     /// showed as a dark band over the rail's glass, so the rail fades its stacks into the glass instead (PadRail).
     var edgeBlur = true
+    /// The tilted sleeves of the stacks show out of focus, more so the farther they stand from the front sleeve, which
+    /// stays sharp, as if they stood behind its plane. Always on in the column of an upright iPad window, where the
+    /// near edges of the tilted sleeves, wider than the front one, would otherwise draw the eye beside the album's
+    /// details on the right.
+    var depthBlur = false
     @Environment(AppModel.self) private var model
     @Environment(\.turnPage) private var turnPage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -600,11 +690,13 @@ struct SongsSleeveFlow: View {
 
     /// With mocks, `--sleeve-flow-at=12.4` holds the flow between two sleeves, as in the middle of a riffle,
     /// `--caption=right` puts the title on the right, as after a drag on the left half, and `--cover-flipped` turns the
-    /// front cover over to its songs, or `--cover-flipped=0.4` holds it that share of the way over.
+    /// front cover over to its songs, or `--cover-flipped=0.4` holds it that share of the way over. In the column of an
+    /// upright iPad window, `--riffle-anchor=0.8` stands the front sleeve at that share of the column, from 0 at its top.
     private static func holdForScreenshots(_ flow: SleeveFlowModel, albums: [Album]) {
         guard SongsTestProbe.enabled else { return }
         let args = ProcessInfo.processInfo.arguments
         if let at = args.first(where: { $0.hasPrefix("--sleeve-flow-at=") }).flatMap({ Double($0.dropFirst(17)) }) { flow.stand(at: at) }
+        if let share = args.first(where: { $0.hasPrefix("--riffle-anchor=") }).flatMap({ Double($0.dropFirst(16)) }) { flow.standAnchor(share) }
         if args.contains("--caption=right") { flow.noteDrag(averageX: 0, width: 100, reduceMotion: true) }
         guard albums.indices.contains(flow.front) else { return }
         if args.contains("--cover-flipped") {
@@ -619,8 +711,12 @@ struct SongsSleeveFlow: View {
         // class stays regular both ways.
         let wide = size != .zero && size.width > size.height
         let vertical = rail != nil || (!Self.forcedRow && verticalSizeClass != .compact && !wide)
+        // In the two columns of an upright iPad window the flow stands in the left one, beside the album's details: its
+        // front sleeve moves with the finger, its stacks show out of focus, and its title shows on the right.
+        let column = rail == nil && vertical && state.padColumns
+        let depth = depthBlur || column
         let shown = size == .zero ? CGSize(width: 402, height: 874) : size
-        let layout = SleeveFlowLayout(size: shown, vertical: vertical, insets: insets, rail: rail != nil)
+        let layout = SleeveFlowLayout(size: shown, vertical: vertical, insets: insets, rail: rail != nil, column: column)
         let box = box
         let lead = box == nil ? 0 : 1
         let boxKey = box.map { RecordingsBoxPicture.key($0, side: layout.side, scale: displayScale) }
@@ -636,25 +732,29 @@ struct SongsSleeveFlow: View {
                 // The sleeves keep their size through the change; only the spacing of the stacks follows the height.
                 let layout = height == shown.height ? layout
                     : SleeveFlowLayout(size: CGSize(width: shown.width, height: height), vertical: vertical, insets: insets,
-                                       rail: rail != nil, side: layout.side)
+                                       rail: rail != nil, column: column, side: layout.side)
                 let layers = ZStack(alignment: .topLeading) {
                     SleeveFlowStage(albums: albums, flow: flow, layout: layout, expandedID: state.expandedAlbumID,
                                     playingID: model.player.song.map(model.library.albumID(of:)), spinning: model.player.isPlaying, waitingID: waitingID,
-                                    flippedID: flipped == nil ? nil : flippedID, boxImage: boxImage)
+                                    flippedID: flipped == nil ? nil : flippedID, boxImage: boxImage, depthBlur: depth)
                         .transaction { $0.animation = nil }
                     // In an overlay of a flexible view, so the layer effect never changes the size that the flow measures.
                     if edgeBlur, rail == nil {
                         Color.clear
                             .overlay(alignment: .topLeading) {
-                                SleeveFlowEdges(albums: albums, flow: flow, layout: layout, screenInsets: screenInsets, boxImage: boxImage)
+                                SleeveFlowEdges(albums: albums, flow: flow, layout: layout, screenInsets: screenInsets, boxImage: boxImage,
+                                                depthBlur: depth)
                             }
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
                     // The search bar sits over the title while it is open, and the back of a turned cover has the title.
-                    SleeveFlowCaption(albums: albums, flow: flow, layout: layout, waitingID: waitingID)
-                        .opacity((state.searching && rail == nil) || flippedID != nil ? 0 : 1)
-                        .animation(.easeOut(duration: 0.2), value: state.searching || flippedID != nil)
+                    // The column has none: the album's details beside it show the title.
+                    if !column {
+                        SleeveFlowCaption(albums: albums, flow: flow, layout: layout, waitingID: waitingID)
+                            .opacity((state.searching && rail == nil) || flippedID != nil ? 0 : 1)
+                            .animation(.easeOut(duration: 0.2), value: state.searching || flippedID != nil)
+                    }
                 }
                 if rail != nil {
                     // The rail's riffle stands on the rail's foot, which stays still while Recents opens or closes
@@ -663,10 +763,15 @@ struct SongsSleeveFlow: View {
                     GeometryReader { room in
                         layers
                             .frame(width: room.size.width, height: height, alignment: .topLeading)
-                            .mask { SleeveFlowRailEnds() }
+                            .mask { SleeveFlowEnds() }
                             .clipShape(.rect(cornerRadius: 18, style: .continuous))
                             .offset(y: room.size.height - height)
                     }
+                } else if column {
+                    // Held inside the column, beside the album's details on the right.
+                    layers
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .mask { SleeveFlowEnds(top: !layout.reachesTop, bottom: !layout.reachesBottom, fade: SleeveFlowLayout.edgeBand) }
                 } else {
                     layers.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
@@ -717,6 +822,10 @@ struct SongsSleeveFlow: View {
             unflipUnlessInFront()
         }
         .onChange(of: vertical, initial: true) { _, vertical in flow.vertical = vertical }
+        // The column's front sleeve rests in the middle until the first drag.
+        .onChange(of: column, initial: true) { _, column in
+            if column { flow.restAnchor(0.5) }
+        }
         .onChange(of: albums.count) { _, count in flow.setCount(count) }
         // The first recording made or the last one deleted, or the studio's list read late at launch.
         .onChange(of: lead) { _, lead in flow.setLead(lead, shelf: shelf, hidden: hidden, count: albums.count) }
@@ -885,82 +994,133 @@ private struct SleeveFlowStage: View {
     let flippedID: String?
     /// The picture of the Recordings box, which stands before the first album while it is there.
     let boxImage: UIImage?
+    /// The stacks show out of focus behind the front sleeve (`SongsSleeveFlow.depthBlur`).
+    var depthBlur = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// With the depth blur, the blur of the sleeves next to the front one and of the sleeves farther back, as shares of
+    /// the side. Each is one blur over all the sleeves that it covers, never one for each sleeve.
+    static let nearBlur = 0.008
+    static let farBlur = 0.022
+
+    /// The sleeves that the depth blur draws in one layer: how much of each sleeve the layer draws, by its distance
+    /// from the front in albums. A sleeve that moves from one layer to the next shows in both while it crosses, the
+    /// nearer copy fading out over the farther one, which stays whole, so the blur grows smoothly as it moves away.
+    enum Depth {
+        case sharp, near, far, all
+
+        func share(_ a: Double) -> Double {
+            switch self {
+            case .all: 1
+            case .sharp: 1 - Self.smooth(0.5, 1, a)
+            case .near: a <= 0.5 ? 0 : 1 - Self.smooth(2, 3, a)
+            case .far: Self.smooth(1.5, 2, a)
+            }
+        }
+
+        private static func smooth(_ from: Double, _ to: Double, _ x: Double) -> Double {
+            let t = min(max((x - from) / (to - from), 0), 1)
+            return t * t * (3 - 2 * t)
+        }
+    }
+
     var body: some View {
-        let pos = flow.pos
-        let count = albums.count
         let layout = layout.placed(flow.anchor)
         let side = layout.side
-        let geometry = layout.geometry
-        let first = Int((pos - geometry.range).rounded(.up))
-        let lo = max(0, first)
-        let hi = min(count - 1, Int((pos + geometry.range).rounded(.down)))
-        // Read only while a cover turns, so a riffle doesn't redraw for it.
-        let turn = flippedID == nil ? 0 : flow.turn
-        let radians = turn * .pi / 180
-        let stacks = layout.railStacks
-        ZStack {
-            // The box at -1, as a sleeve of its own without a record, a sheen or wear.
-            if let boxImage, first <= -1 {
-                let placement = geometry.place(-1 - pos)
-                SleeveFlowBoxFace(image: boxImage, side: side, radius: layout.radius)
-                    .equatable()
-                    .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade)) }
-                    .projectionEffect(ProjectionTransform(placement.transform))
-                    .opacity(placement.opacity)
-                    .zIndex(placement.zIndex)
-            }
-            if lo <= hi {
-                ForEach(Array(albums[lo ... hi].enumerated()), id: \.element.id) { offset, album in
-                    let placement = geometry.place(Double(lo + offset) - pos)
-                    let turned = album.id == flippedID
-                    // Its front faces the eye until the turn passes edge-on. With Reduce Motion it fades instead.
-                    let face = !turned ? 1 : reduceMotion ? (1 + cos(radians)) / 2 : cos(radians) >= 0 ? 1.0 : 0
-                    let shade = turned && !reduceMotion ? abs(sin(radians)) * 0.35 : 0
-                    let wear = SleeveWear.of(album: album.id)
-                    let d = Double(lo + offset) - pos
-                    // A sleeve fades with its stack as it tilts away from the front.
-                    let stack = d < 0 ? 1 + (stacks.before - 1) * min(-d, 1) : 1 + (stacks.after - 1) * min(d, 1)
-                    SleeveFlowFace(album: album, side: side, radius: layout.radius, wear: wear, open: album.id == expandedID,
-                                   waiting: album.id == waitingID)
-                        .equatable()
-                        .overlay {
-                            if let sheen = wear.sheen {
-                                SleeveSheen(song: album.coverSong, shape: sheen, side: side, radius: layout.radius, offset: d,
-                                            vertical: layout.vertical)
-                                    .opacity(album.id == waitingID ? SongsRow.waitingOpacity : 1)
-                            }
-                        }
-                        .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade + shade)) }
-                        .projectionEffect(ProjectionTransform(turned && !reduceMotion
-                                ? CATransform3DConcat(geometry.turn(turn), placement.transform) : placement.transform))
-                        .opacity(placement.opacity * face * stack)
-                        .zIndex(placement.zIndex)
+        Group {
+            if depthBlur {
+                // The stacks under the front sleeve, farthest first, so the order of the sleeves stays the same.
+                ZStack {
+                    sleeves(.far, layout: layout).blur(radius: side * Self.farBlur)
+                    sleeves(.near, layout: layout).blur(radius: side * Self.nearBlur)
+                    sleeves(.sharp, layout: layout)
                 }
-                // None while the Recordings box is in front, which holds no record.
-                if layout.showsRecord, pos.rounded() >= 0 {
-                    let front = min(max(Int(pos.rounded()), 0), count - 1)
-                    let placement = geometry.place(Double(front) - pos)
-                    let album = albums[front]
-                    let record = side * 0.92
-                    let peek = album.id == expandedID || album.id == playingID ? SongsSleeveLayout.pulledPeek : SongsSleeveLayout.restingPeek
-                    // One record for whichever sleeve is in front, behind it, so the records don't pile up in the stacks.
-                    SongsRecord(song: album.coverSong, size: record, spinning: spinning && album.id == playingID, shadow: false)
-                        .background { SleeveFlowShadow(width: record, height: record, circle: true, blur: side * 0.025, y: side * 0.02) }
-                        .offset(x: side * (1 + peek) - record)
-                        .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: peek)
-                        .frame(width: side, height: side, alignment: .leading)
-                        .opacity(album.id == waitingID ? SongsRow.waitingOpacity : 1)
-                        .projectionEffect(ProjectionTransform(placement.transform))
-                        .zIndex(placement.zIndex - 0.5)
-                }
+            } else {
+                sleeves(.all, layout: layout)
             }
         }
         .frame(width: side, height: side)
         .offset(x: layout.front.minX, y: layout.front.minY)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    /// The sleeves of one layer, laid out on the front sleeve's square.
+    private func sleeves(_ depth: Depth, layout: SleeveFlowLayout) -> some View {
+        let pos = flow.pos
+        let count = albums.count
+        let side = layout.side
+        let geometry = layout.geometry
+        let shown = layout.shownStacks(geometry)
+        let first = Int((pos - shown.before).rounded(.up))
+        let lo = max(0, first)
+        let hi = min(count - 1, Int((pos + shown.after).rounded(.down)))
+        let drawn: [(album: Album, d: Double, share: Double)] = lo <= hi
+            ? (lo ... hi).compactMap { i in
+                let d = Double(i) - pos, share = depth.share(abs(d))
+                return share > 0 ? (albums[i], d, share) : nil
+            }
+            : []
+        let box = boxImage.flatMap { image in first <= -1 && depth.share(abs(-1 - pos)) > 0 ? image : nil }
+        // Read only while a cover turns, so a riffle doesn't redraw for it.
+        let turn = flippedID == nil ? 0 : flow.turn
+        let radians = turn * .pi / 180
+        let stacks = layout.revealedStacks
+        return ZStack {
+            // The box at -1, as a sleeve of its own without a record, a sheen or wear.
+            if let box {
+                let placement = geometry.place(-1 - pos)
+                SleeveFlowBoxFace(image: box, side: side, radius: layout.radius)
+                    .equatable()
+                    .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade)) }
+                    .projectionEffect(ProjectionTransform(placement.transform))
+                    .opacity(placement.opacity * depth.share(abs(-1 - pos)))
+                    .zIndex(placement.zIndex)
+            }
+            ForEach(drawn, id: \.album.id) { album, d, share in
+                let placement = geometry.place(d)
+                let turned = album.id == flippedID
+                // Its front faces the eye until the turn passes edge-on. With Reduce Motion it fades instead.
+                let face = !turned ? 1 : reduceMotion ? (1 + cos(radians)) / 2 : cos(radians) >= 0 ? 1.0 : 0
+                let shade = turned && !reduceMotion ? abs(sin(radians)) * 0.35 : 0
+                let wear = SleeveWear.of(album: album.id)
+                // A sleeve fades with its stack as it tilts away from the front.
+                let stack = d < 0 ? 1 + (stacks.before - 1) * min(-d, 1) : 1 + (stacks.after - 1) * min(d, 1)
+                SleeveFlowFace(album: album, side: side, radius: layout.radius, wear: wear, open: album.id == expandedID,
+                               waiting: album.id == waitingID)
+                    .equatable()
+                    .overlay {
+                        if let sheen = wear.sheen {
+                            SleeveSheen(song: album.coverSong, shape: sheen, side: side, radius: layout.radius, offset: d,
+                                        vertical: layout.vertical)
+                                .opacity(album.id == waitingID ? SongsRow.waitingOpacity : 1)
+                        }
+                    }
+                    .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade + shade)) }
+                    .projectionEffect(ProjectionTransform(turned && !reduceMotion
+                            ? CATransform3DConcat(geometry.turn(turn), placement.transform) : placement.transform))
+                    .opacity(placement.opacity * face * stack * share)
+                    .zIndex(placement.zIndex)
+            }
+            // None while the Recordings box is in front, which holds no record. With the front sleeve, never blurred.
+            if layout.showsRecord, depth == .all || depth == .sharp, lo <= hi, pos.rounded() >= 0 {
+                let front = min(max(Int(pos.rounded()), 0), count - 1)
+                let placement = geometry.place(Double(front) - pos)
+                let album = albums[front]
+                let record = side * 0.92
+                let peek = album.id == expandedID || album.id == playingID ? SongsSleeveLayout.pulledPeek : SongsSleeveLayout.restingPeek
+                // One record for whichever sleeve is in front, behind it, so the records don't pile up in the stacks.
+                SongsRecord(song: album.coverSong, size: record, spinning: spinning && album.id == playingID, shadow: false)
+                    .background { SleeveFlowShadow(width: record, height: record, circle: true, blur: side * 0.025, y: side * 0.02) }
+                    .offset(x: side * (1 + peek) - record)
+                    .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: peek)
+                    .frame(width: side, height: side, alignment: .leading)
+                    .opacity(album.id == waitingID ? SongsRow.waitingOpacity : 1)
+                    .projectionEffect(ProjectionTransform(placement.transform))
+                    .zIndex(placement.zIndex - 0.5)
+            }
+        }
+        .frame(width: side, height: side)
     }
 }
 
@@ -977,6 +1137,8 @@ private struct SleeveFlowEdges: View {
     let screenInsets: EdgeInsets
     /// The picture of the Recordings box before the first album, which reaches the edge too once the flow is far from it.
     let boxImage: UIImage?
+    /// The stacks show out of focus behind the front sleeve, and the bands blur them at least as much as the stage does.
+    var depthBlur = false
     @Environment(\.displayScale) private var scale
 
     /// At the screen's edge: the blur's radius, how much larger and more colourful the sleeves show, how much of the
@@ -988,31 +1150,41 @@ private struct SleeveFlowEdges: View {
     static let tint = (start: 0.12, end: 0.03)
     static let grain = 0.09
 
-    /// The depth of the top, bottom, leading and trailing bands, in points.
+    /// The depth of the top, bottom, leading and trailing bands, in points. The column of an upright iPad window has a
+    /// band only at the ends that reach the screen's edges, and no mini player over its foot.
     private var bands: (top: CGFloat, bottom: CGFloat, leading: CGFloat, trailing: CGFloat) {
         let insets = screenInsets
-        return layout.vertical ? (insets.top + 34, insets.bottom + SongsMiniPlayer.room + 34, 0, 0)
+        let band = SleeveFlowLayout.edgeBand
+        if layout.column, layout.vertical {
+            let own = layout.insets
+            return (layout.reachesTop ? own.top + band : 0, layout.reachesBottom ? own.bottom + band : 0, 0, 0)
+        }
+        return layout.vertical ? (insets.top + band, insets.bottom + SongsMiniPlayer.room + band, 0, 0)
             : (0, 0, max(insets.leading, 16) + 28, max(insets.trailing, 16) + 28)
     }
 
     var body: some View {
         let pos = flow.pos
         let count = albums.count
+        // Where the front sleeve moves with the finger, the stacks move with it.
+        let layout = layout.placed(flow.anchor)
         let side = layout.side
         let geometry = layout.geometry
         // Two sleeves past the stage's last ones, which reach past the screen's edge, so covers rather than the page
         // fill the edge where the stage fades its last sleeves out.
-        let lo = max(0, Int((pos - geometry.range - 2).rounded(.up)))
-        let hi = min(count - 1, Int((pos + geometry.range + 2).rounded(.down)))
+        let shown = layout.shownStacks(geometry)
+        let first = Int((pos - shown.before - 2).rounded(.up))
+        let lo = max(0, first)
+        let hi = min(count - 1, Int((pos + shown.after + 2).rounded(.down)))
         let bands = bands
         let edging: [(album: Album, placement: SleeveFlowGeometry.Placement, d: Double)] = lo <= hi
             ? (lo ... hi).compactMap { i in
                 let placement = geometry.place(Double(i) - pos)
-                return reaches(placement.transform, bands) ? (albums[i], placement, Double(i) - pos) : nil
+                return reaches(placement.transform, bands, layout) ? (albums[i], placement, Double(i) - pos) : nil
             }
             : []
-        let boxPlacement: SleeveFlowGeometry.Placement? = boxImage != nil && Int((pos - geometry.range - 2).rounded(.up)) <= -1
-            ? Optional(geometry.place(-1 - pos)).flatMap { reaches($0.transform, bands) ? $0 : nil }
+        let boxPlacement: SleeveFlowGeometry.Placement? = boxImage != nil && first <= -1
+            ? Optional(geometry.place(-1 - pos)).flatMap { reaches($0.transform, bands, layout) ? $0 : nil }
             : nil
         ZStack(alignment: .topLeading) {
             // The page under the copy, so the shader blurs the gaps between the stacks into the page's colour.
@@ -1046,7 +1218,10 @@ private struct SleeveFlowEdges: View {
                                                .float4(Float(bands.top), Float(bands.bottom), Float(bands.leading), Float(bands.trailing)),
                                                .float(Self.radius), .float(Self.zoom), .float(Self.saturation),
                                                .float(scale), .color(Theme.background),
-                                               .float2(Float(Self.tint.start), Float(Self.tint.end)), .float(Self.grain)),
+                                               .float2(Float(Self.tint.start), Float(Self.tint.end)), .float(Self.grain),
+                                               // A Gaussian blur reaches about twice its radius, and the shader's blur
+                                               // samples a disc.
+                                               .float(depthBlur ? Float(side * SleeveFlowStage.farBlur * 2) : 0)),
                      // Every sample is held inside the view, which needs no room around it. Room around it also left
                      // the top rows of the layer empty.
                      maxSampleOffset: .zero)
@@ -1055,7 +1230,8 @@ private struct SleeveFlowEdges: View {
     }
 
     /// Whether a sleeve placed by `m` reaches into one of the bands.
-    private func reaches(_ m: CATransform3D, _ bands: (top: CGFloat, bottom: CGFloat, leading: CGFloat, trailing: CGFloat)) -> Bool {
+    private func reaches(_ m: CATransform3D, _ bands: (top: CGFloat, bottom: CGFloat, leading: CGFloat, trailing: CGFloat),
+                         _ layout: SleeveFlowLayout) -> Bool {
         let side = layout.side, origin = layout.front.origin, size = layout.size
         let corners = [CGPoint(x: 0, y: 0), CGPoint(x: side, y: 0), CGPoint(x: side, y: side), CGPoint(x: 0, y: side)]
         for corner in corners {
@@ -1471,13 +1647,13 @@ private struct SleeveFlowGesture: UIGestureRecognizerRepresentable {
             coordinator.along = along
             let moved = recognizer.moved
             flow.start(after: Double(vertical ? moved.y : moved.x), at: recognizer.touchTime)
-            // In the rail the front sleeve comes under the finger, gliding there from where it stood.
-            if layout.rail { flow.catchAnchor(layout.anchor(atY: fingerY(recognizer, coordinator))) }
+            // In the rail and the column the front sleeve comes under the finger, gliding there from where it stood.
+            if layout.atFinger { flow.catchAnchor(layout.anchor(atY: fingerY(recognizer, coordinator))) }
         case .changed:
             let delta = along - coordinator.along
             coordinator.along = along
-            if layout.rail {
-                // The finger thumbs through the rail's sleeves as through records in a crate: the front sleeve rides
+            if layout.atFinger {
+                // The finger thumbs through the sleeves as through records in a crate: the front sleeve rides
                 // under it, and moving down brings the later albums, which stand below, to the front.
                 flow.drag(Double(delta), at: recognizer.touchTime)
                 flow.followAnchor(layout.anchor(atY: fingerY(recognizer, coordinator)))
@@ -1487,9 +1663,10 @@ private struct SleeveFlowGesture: UIGestureRecognizerRepresentable {
             }
             noteSide(recognizer, coordinator)
         case .ended:
-            // In the rail the sleeve under the finger stays in front when it lifts, as a record does when the hand
-            // stops in a crate, rather than the flow coasting on past it. A fast drag still crosses every album.
-            if layout.rail { flow.settle() } else { flow.release(at: recognizer.touchTime) }
+            // Where the front sleeve rides under the finger, the sleeve under it stays in front when it lifts, as a record
+            // does when the hand stops in a crate, rather than the flow coasting on past it. A fast drag still crosses
+            // every album.
+            if layout.atFinger { flow.settle() } else { flow.release(at: recognizer.touchTime) }
             noteSide(recognizer, coordinator)
         case .cancelled, .failed:
             flow.settle()
@@ -1523,9 +1700,9 @@ private struct SleeveFlowGesture: UIGestureRecognizerRepresentable {
     /// The title goes to the part of the sleeve away from where the finger has mostly been during this drag.
     private func noteSide(_ recognizer: SleeveFlowRecognizer, _ coordinator: Coordinator) {
         guard coordinator.vertical, let x = recognizer.averageX else { return }
-        if layout.rail {
-            // Measured across the rail, since it stands at one side of the screen, where every finger would be on the
-            // same half of it. The finger is on the front sleeve now, and the title keeps clear of it.
+        if layout.atFinger {
+            // Measured across the rail or the column, since it stands at one side of the screen, where every finger would
+            // be on the same half of it. The finger is on the front sleeve now, and the title keeps clear of it.
             let local = coordinator.converter.convert(globalPoint: CGPoint(x: x, y: 0)).x
             return flow.noteDrag(averageX: Double(local), width: Double(layout.size.width), reduceMotion: coordinator.reduceMotion)
         }

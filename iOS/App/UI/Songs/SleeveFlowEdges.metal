@@ -22,6 +22,8 @@ using namespace metal;
 //   scale           pixels per point, for grain of one pixel
 //   tint, amount    the page's colour, and how much of it covers the very edge at the start and at the end
 //   grain           the grain's strength at the very edge
+//   least           the smallest blur radius in the bands, in points: the stacks' own blur where they show out of focus
+//                   behind the front sleeve (the flow's depth blur), so the bands don't show them sharper; 0 otherwise
 
 namespace edges {
     /// A value from 0 to 1 that changes from one pixel to the next without a pattern.
@@ -33,7 +35,8 @@ namespace edges {
 }
 
 [[ stitchable ]] half4 sleeveEdges(float2 position, SwiftUI::Layer layer, float2 size, float4 bands, float radius,
-                                   float zoom, float saturation, float scale, half4 tint, float2 amount, float grain) {
+                                   float zoom, float saturation, float scale, half4 tint, float2 amount, float grain,
+                                   float least) {
     // How deep into each band, from 0 at its inner end to 1 at the screen's edge.
     float top = bands.x > 0 ? saturate(1 - position.y / bands.x) : 0;
     float bottom = bands.y > 0 ? saturate(1 - (size.y - position.y) / bands.y) : 0;
@@ -55,7 +58,7 @@ namespace edges {
     float2 source = anchor + (position - anchor) / m;
 
     float2 pixel = floor(position * scale);
-    float r = radius * ease;
+    float r = max(radius * ease, least);
     const int taps = 16;
     float turn = edges::hash(pixel) * 6.2831853;
     half4 sum = half4(0);

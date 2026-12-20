@@ -17,6 +17,8 @@ struct SleeveFlowBack: View {
     var body: some View {
         let angle = flow.turn
         let radians = angle * .pi / 180
+        // In the column of an upright iPad window the front sleeve stands where the finger left it.
+        let layout = layout.placed(flow.anchor)
         let geometry = layout.geometry
         let placement = geometry.place(Double(index) - flow.pos)
         let shows = cos(radians) < 0
