@@ -429,7 +429,7 @@ targets:
   # The home screen's Top Shelf above Muskey's icon on Apple TV: the albums and playlists that played on the TV lately,
   # which the app keeps in the App Group.
   MuskeyTVTopShelf:
-    type: tv-app-extension
+    type: app-extension
     platform: tvOS
     sources:
       - path: TVTopShelf
