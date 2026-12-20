@@ -19,9 +19,6 @@ struct TurnPageAction {
 
 extension EnvironmentValues {
     @Entry var turnPage = TurnPageAction { _ in }
-    /// The other face covers this one: the page turned away from it and settled. Animations that only show on this
-    /// face, such as a spinning record or the waveform, stop until the page turns back.
-    @Entry var pageCovered = false
     /// The size of the whole window, which the keyboard doesn't make shorter, unlike the space that each face gets.
     @Entry var windowSize = CGSize.zero
 }
@@ -57,7 +54,7 @@ struct RootView: View {
                                               set: { if !$0 { model.recordingScreen = false } })) {
             if let studio = model.studio {
                 RecordingScreen(studio: studio)
-                    .environment(model)
+                    .environment(model).environment(\.covers, model)
                     .testAnimationsOff()
             }
         }
@@ -160,7 +157,7 @@ struct RootView: View {
                       keyboard: Bool = false) -> some View {
         content
             .safeAreaPadding(keyboard ? EdgeInsets(top: insets.top, leading: insets.leading, bottom: 0, trailing: insets.trailing) : insets)
-            .environment(model)
+            .environment(model).environment(\.covers, model)
             .environment(\.turnPage, turnPage)
             .environment(\.pageCovered, covered)
             .environment(\.pageGlass, glass)

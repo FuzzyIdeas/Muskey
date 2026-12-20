@@ -163,16 +163,16 @@ private struct SongsFaceContent: View {
         }
         .overlay(alignment: .bottomTrailing) { SongsFloatingControls(state: state, albums: state.hasAlbums) }
         .sheet(isPresented: $state.showSettings) {
-            SettingsSheet(state: state).environment(model).testAnimationsOff()
+            SettingsSheet(state: state).environment(model).environment(\.covers, model).testAnimationsOff()
         }
         .sheet(isPresented: $state.showPairing) {
-            PairingSheet(state: state).environment(model).testAnimationsOff()
+            PairingSheet(state: state).environment(model).environment(\.covers, model).testAnimationsOff()
         }
         .fullScreenCover(isPresented: $state.showSetup) {
-            TourScreen(state: state).environment(model).testAnimationsOff()
+            TourScreen(state: state).environment(model).environment(\.covers, model).testAnimationsOff()
         }
         .sheet(item: albumSheet(riffle)) { album in
-            SongsAlbumSheet(album: album, state: state).environment(model).testAnimationsOff()
+            SongsAlbumSheet(album: album, state: state).environment(model).environment(\.covers, model).testAnimationsOff()
         }
         .songsDeleteDialogs(state: state, active: !(riffle && state.expandedAlbumID != nil))
         .songsTagEditor(state: state, active: !(riffle && state.expandedAlbumID != nil))
@@ -575,7 +575,7 @@ struct SongsTestProbe: View {
     let state: SongsState
     @Environment(AppModel.self) private var model
 
-    static let enabled = ProcessInfo.processInfo.arguments.contains("--mock")
+    static var enabled: Bool { MockLaunch.enabled }
 
     var body: some View {
         if Self.enabled {

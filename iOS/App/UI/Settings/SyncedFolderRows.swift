@@ -55,7 +55,7 @@ struct SyncedFolderRows: View {
                 case .folders: browser
                 case let .replace(choice):
                     SyncReplaceSheet(choice: choice) { source, backup in run(choice, from: source, backup: backup) }
-                        .environment(model)
+                        .environment(model).environment(\.covers, model)
                 }
             }
             .task { await openForScreenshot() }
@@ -78,7 +78,7 @@ struct SyncedFolderRows: View {
                     picked = SyncChoice(mac: mac, folder: folder.path, folderName: folder.name)
                 }
             }
-            .environment(model)
+            .environment(model).environment(\.covers, model)
         }
     }
 

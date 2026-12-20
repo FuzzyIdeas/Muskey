@@ -8,7 +8,7 @@ struct MuskeyApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
-                .environment(AppModel.shared)
+                .environment(AppModel.shared).environment(\.covers, AppModel.shared)
                 .testAnimationsOff()
                 .onOpenURL { url in AppModel.shared.handle(url) }
                 // A link that the Share sheet couldn't open the app with waits in the App Group.

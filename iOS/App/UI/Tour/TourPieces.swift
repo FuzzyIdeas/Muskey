@@ -279,7 +279,7 @@ struct TourGesturesPiece: View {
                 .padding(.top, 12)
         }
         .frame(width: room.width, height: room.height)
-        .environment(model)
+        .environment(model).environment(\.covers, model)
         .onChange(of: room.width, initial: true) { ui.reach = room.width / 2 }
         .onChange(of: model.player.isPlaying, initial: true) { demo.spin() }
         .onChange(of: model.player.speed) { demo.spin() }
@@ -382,7 +382,7 @@ struct TourAlbumsPiece: View {
             ], startPoint: .top, endPoint: .bottom)
         }
         .overlay { playGlyph }
-        .environment(shelf.model)
+        .environment(shelf.model).environment(\.covers, shelf.model)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tour-albums")
         .task { await shelf.prepare() }

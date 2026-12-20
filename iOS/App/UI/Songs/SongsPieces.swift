@@ -22,15 +22,15 @@ struct SongsCover: View {
     var wear: SleeveWear?
     /// The sleeve in front of the riffle, which shows larger than the small cover: it loads the cover at full size.
     var sharp = false
-    @Environment(AppModel.self) private var model
+    @Environment(\.covers) private var covers
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
     @State private var sharpImage: UIImage?
 
     /// The cover in memory already: the worn one, or until it is drawn, the plain one.
     private var cached: UIImage? {
-        guard let song else { return nil }
-        return wear.flatMap { model.artwork.cachedWorn(song, wear: $0) } ?? model.artwork.cachedThumbnail(song)
+        guard let song, let artwork = covers?.artwork else { return nil }
+        return wear.flatMap { artwork.cachedWorn(song, wear: $0) } ?? artwork.cachedThumbnail(song)
     }
 
     var body: some View {
@@ -46,22 +46,25 @@ struct SongsCover: View {
         }
         .frame(width: size, height: size)
         .clipShape(.rect(cornerRadius: radius, style: .continuous))
-        .task(id: model.coverRequest(song) + (wear.map { "|" + $0.id } ?? "")) {
-            guard let song else { return }
+        .task(id: request + (wear.map { "|" + $0.id } ?? "")) {
+            guard let song, let artwork = covers?.artwork else { return }
             if let wear {
-                image = await model.artwork.wornThumbnail(for: song, wear: wear)
+                image = await artwork.wornThumbnail(for: song, wear: wear)
             } else {
-                image = await model.artwork.thumbnail(for: song)
+                image = await artwork.thumbnail(for: song)
             }
         }
-        .task(id: sharp ? model.coverRequest(song) + (wear.map { "|" + $0.id } ?? "") : "") {
+        .task(id: sharp ? request + (wear.map { "|" + $0.id } ?? "") : "") {
             // A sleeve that moves out of the front lets go of the large cover, which only the front one keeps.
-            guard sharp, let song, size * displayScale > CGFloat(ArtworkStore.smallPixels) * 1.2 else { return sharpImage = nil }
+            guard sharp, let song, let artwork = covers?.artwork, size * displayScale > CGFloat(ArtworkStore.smallPixels) * 1.2
+            else { return sharpImage = nil }
             sharpImage = nil
-            sharpImage = if let wear { await model.artwork.wornImage(for: song, wear: wear) } else { await model.artwork.image(for: song) }
+            sharpImage = if let wear { await artwork.wornImage(for: song, wear: wear) } else { await artwork.image(for: song) }
         }
         .accessibilityHidden(true)
     }
+
+    private var request: String { covers?.coverRequest(song) ?? "" }
 }
 
 /// A small record with the cover as its label, drawn like the web remote's `.record`: grooves on vinyl, a ring
@@ -72,7 +75,7 @@ struct SongsRecord: View {
     var spinning = false
     /// Off for the record of the sleeve flow, which moves on every frame of a riffle.
     var shadow = true
-    @Environment(AppModel.self) private var model
+    @Environment(\.covers) private var covers
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The player covers the songs face: the record stops turning until it shows again.
     @Environment(\.pageCovered) private var covered
@@ -102,10 +105,10 @@ struct SongsRecord: View {
         .background {
             if shadow { SleeveFlowShadow(width: size, height: size, circle: true, blur: size * 0.06, y: size * 0.04) }
         }
-        .task(id: model.coverRequest(song)) {
-            guard let song else { return }
-            image = model.artwork.cachedThumbnail(song)
-            if image == nil { image = await model.artwork.thumbnail(for: song) }
+        .task(id: covers?.coverRequest(song) ?? "") {
+            guard let song, let artwork = covers?.artwork else { return }
+            image = artwork.cachedThumbnail(song)
+            if image == nil { image = await artwork.thumbnail(for: song) }
         }
         .accessibilityHidden(true)
     }

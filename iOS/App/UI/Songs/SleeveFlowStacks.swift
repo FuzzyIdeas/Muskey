@@ -138,7 +138,7 @@ final class SleeveFlowStackView: UIView {
             }
             // The shrink wrap's sheen slides with the tilt near the front, and fades before the stacks.
             if let album, a < 1.5, let shape = SleeveWear.of(album: album.id).sheen {
-                let fade = min(max((1.5 - a) / 0.5, 0), 1) * (waiting ? SongsRow.waitingOpacity : 1)
+                let fade = min(max((1.5 - a) / 0.5, 0), 1) * (waiting ? SongsSleeve.waitingOpacity : 1)
                 if sleeve.sheenKey != album.id { shine(sleeve, album.id, shape, look) }
                 sleeve.setSheen(Float(fade), tilt: min(max(d, -1), 1), vertical: layout.vertical)
             } else {
@@ -493,7 +493,7 @@ final class SleeveFlowSleeveLayer: CALayer {
     func setState(open: Bool, waiting isWaiting: Bool, shade amount: Double) {
         let width: CGFloat = open ? 3 : 0
         if border.borderWidth != width { border.borderWidth = width }
-        waitingAmount = isWaiting ? Float(1 - SongsRow.waitingOpacity) : 0
+        waitingAmount = isWaiting ? Float(1 - SongsSleeve.waitingOpacity) : 0
         shadeAmount = Float(amount)
     }
 

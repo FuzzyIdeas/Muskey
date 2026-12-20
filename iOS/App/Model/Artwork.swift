@@ -4,6 +4,22 @@ import ImageIO
 import UIKit
 import UniformTypeIdentifiers
 
+/// Where the covers come from: the files of the Muskey folder and the paired Macs on the iPhone (PhoneCoverSources), and
+/// the paired Mac on the Apple TV (TVLibrary). The store keeps, trims and styles them the same way on both.
+@MainActor protocol CoverSources: AnyObject {
+    /// The encoded cover of a song: from its file's tags, or from its Mac.
+    func coverData(for song: Song) async -> Data?
+    /// The cover's source was asked: the song's file, or a Mac that answers. A cover of a Mac that doesn't answer isn't
+    /// counted as missing, so it is asked again once the Mac answers.
+    func asked(_ song: Song) -> Bool
+    /// The Singles or Live that lists the song, whose songs without cover art show the artist's picture.
+    func shelf(of song: Song) -> AlbumShelf?
+    /// The artist's picture for a song of a shelf.
+    func pictureData(of song: Song, shelf: AlbumShelf) async -> Data?
+    /// Artists' pictures may show, which Noiseblend integration allows.
+    var picturesAllowed: Bool { get }
+}
+
 /// Cover art of songs and albums: read from the file's tags for iPhone songs, asked from the Mac for Mac songs.
 ///
 /// A cover is decoded, trimmed of black bars (see CoverTrim) and scaled to the size that the screen shows once per album,
@@ -28,9 +44,9 @@ final class ArtworkStore {
     private var pendingSmall: [String: Task<UIImage?, Never>] = [:]
     private var pendingWorn: [String: Task<UIImage?, Never>] = [:]
     private var pendingWornLarge: [String: Task<UIImage?, Never>] = [:]
-    weak var mac: MacService?
-    /// The library, whose songs on a Singles or Live shelf show the artist's picture without cover art (`ArtistPicture`).
-    weak var library: Library?
+    /// The files and the Macs that the covers come from, and the shelves whose songs without cover art show the
+    /// artist's picture (`ArtistPicture`).
+    var sources: CoverSources?
     /// The artists' pictures at both sizes, by shelf and artist: every song of a shelf without cover art shows the same
     /// one, so it is decoded once and kept in the covers' caches at no cost.
     private var pictures: [String: (large: UIImage, small: UIImage)] = [:]
@@ -86,9 +102,9 @@ final class ArtworkStore {
         if let image = given[key] ?? large.object(forKey: key as NSString) { return image }
         if missing.contains(key) { return nil }
         if let task = pending[key] { return await task.value }
-        let task = Task { [mac, shelf = library?.shelves[song.id]] () -> UIImage? in
+        let task = Task { [sources, shelf = sources?.shelf(of: song)] () -> UIImage? in
             if let image = await Self.fromDisk(key: key, pixels: Self.largePixels) { return image }
-            if let data = await Self.source(of: song, mac: mac) {
+            if let data = await sources?.coverData(for: song) {
                 return await Task.detached(priority: .userInitiated) { () -> UIImage? in
                     guard let image = Self.prepared(data) else { return nil }
                     Self.writeToDisk(image, key: key)
@@ -115,7 +131,7 @@ final class ArtworkStore {
 
     /// Noiseblend integration was turned off: the songs that showed an artist's picture show none.
     private func forgetPicturesIfOff() {
-        guard !pictures.isEmpty, !OnlineLinks.allowed else { return }
+        guard !pictures.isEmpty, sources?.picturesAllowed != true else { return }
         pictures.removeAll()
         large.removeAllObjects()
         small.removeAllObjects()
@@ -127,7 +143,7 @@ final class ArtworkStore {
     private func picture(of song: Song, shelf: AlbumShelf) async -> (large: UIImage, small: UIImage)? {
         let key = shelf.rawValue + "|" + song.artist.lowercased()
         if let made = pictures[key] { return made }
-        guard let data = await Self.pictureData(of: song, shelf: shelf),
+        guard let data = await sources?.pictureData(of: song, shelf: shelf),
               let made = await Task.detached(priority: .userInitiated, operation: { () -> (large: UIImage, small: UIImage)? in
                   guard let large = Self.prepared(data), let cg = large.cgImage else { return nil }
                   return (large, UIImage(cgImage: Self.scaled(cg, to: Self.smallPixels, redraw: false)))
@@ -143,18 +159,8 @@ final class ArtworkStore {
         pictures.values.first { $0.large === image }
     }
 
-    /// The mock draws an artist's picture for `--artist-pictures`, since tests have no network.
-    private static func pictureData(of song: Song, shelf: AlbumShelf) async -> Data? {
-        if ProcessInfo.processInfo.arguments.contains("--artist-pictures") { return MockArtistPicture.data(artist: song.artist, shelf: shelf) }
-        return await ArtistPicture.data(artist: song.artist, shelf: shelf)
-    }
-
-    /// The cover's source was asked: the song's file, or a Mac that answers. A cover of a Mac that doesn't answer
-    /// isn't counted as missing, so it is asked again once the Mac answers.
     private func asked(_ song: Song) -> Bool {
-        guard let id = song.macID else { return true }
-        guard let mac, let info = mac.mac(id: id) else { return false }
-        return mac.status(of: info) == .connected
+        sources?.asked(song) ?? (song.macID == nil)
     }
 
     /// The cover at up to `smallPixels`, for song rows, album sleeves and the mini player.
@@ -227,19 +233,6 @@ final class ArtworkStore {
     }
 
     private static func wornKey(_ song: Song, _ wear: SleeveWear) -> String { song.coverID + "\u{1F}" + wear.id }
-
-    /// The encoded cover: from the file's tags, or from the Mac.
-    private static func source(of song: Song, mac: MacService?) async -> Data? {
-        switch song.source {
-        case let .local(path):
-            // Mock songs have no files; with `--mock-covers` their covers come from that folder.
-            if let data = MockCoverShelf.cover(for: song) { return data }
-            return await embeddedData(in: Library.folder.appendingPathComponent(path))
-        case .mac, .macStream:
-            if let file = mac?.cachedFile(for: song), let data = await embeddedData(in: file) { return data }
-            return await mac?.cover(for: song)
-        }
-    }
 
     nonisolated static func embeddedData(in file: URL) async -> Data? {
         let asset = AVURLAsset(url: file)

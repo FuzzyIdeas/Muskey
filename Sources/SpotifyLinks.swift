@@ -66,25 +66,8 @@ enum SpotifyLinks {
         var entries: [Entry]
     }
 
-    /// `spotify:TYPE:ID` from a Spotify URI or a link like `https://open.spotify.com/intl-de/album/ID?si=…`, for the
-    /// kinds that hold songs.
-    static func uri(from text: String) -> String? {
-        let kinds = ["track", "album", "playlist", "artist"]
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.lowercased().hasPrefix("spotify:") {
-            let parts = trimmed.split(separator: ":").map(String.init)
-            guard parts.count >= 3, kinds.contains(parts[parts.count - 2].lowercased()), isID(parts[parts.count - 1]) else { return nil }
-            return "spotify:\(parts[parts.count - 2].lowercased()):\(parts[parts.count - 1])"
-        }
-        guard let url = URL(string: trimmed), let host = url.host?.lowercased(), host.hasSuffix("spotify.com") else { return nil }
-        let parts = url.pathComponents.filter { $0 != "/" }
-        guard let at = parts.firstIndex(where: { kinds.contains($0.lowercased()) }), at + 1 < parts.count, isID(parts[at + 1]) else { return nil }
-        return "spotify:\(parts[at].lowercased()):\(parts[at + 1])"
-    }
-
-    private static func isID(_ text: String) -> Bool {
-        !text.isEmpty && text.count <= 64 && text.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
-    }
+    /// `spotify:TYPE:ID` from a Spotify URI or a link, as `SourceLinks.spotifyURI` reads it.
+    static func uri(from text: String) -> String? { SourceLinks.spotifyURI(from: text) }
 
     /// Asks Noiseblend for the songs of a Spotify link.
     static func read(_ link: String, session: URLSession) async throws -> Answer {

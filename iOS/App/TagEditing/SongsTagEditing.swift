@@ -65,12 +65,12 @@ private struct SongsTagEditor: ViewModifier {
         content
             .sheet(item: sheet) { editor in
                 TagSheet(editor: editor) { saved in state.tagsClosed(saved) }
-                    .environment(model)
+                    .environment(model).environment(\.covers, model)
                     .testAnimationsOff()
             }
             .fullScreenCover(item: table) { editor in
                 PadTagTable(editor: editor) { saved in state.tagsClosed(saved) }
-                    .environment(model)
+                    .environment(model).environment(\.covers, model)
                     .testAnimationsOff()
             }
             .onReceive(NotificationCenter.default.publisher(for: .muskeyShake)) { _ in

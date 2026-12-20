@@ -72,13 +72,33 @@ enum SourceLinks {
         await read((try? await AVURLAsset(url: file).load(.metadata)) ?? [])
     }
 
+    /// `spotify:TYPE:ID` from a Spotify URI or a link like `https://open.spotify.com/intl-de/album/ID?si=…`, for the
+    /// kinds that hold songs.
+    static func spotifyURI(from text: String) -> String? {
+        let kinds = ["track", "album", "playlist", "artist"]
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.lowercased().hasPrefix("spotify:") {
+            let parts = trimmed.split(separator: ":").map(String.init)
+            guard parts.count >= 3, kinds.contains(parts[parts.count - 2].lowercased()), isID(parts[parts.count - 1]) else { return nil }
+            return "spotify:\(parts[parts.count - 2].lowercased()):\(parts[parts.count - 1])"
+        }
+        guard let url = URL(string: trimmed), let host = url.host?.lowercased(), host.hasSuffix("spotify.com") else { return nil }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        guard let at = parts.firstIndex(where: { kinds.contains($0.lowercased()) }), at + 1 < parts.count, isID(parts[at + 1]) else { return nil }
+        return "spotify:\(parts[at].lowercased()):\(parts[at + 1])"
+    }
+
+    private static func isID(_ text: String) -> Bool {
+        !text.isEmpty && text.count <= 64 && text.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+    }
+
     /// A link that can be kept and opened: an http or https address with a host, at most `maxLength` characters long,
     /// without the query items that only say who shared it. A Spotify URI becomes the address of its page. Nil for
     /// anything else, since the link ends up in the `href` of a page.
     static func clean(_ link: String?) -> String? {
         guard var text = link?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, text.count <= maxLength else { return nil }
         if text.lowercased().hasPrefix("spotify:") {
-            guard let uri = SpotifyLinks.uri(from: text) else { return nil }
+            guard let uri = spotifyURI(from: text) else { return nil }
             let parts = uri.split(separator: ":")
             text = "https://open.spotify.com/\(parts[1])/\(parts[2])"
         }
@@ -169,7 +189,7 @@ enum SourceLinks {
 
     /// The Spotify id that the subject's source names, for a song or an album that was downloaded from Spotify.
     static func spotifyID(of subject: LinkSubject) -> String? {
-        guard let source = subject.source, let uri = SpotifyLinks.uri(from: source) else { return nil }
+        guard let source = subject.source, let uri = spotifyURI(from: source) else { return nil }
         let parts = uri.split(separator: ":").map(String.init)
         guard parts.count == 3, parts[1] == (subject.kind == .song ? "track" : subject.kind.rawValue) else { return nil }
         return parts[2]

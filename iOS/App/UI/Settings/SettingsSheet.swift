@@ -190,14 +190,14 @@ struct SettingsSheet: View {
         // the dot goes away once Settings was opened. A refused key keeps it until the Mac is paired again.
         .onAppear { if state.macReminder == .notReachable { state.dismissMacFailure() } }
         .sheet(isPresented: $pairing) {
-            PairingSheet(state: state).environment(model).testAnimationsOff()
+            PairingSheet(state: state).environment(model).environment(\.covers, model).testAnimationsOff()
         }
         .sheet(item: $sharedMac) { info in
-            PairingCodeSheet(mac: info).environment(model)
+            PairingCodeSheet(mac: info).environment(model).environment(\.covers, model)
         }
         // From the sheet itself, since the songs face can't show a cover while the sheet is up.
         .fullScreenCover(isPresented: $touring) {
-            TourScreen(state: state).environment(model).environment(\.compactText, false).testAnimationsOff()
+            TourScreen(state: state).environment(model).environment(\.covers, model).environment(\.compactText, false).testAnimationsOff()
         }
         .presentationBackground(Theme.background)
         .presentationDragIndicator(.visible)

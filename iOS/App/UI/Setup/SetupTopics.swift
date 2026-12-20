@@ -90,7 +90,7 @@ struct SetupMacTopic: View {
             }
         }
         .sheet(isPresented: $pairing) {
-            PairingSheet(state: state).environment(model).testAnimationsOff()
+            PairingSheet(state: state).environment(model).environment(\.covers, model).testAnimationsOff()
         }
     }
 }

@@ -67,7 +67,7 @@ enum AlbumOrder: String, CaseIterable, Sendable {
 
     /// The albums whose newest song came to the library last first, by title where two came at the same time.
     static func recentlyAdded(_ albums: [Album]) -> [Album] {
-        let dated: [(album: Album, arrived: Date)] = albums.map { ($0, Library.arrival(of: $0)) }
+        let dated: [(album: Album, arrived: Date)] = albums.map { ($0, $0.arrival) }
         let sorted = dated.sorted { a, b in
             if a.arrived != b.arrived { return a.arrived > b.arrived }
             return a.album.title.localizedStandardCompare(b.album.title) == .orderedAscending

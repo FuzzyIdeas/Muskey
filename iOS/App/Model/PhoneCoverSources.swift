@@ -1,0 +1,41 @@
+import Foundation
+
+/// The iPhone's covers: the tags of the files in the Muskey folder, and the paired Macs for their songs.
+@MainActor final class PhoneCoverSources: CoverSources {
+    weak var mac: MacService?
+    /// The library, whose songs on a Singles or Live shelf show the artist's picture without cover art.
+    weak var library: Library?
+
+    init(mac: MacService?, library: Library) {
+        self.mac = mac
+        self.library = library
+    }
+
+    func coverData(for song: Song) async -> Data? {
+        switch song.source {
+        case let .local(path):
+            // Mock songs have no files; with `--mock-covers` their covers come from that folder.
+            if let data = MockCoverShelf.cover(for: song) { return data }
+            return await ArtworkStore.embeddedData(in: Library.folder.appendingPathComponent(path))
+        case .mac, .macStream:
+            if let file = mac?.cachedFile(for: song), let data = await ArtworkStore.embeddedData(in: file) { return data }
+            return await mac?.cover(for: song)
+        }
+    }
+
+    func asked(_ song: Song) -> Bool {
+        guard let id = song.macID else { return true }
+        guard let mac, let info = mac.mac(id: id) else { return false }
+        return mac.status(of: info) == .connected
+    }
+
+    func shelf(of song: Song) -> AlbumShelf? { library?.shelves[song.id] }
+
+    /// The mock draws an artist's picture for `--artist-pictures`, since tests have no network.
+    func pictureData(of song: Song, shelf: AlbumShelf) async -> Data? {
+        if ProcessInfo.processInfo.arguments.contains("--artist-pictures") { return MockArtistPicture.data(artist: song.artist, shelf: shelf) }
+        return await ArtistPicture.data(artist: song.artist, shelf: shelf)
+    }
+
+    var picturesAllowed: Bool { OnlineLinks.allowed }
+}

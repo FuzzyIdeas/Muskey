@@ -20,12 +20,12 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "FlowMet
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return false }
         return FileManager.default.fileExists(atPath: caches.appendingPathComponent("flow-meter-on").path)
     }()
-    static let sweeps = SongsTestProbe.enabled && ProcessInfo.processInfo.arguments.contains("--flow-sweep")
+    static let sweeps = MockLaunch.enabled && ProcessInfo.processInfo.arguments.contains("--flow-sweep")
     /// With mocks, `--flow-near=N` sets how far from the front SwiftUI draws the sleeves, for comparing the two renderers.
-    static let near: Double? = SongsTestProbe.enabled
+    static let near: Double? = MockLaunch.enabled
         ? ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--flow-near=") }.flatMap { Double($0.dropFirst(12)) } : nil
     /// With mocks, `--flow-bare` leaves the stacks out, for the frame rate of everything else.
-    static let bare = SongsTestProbe.enabled && ProcessInfo.processInfo.arguments.contains("--flow-bare")
+    static let bare = MockLaunch.enabled && ProcessInfo.processInfo.arguments.contains("--flow-bare")
     /// The sleeves that the stage drew in its last frame, counting each copy under a blur.
     static var drawn = 0
     static func add(_ sleeves: Int) { if enabled { drawn += sleeves } }
@@ -191,7 +191,7 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "FlowMet
 /// up again, at speeds that a finger gives.
 @MainActor final class SleeveFlowListMeter: NSObject {
     private static var shared: SleeveFlowListMeter?
-    private static let sweeps = SongsTestProbe.enabled && ProcessInfo.processInfo.arguments.contains("--grid-sweep")
+    private static let sweeps = MockLaunch.enabled && ProcessInfo.processInfo.arguments.contains("--grid-sweep")
 
     private var link: CADisplayLink?
     private weak var list: UIScrollView?

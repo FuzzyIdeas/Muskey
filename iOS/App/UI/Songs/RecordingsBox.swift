@@ -171,33 +171,6 @@ enum RecordingsBoxPicture {
     }
 }
 
-/// The box among the cabinet's sleeves, with the same soft shadow under it, drawn from its picture.
-struct SleeveFlowBoxFace: View, Equatable {
-    let image: UIImage
-    let side: CGFloat
-    let radius: CGFloat
-    var shadow = true
-
-    static func == (a: Self, b: Self) -> Bool {
-        a.image === b.image && a.side == b.side && a.radius == b.radius && a.shadow == b.shadow
-    }
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        ZStack {
-            if shadow {
-                SleeveFlowShadow(width: side, height: side, corner: radius, blur: side * 0.035, y: side * 0.025)
-            }
-            Image(uiImage: image)
-                .resizable()
-                .frame(width: side, height: side)
-                .clipShape(shape)
-                .overlay { shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.75) }
-        }
-        .frame(width: side, height: side)
-    }
-}
-
 /// Recordings at the start of the top shelf in the grid: the box as one sleeve with the count under it, in the first
 /// place of the shelf's first row. A tap opens Recordings, as the box does in the vinyl cabinet.
 struct SongsRecordingsTile: View {

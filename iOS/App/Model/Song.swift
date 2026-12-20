@@ -121,6 +121,8 @@ struct Album: Identifiable, Hashable, Sendable {
     var untagged: Bool { songs.allSatisfy { $0.untagged == true } }
     /// An album that Muskey made of a long recording, which sits on the Sessions shelf above the other albums.
     var session: Bool { songs.contains { $0.session != nil } }
+    /// When the newest song of the album came to the library, for Recently added and the Smart order.
+    var arrival: Date { songs.compactMap(\.added).max() ?? .distantPast }
     /// When the newest track of a session came to the library, which orders the Sessions shelf newest first.
     var sessionDate: Date { songs.compactMap(\.added).max() ?? .distantPast }
     /// Some songs name an artist other than the one that the album is listed under, as on a compilation.
@@ -137,18 +139,6 @@ extension Song {
     /// What the smart shuffle orders the song by.
     var shuffleItem: SmartShuffle.Item {
         SmartShuffle.Item(id: id, artist: artist, album: album, key: key.flatMap(MusicKey.init).map { ($0.tonic, $0.minor) }, bpm: bpm)
-    }
-
-    /// The song with what its tags keep of Analyze: the key in Muskey's notation, the tempo and the loudness.
-    func with(_ analysis: AnalysisTags.Values) -> Song {
-        var song = self
-        if song.key == nil, let text = analysis.key { song.key = MusicKey(text)?.shortName }
-        if song.bpm == nil { song.bpm = analysis.bpm }
-        if song.loudness == nil, let loudness = analysis.loudness {
-            song.loudness = loudness
-            song.peak = analysis.peak
-        }
-        return song
     }
 }
 

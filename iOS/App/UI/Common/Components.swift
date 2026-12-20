@@ -1,41 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// Haptic ticks: each semitone of the ring, each 1% of tempo, the flip of the page and the snap of a loop's ends.
-@MainActor
-enum Haptics {
-    private static let selection = UISelectionFeedbackGenerator()
-    private static let light = UIImpactFeedbackGenerator(style: .light)
-    private static let medium = UIImpactFeedbackGenerator(style: .medium)
-    private static let notification = UINotificationFeedbackGenerator()
-
-    static func tick() { selection.selectionChanged() }
-    static func tap() { light.impactOccurred() }
-    static func flip() { medium.impactOccurred() }
-    /// Something that was asked for didn't happen: a list with nothing to shuffle, an order that wasn't saved.
-    static func warning() { notification.notificationOccurred(.warning) }
-    /// Something slow that was asked for is done: the library was deleted.
-    static func success() { notification.notificationOccurred(.success) }
-}
-
-/// The round glass button of the top row (Songs, Share), as in the web remote.
-struct GlassCircleButton: View {
-    let systemImage: String
-    let label: String
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(Theme.ink)
-                .frame(width: 44, height: 44)
-        }
-        .faceGlass(.regular.interactive(), in: .circle)
-        .accessibilityLabel(label)
-    }
-}
-
 extension EnvironmentValues {
     /// Set on the Settings sheet, its Help pages and the pairing sheet, whose text is a step smaller than the faces'.
     @Entry var compactText = false

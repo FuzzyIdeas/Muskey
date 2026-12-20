@@ -53,7 +53,7 @@ struct SongsRow: View {
     private var isCurrent: Bool { model.player.song?.id == song.id }
 
     /// How much a song shows while it waits for a Mac that doesn't answer and has no copy on the iPhone.
-    static let waitingOpacity = 0.4
+    static let waitingOpacity = SongsSleeve.waitingOpacity
 
     /// The song waits for a Mac that doesn't answer: the row is dimmed, and a tap says Not reachable.
     private var waiting: Bool {

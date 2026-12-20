@@ -148,7 +148,7 @@ struct OutputButton: View {
                 output = .tv
                 model.pickTV(paired)
             }
-            .environment(model)
+            .environment(model).environment(\.covers, model)
         }
     }
 

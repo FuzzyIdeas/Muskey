@@ -70,3 +70,8 @@ extension View {
         contentMargins(.bottom, SongsMiniPlayer.room(song, albumRow: albumRow), for: .scrollContent)
     }
 }
+
+extension SleeveFlowLayout {
+    /// The room that the mini player takes at the foot of the songs face, which the last sleeve of a riffle stays above.
+    static var miniPlayerRoom: CGFloat { SongsMiniPlayer.room }
+}

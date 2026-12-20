@@ -16,21 +16,6 @@ extension MacWire {
         var language: String?
     }
 
-    /// `GET /api/library`: the songs of the Mac's music folders with their tags.
-    struct Library: Codable, Sendable {
-        var mac: String
-        var id: String
-        var folders: [String]
-        var songs: [LibrarySong]
-        /// Files whose tags the Mac hasn't read yet.
-        var pending: Int
-        var full: Bool
-        /// The folder that is also the Mac's Synced folder, empty when none is. Missing from Macs too old to say.
-        var synced: String?
-        /// The Mac has Noiseblend integration on, so the iPhone may ask Noiseblend for the Spotify pages of its links.
-        var online: Bool?
-    }
-
     /// `GET` and `POST /api/settings`: the Mac's settings that the iPhone shows in its Settings. A change names only the
     /// settings that it changes, and the Mac answers with every setting after the change.
     struct Settings: Codable, Sendable {
@@ -44,52 +29,6 @@ extension MacWire {
         var synced: [String]
         var missing: [String]
         var refused: [String]
-    }
-
-    struct LibrarySong: Codable, Equatable, Sendable {
-        /// The Mac's id for the song, which its play, file, cover and stems requests take.
-        var id: String
-        /// The music folder by its name, then the path inside it.
-        var path: String
-        var title: String
-        var artist: String?
-        var album: String?
-        var track: Int
-        var disc: Int
-        var duration: Double
-        var size: Int64
-        var modified: Double
-        var hash: String?
-        var cover: Bool
-        var stems: Bool
-        var key: String?
-        var bpm: Double?
-        /// The loudness and peak from the file's ReplayGain tags. An older Mac doesn't send them.
-        var loudness: Double?
-        var peak: Double?
-        var melodyLow: Double?
-        var melodyHigh: Double?
-        /// The page that the song was downloaded from and its album's link, for a song that Muskey downloaded.
-        var source: String?
-        var albumSource: String?
-        /// When the file came to the Mac's music folder, in seconds since 1970.
-        var added: Double?
-        /// Single, Live or Album for the only song of an album (`AlbumShelfMark`).
-        var shelf: String?
-        /// The artist that the album is listed under, when the file names one. An older Mac doesn't send it.
-        var albumArtist: String?
-
-        /// The song as the songs face lists it. Songs without tags are grouped under their folder's name.
-        func song(macID: String) -> Song {
-            let folder = ((path as NSString).deletingLastPathComponent as NSString).lastPathComponent
-            return Song(id: "mac:\(macID):\(path)", source: .mac(macID: macID, songID: path), title: title,
-                        artist: artist ?? folder, album: album ?? folder, trackNumber: track, discNumber: max(disc, 1),
-                        duration: duration, size: size, key: key, bpm: bpm, loudness: loudness, peak: peak, melodyLow: melodyLow, melodyHigh: melodyHigh, contentHash: hash,
-                        untagged: artist == nil, albumFromFolder: artist != nil && album == nil,
-                        sourceLink: SourceLinks.clean(source), albumSourceLink: SourceLinks.clean(albumSource),
-                        added: added.map(Date.init(timeIntervalSince1970:)), shelfMark: AlbumShelfMark(text: shelf),
-                        albumArtist: artist == nil ? nil : albumArtist)
-        }
     }
 
     /// `POST /api/link`: what a link holds, read by the Mac before anything downloads. A song has its own `link`; a

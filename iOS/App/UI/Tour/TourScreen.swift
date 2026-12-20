@@ -106,7 +106,7 @@ struct TourScreen: View {
             if phase != .active { demo.pause() } else if demo.plays(on: page) { Task { await demo.start(for: page) } }
         }
         .sheet(isPresented: $pairing) {
-            PairingSheet(state: state).environment(model).testAnimationsOff()
+            PairingSheet(state: state).environment(model).environment(\.covers, model).testAnimationsOff()
         }
         // Inside the cover, so the answer never closes it.
         .alert(cellular?.title ?? "", isPresented: Binding(get: { cellular != nil }, set: { if !$0 { cellular = nil } }),
@@ -175,7 +175,7 @@ struct TourScreen: View {
                 case .songs, .models: EmptyView()
                 }
             }
-            .environment(demo.model)
+            .environment(demo.model).environment(\.covers, demo.model)
         }
     }
 
