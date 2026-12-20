@@ -211,7 +211,7 @@ html.offline #output-button.phone { color: var(--failed); background: color-mix(
     overflow-y: auto;
     overscroll-behavior: contain;
 }
-.settings-sheet > .settings-label, .app-store > .settings-label { padding-top: 14px; }
+.settings-sheet > .settings-label, .app-store > .settings-label, .apple-tv > .settings-label { padding-top: 14px; }
 /* Jump to: a search sheet from the top, which the phone's keyboard leaves in sight. */
 .jump { align-items: flex-start; }
 .jump-sheet { border-radius: 0 0 calc(26px * var(--rk, 1)) calc(26px * var(--rk, 1)); padding: calc(10px + var(--safe-top)) var(--gutter) 14px; box-shadow: 0 8px 30px rgb(0 0 0 / 0.18); max-height: calc(100dvh - 24px); }
@@ -704,6 +704,27 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 .dock .error-line { margin-top: 0; }
 .button:disabled { opacity: 0.5; }
 .button:not(:disabled):active { filter: brightness(0.94); }
+
+/* Apple TV in Settings: a TV's name with its state and one button, then the PIN field while the TV shows its PIN, and
+   the reason under a failure. A state is a dot and coloured text, so it never reads as a button. */
+.tv-row { flex-wrap: wrap; row-gap: 8px; padding-top: 8px; padding-bottom: 8px; }
+.tv-row > .icon:first-child { width: 20px; height: 20px; color: color-mix(in srgb, var(--muted) 80%, transparent); }
+.tv-row .row-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-status { display: inline-flex; flex: none; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.tv-status .dot { width: 7px; height: 7px; border-radius: 50%; corner-shape: round; background: currentColor; }
+.tv-status.paired { color: var(--sage-text); }
+.tv-status.failed { color: var(--failed-text); }
+.tv-status .spin { width: 12px; height: 12px; border: 1.5px solid color-mix(in srgb, var(--muted) 35%, transparent); border-top-color: var(--muted); border-radius: 50%; corner-shape: round; animation: spin 0.8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .tv-status .spin { animation: none; } }
+.tv-row .small-button { flex: none; }
+.tv-row .small-button.honey { background: var(--honey-tint); color: var(--honey-text); }
+.tv-row .small-button.retry { background: var(--red-tint); color: var(--red-text); }
+.tv-row .small-button:disabled { opacity: 0.45; }
+.tv-pin { display: flex; flex-basis: 100%; align-items: center; gap: 10px; }
+.tv-pin input { flex: none; width: 96px; height: 38px; border: 0; border-radius: calc(10px * var(--rk, 1)); background: var(--fill); color: var(--ink); font: 600 20px/1 ui-monospace, monospace; text-align: center; font-variant-numeric: tabular-nums; }
+.tv-pin input::placeholder { color: color-mix(in srgb, var(--muted) 60%, transparent); }
+.tv-pin .hint { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); }
+.tv-reason { flex-basis: 100%; font-size: 13px; line-height: 1.35; color: var(--failed-text); }
 
 .small-button { position: relative; height: 32px; padding: 0 14px; border-radius: 16px; corner-shape: round; background: var(--fill); font-size: 14px; font-weight: 700; color: var(--ink); }
 /* A finger reaches it from 44 points around, though it looks as small as the label beside it. */

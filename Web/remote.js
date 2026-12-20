@@ -8097,6 +8097,7 @@
 
     function showSettings(shown) {
         $("settings").hidden = !shown;
+        watchTVs(shown);
         if (!shown) return;
         drawSettings();
         $("online-error").hidden = true;
@@ -8173,6 +8174,186 @@
             row.href = link;
             row.target = "_blank";
         }
+    }
+
+    // MARK: Apple TV
+
+    /** The Mac's Apple TVs, with the rows of its Settings > Remote > Apple TV, so a Mac without a screen is paired with a
+     * TV from here. They are read when Settings opens and every 10 seconds while it shows, which also brings the PIN
+     * field of a pairing that started on another device. The Mac looks for TVs for 2 seconds before each answer. */
+    let tvs = [];
+    /** The pairing that runs on the Mac: `{tv, phase, error}`, with the phase `connecting`, `pin`, `finishing` or
+     * `failed`. */
+    let tvPairing = null;
+    /** A failed Unpair, whose reason shows under the TV's row while Unpair stays there to try again. */
+    let tvNotice = null;
+    /** A Pair, PIN or Cancel waits for the Mac's answer, which a listing that answers meanwhile mustn't undo. */
+    let tvActing = 0;
+    let tvUnpairing = null;
+    let tvTimer = null;
+    let tvDrawn = "";
+
+    async function readTVs() {
+        if ($("settings").hidden) return watchTVs(false);
+        try {
+            const answer = await api("/api/tv", undefined, 15000);
+            tvs = Array.isArray(answer?.tvs) ? answer.tvs : [];
+            if (!tvActing) tvPairing = answer?.pairing ?? null;
+        } catch {}
+        drawTVs();
+    }
+    function watchTVs(on) {
+        clearInterval(tvTimer);
+        tvTimer = null;
+        if (!on) return;
+        readTVs();
+        tvTimer = setInterval(readTVs, 10000);
+    }
+
+    /** A POST about pairing, which the Mac answers with `{ok, error}`. Gives the reason when it failed, or null. */
+    async function askTV(path, body, timeout) {
+        try {
+            const answer = await api(path, body, timeout);
+            return answer?.ok ? null : answer?.error || "Pairing failed";
+        } catch (error) {
+            return error.message;
+        }
+    }
+
+    async function pairTV(tv) {
+        tvActing++;
+        tvNotice = null;
+        tvPairing = { tv: tv.id, phase: "connecting" };
+        drawTVs();
+        const error = await askTV("/api/tv/pair", { tv: tv.id }, 35000);
+        tvActing--;
+        // Cancel on the Mac or on another device ended this pairing meanwhile.
+        if (tvPairing?.tv !== tv.id) return;
+        tvPairing = error ? { tv: tv.id, phase: "failed", error } : { tv: tv.id, phase: "pin" };
+        drawTVs();
+        if (!error) $("tv-list").querySelector(".tv-pin input")?.focus();
+    }
+
+    async function sendPIN(tv, pin) {
+        if (!/^\d{4}$/.test(pin)) return;
+        tvActing++;
+        tvPairing = { tv: tv.id, phase: "finishing" };
+        drawTVs();
+        const error = await askTV("/api/tv/pin", { pin }, 30000);
+        tvActing--;
+        if (tvPairing?.tv !== tv.id) return;
+        if (error) {
+            tvPairing = { tv: tv.id, phase: "failed", error };
+            return drawTVs();
+        }
+        tvPairing = null;
+        tvs = tvs.map((item) => (item.id === tv.id ? { ...item, paired: true } : item));
+        drawTVs();
+        report(`paired with ${tv.name}`, "info");
+        // The Mac lists the TV under the identifier of its Keychain item from now on, which pairing can change.
+        readTVs();
+    }
+
+    function cancelTVPairing() {
+        tvPairing = null;
+        drawTVs();
+        askTV("/api/tv/cancel", {}, 10000);
+    }
+
+    async function unpairTV(tv) {
+        tvActing++;
+        tvNotice = null;
+        tvUnpairing = tv.id;
+        drawTVs();
+        const error = await askTV("/api/tv/unpair", { tv: tv.id }, 10000);
+        tvActing--;
+        tvUnpairing = null;
+        if (error) tvNotice = { tv: tv.id, text: error };
+        else tvs = tv.found ? tvs.map((item) => (item.id === tv.id ? { ...item, paired: false } : item)) : tvs.filter((item) => item.id !== tv.id);
+        drawTVs();
+    }
+
+    function tvStatus(kind, text, spinning) {
+        const status = document.createElement("span");
+        status.className = `tv-status ${kind}`;
+        const mark = document.createElement("span");
+        mark.className = spinning ? "spin" : "dot";
+        status.append(mark, text);
+        return status;
+    }
+    function tvButton(text, kind, action) {
+        const button = document.createElement("button");
+        button.className = `small-button ${kind}`.trim();
+        button.textContent = text;
+        button.onclick = action;
+        return button;
+    }
+
+    /** Draws the rows again only when something on them changed, so a PIN being typed keeps its field. */
+    function drawTVs() {
+        const list = $("tv-list");
+        $("tv-section").hidden = tvs.length === 0;
+        const drawn = JSON.stringify([tvs, tvPairing, tvNotice, tvUnpairing]);
+        if (drawn === tvDrawn) return;
+        tvDrawn = drawn;
+        const sorted = [...tvs].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+        list.replaceChildren(...sorted.map((tv) => {
+            const pairing = tvPairing?.tv === tv.id ? tvPairing : null;
+            const row = document.createElement("div");
+            row.className = "row tv-row";
+            const icon = document.createElement("span");
+            icon.className = "icon";
+            icon.style.setProperty("--symbol", "url(/api/symbol/appletv)");
+            const name = document.createElement("span");
+            name.className = "grow row-label";
+            name.textContent = tv.name;
+            row.append(icon, name);
+            const phase = pairing?.phase;
+            if (phase === "connecting") row.append(tvStatus("", "Connecting", true));
+            else if (phase === "finishing") row.append(tvStatus("", "Pairing", true));
+            else if (phase === "failed") row.append(tvStatus("failed", "Pairing failed"), tvButton("Retry", "retry", () => pairTV(tv)));
+            else if (phase === "pin") row.append(tvButton("Cancel", "", cancelTVPairing));
+            else if (tv.paired) {
+                row.append(tv.found ? tvStatus("paired", "Paired") : tvStatus("", "Not found"));
+                const unpair = tvButton("Unpair", "", () => unpairTV(tv));
+                unpair.disabled = tvUnpairing === tv.id;
+                row.append(unpair);
+            } else if (tv.found) row.append(tvButton("Pair", "honey", () => pairTV(tv)));
+            if (phase === "pin") {
+                // The digits are typed on a number pad, which has no return key, so Pair sends them.
+                const line = document.createElement("div");
+                line.className = "tv-pin";
+                const field = document.createElement("input");
+                field.inputMode = "numeric";
+                field.autocomplete = "off";
+                field.maxLength = 4;
+                field.placeholder = "PIN";
+                field.setAttribute("aria-label", "PIN");
+                const hint = document.createElement("span");
+                hint.className = "hint";
+                hint.textContent = "PIN shown on the TV";
+                const pair = tvButton("Pair", "honey", () => sendPIN(tv, field.value));
+                pair.disabled = true;
+                field.oninput = () => {
+                    const digits = field.value.replace(/\D/g, "").slice(0, 4);
+                    if (digits !== field.value) field.value = digits;
+                    pair.disabled = digits.length !== 4;
+                };
+                field.onkeydown = (event) => {
+                    if (event.key === "Enter") sendPIN(tv, field.value);
+                };
+                line.append(field, hint, pair);
+                row.append(line);
+            }
+            const reason = phase === "failed" ? pairing.error : tvNotice?.tv === tv.id ? tvNotice.text : null;
+            if (reason) {
+                const line = document.createElement("div");
+                line.className = "tv-reason";
+                line.textContent = reason;
+                row.append(line);
+            }
+            return row;
+        }));
     }
 
     // MARK: Jump to

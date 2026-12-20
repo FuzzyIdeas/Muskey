@@ -319,6 +319,12 @@
                 <a class="row open-row" id="app-store-link" target="_blank" rel="noopener"><span class="icon" style="--symbol: url(/api/symbol/iphone)"></span><span class="grow label-text">Muskey on the App Store</span><span class="icon chevron" style="--symbol: url(/api/symbol/arrow.up.right)"></span></a>
             </div>
         </div>
+        <!-- The Mac's Apple TVs, with the rows of its Settings > Remote > Apple TV, so a Mac without a screen is paired
+             with a TV from here. Shown once the Mac sees a TV. -->
+        <div class="apple-tv" id="tv-section" hidden>
+            <div class="settings-label">Apple TV</div>
+            <div class="card" id="tv-list"></div>
+        </div>
         <div class="settings-label">Help</div>
         <div class="card">
             <button class="row open-row" id="settings-gestures"><span class="icon" style="--symbol: url(/api/symbol/hand.tap)"></span><span class="grow label-text">Gestures</span><span class="icon chevron"></span></button>
