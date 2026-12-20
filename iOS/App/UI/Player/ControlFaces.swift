@@ -82,11 +82,11 @@ struct SingGlyph: View {
     }
 }
 
-/// The key that plays, in a circle as large as the buttons beside it. Once the key changed, the circle turns honey and
-/// the shift sits raised at the top right of the key's name ("D♭" with a small "+1"). The name always stays in the
-/// middle of the circle, and gets smaller when a long name and a long shift wouldn't fit beside each other. A song
-/// without a key shows its shift in semitones, as the ring's slices do. While Lock key is on, the circle turns Lock
-/// key's red instead, with a stronger red ring around it.
+/// The key that plays, in a circle as large as the buttons beside it, with its name always in the middle. Once the key
+/// changed, the circle turns honey and the shift floats in a small badge on its top right edge ("D♭" with "+1"), where
+/// the lock badge used to be, so the name doesn't have to share the middle with it. A song without a key shows its
+/// shift in semitones in the middle, as the ring's slices do. While Lock key is on, the circle and the badge turn Lock
+/// key's red instead, with a stronger red ring around the circle.
 struct KeyCircleFace: View {
     /// The key that is heard, nil for a song whose key isn't known.
     let heard: MusicKey?
@@ -98,21 +98,10 @@ struct KeyCircleFace: View {
     var waiting = false
 
     var body: some View {
-        let sizes = Self.sizes(heard: heard, semitones: semitones)
         Group {
             if let heard {
-                RaisedShiftLayout {
-                    KeyNameText(key: heard, size: sizes.name, weight: .bold)
-                        .contentTransition(.interpolate)
-                    if semitones != 0 {
-                        Text(FifthsRing.label(ofShift: semitones))
-                            .font(Theme.font(sizes.shift, .heavy))
-                            .monospacedDigit()
-                            .fixedSize()
-                            .contentTransition(.numericText(value: Double(semitones)))
-                            .transition(.scale(scale: 0.5, anchor: .bottomLeading).combined(with: .opacity))
-                    }
-                }
+                KeyNameText(key: heard, size: 18, weight: .bold)
+                    .contentTransition(.interpolate)
             } else {
                 Text(FifthsRing.label(ofShift: semitones))
                     .font(Theme.font(18, .bold))
@@ -130,37 +119,41 @@ struct KeyCircleFace: View {
                     .transition(.opacity)
             }
         }
+        .overlay(alignment: .topTrailing) {
+            if heard != nil, semitones != 0 {
+                ShiftBadge(semitones: semitones, locked: locked)
+                    .transition(.scale.combined(with: .opacity))
+            }
+        }
         .animation(.snappy(duration: 0.25), value: semitones)
         .animation(.snappy(duration: 0.25), value: changed)
         .animation(.snappy(duration: 0.25), value: locked)
         .animation(.snappy(duration: 0.25), value: waiting)
     }
+}
 
-    /// The sizes of the name and of the shift beside it: the largest name, up to 18 points, whose half and the shift
-    /// beside it fit in half the circle, so the name keeps the middle and the shift stays inside the edge. A plain
-    /// name like "D +2" keeps 18 points, "F♯ +2" 17, "C♯m +2" 13, and "C♯m −12" goes down to 9.
-    @MainActor static func sizes(heard: MusicKey?, semitones: Int) -> (name: CGFloat, shift: CGFloat) {
-        guard let heard, semitones != 0 else { return (18, 11) }
-        let shift = FifthsRing.label(ofShift: semitones)
-        let id = "\(KeySpelling.tonic(heard))\(heard.minor ? "m" : "") \(shift)"
-        if let fit = fits[id] { return fit }
-        let room = SingGlyph.size / 2 - RaisedShiftLayout.inset
-        var fit: (name: CGFloat, shift: CGFloat) = (9, 7)
-        for name in stride(from: CGFloat(18), to: 9, by: -1) {
-            let small = max(7, (name * 0.61).rounded())
-            let width = KeyNameText.width(of: heard, size: name) / 2 + RaisedShiftLayout.gap
-                + TextWidth.of(shift, size: small, weight: .heavy, digits: true)
-            if width <= room {
-                fit = (name, small)
-                break
-            }
-        }
-        fits[id] = fit
-        return fit
+/// The shift of the key in a small badge on the key circle's top right edge: honey like the changed key, red while
+/// Lock key is on. A thin ring of the background around it keeps it apart from the circle under it.
+private struct ShiftBadge: View {
+    let semitones: Int
+    let locked: Bool
+
+    var body: some View {
+        Text(FifthsRing.label(ofShift: semitones))
+            .font(Theme.font(10, .heavy))
+            .monospacedDigit()
+            .fixedSize()
+            .contentTransition(.numericText(value: Double(semitones)))
+            .foregroundStyle(locked ? Theme.redText : Theme.honeyText)
+            .padding(.horizontal, 3.5)
+            .frame(minWidth: 18, minHeight: 18)
+            .background(locked ? Theme.redTint : Theme.honeyTint, in: .capsule)
+            .background(Theme.background, in: .capsule)
+            .padding(2)
+            .background(Theme.background, in: .capsule)
+            .offset(x: 4, y: -4)
+            .accessibilityHidden(true)
     }
-
-    /// The sizes measured so far, by the name and the shift, since the face draws again with every change of the key.
-    @MainActor private static var fits: [String: (name: CGFloat, shift: CGFloat)] = [:]
 }
 
 /// A short arc that runs around the key's red ring while a new song waits for its key to be found, before it moves
@@ -191,33 +184,6 @@ struct LockBadge: View {
             .background(Theme.background, in: .circle)
             .offset(x: 2, y: -2)
             .accessibilityHidden(true)
-    }
-}
-
-/// The key's name in the middle of the circle, with the shift raised at its top right like an exponent. The shift
-/// hangs off the name rather than sitting beside it in a row, so the name stays centred whatever the shift is;
-/// `KeyCircleFace.sizes` makes both small enough for the shift to stay inside the circle.
-private struct RaisedShiftLayout: Layout {
-    /// The room kept between the shift and the circle's edge.
-    static let inset: CGFloat = 2.5
-    /// The room between the name and the shift.
-    static let gap: CGFloat = 1
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        proposal.replacingUnspecifiedDimensions(by: subviews.first?.sizeThatFits(.unspecified) ?? .zero)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard let name = subviews.first else { return }
-        let nameSize = name.sizeThatFits(.unspecified)
-        let nameFrame = CGRect(x: bounds.midX - nameSize.width / 2, y: bounds.midY - nameSize.height / 2,
-                               width: nameSize.width, height: nameSize.height)
-        if subviews.count > 1 {
-            // The tops of the two lines of text line up, which puts the digits' tops a little over the letters' tops.
-            subviews[1].place(at: CGPoint(x: nameFrame.maxX + Self.gap, y: nameFrame.minY), anchor: .topLeading,
-                              proposal: .unspecified)
-        }
-        name.place(at: nameFrame.origin, anchor: .topLeading, proposal: .unspecified)
     }
 }
 

@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 /// Key names as the HUD and the web remote spell them: flats for the major keys that have them, C♯ and G♯ for the
 /// minor keys, so a key reads the way a chord chart writes it.
@@ -38,20 +37,5 @@ struct KeyNameText: View {
         }
         .font(Theme.font(size, weight))
         .fixedSize()
-    }
-
-    /// The width that the name takes at `size` in bold, measured with the same fonts, for fitting it in a circle.
-    static func width(of key: MusicKey, size: CGFloat) -> CGFloat {
-        let tonic = KeySpelling.tonic(key).map { TextWidth.of(String($0), size: size, weight: .bold) }.reduce(0, +)
-        return tonic + (key.minor ? TextWidth.of("m", size: size * 0.74, weight: .semibold) + size * 0.04 : 0)
-    }
-}
-
-/// The width of a line in the app's rounded font, as `Theme.font` sets it.
-enum TextWidth {
-    static func of(_ text: String, size: CGFloat, weight: UIFont.Weight, digits: Bool = false) -> CGFloat {
-        let base = digits ? UIFont.monospacedDigitSystemFont(ofSize: size, weight: weight) : .systemFont(ofSize: size, weight: weight)
-        let font = base.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? base
-        return (text as NSString).size(withAttributes: [.font: font]).width.rounded(.up)
     }
 }

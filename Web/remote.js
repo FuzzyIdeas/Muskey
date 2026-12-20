@@ -3057,7 +3057,7 @@
 
     /**
      * The row under the title: Key down, the key that plays and Key up, as on the iPhone. The key turns honey once it
-     * changed, with the shift raised at the top right of its name, and red with a stronger red ring while Lock key is on.
+     * changed, with the shift in a small badge on its top right edge, and red with a stronger red ring while Lock key is on.
      */
     function drawKeyRow() {
         const key = original();
@@ -3069,33 +3069,15 @@
         circle.classList.toggle("changed", changed);
         circle.classList.toggle("locked", keeps.keepKey);
         const heard = key ? heardOf(key, shift, relative) : null;
-        const raised = Boolean(heard) && shift !== 0;
         const face = $("key-face");
-        face.style.fontSize = "18px";
-        if (heard) {
-            face.replaceChildren(keyName(heard));
-            if (raised) face.append(Object.assign(document.createElement("span"), { className: "raised", textContent: shown(shift) }));
-        } else face.replaceChildren(shown(shift));
-        // In the next frame, since the song view that opens shows only after it was drawn, and has no widths before.
-        requestAnimationFrame(fitKeyFace);
+        if (heard) face.replaceChildren(keyName(heard));
+        else face.replaceChildren(shown(shift));
+        const badge = $("key-shift");
+        badge.hidden = !heard || shift === 0;
+        badge.textContent = shown(shift);
         const spoken = heard ? [longKeyName(heard), ...(shift ? [shown(shift)] : [])] : [`${shown(shift)} semitones`];
         if (keeps.keepKey) spoken.push("Locked");
         circle.setAttribute("aria-description", spoken.join(", "));
-    }
-
-    /** The key's name always keeps the middle of the circle, with the shift hanging off its top right. A long name with
-     *  a long shift ("C♯m" and "−12") gets smaller until the shift fits inside the circle, as on the iPhone. Layout
-     *  widths, since the faint row is scaled. */
-    function fitKeyFace() {
-        const face = $("key-face");
-        const raised = face.querySelector(".raised");
-        const circle = $("key-circle").offsetWidth;
-        if (!raised || !circle) return;
-        const room = circle / 2 - 2.5;
-        for (let size = 18; size >= 9; size--) {
-            face.style.fontSize = `${size}px`;
-            if (face.offsetWidth / 2 + 1 + raised.offsetWidth <= room) return;
-        }
     }
 
     /**

@@ -101,8 +101,8 @@ struct KeyStepRow: View {
     }
 }
 
-/// The key that plays, in a circle as large as the buttons beside it, with the shift raised beside the key's name once
-/// it changed. The circle turns red while Lock key is on. It isn't a button, since a single tap does nothing: a double
+/// The key that plays, in a circle as large as the buttons beside it, with the shift in a small badge on its top right
+/// edge once it changed. The circle turns red while Lock key is on. It isn't a button, since a single tap does nothing: a double
 /// tap sets the song back to its key, and a long press turns Lock key on or off.
 ///
 /// The double tap acts as the second finger lands, not when it lifts, so it reads its own touches: a quick touch that
