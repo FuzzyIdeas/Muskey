@@ -784,7 +784,7 @@ final class TVPlayer {
         song = TVHandoff.Song(entry: "mock", title: title, artist: file == nil ? "Fen Ashby" : "", album: file == nil ? "Harbour Lights" : "",
                               duration: 0, ext: file?.pathExtension, key: file == nil ? MusicKey(tonic: 0, minor: false) : nil,
                               bpm: file == nil ? 96 : nil)
-        cover = Self.mockCover()
+        cover = Self.argument("--mock-cover").flatMap { UIImage(contentsOfFile: $0) } ?? Self.mockCover()
         macName = "MacBook Pro"
         changes = Self.mockChanges
         speed = max(0.5, min(1.5, changes.speed))

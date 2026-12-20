@@ -59,7 +59,7 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
 
     /// The colours move to the new cover's over about a second, the way the record's label changes.
     func setCover(_ image: UIImage?) {
-        targetPalette = image.flatMap(TVBackdropPalette.init(cover:)) ?? .fallback
+        targetPalette = image?.cgImage.flatMap(TVBackdropPalette.init(cover:)) ?? .fallback
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
@@ -129,97 +129,6 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
         var bg: SIMD4<Float>
         var rec: SIMD4<Float>
         var effect: Int32
-    }
-}
-
-/// The four colours of a cover and a dark base tinted by it.
-struct TVBackdropPalette {
-    var colours: [SIMD4<Float>]
-    var base: SIMD4<Float>
-
-    init(colours: [SIMD4<Float>], base: SIMD4<Float>) {
-        self.colours = colours
-        self.base = base
-    }
-
-    static let fallback = TVBackdropPalette(
-        colours: [SIMD4(0.89, 0.64, 0.27, 1), SIMD4(0.82, 0.4, 0.31, 1), SIMD4(0.42, 0.56, 0.73, 1), SIMD4(0.6, 0.48, 0.77, 1)],
-        base: SIMD4(0.035, 0.03, 0.03, 1)
-    )
-
-    /// Clusters the cover's colours, then keeps four that differ in hue, giving small bright clusters (lamps, a
-    /// sunset) as much weight as big plain ones. The hues stay the cover's own; only saturation and lightness are
-    /// brought into a range that glows on a dark screen.
-    init?(cover: UIImage) {
-        let n = 40
-        guard let cg = cover.cgImage else { return nil }
-        var bytes = [UInt8](repeating: 0, count: n * n * 4)
-        guard let context = CGContext(data: &bytes, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
-                                      space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        context.interpolationQuality = .medium
-        context.draw(cg, in: CGRect(x: 0, y: 0, width: n, height: n))
-        var pixels: [SIMD3<Float>] = []
-        pixels.reserveCapacity(n * n)
-        for i in stride(from: 0, to: bytes.count, by: 4) {
-            pixels.append(SIMD3(Float(bytes[i]), Float(bytes[i + 1]), Float(bytes[i + 2])) / 255)
-        }
-        var centres = [0.02, 0.2, 0.4, 0.55, 0.7, 0.85, 0.98].map { pixels[Int($0 * Double(pixels.count - 1))] }
-        var counts = [Int](repeating: 0, count: centres.count)
-        for _ in 0 ..< 10 {
-            var sums = [SIMD3<Float>](repeating: .zero, count: centres.count)
-            counts = [Int](repeating: 0, count: centres.count)
-            for p in pixels {
-                var best = 0, bestDistance = Float.infinity
-                for (j, c) in centres.enumerated() {
-                    let d = p - c, distance = (d * d).sum()
-                    if distance < bestDistance { bestDistance = distance; best = j }
-                }
-                sums[best] += p
-                counts[best] += 1
-            }
-            for j in centres.indices where counts[j] > 0 { centres[j] = sums[j] / Float(counts[j]) }
-        }
-        let clusters = centres.indices.filter { counts[$0] > 0 }.map { (hsl: HSL(rgb: centres[$0]), count: Float(counts[$0])) }
-        guard let darkest = clusters.min(by: { $0.hsl.l < $1.hsl.l }) else { return nil }
-        func score(_ c: (hsl: HSL, count: Float)) -> Float { c.count.squareRoot() * (0.2 + c.hsl.s) * (0.3 + c.hsl.l) }
-        func hueDistance(_ a: Float, _ b: Float) -> Float { let d = abs(a - b); return min(d, 1 - d) }
-        let ranked = clusters.sorted { score($0) > score($1) }
-        var picked: [HSL] = []
-        for c in ranked where picked.count < 4 && picked.allSatisfy({ hueDistance($0.h, c.hsl.h) > 0.06 || abs($0.l - c.hsl.l) > 0.25 }) {
-            picked.append(c.hsl)
-        }
-        for c in ranked where picked.count < 4 && !picked.contains(c.hsl) { picked.append(c.hsl) }
-        while picked.count < 4 { picked.append(picked.last!) }
-        picked.sort { $0.h < $1.h }
-        colours = picked.map { c in
-            SIMD4(HSL(h: c.h, s: min(1, c.s * 1.35 + 0.12), l: min(0.66, max(0.46, c.l))).rgb, 1)
-        }
-        base = SIMD4(HSL(h: darkest.hsl.h, s: min(0.5, darkest.hsl.s), l: 0.04).rgb, 1)
-    }
-}
-
-private struct HSL: Equatable {
-    var h, s, l: Float
-
-    init(h: Float, s: Float, l: Float) { self.h = h; self.s = s; self.l = l }
-
-    init(rgb c: SIMD3<Float>) {
-        let mx = c.max(), mn = c.min()
-        l = (mx + mn) / 2
-        guard mx != mn else { h = 0; s = 0; return }
-        let d = mx - mn
-        s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn)
-        if mx == c.x { h = (c.y - c.z) / d + (c.y < c.z ? 6 : 0) } else if mx == c.y { h = (c.z - c.x) / d + 2 } else { h = (c.x - c.y) / d + 4 }
-        h /= 6
-    }
-
-    var rgb: SIMD3<Float> {
-        func f(_ n: Float) -> Float {
-            let k = (n + h * 12).truncatingRemainder(dividingBy: 12), a = s * min(l, 1 - l)
-            return l - a * max(-1, min(k - 3, 9 - k, 1))
-        }
-        return SIMD3(f(0), f(8), f(4))
     }
 }
 

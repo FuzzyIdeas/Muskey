@@ -13,7 +13,7 @@ struct BackdropUniforms {
     float time;      // seconds, slowed down while paused
     float gain;      // overall brightness of the light
     float4 levels;   // bass, mids, highs, loudness, each 0...1 and already smoothed
-    float4 c0, c1, c2, c3;  // the cover's four colours
+    float4 c0, c1, c2, c3;  // the cover's main colour, its neighbour, a deeper main and a faint accent
     float4 bg;       // the dark base, tinted by the cover
     float4 rec;      // record centre x, y and radius
     int effect;      // which look to draw, 1 to 10 without a 7
@@ -50,14 +50,18 @@ inline float sm(float a, float b, float x) {
     return t * t * (3.0 - 2.0 * t);
 }
 
+// The colours come as main, neighbour, deeper main and accent. The main colour and its neighbour take most of the
+// cycle and the accent a short stretch, so a song's light stays in two or three hues.
 inline float3 pal(Ctx c, float t) {
-    t = fract(t) * 4.0;
-    float f = fract(t);
+    t = fract(t);
+    float3 a, b;
+    float f;
+    if (t < 0.3) { a = c.u.c0.rgb; b = c.u.c1.rgb; f = t / 0.3; }
+    else if (t < 0.6) { a = c.u.c1.rgb; b = c.u.c2.rgb; f = (t - 0.3) / 0.3; }
+    else if (t < 0.8) { a = c.u.c2.rgb; b = c.u.c3.rgb; f = (t - 0.6) / 0.2; }
+    else { a = c.u.c3.rgb; b = c.u.c0.rgb; f = (t - 0.8) / 0.2; }
     f = f * f * (3.0 - 2.0 * f);
-    if (t < 1.0) return mix(c.u.c0.rgb, c.u.c1.rgb, f);
-    if (t < 2.0) return mix(c.u.c1.rgb, c.u.c2.rgb, f);
-    if (t < 3.0) return mix(c.u.c2.rgb, c.u.c3.rgb, f);
-    return mix(c.u.c3.rgb, c.u.c0.rgb, f);
+    return mix(a, b, f);
 }
 
 inline float h21(float2 p) {
