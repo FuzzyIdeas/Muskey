@@ -14,6 +14,14 @@ extension TVShelfStore {
         guard !TVPlayer.isRecording(request.song.entry) else { return }
         TVShelfRecorder.shared.played(request.song, mac: request.mac, base: request.base)
     }
+
+    /// The cover of a song that the TV's library played, which the library loads after the song starts: it takes the
+    /// place of the cover that was drawn for the album meanwhile.
+    @MainActor
+    static func coverLoaded(_ image: UIImage, of song: TVHandoff.Song, mac: MacInfo) {
+        guard !TVPlayer.isRecording(song.entry) else { return }
+        TVShelfRecorder.shared.coverLoaded(image, of: song, mac: mac)
+    }
 }
 
 /// Writes the albums and playlists of the Top Shelf, which the extension reads, and has tvOS read them again after
@@ -34,13 +42,18 @@ final class TVShelfRecorder {
         return URLSession(configuration: configuration)
     }()
 
-    func played(_ song: TVHandoff.Song, mac: MacInfo, base: String?) {
+    /// The shelf's entry for the album of `song`: an album that the Mac made from a playlist goes on the shelf as the
+    /// playlist, under the playlist's artist.
+    private func entry(of song: TVHandoff.Song, mac: MacInfo, in state: TVShelfState) -> TVShelfEntry? {
         let album = song.album.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !album.isEmpty else { return }
-        let state = TVShelfStore.load()
-        // An album that the Mac made from a playlist goes on the shelf as the playlist, under the playlist's artist.
+        guard !album.isEmpty else { return nil }
         let playlist = state.playlistsMac == mac.id ? state.playlists.first { $0.album.lowercased() == album.lowercased() } : nil
-        var entry = playlist ?? TVShelfEntry(mac: mac.id, kind: .album, album: album, artist: song.artist)
+        return playlist ?? TVShelfEntry(mac: mac.id, kind: .album, album: album, artist: song.artist)
+    }
+
+    func played(_ song: TVHandoff.Song, mac: MacInfo, base: String?) {
+        let state = TVShelfStore.load()
+        guard var entry = entry(of: song, mac: mac, in: state) else { return }
         entry.played = Date()
         if let old = state.recent.first(where: { $0.id == entry.id }), TVShelfStore.coverURL(old.cover) != nil { entry.cover = old.cover }
         record(entry)
@@ -52,6 +65,16 @@ final class TVShelfRecorder {
             write(TVShelfArt.drawn(for: entry.album), for: entry.id, drawn: true)
         }
         refreshPlaylists(of: mac, base: base)
+    }
+
+    /// A song from the TV's library comes without its cover, which the library loads after the song starts. A playlist
+    /// keeps a cover that wasn't drawn, as it does in `played`.
+    func coverLoaded(_ image: UIImage, of song: TVHandoff.Song, mac: MacInfo) {
+        let state = TVShelfStore.load()
+        guard let id = entry(of: song, mac: mac, in: state)?.id, let shown = state.recent.first(where: { $0.id == id }) else { return }
+        if shown.kind == .playlist, let old = shown.cover, !Self.isDrawn(old), TVShelfStore.coverURL(old) != nil { return }
+        guard let data = image.jpegData(compressionQuality: 0.9) else { return }
+        write(data, for: id)
     }
 
     /// Puts the entry first in "Recently played", in place of the same album, and keeps the newest `TVShelfStore.keep`.
@@ -214,7 +237,11 @@ final class TVShelfRecorder {
                 state.playlists[i].cover = state.recent.first { $0.id == state.playlists[i].id }?.cover
             }
         }
-        let missing = TVShelfStore.load().playlists.filter { $0.mac == mac.id && TVShelfStore.coverURL($0.cover) == nil }
+        // The playlists without a cover, and the albums of "Recently played" whose cover was drawn or deleted, which an
+        // earlier play from the TV's library could leave behind.
+        let state = TVShelfStore.load()
+        let missing = state.playlists.filter { $0.mac == mac.id && TVShelfStore.coverURL($0.cover) == nil }
+            + state.recent.filter { $0.mac == mac.id && $0.kind == .album && (TVShelfStore.coverURL($0.cover) == nil || $0.cover.map(Self.isDrawn) == true) }
         log.notice("playlists: \(playlists.count) from the Mac, \(missing.count) covers to read")
         for entry in missing {
             let cover = await get(route.base, path: "/api/albumcover", query: ["artist": entry.artist, "album": entry.album], key: mac.key)
