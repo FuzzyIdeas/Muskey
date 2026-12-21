@@ -130,8 +130,9 @@ actor WebLibrary {
         var stale: Bool { (version ?? 1) < Self.current }
 
         /// 1 picks the octave that people tap along to from the whole song (`PerceivedTempo`), where Analyze before it
-        /// kept Essentia's octave, or chose it from 30 seconds.
-        static let tempoCheck = 1
+        /// kept Essentia's octave, or chose it from 30 seconds. 2 keeps the tempo at 58 BPM or faster, since 1 halved many
+        /// songs to 45 BPM.
+        static let tempoCheck = 2
         var tempoUnchecked: Bool { bpm != nil && (tempoChecked ?? 0) < Self.tempoCheck }
     }
 

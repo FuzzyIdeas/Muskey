@@ -9877,8 +9877,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateHoverKeys()
     }
 
-    /// The octave choice that last judged the remembered tempos, as `WebLibrary` judges the tempos of its tags.
-    private static let rememberedTempoCheck = 1
+    /// The octave choice that last judged the remembered tempos, as `WebLibrary` judges the tempos of its tags (2 keeps
+    /// them at 58 BPM or faster).
+    private static let rememberedTempoCheck = 2
 
     /// Judges again, once, the octave of the tempos that listens remembered before the octave choice read whole songs,
     /// for the songs that the music folders hold: the remembered tempo's half, itself or its double, from the song's

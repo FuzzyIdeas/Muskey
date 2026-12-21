@@ -137,8 +137,8 @@ final class SongAnalysisStore {
     }
 
     /// 1 picks the octave that people tap along to from the whole song (`PerceivedTempo`). An Analyze before it kept
-    /// Essentia's octave.
-    static let tempoCheck = 1
+    /// Essentia's octave. 2 keeps the tempo at 58 BPM or faster, since 1 halved many songs to 45 BPM.
+    static let tempoCheck = 2
     /// The tempos of the iPhone's songs are being judged again (`AppModel.checkTempos`).
     var checkingTempos = false
 

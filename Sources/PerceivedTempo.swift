@@ -86,6 +86,10 @@ enum PerceivedTempo {
         /// The spread of the felt tempo around the speed, in octaves, which turns distances into probabilities.
         static let spread = 0.35
         static let slowestSpeed = 55.0, fastestSpeed = 170.0
+        /// Listeners rarely tap a beat slower than this, and subdivide it instead, so a half below it is never the
+        /// choice. Without it, a song whose tempo sits just above 90 BPM and whose speed comes out low went to 45 BPM,
+        /// which moved a tenth of a music library below 60 BPM, while one song in fifty sits there.
+        static let slowestTempo = 58.0
     }
 
     /// The perceived tempo of mono `samples` at `rate`, from the tempo that Essentia found in them. Nil when the
@@ -118,7 +122,7 @@ enum PerceivedTempo {
         let sum = W.intercept + W.flux * z(f.flux, W.fluxCentre, W.fluxScale) + W.loudness * z(f.loudness, W.loudnessCentre, W.loudnessScale)
             + W.slower * z(f.slowerOffBeats, W.slowerCentre, W.slowerScale) + W.faster * z(f.fasterOffBeats, W.fasterCentre, W.fasterScale)
         let s = min(log2(W.fastestSpeed / 100), max(log2(W.slowestSpeed / 100), sum))
-        var octaves = [detected / 2, detected, detected * 2].filter { (30 ... 300).contains($0) }
+        var octaves = [detected / 2, detected, detected * 2].filter { (W.slowestTempo ... 300).contains($0) }
         if octaves.isEmpty { octaves = [detected] }
         let logits = octaves.map { bpm -> Double in
             let distance = log2(bpm / 100) - s
