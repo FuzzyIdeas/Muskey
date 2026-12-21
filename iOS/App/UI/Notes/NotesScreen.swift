@@ -427,39 +427,13 @@ private struct NotesKeyControl: View {
     }
 }
 
-/// The capo for the tab and the chords, with round buttons that move it a fret down or up, as in the Mac's status bar.
+/// The capo for the tab and the chords, the same one that the chords over the lyrics use.
 private struct NotesCapoControl: View {
     let book: NotesBook
 
     var body: some View {
-        HStack(spacing: 5) {
-            step("minus", label: "Capo down", by: -1).disabled(book.capo == 0)
-            Text(book.capo == 0 ? "No capo" : "Capo \(book.capo)")
-                .foregroundStyle(book.capo == 0 ? Theme.muted : Theme.ink.opacity(0.85))
-                .contentTransition(.numericText(value: Double(book.capo)))
-                .accessibilityIdentifier("notesCapo")
-            step("plus", label: "Capo up", by: 1).disabled(book.capo >= NotesCapoStore.highest)
-        }
-        .padding(.leading, 6)
-        .animation(.snappy(duration: 0.2), value: book.capo)
-    }
-
-    private func step(_ symbol: String, label: String, by amount: Int) -> some View {
-        Button {
-            Haptics.tick()
-            book.capo = max(0, min(NotesCapoStore.highest, book.capo + amount))
-        } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 8.5, weight: .heavy))
-                .foregroundStyle(Theme.ink)
-                .frame(width: 20, height: 20)
-                .background(Circle().fill(Theme.ink.opacity(0.08)))
-                .frame(width: 26, height: 30)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(amount < 0 ? "notesCapoDown" : "notesCapoUp")
+        CapoStepper(capo: book.capo, identifier: "notesCapo") { book.capo = $0 }
+            .padding(.leading, 6)
     }
 }
 

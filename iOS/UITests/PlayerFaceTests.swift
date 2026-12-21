@@ -327,6 +327,24 @@ final class PlayerLyricsTests: PlayerFaceTestCase {
         XCTAssertEqual(element("playButton").label, "Play")
     }
 
+    /// The Chords pill under the lyrics hides and shows the chords over the lines, and the capo beside it moves a fret up
+    /// or down while the chords show.
+    func testChordsPillHidesChordsAndCapoSteps() {
+        launch("--scenario=lyrics", "--paused", "--lyrics-capo=0")
+        let pill = element("lyricsChords")
+        XCTAssertTrue(pill.appears(within: 6))
+        XCTAssertEqual(value("lyricsChords"), "On")
+        element("lyricsCapoUp").tap()
+        waitFor { self.element("lyricsCapo").label == "Capo 1" }
+        pill.tap()
+        waitFor { self.value("lyricsChords") == "Off" }
+        XCTAssertFalse(element("lyricsCapoUp").isEnabled)
+        pill.tap()
+        waitFor { self.value("lyricsChords") == "On" }
+        element("lyricsCapoDown").tap()
+        waitFor { self.element("lyricsCapo").label == "No capo" }
+    }
+
     /// A swipe sideways that starts and ends over a line brings the record back, and the song stays where it was, since
     /// the finger that lifts over the line was a swipe, not a tap on it.
     func testSwipeSidewaysOverALineBringsRecordBackWithoutPlayingFromIt() {

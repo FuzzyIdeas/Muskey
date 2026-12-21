@@ -13,7 +13,7 @@ import UIKit
 ///     --test-background-task[=gpu]   --test-background-expire=3   --test-background-gpu-refused (BackgroundWork)
 ///     --notes=guitar|bass|piano|empty   --notes-view=tab|sheet|chords|roll   --capo=2
 ///     --zoom=3   --loop-start=10   --wave-style=matrix   --wave-fps   --lyrics-unavailable   --lyrics-full   --pinch=1.2   --no-cover   --dock
-///     --cover-tone=grey|bright (every mock cover a mid grey or almost white)
+///     --cover-tone=grey|bright (every mock cover a mid grey or almost white)   --chords-hidden   --lyrics-capo=2
 ///     --lyrics-writing=0.4 (-1 before the progress is known)   --lyrics-write-failed   --mock-write (MockLyrics writes every song by ear)
 ///     --long-lyrics (the mock lyrics three times over)   --zoom-hold=0.5 (the zoom between the disc and the full screen
 ///     lyrics held part of the way, with --scenario=lyrics)   --zoom-demo (zooms in and out twice, for a recording)
@@ -154,6 +154,10 @@ enum PlayerTestHooks {
             try? await Task.sleep(for: .milliseconds(400))
             ui.wave.loopStart = start
         }
+        // `--chords-hidden` hides the chords over the lyrics with the Chords pill, and `--lyrics-capo=2` puts the capo on
+        // the second fret.
+        model.lyricsChords.shown = !flag("chords-hidden")
+        if let capo = value("lyrics-capo").flatMap(Int.init), let song = player.song { NotesCapoStore.set(capo, for: song.id) }
         if flag("dock") { model.dockOpen = true }
         if let scale = value("pinch").flatMap(Double.init) { ui.pinch = scale }
         if flag("lyrics-full") {

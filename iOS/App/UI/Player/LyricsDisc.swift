@@ -76,15 +76,25 @@ struct LyricsContent: View {
     var body: some View {
         ZStack {
             switch model.lyrics {
-            case let .ready(lines, credit, _):
-                // Over the full screen, the lines get all the height, without the credit. Lyrics that a zoom brings in
-                // open on the line that the other face showed.
-                LyricsLines(ui: ui, lines: lines, width: width, height: height, full: full, credited: credit != nil && !full,
-                            start: ui.zoomLine ?? model.currentLyric.index)
+            case let .ready(lines, credit, estimated):
+                // Over the full screen, the lines get all the height, without the row of the chords and the credit.
+                // Lyrics that a zoom brings in open on the line that the other face showed. Lines with estimated times
+                // get no chords, which would land on the wrong words.
+                let chords = estimated ? [] : model.lyricsChords.fitted(for: model.player.song)
+                LyricsLines(ui: ui, lines: lines, width: width, height: height, full: full, credited: (credit != nil || !chords.isEmpty) && !full,
+                            start: ui.zoomLine ?? model.currentLyric.index,
+                            chords: model.lyricsChords.shown ? chords : [], chordMove: model.player.semitones - model.lyricsChords.capo)
+                    .task(id: estimated ? nil : model.player.song?.id) {
+                        guard !estimated else { return }
+                        let song = model.player.song
+                        model.lyricsChords.follow(song, file: song.flatMap { model.fileOnPhone(of: $0) },
+                                                  duration: model.player.duration > 0 ? model.player.duration : song?.duration ?? 0)
+                        model.lyricsChords.refreshCapo()
+                    }
                 if !full {
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
-                        LyricsFoot(ui: ui, credit: credit, width: width, height: height)
+                        LyricsFoot(ui: ui, credit: credit, chords: chords.isEmpty ? nil : model.lyricsChords, width: width, height: height)
                     }
                 }
             case .unavailable, .none:
@@ -189,6 +199,9 @@ private struct LyricsLines: View {
     var full = false
     /// The credit pill sits at the bottom, so the lines fade out above it instead of running under it.
     var credited = false
+    /// The chords of the song, which sit over the lines that they are played under, moved by `chordMove` semitones.
+    var chords: [ChordMark] = []
+    var chordMove = 0
     /// The line tapped a moment ago, which keeps its highlight a little longer than a quick tap would.
     @State private var tapped: Int?
     @State private var tapFade: Task<Void, Never>?
@@ -202,17 +215,31 @@ private struct LyricsLines: View {
     /// The line that the lyrics open on.
     private let start: Int
 
-    init(ui: PlayerUI, lines: [LyricLine], width: CGFloat, height: CGFloat, full: Bool, credited: Bool, start: Int?) {
+    init(ui: PlayerUI, lines: [LyricLine], width: CGFloat, height: CGFloat, full: Bool, credited: Bool, start: Int?, chords: [ChordMark] = [],
+         chordMove: Int = 0) {
         self.ui = ui
         self.lines = lines
         self.width = width
         self.height = height
         self.full = full
         self.credited = credited
+        self.chords = chords
+        self.chordMove = chordMove
         self.start = min(max(0, start ?? 0), max(0, lines.count - 1))
     }
 
     private var lift: CGFloat { LyricsLook.lift }
+
+    /// The chords that change during the line, as the Mac places them over its lyrics.
+    private func marks(of index: Int) -> [ChordMark] {
+        guard !chords.isEmpty else { return [] }
+        let start = lines[index].time, end = next(after: index)
+        return chords.filter { $0.time >= start - 0.3 && $0.time < end - 0.3 }
+    }
+
+    private func next(after index: Int) -> Double {
+        lines.indices.contains(index + 1) ? lines[index + 1].time : .infinity
+    }
 
     /// How long the lines stay where a finger left them before they scroll back to the current line.
     private static var browseTime: Duration { .seconds(10) }
@@ -233,13 +260,16 @@ private struct LyricsLines: View {
                     // The sharp line is the current one, or the one at its height while a finger has the lines.
                     let focus = following ? current : browsed ?? current
                     let distance = focus.map { i - $0 } ?? 1
+                    let size = font ?? LyricsLayout.fontSize(full: full)
                     Button {
                         play(from: i)
                     } label: {
                         Text(lines[i].text)
-                            .font(Theme.font(font ?? LyricsLayout.fontSize(full: full), .heavy))
+                            .font(Theme.font(size, .heavy))
                             .foregroundStyle(isCurrent ? Theme.honeyText : Theme.ink.opacity(LyricsLook.opacity(distance)))
                             .multilineTextAlignment(.leading)
+                            .modifier(LineChords(marks: marks(of: i), line: lines[i].time, next: next(after: i), move: chordMove, size: size,
+                                                 opacity: isCurrent ? 1 : LyricsLook.opacity(distance)))
                             .frame(width: lineWidth, alignment: .leading)
                             .scaleEffect(isCurrent ? lift : 1, anchor: .leading)
                             .blur(radius: LyricsLook.blur(distance))
@@ -378,13 +408,17 @@ private struct LyricsFoot: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
     let credit: String?
+    /// The song's chords were found: the Chords pill and the capo sit before the credit, with a line between them.
+    let chords: LyricsChords?
     let width: CGFloat
     let height: CGFloat
     @Environment(\.lyricsCurve) private var curve
 
     var body: some View {
         let bottom = curve != nil ? 4 : width * 0.07
-        VStack(spacing: 0) {
+        HStack(spacing: 8) {
+            if let chords { LyricsChordsGroup(chords: chords, ui: ui) }
+            if chords != nil, credit != nil { LyricsRowSeparator() }
             if let credit {
                 CreditPill(ui: ui, credit: credit)
             }
@@ -445,6 +479,39 @@ private struct CreditPill: View {
         .buttonStyle(.plain)
         .disabled(url == nil)
         .accessibilityIdentifier("lyricsCredit")
+    }
+}
+
+/// The chords over a line, each as far along the line as it comes in time, in honey, as on the Mac.
+private struct LineChords: ViewModifier {
+    let marks: [ChordMark]
+    let line: Double
+    let next: Double
+    let move: Int
+    let size: CGFloat
+    let opacity: Double
+
+    func body(content: Content) -> some View {
+        if marks.isEmpty {
+            content
+        } else {
+            let height = (size * 0.8).rounded()
+            let length = max(0.5, (next.isFinite ? next : line + 4) - line)
+            content
+                .padding(.top, height)
+                .overlay(alignment: .topLeading) {
+                    ChordRow(fractions: marks.map { CGFloat(min(1, max(0, ($0.time - line) / length))) }) {
+                        ForEach(Array(marks.enumerated()), id: \.offset) { _, mark in
+                            Text(mark.name(moved: move))
+                                .font(Theme.font((size * 0.66).rounded(), .heavy))
+                                .foregroundStyle(Theme.honeyText.opacity(opacity))
+                                .fixedSize()
+                        }
+                    }
+                    .frame(height: height, alignment: .top)
+                    .accessibilityHidden(true)
+                }
+        }
     }
 }
 

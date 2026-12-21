@@ -168,6 +168,8 @@ targets:
         group: Mac
       - path: ../Sources/ChordMarks.swift
         group: Mac
+      - path: ../Sources/ChordRow.swift
+        group: Mac
       - path: ../Sources/OKLCH.swift
         group: Mac
       - path: ../Sources/Palette.swift

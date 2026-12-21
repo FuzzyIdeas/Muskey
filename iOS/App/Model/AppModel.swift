@@ -1783,6 +1783,8 @@ final class AppModel {
     var discFace: DiscFace = .record { didSet { if discFace != oldValue { tvLyricsChanged() } } }
     var dockOpen = false
     var lyrics: LyricsState = .none { didSet { if lyrics != oldValue { tvLyricsChanged() } } }
+    /// The chords over the lyrics of the song that plays, the Chords pill and the capo under them.
+    let lyricsChords = LyricsChords()
     /// The key shift that Voice range detection suggests for the song that plays, if any.
     var suggestedShift: Int?
     /// The singer's range, learned from saved shifts, and the suggestion above.
