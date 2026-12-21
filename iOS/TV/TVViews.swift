@@ -166,6 +166,8 @@ struct TVNowPlaying: View {
                     if !wide {
                         songNames(large: true)
                             .frame(width: Self.waveWidth)
+                            // The title goes with the record that a swipe moves away.
+                            .opacity(1 - min(1, abs(remote.swap)))
                             .padding(.top, 26)
                         TVStatusLine()
                             .padding(.top, 12)
@@ -198,9 +200,10 @@ struct TVNowPlaying: View {
         }
         .onExitCommand(perform: open ? closeSection : tracks ? { showTracks(false) } : wide ? leaveWideLyrics : nil)
         .onChange(of: player.song?.entry) {
-            // The next song comes in where the record left.
-            remote.recordSlide = 0
-            withAnimation(.easeOut(duration: 0.35)) { remote.flown = 0 }
+            // The record that a swipe brought to the middle is the song's record now, in the same place.
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { remote.swap = 0 }
             if remote.tracks { remote.track = player.queueIndex }
         }
         // The songs can't show without an album, or with the lyrics on the stage.
@@ -242,14 +245,38 @@ struct TVNowPlaying: View {
                 TVLyrics(lyrics: lyrics, fontSize: lyricsWide ? 76 : 60)
                     .transition(.opacity)
             } else {
-                TVRecord(size: Self.recordSize)
-                    .modifier(DiscFlip(progress: remote.tracks ? 1 : 0, back: sleeve))
-                    .offset(x: remote.recordSlide + remote.flown * 1300)
-                    .opacity(1 - min(0.6, abs(remote.recordSlide) / 900) - abs(remote.flown))
-                    .transition(.opacity)
+                ZStack {
+                    // The songs before and after wait at the edges of the screen, and a swipe brings one to the middle.
+                    if !remote.tracks {
+                        ForEach([-1, 1], id: \.self) { side in
+                            let neighbour = neighbour(side)
+                            if neighbour.exists {
+                                let t = CGFloat(side) - remote.swap
+                                TVNeighbourDisc(song: neighbour.song, current: song, size: Self.recordSize, side: side, distance: abs(t))
+                                    .modifier(TVDiscPlace(t: t, blurs: false))
+                                    .transition(.opacity)
+                            }
+                        }
+                    }
+                    TVRecord(size: Self.recordSize)
+                        .modifier(DiscFlip(progress: remote.tracks ? 1 : 0, back: sleeve))
+                        .modifier(TVDiscPlace(t: -remote.swap, blurs: true))
+                }
+                .transition(.opacity)
             }
         }
         .animation(.easeInOut(duration: 0.35), value: player.lyricsShown && player.lyrics != nil)
+    }
+
+    /// The song before (−1) or after (1) the one that plays: from the TV's queue, or only whether there is one while an
+    /// iPhone plays the songs, since the TV doesn't have the iPhone's list.
+    private func neighbour(_ side: Int) -> (exists: Bool, song: Song?) {
+        guard player.queue.isEmpty else {
+            let index = player.queueIndex + side
+            return player.queue.indices.contains(index) ? (true, player.queue[index]) : (false, nil)
+        }
+        let around = player.songsAround
+        return (side > 0 ? around.hasNext : around.hasPrevious, nil)
     }
 
     private var lyricsOnStage: Bool {
@@ -411,40 +438,51 @@ struct TVNowPlaying: View {
     static let turnSwipe: CGFloat = 120
     static let turnFlick: CGFloat = 900
 
-    /// The record follows a sideways swipe, a little, and only a little more towards a side without a song.
+    /// A swipe across half of the touch surface brings a record from the edge to the middle.
+    static let swapDistance: CGFloat = 900
+    /// The records of the songs before and after: smaller, with their middles this far to the sides of the screen's.
+    static let neighbourScale: CGFloat = 0.75
+    static let neighbourOffset: CGFloat = 900
+
+    /// The records follow a sideways swipe: a swipe to the left brings the next song's record from the right edge to the
+    /// middle, as a hand pulls it, and the record that plays moves away to the left. Towards a side without a song they
+    /// only give a little.
     private func slideRecord(_ x: CGFloat) {
-        let available = x < 0 ? player.songsAround.hasNext : player.songsAround.hasPrevious
-        remote.recordSlide = x * (available ? 0.45 : 0.12)
+        let swap = -x / Self.swapDistance
+        let available = swap > 0 ? player.songsAround.hasNext : player.songsAround.hasPrevious
+        remote.swap = available ? max(-1, min(1, swap)) : swap * 0.12
     }
 
-    /// Far enough, or flicked fast, a swipe plays the next song (to the left) or the previous one (to the right), as on
-    /// the iPhone's record, and the record flies off that way. Otherwise it springs back.
+    /// Far enough, or flicked fast, a swipe ends with the next song's record (to the left) or the previous song's (to
+    /// the right) in the middle, and that song plays as it lands. Otherwise the records spring back.
     private func releaseRecord(_ x: CGFloat, speed: CGFloat) {
-        let forward = x < 0
+        let forward = remote.swap > 0
         let available = forward ? player.songsAround.hasNext : player.songsAround.hasPrevious
         let flicked = forward ? speed < -1400 : speed > 1400
-        guard available, abs(x) > 60, abs(x) > 480 || flicked else {
-            withAnimation(.spring(duration: 0.35, bounce: 0.2)) { remote.recordSlide = 0 }
+        guard available, abs(remote.swap) > 0.06, abs(remote.swap) > 0.4 || flicked else {
+            withAnimation(.spring(duration: 0.4, bounce: 0.15)) { remote.swap = 0 }
             return
         }
-        withAnimation(.easeIn(duration: 0.25)) {
-            remote.recordSlide = 0
-            remote.flown = forward ? -1 : 1
-        }
-        if forward { player.nextSong() } else { player.previousSong(restart: false) }
-        // The record comes back if no song follows.
         let entry = player.song?.entry
+        withAnimation(.spring(duration: 0.4, bounce: 0)) {
+            remote.swap = forward ? 1 : -1
+        } completion: {
+            guard player.song?.entry == entry else { return }
+            if forward { player.nextSong() } else { player.previousSong(restart: false) }
+        }
+        // The records go back if no song follows, as when an iPhone doesn't answer.
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
-            guard remote.flown != 0, player.song?.entry == entry else { return }
-            withAnimation(.easeOut(duration: 0.35)) { remote.flown = 0 }
+            guard remote.swap != 0, player.song?.entry == entry else { return }
+            withAnimation(.spring(duration: 0.4, bounce: 0.15)) { remote.swap = 0 }
         }
     }
 
     // MARK: Mock
 
     /// `--mock-focus=<control>` (TVFocus(mock:)) focuses a control for screenshots, opening its row first,
-    /// `--mock-sliding` shows a focused instrument as a swipe changes it, `--mock-tracks` turns the record over to its
+    /// `--mock-sliding` shows a focused instrument as a swipe changes it, `--mock-swap=0.5` holds the records halfway to
+    /// the next song (−0.5 to the previous), `--mock-swipe=left` swipes to the next song, `--mock-tracks` turns the record over to its
     /// songs, and `--mock-steps=up,up,down` clicks up or down on the focused control or the songs once a second, as the
     /// simulator takes no clicks without Simulator.app.
     private func mockFocus() async {
@@ -456,6 +494,20 @@ struct TVNowPlaying: View {
         }
         focus = target
         if TVPlayer.argument("--mock-sliding") != nil { remote.sliding = true }
+        if let swap = TVPlayer.argument("--mock-swap").flatMap(Double.init) {
+            try? await Task.sleep(for: .seconds(1))
+            remote.swap = swap
+        }
+        // A swipe to the left or the right that lasts half a second, 2 seconds after launch.
+        if let way = TVPlayer.argument("--mock-swipe") {
+            try? await Task.sleep(for: .seconds(2))
+            let sign: CGFloat = way == "left" ? -1 : 1
+            for step in 1...15 {
+                slideRecord(sign * CGFloat(step) * 40)
+                try? await Task.sleep(for: .milliseconds(33))
+            }
+            releaseRecord(sign * 600, speed: 0)
+        }
         if TVPlayer.argument("--mock-tracks") != nil {
             try? await Task.sleep(for: .seconds(2))
             showTracks(true)
@@ -546,6 +598,80 @@ private struct TVLyricLines: View {
                 ], startPoint: .top, endPoint: .bottom)
             }
         }
+    }
+}
+
+/// Where a record sits for its distance `t` from the middle, in records: in the middle at 0, and smaller at the edge of
+/// the screen at 1 or −1, as on a farther plane. The record that plays blurs as it moves away; a waiting record blurs
+/// its disc and keeps its title sharp.
+private struct TVDiscPlace: ViewModifier {
+    let t: CGFloat
+    let blurs: Bool
+
+    func body(content: Content) -> some View {
+        let far = min(1, abs(t))
+        let beyond = min(1, max(0, abs(t) - 1))
+        content
+            .blur(radius: blurs ? 10 * far : 0)
+            .scaleEffect(1 - (1 - TVNowPlaying.neighbourScale) * far)
+            .offset(x: t * TVNowPlaying.neighbourOffset)
+            .opacity(1 - beyond)
+            .zIndex(Double(1 - far))
+    }
+}
+
+/// The record of the song before or after the one that plays, waiting at the edge of the screen: blurred, with its
+/// title along the grooves on the side that shows, and its artist and album under the title when they differ from the
+/// song that plays. A record without a song is one that an iPhone has and the TV doesn't know yet.
+struct TVNeighbourDisc: View {
+    let song: Song?
+    let current: TVHandoff.Song
+    let size: CGFloat
+    /// −1 on the left, where the right half of the record shows, and 1 on the right.
+    let side: Int
+    /// How far the record is from the middle: 1 at the edge, 0 in the middle.
+    let distance: CGFloat
+    @Environment(\.covers) private var covers
+    @State private var image: UIImage?
+
+    var body: some View {
+        let far = min(1, distance)
+        ZStack {
+            ZStack {
+                Vinyl(size: size)
+                RecordLabel(image: image ?? song.flatMap { covers?.artwork.cachedThumbnail($0) }, size: size * 0.54, state: .playing)
+                RecordSpindle(side: size * 0.03)
+                RecordSheen()
+            }
+            .frame(width: size, height: size)
+            .blur(radius: 10 * far)
+            .opacity(1 - 0.2 * far)
+            if let song {
+                names(song)
+                    // An arc along the top of the grooves, turned to the side that shows.
+                    .rotationEffect(.degrees(side > 0 ? -90 : 90))
+                    .opacity(far)
+            }
+        }
+        .frame(width: size, height: size)
+        .task(id: song?.id) {
+            image = nil
+            guard let song, let artwork = covers?.artwork else { return }
+            image = await artwork.thumbnail(for: song)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func names(_ song: Song) -> some View {
+        let other = [song.artist == current.artist ? nil : song.artist, song.album == current.album ? nil : song.album]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return ZStack {
+            ArcText(text: song.title, radius: size * 0.42, size: 34, weight: .bold, tracking: 2, top: true, color: .white.opacity(0.95))
+            if !other.isEmpty {
+                ArcText(text: other, radius: size * 0.33, size: 25, weight: .semibold, tracking: 1.5, top: true, color: .white.opacity(0.65))
+            }
+        }
+        .shadow(color: .black.opacity(0.6), radius: 6)
     }
 }
 

@@ -373,6 +373,8 @@ targets:
         group: TV/Shared
       - path: App/UI/Player/DiscFlip.swift
         group: TV/Shared
+      - path: App/UI/Player/ArcText.swift
+        group: TV/Shared
       - path: App/UI/Player/SongNames.swift
         group: TV/Shared
       - path: App/UI/Common/Marquee.swift
