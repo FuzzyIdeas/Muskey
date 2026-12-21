@@ -295,6 +295,7 @@ struct TVNowPlaying: View {
                     .transition(.opacity)
             } else {
                 ZStack {
+                    let smear = TVDepthBlur.smear(speed: slide.speed)
                     // The songs before and after wait at the edges of the screen, and a swipe brings one to the middle.
                     if !remote.tracks {
                         ForEach([-1, 1], id: \.self) { side in
@@ -302,7 +303,7 @@ struct TVNowPlaying: View {
                             if neighbour.exists {
                                 let t = CGFloat(side) - swap
                                 TVNeighbourDisc(song: neighbour.song, current: song, size: Self.recordSize, side: side, distance: abs(t),
-                                                cover: leftCover(neighbour.song),
+                                                smear: smear, cover: leftCover(neighbour.song),
                                                 angle: neighbour.song.flatMap {
                                                     player.recordAngle(title: $0.title, artist: $0.artist, album: $0.album)
                                                 } ?? 0)
@@ -328,7 +329,8 @@ struct TVNowPlaying: View {
                                     .opacity(far)
                             }
                         }
-                        .modifier(TVDepthBlur(near: swap < 0 ? -1 : 1, radius: TVDepthBlur.farthest * far))
+                        .modifier(TVDepthBlur(near: swap < 0 ? -1 : 1, radius: TVDepthBlur.farthest * far,
+                                              smear: smear / (1 - (1 - Self.neighbourScale) * far)))
                         .opacity(1 - 0.12 * far)
                         .modifier(DiscFlip(progress: remote.tracks ? 1 : 0, back: sleeve))
                         .modifier(TVDiscPlace(t: -swap))
@@ -827,23 +829,34 @@ struct TVDepthBlur: ViewModifier {
     /// The share of the record's width, from the sharp edge, that stays in focus: the start of the title along the
     /// grooves on that side, whose letters soften as they go over the top toward the far edge.
     var focus: CGFloat = 0.3
+    /// The length of the motion blur while the records slide, in points of the record before it is scaled.
+    var smear: CGFloat = 0
 
     /// The blur's radius at the far edge of a record at the edge of the screen.
     static let farthest: CGFloat = 20
+    /// The longest motion blur, in points.
+    static let longestSmear: CGFloat = 28
     /// Room around the record for the blur to spread into, so that the far edge doesn't end in a cut.
-    private static let room: CGFloat = 22
+    private static let room: CGFloat = farthest + longestSmear / 2 + 2
+
+    /// The motion blur for records that slide at `speed` records a second: the path that they move along while a
+    /// camera's shutter is open for a 120th of a second, without the first few points, so that a slow swipe stays sharp.
+    static func smear(speed: CGFloat) -> CGFloat {
+        min(longestSmear, max(0, abs(speed) * TVNowPlaying.neighbourOffset / 120 - 6))
+    }
 
     func body(content: Content) -> some View {
-        let (near, radius, focus) = (near, radius, focus)
+        let (near, radius, focus, smear) = (near, radius, focus, min(Self.longestSmear, smear))
         content
             .padding(Self.room)
             .visualEffect { content, proxy in
                 content.layerEffect(
-                    ShaderLibrary.tvDepthBlur(.float2(proxy.size), .float(Self.room), .float(near), .float(radius), .float(focus)),
+                    ShaderLibrary.tvDepthBlur(.float2(proxy.size), .float(Self.room), .float(near), .float(radius), .float(focus),
+                                              .float(smear)),
                     // With no offset, SwiftUI drew the effect only inside the frame of each shape in the record, and the
                     // blur ended in straight cuts: at the record's edge, and around the label's square.
                     maxSampleOffset: CGSize(width: Self.room, height: Self.room),
-                    isEnabled: radius > 0.4
+                    isEnabled: radius > 0.4 || smear > 0.5
                 )
             }
             .padding(-Self.room)
@@ -851,7 +864,8 @@ struct TVDepthBlur: ViewModifier {
 
     /// The shader is compiled before the first record needs it, which would otherwise stall that frame.
     static func compile() async {
-        try? await ShaderLibrary.tvDepthBlur(.float2(1, 1), .float(0), .float(1), .float(1), .float(0.5)).compile(as: .layerEffect)
+        try? await ShaderLibrary.tvDepthBlur(.float2(1, 1), .float(0), .float(1), .float(1), .float(0.5), .float(0))
+            .compile(as: .layerEffect)
     }
 }
 
@@ -879,6 +893,8 @@ struct TVNeighbourDisc: View {
     let side: Int
     /// How far the record is from the middle: 1 at the edge, 0 in the middle.
     let distance: CGFloat
+    /// The motion blur of the sliding records, in points on the screen.
+    var smear: CGFloat = 0
     /// The cover that the record showed while its song played, when it is the song that played before.
     var cover: UIImage?
     /// The angle of the label: the one that it had when its song stopped, or 0.
@@ -904,7 +920,8 @@ struct TVNeighbourDisc: View {
             }
         }
         .frame(width: size, height: size)
-        .modifier(TVDepthBlur(near: side > 0 ? -1 : 1, radius: TVDepthBlur.farthest * far))
+        .modifier(TVDepthBlur(near: side > 0 ? -1 : 1, radius: TVDepthBlur.farthest * far,
+                              smear: smear / (1 - (1 - TVNowPlaying.neighbourScale) * far)))
         .opacity(1 - 0.12 * far)
         .task(id: song?.id) {
             image = nil

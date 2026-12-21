@@ -7,7 +7,7 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "TVShelf
 /// Test flags of the Top Shelf, for the simulator:
 ///
 /// - `--mock-shelf` fills the shelf with made-up albums and playlists of a Mac named "mock", with drawn covers.
-/// - `--shelf-dump` writes the sections that the extension returns to `TopShelf/dump.txt` in the App Group, and
+/// - `--shelf-dump` writes the sections that the extension returns to `Library/Caches/TopShelf/dump.txt` in the App Group, and
 ///   prints them.
 /// - `--shelf-link=<muskey://tv/… link>` opens the link as an item of the Top Shelf does. `simctl openurl` asks
 ///   "Open in Muskey?" first, and the simulator takes no remote presses to answer it.

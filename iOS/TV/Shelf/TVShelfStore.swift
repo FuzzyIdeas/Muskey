@@ -1,4 +1,5 @@
 import Foundation
+import os
 import TVServices
 
 // Compiled into Muskey for Apple TV and into its Top Shelf extension (MuskeyTVTopShelf), which share the App Group.
@@ -111,24 +112,33 @@ enum TVShelfStore {
     /// The playlists that "Playlists" shows.
     static let keepPlaylists = 20
 
+    /// The covers' folder, in the caches of the App Group: on an Apple TV, an app can write nowhere else in a shared
+    /// container (the simulator lets it write anywhere). tvOS can delete the covers when it runs short of storage, and
+    /// an item then shows without its cover until one of its songs plays again.
     static var folder: URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?.appending(path: "TopShelf", directoryHint: .isDirectory)
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?
+            .appending(path: "Library/Caches/TopShelf", directoryHint: .isDirectory)
     }
 
     static var coversFolder: URL? { folder?.appending(path: "Covers", directoryHint: .isDirectory) }
-    private static var file: URL? { folder?.appending(path: "shelf.json") }
+    /// The state, in the App Group's defaults, which tvOS keeps.
+    private static let defaults = UserDefaults(suiteName: group)
+    private static let key = "topShelf"
+    private static let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "TVShelf")
 
     static func load() -> TVShelfState {
-        guard let file, let data = try? Data(contentsOf: file), let state = try? JSONDecoder().decode(TVShelfState.self, from: data) else {
+        guard let data = defaults?.data(forKey: key), let state = try? JSONDecoder().decode(TVShelfState.self, from: data) else {
             return TVShelfState()
         }
         return state
     }
 
     static func save(_ state: TVShelfState) {
-        guard let file, let data = try? JSONEncoder().encode(state) else { return }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: file, options: .atomic)
+        guard let defaults, let data = try? JSONEncoder().encode(state) else {
+            log.error("shelf: no App Group defaults to save to")
+            return
+        }
+        defaults.set(data, forKey: key)
     }
 
     static func coverURL(_ name: String?) -> URL? {

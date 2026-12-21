@@ -13,20 +13,26 @@ using namespace metal;
 //
 // The radius at each pixel comes from its distance to the sharp edge, so the blur fades in without a seam.
 //
+// While the records slide, each sample also lies somewhere along the path that the record moved through while a
+// camera's shutter was open, so a fast record smears sideways. The places along the path are spread evenly over the
+// samples and shuffled by the pixel's angle.
+//
 // Arguments, in order:
 //   size    the size of the layer, in points, with `room` on each side of the record
 //   room    the empty margin around the record that the blur spreads into
 //   near    the edge that stays sharp: -1 the left, 1 the right
 //   radius  the radius of the blur at the far edge, in points (0 draws the layer unchanged)
 //   focus   the share of the record's width, from the sharp edge, that stays in focus
+//   smear   the length of the motion blur, in points (0 for a record that stands still)
 [[ stitchable ]] half4 tvDepthBlur(float2 position, SwiftUI::Layer layer, float2 size, float room, float near, float radius,
-                                   float focus) {
+                                   float focus, float smear) {
     float width = max(size.x - 2.0 * room, 1.0);
     float x = clamp((position.x - room) / width, 0.0, 1.0);
     float depth = near < 0.0 ? x : 1.0 - x;
     float r = radius * smoothstep(focus, 1.0, depth);
-    if (r < 0.4) return layer.sample(position);
-    const int samples = 64;
+    if (r < 0.4 && smear < 0.5) return layer.sample(position);
+    // A smear alone is a line, which needs fewer samples than a disc.
+    const int samples = r < 0.4 ? 24 : 64;
     const float golden = 2.39996323;
     // A cheap hash of the pixel, as an angle.
     float spin = fract(sin(dot(position, float2(12.9898, 78.233))) * 43758.5453) * 6.2831853;
@@ -34,7 +40,8 @@ using namespace metal;
     for (int i = 0; i < samples; i++) {
         float distance = sqrt((float(i) + 0.5) / float(samples)) * r;
         float angle = float(i) * golden + spin;
-        sum += layer.sample(position + float2(cos(angle), sin(angle)) * distance);
+        float along = (fract((float(i) + 0.5) * 0.6180340 + spin * 0.1591549) - 0.5) * smear;
+        sum += layer.sample(position + float2(cos(angle), sin(angle)) * distance + float2(along, 0.0));
     }
     return sum / half(samples);
 }
