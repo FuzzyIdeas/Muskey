@@ -53,14 +53,8 @@ struct TVRootView: View {
         // of the iPhone's songs face behind its sleeves.
         .backgroundPreferenceValue(TVRecordFrame.self) { anchor in
             GeometryReader { box in
-                TVBackdrop(record: anchor.map { box[$0] })
-            }
-            // Frosted behind the enlarged lyrics, so the lines read over any look.
-            .overlay {
-                Rectangle()
-                    .fill(.thinMaterial)
-                    .opacity(backdropBlurred && screen == .nowPlaying ? 1 : 0)
-                    .animation(.easeInOut(duration: 0.5), value: backdropBlurred)
+                // Frosted behind the enlarged lyrics, so the lines read over any look.
+                TVBackdrop(record: anchor.map { box[$0] }, frosted: backdropBlurred && screen == .nowPlaying)
             }
             .ignoresSafeArea()
             .allowsHitTesting(false)
@@ -133,6 +127,8 @@ struct TVNowPlaying: View {
     /// Back, or the lyrics are turned off.
     @State private var lyricsWide = false
     @State private var motion = TVRecordMotion()
+    /// Where the records are between the songs, frame by frame (TVSlideMotion).
+    @State private var slide = TVSlideMotion()
     @Namespace private var names
 
     /// The record's size on a screen of 1920 by 1080 points: a little over a third of its height, which leaves room
@@ -184,7 +180,7 @@ struct TVNowPlaying: View {
                             ForEach([-1, 1], id: \.self) { side in
                                 // Always there, so a title that leaves moves with its record and fades, rather than
                                 // staying where it was while it fades.
-                                let t = CGFloat(side) - remote.swap
+                                let t = CGFloat(side) - swap
                                 if let other = neighbour(side).song {
                                     SongNames(title: other.title, artist: [other.artist, other.album].filter { !$0.isEmpty }.joined(separator: " · "),
                                               titleFont: Theme.font(56, .heavy), artistFont: Theme.font(34, .semibold), tracking: -0.56, spacing: 6)
@@ -192,7 +188,7 @@ struct TVNowPlaying: View {
                                 }
                             }
                             songNames(large: true)
-                                .modifier(TVNamesPlace(t: -remote.swap))
+                                .modifier(TVNamesPlace(t: -swap))
                         }
                         .frame(width: Self.waveWidth)
                         .padding(.top, 26)
@@ -236,19 +232,17 @@ struct TVNowPlaying: View {
             if !shown, lyricsWide { setLyricsWide(false) }
         }
         .onExitCommand(perform: open ? closeSection : tracks ? { showTracks(false) } : wide ? leaveWideLyrics : nil)
-        .onChange(of: player.song?.entry) { old, _ in
-            var still = Transaction()
-            still.disablesAnimations = true
+        .onAppear { slide.entry = player.song?.entry }
+        .onChange(of: player.song?.entry) { old, new in
             let way = player.takeStep(from: old)
-            turnOn(from: old, slid: way != nil || abs(remote.swap) >= 0.5)
-            if let way, abs(remote.swap) < 0.5, !remote.tracks {
-                // After Next, Previous or the end of a song, the new song's record comes in from the edge where it
-                // waited, and the record that played moves away to the other edge.
-                withTransaction(still) { remote.swap = -CGFloat(way) }
-                withAnimation(.spring(duration: 0.55, bounce: 0)) { remote.swap = 0 }
+            turnOn(from: old, slid: way != nil)
+            if let way, !remote.tracks {
+                // The records stay where they are and count from the new song. After Next, Previous or the end of a
+                // song, its record comes in from the edge where it waited, and a record that a swipe brought to the
+                // middle settles there.
+                slide.shift(by: way, to: new)
             } else {
-                // The record that a swipe brought to the middle is the song's record now, in the same place.
-                withTransaction(still) { remote.swap = 0 }
+                slide.reset(to: new)
             }
             if remote.tracks { remote.track = player.listedIndex }
         }
@@ -300,7 +294,7 @@ struct TVNowPlaying: View {
                         ForEach([-1, 1], id: \.self) { side in
                             let neighbour = neighbour(side)
                             if neighbour.exists {
-                                let t = CGFloat(side) - remote.swap
+                                let t = CGFloat(side) - swap
                                 TVNeighbourDisc(song: neighbour.song, current: song, size: Self.recordSize, side: side, distance: abs(t),
                                                 cover: leftCover(neighbour.song),
                                                 angle: neighbour.song.flatMap {
@@ -314,10 +308,24 @@ struct TVNowPlaying: View {
                     // Only the front goes out of focus: the songs on the back scroll in a UIKit view, which a shader
                     // can't draw, and they vanished under the blur even while it was off. Swipes don't move the
                     // records while the songs show.
+                    // Away from the middle, the record shows its title along the grooves and dims as the records at the
+                    // edges do, so it doesn't change when the next song plays and it becomes one of them.
+                    let far = min(1, abs(swap))
+                    let _ = slide.logDrawn(swap, entry: song.entry)
                     TVRecord(size: Self.recordSize, motion: motion)
-                        .modifier(TVDepthBlur(near: remote.swap < 0 ? -1 : 1, radius: TVDepthBlur.farthest * min(1, abs(remote.swap))))
+                        .overlay {
+                            if far > 0.01, !remote.tracks {
+                                let toward = neighbour(swap > 0 ? 1 : -1).song
+                                TVNeighbourDisc.names(title: song.title, artist: toward?.artist == song.artist ? nil : song.artist,
+                                                      album: toward?.album == song.album ? nil : song.album, size: Self.recordSize,
+                                                      side: swap > 0 ? -1 : 1)
+                                    .opacity(far)
+                            }
+                        }
+                        .modifier(TVDepthBlur(near: swap < 0 ? -1 : 1, radius: TVDepthBlur.farthest * far))
+                        .opacity(1 - 0.12 * far)
                         .modifier(DiscFlip(progress: remote.tracks ? 1 : 0, back: sleeve))
-                        .modifier(TVDiscPlace(t: -remote.swap))
+                        .modifier(TVDiscPlace(t: -swap))
                 }
                 .transition(.opacity)
             }
@@ -463,7 +471,9 @@ struct TVNowPlaying: View {
             guard let swipe else { return }
             switch area {
             // A swipe to the side on the lyrics changes nothing: the song only changes with a swipe on the record.
-            case .record where swipe.horizontal && !lyricsOnStage: slideRecord(moved.x)
+            case .record where swipe.horizontal && !lyricsOnStage:
+                if !slide.dragging { slide.begin() }
+                slideRecord(moved.x)
             case .waveform where swipe.horizontal: player.scrub(.moved(moved.x))
             case .adjust where !swipe.horizontal && remote.section != nil: slide(-moved.y, from: swipe.from)
             // Key and Tempo in the row of controls take the clicks up and down, so the record and the waveform take no
@@ -481,7 +491,7 @@ struct TVNowPlaying: View {
             switch area {
             case .record:
                 let sideways = horizontal && !lyricsOnStage
-                releaseRecord(sideways ? moved.x : 0, speed: sideways ? velocity.x : 0)
+                if sideways { releaseRecord(speed: velocity.x) }
                 let settled = recordFocused < began.addingTimeInterval(-0.2)
                 if vertical, settled, moved.y < -Self.turnSwipe || velocity.y < -Self.turnFlick { showTracks(true) }
             case .tracks:
@@ -492,7 +502,7 @@ struct TVNowPlaying: View {
         case .cancelled:
             swipe = nil
             remote.sliding = false
-            if area == .record { releaseRecord(0, speed: 0) }
+            if area == .record, slide.dragging { slide.release(to: 0) }
             if area == .waveform { player.scrub(.cancelled) }
         }
     }
@@ -546,8 +556,6 @@ struct TVNowPlaying: View {
     static let turnSwipe: CGFloat = 120
     static let turnFlick: CGFloat = 900
 
-    /// A swipe across half of the touch surface brings a record from the edge to the middle.
-    static let swapDistance: CGFloat = 900
     /// The records of the songs before and after: smaller, with their middles this far to the sides of the screen's.
     static let neighbourScale: CGFloat = 0.75
     static let neighbourOffset: CGFloat = 900
@@ -556,45 +564,78 @@ struct TVNowPlaying: View {
     /// middle, as a hand pulls it, and the record that plays moves away to the left. Towards a side without a song they
     /// only give a little.
     private func slideRecord(_ x: CGFloat) {
-        let swap = -x / Self.swapDistance
-        let available = swap > 0 ? player.songsAround.hasNext : player.songsAround.hasPrevious
-        remote.swap = available ? max(-1, min(1, swap)) : swap * 0.12
+        slide.drag(x, next: player.songsAround.hasNext, previous: player.songsAround.hasPrevious)
     }
 
     /// Far enough, or flicked fast, a swipe ends with the next song's record (to the left) or the previous song's (to
-    /// the right) in the middle, and that song plays as it lands. Otherwise the records spring back.
-    private func releaseRecord(_ x: CGFloat, speed: CGFloat) {
-        let forward = remote.swap > 0
+    /// the right) in the middle, and that song plays as its record reaches the middle. Otherwise the records go back.
+    /// Either way they keep the speed that they had when the finger lifted.
+    private func releaseRecord(speed: CGFloat) {
+        guard slide.dragging else { return }
+        let at = slide.finger
+        let forward = at > 0
         let available = forward ? player.songsAround.hasNext : player.songsAround.hasPrevious
         let flicked = forward ? speed < -1400 : speed > 1400
-        guard available, abs(remote.swap) > 0.06, abs(remote.swap) > 0.4 || flicked else {
-            withAnimation(Self.carried(from: remote.swap, to: 0, speed: speed, bounce: 0.15)) { remote.swap = 0 }
+        guard available, abs(at) > 0.06, abs(at) > 0.4 || flicked else {
+            slide.release(to: 0)
             return
         }
+        let (player, slide) = (player, slide)
         let entry = player.song?.entry
-        withAnimation(Self.carried(from: remote.swap, to: forward ? 1 : -1, speed: speed, bounce: 0)) {
-            remote.swap = forward ? 1 : -1
-        } completion: {
-            guard player.song?.entry == entry else { return }
-            if forward { player.nextSong() } else { player.previousSong(restart: false) }
+        slide.release(to: forward ? 1 : -1) {
+            // A record that a second swipe brings to the middle while the first one's song is on its way asks for no
+            // other song.
+            guard player.song?.entry == entry, player.pendingStep(from: entry) == nil else { return }
+            let moved = forward ? player.nextSong() : player.previousSong(restart: false)
+            if !moved { slide.release(to: 0) }
         }
         // The records go back if no song follows, as when an iPhone doesn't answer. A song that comes later still slides
         // in from the edge.
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(6))
-            guard remote.swap != 0, player.song?.entry == entry else { return }
-            withAnimation(.spring(duration: 0.4, bounce: 0.15)) { remote.swap = 0 }
+            guard slide.offset != 0, slide.entry == entry, player.song?.entry == entry else { return }
+            slide.release(to: 0)
         }
     }
 
-    /// A spring that takes the records from where the finger left them to `target`, starting at the finger's speed
-    /// (`speed` in points of the touch surface a second), so the records go on moving as the finger moved them instead
-    /// of stopping where it lifted and then rushing on. SwiftUI takes the speed as a share of the distance a second.
-    private static func carried(from swap: CGFloat, to target: CGFloat, speed: CGFloat, bounce: Double) -> Animation {
-        let distance = target - swap
-        let velocity = -speed / swapDistance
-        let share = abs(distance) > 0.001 ? velocity / distance : 0
-        return .interpolatingSpring(duration: 0.45, bounce: bounce, initialVelocity: max(0, min(12, share)))
+    /// Swipes on the record for a test, as the touch surface reports them 60 times a second: `steady` across half of
+    /// it, `slow` across most of it, `flick` a short fast one, `stall` a flick that slows to a stop at the edge, `short`
+    /// one that goes back, `pause` one that rests before the finger lifts, and `back` one that turns around halfway.
+    private func mockSwipe(_ shape: String, sign: CGFloat) async {
+        // (seconds, points, easing) for each stretch of the swipe, and the speed that the remote reports at the end.
+        typealias Stretch = (seconds: Double, points: CGFloat, ease: (CGFloat) -> CGFloat)
+        let smooth: (CGFloat) -> CGFloat = { $0 * $0 * (3 - 2 * $0) }
+        let out: (CGFloat) -> CGFloat = { 1 - pow(1 - $0, 3) }
+        let linear: (CGFloat) -> CGFloat = { $0 }
+        let (stretches, speed): ([Stretch], CGFloat) = switch shape {
+        case "slow": ([(0.8, 600, smooth)], 150)
+        case "flick": ([(0.14, 350, linear)], 2600)
+        case "stall": ([(0.12, 420, linear), (0.16, 50, out)], 3000)
+        case "short": ([(0.3, 200, smooth)], 300)
+        case "pause": ([(0.5, 520, smooth), (0.4, 0, linear)], 0)
+        case "back": ([(0.4, 500, smooth), (0.3, -300, smooth)], -600)
+        case "full": ([(0.7, 1100, smooth)], 900)
+        default: ([(0.5, 600, linear)], 1200)
+        }
+        var x: CGFloat = 0
+        slide.begin()
+        for stretch in stretches {
+            let frames = max(1, Int(stretch.seconds * 60))
+            for frame in 1 ... frames {
+                slideRecord(sign * (x + stretch.points * stretch.ease(CGFloat(frame) / CGFloat(frames))))
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            x += stretch.points
+        }
+        releaseRecord(speed: sign * speed)
+    }
+
+    /// Where the records are for the song that shows. In the moment between another song starting and `slide` counting
+    /// from it, the step that `TVPlayer` keeps for Now Playing says how far to count, so the records never jump.
+    private var swap: CGFloat {
+        guard player.song?.entry != slide.entry else { return slide.offset }
+        guard !remote.tracks, let way = player.pendingStep(from: slide.entry) else { return 0 }
+        return slide.offset - CGFloat(way)
     }
 
     // MARK: Mock
@@ -615,7 +656,8 @@ struct TVNowPlaying: View {
         if TVPlayer.argument("--mock-sliding") != nil { remote.sliding = true }
         if let swap = TVPlayer.argument("--mock-swap").flatMap(Double.init) {
             try? await Task.sleep(for: .seconds(1))
-            remote.swap = swap
+            slide.begin()
+            slide.drag(-swap * TVSlideMotion.swipeLength, next: true, previous: true)
         }
         // A swipe that lasts half a second, 2 seconds after launch: up or down where the focus is, as the window's
         // recognizer reports it, or to the left or the right on the record.
@@ -630,16 +672,23 @@ struct TVNowPlaying: View {
         } else if let way = TVPlayer.argument("--mock-swipe") {
             try? await Task.sleep(for: .seconds(2))
             let sign: CGFloat = way == "left" ? -1 : 1
-            for step in 1...15 {
-                slideRecord(sign * CGFloat(step) * 40)
-                try? await Task.sleep(for: .milliseconds(33))
-            }
-            releaseRecord(sign * 600, speed: sign * 1200)
+            await mockSwipe(TVPlayer.argument("--mock-swipe-shape") ?? "steady", sign: sign)
         }
-        // Next on the controls, 2 seconds after launch.
-        if TVPlayer.argument("--mock-next") != nil {
-            try? await Task.sleep(for: .seconds(2))
-            player.nextSong()
+        // Next on the controls, 2 seconds after launch, and again with `--mock-next=2` every 2 seconds.
+        if let times = TVPlayer.argument("--mock-next").map({ Int($0) ?? 1 }) {
+            for _ in 0 ..< times {
+                try? await Task.sleep(for: .seconds(2))
+                player.nextSong()
+            }
+        }
+        // `--mock-wide=3` enlarges the lyrics and shrinks them back every 2 seconds, 3 times.
+        if let times = TVPlayer.argument("--mock-wide").flatMap({ Int($0) }) {
+            for _ in 0 ..< times {
+                try? await Task.sleep(for: .seconds(2))
+                setLyricsWide(true)
+                try? await Task.sleep(for: .seconds(2))
+                setLyricsWide(false)
+            }
         }
         if TVPlayer.argument("--mock-tracks") != nil {
             try? await Task.sleep(for: .seconds(2))
@@ -843,10 +892,8 @@ struct TVNeighbourDisc: View {
             }
             .frame(width: size, height: size)
             if let song {
-                names(song)
-                    // An arc along the grooves from a little below the middle of the side that faces the middle of the
-                    // screen, up over the top, where the letters stand upright, to just past the edge of the screen.
-                    .rotationEffect(.degrees(side > 0 ? -Self.arcCentre : Self.arcCentre))
+                Self.names(title: song.title, artist: song.artist == current.artist ? nil : song.artist,
+                           album: song.album == current.album ? nil : song.album, size: size, side: side)
                     .opacity(far)
             }
         }
@@ -866,21 +913,25 @@ struct TVNeighbourDisc: View {
     static let arcCentre = 40.0
     static let arcSpan: CGFloat = 150 / 180
 
-    private func names(_ song: Song) -> some View {
-        let other = [song.artist == current.artist ? nil : song.artist, song.album == current.album ? nil : song.album]
-            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    /// The title along the grooves, with the artist and the album under it when they are given: on an arc from a little
+    /// below the middle of the side that faces the middle of the screen (`side`), up over the top, where the letters
+    /// stand upright, to just past the edge of the screen. The record in the middle shows them too while a swipe moves
+    /// it away, so they are already there when it becomes the record at the edge.
+    static func names(title: String, artist: String?, album: String?, size: CGFloat, side: Int) -> some View {
+        let other = [artist, album].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         return ZStack {
             // The title may cover 150° of the grooves, smaller if it must, before it is cut: from 25° below the middle
             // of the near side to 35° past the top, a little beyond the edge of the screen, where the blur softens its
             // last letters. On 86% of the half circle at full size, "Let the Good Times Roll" was cut after "Times R".
-            ArcText(text: song.title, radius: size * 0.42, size: 34, weight: .bold, tracking: 2, top: true, color: .white.opacity(0.95),
-                    span: Self.arcSpan, minimumScale: 0.7)
+            ArcText(text: title, radius: size * 0.42, size: 34, weight: .bold, tracking: 2, top: true, color: .white.opacity(0.95),
+                    span: arcSpan, minimumScale: 0.7)
             if !other.isEmpty {
                 ArcText(text: other, radius: size * 0.33, size: 25, weight: .semibold, tracking: 1.5, top: true, color: .white.opacity(0.65),
-                        span: Self.arcSpan, minimumScale: 0.7)
+                        span: arcSpan, minimumScale: 0.7)
             }
         }
         .shadow(color: .black.opacity(0.6), radius: 6)
+        .rotationEffect(.degrees(side > 0 ? -arcCentre : arcCentre))
     }
 }
 
@@ -923,39 +974,89 @@ struct TVRecord: View {
     }
 }
 
-/// What the TV does when it isn't just playing: a dot and a few words, red for a failure.
+/// What the TV does when it isn't just playing: a dot and a few words, red for a failure. A status of work in progress
+/// shows only when the work takes a while, so a quick load doesn't flash its words. It comes in quickly and goes away
+/// slowly, keeping its words while it fades.
 struct TVStatusLine: View {
     @Environment(TVPlayer.self) private var player
+    /// The status on screen, which stays while it fades out.
+    @State private var shown: Status?
+    @State private var visible = false
+
+    struct Status {
+        /// Which status it is, and with its percent, when its words change.
+        let kind: String
+        var id: String
+        let text: LocalizedStringKey
+        var failed = false
+        /// A status of work in progress, which waits before it shows.
+        var waits = false
+    }
+
+    /// How long work goes on before its status shows, and how long a status takes to come in and to go away.
+    static let wait: Duration = .milliseconds(600)
+    static let fadeIn = 0.15
+    static let fadeOut = 0.6
 
     var body: some View {
-        if let (text, failed) = status {
-            HStack(spacing: 14) {
-                Circle()
-                    .fill(failed ? Theme.failed : Theme.muted)
-                    .frame(width: 14, height: 14)
-                Text(text)
-                    .font(Theme.font(30, .semibold))
-                    .foregroundStyle(failed ? Theme.failedText : Theme.muted)
+        let current = status
+        ZStack {
+            if let shown {
+                HStack(spacing: 14) {
+                    Circle()
+                        .fill(shown.failed ? Theme.failed : Theme.muted)
+                        .frame(width: 14, height: 14)
+                    Text(shown.text)
+                        .font(Theme.font(30, .semibold))
+                        .foregroundStyle(shown.failed ? Theme.failedText : Theme.muted)
+                }
             }
+        }
+        .opacity(visible ? 1 : 0)
+        .accessibilityHidden(!visible)
+        .task(id: current?.kind) {
+            guard let current else {
+                withAnimation(.easeIn(duration: Self.fadeOut)) { visible = false }
+                return
+            }
+            if current.waits, !visible {
+                try? await Task.sleep(for: Self.wait)
+                guard !Task.isCancelled else { return }
+            }
+            shown = status ?? current
+            withAnimation(.easeOut(duration: Self.fadeIn)) { visible = true }
+        }
+        // A percent that changes while the status shows.
+        .onChange(of: current?.id) {
+            guard visible, let current, current.kind == shown?.kind else { return }
+            shown = current
         }
     }
 
-    private var status: (LocalizedStringKey, Bool)? {
+    private var status: Status? {
         let mac = player.macName ?? "Mac"
         switch player.phase {
         case .waiting: return nil
-        case .connecting: return ("Connecting to \(mac)", false)
+        case .connecting: return Status(kind: "connecting", id: "connecting", text: "Connecting to \(mac)", waits: true)
         case .loading:
-            guard let loaded = player.loaded, loaded < 1 else { return ("Loading", false) }
-            return ("Loading \(Int((loaded * 100).rounded(.down)))%", false)
+            guard let loaded = player.loaded, loaded < 1 else { return Status(kind: "loading", id: "loading", text: "Loading", waits: true) }
+            let percent = Int((loaded * 100).rounded(.down))
+            return Status(kind: "loading", id: "loading \(percent)", text: "Loading \(percent)%", waits: true)
         case .ready:
-            if player.stemsFailed { return ("Couldn't separate instruments", true) }
-            if let separating = player.separating { return ("Separating instruments \(Int((separating * 100).rounded(.down)))%", false) }
-            if player.lyricsShown, player.lyricsLookup == .loading { return ("Loading lyrics", false) }
-            if player.lyricsShown, player.lyricsLookup == .unavailable { return ("Lyrics unavailable", false) }
-            return player.paused && !player.ended ? ("Paused", false) : nil
-        case .failed(.macUnreachable): return ("\(mac) not reachable", true)
-        case .failed(.unplayable): return ("Couldn't play the song", true)
+            if player.stemsFailed { return Status(kind: "stems failed", id: "stems failed", text: "Couldn't separate instruments", failed: true) }
+            if let separating = player.separating {
+                let percent = Int((separating * 100).rounded(.down))
+                return Status(kind: "separating", id: "separating \(percent)", text: "Separating instruments \(percent)%", waits: true)
+            }
+            if player.lyricsShown, player.lyricsLookup == .loading {
+                return Status(kind: "lyrics", id: "lyrics", text: "Loading lyrics", waits: true)
+            }
+            if player.lyricsShown, player.lyricsLookup == .unavailable {
+                return Status(kind: "no lyrics", id: "no lyrics", text: "Lyrics unavailable")
+            }
+            return player.paused && !player.ended ? Status(kind: "paused", id: "paused", text: "Paused") : nil
+        case .failed(.macUnreachable): return Status(kind: "unreachable", id: "unreachable", text: "\(mac) not reachable", failed: true)
+        case .failed(.unplayable): return Status(kind: "unplayable", id: "unplayable", text: "Couldn't play the song", failed: true)
         }
     }
 }

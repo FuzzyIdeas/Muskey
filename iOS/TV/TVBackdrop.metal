@@ -21,6 +21,7 @@ struct BackdropUniforms {
     int previous;    // the look that fades out under `effect` after a song with another look
     float fade;      // how far `effect` has faded in over `previous`, from 0 to 1
     float follow;    // how far each pixel moves toward its new colour in this frame (backdropSmoothFragment)
+    float frost;     // how frosted the backdrop is behind the enlarged lyrics, from 0 to 1
 };
 
 struct BackdropOut {
@@ -253,6 +254,14 @@ inline float3 colour(BackdropOut in, constant BackdropUniforms &u, constant ucha
     return col * mix(0.5, 1.0, sm(1.3, 0.25, length(p * float2(0.82, 1.15))));
 }
 
+// Behind the enlarged lyrics, a grey veil lowers the contrast and the colour of the backdrop, so the lines read over any
+// look. It is laid over the picture on screen only, never over the colours that the next frame starts from.
+inline float3 veil(float3 col, float frost) {
+    float amount = sm(0.0, 1.0, frost);
+    float3 grey = float3(dot(col, float3(0.2126, 0.7152, 0.0722)));
+    return mix(col, mix(col, grey, 0.4) * 0.7 + 0.025, amount);
+}
+
 // A little noise keeps the dark gradients from banding once the picture is scaled up to the TV.
 inline float3 dither(float2 position, constant BackdropUniforms &u) {
     return (h21(position + fract(u.time * 7.0)) - 0.5) / 255.0;
@@ -265,7 +274,7 @@ fragment float4 backdropFragment(BackdropOut in [[stage_in]],
                                  constant BackdropUniforms &u [[buffer(0)]],
                                  constant uchar4 *history [[buffer(1)]]) {
     using namespace backdrop;
-    return float4(colour(in, u, history) + dither(in.position.xy, u), 1.0);
+    return float4(veil(colour(in, u, history), u.frost) + dither(in.position.xy, u), 1.0);
 }
 
 struct SmoothOut {
@@ -286,10 +295,28 @@ fragment SmoothOut backdropSmoothFragment(BackdropOut in [[stage_in]],
     using namespace backdrop;
     float3 col = colour(in, u, history);
     uint2 px = uint2(in.position.xy);
-    float3 n = mix(near.read(px).rgb, col, u.follow);
-    float3 f = mix(far.read(px).rgb, n, u.follow);
+    // The stages hold nothing on the first frame, and a new texture can start out as NaN, which would stay in every
+    // frame after it and leave only the green of the looks on screen. The first frame, and every frame with Reduce
+    // Motion, starts from the colours as they are.
+    float3 nearBefore = near.read(px).rgb, farBefore = far.read(px).rgb;
+    bool fresh = u.follow >= 1.0 || any(isnan(nearBefore)) || any(isnan(farBefore));
+    if (fresh) nearBefore = farBefore = col;
+    if (u.frost > 0.0 && !fresh) {
+        // Frosted glass behind the enlarged lyrics, drawn here instead of a material over the view: a blur over a
+        // picture that changes on every frame made the screen flicker. Each pixel takes in the eased colours around it
+        // from the frame before, so the look blurs a little more with every frame, and eases out the same way.
+        int2 last = int2(far.get_width(), far.get_height()) - 1;
+        float3 around = 0.0;
+        for (int k = 0; k < 8; k++) {
+            float2 d = float2(cos(float(k) * 0.785398), sin(float(k) * 0.785398)) * 7.0;
+            around += far.read(uint2(clamp(int2(px) + int2(round(d)), int2(0), last))).rgb;
+        }
+        col = mix(col, around / 8.0, 0.88 * sm(0.0, 1.0, u.frost));
+    }
+    float3 n = mix(nearBefore, col, u.follow);
+    float3 f = mix(farBefore, n, u.follow);
     SmoothOut o;
-    o.screen = float4(f + dither(in.position.xy, u), 1.0);
+    o.screen = float4(veil(f, u.frost) + dither(in.position.xy, u), 1.0);
     o.near = float4(n, 1.0);
     o.far = float4(f, 1.0);
     return o;

@@ -83,9 +83,6 @@ final class TVRemoteState {
     var focus: TVFocus?
     /// The row that Key, Tempo or Instruments opened.
     var section: TVSection?
-    /// How far a swipe on the touch surface moved the records: towards the next song's record waiting on the right
-    /// (up to 1, where it is in the middle) or the previous song's on the left (down to −1).
-    var swap: CGFloat = 0
     /// A swipe up or down changes the focused instrument's volume.
     var sliding = false
     /// The clicks on the key that hit an octave from the song's key, which shake it (`TVKeyControl`).

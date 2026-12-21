@@ -10,6 +10,8 @@ struct TVBackdrop: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The record's frame in this view's space, or nil while no record shows.
     var record: CGRect?
+    /// Frosted behind the enlarged lyrics.
+    var frosted = false
 
     var body: some View {
         let song = player.song
@@ -23,6 +25,7 @@ struct TVBackdrop: View {
                 record: Self.shaderSpace(record, in: box.size),
                 cover: player.cover,
                 still: reduceMotion,
+                frosted: frosted,
                 player: player
             )
             // One view for every song: the renderer fades a new look in over the one before. A new view for each look
@@ -60,6 +63,7 @@ private struct TVBackdropMetal: UIViewRepresentable {
     let record: SIMD3<Float>
     let cover: UIImage?
     let still: Bool
+    let frosted: Bool
     let player: TVPlayer
 
     /// Every look is blurry, so it is drawn small and the screen scales it up. The size is the one that the dots and the
@@ -96,6 +100,7 @@ private struct TVBackdropMetal: UIViewRepresentable {
         guard let renderer = context.coordinator.renderer else { return }
         renderer.effect = effect
         renderer.still = still
+        renderer.frosted = frosted
         renderer.pace = pace
         renderer.record = record
         if context.coordinator.cover !== cover {

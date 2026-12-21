@@ -630,6 +630,12 @@ final class TVPlayer {
         return step.direction
     }
 
+    /// The way that a Next or Previous from `entry` went, in the last 10 seconds, before Now Playing takes it.
+    func pendingStep(from entry: String?) -> Int? {
+        guard let step, step.from == entry, step.at.timeIntervalSinceNow > -10 else { return nil }
+        return step.direction
+    }
+
     /// Whether a Next or Previous in the last 10 seconds hasn't been told to Now Playing yet, so a new song slides in
     /// instead of fading in.
     var stepping: Bool {

@@ -34,6 +34,11 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
     var source: () -> Frame = { Frame(levels: .zero, playing: false) }
     /// How fast the looks move: a song's tempo over 100, kept between 0.75 and 1.3.
     var pace: Float = 1
+    /// Frosted behind the enlarged lyrics. The frost comes in and goes away over `frostLength` seconds, or at once with
+    /// Reduce Motion.
+    var frosted = false
+    private var frost: Float = 0
+    private static let frostLength: Float = 0.5
 
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
@@ -140,7 +145,7 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
             c0: palette.colours[0], c1: palette.colours[1], c2: palette.colours[2], c3: palette.colours[3],
             bg: palette.base, rec: SIMD4(record, 0), effect: Int32(effect),
             phase: Float(historyClock / Self.historyStep),
-            previous: Int32(previous), fade: fade, follow: follow
+            previous: Int32(previous), fade: fade, follow: follow, frost: frost
         )
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
@@ -160,6 +165,9 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
     /// seconds and a fall of 0.25 for the last 12.8 seconds of them, which the looks that draw the waveform keep.
     private func advance(dt: Float, frame: Frame) {
         let blend = 1 - exp(-dt / 0.4)
+        let frostTarget: Float = frosted ? 1 : 0
+        let frostStep = dt / Self.frostLength
+        frost = still ? frostTarget : frost + max(-frostStep, min(frostStep, frostTarget - frost))
         fade = min(1, fade + dt / Self.fadeLength)
         for k in 0 ..< 4 { palette.colours[k] += (targetPalette.colours[k] - palette.colours[k]) * blend }
         palette.base += (targetPalette.base - palette.base) * blend
@@ -194,6 +202,7 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
         var previous: Int32
         var fade: Float
         var follow: Float
+        var frost: Float
     }
 }
 
