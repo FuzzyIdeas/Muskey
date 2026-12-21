@@ -5,12 +5,14 @@ import UIKit
 
 /// The Siri Remote on the library's flow. The flow takes the focus, and this view takes its presses and touches:
 ///
-/// - A swipe left or right on the touch surface riffles through the albums, with momentum after a flick, as a finger
-///   does on the iPhone. A click on the left or the right of the clickpad steps one album, and a turn of the finger
-///   around the clickpad's ring riffles one album for every twelfth of a turn.
-/// - A swipe up, a click up or a click in the middle turns the front cover over to its tracks. On the tracks, the clicks
-///   up and down move through them, a click in the middle plays the highlighted track and the album after it, and a
-///   swipe down or the Back button turns the cover back.
+/// - A swipe left or right on the touch surface riffles through the albums, with momentum after a flick. A swipe right
+///   brings the next albums, as the focus moves with the finger everywhere else on tvOS. A click on the left or the
+///   right of the clickpad steps one album, and a turn of the finger around the clickpad's ring riffles one album for
+///   every twelfth of a turn. While the controls under the flow have the focus, the flow takes no swipes.
+/// - A click in the middle plays the front album and opens Now Playing.
+/// - A swipe up or a click up turns the front cover over to its tracks. On the tracks, the clicks up and down move
+///   through them, a click in the middle plays the highlighted track and the album after it, and a swipe down or the
+///   Back button turns the cover back.
 /// - A swipe or a click down on the front cover moves the focus to the controls under the flow, and the Back button
 ///   leaves the app, as tvOS expects.
 /// - Play/Pause plays the front album, or pauses and plays it again while it plays.
@@ -25,6 +27,8 @@ struct TVFlowRemote: UIViewRepresentable {
         var moveTrack: (Int) -> Void
         /// Plays the highlighted track and the album after it.
         var playTrack: () -> Void
+        /// Plays the front album from its start, or goes on with it when it is the paused one, and opens Now Playing.
+        var playAlbum: () -> Void
         var playPause: () -> Void
         /// The front cover shows its tracks, which keep the focus and the clicks.
         var showsTracks: () -> Bool
@@ -61,16 +65,33 @@ final class TVFlowRemoteView: UIView {
     private let ring = TVRing()
     /// The axis that the current swipe took: along the flow, or across it.
     private var axis: Axis?
+    /// The touch began while the controls under the flow had the focus. A swipe up from them brings the focus up to
+    /// the flow, and the rest of that swipe neither riffles nor turns the cover, until the finger lifts.
+    private var ignoring = false
     private var lastX: CGFloat = 0
     /// The presses that this view handled, whose ends don't go on to the focus engine either.
     private var handled: Set<UIPress.PressType> = []
 
-    private enum Axis { case along, across }
+    /// Along the flow, across it, or along it until the thumb neared the edge of the touch surface, where the flow
+    /// was let go to coast on.
+    private enum Axis { case along, across, coasting }
+    /// When the last movement along the flow came, and its speed in points of the surface a second, smoothed.
+    private var lastMove: TimeInterval = 0
+    private var moveSpeed: CGFloat = 0
+    private var stallCheck: Task<Void, Never>?
 
     /// A swipe goes along or across once it has moved this far, in points of the screen.
     static let decided: CGFloat = 24
     /// A swipe up or down turns the cover once it has moved this far.
     static let turnTravel: CGFloat = 80
+    /// How far from the middle of the touch surface the thumb is near its edge, from 0 in the middle to 1 at the edge.
+    /// A riffle that gets there lets the flow coast on, as if the thumb had lifted, so the edge never stops it dead.
+    static let edge: CGFloat = 0.8
+    /// Without the remote's position of the thumb, as in the simulator, a fast riffle whose thumb stops this long, in
+    /// seconds, lets the flow coast on in the same way.
+    static let stall: TimeInterval = 0.06
+    /// The speed of the thumb, in points of the surface a second, above which a stop counts as reaching the edge.
+    static let stallSpeed: CGFloat = 600
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -99,7 +120,16 @@ final class TVFlowRemoteView: UIView {
     override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
         super.didUpdateFocus(in: context, with: coordinator)
         actions?.focused(isFocused)
-        if isFocused { ring.start() } else { ring.stop() }
+        if isFocused {
+            ring.start()
+        } else {
+            ring.stop()
+            // A flow that still coasts stops on the nearest album once the controls take the focus.
+            if context.previouslyFocusedItem === self {
+                axis = nil
+                actions?.riffle(.settle)
+            }
+        }
     }
 
     override func willMove(toWindow window: UIWindow?) {
@@ -192,7 +222,7 @@ final class TVFlowRemoteView: UIView {
             actions.moveTrack(1)
             return true
         case .select:
-            if tracks { actions.playTrack() } else { actions.turn(true) }
+            if tracks { actions.playTrack() } else { actions.playAlbum() }
             return true
         case .menu:
             guard tracks else { return false }
@@ -208,24 +238,36 @@ final class TVFlowRemoteView: UIView {
 
     // MARK: Touches
 
+    // The touches reach this view also while the controls under the flow have the focus, and the swipes there move
+    // the focus between the controls, so the flow takes them only while it has the focus.
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
         axis = nil
-        if actions?.showsTracks() == false { actions?.riffle(.down) }
+        ignoring = !isFocused
+        if !ignoring, actions?.showsTracks() == false { actions?.riffle(.down) }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesEnded(touches, with: event)
-        if axis == nil { actions?.riffle(.settle) }
+        if !ignoring, isFocused, axis == nil { actions?.riffle(.settle) }
+        ignoring = false
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesCancelled(touches, with: event)
-        if axis == nil { actions?.riffle(.settle) }
+        if !ignoring, isFocused, axis == nil { actions?.riffle(.settle) }
+        ignoring = false
     }
 
     @objc private func panned(_ pan: UIPanGestureRecognizer) {
         guard let actions, !ring.turning else { return }
+        if pan.state == .began, !isFocused { ignoring = true }
+        guard isFocused, !ignoring else {
+            axis = nil
+            if pan.state == .ended || pan.state == .cancelled || pan.state == .failed { ignoring = false }
+            return
+        }
         let t = pan.translation(in: self)
         let time = CACurrentMediaTime()
         switch pan.state {
@@ -234,11 +276,37 @@ final class TVFlowRemoteView: UIView {
                 guard max(abs(t.x), abs(t.y)) > Self.decided else { return }
                 axis = abs(t.x) > abs(t.y) ? .along : .across
                 lastX = t.x
+                lastMove = time
+                moveSpeed = 0
+            }
+            if axis == .coasting {
+                let back = t.x - lastX
+                if abs(back) >= Self.decided, back.sign != coastSign {
+                    // The thumb comes back from the edge: it catches the flow and riffles it again.
+                    actions.riffle(.down)
+                    axis = .along
+                    lastX = t.x
+                    lastMove = time
+                    moveSpeed = 0
+                } else if back != 0, back.sign == coastSign {
+                    // Further toward the edge, where a later return starts from.
+                    lastX = t.x
+                }
+                return
             }
             if axis == .along, !actions.showsTracks() {
-                // A finger that moves left brings the next albums to the front, as on the iPhone.
-                actions.riffle(.moved(t.x - lastX, time))
+                // A finger that moves right brings the next albums to the front.
+                let delta = t.x - lastX
+                let dt = time - lastMove
+                if dt > 0.001 { moveSpeed += (abs(delta) / dt - moveSpeed) * 0.5 }
+                lastMove = time
+                actions.riffle(.moved(delta, time))
                 lastX = t.x
+                if let x = ring.position?.x, abs(x) >= Self.edge, delta != 0, (x > 0) == (delta > 0) {
+                    coast(sign: delta.sign, at: time)
+                } else if ring.position == nil {
+                    watchStall(sign: delta.sign)
+                }
             } else if axis == .across {
                 let tracks = actions.showsTracks()
                 if !tracks, t.y < -Self.turnTravel {
@@ -252,13 +320,39 @@ final class TVFlowRemoteView: UIView {
                 }
             }
         case .ended:
+            stallCheck?.cancel()
             if axis == .along { actions.riffle(.lifted(time)) }
             axis = nil
         case .cancelled, .failed:
+            stallCheck?.cancel()
             if axis == .along { actions.riffle(.settle) }
             axis = nil
         default:
             break
+        }
+    }
+
+    /// The way that the flow coasts after the thumb neared the edge.
+    private var coastSign: FloatingPointSign = .plus
+
+    /// The thumb neared the edge of the touch surface: the flow coasts on with its speed, and the rest of the touch
+    /// leaves it alone unless the thumb comes back the other way.
+    private func coast(sign: FloatingPointSign, at time: TimeInterval) {
+        stallCheck?.cancel()
+        coastSign = sign
+        axis = .coasting
+        actions?.riffle(.lifted(time))
+    }
+
+    /// Without the thumb's position, a fast riffle that stops moving lets the flow coast on, as at the edge.
+    private func watchStall(sign: FloatingPointSign) {
+        stallCheck?.cancel()
+        guard moveSpeed > Self.stallSpeed else { return }
+        let moved = lastMove
+        stallCheck = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.stall))
+            guard !Task.isCancelled, let self, self.axis == .along, self.lastMove == moved else { return }
+            self.coast(sign: sign, at: moved)
         }
     }
 }
@@ -272,6 +366,9 @@ final class TVRing {
     var began: () -> Void = {}
     /// The finger turns the ring now, which the swipe of the same touch gives way to.
     private(set) var turning = false
+    /// Where the thumb rests on the touch surface, from -1 to 1 on each side, while it touches. Nil without a remote
+    /// that reports it.
+    private(set) var position: CGPoint?
 
     private var observer: NSObjectProtocol?
     private var touching = false
@@ -311,6 +408,7 @@ final class TVRing {
     }
 
     private func lift() {
+        position = nil
         touching = false
         lastAngle = nil
         turned = 0
@@ -321,6 +419,7 @@ final class TVRing {
     private func feed(_ x: CGFloat, _ y: CGFloat) {
         // The remote reports the middle once the finger lifts.
         guard x != 0 || y != 0 else { return lift() }
+        position = CGPoint(x: x, y: y)
         let radius = min(hypot(x, y), 1)
         let angle = atan2(y, x)
         guard touching else {

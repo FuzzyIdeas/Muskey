@@ -37,6 +37,11 @@ struct SleeveFlowMotion {
     var screenLength: Double = 844
     /// Points of slow travel for each album, from the side of the sleeves.
     var pointsPerAlbum: Double = basePointsPerAlbum
+    /// The most that a fast finger multiplies its travel by, below the top gain that crosses every album, for a remote
+    /// whose swipes cover a whole room's screen with a thumb.
+    var gainLimit = Double.infinity
+    /// The fastest that a flick carries on after the finger lifts, in albums a second.
+    var coastLimit = Double.infinity
     /// Sleeves at the start that stand behind a soft stop, like the iPhone's Recordings box and the albums of its top
     /// shelf before the first album. A drag that begins on the first sleeve after them, or on one of them, passes the
     /// stop against resistance. Any other drag or flick meets the stop as an end, with the rubber band, and comes back
@@ -84,7 +89,7 @@ struct SleeveFlowMotion {
 
     var front: Int { count == 0 ? 0 : min(max(Int(pos.rounded()), 0), count - 1) }
     var moving: Bool { mode == .decay || mode == .spring }
-    var topGain: Double { Self.topGain(count: count, screenLength: screenLength, pointsPerAlbum: pointsPerAlbum) }
+    var topGain: Double { min(Self.topGain(count: count, screenLength: screenLength, pointsPerAlbum: pointsPerAlbum), max(gainLimit, 1)) }
     private var last: Double { Double(max(count - 1, 0)) }
 
     /// The slow travel for each album with sleeves of this side, never less than for the sleeves it was tuned on.
@@ -239,7 +244,7 @@ struct SleeveFlowMotion {
             mode = .idle
             return
         }
-        let limit = 70 * topGain
+        let limit = min(70 * topGain, coastLimit)
         let v = min(max(v, -limit), limit)
         low = edge
         high = endEdge

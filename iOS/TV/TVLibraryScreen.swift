@@ -248,14 +248,17 @@ struct TVLibraryScreen: View {
             riffle: { riffle in
                 switch riffle {
                 case .down:
-                    flow.touchDown(at: CACurrentMediaTime(), screenLength: layout.screenLength, pointsPerAlbum: layout.pointsPerAlbum)
+                    flow.touchDown(at: CACurrentMediaTime(), screenLength: layout.screenLength, pointsPerAlbum: layout.pointsPerAlbum,
+                                   gainLimit: Self.gainLimit, coastLimit: Self.coastLimit)
                 case let .moved(delta, time):
                     if flow.motion.mode != .drag {
-                        flow.touchDown(at: time, screenLength: layout.screenLength, pointsPerAlbum: layout.pointsPerAlbum)
+                        flow.touchDown(at: time, screenLength: layout.screenLength, pointsPerAlbum: layout.pointsPerAlbum,
+                                       gainLimit: Self.gainLimit, coastLimit: Self.coastLimit)
                         flow.start(after: 0, at: time)
                     }
-                    // A finger that moves left brings the next albums to the front.
-                    flow.drag(-Double(delta) * Self.surfaceGain, at: time)
+                    // A finger that moves right brings the next albums to the front, as the focus follows the finger
+                    // everywhere else on tvOS.
+                    flow.drag(Double(delta) * layout.pointsPerAlbum / Self.surfacePerAlbum, at: time)
                 case let .lifted(time):
                     flow.release(at: time, coast: true)
                 case .settle:
@@ -281,6 +284,15 @@ struct TVLibraryScreen: View {
                 player.play(album, from: library.backTrack)
                 showNowPlaying()
             },
+            playAlbum: {
+                guard let album = library.album(at: flow.front) else { return }
+                if album.id != playingAlbumID || player.ended {
+                    player.play(album)
+                } else if player.paused {
+                    player.togglePlay()
+                }
+                showNowPlaying()
+            },
             playPause: {
                 guard let album = library.album(at: flow.front) else { return }
                 play(album)
@@ -290,9 +302,15 @@ struct TVLibraryScreen: View {
         )
     }
 
-    /// Points of the flow for each point that the finger moves on the touch surface, which reports about one point for
-    /// each point of the screen across its width.
-    static let surfaceGain = 1.6
+    /// The travel on the touch surface for each album of a slow swipe, in the points that it reports, about one for
+    /// each point of the screen across its width: a slow swipe across the whole surface riffles six albums.
+    static let surfacePerAlbum = 320.0
+    /// A fast swipe riffles at most this many times the albums of a slow one, where the iPhone's finger crosses the
+    /// whole library with one fast swipe.
+    static let gainLimit = 1.6
+    /// The fastest that a flick carries the flow on after the thumb lifts, in albums a second, so that it stops a few
+    /// albums further.
+    static let coastLimit = 10.0
 }
 
 /// What the flow stands before its first album and after its last: the Recordings box, the albums of the top shelf and
