@@ -5642,8 +5642,11 @@
         const css = getComputedStyle(document.documentElement);
         const ink = css.getPropertyValue("--ink").trim(), muted = css.getPropertyValue("--muted").trim(), honey = css.getPropertyValue("--honey").trim();
         const looped = loop?.end != null ? [loop.start, loop.end] : null;
-        if (looped) {
-            const a = Math.max(0, xOf(looped[0]) * ratio), b = Math.min(width, xOf(looped[1]) * ratio);
+        // A loop with a start and no end yet covers what the playhead went through since, in honey from the first
+        // moment, as on the iPhone.
+        const tinted = looped ?? (loop ? [Math.min(loop.start, position), Math.max(loop.start, position)] : null);
+        if (tinted) {
+            const a = Math.max(0, xOf(tinted[0]) * ratio), b = Math.min(width, xOf(tinted[1]) * ratio);
             context.globalAlpha = 0.16;
             context.fillStyle = honey;
             if (b > a) context.fillRect(a, 0, b - a, height);
@@ -5674,7 +5677,7 @@
                     let bar = barHeight(row, a, b, rowHeight, ratio);
                     if (old) bar = barHeight(old[index], a, b, rowHeight, ratio) * (1 - grown) + bar * grown;
                     const middle = start + slot / 2;
-                    const inLoop = looped && middle >= looped[0] && middle <= looped[1];
+                    const inLoop = tinted && middle >= tinted[0] && middle <= tinted[1];
                     // How much a beat moves this column: the most at the playhead, fading over about 18 points behind it
                     // and a few ahead of it. The columns rise and fall together, so nothing travels along them.
                     const fromHead = head - xOf(middle);

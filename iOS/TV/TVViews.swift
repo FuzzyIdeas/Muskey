@@ -116,6 +116,9 @@ struct TVNowPlaying: View {
 
     var body: some View {
         let open = remote.section != nil
+        // Clicks up and down step Key and Tempo in the row of controls while they have the focus. The record and the
+        // waveform take no focus then, as while a row is open, or the same click would also move the focus to them.
+        let stepping = focus == .key || focus == .tempo
         VStack(spacing: 0) {
             RaisedCenter {
                 VStack(spacing: 0) {
@@ -127,7 +130,7 @@ struct TVNowPlaying: View {
                         // As wide as the screen, so a click or a swipe to the side never moves the focus off the record.
                         .frame(maxWidth: .infinity)
                         .contentShape(Rectangle())
-                        .focusable(!open)
+                        .focusable(!open && !stepping)
                         .focused($focus, equals: .record)
                         .focusEffectDisabled()
                     SongNames(title: song.title, artist: subtitle, titleFont: Theme.font(56, .heavy), artistFont: Theme.font(34, .semibold),
@@ -145,7 +148,7 @@ struct TVNowPlaying: View {
             TVWaveform(focused: focus == .waveform)
                 .frame(width: Self.waveWidth)
                 .frame(maxWidth: .infinity)
-                .focusable(!open)
+                .focusable(!open && !stepping)
                 .focused($focus, equals: .waveform)
                 .focusEffectDisabled()
                 .padding(.bottom, 10)
@@ -566,8 +569,14 @@ struct TVWaveform: View {
                                          pitch: pitch)
         let xOf = { (t: Double) in Float(t / max(0.001, duration) * size.width) }
         let head: Float = duration > 0 ? xOf(position) : -1000
-        let loop = player.changes.loopRange
-        let marks = loop.map { SIMD4<Float>(head, xOf($0.lowerBound), xOf($0.upperBound), 1) } ?? SIMD4<Float>(head, 0, 0, 0)
+        var marks = SIMD4<Float>(head, 0, 0, 0)
+        if let loop = player.changes.loopRange {
+            marks = SIMD4(head, xOf(loop.lowerBound), xOf(loop.upperBound), 1)
+        } else if let start = player.loopStart {
+            // The loop has a start and no end yet: it covers what the playhead went through since, in honey from the
+            // first moment, as on the iPhone.
+            marks = SIMD4(head, xOf(min(start, position)), xOf(max(start, position)), 2)
+        }
         let moves = player.playing && !reduceMotion
         let meter = moves ? player.heardMeter : (level: Float(0), pulse: Float(0))
         let motion = SIMD4<Float>(meter.level, meter.pulse, moves ? 1 : 0, scheme == .dark ? 1 : 0)
