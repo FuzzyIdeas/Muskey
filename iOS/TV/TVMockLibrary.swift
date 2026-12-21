@@ -123,8 +123,14 @@ enum TVMockLibrary {
                        cover: nil, key: song.key.flatMap(MusicKey.init), bpm: song.bpm)
     }
 
-    /// A cover in muted colours: bands, circles or a grid, picked by the album's name.
+    /// A cover in muted colours: bands, circles or a grid, picked by the album's name. With `--mock-covers=<folder>`,
+    /// an image in that folder named after the album ("Harbour Lights.jpg" or ".png") takes the drawn cover's place.
     static func cover(for song: Song) -> Data? {
+        if let folder = argument("--mock-covers") {
+            for ext in ["jpg", "png"] {
+                if let data = FileManager.default.contents(atPath: "\(folder)/\(song.album).\(ext)") { return data }
+            }
+        }
         let seed = song.album.unicodeScalars.reduce(UInt32(7)) { $0 &* 31 &+ $1.value }
         var random = seed
         func next() -> CGFloat {

@@ -6,8 +6,9 @@ struct TVRootView: View {
     @Environment(TVPlayer.self) private var player
     @Environment(TVLibrary.self) private var library
     @Environment(TVMacs.self) private var macs
-    /// Now Playing covers the library. A song that a person starts shows it, and the Back button hides it again.
-    @State private var nowPlaying = false
+    /// Now Playing covers the library. A song that a person starts shows it, and the Back button hides it again. The
+    /// song of `--mock-now-playing` shows it from the start, also on a TV that knows a Mac.
+    @State private var nowPlaying = TVPlayer.mock != nil
     /// Now Playing enlarged its lyrics over the backdrop.
     @State private var backdropBlurred = false
 

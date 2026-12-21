@@ -22,6 +22,9 @@ struct BackdropUniforms {
     float fade;      // how far `effect` has faded in over `previous`, from 0 to 1
     float follow;    // how far each pixel moves toward its new colour in this frame (backdropSmoothFragment)
     float frost;     // how frosted the backdrop is behind the enlarged lyrics, from 0 to 1
+    float coverFade; // how far the new blurred cover has faded in over the one before, from 0 to 1
+    float2 coverHas; // 1 where the cover before and the new cover exist, 0 where the dark base takes their place
+    float4 coverLook; // the disc's width in record radii (0 fills the screen), the light's strength, the drift
 };
 
 struct BackdropOut {
@@ -243,14 +246,40 @@ inline float3 look(Ctx c, float2 p, int effect) {
     }
 }
 
-inline float3 colour(BackdropOut in, constant BackdropUniforms &u, constant uchar4 *history) {
+// The blurred cover under the light (TVCoverBase), or the dark base where there is none. It drifts and breathes over
+// half a minute and more, much slower than any look, so the screen never sits still and never competes with the record.
+inline float3 base(BackdropOut in, constant BackdropUniforms &u, texture2d<float> before, texture2d<float> now) {
+    if (u.coverHas.x < 0.5 && u.coverHas.y < 0.5) return u.bg.rgb;
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    float t = u.time * 0.035, drift = u.coverLook.z;
+    float2 cuv;
+    float weight = 1.0;
+    if (u.coverLook.x > 0.0) {
+        float2 p = float2((in.uv.x - 0.5) * u.res.x / u.res.y, in.uv.y - 0.5);
+        float2 q = (p - u.rec.xy) / (u.rec.z * u.coverLook.x);
+        weight = sm(1.0, 0.35, length(q));
+        cuv = float2(q.x, -q.y) * 0.5 + 0.5;
+    } else {
+        cuv = float2(in.uv.x, 1.0 - in.uv.y);
+    }
+    // Slow waves bend the picture, and the picture breathes in and out by a few percent.
+    float2 w = float2(sin(cuv.y * 3.1 + t * 1.3) + sin(cuv.y * 1.7 - t * 0.9 + 1.2),
+                      sin(cuv.x * 2.7 - t * 1.1 + 2.3) + sin(cuv.x * 1.3 + t * 0.7)) * 0.5;
+    float breathe = 1.0 - drift * 0.05 * (0.5 + 0.5 * sin(t * 0.8));
+    cuv = 0.5 + (cuv - 0.5) * breathe + w * 0.035 * drift;
+    float3 b0 = u.coverHas.x > 0.5 ? before.sample(s, cuv).rgb : u.bg.rgb;
+    float3 b1 = u.coverHas.y > 0.5 ? now.sample(s, cuv).rgb : u.bg.rgb;
+    return mix(u.bg.rgb, mix(b0, b1, sm(0.0, 1.0, u.coverFade)), weight);
+}
+
+inline float3 colour(BackdropOut in, constant BackdropUniforms &u, constant uchar4 *history, float3 under) {
     Ctx c = { u, history, in.uv };
     float2 p = float2((in.uv.x - 0.5) * aspect(c), in.uv.y - 0.5);
     float3 light = look(c, p, u.effect);
     // A song with another look blends into it: both looks are drawn until the old one has faded out.
     if (u.fade < 1.0) light = mix(look(c, p, u.previous), light, sm(0.0, 1.0, u.fade));
     // Light adds up on the dark base and rolls off softly instead of clipping, then the corners darken a little.
-    float3 col = 1.0 - exp(-(u.bg.rgb + light * u.gain) * 1.3);
+    float3 col = 1.0 - exp(-(under + light * u.gain * u.coverLook.y) * 1.3);
     return col * mix(0.5, 1.0, sm(1.3, 0.25, length(p * float2(0.82, 1.15))));
 }
 
@@ -272,9 +301,11 @@ inline float3 dither(float2 position, constant BackdropUniforms &u) {
 /// One frame of the look as it is, with nothing smoothed between frames.
 fragment float4 backdropFragment(BackdropOut in [[stage_in]],
                                  constant BackdropUniforms &u [[buffer(0)]],
-                                 constant uchar4 *history [[buffer(1)]]) {
+                                 constant uchar4 *history [[buffer(1)]],
+                                 texture2d<float> coverBefore [[texture(2)]],
+                                 texture2d<float> coverNow [[texture(3)]]) {
     using namespace backdrop;
-    return float4(veil(colour(in, u, history), u.frost) + dither(in.position.xy, u), 1.0);
+    return float4(veil(colour(in, u, history, base(in, u, coverBefore, coverNow)), u.frost) + dither(in.position.xy, u), 1.0);
 }
 
 struct SmoothOut {
@@ -291,9 +322,11 @@ fragment SmoothOut backdropSmoothFragment(BackdropOut in [[stage_in]],
                                           constant BackdropUniforms &u [[buffer(0)]],
                                           constant uchar4 *history [[buffer(1)]],
                                           texture2d<float, access::read> near [[texture(0)]],
-                                          texture2d<float, access::read> far [[texture(1)]]) {
+                                          texture2d<float, access::read> far [[texture(1)]],
+                                          texture2d<float> coverBefore [[texture(2)]],
+                                          texture2d<float> coverNow [[texture(3)]]) {
     using namespace backdrop;
-    float3 col = colour(in, u, history);
+    float3 col = colour(in, u, history, base(in, u, coverBefore, coverNow));
     uint2 px = uint2(in.position.xy);
     // The stages hold nothing on the first frame, and a new texture can start out as NaN, which would stay in every
     // frame after it and leave only the green of the looks on screen. The first frame, and every frame with Reduce
