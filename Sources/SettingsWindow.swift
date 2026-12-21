@@ -55,8 +55,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     }
 }
 
-/// A muted, earthy sidebar colour with a light and a dark tone, the palette that every lowtechguys app uses for the
-/// tiles of its Settings sidebar (kept in step with Cling, rcmd, Lunar, Clop, Pipiri and Crank).
+/// A muted, earthy colour for a tile of the Settings sidebar, with a light and a dark tone.
 struct SidebarHue {
     static let sage = rgb(0.39, 0.49, 0.26, 0.60, 0.66, 0.50)
     static let dustyBlue = rgb(0.24, 0.43, 0.63, 0.53, 0.64, 0.75)

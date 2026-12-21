@@ -84,9 +84,9 @@ enum MuskeyFeedback {
 // MARK: - Counted strings
 
 extension String {
-    /// The counted strings of FeedbackKit, which every app that hosts it supplies. Lunar's picks the plural form of
-    /// the language that Limba shows. Muskey ships in English only, so this one keeps the catalog's form and writes
-    /// the count like `FeedbackKit.spaced`, where Foundation would group it with the region's separator.
+    /// The counted strings of FeedbackKit, which every app that hosts it supplies. Muskey ships in English only, so this
+    /// one keeps the catalog's form and writes the count like `FeedbackKit.spaced`, where Foundation would group it with
+    /// the region's separator.
     init(counting count: Int, _ resource: LocalizedStringResource) {
         let text = String(localized: resource)
         let regional = String(format: "%lld", locale: resource.locale, count)

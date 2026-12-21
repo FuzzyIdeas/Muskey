@@ -57,7 +57,7 @@ $(BUILD)/obj/pitch.o: Sources/pitch.cpp Sources/pitch.h | $(RUBBERBAND)
 	@mkdir -p $(@D)
 	clang++ $(RBFLAGS) -c $< -o $@
 
-# xxHash 0.8.4 (BSD 2-Clause) hashes whole song files for the duplicate finder, as Clop hashes its files. Built with -O3
+# xxHash 0.8.4 (BSD 2-Clause) hashes whole song files for the duplicate finder. Built with -O3
 # in every configuration, since XXH3 without optimisation runs many times slower.
 $(BUILD)/obj/xxhash.o: Sources/xxhash.c Sources/xxhash.h
 	@mkdir -p $(@D)

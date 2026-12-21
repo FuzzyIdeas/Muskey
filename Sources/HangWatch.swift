@@ -4,10 +4,10 @@ import os
 
 private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "HangWatch")
 
-/// Watches the main thread from a background queue and logs every time it stops answering, the way the hang detection
-/// of Lowtech does in Clop and rcmd. A block is sent to the main thread twice a second, and the time it waited is
-/// the length of the hang. Past `sampleAfter` seconds, `sample(1)` reads the main thread's stack while the hang
-/// still lasts, so a hang that never ends is in the log too. Nothing restarts the app.
+/// Watches the main thread from a background queue and logs every time it stops answering. A block is sent to the main
+/// thread twice a second, and the time it waited is the length of the hang. Past `sampleAfter` seconds, `sample(1)`
+/// reads the main thread's stack while the hang still lasts, so a hang that never ends is in the log too. Nothing
+/// restarts the app.
 final class HangWatch: @unchecked Sendable {
     /// A wait shorter than this is not logged.
     static let threshold = 0.5

@@ -104,7 +104,7 @@ struct AboutPane: View {
     }
 }
 
-/// The icon, name, version and links, laid out like the About pane of Cling, Clop and rcmd.
+/// The icon, name, version and links.
 private struct AboutHeader: View {
     @Environment(\.openURL) private var openURL
     private static let changelog = URL(string: "https://files.lowtechguys.com/muskey/changelog.html")!

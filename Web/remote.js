@@ -464,7 +464,7 @@
     }
     addEventListener("orientationchange", () => setTimeout(syncInsets, 300));
     screen.orientation?.addEventListener("change", () => setTimeout(syncInsets, 300));
-    // A cold launch can give the first reading before the app has its final size, as Cling's page found.
+    // A cold launch can give the first reading before the app has its final size.
     addEventListener("resize", syncInsets);
     addEventListener("pageshow", syncInsets);
 

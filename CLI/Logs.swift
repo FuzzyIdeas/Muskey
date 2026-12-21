@@ -1,6 +1,6 @@
 import Foundation
 
-// `muskey logs persist on|off|status`, the same command that Cling, Clop and rcmd have. Builds made with `make` keep
+// `muskey logs persist on|off|status`. Builds made with `make` keep
 // debug logs through their Info.plist; a release build needs the system's logging config changed, which only root can
 // do, so this runs `log config` under sudo and lets it ask for the password in the terminal.
 

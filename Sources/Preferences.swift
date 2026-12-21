@@ -80,8 +80,6 @@ enum MenuBarIcon: String, CaseIterable {
     case always, pitchChange
 }
 
-/// How long cached stems and songs downloaded from links are kept after they were last played. The same periods as
-/// Clop's cleanup of its working folder.
 /// How fast the record turns in the HUD and the mini player, in turns a minute like a turntable's speeds. Karaoke's
 /// calmer record keeps the same ratio to it.
 enum RecordSpeed: Double, CaseIterable {
@@ -111,6 +109,7 @@ enum RecordSpeed: Double, CaseIterable {
     var rate: Double { rawValue / RecordSpeed.standard.rawValue }
 }
 
+/// How long cached stems and songs downloaded from links are kept after they were last played.
 enum CacheCleanup: TimeInterval, CaseIterable {
     case every10Minutes = 600
     case hourly = 3600
@@ -447,7 +446,7 @@ final class Preferences: ObservableObject {
         didSet { defaults.set(remoteHeadless, forKey: "remoteHeadless") }
     }
     /// Settings > Remote > HTTPS on Tailscale: the Tailscale addresses serve the remote and the links over HTTPS, with
-    /// Tailscale's certificate for the Mac's MagicDNS name. Off by default, like in Cling, since getting the certificate
+    /// Tailscale's certificate for the Mac's MagicDNS name. Off by default, since getting the certificate
     /// puts that name in Let's Encrypt's public logs.
     @Published var remoteHTTPS: Bool {
         didSet {
