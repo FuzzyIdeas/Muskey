@@ -3,32 +3,34 @@ import Foundation
 /// How the TV's record label turns. It turns clockwise at an even speed while the song plays, and through each loud
 /// part of the song (TVEnergyPlan) it turns the other way:
 ///
-/// - Before the loud part starts, the record winds a spring: it turns on a good way further, faster at first and then
-///   slower as the spring stretches, until it stops at the spring's full stretch and waits there for the music.
-/// - On the first moment of the loud part, the spring lets go: the record starts back from standing still, gathers speed
-///   the way a released spring does, gives back the whole angle that it wound and runs on into its even speed the other
-///   way, with no jump in speed anywhere.
+/// - Before the loud part starts, the record winds a spring: it keeps turning from its even speed, never faster, and
+///   slows down as the spring takes up its turn, until it stops at the spring's full stretch and waits there for the
+///   music.
+/// - On the first moment of the loud part, the spring lets go: the record snaps back the other way, several times faster
+///   than its even turn, and slows down over one or two seconds to its even speed the other way, with no jump in speed
+///   anywhere.
 /// - When the song calms down, the record slows over two seconds to a crawl, rests, and starts clockwise again slowly,
 ///   as if something held it back, until it turns at its even speed.
 ///
 /// The angle is added up frame by frame, so each change starts from the speed that the record has at that moment.
 /// It is a class that a view keeps in `@State` and asks on every frame of a TimelineView, without redrawing anything.
 final class TVRecordMotion {
-    /// Seconds before a loud part that the record starts winding the spring, and the seconds of that which it moves.
+    /// Seconds before a loud part that the record starts winding the spring, and the seconds of that which it slows down.
     /// The rest it waits at the full stretch, so it stops a moment before the spring lets go.
-    static let windUp = 1.6
-    static let winding = 1.25
-    /// How far it winds, in seconds of its even turn: about 100° at the even speed of the TV's record. It went only a
-    /// tenth of a turn when it just slowed to a stop, and the whip back looked forced.
-    static let stretch = 4.0
+    static let windUp = 1.9
+    static let winding = 1.5
     /// The longest that it waits stopped for the loud part, when the music comes later than the plan says.
     static let strain = 1.0
-    /// When the released spring is fastest, in seconds after it lets go, and how long the backward turn takes to come up
-    /// to its even speed.
-    static let release = 0.16
-    static let settle = 0.45
-    /// Seconds after the release that the backward turn is the even one.
-    static let whipLength = 2.6
+    /// The released spring: seconds that it takes to snap up to speed, the extra speed that it gives at most, in even
+    /// turns of the record, and seconds for that extra speed to fade most of the way. At those, the record turns back
+    /// about four times faster than its even speed and slows to it over one or two seconds. A push that sped the record
+    /// up before the release read as forced.
+    static let snap = 0.1
+    static let kick = 5.0
+    static let fade = 0.55
+    /// Seconds after the release that the backward turn is the even one, when the extra speed is under a hundredth of
+    /// the even speed.
+    static let whipLength = 3.5
     /// The calming down: seconds to slow to a crawl, to rest, and to come back to the even speed.
     static let slowing = 2.2
     static let rest = 0.5
@@ -41,7 +43,8 @@ final class TVRecordMotion {
         case windUp(from: Double, start: Double, at: Date)
         /// Stopped at the full stretch, waiting for the loud part, with the angle that it wound.
         case strain(wound: Double, at: Date)
-        /// The spring lets go and turns it the other way, from the speed that it had, giving back the wound angle.
+        /// The spring lets go and turns it the other way, from the speed that it had, as strongly as the share of the
+        /// full stretch that it wound.
         case whip(from: Double, wound: Double, at: Date)
         /// Slowing to a crawl, resting and starting clockwise again.
         case calm(from: Double, at: Date)
@@ -123,15 +126,17 @@ final class TVRecordMotion {
         return angle
     }
 
-    /// The spring lets go, from the speed that the record has and with the angle that it wound: the whole stretch
-    /// when it waited at the full stretch, less when the music came early, and a little when there was no wind-up.
+    /// The spring lets go, from the speed that the record has and as strongly as the share of the full stretch that it
+    /// wound: all of it when it waited at the full stretch, less when the music came early, and a little when there was
+    /// no wind-up.
     private func release(at date: Date, even: Double) -> Phase {
+        let full = even * Self.winding / 2
         let wound = switch phase {
         case let .windUp(_, start, _): angle - start
         case let .strain(wound, _): wound
-        default: even
+        default: 0.0
         }
-        return .whip(from: speed, wound: max(even, wound), at: date)
+        return .whip(from: speed, wound: min(1, max(0.4, full > 0 ? wound / full : 0)), at: date)
     }
 
     private static func speed(of phase: Phase, at date: Date, even: Double) -> Double {
@@ -139,25 +144,20 @@ final class TVRecordMotion {
         case .cruise(let direction):
             return even * direction
         case let .windUp(from, _, at):
-            // The speed that it had eases away, and a push that rises and falls covers the stretch. Both end with no
-            // speed and no change in speed, so the record comes to rest softly at the full stretch. Over the winding,
-            // the angle is (from + push) / 2 × winding, which the push makes `stretch` seconds of the even turn.
+            // The speed that it had eases away as the spring takes it up, starting and ending with no change in speed,
+            // so the record leaves its even turn and comes to rest at the full stretch softly.
             let s = min(1, date.timeIntervalSince(at) / winding)
-            let push = max(0, 2 * stretch * even / winding - from)
-            let ease = 1 - s * s * (3 - 2 * s)
-            let rise = sin(.pi * s)
-            return from * ease + push * rise * rise
+            return from * (1 - s * s * (3 - 2 * s))
         case .strain:
             return 0
-        case let .whip(from, wound, at):
-            // A released spring: no speed at first, the fastest at `release`, then fading, which gives back the wound
-            // angle (t/r × e^(1 − t/r) adds up to r × e). Under it, the even backward turn comes up from nothing, and
-            // any speed left from a wind-up that the music cut short fades out at once.
+        case let .whip(from, share, at):
+            // A released spring: the backward turn snaps up from standing still to its even speed plus the spring's
+            // extra speed, which fades to nothing over one or two seconds. Any speed left from a wind-up that the music
+            // cut short fades out at once.
             let t = date.timeIntervalSince(at)
-            let r = release
-            let spring = wound / (r * M_E) * (t / r) * exp(1 - t / r)
-            let backward = even * (1 - exp(-t / settle))
-            return from * exp(-t / 0.08) - spring - backward
+            let snapped = 1 - exp(-t / snap)
+            let extra = kick * share * exp(-t / fade)
+            return from * exp(-t / 0.08) - even * (1 + extra) * snapped
         case let .calm(from, at):
             let t = date.timeIntervalSince(at)
             if t < slowing {

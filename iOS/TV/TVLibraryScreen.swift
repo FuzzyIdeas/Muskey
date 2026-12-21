@@ -288,7 +288,7 @@ struct TVLibraryScreen: View {
                     // everywhere else on tvOS.
                     flow.drag(Double(delta) * layout.pointsPerAlbum / Self.surfacePerAlbum, at: time)
                 case let .lifted(time):
-                    flow.release(at: time, coast: true)
+                    flow.release(at: time, coast: true, fastest: true)
                 case .settle:
                     flow.settle()
                 }

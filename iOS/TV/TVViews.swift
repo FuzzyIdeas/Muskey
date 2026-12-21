@@ -121,7 +121,13 @@ struct TVNowPlaying: View {
     @FocusState private var focus: TVFocus?
     /// A swipe on the touch surface: which way it goes, decided once it moved far enough, and the value that it slides
     /// from.
-    @State private var swipe: (horizontal: Bool, from: Double)?
+    @State private var swipe: (horizontal: Bool, from: Double, began: Date)?
+    /// A swipe up or down on Key or Tempo in the row of controls is moving the focus to the record or the waveform,
+    /// which take the focus again for it.
+    @State private var leavingRow = false
+    /// When the record last took the focus. A swipe up turns the record over only when the record had the focus before
+    /// the swipe started, so the swipe that brings the focus to the record never also turns it.
+    @State private var recordFocused = Date.distantPast
     /// The lyrics fill most of the screen, over a blurred backdrop, with smaller controls under them and a thin
     /// waveform: from the moment that the focus goes up to them from the controls, until the focus reaches the waveform,
     /// Back, or the lyrics are turned off.
@@ -142,7 +148,7 @@ struct TVNowPlaying: View {
         let open = remote.section != nil
         // Clicks up and down step Key and Tempo in the row of controls while they have the focus. The record and the
         // waveform take no focus then, as while a row is open, or the same click would also move the focus to them.
-        let stepping = focus == .key || focus == .tempo
+        let stepping = (focus == .key || focus == .tempo) && !leavingRow
         // The songs on the back of the record take the clicks and the swipes, so nothing else takes the focus.
         let tracks = remote.tracks
         let wide = lyricsWide
@@ -206,6 +212,8 @@ struct TVNowPlaying: View {
         .defaultFocus($focus, .record)
         .onChange(of: focus, initial: true) {
             remote.focus = focus
+            leavingRow = false
+            if focus == .record { recordFocused = .now }
             // Up from the controls to the lyrics enlarges them, and down to the waveform brings the seek bar back.
             if focus == .record, lyricsOnStage, !lyricsWide { setLyricsWide(true) }
             if focus == .waveform, lyricsWide { setLyricsWide(false) }
@@ -418,27 +426,32 @@ struct TVNowPlaying: View {
             // A swipe goes one way: sideways on the record and the waveform, up or down on a value.
             if swipe == nil {
                 guard hypot(moved.x, moved.y) > 30 else { return }
-                swipe = (abs(moved.x) > abs(moved.y), startValue)
+                swipe = (abs(moved.x) > abs(moved.y), startValue, .now)
             }
             guard let swipe else { return }
             switch area {
             // A swipe to the side on the lyrics changes nothing: the song only changes with a swipe on the record.
             case .record where swipe.horizontal && !lyricsOnStage: slideRecord(moved.x)
             case .waveform where swipe.horizontal: player.scrub(.moved(moved.x))
-            // Key in the row of controls takes clicks only, since a swipe up or down there moves the focus.
             case .adjust where !swipe.horizontal && remote.section != nil: slide(-moved.y, from: swipe.from)
+            // Key and Tempo in the row of controls take the clicks up and down, so the record and the waveform take no
+            // focus then, and the focus engine has nowhere to move. A swipe up or down moves the focus there instead.
+            case .adjust where !swipe.horizontal && remote.section == nil && abs(moved.y) > Self.leaveRow:
+                leaveRow(up: moved.y < 0)
             default: break
             }
         case let .ended(moved, velocity):
             let horizontal = swipe?.horizontal == true
             let vertical = swipe?.horizontal == false
+            let began = swipe?.began ?? .now
             swipe = nil
             remote.sliding = false
             switch area {
             case .record:
                 let sideways = horizontal && !lyricsOnStage
                 releaseRecord(sideways ? moved.x : 0, speed: sideways ? velocity.x : 0)
-                if vertical, moved.y < -Self.turnSwipe || velocity.y < -Self.turnFlick { showTracks(true) }
+                let settled = recordFocused < began.addingTimeInterval(-0.2)
+                if vertical, settled, moved.y < -Self.turnSwipe || velocity.y < -Self.turnFlick { showTracks(true) }
             case .tracks:
                 if vertical, moved.y > Self.turnSwipe || velocity.y > Self.turnFlick { showTracks(false) }
             case .waveform: player.scrub(horizontal ? .ended : .cancelled)
@@ -449,6 +462,25 @@ struct TVNowPlaying: View {
             remote.sliding = false
             if area == .record { releaseRecord(0, speed: 0) }
             if area == .waveform { player.scrub(.cancelled) }
+        }
+    }
+
+    /// How far a swipe up or down on Key or Tempo in the row of controls goes before the focus moves, in points of the
+    /// touch surface.
+    static let leaveRow: CGFloat = 110
+
+    /// Moves the focus from Key or Tempo in the row of controls up to the record or down to the waveform, once a swipe.
+    private func leaveRow(up: Bool) {
+        guard !leavingRow, focus == .key || focus == .tempo else { return }
+        let target: TVFocus = up ? .record : .waveform
+        guard up || !remote.tracks else { return }
+        leavingRow = true
+        Task { @MainActor in
+            // The record or the waveform takes the focus once it can.
+            try? await Task.sleep(for: .milliseconds(30))
+            focus = target
+            try? await Task.sleep(for: .milliseconds(500))
+            leavingRow = false
         }
     }
 
@@ -504,11 +536,11 @@ struct TVNowPlaying: View {
         let available = forward ? player.songsAround.hasNext : player.songsAround.hasPrevious
         let flicked = forward ? speed < -1400 : speed > 1400
         guard available, abs(remote.swap) > 0.06, abs(remote.swap) > 0.4 || flicked else {
-            withAnimation(.spring(duration: 0.4, bounce: 0.15)) { remote.swap = 0 }
+            withAnimation(Self.carried(from: remote.swap, to: 0, speed: speed, bounce: 0.15)) { remote.swap = 0 }
             return
         }
         let entry = player.song?.entry
-        withAnimation(.spring(duration: 0.4, bounce: 0)) {
+        withAnimation(Self.carried(from: remote.swap, to: forward ? 1 : -1, speed: speed, bounce: 0)) {
             remote.swap = forward ? 1 : -1
         } completion: {
             guard player.song?.entry == entry else { return }
@@ -521,6 +553,16 @@ struct TVNowPlaying: View {
             guard remote.swap != 0, player.song?.entry == entry else { return }
             withAnimation(.spring(duration: 0.4, bounce: 0.15)) { remote.swap = 0 }
         }
+    }
+
+    /// A spring that takes the records from where the finger left them to `target`, starting at the finger's speed
+    /// (`speed` in points of the touch surface a second), so the records go on moving as the finger moved them instead
+    /// of stopping where it lifted and then rushing on. SwiftUI takes the speed as a share of the distance a second.
+    private static func carried(from swap: CGFloat, to target: CGFloat, speed: CGFloat, bounce: Double) -> Animation {
+        let distance = target - swap
+        let velocity = -speed / swapDistance
+        let share = abs(distance) > 0.001 ? velocity / distance : 0
+        return .interpolatingSpring(duration: 0.45, bounce: bounce, initialVelocity: max(0, min(12, share)))
     }
 
     // MARK: Mock
@@ -543,15 +585,24 @@ struct TVNowPlaying: View {
             try? await Task.sleep(for: .seconds(1))
             remote.swap = swap
         }
-        // A swipe to the left or the right that lasts half a second, 2 seconds after launch.
-        if let way = TVPlayer.argument("--mock-swipe") {
+        // A swipe that lasts half a second, 2 seconds after launch: up or down where the focus is, as the window's
+        // recognizer reports it, or to the left or the right on the record.
+        if let way = TVPlayer.argument("--mock-swipe"), way == "up" || way == "down" {
+            try? await Task.sleep(for: .seconds(2))
+            let area = remote.area, sign: CGFloat = way == "up" ? -1 : 1
+            for step in 1...12 {
+                panned(.moved(CGPoint(x: 0, y: sign * CGFloat(step) * 30)), area)
+                try? await Task.sleep(for: .milliseconds(33))
+            }
+            panned(.ended(CGPoint(x: 0, y: sign * 360), velocity: CGPoint(x: 0, y: sign * 900)), area)
+        } else if let way = TVPlayer.argument("--mock-swipe") {
             try? await Task.sleep(for: .seconds(2))
             let sign: CGFloat = way == "left" ? -1 : 1
             for step in 1...15 {
                 slideRecord(sign * CGFloat(step) * 40)
                 try? await Task.sleep(for: .milliseconds(33))
             }
-            releaseRecord(sign * 600, speed: 0)
+            releaseRecord(sign * 600, speed: sign * 1200)
         }
         // Next on the controls, 2 seconds after launch.
         if TVPlayer.argument("--mock-next") != nil {
@@ -686,9 +737,9 @@ struct TVDepthBlur: ViewModifier {
     let near: CGFloat
     /// The radius of the blur at the far edge, in points.
     let radius: CGFloat
-    /// The share of the record's width, from the sharp edge, that stays in focus: enough for the title along the
-    /// grooves on that side, whose ends reach the middle of the record.
-    var focus: CGFloat = 0.34
+    /// The share of the record's width, from the sharp edge, that stays in focus: the start of the title along the
+    /// grooves on that side, whose letters soften as they go over the top toward the far edge.
+    var focus: CGFloat = 0.3
 
     /// The blur's radius at the far edge of a record at the edge of the screen.
     static let farthest: CGFloat = 20
@@ -758,8 +809,9 @@ struct TVNeighbourDisc: View {
             .frame(width: size, height: size)
             if let song {
                 names(song)
-                    // An arc along the top of the grooves, turned to the side that faces the middle.
-                    .rotationEffect(.degrees(side > 0 ? -90 : 90))
+                    // An arc along the grooves from a little below the middle of the side that faces the middle of the
+                    // screen, up over the top, where the letters stand upright, to just past the edge of the screen.
+                    .rotationEffect(.degrees(side > 0 ? -Self.arcCentre : Self.arcCentre))
                     .opacity(far)
             }
         }
@@ -774,18 +826,23 @@ struct TVNeighbourDisc: View {
         .accessibilityHidden(true)
     }
 
+    /// The degrees from the top to the middle of the titles' arc, toward the near side, and the share of the half circle
+    /// that the arc covers. The record at the edge of the screen shows the grooves up to about 30° past its top.
+    static let arcCentre = 40.0
+    static let arcSpan: CGFloat = 150 / 180
+
     private func names(_ song: Song) -> some View {
         let other = [song.artist == current.artist ? nil : song.artist, song.album == current.album ? nil : song.album]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         return ZStack {
-            // The title may cover the whole half of the record that faces the middle, smaller if it must, before it is
-            // cut. On 86% of the half circle at full size, "Let the Good Times Roll" was cut after "Times R". Past the
-            // half circle, the letters would reach the blurred side of the record.
+            // The title may cover 150° of the grooves, smaller if it must, before it is cut: from 25° below the middle
+            // of the near side to 35° past the top, a little beyond the edge of the screen, where the blur softens its
+            // last letters. On 86% of the half circle at full size, "Let the Good Times Roll" was cut after "Times R".
             ArcText(text: song.title, radius: size * 0.42, size: 34, weight: .bold, tracking: 2, top: true, color: .white.opacity(0.95),
-                    span: 1, minimumScale: 0.7)
+                    span: Self.arcSpan, minimumScale: 0.7)
             if !other.isEmpty {
                 ArcText(text: other, radius: size * 0.33, size: 25, weight: .semibold, tracking: 1.5, top: true, color: .white.opacity(0.65),
-                        span: 1, minimumScale: 0.7)
+                        span: Self.arcSpan, minimumScale: 0.7)
             }
         }
         .shadow(color: .black.opacity(0.6), radius: 6)
@@ -879,21 +936,24 @@ struct TVWaveform: View {
     @Environment(\.displayScale) private var scale
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The bars on screen, which morph from one song's waveform into the next one's.
+    @State private var morph = TVWaveMorph()
+    @State private var morphing = false
 
     static let height: CGFloat = 110
     static let thinHeight: CGFloat = 22
 
     var body: some View {
         let scrubbing = player.scrubPosition != nil
-        // About 30 frames a second while the song plays, for the light around the playhead, and a few with Reduce
-        // Motion, which keeps the light still.
-        TimelineView(.animation(minimumInterval: reduceMotion ? 1.0 / 12 : 1.0 / 30, paused: !player.playing && !scrubbing)) { _ in
+        // About 30 frames a second while the song plays or the bars morph, for the light around the playhead, and a
+        // few with Reduce Motion, which keeps the light still.
+        TimelineView(.animation(minimumInterval: reduceMotion ? 1.0 / 12 : 1.0 / 30, paused: !player.playing && !scrubbing && !morphing)) { context in
             let duration = max(0, player.duration)
             let position = min(player.scrubPosition ?? player.heardTime, duration > 0 ? duration : .infinity)
             VStack(spacing: 16) {
                 GeometryReader { box in
                     ZStack(alignment: .topLeading) {
-                        bars(size: box.size, position: position, duration: duration)
+                        bars(size: box.size, position: position, duration: duration, at: context.date)
                         if duration > 0 {
                             let width: CGFloat = focused ? 8 : 4
                             Capsule()
@@ -926,16 +986,40 @@ struct TVWaveform: View {
             }
         }
         .animation(.snappy(duration: 0.2), value: focused)
+        .onChange(of: player.wave, initial: true) { showWave() }
+        .onChange(of: player.duration) { showWave() }
+        .task(id: player.song?.entry) {
+            // A song whose waveform doesn't come: its bars flatten out instead of keeping the last song's.
+            try? await Task.sleep(for: .seconds(TVWaveMorph.patience))
+            guard !Task.isCancelled, player.wave == nil else { return }
+            morph.show([], duration: 0, at: .now)
+            animateMorph()
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Position")
         .accessibilityValue("\(Self.time(player.position)) of \(Self.time(player.duration))")
     }
 
-    private func bars(size: CGSize, position: Double, duration: Double) -> some View {
+    /// The song's waveform arrived, or its length: the bars morph into it, or show it at once for the first song.
+    private func showWave() {
+        guard let wave = player.wave, player.duration > 0 else { return }
+        morph.show(wave, duration: player.duration, at: .now)
+        animateMorph()
+    }
+
+    private func animateMorph() {
+        guard morph.moving(at: .now) else { return }
+        morphing = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(TVWaveMorph.length + 0.1))
+            if !morph.moving(at: .now) { morphing = false }
+        }
+    }
+
+    private func bars(size: CGSize, position: Double, duration: Double, at date: Date) -> some View {
         let style = WaveStyle.current
         let pitch = style.pitch(scale: scale)
-        let grid = WaveBars.columnLevels([player.wave ?? []], width: size.width, range: (0, max(duration, 0.001)), duration: duration,
-                                         pitch: pitch)
+        let grid = morph.columns(width: size.width, pitch: pitch, at: date)
         let xOf = { (t: Double) in Float(t / max(0.001, duration) * size.width) }
         let head: Float = duration > 0 ? xOf(position) : -1000
         var marks = SIMD4<Float>(head, 0, 0, 0)

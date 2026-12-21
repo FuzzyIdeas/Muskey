@@ -206,7 +206,7 @@ struct SleeveFlowMotion {
         raw = advance(raw, by: travel)
         pos = fromRaw(raw)
         samples.append((time, pos))
-        while samples.count > 2, time - samples[0].time > 0.1 {
+        while samples.count > 2, time - samples[0].time > Self.flingWindow + 0.05 {
             samples.removeFirst()
         }
     }
@@ -239,14 +239,40 @@ struct SleeveFlowMotion {
         return r
     }
 
-    /// The finger lifts at `time`. A flick carries on with the speed that the gain gave it, in albums.
-    mutating func release(at time: Double) {
-        var v = 0.0
-        if samples.count >= 2, let end = samples.last, time - end.time < 0.07 {
-            let dt = end.time - samples[0].time
-            if dt > 0.008 { v = (end.pos - samples[0].pos) / dt }
+    /// The finger lifts at `time`. A flick carries on with the speed that the gain gave it, in albums: the speed over
+    /// the last tenth of a second, or with `fastest` the fastest of the last fifth of a second.
+    ///
+    /// The Siri Remote's touch surface is small, and a thumb that flicks toward its edge slows down there and may rest a
+    /// moment before it lifts. Its speed at the very end is slow, so the flow stopped dead after a fast swipe.
+    mutating func release(at time: Double, fastest: Bool = false) {
+        release(velocity: fastest ? flingSpeed(at: time) : recentSpeed(at: time))
+    }
+
+    /// The seconds before the finger stopped that `fastest` looks back over, and the longest that it rests before it
+    /// lifts for a flick to still count.
+    static let flingWindow = 0.2
+    static let flingRest = 0.3
+
+    private func recentSpeed(at time: Double) -> Double {
+        guard samples.count >= 2, let end = samples.last, time - end.time < 0.07 else { return 0 }
+        let first = samples.firstIndex { end.time - $0.time <= 0.1 } ?? 0
+        let start = samples[min(first, samples.count - 2)]
+        let dt = end.time - start.time
+        return dt > 0.008 ? (end.pos - start.pos) / dt : 0
+    }
+
+    /// The fastest speed over any 30 milliseconds or more of the finger's last moves, in the way that it moved.
+    private func flingSpeed(at time: Double) -> Double {
+        guard samples.count >= 2, let end = samples.last, time - end.time < Self.flingRest else { return 0 }
+        let recent = samples.filter { end.time - $0.time <= Self.flingWindow }
+        let way = (end.pos - (recent.first?.pos ?? end.pos)).sign
+        var best = 0.0
+        for (i, a) in recent.enumerated() {
+            guard let b = recent[(i + 1)...].first(where: { $0.time - a.time >= 0.03 }) else { break }
+            let v = (b.pos - a.pos) / (b.time - a.time)
+            if v.sign == way, abs(v) > abs(best) { best = v }
         }
-        release(velocity: v)
+        return best
     }
 
     mutating func release(velocity v: Double) {

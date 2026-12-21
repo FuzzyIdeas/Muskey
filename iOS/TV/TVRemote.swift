@@ -76,6 +76,8 @@ final class TVRemoteGestureView: UIView, UIGestureRecognizerDelegate {
     private var recognizers: [UIGestureRecognizer] = []
     /// The area that a swipe started on, which it keeps while the focus moves.
     private var panArea = Area.none
+    /// The finger's last moves, for its speed when it lifts.
+    private var moves: [(time: TimeInterval, point: CGPoint)] = []
 
     /// The presses that each area takes from the focus engine.
     static func takes(_ type: UIPress.PressType, in area: Area) -> Bool {
@@ -177,12 +179,41 @@ final class TVRemoteGestureView: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func panned(_ recognizer: UIPanGestureRecognizer) {
+        let now = CACurrentMediaTime()
         switch recognizer.state {
-        case .changed: pan(.moved(recognizer.translation(in: recognizer.view)), panArea)
-        case .ended: pan(.ended(recognizer.translation(in: recognizer.view), velocity: recognizer.velocity(in: recognizer.view)), panArea)
-        case .cancelled, .failed: pan(.cancelled, panArea)
+        case .began:
+            moves = [(now, recognizer.translation(in: recognizer.view))]
+        case .changed:
+            let moved = recognizer.translation(in: recognizer.view)
+            moves.append((now, moved))
+            moves.removeAll { now - $0.time > 0.3 }
+            pan(.moved(moved), panArea)
+        case .ended:
+            let speed = Self.flingSpeed(moves, at: now, lifted: recognizer.velocity(in: recognizer.view))
+            moves = []
+            pan(.ended(recognizer.translation(in: recognizer.view), velocity: speed), panArea)
+        case .cancelled, .failed:
+            moves = []
+            pan(.cancelled, panArea)
         default: break
         }
+    }
+
+    /// The speed of a swipe when the finger lifts: the fastest over any 30 milliseconds or more of its last fifth of a
+    /// second of moves, when that is faster than the speed at the very end. A thumb that flicks toward the edge of the
+    /// small touch surface slows down there and may rest a moment before it lifts, and its speed at the very end then
+    /// read as a slow swipe.
+    static func flingSpeed(_ moves: [(time: TimeInterval, point: CGPoint)], at time: TimeInterval, lifted: CGPoint) -> CGPoint {
+        guard let end = moves.last, time - end.time < 0.3 else { return lifted }
+        let recent = moves.filter { end.time - $0.time <= 0.2 }
+        var best = lifted
+        for (i, a) in recent.enumerated() {
+            guard let b = recent[(i + 1)...].first(where: { $0.time - a.time >= 0.03 }) else { break }
+            let dt = b.time - a.time
+            let v = CGPoint(x: (b.point.x - a.point.x) / dt, y: (b.point.y - a.point.y) / dt)
+            if hypot(v.x, v.y) > hypot(best.x, best.y) { best = v }
+        }
+        return best
     }
 }
 

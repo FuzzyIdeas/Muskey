@@ -445,9 +445,10 @@ final class SleeveFlowModel {
     }
 
     /// The finger lifts. A flick carries on with `coast`, and a riffle settles on the sleeve nearest to where it lifted,
-    /// as a record stays in front when the hand stops in a crate.
-    func release(at time: TimeInterval, coast: Bool = true) {
-        if coast { motion.release(at: time) } else { motion.release(velocity: 0) }
+    /// as a record stays in front when the hand stops in a crate. With `fastest`, a flick carries on with the fastest
+    /// speed of its last moments (SleeveFlowMotion.release(at:fastest:)), for the Siri Remote's small touch surface.
+    func release(at time: TimeInterval, coast: Bool = true, fastest: Bool = false) {
+        if coast { motion.release(at: time, fastest: fastest) } else { motion.release(velocity: 0) }
         sync()
         run()
     }
