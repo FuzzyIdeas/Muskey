@@ -221,7 +221,7 @@ struct SettingsSheet: View {
                     let current = mac.current?.id == info.id
                     // A key that the Mac refused for a song shows as Pair again before the Mac's next answer says so.
                     let status = current && state.macReminder == .pairAgain ? .refused : mac.status(of: info)
-                    SettingsMacRow(info: info, current: current, status: status, syncs: holdsSyncedFolder(info, on: mac),
+                    SettingsMacRow(info: info, kind: mac.kind(of: info), current: current, status: status, syncs: holdsSyncedFolder(info, on: mac),
                                    syncing: mac.syncing, retry: { retry(info, on: mac) }, scan: { Haptics.tap(); pairing = true },
                                    share: { Haptics.tap(); sharedMac = info },
                                    synced: { state.version += 1 }, select: { state.select(info) })
@@ -802,6 +802,8 @@ private struct SettingsModelRow: View {
 /// holds the synced folder.
 private struct SettingsMacRow: View {
     let info: MacInfo
+    /// What kind of Mac it is, for the symbol before its name, as an Apple TV's row has its own. Older Macs don't say.
+    var kind: MacKind?
     let current: Bool
     let status: MacStatus
     /// Whether this Mac holds the synced folder, which puts a Sync button at the end of its row.
@@ -834,6 +836,11 @@ private struct SettingsMacRow: View {
         HStack(spacing: 10) {
             Button(action: select) {
                 HStack(spacing: 10) {
+                    Image(systemName: (kind ?? .desktop).symbol)
+                        .symbolFont(15, .medium)
+                        .foregroundStyle(Theme.muted.opacity(0.8))
+                        .frame(width: 24)
+                        .accessibilityHidden(true)
                     if stacked {
                         VStack(alignment: .leading, spacing: 3) {
                             name

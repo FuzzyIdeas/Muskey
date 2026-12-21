@@ -261,26 +261,21 @@ struct SyncedFolderRows: View {
 
     private var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
 
-    /// The songs that this device holds, with Delete, while it holds any. After a delete, Deleted and the storage
+    /// The songs that this device holds, with a trash button, while it holds any. After a delete, Deleted and the storage
     /// that is free from then on.
     @ViewBuilder private func libraryRows(freeShows: Bool) -> some View {
         if let library, library.songs > 0 || library.bytes > 50_000_000 || deleting {
-            LabeledContent("Library on this \(device)") {
-                HStack(spacing: 8) {
-                    Pill(text: "\(spacedCount(library.songs)) \(library.songs == 1 ? "song" : "songs") · \(SyncText.size(library.bytes))")
-                    if deleting {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(width: 66, height: 30)
-                            .accessibilityLabel("Deleting")
-                    } else {
-                        SongsCapsuleButton(title: "Delete", tint: Theme.redTint, textColor: Theme.redText) {
-                            Haptics.tap()
-                            askingDelete = true
-                        }
-                        .accessibilityIdentifier("library-delete")
-                    }
+            // The name, the size and the trash on one line while they fit, as on a 6.1-inch iPhone with a library of
+            // four-digit songs, or else the size and the trash under the name.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) {
+                    Text("Library on this \(device)")
+                        .lineLimit(1)
+                        .fixedSize()
+                    Spacer(minLength: 4)
+                    librarySize(library)
                 }
+                LabeledContent("Library on this \(device)") { librarySize(library) }
             }
             .listRowBackground(Theme.card)
             .alert("Delete the library from this \(device)?", isPresented: $askingDelete) {
@@ -302,6 +297,35 @@ struct SyncedFolderRows: View {
                 LabeledContent("Free storage on this device") { Pill(text: SyncText.size(free)) }
                     .accessibilityIdentifier("library-free")
                     .listRowBackground(Theme.card)
+            }
+        }
+    }
+
+    /// The songs that this device holds and their size, with a trash button that asks before it deletes them, as tall
+    /// as the pill so that the row fits on one line.
+    private func librarySize(_ library: LibraryDeletion.Size) -> some View {
+        HStack(spacing: 6) {
+            Pill(text: "\(spacedCount(library.songs)) \(library.songs == 1 ? "song" : "songs") · \(SyncText.size(library.bytes))")
+            if deleting {
+                ProgressView()
+                    .controlSize(.mini)
+                    .frame(width: 26, height: 26)
+                    .accessibilityLabel("Deleting")
+            } else {
+                Button {
+                    Haptics.tap()
+                    askingDelete = true
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.redText)
+                        .frame(width: 26, height: 26)
+                        .background(Theme.redTint, in: .circle)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Delete")
+                .accessibilityIdentifier("library-delete")
             }
         }
     }
