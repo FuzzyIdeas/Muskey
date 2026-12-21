@@ -398,7 +398,7 @@ final class HUDModel: ObservableObject {
     /// Link downloads that wait for Keep, for the gentle reminder beside the ✕.
     @Published var waitingDownloads = 0
     var onDownloads: () -> Void = {}
-    /// The album of a song that Muskey Player plays alone, which a swipe down on the record shows in place of a queue
+    /// The album of a song that Muskey Player plays alone, which a swipe up on the record shows in place of a queue
     /// of one song.
     @Published var album: SongAlbum?
     @Published var albumShown = false
@@ -425,7 +425,7 @@ final class HUDModel: ObservableObject {
     @Published var recordHintsShown = false
     /// The pointer is over the card's record, and not over the song's title under it.
     @Published var overDisc = false
-    /// What a swipe down on the record shows: the queue of Muskey Player, or the album of a song that plays alone.
+    /// What a swipe up on the record shows: the queue of Muskey Player, or the album of a song that plays alone.
     var swipeSide: RecordBackSide? {
         guard !otherPlayer, !queue.isEmpty else { return nil }
         if queue.count == 1, let album, queue.first?.file == album.file { return .album }
@@ -1013,7 +1013,7 @@ struct HUDView: View {
         }
     }
 
-    /// The back of the record: the recents while nothing plays, the album of a song opened alone after a swipe down,
+    /// The back of the record: the recents while nothing plays, the album of a song opened alone after a swipe up,
     /// and the queue otherwise.
     @ViewBuilder private func back(_ palette: Palette) -> some View {
         if let draft = model.tagsDraft {
@@ -4707,7 +4707,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if model.shortcuts, model.saving == nil, model.opening == nil, model.mic == nil { return event }
                 return nil
             }
-            // A swipe down on the record turns it over to the queue or the album, and a swipe up turns it back.
+            // A swipe up or down on the record turns it over to the queue or the album, and a swipe either way turns it back.
             if turnRecord(event, step) { return nil }
             // The list of the queue scrolls, and takes the sideways swipes that remove a song or play it next.
             if overQueue(event) { return event }
@@ -7316,10 +7316,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private struct RecordSwipe {
         /// The swipe turns the record over to its back, or back to its front.
         let opening: Bool
-        /// The swipe started over the list on the back, at its edge, and the list gets none of it until it goes another
-        /// way than the one that turns the record back.
-        let overList: Bool
-        /// The fingers go the way that turns the record, and the record follows them.
+        /// The swipe started over the list on the back, at one of its edges, and the list gets none of it until the
+        /// fingers go a way that it can still scroll.
+        var overList = false
+        /// The list under the fingers can still scroll when they go up, and when they go down.
+        var listScrollsUp = false
+        var listScrollsDown = false
+        /// The fingers go up, and the record turns that way.
+        var up = false
+        /// The fingers go a way that turns the record, and the record follows them.
         var turning = false
         /// The record has nothing on its back, so it gives a little under the fingers and comes back.
         var resists = false
@@ -7337,11 +7342,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// How far the fingers travel for a whole turn, in points.
     private static let turnTravel: CGFloat = 150
 
-    /// A two-finger swipe down on the record turns it over to the queue of Muskey Player, or to the album of a song
-    /// that plays alone, and a swipe up on its back turns it back. The record follows the fingers, and once they lift it
-    /// finishes the turn at their speed when it went 40% of the way or was flicked, and goes back otherwise. With
-    /// nothing to show on its back, the record gives a little and comes back. Returns true for the events that the
-    /// turn takes.
+    /// A two-finger swipe up or down on the record turns it over to the queue of Muskey Player, or to the album of a
+    /// song that plays alone, and a swipe either way on its back turns it back. The record follows the fingers, and
+    /// once they lift it finishes the turn at their speed when it went 40% of the way or was flicked, and goes back
+    /// otherwise. With nothing to show on its back, the record gives a little and comes back. Returns true for the
+    /// events that the turn takes.
     private func turnRecord(_ event: NSEvent, _ step: TrackpadSwipe.Step) -> Bool {
         if TrackpadSwipe.phase(of: event) == .began {
             recordSwiped = false
@@ -7369,19 +7374,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return recordSwiped
         case let .decided(axis):
             guard var swipe = recordSwipe else { return false }
-            // Fingers down turn the record over, and fingers up turn it back.
-            let down = fingers.travel.height > 0
-            guard axis == .upDown, down == (swipe.opening == RecordTurn.opensDown) else {
+            // Fingers up or down turn the record either way, unless the list on the back can still scroll that way.
+            let up = fingers.travel.height < 0
+            guard axis == .upDown, !(up ? swipe.listScrollsUp : swipe.listScrollsDown) else {
                 recordSwipe = nil
                 return giveBack(event)
             }
             heldScrolls = []
+            swipe.up = up
             swipe.turning = true
             swipe.resists = swipe.opening && model.swipeSide == nil
             // The back shows past half the turn, before the fingers lift.
             if swipe.opening, let side = model.swipeSide { model.backSide = side }
             recordSwipe = swipe
             recordSwiped = true
+            // Fingers up bring the bottom edge up as the record turns over, and as it turns back the edge that went
+            // away comes back down, so a turn back with fingers up runs the other way.
+            model.turn.rises = swipe.opening == up
             model.turn.axis = .upDown
             model.turn.release = nil
             model.recordHintsShown = false
@@ -7423,15 +7432,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard event.hasPreciseScrollingDeltas, model.shown, !model.lyricsFocus, model.notesPicking == nil, let point = hudPoint(event) else { return nil }
         if model.backShown {
             guard let frame = model.flipFrame, frame.union(model.backFrame ?? frame).contains(point) else { return nil }
-            let list = scrollView(at: event)
-            // Fingers going up scroll the list towards its end with natural scrolling, and towards its start without it.
-            let towardsEnd = RecordTurn.opensDown == event.isDirectionInvertedFromDevice
-            if Self.logKeys {
-                log(list.map { String(format: "record swipe on the back: over a list at %.0f of %.0f points, %@", $0.contentView.bounds.minY, $0.documentView?.frame.height ?? 0,
-                                      $0.canScroll(towardsEnd: towardsEnd) ? "which scrolls further" : "at its edge") } ?? "record swipe on the back: over no list", .debug)
+            guard let list = scrollView(at: event) else {
+                if Self.logKeys { log("record swipe on the back: over no list", .debug) }
+                return RecordSwipe(opening: false)
             }
-            guard let list else { return RecordSwipe(opening: false, overList: false) }
-            return list.canScroll(towardsEnd: towardsEnd) ? nil : RecordSwipe(opening: false, overList: true)
+            // Fingers going up scroll the list towards its end with natural scrolling, and towards its start without it.
+            let natural = event.isDirectionInvertedFromDevice
+            let swipe = RecordSwipe(opening: false, overList: true, listScrollsUp: list.canScroll(towardsEnd: natural), listScrollsDown: list.canScroll(towardsEnd: !natural))
+            if Self.logKeys {
+                log(String(format: "record swipe on the back: over a list at %.0f of %.0f points, which scrolls %@", list.contentView.bounds.minY, list.documentView?.frame.height ?? 0,
+                           swipe.listScrollsUp ? swipe.listScrollsDown ? "both ways" : "only with fingers up" : swipe.listScrollsDown ? "only with fingers down" : "neither way"), .debug)
+            }
+            return swipe.listScrollsUp && swipe.listScrollsDown ? nil : swipe
         }
         // The card's record is round, and the key ring around it takes its corners.
         let onRecord = model.card
@@ -7439,12 +7451,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             : model.flipFrame?.contains(point) ?? false
         guard onRecord, !model.scroll.frames.values.contains(where: { $0.frame.contains(point) }), !overSeekPlace(event), !overWaveform(event)
         else { return nil }
-        return RecordSwipe(opening: true, overList: false)
+        return RecordSwipe(opening: true)
     }
 
     /// How far the fingers went the way that turns the record, from 0 to 1 of a whole turn.
     private func turnProgress(_ swipe: RecordSwipe) -> Double {
-        let toward = Double(fingers.travel.height) * (RecordTurn.opensDown == swipe.opening ? 1 : -1)
+        let toward = Double(fingers.travel.height) * (swipe.up ? -1 : 1)
         if swipe.resists { return 0.1 * (1 - exp(-max(0, toward) / 80)) }
         return min(max(toward / Self.turnTravel, 0), 1)
     }
@@ -7462,7 +7474,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func releaseRecord(_ swipe: RecordSwipe) {
         let progress = turnProgress(swipe)
         // The fingers' speed the way that turns the record, in points a second.
-        let speed = Double(fingers.velocity.height) * (RecordTurn.opensDown == swipe.opening ? 1 : -1)
+        let speed = Double(fingers.velocity.height) * (swipe.up ? -1 : 1)
         let done = !swipe.resists && (progress > 0.4 && speed > -300 || speed > 500)
         // A spring's starting speed is a share of the way that is left, each second.
         let left = done ? 1 - progress : progress
@@ -7507,7 +7519,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return search(view)
     }
 
-    /// The record turns over to the queue or the album, after a swipe down.
+    /// The record turns over to the queue or the album, after a swipe up.
     private func openBack(_ side: RecordBackSide) {
         if !model.picking, model.shown { pickKey() }
         model.backSide = side
@@ -7568,7 +7580,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The song whose album is looked for, while it is read.
     private var albumLookup: URL?
 
-    /// A song that plays alone in Muskey Player gets the album of its folder, which a swipe down on the record shows.
+    /// A song that plays alone in Muskey Player gets the album of its folder, which a swipe up on the record shows.
     /// The album that shows stays until a new album is found, so the record turns back with it.
     private func findAlbum() {
         guard model.queue.count == 1, let file = model.queue.first?.file, file.isFileURL else { return albumLookup = nil }

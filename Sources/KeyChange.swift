@@ -869,7 +869,7 @@ struct KeyHints: View {
     private var listed: [Hint] {
         switch style {
         case _ where record != nil:
-            (record?.back.map { [Hint(keys: [RecordTurn.opensDown ? "swipe ↓" : "swipe ↑"], name: $0)] } ?? [])
+            (record?.back.map { [Hint(keys: [RecordTurn.openSwipe], name: $0)] } ?? [])
                 + [Hint(keys: ["swipe ↔"], name: "skip")]
                 + (record?.restart == true ? [Hint(keys: ["2× click", "0"], name: "start over")] : [])
                 + (record?.seek == true ? [Hint(keys: ["←", "→"], name: "5 s"), Hint(keys: ["1–9"], name: "seek")] : [])

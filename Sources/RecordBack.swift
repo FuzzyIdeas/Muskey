@@ -2,17 +2,21 @@ import AppKit
 import SwiftUI
 
 /// How the record turns over to its back (the queue, the album or Recents) and back again. Q turns it sideways like a
-/// sleeve, and a swipe turns it up and down under the fingers, which hold it part of the way until they lift. A turn
-/// back goes the way that the turn over went.
+/// sleeve, and a swipe turns it up and down under the fingers, which hold it part of the way until they lift. A swipe
+/// either way turns it over, and either way turns it back, and the record turns the way that the fingers go.
 final class RecordTurn: ObservableObject {
     enum Axis { case sideways, upDown }
 
-    /// A swipe down turns the record over to its back and a swipe up turns it back, so the record turns with its top
-    /// edge coming down towards the eye. The iPhone's record goes the other way: a slide up turns it over to its track
-    /// list. This is the one place that decides it.
-    static let opensDown = true
+    /// The swipe that the hints and the shortcuts name for turning the record over, as a slide up turns the iPhone's
+    /// record over to its track list, and the one that they name for turning it back. The other way works too, for the
+    /// people who learned it before.
+    static let openSwipe = "swipe ↑"
+    static let closeSwipe = "swipe ↓"
 
     @Published var axis = Axis.sideways
+    /// Up and down, the record turns over with its bottom edge coming up towards the eye, as fingers going up turn it,
+    /// or with its top edge coming down when this is false. A turn back runs the same way backwards.
+    @Published var rises = true
     /// How far the fingers of a swipe hold the record turned, from 0 for the front to 1 for the back, until they lift.
     @Published var held: Double?
     /// The spring that finishes a swipe at the speed of the fingers, while it runs.
@@ -21,7 +25,7 @@ final class RecordTurn: ObservableObject {
     var releases = 0
 }
 
-/// What a swipe down on the record turns it over to.
+/// What a swipe on the record turns it over to.
 enum RecordBackSide: String {
     case queue
     case album
@@ -29,7 +33,7 @@ enum RecordBackSide: String {
 
 /// The gestures and keys of the record, which its hints list while the pointer rests on it.
 struct RecordHints: Equatable {
-    /// What a swipe down shows on the back of the record ("queue", "album" or "recents"), nil with nothing there.
+    /// What a swipe shows on the back of the record ("queue", "album" or "recents"), nil with nothing there.
     var back: String?
     /// The arrows and the numbers move the song.
     var seek = false
@@ -157,7 +161,7 @@ struct AlbumView: View {
                 Color.clear.frame(width: 20, height: 20)
             }
             .overlay(alignment: .trailing) {
-                RoundButton(symbol: "xmark", help: "Close the album (esc)", label: "Close album", key: "esc", gesture: RecordTurn.opensDown ? "swipe ↑" : "swipe ↓",
+                RoundButton(symbol: "xmark", help: "Close the album (esc)", label: "Close album", key: "esc", gesture: RecordTurn.closeSwipe,
                             palette: palette, action: close)
                     .onHover { closeHovered = $0 }
             }
@@ -264,7 +268,7 @@ struct RecordFlip<Front: View, Back: View>: View {
     @ViewBuilder var back: Back
 
     var body: some View {
-        FlipCard(flipped: flipped, axis: turn.axis, held: turn.held, release: turn.release) { front } back: { back }
+        FlipCard(flipped: flipped, axis: turn.axis, rises: turn.rises, held: turn.held, release: turn.release) { front } back: { back }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame($0) }
             .onDisappear { frame(nil) }
     }

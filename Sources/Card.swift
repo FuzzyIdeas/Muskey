@@ -805,7 +805,7 @@ struct HUDCard: View {
                                 model.overRecord = $0
                                 model.overDisc = $0
                             }
-                            // A swipe down that starts on the record turns the card over to the queue or the album.
+                            // A swipe up that starts on the record turns the card over to the queue or the album.
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.discFrame = $0 }
                             .onDisappear { model.discFrame = nil }
                             .transition(.opacity)

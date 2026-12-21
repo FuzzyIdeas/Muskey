@@ -196,7 +196,7 @@ struct QueueView: View {
                 Color.clear.frame(width: 20, height: 20)
             }
             .overlay(alignment: .trailing) {
-                RoundButton(symbol: "xmark", help: "Close the queue (Q)", label: "Close queue", key: "Q", gesture: RecordTurn.opensDown ? "swipe ↑" : "swipe ↓", palette: palette, action: close)
+                RoundButton(symbol: "xmark", help: "Close the queue (Q)", label: "Close queue", key: "Q", gesture: RecordTurn.closeSwipe, palette: palette, action: close)
                     .onHover { closeHovered = $0 }
             }
             .padding(.horizontal, 4)
@@ -447,7 +447,7 @@ struct RecentsView: View {
             .overlay(alignment: .trailing) {
                 HStack(spacing: 6) {
                     ClearRecentsButton(count: songs.count, palette: palette, action: clear)
-                    RoundButton(symbol: "xmark", help: "Close the recents", label: "Close recents", gesture: RecordTurn.opensDown ? "swipe ↑" : "swipe ↓", palette: palette, action: close)
+                    RoundButton(symbol: "xmark", help: "Close the recents", label: "Close recents", gesture: RecordTurn.closeSwipe, palette: palette, action: close)
                 }
             }
             .padding(.horizontal, 4)
@@ -597,6 +597,8 @@ struct FlipCard<Front: View, Back: View>: View {
     let flipped: Bool
     /// Q turns the record sideways, and a swipe turns it up and down.
     var axis = RecordTurn.Axis.sideways
+    /// Up and down, the bottom edge comes up towards the eye as the record turns over, or the top edge comes down.
+    var rises = true
     /// How far the fingers of a swipe hold the record turned, from 0 for the front to 1 for the back. The record
     /// follows them without an animation, and turns the rest of the way with `release` once they lift.
     var held: Double? = nil
@@ -615,7 +617,7 @@ struct FlipCard<Front: View, Back: View>: View {
                 .overlay { back.opacity(backShown ? 1 : 0) }
                 .animation(.easeOut(duration: 0.15), value: backShown)
         } else {
-            Turn(angle: progress * 180, axis: axis, front: front, back: back)
+            Turn(angle: progress * 180, axis: axis, rises: rises, front: front, back: back)
                 .animation(held != nil ? nil : release ?? FlipCard.turn, value: progress)
         }
     }
@@ -629,6 +631,7 @@ struct FlipCard<Front: View, Back: View>: View {
 private struct Turn<Front: View, Back: View>: View, Animatable {
     var angle: Double
     let axis: RecordTurn.Axis
+    let rises: Bool
     let front: Front
     let back: Back
     var animatableData: Double {
@@ -640,10 +643,11 @@ private struct Turn<Front: View, Back: View>: View, Animatable {
         let backShown = angle > 90
         // At rest neither side is rotated, so the list of the queue takes clicks and scrolls where it is drawn.
         let turning = angle > 0 && angle < 180
-        // Sideways the right edge comes towards the eye. Up and down the top edge comes down towards the eye, as if the
-        // fingers pulled it, or the bottom edge comes up when a swipe up opens the back.
+        // Sideways the right edge comes towards the eye. Up and down the bottom edge comes up towards the eye, as if the
+        // fingers pushed it up, or the top edge comes down. At rest the sign changes nothing, so a turn back can go
+        // the other way.
         let around: (x: CGFloat, y: CGFloat, z: CGFloat) = axis == .sideways ? (0, 1, 0) : (1, 0, 0)
-        let sign: Double = axis == .upDown && RecordTurn.opensDown ? -1 : 1
+        let sign: Double = axis == .upDown && !rises ? -1 : 1
         front
             .opacity(backShown ? 0 : 1)
             .allowsHitTesting(!backShown)
