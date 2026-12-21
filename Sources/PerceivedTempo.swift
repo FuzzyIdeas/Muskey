@@ -1,4 +1,5 @@
 import Accelerate
+import AVFoundation
 import Foundation
 
 /// The tempo that people tap along to, chosen among the tempo that Essentia's RhythmExtractor2013 found, its half and its
@@ -14,11 +15,18 @@ import Foundation
 /// - Spectral flux, how much the spectrum changes from moment to moment: low in ballads, high in busy, percussive
 ///   music. It was the strongest feature in the fast/slow studies.
 /// - Loudness over the parts that aren't silent. Ballads and older recordings sit lower even after mastering.
-/// - Metrical evidence for the two neighbour levels. The onset envelope is folded on twice the detected beat period:
-///   when every detected beat is as strong as the next, nothing points to a slower beat. Folded on the
-///   detected period: when events as strong as the beats fall halfway between them, the music is busy at that level,
-///   which happens in fast songs. In a slow song counted twice too fast, the detected beats are already its eighth
-///   notes and nothing falls between them.
+/// - Metrical evidence for the two neighbour levels. The onset envelope is folded on twice the beat period: when every
+///   beat is as strong as the next, nothing points to a slower beat. Folded on the beat period: when events as strong
+///   as the beats fall halfway between them, the music is busy at that level, which happens in fast songs. In a slow
+///   song counted twice too fast, the beats are already its eighth notes and nothing falls between them.
+///
+/// The detected tempo is first moved by octaves into 90 to 180 BPM (`base`), and the beats above are the beats of that
+/// tempo. The choice then depends only on the song and the octave class of the tempo, so a tempo stored at another
+/// octave (a listen's, or an older Analyze's) is judged the same as Essentia's own, and judging it again changes
+/// nothing.
+///
+/// The features need the whole song, or a long listen. A short excerpt from the middle of a song is its loud, busy part,
+/// and its speed comes out higher than the song's.
 ///
 /// A regression on the tempo itself (Peeters, Schreiber and Müller) needs far more labelled songs than a small table of
 /// weights, and Böck's TCN needs a model file. The weights in `Weights` were fitted on songs whose felt tempo is known,
@@ -33,13 +41,15 @@ enum PerceivedTempo {
         var flux: Double
         /// Mean RMS level in dBFS over the same frames.
         var loudness: Double
-        /// Folded on twice the detected period, the position halfway between two strong beats against the strongest
-        /// one: low when the detected beats alternate between strong and weak, near 1 when they are all alike.
+        /// Folded on twice the period of the `base` tempo, the position halfway between two strong beats against the
+        /// strongest one: low when the beats alternate between strong and weak, near 1 when they are all alike.
         var slowerOffBeats: Double
-        /// The same, folded on the detected period: near 1 when events as strong as the beats fall between them.
+        /// The same, folded on the period of the `base` tempo: near 1 when events as strong as the beats fall between
+        /// them.
         var fasterOffBeats: Double
-        /// How far the strongest position of the fold on the detected period stands out from the mean, relative to
-        /// the mean: low in rubato and in songs without a steady pulse, whose detected tempo is less reliable.
+        /// How far the strongest position of the fold on the period of the `base` tempo stands out from the mean,
+        /// relative to the mean: low in rubato and in songs without a steady pulse, whose detected tempo is less
+        /// reliable.
         var clarity: Double
     }
 
@@ -60,12 +70,19 @@ enum PerceivedTempo {
 
     /// The perceived speed is `100 * 2^s` BPM, with `s` the weighted sum of the features, each scaled to a typical
     /// spread around a typical value.
+    ///
+    /// Fitted again on 93 songs of a music library whose felt tempo is plain from their genre and from published tempos
+    /// (ballads, jazz, hip hop, pop, rock and dance), with the octave moved into 90 to 180 BPM first. 92 of them get the
+    /// tempo that people tap (89 when each song is left out of its own fit), against 90 with the first weights, which
+    /// leaned on loudness. Loudness tells old
+    /// recordings and loud modern ballads apart from fast songs less well than the off-beats do: a slow song counted in
+    /// eighth notes has nothing between its eighths, and a fast song has.
     enum Weights {
-        static let intercept = -0.166
-        static let flux = 0.240, fluxCentre = 0.24, fluxScale = 0.04
-        static let loudness = 0.137, loudnessCentre = -16.0, loudnessScale = 5.0
-        static let slower = 0.126, slowerCentre = 0.6, slowerScale = 0.17
-        static let faster = 0.081, fasterCentre = 0.45, fasterScale = 0.17
+        static let intercept = -0.156
+        static let flux = 0.267, fluxCentre = 0.24, fluxScale = 0.04
+        static let loudness = 0.064, loudnessCentre = -16.0, loudnessScale = 5.0
+        static let slower = 0.050, slowerCentre = 0.6, slowerScale = 0.17
+        static let faster = 0.125, fasterCentre = 0.45, fasterScale = 0.17
         /// The spread of the felt tempo around the speed, in octaves, which turns distances into probabilities.
         static let spread = 0.35
         static let slowestSpeed = 55.0, fastestSpeed = 170.0
@@ -74,11 +91,25 @@ enum PerceivedTempo {
     /// The perceived tempo of mono `samples` at `rate`, from the tempo that Essentia found in them. Nil when the
     /// audio is shorter than a few seconds or silent.
     static func estimate(mono samples: [Float], rate: Double, detected: Double) -> Result? {
-        guard detected > 0, detected.isFinite, let features = features(mono: samples, rate: rate, detected: detected) else { return nil }
-        return decide(features, detected: detected)
+        guard detected > 0, detected.isFinite else { return nil }
+        let tempo = base(detected)
+        guard let features = features(mono: samples, rate: rate, detected: tempo) else { return nil }
+        return decide(features, detected: tempo)
     }
 
-    /// The octave of `detected` that lies nearest to the perceived speed of `f`.
+    /// The lowest tempo of the octave that the features are read at.
+    static let baseLow = 90.0
+
+    /// `detected` halved or doubled into `baseLow` to twice that, where Essentia puts most songs.
+    static func base(_ detected: Double) -> Double {
+        var tempo = detected
+        while tempo < baseLow { tempo *= 2 }
+        while tempo >= 2 * baseLow { tempo /= 2 }
+        return tempo
+    }
+
+    /// The octave of `detected` that lies nearest to the perceived speed of `f`. `estimate` passes the `base` tempo,
+    /// which the features were read at.
     static func decide(_ f: Features, detected: Double) -> Result {
         typealias W = Weights
         // A feature far outside the range of real songs (a bare test tone, clicks over silence) is held at three spreads
@@ -100,6 +131,61 @@ enum PerceivedTempo {
         let ranked = candidates.sorted { $0.score > $1.score }
         let margin = ranked[0].score - (ranked.count > 1 ? ranked[1].score : 0)
         return Result(bpm: ranked[0].bpm, confidence: max(0, min(1, margin)), candidates: candidates, features: f, speed: 100 * exp2(s))
+    }
+
+    // MARK: Files
+
+    /// The longest part of a song that the octave is chosen from, from its start, as the key of a file is read.
+    static let longest = 600.0
+
+    /// The perceived tempo of the song at `url`, judged over the whole song (up to 10 minutes) from `detected`, which
+    /// Essentia may have found in a shorter part of it, or which a listen or an older Analyze stored. Nil when the file
+    /// can't be decoded or holds too little audio.
+    ///
+    /// The song is decoded straight to `analysisRate`, which costs about as much as decoding it at its own rate.
+    static func estimate(file url: URL, detected: Double) async -> Result? {
+        guard let audio = await audio(of: url) else { return nil }
+        return estimate(mono: audio, rate: analysisRate, detected: detected)
+    }
+
+    /// Up to `longest` seconds of the file at `url` at `analysisRate`, its two channels averaged into one. The decoder's
+    /// own mix to mono reads 3 dB louder than the average, and the weights were fitted on the average.
+    static func audio(of url: URL) async -> [Float]? {
+        let asset = AVURLAsset(url: url)
+        guard let track = try? await asset.loadTracks(withMediaType: .audio).first, let reader = try? AVAssetReader(asset: asset) else { return nil }
+        let format = (try? await track.load(.formatDescriptions))?.first.flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee }
+        let channels = (format?.mChannelsPerFrame ?? 2) == 1 ? 1 : 2
+        reader.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: longest, preferredTimescale: 600))
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false,
+            AVLinearPCMIsBigEndianKey: false, AVNumberOfChannelsKey: channels, AVSampleRateKey: analysisRate,
+        ])
+        guard reader.canAdd(output) else { return nil }
+        reader.add(output)
+        guard reader.startReading() else { return nil }
+        var samples: [Float] = []
+        samples.reserveCapacity(Int(analysisRate * 300))
+        while let buffer = output.copyNextSampleBuffer() {
+            guard let block = CMSampleBufferGetDataBuffer(buffer) else { continue }
+            var size = 0
+            var pointer: UnsafeMutablePointer<CChar>?
+            guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &size, dataPointerOut: &pointer) == noErr,
+                  let pointer else { continue }
+            let frames = size / 4 / channels
+            pointer.withMemoryRebound(to: Float.self, capacity: frames * channels) { interleaved in
+                guard channels == 2 else { return samples.append(contentsOf: UnsafeBufferPointer(start: interleaved, count: frames)) }
+                let start = samples.count
+                samples.append(contentsOf: repeatElement(0, count: frames))
+                samples.withUnsafeMutableBufferPointer { out in
+                    // Left plus right, halved.
+                    vDSP_vadd(interleaved, 2, interleaved + 1, 2, out.baseAddress! + start, 1, vDSP_Length(frames))
+                    var half: Float = 0.5
+                    vDSP_vsmul(out.baseAddress! + start, 1, &half, out.baseAddress! + start, 1, vDSP_Length(frames))
+                }
+            }
+        }
+        guard reader.status == .completed, !samples.isEmpty else { return nil }
+        return samples
     }
 
     // MARK: Features
@@ -299,6 +385,7 @@ enum PerceivedTempoSelfTest {
             ("ballad, beat at 60, read as 60 ", ballad, 60, 60),
             ("dance, beat at 128, read as 64 ", dance, 64, 128),
             ("dance, beat at 128, read as 128", dance, 128, 128),
+            ("ballad, beat at 60, read as 240", ballad, 240, 60),
         ]
         for test in cases {
             let started = Date()
@@ -307,6 +394,12 @@ enum PerceivedTempoSelfTest {
                    String(format: "perceived tempo  %@: %.1f BPM at confidence %.2f, in %.2fs", test.name, found?.bpm ?? 0, found?.confidence ?? 0,
                           Date().timeIntervalSince(started)))
         }
+        // A loud modern ballad counted in eighth notes: its loudness and flux are a dance song's, and only the empty
+        // space between its eighths tells that it is slow.
+        let loudBallad = PerceivedTempo.Features(flux: 0.267, loudness: -13.5, slowerOffBeats: 0.69, fasterOffBeats: 0.28, clarity: 0.42)
+        let found = PerceivedTempo.decide(loudBallad, detected: 152.8)
+        report(abs(found.bpm - 76.4) < 0.1 && found.confidence > 0.4,
+               String(format: "perceived tempo  loud ballad, beat at 76, read as 153: %.1f BPM at confidence %.2f", found.bpm, found.confidence))
     }
 
     /// The same noise on every run.
