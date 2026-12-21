@@ -22,3 +22,13 @@ struct SongChords: Equatable {
 
     var move: Int { shift - capo }
 }
+
+/// The Chords pill, the capo and the pitch change of the chords, in the row of the lyrics' service, for a song whose
+/// chords were found, whether they show or not.
+struct ChordsControls {
+    let shown: Bool
+    let capo: Int
+    let shift: Int
+    let toggle: () -> Void
+    let setCapo: (Int) -> Void
+}

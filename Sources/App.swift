@@ -468,8 +468,15 @@ final class HUDModel: ObservableObject {
     @Published var waveformStyle = Preferences.shared.waveformStyle
     /// The region loop (R), on the waveform, the time bar and the lyrics.
     @Published var loop: LoopRegion?
-    /// The chords of a song in Muskey Player, in its own key, over the lyrics. Empty while they aren't known.
+    /// The chords of a song in Muskey Player, in its own key, over the lyrics. Empty while they aren't known, and while
+    /// the Chords pill hides them.
     @Published var chords: [ChordMark] = []
+    /// The song in Muskey Player has chords, shown or hidden, so the lyrics show the Chords pill and the capo.
+    @Published var chordsFound = false
+    /// The Chords pill: shows or hides the chords over the lyrics.
+    var onChords: () -> Void = {}
+    /// The capo's − and + beside the Chords pill: the fret that the capo moves to.
+    var onCapo: (Int) -> Void = { _ in }
     /// ⌥← and ⌥→ over the chords: the fret of a capo, which moves the chords shown down by as many semitones and leaves
     /// the song as it is.
     @Published var capo = 0
@@ -810,13 +817,9 @@ struct HUDView: View {
                             .transition(.opacity)
                     }
                     // Karaoke's lyrics name their source before its button, within reach of the pointer, and the Fix timing
-                    // pill before it.
-                    if focus, !model.karaokeKeys, case let .found(lyrics) = model.lyrics, lyrics.timing == .synced, let pill = model.timingPill {
-                        LyricsTimingButton(pill: pill, palette: palette, large: true)
-                            .transition(.opacity)
-                    }
-                    if focus, !model.karaokeKeys, case let .found(lyrics) = model.lyrics, let source = lyrics.source {
-                        LyricsCredit(source: source, palette: palette, large: true)
+                    // pill before it. The chords group sits at the top right of the lines.
+                    if focus, !model.karaokeKeys, case let .found(lyrics) = model.lyrics {
+                        LyricsBadges(lyrics: lyrics, palette: palette, large: true, showsStatus: false, showsChords: false)
                             .padding(.trailing, 4)
                             .transition(.opacity)
                     }
@@ -880,6 +883,8 @@ struct HUDView: View {
         .environment(\.recordingWave, model.recording.map { RecordingWave(analysis: $0, heard: model.recordingHeard, edit: model.onRecordingEdit) })
         .environment(\.songLoop, model.loop)
         .environment(\.songChords, model.chords.isEmpty ? nil : SongChords(marks: model.chords, shift: model.shift, capo: model.capo))
+        .environment(\.chordsControls, model.chordsFound ? ChordsControls(shown: !model.chords.isEmpty, capo: model.capo, shift: model.shift,
+                                                                          toggle: { model.onChords() }, setCapo: { model.onCapo($0) }) : nil)
         .environment(\.lyricsTiming, model.timingPill)
         .environment(\.openURL, OpenURLAction { url in
             model.onLink(url)
@@ -4302,6 +4307,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onKeepInstruments = { [weak self] in self?.toggleKeepInstruments() }
         model.onLayout = { [weak self] in self?.toggleLayout() }
         model.onLyrics = { [weak self] in self?.toggleLyrics() }
+        model.onChords = { [weak self] in self?.toggleChords() }
+        model.onCapo = { [weak self] in self?.setCapo($0) }
         model.onSpeed = { [weak self] in self?.changeSpeed(by: $0) }
         model.onKaraoke = { [weak self] in
             if Self.logKeys { self?.log("click karaoke", .debug) }
@@ -6008,11 +6015,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         })
     }
 
-    /// The chords of the song that plays, with the mode that its key gives each root.
+    /// The chords of the song that plays, with the mode that its key gives each root, over the lyrics unless the Chords
+    /// pill hid them. Hidden chords are still found, so that the pill shows them again at once.
     private func fitChords() {
         let path = playsInFilePlayer ? filePlayer.current?.path : nil
         let fitted = path.flatMap { grids[$0] }?.fitted(to: songKey?.key) ?? []
-        if model.chords != fitted { model.chords = fitted }
+        if model.chordsFound != !fitted.isEmpty { model.chordsFound = !fitted.isEmpty }
+        let shown = prefs.lyricsChords ? fitted : []
+        if model.chords != shown { model.chords = shown }
+    }
+
+    /// The Chords pill: shows or hides the chords over the lyrics, for this song and the next ones.
+    private func toggleChords() {
+        prefs.lyricsChords.toggle()
+        log(prefs.lyricsChords ? "chords shown" : "chords hidden")
+        withAnimation(.smooth(duration: 0.25)) { fitChords() }
     }
 
     private func setCapo(_ fret: Int) {
@@ -12972,6 +12989,8 @@ extension EnvironmentValues {
     /// The region loop of the song, for the time bar and the lyrics.
     @Entry var songLoop: LoopRegion?
     @Entry var songChords: SongChords?
+    /// The Chords pill and the capo in the row of the lyrics' service, for a song whose chords were found.
+    @Entry var chordsControls: ChordsControls?
     /// The Fix timing pill over lyrics with times, nil when no fit can run for the song.
     @Entry var lyricsTiming: LyricsTimingPill?
 }
@@ -13308,7 +13327,7 @@ extension EnvironmentValues {
         for variant in ["", "-clean", "-option", "-lyrics", "-lyrics-estimated", "-lyrics-heard", "-lyrics-downloading", "-lyrics-loading",
                         "-lyrics-missing", "-lyrics-instrumental", "-lyrics-failed", "-lyrics-nosong", "-stems", "-stems-solo", "-stems-volume", "-stems-waiting",
                         "-stems-accurate", "-stems-accurate-eight", "-stems-accurate-few", "-stems-accurate-idle",
-                        "-stems-failed", "-stems-button", "-stems-option", "-skip", "-skip-paused", "-tempo", "-tempo-return", "-lock", "-lock-off", "-lock-hover", "-lock-chord", "-saving", "-recording", "-mic", "-mic-fallback", "-mic-recording", "-mic-processing", "-lyrics-focus-skip", "-labels", "-lyrics-stems", "-lyrics-stems-button", "-lyrics-focus", "-lyrics-focus-stems", "-lyrics-focus-separate", "-lyrics-focus-keys", "-paused", "-lyrics-focus-paused", "-lyrics-waiting", "-lyrics-focus-waiting", "-lyrics-focus-rewind", "-lyrics-focus-restart", "-lyrics-focus-loading", "-lyrics-focus-ending", "-arriving", "-lyrics-focus-arriving", "-stems-idle", "-lyrics-idle", "-lyrics-focus-idle", "-key-hover", "-waveform-off", "-waveform-strip", "-waveform-zoom", "-waveform-lanes", "-waveform-streamed", "-waveform-stems", "-waveform-hover", "-waveform-hover-zoom", "-waveform-hover-loop-zoom", "-lanes-hover-loop-zoom", "-waveform-hover-loop", "-waveform-hover-stems", "-lanes-one", "-lanes-four", "-lanes-zoom", "-lanes-loop", "-lanes-loop-zoom", "-lanes-stems", "-lanes-loop-hover", "-lanes-separating", "-loop", "-loop-armed", "-loop-zoom", "-loop-hover", "-stems-loop-hover", "-lyrics-loop", "-lyrics-focus-loop", "-lyrics-chords", "-lyrics-focus-chords", "-lyrics-seek", "-lyrics-stems-seek", "-lyrics-stems-chords", "-queue", "-queue-labels", "-album", "-album-labels", "-turn", "-turn-album", "-record-hints", "-record-hints-album", "-queue-drop", "-queue-drop-next", "-queue-drop-now", "-drop-live", "-notes-picker", "-notes-picker-region", "-notes-picker-whole", "-notes-outside-region", "-notes-outside-region-whole", "-notes-download", "-notes-outside", "-notes-outside-none", "-notes-outside-long", "-shift", "-lyrics-fix", "-lyrics-fix-working", "-lyrics-fix-checking", "-lyrics-fix-found", "-lyrics-fix-applied", "-lyrics-fix-ontime", "-lyrics-fix-unknown", "-lyrics-fix-failed", "-lyrics-focus-fix-found", "-lyrics-fix-hover", "-lyrics-fix-found-hover", "-lyrics-fix-applied-hover", "-lyrics-fix-idle", "-lyrics-fix-idle-hover", "-lyrics-fix-nudged", "-lyrics-focus-fix-found-hover"] {
+                        "-stems-failed", "-stems-button", "-stems-option", "-skip", "-skip-paused", "-tempo", "-tempo-return", "-lock", "-lock-off", "-lock-hover", "-lock-chord", "-saving", "-recording", "-mic", "-mic-fallback", "-mic-recording", "-mic-processing", "-lyrics-focus-skip", "-labels", "-lyrics-stems", "-lyrics-stems-button", "-lyrics-focus", "-lyrics-focus-stems", "-lyrics-focus-separate", "-lyrics-focus-keys", "-paused", "-lyrics-focus-paused", "-lyrics-waiting", "-lyrics-focus-waiting", "-lyrics-focus-rewind", "-lyrics-focus-restart", "-lyrics-focus-loading", "-lyrics-focus-ending", "-arriving", "-lyrics-focus-arriving", "-stems-idle", "-lyrics-idle", "-lyrics-focus-idle", "-key-hover", "-waveform-off", "-waveform-strip", "-waveform-zoom", "-waveform-lanes", "-waveform-streamed", "-waveform-stems", "-waveform-hover", "-waveform-hover-zoom", "-waveform-hover-loop-zoom", "-lanes-hover-loop-zoom", "-waveform-hover-loop", "-waveform-hover-stems", "-lanes-one", "-lanes-four", "-lanes-zoom", "-lanes-loop", "-lanes-loop-zoom", "-lanes-stems", "-lanes-loop-hover", "-lanes-separating", "-loop", "-loop-armed", "-loop-zoom", "-loop-hover", "-stems-loop-hover", "-lyrics-loop", "-lyrics-focus-loop", "-lyrics-chords", "-lyrics-chords-off", "-lyrics-focus-chords", "-lyrics-seek", "-lyrics-stems-seek", "-lyrics-stems-chords", "-queue", "-queue-labels", "-album", "-album-labels", "-turn", "-turn-album", "-record-hints", "-record-hints-album", "-queue-drop", "-queue-drop-next", "-queue-drop-now", "-drop-live", "-notes-picker", "-notes-picker-region", "-notes-picker-whole", "-notes-outside-region", "-notes-outside-region-whole", "-notes-download", "-notes-outside", "-notes-outside-none", "-notes-outside-long", "-shift", "-lyrics-fix", "-lyrics-fix-working", "-lyrics-fix-checking", "-lyrics-fix-found", "-lyrics-fix-applied", "-lyrics-fix-ontime", "-lyrics-fix-unknown", "-lyrics-fix-failed", "-lyrics-focus-fix-found", "-lyrics-fix-hover", "-lyrics-fix-found-hover", "-lyrics-fix-applied-hover", "-lyrics-fix-idle", "-lyrics-fix-idle-hover", "-lyrics-fix-nudged", "-lyrics-focus-fix-found-hover"] {
             // The stems once without a record too, where the key column sets the height of the wide glass.
             let noRecord = suffix.isEmpty && layout.isEmpty && ["-stems", "-stems-button"].contains(variant)
             // Karaoke's record once more with a long title, and with no cover.
@@ -13338,7 +13357,7 @@ extension EnvironmentValues {
             if variant.hasPrefix("-lyrics") {
                 model.lyricsShown = true
                 let text = sampleLyrics.map { "[00:\(String(format: "%05.2f", $0.0))] \($0.1)" }.joined(separator: "\n")
-                var lyrics = variant == "-lyrics" || variant.hasSuffix("-loop") || variant.hasSuffix("-chords") || variant.contains("-fix") ? Lyrics.parse(lrc: text) : Lyrics.estimate(plain: sampleLyrics.map(\.1).joined(separator: "\n"), duration: 238)
+                var lyrics = variant == "-lyrics" || variant.hasSuffix("-loop") || variant.contains("-chords") || variant.contains("-fix") ? Lyrics.parse(lrc: text) : Lyrics.estimate(plain: sampleLyrics.map(\.1).joined(separator: "\n"), duration: 238)
                 lyrics?.source = variant.hasPrefix("-lyrics-focus") ? .lrcRed(isrc: "USQX91300108") : .lrclib
                 model.lyrics = switch variant {
                 case "-lyrics-loading": .loading
@@ -13362,7 +13381,8 @@ extension EnvironmentValues {
                 case "-lyrics-fix-found-hover": .found(3.98)
                 case "-lyrics-fix-hover": .unchecked
                 case "-lyrics-fix-idle", "-lyrics-fix-idle-hover", "-lyrics-fix-nudged": .idle
-                case "-lyrics-fix-ontime": .onTime
+                // The chords sit between the On time pill and the source.
+                case "-lyrics-fix-ontime", "-lyrics-chords", "-lyrics-chords-off", "-lyrics-focus-chords", "-lyrics-stems-chords": .onTime
                 case "-lyrics-fix-unknown": .unknown
                 case "-lyrics-fix-failed": .failed
                 default: nil
@@ -13481,6 +13501,13 @@ extension EnvironmentValues {
             if variant.hasSuffix("-chords") {
                 model.chords = [(0, 9, true), (8, 5, false), (12.5, 0, false), (16.6, 7, false), (21, 9, true), (25, 2, true), (29.2, 4, false), (33, 9, true),
                                 (37, 5, false), (41.5, 0, false), (45, 7, false), (50, 4, false)].map { ChordMark(time: $0.0, root: $0.1, minor: $0.2) }
+                model.shift = -2
+                model.capo = 2
+                model.chordsFound = true
+            }
+            // The same song with the chords hidden by the Chords pill.
+            if variant.hasSuffix("-chords-off") {
+                model.chordsFound = true
                 model.shift = -2
                 model.capo = 2
             }

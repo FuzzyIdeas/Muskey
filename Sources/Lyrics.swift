@@ -78,25 +78,46 @@ struct KaraokeCountdown: Equatable {
 
 /// The lyrics in place of the key, scrolling with the song so the line sung now stays a third of the way down.
 /// Scrolling by hand stops that for a few seconds after the scroll ends.
-/// The timing of lyrics that don't come with times, and the service that the lyrics came from, with a link to it.
+/// The row over or under the lyrics, in three groups with a line between them: the timing at the left (the Fix timing
+/// pill of lyrics with times, or how the lines were timed), the Chords pill with the capo and the pitch change of the
+/// chords in the middle, and the service that the lyrics came from at the right, with a link to it.
 struct LyricsBadges: View {
     let lyrics: Lyrics
     var downloading = false
     var writing = false
     let palette: Palette
-    @Environment(\.songChords) private var chords
+    /// Karaoke's size, in its top row.
+    var large = false
+    /// Karaoke shows how lines without times were timed at the left of its glass instead.
+    var showsStatus = true
+    /// Karaoke shows the chords group at the top right of its lines instead, since its top row has the key in the middle.
+    var showsChords = true
+    /// The card shows the pitch change in its key row, under the lyrics.
+    var showsShift = true
+    @Environment(\.chordsControls) private var chords
     @Environment(\.lyricsTiming) private var timing
 
     var body: some View {
-        HStack(spacing: 8) {
-            // The pitch change and the capo of the chords sit in the same row, since the key row isn't there to show them.
-            if let chords, chords.shift != 0 || chords.capo != 0 { ChordsBadges(chords: chords, palette: palette, inline: true) }
-            if lyrics.timing == .estimated || lyrics.timing == .written {
-                LyricsTimingStatus(timing: lyrics.timing, downloading: downloading, writing: writing, palette: palette)
+        let status = showsStatus && (lyrics.timing == .estimated || lyrics.timing == .written)
+        let fix = lyrics.timing == .synced ? timing : nil
+        HStack(spacing: large ? 10 : 8) {
+            if status { LyricsTimingStatus(timing: lyrics.timing, downloading: downloading, writing: writing, palette: palette, large: large) }
+            if let fix { LyricsTimingButton(pill: fix, palette: palette, large: large) }
+            if showsChords, let chords {
+                if status || fix != nil { separator }
+                ChordsGroup(controls: chords, palette: palette, large: large, showsShift: showsShift)
             }
-            if lyrics.timing == .synced, let timing { LyricsTimingButton(pill: timing, palette: palette) }
-            if let source = lyrics.source { LyricsCredit(source: source, palette: palette) }
+            if let source = lyrics.source {
+                if status || fix != nil || (showsChords && chords != nil) { separator }
+                LyricsCredit(source: source, palette: palette, large: large)
+            }
         }
+    }
+
+    private var separator: some View {
+        Capsule()
+            .fill(palette.ink.opacity(0.16))
+            .frame(width: 1, height: large ? 16 : 13)
     }
 }
 
@@ -132,6 +153,7 @@ struct LyricsPanel: View {
     @Environment(\.renderingPreview) private var renderingPreview
     @Environment(\.songLoop) private var songLoop
     @Environment(\.songChords) private var chords
+    @Environment(\.chordsControls) private var controls
 
     private static let pause: TimeInterval = 4
 
@@ -148,10 +170,10 @@ struct LyricsPanel: View {
             }
         }
         .frame(width: width, height: height)
-        // Karaoke shows the pitch change and the capo at the top right, where the lines, which start at the left, rarely
-        // reach. The other layouts show them beside the service of the lyrics.
+        // Karaoke shows the chords group at the top right, where the lines, which start at the left, rarely reach. The
+        // other layouts show it in the row of the lyrics' service.
         .overlay(alignment: .topTrailing) {
-            if large, rewind == nil, let chords, chords.shift != 0 || chords.capo != 0 { ChordsBadges(chords: chords, palette: palette, large: large) }
+            if large, rewind == nil, let controls { ChordsGroup(controls: controls, palette: palette, large: true).padding(.top, 6) }
         }
     }
 
@@ -229,10 +251,10 @@ struct LyricsPanel: View {
         ], startPoint: .top, endPoint: .bottom)
     }
 
-    /// The timing of lyrics that don't come with times, and the service that the lyrics came from, with a link to it.
-    /// Karaoke shows both in its top row instead.
+    /// The row of the timing, the chords and the service under the lines, without the pitch change, which the card's key
+    /// row under the lyrics shows. Karaoke shows the row at its top instead.
     private func footer(_ lyrics: Lyrics) -> some View {
-        LyricsBadges(lyrics: lyrics, downloading: downloading, writing: writing, palette: palette)
+        LyricsBadges(lyrics: lyrics, downloading: downloading, writing: writing, palette: palette, showsShift: false)
     }
 
     /// How long Whisper collects the song before the song steps back, which the ring of the countdown empties over.
@@ -667,30 +689,105 @@ struct ChordRow: Layout {
     }
 }
 
-/// The pitch change and the capo of the chords, at the top of the lyrics, since the key row isn't there to show them.
-struct ChordsBadges: View {
-    let chords: SongChords
+/// The Chords pill, which shows or hides the chords over the lines, the capo, and the pitch change that the chords are
+/// moved by, since the key row isn't there to show it. The capo stays in its place, dimmed, while the chords are hidden,
+/// so that the pill doesn't move under the pointer.
+struct ChordsGroup: View {
+    let controls: ChordsControls
     let palette: Palette
     var large = false
-    /// In a row with the pill of the lyrics' service, at its size.
-    var inline = false
+    var showsShift = true
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack(spacing: 5) {
-            if chords.shift != 0 { badge(Shift.text(chords.shift), hue: chords.shift < 0 ? StripColors.down : StripColors.up) }
-            if chords.capo != 0 { badge("Capo \(chords.capo)", hue: .honey) }
+        HStack(spacing: large ? 8 : 6) {
+            ChordsToggle(shown: controls.shown, palette: palette, large: large, action: controls.toggle)
+            CapoStepper(capo: controls.capo, palette: palette, large: large, help: "Capo (⌥← ⌥→)") { controls.setCapo(controls.capo + $0) }
+                .disabled(!controls.shown)
+                .opacity(controls.shown ? 1 : 0.4)
+            if showsShift, controls.shown, controls.shift != 0 {
+                let hue = controls.shift < 0 ? StripColors.down : StripColors.up
+                Text(Shift.text(controls.shift))
+                    .foregroundStyle(StripColors.text(hue, scheme))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(StripColors.tint(hue, strong: false, scheme)))
+                    .transition(.opacity)
+            }
         }
-        .font(.system(size: large ? 13 : inline ? 10 : 11, weight: .bold, design: .rounded))
-        .padding(.top, large ? 6 : inline ? 0 : 2)
+        .font(.system(size: large ? 11 : 10, weight: .semibold, design: .rounded))
         .fixedSize()
+        .animation(.easeOut(duration: 0.15), value: controls.shown)
+    }
+}
+
+/// Shows or hides the chords over the lyrics: filled while they show, an outline while they are hidden.
+struct ChordsToggle: View {
+    let shown: Bool
+    let palette: Palette
+    var large = false
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text("Chords")
+                .font(.system(size: large ? 11 : 10, weight: .semibold, design: .rounded))
+                .foregroundStyle(shown || hovering ? palette.ink : palette.muted)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(palette.ink.opacity(shown ? 0.14 : hovering ? 0.08 : 0)))
+                .overlay(Capsule().strokeBorder(palette.ink.opacity(shown ? 0 : 0.22), lineWidth: 1))
+                .contentShape(Capsule())
+                .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .onHover { hovering = $0 }
+        .help(shown ? "Hide the chords" : "Show the chords")
+        .accessibilityLabel("Chords")
+        .accessibilityAddTraits(shown ? [.isToggle, .isSelected] : .isToggle)
+    }
+}
+
+/// The capo of the chords, with round buttons that move it a fret down or up. The text keeps the width of its longest
+/// form, so that the buttons stay where they are.
+struct CapoStepper: View {
+    let capo: Int
+    let palette: Palette
+    var large = false
+    let help: String
+    let step: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            button("minus", by: -1, label: "Capo down").disabled(capo == 0)
+            ZStack {
+                Text("No capo").hidden()
+                Text("Capo 11").hidden()
+                Text(capo == 0 ? "No capo" : "Capo \(capo)")
+                    .foregroundStyle(capo == 0 ? palette.muted : palette.ink.opacity(0.8))
+                    .contentTransition(.numericText(value: Double(capo)))
+            }
+            .monospacedDigit()
+            .fixedSize()
+            button("plus", by: 1, label: "Capo up").disabled(capo >= 11)
+        }
+        .help(help)
+        .animation(.snappy(duration: 0.2), value: capo)
     }
 
-    private func badge(_ text: String, hue: StripColors.Hue) -> some View {
-        Text(text)
-            .foregroundStyle(StripColors.text(hue, scheme))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(StripColors.tint(hue, strong: false, scheme)))
+    private func button(_ symbol: String, by amount: Int, label: String) -> some View {
+        Button { step(amount) } label: {
+            Image(systemName: symbol)
+                .font(.system(size: large ? 9 : 8, weight: .heavy))
+                .foregroundStyle(palette.ink)
+                .frame(width: large ? 18 : 16, height: large ? 18 : 16)
+                .background(Circle().fill(palette.ink.opacity(0.08)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .accessibilityLabel(label)
     }
 }

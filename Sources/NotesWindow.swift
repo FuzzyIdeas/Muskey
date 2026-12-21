@@ -394,30 +394,7 @@ private struct NotesCapo: View {
     let palette: Palette
 
     var body: some View {
-        HStack(spacing: 4) {
-            step("minus", by: -1).disabled(model.capo == 0)
-            Text(model.capo == 0 ? "No capo" : "Capo \(model.capo)")
-                .monospacedDigit()
-                .foregroundStyle(model.capo == 0 ? palette.muted : palette.ink.opacity(0.8))
-                .contentTransition(.numericText(value: Double(model.capo)))
-                .fixedSize()
-            step("plus", by: 1).disabled(model.capo >= 11)
-        }
-        .help("Capo (⌥↑ ⌥↓)")
-        .animation(.snappy(duration: 0.2), value: model.capo)
-    }
-
-    private func step(_ symbol: String, by amount: Int) -> some View {
-        Button { model.onCapo(amount) } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 8, weight: .heavy))
-                .foregroundStyle(palette.ink)
-                .frame(width: 16, height: 16)
-                .background(Circle().fill(palette.ink.opacity(0.08)))
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .focusable(false)
+        CapoStepper(capo: model.capo, palette: palette, help: "Capo (⌥↑ ⌥↓)", step: model.onCapo)
     }
 }
 

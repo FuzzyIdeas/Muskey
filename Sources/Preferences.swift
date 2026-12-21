@@ -330,6 +330,11 @@ final class Preferences: ObservableObject {
     @Published var timingConditions: TimingConditions {
         didSet { defaults.set(timingConditions.rawValue, forKey: "timingConditions") }
     }
+    /// The chords over the lyrics of a song in Muskey Player, shown or hidden with the Chords pill in the row of the
+    /// lyrics' service, and kept for the next songs.
+    @Published var lyricsChords: Bool {
+        didSet { defaults.set(lyricsChords, forKey: "lyricsChords") }
+    }
     /// Karaoke blurs and dims the rest of the screen around the glass.
     @Published var karaokeBackdrop: Bool {
         didSet { defaults.set(karaokeBackdrop, forKey: "karaokeBackdrop") }
@@ -556,7 +561,7 @@ final class Preferences: ObservableObject {
 
     private init() {
         Self.moveOldDefaults()
-        defaults.register(defaults: ["launchAtLogin": true, "rememberKeys": true, "onlineKeys": false, "relativeKeys": false, "listenSeconds": 20, "karaokeMutesVocals": true, "karaokeRestarts": true, "karaokeBackdrop": true, "lyricsLiveTiming": true, "pauseStop": true, "pauseStopSeconds": 10, "autoHide": false, "autoHideSeconds": 6, "cacheCleanup": CacheCleanup.weekly.rawValue, "waveform": true, "enableSentry": true])
+        defaults.register(defaults: ["launchAtLogin": true, "rememberKeys": true, "onlineKeys": false, "relativeKeys": false, "listenSeconds": 20, "karaokeMutesVocals": true, "karaokeRestarts": true, "karaokeBackdrop": true, "lyricsChords": true, "lyricsLiveTiming": true, "pauseStop": true, "pauseStopSeconds": 10, "autoHide": false, "autoHideSeconds": 6, "cacheCleanup": CacheCleanup.weekly.rawValue, "waveform": true, "enableSentry": true])
         hotkey = Self.load("hotkey", .default)
         hotkeyAction = defaults.string(forKey: "hotkeyAction").flatMap(HotkeyAction.init) ?? .listen
         micHotkey = Self.load("micHotkey", .mic)
@@ -581,6 +586,7 @@ final class Preferences: ObservableObject {
         karaokeRestarts = defaults.bool(forKey: "karaokeRestarts")
         rewindEffect = defaults.string(forKey: "rewindEffect").flatMap(RewindEffect.init) ?? .scratch
         karaokeBackdrop = defaults.bool(forKey: "karaokeBackdrop")
+        lyricsChords = defaults.bool(forKey: "lyricsChords")
         lyricsLiveTiming = defaults.bool(forKey: "lyricsLiveTiming")
         timingConditions = defaults.string(forKey: "timingConditions").flatMap(TimingConditions.init) ?? .notLowPower
         pauseStop = defaults.bool(forKey: "pauseStop")
