@@ -71,15 +71,14 @@ struct TVControlStrip: View {
             TVKeyControl(caption: "Key", showsLock: true, shakes: remote.keyShakes) { open(.key) }
                 .focused(focus, equals: .key)
             control(.tempo, "Tempo", plate: .rounded(30), action: { open(.tempo) }) {
-                TempoValueFace(speed: changes.speed, bpm: player.song?.bpm, lit: true)
+                // Red while Lock tempo is on, as Key is while Lock key is on.
+                TempoValueFace(speed: changes.speed, bpm: player.song?.bpm, lit: true, locked: player.locks.tempo)
                     .frame(width: 104, height: 48)
-                    .overlay(alignment: .topTrailing) { if player.locks.tempo { LockBadge().offset(x: 6, y: -6) } }
                     .modifier(TVStepArrows(atTop: changes.speed >= 1.5 - 0.001, atBottom: changes.speed <= 0.5 + 0.001))
             }
             if !recording {
                 control(.instruments, "Instruments", action: { open(.instruments) }) {
-                    RoundGlyph(systemImage: "slider.vertical.3", lit: instrumentsChanged)
-                        .overlay(alignment: .topTrailing) { if player.locks.instruments { LockBadge() } }
+                    RoundGlyph(systemImage: "slider.vertical.3", lit: instrumentsChanged, locked: player.locks.instruments)
                 }
             }
         }

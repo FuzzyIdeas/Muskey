@@ -172,21 +172,6 @@ private struct WaitingArc: View {
     }
 }
 
-/// The lock on the TV's Tempo or Instruments while its lock is on, in Lock key's red, at the top right of the control.
-/// The key shows Lock key by turning red itself (`KeyCircleFace`).
-struct LockBadge: View {
-    var body: some View {
-        Image(systemName: "lock.fill")
-            .font(.system(size: 8, weight: .bold))
-            .foregroundStyle(Theme.redText)
-            .frame(width: 18, height: 18)
-            .background(Theme.redTint, in: .circle)
-            .background(Theme.background, in: .circle)
-            .offset(x: 2, y: -2)
-            .accessibilityHidden(true)
-    }
-}
-
 extension View {
     /// A short shake sideways each time `trigger` changes: the control can't go further.
     func shake(_ trigger: Int) -> some View {
@@ -253,9 +238,11 @@ struct TempoValueFace: View {
     let speed: Double
     let bpm: Double?
     var lit = false
+    /// Lock tempo is on: red like the key circle while Lock key is on, with the same stronger red edge.
+    var locked = false
 
     var body: some View {
-        let tone = TempoText.tone(speed)
+        let tone = locked ? Theme.redText : TempoText.tone(speed)
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             if let bpm {
                 Text("\(Int((bpm * speed).rounded()))")
@@ -273,7 +260,15 @@ struct TempoValueFace: View {
         }
         .monospacedDigit()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(lit ? Theme.fill : .clear, in: .rect(cornerRadius: 14, style: .continuous))
+        .background(locked ? Theme.redTint.opacity(0.6) : lit ? Theme.fill : .clear, in: .rect(cornerRadius: 14, style: .continuous))
+        .overlay {
+            if locked {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Theme.redText.opacity(0.7), lineWidth: 1.5)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.snappy(duration: 0.25), value: locked)
     }
 }
 
@@ -441,13 +436,23 @@ struct RoundGlyph: View {
     var lit = false
     /// A honey glyph on no circle, for a state that lasts after the action that lit it, like a shuffled order.
     var tinted = false
+    /// A lock is on: red like the key circle while Lock key is on, with the same stronger red ring.
+    var locked = false
 
     var body: some View {
         Image(systemName: systemImage)
             .font(.system(size: size * 0.86, weight: .medium))
-            .foregroundStyle(lit ? Color(Theme.honeyInk) : tinted ? Theme.honeyText : Theme.ink)
+            .foregroundStyle(locked ? Theme.redText : lit ? Color(Theme.honeyInk) : tinted ? Theme.honeyText : Theme.ink)
             .frame(width: 48, height: 48)
-            .background(Circle().fill(lit ? Color(Theme.honey) : .clear))
+            .background(Circle().fill(locked ? Theme.redTint.opacity(0.6) : lit ? Color(Theme.honey) : .clear))
+            .overlay {
+                if locked {
+                    Circle()
+                        .strokeBorder(Theme.redText.opacity(0.7), lineWidth: 1.5)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.snappy(duration: 0.25), value: locked)
     }
 }
 
