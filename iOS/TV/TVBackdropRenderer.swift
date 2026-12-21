@@ -42,7 +42,13 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
 
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
-    private let loader: MTKTextureLoader
+    private let device: MTLDevice
+    /// The main colours of the cover that shows, which move to the new cover's as the palette does.
+    private var swatches = [SIMD4<Float>](repeating: .zero, count: 6)
+    private var targetSwatches = [SIMD4<Float>](repeating: .zero, count: 6)
+    /// The light's colours over the cover, from its main ones.
+    private var coverLight = [SIMD4<Float>](repeating: SIMD4(repeating: 1), count: 4)
+    private var targetLight = [SIMD4<Float>](repeating: SIMD4(repeating: 1), count: 4)
 
     /// The blurred cover under the light (TVCoverBase), and the one before it, which fades out over `coverLength`
     /// seconds after a song change. A song without a cover fades to the dark base.
@@ -93,11 +99,12 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
         descriptor.colorAttachments[2].pixelFormat = Self.stageFormat
         guard let pipeline = try? device.makeRenderPipelineState(descriptor: descriptor) else { return nil }
         let one = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
+        one.textureType = .type2DArray
         one.usage = .shaderRead
         guard let blank = device.makeTexture(descriptor: one) else { return nil }
         self.queue = queue
         self.pipeline = pipeline
-        self.loader = MTKTextureLoader(device: device)
+        self.device = device
         self.blank = blank
     }
 
@@ -110,21 +117,18 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
             palette = targetPalette
             coloured = true
         }
-        guard let style = coverStyle else { return }
+        guard coverStyle != nil else { return }
         coverRequest += 1
-        let request = coverRequest, palette = targetPalette, loader = loader
+        let request = coverRequest, device = device
         guard let cover = image?.cgImage else {
             show(nil, at: once(first))
             return
         }
         Task.detached(priority: .userInitiated) {
-            let texture = style.picture(of: cover, palette: palette).flatMap {
-                try? loader.newTexture(cgImage: $0, options: [.SRGB: false, .textureUsage: MTLTextureUsage.shaderRead.rawValue,
-                                                             .textureStorageMode: MTLStorageMode.private.rawValue])
-            }
+            let picture = TVCoverBase.picture(of: cover, device: device)
             await MainActor.run { [weak self] in
                 guard let self, request == self.coverRequest else { return }
-                self.show(texture, at: self.once(first))
+                self.show(picture, at: self.once(first))
             }
         }
     }
@@ -132,7 +136,16 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
     private func once(_ first: Bool) -> Bool { first || drawn == 0 }
 
     /// The new blurred cover fades in over the one that shows, or shows at once on the first song.
-    private func show(_ texture: MTLTexture?, at once: Bool) {
+    private func show(_ picture: TVCoverBase.Picture?, at once: Bool) {
+        let texture = picture?.texture
+        if let picture {
+            targetSwatches = picture.swatches
+            targetLight = TVBackdropPalette.light(of: picture.swatches)
+        }
+        if once || still || coverNow == nil {
+            swatches = targetSwatches
+            coverLight = targetLight
+        }
         if once || still {
             coverBefore = texture
             coverNow = texture
@@ -189,15 +202,20 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         // The first frame and every frame with Reduce Motion show the colours as they are.
         let follow = drawn == 0 || still ? 1 : 1 - exp(-dt / Self.ease)
+        // Over a cover, the light has the cover's colours.
+        let overCover = coverNow != nil || coverBefore != nil && coverFade < 1
+        let lights = overCover ? coverLight : palette.colours
+        let look = coverStyle ?? TVCoverBase()
         var u = Uniforms(
             res: SIMD2(Float(size.width), Float(size.height)), time: time, gain: gain,
             levels: light.value,
-            c0: palette.colours[0], c1: palette.colours[1], c2: palette.colours[2], c3: palette.colours[3],
+            c0: lights[0], c1: lights[1], c2: lights[2], c3: lights[3],
             bg: palette.base, rec: SIMD4(record, 0), effect: Int32(effect),
             phase: Float(historyClock / Self.historyStep),
             previous: Int32(previous), fade: fade, follow: follow, frost: frost,
             coverFade: coverFade, coverHas: SIMD2(coverBefore == nil ? 0 : 1, coverNow == nil ? 0 : 1),
-            coverLook: SIMD4(coverStyle?.halo ?? 0, coverStyle?.light ?? 1, coverStyle?.drift ?? 0, coverStyle?.motion.rawValue ?? 0)
+            coverLook: SIMD4(look.blur, look.light, look.movement, look.brightness), coverTone: SIMD4(look.colour, 0, 0, 0),
+            s0: swatches[0], s1: swatches[1], s2: swatches[2], s3: swatches[3], s4: swatches[4], s5: swatches[5]
         )
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
@@ -225,6 +243,8 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
         fade = min(1, fade + dt / Self.fadeLength)
         coverFade = still ? 1 : min(1, coverFade + dt / Self.coverLength)
         for k in 0 ..< 4 { palette.colours[k] += (targetPalette.colours[k] - palette.colours[k]) * blend }
+        for k in 0 ..< 4 { coverLight[k] += (targetLight[k] - coverLight[k]) * blend }
+        for k in 0 ..< 6 { swatches[k] += (targetSwatches[k] - swatches[k]) * blend }
         palette.base += (targetPalette.base - palette.base) * blend
         speed += ((frame.playing ? 1 : 0.45) - speed) * min(1, dt * 1.5)
         time += dt * speed * pace
@@ -261,6 +281,8 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
         var coverFade: Float
         var coverHas: SIMD2<Float>
         var coverLook: SIMD4<Float>
+        var coverTone: SIMD4<Float>
+        var s0, s1, s2, s3, s4, s5: SIMD4<Float>
     }
 }
 

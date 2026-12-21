@@ -24,7 +24,9 @@ struct BackdropUniforms {
     float frost;     // how frosted the backdrop is behind the enlarged lyrics, from 0 to 1
     float coverFade; // how far the new blurred cover has faded in over the one before, from 0 to 1
     float2 coverHas; // 1 where the cover before and the new cover exist, 0 where the dark base takes their place
-    float4 coverLook; // the disc's width in record radii (0 fills the screen), the light's strength, the drift, the motion
+    float4 coverLook; // the cover's blur, the light's strength, the movement and the brightness, each 1 as designed
+    float4 coverTone; // the strength of the cover's colours, then nothing
+    float4 swatch[6]; // the cover's main colours in OKLab, each with its share of the cover, the most telling first
 };
 
 struct BackdropOut {
@@ -246,105 +248,192 @@ inline float3 look(Ctx c, float2 p, int effect) {
     }
 }
 
-// The blurred cover at a point of its picture, mixed from the cover before and the new one while they cross-fade.
-inline float3 coverAt(constant BackdropUniforms &u, texture2d<float> before, texture2d<float> now, float2 cuv) {
-    constexpr sampler s(filter::linear, address::clamp_to_edge);
-    float3 b0 = u.coverHas.x > 0.5 ? before.sample(s, cuv).rgb : u.bg.rgb;
-    float3 b1 = u.coverHas.y > 0.5 ? now.sample(s, cuv).rgb : u.bg.rgb;
+inline float3 toLab(float3 srgb) {
+    float3 c = mix(srgb / 12.92, pow((srgb + 0.055) / 1.055, float3(2.4)), step(0.04045, srgb));
+    float3 lms = float3(dot(c, float3(0.4122214708, 0.5363325363, 0.0514459929)),
+                        dot(c, float3(0.2119034982, 0.6806995451, 0.1073969566)),
+                        dot(c, float3(0.0883024619, 0.2817188376, 0.6299787005)));
+    lms = pow(max(lms, 0.0), float3(1.0 / 3.0));
+    return float3(dot(lms, float3(0.2104542553, 0.7936177850, -0.0040720468)),
+                  dot(lms, float3(1.9779984951, -2.4285922050, 0.4505937099)),
+                  dot(lms, float3(0.0259040371, 0.7827717662, -0.8086757660)));
+}
+
+// A colour that sRGB can't show moves toward the grey of its lightness until it fits, which keeps its hue: cut off
+// channel by channel, a dark blue turns violet.
+inline float3 toSRGB(float3 lab) {
+    float3 lms = float3(lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z,
+                        lab.x - 0.1055613458 * lab.y - 0.0638541728 * lab.z,
+                        lab.x - 0.0894841775 * lab.y - 1.2914855480 * lab.z);
+    lms = lms * lms * lms;
+    float3 c = float3(dot(lms, float3(4.0767416621, -3.3077115913, 0.2309699292)),
+                      dot(lms, float3(-1.2684380046, 2.6097574011, -0.3413193965)),
+                      dot(lms, float3(-0.0041960863, -0.7034186147, 1.7076147010)));
+    float grey = clamp(lab.x * lab.x * lab.x, 0.0, 1.0);
+    float low = min(c.x, min(c.y, c.z)), high = max(c.x, max(c.y, c.z));
+    float fit = 1.0;
+    if (low < 0.0) fit = min(fit, grey / max(grey - low, 1e-5));
+    if (high > 1.0) fit = min(fit, (1.0 - grey) / max(high - grey, 1e-5));
+    c = clamp(mix(float3(grey), c, fit), 0.0, 1.0);
+    return mix(c * 12.92, 1.055 * pow(c, float3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+
+inline float3 coverTexel(texture2d_array<float> cover, float2 cuv, int slice) {
+    constexpr sampler s(filter::linear, address::mirrored_repeat);
+    return cover.sample(s, cuv, uint(slice)).rgb;
+}
+
+// The cover's colour in OKLab at a point of its picture, mixed from the cover before and the new one while they
+// cross-fade. The picture comes in three strengths of blur, and `blur` from 0 to 1 picks between them.
+inline float3 coverAt(constant BackdropUniforms &u, texture2d_array<float> before, texture2d_array<float> now, float2 cuv, float blur) {
+    float b = clamp(blur * u.coverLook.x, 0.0, 1.0) * 2.0;
+    int slice = min(int(b), 1);
+    float f = b - float(slice);
+    float3 b0 = toLab(u.bg.rgb), b1 = b0;
+    if (u.coverHas.x > 0.5 && u.coverFade < 1.0) b0 = mix(coverTexel(before, cuv, slice), coverTexel(before, cuv, slice + 1), f);
+    if (u.coverHas.y > 0.5) b1 = mix(coverTexel(now, cuv, slice), coverTexel(now, cuv, slice + 1), f);
     return mix(b0, b1, sm(0.0, 1.0, u.coverFade));
 }
 
-// Soft blobs in the cover's colours, each taking its colour from another part of the cover. The weights are shared out
-// between the blobs, so they melt into each other like a gradient with no edges.
-inline float3 coverBlobs(constant BackdropUniforms &u, texture2d<float> before, texture2d<float> now, float2 p, float t) {
-    float3 sum = 0.0;
+// Slow waves bend the picture, and it breathes in and out by a few percent.
+inline float2 adrift(float2 cuv, float t, float amount) {
+    float2 w = float2(sin(cuv.y * 3.1 + t * 1.3) + sin(cuv.y * 1.7 - t * 0.9 + 1.2),
+                      sin(cuv.x * 2.7 - t * 1.1 + 2.3) + sin(cuv.x * 1.3 + t * 0.7)) * 0.5;
+    return 0.5 + (cuv - 0.5) * (1.0 - amount * 0.05 * (0.5 + 0.5 * sin(t * 0.8))) + w * 0.04 * amount;
+}
+
+// The cover's main colours as soft blobs that wander over the screen, each as big as its share of the cover. The
+// weights fall off slowly, so the blobs melt into each other and never show an edge.
+inline float3 coverBlobs(constant BackdropUniforms &u, float2 p, float t) {
+    float3 sum = float3(0.0);
     float total = 0.0;
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 9; i++) {
         float fi = float(i);
-        float2 centre = float2(sin(t * (0.7 + 0.13 * fi) + fi * 2.1) * 0.75, cos(t * (0.5 + 0.11 * fi) + fi * 1.7) * 0.42);
-        float2 from = 0.5 + float2(sin(t * 0.37 + fi * 1.9), cos(t * 0.29 + fi * 2.6)) * 0.42;
-        float radius = 0.26 + 0.08 * sin(t * 0.9 + fi * 1.3);
+        float4 colour = u.swatch[i % 6];
+        float2 centre = float2(sin(t * (0.7 + 0.09 * fi) + fi * 2.4) * 0.8, cos(t * (0.5 + 0.08 * fi) + fi * 1.7) * 0.44);
+        float radius = (0.12 + 0.3 * sqrt(colour.w)) * (1.0 + 0.15 * sin(t * 0.9 + fi * 1.3));
         float2 d = p - centre;
-        float w = exp(-dot(d, d) / (radius * radius)) + 1e-4;
-        sum += coverAt(u, before, now, from) * w;
+        float w = 1.0 / (1.0 + dot(d, d) / (radius * radius) * 2.0);
+        w = w * w * w * radius;
+        sum += colour.rgb * w;
         total += w;
     }
     return sum / total;
 }
 
-// Blobs with soft edges that rise and sink slowly over the darker cover, like wax in a lamp.
-inline float3 coverLava(constant BackdropUniforms &u, texture2d<float> before, texture2d<float> now, float2 p, float2 cuv, float t) {
-    float field = 0.0;
-    float3 sum = 0.0;
-    for (int i = 0; i < 6; i++) {
-        float fi = float(i);
-        float2 centre = float2(sin(t * (0.31 + 0.07 * fi) + fi * 2.4) * 0.62, sin(t * (0.53 + 0.09 * fi) + fi * 1.1) * 0.32);
-        float radius = 0.17 + 0.07 * fract(fi * 0.618) + 0.03 * sin(t * 1.1 + fi);
-        float2 d = p - centre;
-        float k = radius * radius / max(dot(d, d), 1e-4);
-        float angle = fi * 1.0472;
-        sum += coverAt(u, before, now, 0.5 + float2(cos(angle), sin(angle)) * 0.38) * k;
-        field += k;
-    }
-    float3 wax = sum / field;
-    float3 under = coverAt(u, before, now, cuv) * 0.5;
-    return mix(under, wax * 1.25, sm(0.55, 1.7, field));
+// A colour of the cover at another lightness, as the same paint in shade or in light. Its chroma falls with its
+// lightness, as in a dim room: with the chroma kept, a dark red turns to blood and a dark blue to ultraviolet. A yellow
+// in shade turns toward amber, since a darker yellow of the same hue is olive. A pale colour loses less, so cream stays
+// warm instead of going grey.
+inline float3 atLightness(constant BackdropUniforms &u, float3 lab, float l) {
+    float c = length(lab.yz), h = c > 1e-4 ? atan2(lab.z, lab.y) : 0.0;
+    float shade = clamp((lab.x - l) / 0.5, 0.0, 1.0);
+    h -= sm(0.9, 1.5, h) * sm(2.3, 1.8, h) * shade * 0.24;
+    float dimmed = pow(clamp(l / max(lab.x, 0.02), 0.0, 1.0), mix(0.15, 0.55, sm(0.03, 0.12, c)));
+    c = min(c * dimmed * (1.12 + 0.75 * shade * sm(0.11, 0.03, c)), 0.2) * u.coverTone.x;
+    return float3(l, c * cos(h), c * sin(h));
 }
 
-// The blurred cover under the light (TVCoverBase), or the dark base where there is none. It moves over half a minute and
-// more, much slower than any look, so the screen never sits still and never competes with the record. The mode in
-// `coverLook.w` picks how: 0 bends it with slow waves, 1 lets it flow like a liquid, 2 melts its colours into soft
-// blobs, 3 lets blobs with soft edges rise and sink over it, 4 turns it slowly around the record.
-inline float3 base(BackdropOut in, constant BackdropUniforms &u, texture2d<float> before, texture2d<float> now) {
-    if (u.coverHas.x < 0.5 && u.coverHas.y < 0.5) return u.bg.rgb;
-    float t = u.time * 0.035, drift = u.coverLook.z;
-    int mode = int(u.coverLook.w + 0.5);
-    float2 p = float2((in.uv.x - 0.5) * u.res.x / u.res.y, in.uv.y - 0.5);
-    float2 cuv;
-    float weight = 1.0;
-    if (u.coverLook.x > 0.0) {
-        float2 q = (p - u.rec.xy) / (u.rec.z * u.coverLook.x);
-        weight = sm(1.0, 0.35, length(q));
-        cuv = float2(q.x, -q.y) * 0.5 + 0.5;
-    } else {
-        cuv = float2(in.uv.x, 1.0 - in.uv.y);
-    }
-    float3 picture;
-    if (mode == 1) {
-        // Two layers of noise push the picture around, the second one pushed by the first, so it flows like a liquid.
-        float2 q = cuv * 2.2;
+// The cover in the dark room, lit by the look. Each look treats the cover in the way that suits its shapes, because one
+// treatment fits none of them: thin strings need a calm, dark ground, dots want detail to show, and a horizon wants
+// something to reflect. `ground` is the cover where little light falls, `lit` is what the light shows, `dim` is how
+// dark the ground gets, `tint` is how much of the light's colour (one of the cover's main ones) covers what is under
+// it, and `boost` is the strength of the light.
+//
+// A bright cover makes a brighter room, and a black one stays black.
+inline float3 coverRoom(Ctx c, constant BackdropUniforms &u, texture2d_array<float> before, texture2d_array<float> now, float2 p, int effect) {
+    float3 light = look(c, p, effect);
+    float move = u.coverLook.z, t = u.time * 0.035 * move, T = u.time;
+    float2 cuv = float2(c.uv.x, 1.0 - c.uv.y), way = adrift(cuv, t, move);
+    float3 ground, lit;
+    float dim = 0.85, tint = 0.2, boost = 1.0;
+    if (effect == 1) {
+        // Aurora ribbon: a calm sky, and ribbons in the cover's main colours.
+        ground = coverAt(u, before, now, way, 0.95);
+        lit = coverAt(u, before, now, way + float2(0.0, 0.08 * sin(p.x * 1.3 + t)), 0.6);
+        dim = 0.85; tint = 0.5;
+    } else if (effect == 2) {
+        // Waveform from the record: the wave is a window on a closer and clearer picture of the cover.
+        ground = coverAt(u, before, now, way, 1.0);
+        lit = coverAt(u, before, now, 0.5 + (way - 0.5) * 0.8, 0.5);
+        dim = 0.74; tint = 0.12; boost = 1.15;
+    } else if (effect == 3) {
+        // Bass, mids and highs: the cover is drawn out sideways into layers, and each band has its main colour.
+        float2 q = float2(0.5 + (way.x - 0.5) * 0.28, way.y + 0.05 * sin(p.x * 1.4 + t * 1.7) + 0.025 * sin(p.x * 3.1 - t * 1.1));
+        ground = coverAt(u, before, now, q, 0.6);
+        lit = ground;
+        dim = 0.86; tint = 0.7;
+    } else if (effect == 4) {
+        // Liquid colour: the cover flows, and its main colours wander through it as blobs.
+        float2 q = cuv * 1.8;
         float2 warp = float2(noise(q + float2(t * 0.9, t * 0.4)), noise(q + float2(5.2 - t * 0.5, 1.3 + t * 0.7))) - 0.5;
-        float2 warp2 = float2(noise(q * 1.9 + warp * 2.0 + t * 0.3), noise(q * 1.9 + warp * 2.0 + 3.7 - t * 0.25)) - 0.5;
-        picture = coverAt(u, before, now, cuv + (warp * 0.4 + warp2 * 0.25) * drift);
-    } else if (mode == 2) {
-        picture = coverBlobs(u, before, now, p, t * drift);
-    } else if (mode == 3) {
-        picture = coverLava(u, before, now, p, cuv, t * drift);
-    } else if (mode == 4) {
-        // Turns around the record, a little faster near it, and breathes in and out.
-        float2 q = p - u.rec.xy;
-        float r = length(q);
-        float a = atan2(q.y, q.x) + drift * (t * 0.6 + 0.5 * sin(t * 0.6) * exp(-r * 1.5));
-        float2 turned = u.rec.xy + float2(cos(a), sin(a)) * r * (1.0 + 0.04 * sin(t * 0.8));
-        picture = coverAt(u, before, now, float2(turned.x * u.res.y / u.res.x + 0.5, 0.5 - turned.y));
+        ground = mix(coverAt(u, before, now, way + warp * 0.35 * move, 0.7), coverBlobs(u, p, t * 1.6), 0.55);
+        lit = ground;
+        dim = 0.95; tint = 0.0; boost = 0.9;
+    } else if (effect == 5) {
+        // Silk: the cover is printed on the cloth, so the folds bend it.
+        float2 q = float2(p.x * 1.6, (p.y - u.rec.y) * 3.4);
+        float2 fold = float2(noise(q + float2(T * 0.04, 0.0)), noise(q * 1.3 + float2(5.2, 1.3 - T * 0.03))) - 0.5;
+        ground = coverAt(u, before, now, way, 0.85);
+        lit = coverAt(u, before, now, way + fold * float2(0.3, 0.22), 0.4);
+        dim = 0.82; tint = 0.12; boost = 1.5;
+    } else if (effect == 6) {
+        // Horizon: the cover stands on the horizon as the sky, and lies under it as its reflection in water.
+        float hy = u.rec.y - u.rec.z * 0.4;
+        float up = p.y > hy ? (p.y - hy) / (0.5 - hy) : (hy - p.y) / (hy + 0.5) * 0.85;
+        float wob = p.y > hy ? 0.0 : (0.012 * sin(p.y * 46.0 + T * 0.9) + 0.02 * sin(p.y * 17.0 - T * 0.5 + p.x * 2.0)) * (0.4 + up);
+        ground = coverAt(u, before, now, float2(way.x + wob, 0.97 - 0.94 * up), 0.56);
+        lit = ground;
+        dim = p.y > hy ? 0.95 : 0.72 - 0.2 * up; tint = 0.15; boost = 0.8;
+    } else if (effect == 8) {
+        // Ripples: the rings bend the cover, as rings on water bend what lies under it.
+        float2 d = p - u.rec.xy;
+        float r = max(length(d) - u.rec.z, 0.0), a = atan2(d.y, d.x);
+        float rw = r + 0.012 * sin(a * 5.0 + T * 0.3) + 0.008 * sin(a * 3.0 - T * 0.2);
+        float2 out = d / max(length(d), 1e-3) * float2(u.res.y / u.res.x, -1.0);
+        float2 bent = way + out * 0.032 * sin((rw - T * 0.086) * 52.0) * sm(1.2, 0.0, r) * (0.4 + u.levels.w);
+        ground = coverAt(u, before, now, bent, 0.62);
+        lit = ground;
+        dim = 0.85; tint = 0.1; boost = 0.75;
+    } else if (effect == 9) {
+        // Dot field: the cover printed in dots, each dot in the colour that the cover has there, over a dark ground.
+        float cell = 0.032;
+        float2 at = (floor(p / cell) + 0.5) * cell;
+        ground = coverAt(u, before, now, way, 1.0);
+        lit = coverAt(u, before, now, float2(at.x / aspect(c) + 0.5, 0.5 - at.y), 0.22);
+        dim = 0.62; tint = 0.0; boost = 2.2;
     } else {
-        // Slow waves bend the picture, and the picture breathes in and out by a few percent.
-        float2 w = float2(sin(cuv.y * 3.1 + t * 1.3) + sin(cuv.y * 1.7 - t * 0.9 + 1.2),
-                          sin(cuv.x * 2.7 - t * 1.1 + 2.3) + sin(cuv.x * 1.3 + t * 0.7)) * 0.5;
-        float breathe = 1.0 - drift * 0.05 * (0.5 + 0.5 * sin(t * 0.8));
-        picture = coverAt(u, before, now, 0.5 + (cuv - 0.5) * breathe + w * 0.035 * drift);
+        // Glow strings: a dark, even ground, and each string in one of the cover's main colours.
+        ground = coverAt(u, before, now, way, 1.0);
+        lit = ground;
+        dim = 0.7; tint = 0.8; boost = 1.7;
     }
-    return mix(u.bg.rgb, picture, weight);
+    float most = max(light.x, max(light.y, light.z));
+    if (tint > 0.0 && most > 1e-4) lit = mix(lit, toLab(clamp(light / most, 0.0, 1.0)), tint);
+    float k = (1.0 - exp(-most * boost * u.gain * u.coverLook.y * 1.2)) * 0.9;
+    // Black print on a cover stays dark where the light falls on it, and white shines.
+    float low = min((0.07 + 0.56 * ground.x) * dim * u.coverLook.w, 0.66);
+    float high = min((0.34 + 0.48 * lit.x) * (0.6 + 0.4 * u.coverLook.w), 0.88);
+    float3 col = mix(atLightness(u, ground, low), atLightness(u, lit, max(high, low)), k);
+    col.x *= mix(0.7, 1.0, sm(1.3, 0.25, length(p * float2(0.82, 1.15))));
+    return col;
 }
 
-inline float3 colour(BackdropOut in, constant BackdropUniforms &u, constant uchar4 *history, float3 under) {
+inline float3 colour(BackdropOut in, constant BackdropUniforms &u, constant uchar4 *history,
+                     texture2d_array<float> before, texture2d_array<float> now) {
     Ctx c = { u, history, in.uv };
     float2 p = float2((in.uv.x - 0.5) * aspect(c), in.uv.y - 0.5);
-    float3 light = look(c, p, u.effect);
     // A song with another look blends into it: both looks are drawn until the old one has faded out.
-    if (u.fade < 1.0) light = mix(look(c, p, u.previous), light, sm(0.0, 1.0, u.fade));
+    float shown = sm(0.0, 1.0, u.fade);
+    if (u.coverHas.x > 0.5 || u.coverHas.y > 0.5) {
+        float3 room = coverRoom(c, u, before, now, p, u.effect);
+        if (u.fade < 1.0) room = mix(coverRoom(c, u, before, now, p, u.previous), room, shown);
+        return toSRGB(room);
+    }
+    float3 light = look(c, p, u.effect);
+    if (u.fade < 1.0) light = mix(look(c, p, u.previous), light, shown);
     // Light adds up on the dark base and rolls off softly instead of clipping, then the corners darken a little.
-    float3 col = 1.0 - exp(-(under + light * u.gain * u.coverLook.y) * 1.3);
+    float3 col = 1.0 - exp(-(u.bg.rgb + light * u.gain) * 1.3);
     return col * mix(0.5, 1.0, sm(1.3, 0.25, length(p * float2(0.82, 1.15))));
 }
 
@@ -367,10 +456,10 @@ inline float3 dither(float2 position, constant BackdropUniforms &u) {
 fragment float4 backdropFragment(BackdropOut in [[stage_in]],
                                  constant BackdropUniforms &u [[buffer(0)]],
                                  constant uchar4 *history [[buffer(1)]],
-                                 texture2d<float> coverBefore [[texture(2)]],
-                                 texture2d<float> coverNow [[texture(3)]]) {
+                                 texture2d_array<float> coverBefore [[texture(2)]],
+                                 texture2d_array<float> coverNow [[texture(3)]]) {
     using namespace backdrop;
-    return float4(veil(colour(in, u, history, base(in, u, coverBefore, coverNow)), u.frost) + dither(in.position.xy, u), 1.0);
+    return float4(veil(colour(in, u, history, coverBefore, coverNow), u.frost) + dither(in.position.xy, u), 1.0);
 }
 
 struct SmoothOut {
@@ -388,10 +477,10 @@ fragment SmoothOut backdropSmoothFragment(BackdropOut in [[stage_in]],
                                           constant uchar4 *history [[buffer(1)]],
                                           texture2d<float, access::read> near [[texture(0)]],
                                           texture2d<float, access::read> far [[texture(1)]],
-                                          texture2d<float> coverBefore [[texture(2)]],
-                                          texture2d<float> coverNow [[texture(3)]]) {
+                                          texture2d_array<float> coverBefore [[texture(2)]],
+                                          texture2d_array<float> coverNow [[texture(3)]]) {
     using namespace backdrop;
-    float3 col = colour(in, u, history, base(in, u, coverBefore, coverNow));
+    float3 col = colour(in, u, history, coverBefore, coverNow);
     uint2 px = uint2(in.position.xy);
     // The stages hold nothing on the first frame, and a new texture can start out as NaN, which would stay in every
     // frame after it and leave only the green of the looks on screen. The first frame, and every frame with Reduce

@@ -116,6 +116,37 @@ struct TVBackdropPalette {
         return centres.indices.filter { counts[$0] > 0 }.map { Cluster(lab: centres[$0], count: Float(counts[$0])) }
     }
 
+    /// The colours of a look's light over the cover: the cover's three most telling colours that shine, brought up to the
+    /// lightness of a lamp, and its main one again. A black and white cover gives greys.
+    static func light(of swatches: [SIMD4<Float>]) -> [SIMD4<Float>] {
+        var picked: [LCh] = []
+        for swatch in swatches where swatch.x > 0.25 || picked.isEmpty {
+            let colour = LCh(lab: SIMD3(swatch.x, swatch.y, swatch.z))
+            let shown = LCh(l: min(0.86, max(0.62, colour.l)), c: colour.c, h: colour.h)
+            if !picked.contains(where: { simd_length($0.lab - shown.lab) < 0.06 }) { picked.append(shown) }
+        }
+        return [0, 1, 2, 0].map { SIMD4(picked[$0 % picked.count].srgb, 1) }
+    }
+
+    /// The six colours that a cover is remembered by, as OKLab with each one's share of the cover, the most telling
+    /// first. A vivid colour counts more than its area, and close shades count as one colour.
+    static func swatches(_ pixels: [SIMD3<Float>]) -> [SIMD4<Float>] {
+        var merged: [Cluster] = []
+        for cluster in clusters(pixels).sorted(by: { $0.count > $1.count }) {
+            if let i = merged.firstIndex(where: { simd_length(($0.lab - cluster.lab) * SIMD3(1, 2, 2)) < 0.13 }) {
+                let count = merged[i].count + cluster.count
+                merged[i].lab = (merged[i].lab * merged[i].count + cluster.lab * cluster.count) / count
+                merged[i].count = count
+            } else {
+                merged.append(cluster)
+            }
+        }
+        let total = Float(pixels.count)
+        func weight(_ c: Cluster) -> Float { (c.count / total).squareRoot() * (0.35 + 5 * c.lch.c) }
+        let best = merged.sorted { weight($0) > weight($1) }.prefix(6).map { SIMD4($0.lab, $0.count / total) }
+        return (0 ..< 6).map { best[$0 % best.count] }
+    }
+
     private init(clusters: [Cluster], pixels: Float) {
         // A colour's area takes in its lighter and darker shades, since k-means splits a big field of one colour into
         // several clusters, and each part alone would count as a smaller area than the field is.
