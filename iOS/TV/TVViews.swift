@@ -174,6 +174,11 @@ struct TVNowPlaying: View {
                         .focusEffectDisabled()
                     if !wide {
                         ZStack {
+                            // The room of one title and one artist line, whatever shows in it, so the record and the
+                            // title never move when a song changes: they dropped for a moment while the names changed.
+                            SongNames(title: " ", artist: " ", titleFont: Theme.font(56, .heavy), artistFont: Theme.font(34, .semibold),
+                                      tracking: -0.56, spacing: 6)
+                                .hidden()
                             // The titles go with their records: the next song's title comes in with its record as the
                             // title that plays leaves with its own.
                             ForEach([-1, 1], id: \.self) { side in
@@ -191,8 +196,13 @@ struct TVNowPlaying: View {
                         }
                         .frame(width: Self.waveWidth)
                         .padding(.top, 26)
-                        TVStatusLine()
-                            .padding(.top, 12)
+                        // Its room is kept while nothing shows in it, so "Loading" or "Paused" never moves the record
+                        // and the title.
+                        ZStack {
+                            Text(verbatim: " ").font(Theme.font(30, .semibold)).hidden()
+                            TVStatusLine()
+                        }
+                        .padding(.top, 12)
                     }
                 }
                 // Room between the title and the glass of the controls, which would bend the title's edge.
@@ -200,6 +210,9 @@ struct TVNowPlaying: View {
             }
             TVControlStrip(remote: remote, focus: $focus, open: openSection, names: wide ? AnyView(songNames(large: false)) : nil)
                 .environment(\.tvFocusLocked, tracks)
+                // The new song's key and tempo show at once. Under the fade of a new song, their digits rolled and the
+                // row looked unsettled until they stopped.
+                .transaction(value: player.song?.entry) { $0.animation = nil }
                 .padding(.bottom, wide ? 28 : 48)
             TVWaveform(focused: focus == .waveform, thin: wide)
                 .frame(width: wide ? Self.wideLyrics.width : Self.waveWidth)
