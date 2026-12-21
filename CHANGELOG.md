@@ -1,3 +1,24 @@
+# 2.4.0
+
+**[Download Muskey 2.4.0 →](https://files.lowtechguys.com/releases/Muskey-2.4.0.dmg)**
+## Features
+
+- **Apple TV pairing** in Settings > Remote and in the web remote
+- **Chords** over the lyrics, with a capo
+- **Swipe up** on the HUD's record for the queue or the album
+- **Top shelf and hidden albums** shared with the iPhone, iPad and Apple TV
+
+## Fixes
+
+- Fix slow songs showing twice their tempo
+- Fix synced YouTube playlists stopping at 200 songs
+
+## Improvements
+
+- Songs on the back of a cover show their length and tempo
+- Key down, the key and Key up under the title in the web remote
+- Reasons for the unavailable songs of a pasted playlist in the web remote
+
 # 2.3.0
 
 **[Download Muskey 2.3.0 →](https://files.lowtechguys.com/releases/Muskey-2.3.0.dmg)**
