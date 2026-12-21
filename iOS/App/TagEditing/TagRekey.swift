@@ -111,11 +111,13 @@ enum TagRekey {
                 if let time = times.removeValue(forKey: old), times[new] == nil { times[new] = time }
             }
             if times != library.albumPlayTimes { library.albumPlayTimes = times }
-            var shelf = library.topShelf
-            for (old, new) in albums {
-                if let time = shelf.removeValue(forKey: old), shelf[new] == nil { shelf[new] = time }
+            // The album's place on the top shelf or among the hidden albums goes with it, and the Mac gets both ids.
+            var marks = library.shelfMarks
+            for (old, new) in albums { marks.carry(from: old, to: new) }
+            if marks != library.shelfMarks {
+                library.shelfMarks = marks
+                library.shelfMarked?()
             }
-            if shelf != library.topShelf { library.topShelf = shelf }
             var hints = library.trackHints
             for (old, new) in albums { if let hint = hints.removeValue(forKey: old), hints[new] == nil { hints[new] = hint } }
             if hints != library.trackHints { library.trackHints = hints }

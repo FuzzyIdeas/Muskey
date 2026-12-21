@@ -203,9 +203,18 @@ struct LibraryArtist: Identifiable, Equatable {
     private var playlistAlbums: [MacAlbum] = []
     /// When each hidden album was hidden, by its id.
     private var hiddenIDs = HiddenAlbums.all
-    /// Hidden albums whose songs a tag edit moved, by the path of a song after the edit, with when the album was hidden
-    /// and its id before the edit. The album that holds that song after the next read is hidden in its place.
-    private var hiddenMoves: [String: (time: Double, id: String)] = [:]
+    /// When each album of the top shelf was put there, by its id, from the lists that the iPhones, iPads and Apple TVs
+    /// share (`AlbumMarks`).
+    private var topIDs = AlbumMarks.marks.topTimes
+    /// The albums at the start of Albums that stand on the top shelf, behind the soft stop before the first album.
+    @Published private(set) var shelfCount = 0
+    /// Albums on the top shelf or hidden whose songs a tag edit moved, by the path of a song after the edit, with the
+    /// album's id before the edit. The album that holds that song after the next read takes its place on the shelf or
+    /// among the hidden albums.
+    private var markMoves: [String: String] = [:]
+    /// An album put on the top shelf, taken off it or shown again, which the riffle brings to the front where it went.
+    private var revealingID: String?
+    private var marksObserver: NSObjectProtocol?
     /// The albums of the riffle: every album in the order picked, or the albums of the artist picked.
     @Published private(set) var shown: [MacAlbum] = []
     @Published private(set) var artists: [LibraryArtist] = []
@@ -350,7 +359,7 @@ struct LibraryArtist: Identifiable, Equatable {
             let done = note.object as? [TagEdit.Done] ?? []
             let moved = done.first?.to
             MainActor.assumeIsolated {
-                self?.keepHidden(done)
+                self?.keepMarks(done)
                 guard let self, self.isOpen else { return }
                 if let moved, self.view.albums { self.revealing = moved.standardizedFileURL.path }
                 self.log("albums: read again after a tag edit")
@@ -362,6 +371,14 @@ struct LibraryArtist: Identifiable, Equatable {
             MainActor.assumeIsolated {
                 guard let self, self.isOpen else { return }
                 self.readRecordings()
+            }
+        }
+        // An iPhone, an iPad or an Apple TV put an album on the top shelf, took one off, hid one or showed one again.
+        marksObserver = NotificationCenter.default.addObserver(forName: AlbumMarks.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.log("albums: the top shelf or the hidden albums changed on another device")
+                self.marksChanged()
             }
         }
         flow.onFront = { [weak self] front in self?.frontChanged(front) }
@@ -567,7 +584,7 @@ struct LibraryArtist: Identifiable, Equatable {
         guard changed || grouped != allAlbums else { return }
         allAlbums = grouped
         playlistAlbums = MacPlaylistSongs.playlists(grouped)
-        moveHidden()
+        moveMarks()
         // The genres of new artists, for the Smart order's albums like the music played lately.
         if changed {
             let artists = grouped.filter { !$0.untagged }.map(\.artist)
@@ -602,13 +619,16 @@ struct LibraryArtist: Identifiable, Equatable {
     }
 
     /// Hide Album and Unhide Album on a sleeve. An album shown again comes to the front of Albums when it was the last
-    /// one in Hidden, and Hidden stays open on the next hidden album otherwise.
+    /// one in Hidden, and Hidden stays open on the next hidden album otherwise. In Albums, an album shown again comes
+    /// into view where it went.
     func setHidden(_ album: MacAlbum, _ hidden: Bool) {
-        HiddenAlbums.set(album.id, hidden: hidden)
+        HiddenAlbums.set(album.id, hidden: hidden, title: album.title, artist: album.artist)
         hiddenIDs = HiddenAlbums.all
         log("albums: \(album.title) \(hidden ? "hidden" : "shown again")")
         if !hidden, !allAlbums.contains(where: { hiddenIDs[$0.id] != nil }) {
             revealing = album.songs.first?.url.standardizedFileURL.path
+        } else if !hidden, view == .albums {
+            revealingID = album.id
         }
         splitHidden(unhid: !hidden)
     }
@@ -616,28 +636,56 @@ struct LibraryArtist: Identifiable, Equatable {
     /// The album hides an album of the music folders on this Mac.
     func isHidden(_ album: MacAlbum) -> Bool { hiddenIDs[album.id] != nil }
 
-    /// A tag edit can give a hidden album another id, by its title or its artist, so the album that holds its songs
-    /// after the edit is hidden in its place once the albums are read again.
-    private func keepHidden(_ done: [TagEdit.Done]) {
-        guard !hiddenIDs.isEmpty else { return }
+    /// Add to Top Shelf and Remove from Top Shelf on a sleeve: the album stands before the first album of Albums, newest
+    /// next to the albums, or goes back among them, and the riffle brings it into view where it went.
+    func setShelved(_ album: MacAlbum, _ on: Bool) {
+        guard isShelved(album) != on else { return }
+        AlbumMarks.change { $0.setTop(album.id, on, title: album.title, artist: album.artist) }
+        topIDs = AlbumMarks.marks.topTimes
+        log("albums: \(album.title) \(on ? "put on" : "taken off") the top shelf")
+        if view == .albums { revealingID = album.id }
+        arrange(switching: false)
+    }
+
+    /// The album stands on the top shelf of Albums.
+    func isShelved(_ album: MacAlbum) -> Bool { topIDs[album.id] != nil }
+
+    /// Another device changed the top shelf or the hidden albums: the views show them as they are now.
+    func marksChanged() {
+        let marks = AlbumMarks.marks
+        let (top, hidden) = (marks.topTimes, marks.hiddenTimes)
+        guard top != topIDs || hidden != hiddenIDs else { return }
+        let unhid = hiddenIDs.keys.contains { hidden[$0] == nil }
+        topIDs = top
+        hiddenIDs = hidden
+        splitHidden(unhid: unhid)
+    }
+
+    /// A tag edit can give an album on the top shelf or a hidden album another id, by its title or its artist, so the
+    /// album that holds its songs after the edit takes its place once the albums are read again.
+    private func keepMarks(_ done: [TagEdit.Done]) {
+        guard !hiddenIDs.isEmpty || !topIDs.isEmpty else { return }
         for edit in done {
             let from = edit.from.standardizedFileURL.path
-            guard let album = hiddenAlbums.first(where: { Self.holds($0, from) }), let time = hiddenIDs[album.id] else { continue }
-            hiddenMoves[edit.to.standardizedFileURL.path] = (time, album.id)
+            guard let album = allAlbums.first(where: { Self.holds($0, from) }), hiddenIDs[album.id] != nil || topIDs[album.id] != nil
+            else { continue }
+            markMoves[edit.to.standardizedFileURL.path] = album.id
         }
     }
 
-    private func moveHidden() {
-        guard !hiddenMoves.isEmpty else { return }
-        for (path, hidden) in hiddenMoves {
+    private func moveMarks() {
+        guard !markMoves.isEmpty else { return }
+        for (path, old) in markMoves {
             guard let album = allAlbums.first(where: { Self.holds($0, path) }) else { continue }
-            hiddenMoves[path] = nil
-            guard album.id != hidden.id else { continue }
-            if !allAlbums.contains(where: { $0.id == hidden.id }) { HiddenAlbums.set(hidden.id, hidden: false) }
-            HiddenAlbums.set(album.id, hidden: true, at: hidden.time)
-            log("albums: \(album.title) stays hidden after a tag edit")
+            markMoves[path] = nil
+            guard album.id != old else { continue }
+            let keepOld = allAlbums.contains { $0.id == old }
+            AlbumMarks.change { $0.carry(from: old, to: album.id, keepOld: keepOld) }
+            log("albums: \(album.title) stays where it was after a tag edit")
         }
-        hiddenIDs = HiddenAlbums.all
+        let marks = AlbumMarks.marks
+        hiddenIDs = marks.hiddenTimes
+        topIDs = marks.topTimes
     }
 
     /// `--cover-flipped` holds the riffle's front cover turned over to its songs once the albums are read, and
@@ -672,22 +720,32 @@ struct LibraryArtist: Identifiable, Equatable {
             log("albums: artist \(id) shown from Jump to")
         }
         if view == .artists, artist == nil || !artists.contains(where: { $0.id == artist }) { artist = artists.first?.id }
+        // The albums of the top shelf stand before the others in Albums, oldest first, behind a soft stop.
+        let onShelf = view == .albums ? topShelf() : []
         let next: [MacAlbum] = switch view {
-        case .albums: ordered()
+        case .albums: onShelf + ordered(onShelf.isEmpty ? albums : albums.filter { topIDs[$0.id] == nil })
         case .artists: artists.first { $0.id == artist }?.albums ?? []
         case .recordings: recordings
         case .hidden: hiddenAlbums
         case .recents, .downloads: []
         }
+        if onShelf.count != shelfCount { shelfCount = onShelf.count }
+        flow.setSoftStart(onShelf.count)
+        // An album that moved to the top shelf or back among the albums comes into view where it went.
+        let reveal = revealingID.flatMap { id in next.firstIndex { $0.id == id } }
+        if reveal != nil { revealingID = nil }
         let changed = next.map(\.id) != shown.map(\.id)
         guard changed || next != shown else { return }
         shown = next
         flow.setCount(next.count)
-        if changed, switching || flow.idle {
+        if let reveal {
+            flow.unflip(animated: true)
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || !riffles { flow.jump(to: reveal) } else { flow.goTo(reveal, omega: 7) }
+        } else if changed, switching || flow.idle {
             if let frontID, let index = next.firstIndex(where: { $0.id == frontID }) {
                 if index != flow.front { flow.jump(to: index) }
-            } else if switching, flow.front != 0 {
-                flow.jump(to: 0)
+            } else if switching, flow.front != start {
+                flow.jump(to: start)
             }
         }
         // Another album where the turned one was, or the turned one gone: the front shows its cover.
@@ -695,6 +753,16 @@ struct LibraryArtist: Identifiable, Equatable {
         // The grid asks for its own covers, tile by tile.
         if riffles { covers.request(shown, around: flow.front) }
     }
+
+    /// The albums of the top shelf that Albums shows, in the order that they were put there, the newest next to the
+    /// albums.
+    private func topShelf() -> [MacAlbum] {
+        guard !topIDs.isEmpty else { return [] }
+        return albums.filter { topIDs[$0.id] != nil }.sorted { topIDs[$0.id] ?? 0 < topIDs[$1.id] ?? 0 }
+    }
+
+    /// The first album after the top shelf, where Albums starts.
+    var start: Int { view == .albums ? shelfCount : 0 }
 
     /// Where an album stands: in Recordings, in Hidden, or with the albums of Albums and Artists.
     private func shelf(of album: MacAlbum) -> LibraryView {
@@ -704,7 +772,9 @@ struct LibraryArtist: Identifiable, Equatable {
     /// The albums show in a riffle: in the riffle layout, and beside the grid of Artists, whose riffle stands upright.
     var riffles: Bool { layout == .riffle || view == .artists }
 
-    private func ordered() -> [MacAlbum] {
+    /// The albums in the order picked. The albums of the top shelf stay out of the draws, so they only come up from
+    /// their shelf.
+    private func ordered(_ albums: [MacAlbum]) -> [MacAlbum] {
         switch order {
         case .artist:
             return albums
@@ -742,7 +812,7 @@ struct LibraryArtist: Identifiable, Equatable {
         log("albums: ordered by \(order.title)")
         arrange(switching: true)
         // A new draw puts another album in front.
-        if !changed || draws, flow.front != 0 { flow.jump(to: 0) }
+        if !changed || draws, flow.front != start { flow.jump(to: start) }
     }
 
     /// Picks an order of the artists, kept for the next time. The artist picked stays picked, and the list keeps it in
@@ -1227,9 +1297,13 @@ struct LibraryArtist: Identifiable, Equatable {
             menu.addItem(.separator())
             menu.addItem(openIn)
         }
-        // A hidden album leaves Albums and Artists for Hidden, until it is shown again.
+        // A hidden album leaves Albums and Artists for Hidden, until it is shown again, and only Unhide Album takes it
+        // from there.
         if !recording {
             menu.addItem(.separator())
+            if !isHidden(album) {
+                item(isShelved(album) ? "Remove from Top Shelf" : "Add to Top Shelf", #selector(CabinetMenuTarget.toggleShelved))
+            }
             item(isHidden(album) ? "Unhide Album" : "Hide Album", #selector(CabinetMenuTarget.toggleHidden))
         }
         menuShown(true)
@@ -1284,6 +1358,13 @@ private final class CabinetMenuTarget: NSObject {
         MainActor.assumeIsolated {
             guard let model else { return }
             model.setHidden(album, !model.isHidden(album))
+        }
+    }
+
+    @objc func toggleShelved() {
+        MainActor.assumeIsolated {
+            guard let model else { return }
+            model.setShelved(album, !model.isShelved(album))
         }
     }
     @objc func toggleSync() {
@@ -1348,6 +1429,12 @@ private final class CabinetMenuTarget: NSObject {
         guard n != motion.count else { return }
         motion.setCount(n)
         sync(tick: false)
+    }
+
+    /// The albums of the top shelf stand behind a soft stop before the first album, as on the iPhone.
+    func setSoftStart(_ n: Int) {
+        guard n != motion.softStart else { return }
+        motion.softStart = n
     }
 
     func touchDown(at time: TimeInterval, screenLength: Double, pointsPerAlbum: Double) {

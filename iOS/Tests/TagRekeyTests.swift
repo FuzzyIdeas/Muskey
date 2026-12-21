@@ -105,7 +105,7 @@ final class TagRekeyTests: XCTestCase {
 
     func testCarryRekeysRecentsQueuePlaysMemoryVoiceAndLyrics() throws {
         let defaults = UserDefaults.standard
-        let saved = ["recents", "queue", "albumPlays", "albumTrackHints", "topShelf"].map { ($0, defaults.object(forKey: $0)) }
+        let saved = ["recents", "queue", "albumPlays", "albumTrackHints", "shelfMarks"].map { ($0, defaults.object(forKey: $0)) }
         defer { for (key, value) in saved { defaults.set(value, forKey: key) } }
 
         let one = song("Low Tide/1.m4a", title: "One", hash: "aa"), two = song("Low Tide/2.m4a", title: "Two", hash: "cc")
@@ -117,7 +117,7 @@ final class TagRekeyTests: XCTestCase {
         library.queueIDs = [one.id]
         library.albumPlays = [one.albumID: 4]
         library.trackHints = [one.albumID: ["one": 1]]
-        library.topShelf = [one.albumID: 1_000]
+        library.shelfMarks = ShelfMarks(top: [one.albumID: .init(on: true, at: 1_000)])
 
         let memory = SongMemoryStore(url: folder.appendingPathComponent("memory.json"))
         var kept = SongMemory()
@@ -134,7 +134,8 @@ final class TagRekeyTests: XCTestCase {
         XCTAssertEqual(library.queueIDs, [oneNew.id])
         XCTAssertEqual(library.albumPlays, [oneNew.albumID: 4])
         XCTAssertEqual(library.trackHints, [oneNew.albumID: ["one": 1]])
-        XCTAssertEqual(library.topShelf, [oneNew.albumID: 1_000])
+        XCTAssertEqual(library.shelfMarks.topTimes, [oneNew.albumID: 1_000])
+        XCTAssertEqual(library.shelfMarks.top[one.albumID]?.on, false, "the old id is taken off the shelf on the Mac too")
         XCTAssertNil(memory[one])
         XCTAssertEqual(memory[oneNew]?.semitones, -2)
         XCTAssertNil(lyrics[oldLyrics])

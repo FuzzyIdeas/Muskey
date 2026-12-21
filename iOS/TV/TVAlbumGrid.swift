@@ -15,6 +15,8 @@ struct TVAlbumGrid<Controls: View>: View {
     let spinning: Bool
     let open: (String) -> Void
     let play: (Album) -> Void
+    /// A change from the menu that a held click opens on a sleeve.
+    let change: (Album, TVShelfChange) -> Void
     @ViewBuilder let controls: () -> Controls
 
     static var columns: Int { 6 }
@@ -57,6 +59,7 @@ struct TVAlbumGrid<Controls: View>: View {
                                         .buttonStyle(TVTileStyle())
                                         .focused(tile, equals: album.id)
                                         .onPlayPauseCommand { play(album) }
+                                        .contextMenu { TVShelfButtons(album: album) { change(album, $0) } }
                                         .accessibilityLabel(album.title)
                                         .accessibilityValue(SleeveFlowCaption.subtitle(album))
                                     }

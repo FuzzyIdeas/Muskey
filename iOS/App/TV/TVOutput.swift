@@ -547,6 +547,6 @@ extension Library {
         for album in artists.lazy.flatMap(\.albums) {
             if let time = shelved(album) { top[album.id] = time }
         }
-        return TVHandoff.Shelves(top: top, hidden: hidden.albumOrder)
+        return TVHandoff.Shelves(top: top, hidden: hidden.albumOrder, marks: sharedShelfMarks())
     }
 }

@@ -82,11 +82,11 @@ enum MockServices {
         }
         // `--top-shelf=Low Tide,Field Notes` puts those albums on the top shelf, the last one newest. Every other launch
         // starts with the shelf that the albums come with, since the standard defaults that keep it aren't reset.
-        model.library.topShelf = [:]
+        model.library.shelfMarks.top = [:]
         if let titles = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--top-shelf=") })?.dropFirst(12).split(separator: ",") {
             let albums = model.library.artists.flatMap(\.albums), now = Date().timeIntervalSince1970
             for (i, title) in titles.enumerated() {
-                if let album = albums.first(where: { $0.title == title }) { model.library.topShelf[album.id] = now + Double(i) }
+                if let album = albums.first(where: { $0.title == title }) { model.library.shelfMarks.setTop(album.id, true, at: now + Double(i)) }
             }
         }
         // `--hidden-albums=Low Tide,Field Notes` hides those albums, the last one newest, which puts them on the bottom
@@ -866,6 +866,16 @@ final class MockMac: MacService {
         try await request()
         if let failure = MockPlaylistSync.handle(change) { throw MacLink.Failure.mac(failure) }
         return MockPlaylistSync.answer
+    }
+
+    /// The top shelf and the hidden albums that the Studio Mac shares, which a test sets as another device's changes.
+    var shelfMarks = ShelfMarks()
+
+    func exchangeShelves(_ marks: ShelfMarks) async throws -> ShelfMarks {
+        guard current != nil else { throw MacLink.Failure.noMac }
+        try await request()
+        shelfMarks.merge(marks)
+        return shelfMarks
     }
 
     /// Goes on with an album that the mock Mac started before the app was quit, from the songs that it had done.

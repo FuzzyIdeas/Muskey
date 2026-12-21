@@ -370,6 +370,9 @@ protocol MacService: AnyObject {
     func playlists(asks: Bool) async throws -> PlaylistSyncList
     /// Sync on or off for an album, Sync Now, or the videos that the iPhone added. The answer is the Mac's list after it.
     func changePlaylists(_ request: PlaylistSyncRequest, asks: Bool) async throws -> PlaylistSyncList
+    /// Sends the top shelf and the hidden albums to the current Mac, which keeps the newer change of each album, and
+    /// gives the Mac's lists after them. Throws for a Mac that doesn't answer or is too old to share them.
+    func exchangeShelves(_ marks: ShelfMarks) async throws -> ShelfMarks
     /// Analyze: the key and tempo that the Mac knows for one of its songs, or that a short listen on the Mac finds now.
     func key(of song: Song) async throws -> (key: String?, bpm: Double?)
     /// Where songs that play on the Mac are heard.
@@ -421,6 +424,8 @@ extension MacService {
     }
 
     func instrumentsMac() -> MacInfo? { nil }
+
+    func exchangeShelves(_ marks: ShelfMarks) async throws -> ShelfMarks { throw MacLink.Failure.noMac }
 
     func instruments(_ file: URL, window: Double, on mac: MacInfo, progress: @escaping @MainActor (Double) -> Void) async throws -> [[Float]] {
         throw MacLink.Failure.noMac

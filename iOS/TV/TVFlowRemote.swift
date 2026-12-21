@@ -9,7 +9,8 @@ import UIKit
 ///   brings the next albums, as the focus moves with the finger everywhere else on tvOS. A click on the left or the
 ///   right of the clickpad steps one album, and a turn of the finger around the clickpad's ring riffles one album for
 ///   every twelfth of a turn. While the controls under the flow have the focus, the flow takes no swipes.
-/// - A click in the middle plays the front album and opens Now Playing.
+/// - A click in the middle plays the front album and opens Now Playing, once it is let go. Holding it instead opens the
+///   album's menu of the top shelf and the hidden albums, and the album doesn't play.
 /// - A swipe up or a click up turns the front cover over to its tracks. On the tracks, the clicks up and down move
 ///   through them, a click in the middle plays the highlighted track and the album after it, and a swipe down or the
 ///   Back button turns the cover back.
@@ -32,6 +33,8 @@ struct TVFlowRemote: UIViewRepresentable {
         var playPause: () -> Void
         /// The front cover shows its tracks, which keep the focus and the clicks.
         var showsTracks: () -> Bool
+        /// The click in the middle was held on the front cover.
+        var hold: () -> Void = {}
         var focused: (Bool) -> Void
     }
 
@@ -71,6 +74,9 @@ final class TVFlowRemoteView: UIView {
     private var lastX: CGFloat = 0
     /// The presses that this view handled, whose ends don't go on to the focus engine either.
     private var handled: Set<UIPress.PressType> = []
+    /// A click in the middle on the front cover, which plays the album when it is let go, or opens the album's menu
+    /// once it is held for `holdTime`.
+    private var selectHold: Task<Void, Never>?
 
     /// Along the flow, across it, or along it until the thumb neared the edge of the touch surface, where the flow
     /// was let go to coast on.
@@ -84,6 +90,8 @@ final class TVFlowRemoteView: UIView {
     static let decided: CGFloat = 24
     /// A swipe up or down turns the cover once it has moved this far.
     static let turnTravel: CGFloat = 80
+    /// Seconds that a click in the middle is held for the album's menu.
+    static let holdTime: TimeInterval = 0.5
     /// How far from the middle of the touch surface the thumb is near its edge, from 0 in the middle to 1 at the edge.
     /// A riffle that gets there lets the flow coast on, as if the thumb had lifted, so the edge never stops it dead.
     static let edge: CGFloat = 0.8
@@ -163,6 +171,13 @@ final class TVFlowRemoteView: UIView {
                                                     "select": .select, "menu": .menu, "playpause": .playPause]
         if let type = presses[step] {
             _ = handle(type)
+            released(type)
+            return
+        }
+        if step == "hold" {
+            _ = handle(.select)
+            try? await Task.sleep(for: .seconds(Self.holdTime + 0.1))
+            released(.select)
             return
         }
         guard step == "swipe-left" || step == "swipe-right", let actions else { return }
@@ -199,14 +214,28 @@ final class TVFlowRemoteView: UIView {
 
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         if presses.contains(where: { handled.contains($0.type) }) { repeater.stop() }
+        for press in presses where handled.contains(press.type) { released(press.type) }
         let others = presses.filter { handled.remove($0.type) == nil }
         if !others.isEmpty { super.pressesEnded(others, with: event) }
     }
 
     override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         if presses.contains(where: { handled.contains($0.type) }) { repeater.stop() }
+        if presses.contains(where: { $0.type == .select }) {
+            selectHold?.cancel()
+            selectHold = nil
+        }
         let others = presses.filter { handled.remove($0.type) == nil }
         if !others.isEmpty { super.pressesCancelled(others, with: event) }
+    }
+
+    /// A press that this view took was let go: a click in the middle on the front cover that wasn't held plays the
+    /// album.
+    private func released(_ type: UIPress.PressType) {
+        guard type == .select, let hold = selectHold else { return }
+        hold.cancel()
+        selectHold = nil
+        if actions?.showsTracks() == false { actions?.playAlbum() }
     }
 
     private let repeater = TVPressRepeat()
@@ -250,7 +279,18 @@ final class TVFlowRemoteView: UIView {
             actions.moveTrack(1)
             return true
         case .select:
-            if tracks { actions.playTrack() } else { actions.playAlbum() }
+            if tracks {
+                actions.playTrack()
+                return true
+            }
+            // Plays the album once it's let go (`released`), or opens the album's menu once it's held.
+            selectHold?.cancel()
+            selectHold = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(Self.holdTime))
+                guard let self, !Task.isCancelled, self.selectHold != nil else { return }
+                self.selectHold = nil
+                if self.actions?.showsTracks() == false { self.actions?.hold() }
+            }
             return true
         case .menu:
             guard tracks else { return false }

@@ -157,13 +157,13 @@ final class SessionAlbumTests: XCTestCase {
         XCTAssertEqual(artists.first?.albums.map(\.title), ["Newer session", "Older session"])
         XCTAssertTrue(artists.first?.albums.allSatisfy(\.session) == true)
         let library = Library()
-        library.topShelf = [:]
+        library.shelfMarks = ShelfMarks()
         let (shelf, rest) = library.onTopShelf(artists.flatMap(\.albums))
         // The newest stands last, next to the first album of the vinyl cabinet.
         XCTAssertEqual(shelf.map(\.title), ["Older session", "Newer session"])
         XCTAssertEqual(rest.map(\.title), ["Abbey"])
         XCTAssertEqual(SongsAlbumGroup.groups(rest).map(\.title), ["Albums"])
-        library.topShelf = [:]
+        library.shelfMarks = ShelfMarks()
     }
 
     func testAlbumsGoOnTheTopShelfAndSessionsComeOff() {
@@ -177,7 +177,7 @@ final class SessionAlbumTests: XCTestCase {
         ]
         let albums = Library.artists(of: songs, shelves: AlbumShelves.shelves(of: songs)).flatMap(\.albums)
         let library = Library()
-        library.topShelf = [:]
+        library.shelfMarks = ShelfMarks()
         let backing = try! XCTUnwrap(albums.first { $0.title == "Backing tracks" })
         let session = try! XCTUnwrap(albums.first { $0.title == "Session" })
         library.setShelved(backing, true)
@@ -191,7 +191,7 @@ final class SessionAlbumTests: XCTestCase {
         library.setShelved(backing, false)
         library.setShelved(session, false)
         XCTAssertTrue(library.onTopShelf(albums).shelf.isEmpty)
-        library.topShelf = [:]
+        library.shelfMarks = ShelfMarks()
     }
 
     func testRecentlyAddedPutsTheNewestAlbumFirst() {

@@ -7,7 +7,8 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "TVLibra
 
 /// The library of the Mac that an iPhone shared with this TV: its songs as the Mac lists them at `/api/library`, grouped
 /// into albums as the iPhone groups them (AlbumGrouping), in the order picked under the flow, Smart by default. The
-/// albums of the iPhone's top shelf come first and its hidden albums last, as in the iPhone's vinyl cabinet, and the
+/// albums of the top shelf come first and the hidden albums last, as in the iPhone's vinyl cabinet, from the lists that
+/// the Mac shares with its iPhones and iPads (`/api/shelves`), which a held click on an album changes here too. The
 /// Mac's recordings stand before them in the Recordings box (`GET /api/recordings`). The covers come from the Mac too,
 /// and the artwork store keeps, trims and styles them as on the iPhone. The listing is kept in the caches, so the
 /// albums show at launch before the Mac answers.
@@ -59,8 +60,12 @@ final class TVLibrary: CoverSupply, CoverSources {
     /// The Mac's entry of each recording, by the id of its song.
     @ObservationIgnored private var recordingEntries: [String: MacWire.Recording] = [:]
     @ObservationIgnored private var recordingsTask: Task<Void, Never>?
-    /// The top shelf and the hidden albums of `--mock-library`.
+    /// The top shelf and the hidden albums of `--mock-library`, and the changes made to them on the TV.
     @ObservationIgnored var mockShelves = TVHandoff.Shelves()
+    @ObservationIgnored private var mockMarks: ShelfMarks?
+    /// The lists go to the Mac now, and go again after it because they changed meanwhile.
+    @ObservationIgnored private var shelvesSending = false
+    @ObservationIgnored private var shelvesAgain = false
     /// The albums that have a cover in one of their songs, by album id.
     @ObservationIgnored private var covered: Set<String> = []
     @ObservationIgnored private var refreshing: Task<Void, Never>?
@@ -128,6 +133,7 @@ final class TVLibrary: CoverSupply, CoverSources {
             take(listing, of: mac)
             phase = .ready
             Self.keep(data, of: mac.id)
+            await exchangeShelves(mac)
             // The Mac reads the tags of new files in the background, and says how many it hasn't read yet.
             if listing.pending > 0 {
                 try? await Task.sleep(for: .seconds(3))
@@ -208,12 +214,81 @@ final class TVLibrary: CoverSupply, CoverSources {
         if !TVMockLibrary.enabled { defaults.set(new.rawValue, forKey: "albumView") }
     }
 
-    /// An iPhone sent another top shelf or other hidden albums with a song.
+    /// An iPhone sent another top shelf or other hidden albums with a song, or the Mac's lists changed.
     func shelvesChanged() { arrange() }
 
+    /// The top shelf and the hidden albums: the lists that the Mac shares, or before the Mac or a newer iPhone gave
+    /// them, the ones that the iPhone handed over last.
     private var shelves: TVHandoff.Shelves {
-        if TVMockLibrary.enabled { return mockShelves }
-        return mac.flatMap { macs.shelves[$0.id] } ?? TVHandoff.Shelves()
+        if TVMockLibrary.enabled { return mockMarks.map(Self.shelves(of:)) ?? mockShelves }
+        guard let mac else { return TVHandoff.Shelves() }
+        if let marks = macs.marks[mac.id] { return Self.shelves(of: marks) }
+        return macs.shelves[mac.id] ?? TVHandoff.Shelves()
+    }
+
+    private static func shelves(of marks: ShelfMarks) -> TVHandoff.Shelves {
+        TVHandoff.Shelves(top: marks.topTimes, hidden: marks.hiddenOrder)
+    }
+
+    /// The lists as changes, for the first change made on this TV while the library shows the iPhone's lists: each
+    /// album of the top shelf at the time it was put there, and the hidden ones in their order, older than any change.
+    private static func marks(of shelves: TVHandoff.Shelves) -> ShelfMarks {
+        ShelfMarks.migrated(top: shelves.top, hiddenInOrder: shelves.hidden.reversed().map { (id: $0, title: nil, artist: nil) })
+    }
+
+    /// The album stands on the top shelf.
+    func isShelved(_ album: Album) -> Bool { shelves.top[album.id].map { $0 > 0 } ?? false }
+
+    /// The album is hidden, and stands on the bottom shelf.
+    func isHidden(_ album: Album) -> Bool { shelves.hidden.contains(album.id) }
+
+    /// Add to Top Shelf or Remove from Top Shelf, and Hide Album or Unhide Album, from a held click on the album: the
+    /// albums move at once, and the Mac gets the change, which its iPhones and iPads get from it.
+    func change(_ album: Album, _ change: TVShelfChange) {
+        let now = Date().timeIntervalSince1970
+        let title = album.title, artist = album.untagged ? nil : album.artist
+        func apply(_ marks: inout ShelfMarks) {
+            switch change {
+            case let .top(on): marks.setTop(album.id, on, at: now, title: title, artist: artist)
+            case let .hidden(on): marks.setHidden(album.id, on, at: now, title: title, artist: artist)
+            }
+        }
+        if TVMockLibrary.enabled {
+            var marks = mockMarks ?? Self.marks(of: mockShelves)
+            apply(&marks)
+            mockMarks = marks
+            return arrange()
+        }
+        guard let mac else { return }
+        var marks = macs.marks[mac.id] ?? Self.marks(of: shelves)
+        apply(&marks)
+        macs.merge(marks, of: mac.id)
+        arrange()
+        log.info("\(String(describing: change), privacy: .public) for an album, sent to the Mac")
+        Task { await exchangeShelves(mac) }
+    }
+
+    /// Sends this TV's lists to the Mac, which keeps the newer change of each album, and takes the Mac's lists back. An
+    /// older Mac doesn't share them, and the library goes on with the iPhone's.
+    private func exchangeShelves(_ mac: MacInfo) async {
+        guard !TVMockLibrary.enabled else { return }
+        guard !shelvesSending else {
+            shelvesAgain = true
+            return
+        }
+        shelvesSending = true
+        defer { shelvesSending = false }
+        repeat {
+            shelvesAgain = false
+            let sent = macs.marks[mac.id] ?? ShelfMarks()
+            guard let body = try? JSONEncoder().encode(sent),
+                  let data = try? await send("/api/shelves", body: body, mac: mac),
+                  let answer = try? JSONDecoder().decode(ShelfMarks.self, from: data),
+                  self.mac?.id == mac.id
+            else { return }
+            macs.merge(answer, of: mac.id)
+            arrange()
+        } while shelvesAgain
     }
 
     /// The albums of the top shelf, oldest first.
@@ -357,6 +432,11 @@ final class TVLibrary: CoverSupply, CoverSources {
     // MARK: Requests
 
     private func get(_ path: String, query: [URLQueryItem] = [], mac: MacInfo) async throws -> Data {
+        try await send(path, query: query, body: nil, mac: mac)
+    }
+
+    /// A request to the Mac: a GET, or a POST of `body` as JSON.
+    private func send(_ path: String, query: [URLQueryItem] = [], body: Data?, mac: MacInfo) async throws -> Data {
         guard let route = await macs.route(for: mac, hint: nil) else {
             setAnswers(false)
             throw URLError(.cannotConnectToHost)
@@ -369,6 +449,11 @@ final class TVLibrary: CoverSupply, CoverSources {
         guard let url = components.url else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
         request.setValue(mac.key, forHTTPHeaderField: MacReach.keyHeader)
+        if let body {
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        }
         do {
             let (data, response) = try await session.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -416,4 +501,10 @@ final class TVLibrary: CoverSupply, CoverSources {
         arrange()
         phase = .ready
     }
+}
+
+/// A change of the top shelf or the hidden albums on the TV: on or off the shelf, hidden or shown again.
+enum TVShelfChange: Equatable {
+    case top(Bool)
+    case hidden(Bool)
 }

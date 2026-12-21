@@ -10,6 +10,10 @@ final class TVMacs {
     private(set) var macs: [MacInfo] = []
     /// The top shelf and the hidden albums of the iPhone that handed a song of each Mac over last, by the Mac's id.
     private(set) var shelves: [String: TVHandoff.Shelves] = [:]
+    /// The top shelf and the hidden albums that each Mac shares with its devices, by the Mac's id, merged with the
+    /// changes that the iPhones handed over and the ones made on this TV. The library shows these once a Mac or a newer
+    /// iPhone gave them, and the iPhone's `shelves` before.
+    private(set) var marks: [String: ShelfMarks] = [:]
     @ObservationIgnored private var routes: [String: (route: MacRoute, at: Date)] = [:]
     @ObservationIgnored private let session: URLSession
 
@@ -28,6 +32,7 @@ final class TVMacs {
         session = URLSession(configuration: configuration)
         let stored = defaults.data(forKey: "macs").flatMap { try? JSONDecoder().decode([Stored].self, from: $0) } ?? []
         shelves = defaults.data(forKey: "shelves").flatMap { try? JSONDecoder().decode([String: TVHandoff.Shelves].self, from: $0) } ?? [:]
+        marks = defaults.data(forKey: "shelfMarks").flatMap { try? JSONDecoder().decode([String: ShelfMarks].self, from: $0) } ?? [:]
         // `--mock-no-mac` shows the TV as it is before an iPhone shares a Mac with it.
         guard !ProcessInfo.processInfo.arguments.contains("--mock-no-mac") else { return }
         macs = stored.filter { $0.id != TVMockLibrary.macID }.compactMap { mac in
@@ -50,9 +55,22 @@ final class TVMacs {
 
     /// Keeps the top shelf and the hidden albums that an iPhone sent with a song of the Mac.
     func keep(_ new: TVHandoff.Shelves, of macID: String) {
-        guard macID != TVMockLibrary.macID, shelves[macID] != new else { return }
+        guard macID != TVMockLibrary.macID else { return }
+        if let changes = new.marks { merge(changes, of: macID) }
+        guard shelves[macID] != new else { return }
         shelves[macID] = new
         defaults.set(try? JSONEncoder().encode(shelves), forKey: "shelves")
+    }
+
+    /// Takes the newer change of each album from `changes`: the Mac's lists, an iPhone's, or a change made on this TV.
+    func merge(_ changes: ShelfMarks, of macID: String) {
+        guard macID != TVMockLibrary.macID else { return }
+        var kept = marks[macID] ?? ShelfMarks()
+        kept.merge(changes)
+        // The Mac answered with empty lists: the library shows them, and no longer the iPhone's.
+        guard kept != marks[macID] || marks[macID] == nil else { return }
+        marks[macID] = kept
+        defaults.set(try? JSONEncoder().encode(marks), forKey: "shelfMarks")
     }
 
     /// The address that the Mac answers at with its key: the one that answered within the last minute, or else the

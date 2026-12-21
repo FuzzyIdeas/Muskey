@@ -1087,6 +1087,14 @@ struct WebNotes: Encodable {
             }
             guard let folders = await shared.unshare(name) else { return .text("No folder of that name", status: 404) }
             return json(["folders": folders])
+        case "api/shelves" where reads && parts.count == 2:
+            // The top shelf and the hidden albums of the library, which the iPhones, iPads and Apple TVs share.
+            return json(await MainActor.run { AlbumMarks.marks })
+        case "api/shelves" where request.method == "POST" && parts.count == 2:
+            // A device's top shelf and hidden albums: the Mac keeps the newer change of each album, and answers with the
+            // lists after them.
+            guard let body = try? JSONDecoder().decode(ShelfMarks.self, from: request.body) else { return .text("Unreadable request", status: 400) }
+            return json(await MainActor.run { AlbumMarks.merge(body) })
         case "api/recordings" where reads && parts.count == 2:
             // The recordings of the library's Recordings tab, newest first, which the Apple TV plays from its Recordings box.
             let files = await Task.detached(priority: .userInitiated) { RecordingShelf.list() }.value

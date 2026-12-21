@@ -63,6 +63,8 @@ struct TVRootView: View {
         .onChange(of: macs.macs.first?.id, initial: true) { library.refresh() }
         // An iPhone sent its top shelf and hidden albums with a song.
         .onChange(of: macs.shelves) { library.shelvesChanged() }
+        // The Mac's lists, or the changes that an iPhone handed over with a song.
+        .onChange(of: macs.marks) { library.shelvesChanged() }
         .task {
             guard let seconds = TVMockLibrary.argument("--mock-back").flatMap(Double.init) else { return }
             try? await Task.sleep(for: .seconds(seconds))

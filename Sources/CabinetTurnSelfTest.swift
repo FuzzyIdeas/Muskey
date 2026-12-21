@@ -7,6 +7,16 @@ import Carbon.HIToolbox
 /// them with the rest.
 enum CabinetTurnSelfTest {
     @MainActor static func run(report: (Bool, String) -> Void) {
+        // Every model of these checks reads the top shelf and the hidden albums, from lists of their own, so that the
+        // Mac's lists are never read or written by a check.
+        let kept = AlbumMarks.defaults
+        let suite = "com.lowtechguys.Muskey.cabinet-selftest"
+        AlbumMarks.defaults = UserDefaults(suiteName: suite) ?? kept
+        AlbumMarks.defaults.removePersistentDomain(forName: suite)
+        defer {
+            AlbumMarks.defaults.removePersistentDomain(forName: suite)
+            AlbumMarks.defaults = kept
+        }
         motion(report: report)
         gestures(report: report)
         model(report: report)
@@ -16,7 +26,100 @@ enum CabinetTurnSelfTest {
         gridReveal(report: report)
         saved(report: report)
         hidden(report: report)
+        merge(report: report)
+        topShelf(report: report)
         shuffled(report: report)
+    }
+
+    /// The top shelf and the hidden albums that the Mac shares with its iPhones, iPads and Apple TVs: each album keeps
+    /// its newest change, so a device that was away doesn't undo a change made since, and the lists kept before they
+    /// were shared all come over.
+    @MainActor private static func merge(report: (Bool, String) -> Void) {
+        typealias Mark = ShelfMarks.Mark
+        var mac = ShelfMarks()
+        mac.setTop("a", true, at: 100)
+        mac.setHidden("b", true, at: 100, title: "B", artist: "Kite")
+        // An iPad that was away put "a" on the shelf earlier and took it off before the Mac's change, and showed "b"
+        // again after it.
+        var away = ShelfMarks()
+        away.setTop("a", false, at: 50)
+        away.setHidden("b", false, at: 150)
+        away.setTop("c", true, at: 60)
+        var merged = mac
+        report(merged.merge(away), "merge: a device's lists change the Mac's")
+        report(merged.top["a"] == Mark(on: true, at: 100) && merged.topTimes["c"] == 60,
+               "merge: an older change from a device that was away doesn't undo a newer one, and its new album comes over")
+        report(merged.hidden["b"]?.on == false && merged.hidden["b"]?.title == "B" && merged.hiddenOrder.isEmpty,
+               "merge: a newer Unhide Album wins over an older Hide Album, and the album keeps its name")
+        var back = away
+        back.merge(mac)
+        report(back == merged, "merge: both sides end with the same lists, whichever merges first")
+        report(!merged.merge(away) && !merged.merge(mac), "merge: merging the same changes again changes nothing")
+        var tie = ShelfMarks(top: ["d": Mark(on: false, at: 70)])
+        tie.merge(ShelfMarks(top: ["d": Mark(on: true, at: 70)]))
+        report(tie.top["d"]?.on == true, "merge: of two changes at the same moment, the album stays on the shelf")
+
+        let old = ShelfMarks.migrated(top: ["e": 300, "f": 0], hidden: ["g": 400], hiddenInOrder: [("h", "H", nil), ("i", "I", nil)])
+        report(old.topTimes == ["e": 300] && old.top["f"]?.on == false && old.hiddenOrder == ["g", "i", "h"],
+               "merge: the lists kept before they were shared come over, the last hidden album first (\(old.hiddenOrder))")
+        var shown = old
+        shown.merge(ShelfMarks(hidden: ["h": Mark(on: false, at: 10)]))
+        report(shown.hiddenOrder == ["g", "i"], "merge: an album hidden before the lists were shared shows again after any Unhide Album")
+
+        var moved = merged
+        moved.carry(from: "a", to: "a2", at: 500)
+        report(moved.topTimes["a2"] == 100 && moved.top["a"] == Mark(on: false, at: 500),
+               "merge: a tag edit moves the album's place on the shelf to its new id, and takes the old id off")
+    }
+
+    /// Add to Top Shelf puts an album before the first album of Albums, behind a soft stop, newest next to the albums,
+    /// and out of the draws; Remove from Top Shelf brings it back among them. A change from another device shows too.
+    @MainActor private static func topShelf(report: (Bool, String) -> Void) {
+        let kept = AlbumMarks.defaults
+        let suite = "com.lowtechguys.Muskey.shelf-selftest"
+        AlbumMarks.defaults = UserDefaults(suiteName: suite) ?? kept
+        AlbumMarks.defaults.removePersistentDomain(forName: suite)
+        defer {
+            AlbumMarks.defaults.removePersistentDomain(forName: suite)
+            AlbumMarks.defaults = kept
+        }
+        // The hidden albums that the Mac kept before the lists were shared stay hidden.
+        AlbumMarks.defaults.set([MacAlbum.id(artist: "Lune", album: "Album 2"): 1_000.0], forKey: "hiddenAlbums")
+        let albums = made(by: "Kite", 4) + made(by: "Lune", 3)
+        let model = AlbumCabinetModel()
+        model.previewView(.albums)
+        model.layout = .riffle
+        model.preview(albums: albums, status: .ready)
+        model.setOrder(.artist)
+        report(model.hiddenAlbums.map(\.id) == [albums[6].id], "top shelf: the Mac's hidden albums of before stay hidden")
+
+        model.flow.jump(to: 3)
+        model.setShelved(albums[3], true)
+        report(model.shown.first?.id == albums[3].id && model.shelfCount == 1 && model.flow.motion.softStart == 1,
+               "top shelf: Add to Top Shelf puts the album before the first album, behind a soft stop")
+        report(model.flow.motion.target == 0, "top shelf: the riffle goes to the album where it went (\(model.flow.motion.target))")
+        model.flow.jump(to: 4)
+        model.setShelved(albums[1], true)
+        report(model.shown.prefix(2).map(\.id) == [albums[3].id, albums[1].id], "top shelf: the album put there last stands next to the albums")
+        model.setOrder(.random)
+        report(model.shown.prefix(2).map(\.id) == [albums[3].id, albums[1].id] && model.flow.front == 2,
+               "top shelf: a draw leaves the shelf out and starts on the first album after it (\(model.flow.front))")
+        model.setOrder(.artist)
+        model.setShelved(albums[3], false)
+        report(model.shown.first?.id == albums[1].id && model.shelfCount == 1 && model.shown.firstIndex { $0.id == albums[3].id } == 3,
+               "top shelf: Remove from Top Shelf brings the album back among the albums")
+
+        // An iPhone took the last album off the shelf and put another one there, and showed the hidden album again.
+        _ = AlbumMarks.merge(ShelfMarks(top: [albums[1].id: .init(on: false, at: Date().timeIntervalSince1970 + 5),
+                                              albums[5].id: .init(on: true, at: Date().timeIntervalSince1970 + 5)],
+                                        hidden: [albums[6].id: .init(on: false, at: Date().timeIntervalSince1970 + 5)]))
+        model.marksChanged()
+        report(model.shown.first?.id == albums[5].id && model.shelfCount == 1 && model.hiddenAlbums.isEmpty,
+               "top shelf: the changes of another device show in Albums and Hidden")
+        let stored = AlbumMarks.defaults.data(forKey: "shelfMarks").flatMap { try? JSONDecoder().decode(ShelfMarks.self, from: $0) }
+        report(stored?.topTimes.keys.sorted() == [albums[5].id] && stored?.hidden[albums[6].id]?.on == false,
+               "top shelf: the Mac keeps the lists after a device changed them")
+        model.closed()
     }
 
     /// Shuffle on the back of a turned cover: while Muskey Player plays the songs of an album in another order, the

@@ -233,9 +233,19 @@ final class Library {
     @ObservationIgnored var albumPlayTimes: [String: [Double]] = [:] {
         didSet { if !transient { UserDefaults.standard.set(albumPlayTimes, forKey: "albumPlayTimes") } }
     }
-    /// The albums put on the top shelf or taken off it, by album id: when each was put there (seconds since 1970), or 0
-    /// for an album taken off. A saved recording's album is on the shelf until it is taken off.
-    var topShelf: [String: Double] = [:] { didSet { if !transient { UserDefaults.standard.set(topShelf, forKey: "topShelf") } } }
+    /// The albums put on the top shelf or taken off it, and the albums hidden or shown again, by album id, with the
+    /// time of each change, as the Mac shares them with its iPhones, iPads and Apple TVs (AppModel+Shelves.swift). A
+    /// saved recording's album is on the shelf until it is taken off. The hidden albums of Settings > Hidden follow
+    /// the hidden ones.
+    var shelfMarks = ShelfMarks() {
+        didSet {
+            guard !transient, shelfMarks != oldValue else { return }
+            UserDefaults.standard.set(try? JSONEncoder().encode(shelfMarks), forKey: Self.shelfMarksKey)
+        }
+    }
+    /// An album was put on the top shelf or taken off it here, which the Mac gets.
+    @ObservationIgnored var shelfMarked: (@MainActor () -> Void)?
+    nonisolated static let shelfMarksKey = "shelfMarks"
     /// Ids in the Queue, in play order.
     var queueIDs: [String] = [] { didSet { if !transient { UserDefaults.standard.set(queueIDs, forKey: "queue") } } }
     var scanning = false
@@ -266,7 +276,7 @@ final class Library {
         recentIDs = UserDefaults.standard.stringArray(forKey: "recents") ?? []
         albumPlays = UserDefaults.standard.dictionary(forKey: "albumPlays") as? [String: Int] ?? [:]
         albumPlayTimes = UserDefaults.standard.dictionary(forKey: "albumPlayTimes") as? [String: [Double]] ?? [:]
-        topShelf = UserDefaults.standard.dictionary(forKey: "topShelf") as? [String: Double] ?? [:]
+        shelfMarks = Self.storedShelfMarks()
         queueIDs = UserDefaults.standard.stringArray(forKey: "queue") ?? []
         trackHints = UserDefaults.standard.dictionary(forKey: "albumTrackHints") as? [String: [String: Int]] ?? [:]
     }
@@ -431,14 +441,38 @@ final class Library {
     /// When the album was put on the top shelf, or nil while it isn't there. A saved recording's album is there from the
     /// time it was saved, until it is taken off.
     func shelved(_ album: Album) -> Double? {
-        if let time = topShelf[album.id] { return time > 0 ? time : nil }
+        if let mark = shelfMarks.top[album.id] { return mark.on ? mark.at : nil }
         return album.session ? album.sessionDate.timeIntervalSince1970 : nil
     }
 
     /// Puts an album on the top shelf, newest next to the albums, or takes it off.
     func setShelved(_ album: Album, _ on: Bool) {
         guard (shelved(album) != nil) != on else { return }
-        topShelf[album.id] = on ? Date().timeIntervalSince1970 : 0
+        shelfMarks.setTop(album.id, on, title: album.title, artist: album.untagged ? nil : album.artist)
+        shelfMarked?()
+    }
+
+    /// The lists that the Mac gets: the albums put on the top shelf or hidden here, and the albums of the recordings
+    /// saved here, which stand on the top shelf from the time they were saved until they are taken off.
+    func sharedShelfMarks() -> ShelfMarks {
+        var marks = shelfMarks
+        for album in artists.lazy.flatMap(\.albums) where album.session && marks.top[album.id] == nil {
+            marks.setTop(album.id, true, at: album.sessionDate.timeIntervalSince1970, title: album.title, artist: album.artist)
+        }
+        return marks
+    }
+
+    /// The lists kept on this device, or for a first launch with shared lists, the top shelf and the hidden albums of
+    /// Settings > Hidden that it kept before. The time of a change made before isn't known, so any change made on
+    /// another device since wins over it.
+    private static func storedShelfMarks(_ defaults: UserDefaults = .standard) -> ShelfMarks {
+        if let data = defaults.data(forKey: shelfMarksKey), let marks = try? JSONDecoder().decode(ShelfMarks.self, from: data) { return marks }
+        let top = defaults.dictionary(forKey: "topShelf") as? [String: Double] ?? [:]
+        let items = defaults.data(forKey: "hidden").flatMap { try? JSONDecoder().decode([HiddenItem].self, from: $0) } ?? []
+        let hidden = items.filter { $0.kind == .album }.map { (id: $0.key, title: Optional($0.name), artist: $0.detail) }
+        let marks = ShelfMarks.migrated(top: top, hiddenInOrder: hidden)
+        defaults.set(try? JSONEncoder().encode(marks), forKey: shelfMarksKey)
+        return marks
     }
 
     /// The albums of the top shelf, in the order that they were put there, and the other albums in the library's order.
@@ -1764,6 +1798,10 @@ final class AppModel {
     @ObservationIgnored var tvPill: String?
     /// The output before the last change, so a change away from the TV takes the song back from it.
     @ObservationIgnored var lastOutput = MacOutput.iPhone
+    /// The top shelf and the hidden albums go to the Mac now, and go again after it because they changed meanwhile
+    /// (AppModel+Shelves.swift).
+    @ObservationIgnored var shelvesSending = false
+    @ObservationIgnored var shelvesAgain = false
     /// Analyze in the lists of songs (KeyQueue.swift).
     let keys = KeyQueue()
     /// Songs whose key the listen that runs when they play reads now.
@@ -1840,6 +1878,7 @@ final class AppModel {
         studio?.macs = mac
         self.notes = notes
         artwork.sources = PhoneCoverSources(mac: mac, library: library)
+        library.shelfMarked = { [weak self] in self?.shareShelves() }
         library.picturesCame = { [weak self] in
             self?.artwork.retryMissing()
             self?.coverEdits += 1
@@ -1883,12 +1922,14 @@ final class AppModel {
         guard !settings.hidden.contains(where: { $0.id == item.id }) else { return }
         settings.hidden.append(item)
         library.hidden = HiddenSet(settings.hidden)
+        if item.kind == .album { markHidden(item, true) }
     }
 
     /// Shows a hidden item again, from Settings > Hidden or the Undo of the Hidden pill.
     func unhide(_ item: HiddenItem) {
         settings.hidden.removeAll { $0.id == item.id }
         library.hidden = HiddenSet(settings.hidden)
+        if item.kind == .album { markHidden(item, false) }
     }
 
     // MARK: Synced folder

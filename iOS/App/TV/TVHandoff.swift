@@ -58,6 +58,9 @@ enum TVHandoff {
         var top: [String: Double] = [:]
         /// The ids of the hidden albums, newest first.
         var hidden: [String] = []
+        /// The iPhone's changes of both lists with their times, which the TV merges with the Mac's lists. Missing from
+        /// an older iPhone.
+        var marks: ShelfMarks?
     }
 
     /// The timed lyrics of the song on the TV while the iPhone shows them. No lines hide them, and so does the next play.

@@ -33,6 +33,29 @@ struct HiddenItem: Codable, Hashable, Identifiable, Sendable {
     static func folder(_ place: String, name: String, mac: String?) -> HiddenItem {
         HiddenItem(kind: .folder, key: place, name: name, detail: mac)
     }
+
+    /// The hidden items with the hidden albums of the lists that the Mac shares (`ShelfMarks`): an album shown again on
+    /// another device leaves, an album hidden there comes in, named by `album` or by its mark, and the albums stand in
+    /// the order that they were hidden, so the bottom shelf has the one hidden last first. Songs, artists and folders
+    /// stay where they were, since only this device hides them.
+    static func following(_ items: [HiddenItem], _ marks: [String: ShelfMarks.Mark],
+                          album: (String) -> (title: String, artist: String?)?) -> [HiddenItem] {
+        var result = items.filter { $0.kind != .album || marks[$0.key]?.on != false }
+        let present = Set(result.lazy.filter { $0.kind == .album }.map(\.key))
+        for (id, mark) in marks where mark.on && !present.contains(id) {
+            let named: (title: String, artist: String?)? = album(id) ?? mark.title.map { ($0, mark.artist) }
+            let name = named ?? (ShelfMarks.fallbackTitle(of: id), ShelfMarks.fallbackArtist(of: id))
+            result.append(HiddenItem(kind: .album, key: id, name: name.title, detail: name.artist))
+        }
+        let slots = result.indices.filter { result[$0].kind == .album }
+        let time = { (item: HiddenItem) in marks[item.key]?.at ?? ShelfMarks.unknownTime }
+        let sorted = slots.enumerated().sorted { a, b in
+            let (one, two) = (time(result[a.element]), time(result[b.element]))
+            return one != two ? one < two : a.offset < b.offset
+        }.map { result[$0.element] }
+        for (slot, item) in zip(slots, sorted) { result[slot] = item }
+        return result
+    }
 }
 
 /// The hidden items as sets, which every song is checked against each time the albums are built.

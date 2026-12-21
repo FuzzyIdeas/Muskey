@@ -635,6 +635,8 @@ final class MacLink: MacService {
         }
         guard let songs = try? await songs() else { return }
         if model.library.macSongs != songs { model.library.macSongs = songs }
+        // The top shelf and the hidden albums that the iPad or the TV changed meanwhile.
+        await model.syncShelves()
     }
 
     /// The Mac reads the tags of new files in the background, and its answer says how many it hasn't read yet.
@@ -1538,6 +1540,15 @@ final class MacLink: MacService {
         let body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any] ?? [:]
         let (data, _) = try await call("/api/playlists", method: "POST", json: body, mac: mac, asks: asks)
         return try JSONDecoder().decode(PlaylistSyncList.self, from: data)
+    }
+
+    // MARK: Top shelf and hidden albums
+
+    func exchangeShelves(_ marks: ShelfMarks) async throws -> ShelfMarks {
+        guard let mac = current else { throw Failure.noMac }
+        let body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(marks)) as? [String: Any] ?? [:]
+        let (data, _) = try await call("/api/shelves", method: "POST", json: body, mac: mac)
+        return try JSONDecoder().decode(ShelfMarks.self, from: data)
     }
 
     // MARK: Folder sync

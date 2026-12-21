@@ -22,6 +22,8 @@ struct TVLibraryScreen: View {
     @State private var fromGrid: String?
     /// The Recordings box drawn once into a picture for the flow, with the key of what it was drawn from.
     @State private var boxPicture: (key: String, image: UIImage)?
+    /// The album whose menu a held click on the front cover opened.
+    @State private var menuAlbum: Album?
     let showNowPlaying: () -> Void
 
     /// The room under the flow for the order, the album view and the Now Playing button.
@@ -36,7 +38,10 @@ struct TVLibraryScreen: View {
                 switch content {
                 case .albums where showsGrid:
                     TVAlbumGrid(tile: $tile, reveal: $reveal, playingID: playingAlbumID, spinning: player.playing, open: openFromGrid,
-                                play: { album in play(album) }) {
+                                play: { album in play(album) }, change: { album, change in
+                                    library.change(album, change)
+                                    if Self.reveals(change) { focusTile(album.id) }
+                                }) {
                         controls
                     }
                     .frame(width: box.size.width, height: box.size.height)
@@ -81,6 +86,11 @@ struct TVLibraryScreen: View {
                 }
             }
             .animation(.easeInOut(duration: 0.3), value: showsGrid)
+            .confirmationDialog(menuAlbum?.title ?? "", isPresented: Binding(get: { menuAlbum != nil }, set: { if !$0 { menuAlbum = nil } }),
+                                titleVisibility: .visible, presenting: menuAlbum) { album in
+                TVShelfButtons(album: album) { change in changeShelf(album, change) }
+                Button("Cancel", role: .cancel) {}
+            }
             .onAppear { setUp(layout) }
             .onChange(of: shelfLayout) { _, shelves in
                 library.flow.setLead(shelves.lead, shelf: shelves.shelf, hidden: shelves.hidden, count: shelves.count)
@@ -234,6 +244,24 @@ struct TVLibraryScreen: View {
         }
     }
 
+    // MARK: Shelves
+
+    /// Add to Top Shelf, Remove from Top Shelf and Unhide Album bring the album into view where it went, as on the
+    /// iPhone. After Hide Album, the next album takes its place in front.
+    static func reveals(_ change: TVShelfChange) -> Bool { change != .hidden(true) }
+
+    /// A change from the menu of the front cover: the flow stands behind the shelves as they are now, and rides to the
+    /// album where it went.
+    private func changeShelf(_ album: Album, _ change: TVShelfChange) {
+        let flow = library.flow
+        library.change(album, change)
+        let shelves = shelfLayout
+        flow.setLead(shelves.lead, shelf: shelves.shelf, hidden: shelves.hidden, count: shelves.count)
+        guard Self.reveals(change), let index = library.albums.firstIndex(where: { $0.id == album.id }) else { return }
+        flow.unflip()
+        if reduceMotion { flow.jump(to: index) } else { flow.goTo(index, omega: 7) }
+    }
+
     // MARK: Remote
 
     private func actions(layout: SleeveFlowLayout) -> TVFlowRemote.Actions {
@@ -298,6 +326,12 @@ struct TVLibraryScreen: View {
                 play(album)
             },
             showsTracks: { flow.flippedID != nil },
+            hold: {
+                // The Recordings box has no shelf of its own.
+                guard flow.front >= 0, let album = library.album(at: flow.front) else { return }
+                flow.settle()
+                menuAlbum = album
+            },
             focused: { focused in if focused { flowFocused = true } }
         )
     }
@@ -320,6 +354,28 @@ struct TVLibraryScreen: View {
         let flowPerSurface = pointsPerAlbum / surfacePerAlbum
         return SleeveFlowMotion.Tuning(coastLimit: coastLimit, slowSpeed: slowSurfaceSpeed * flowPerSurface,
                                        fastSpeed: fastSurfaceSpeed * flowPerSurface, momentum: momentum)
+    }
+}
+
+/// Add to Top Shelf or Remove from Top Shelf, and Hide Album or Unhide Album, with the iPhone's words, in the menu that
+/// a held click opens on the front cover or on a sleeve of the grid. A hidden album stands on the bottom shelf, and
+/// only Unhide Album takes it off.
+struct TVShelfButtons: View {
+    @Environment(TVLibrary.self) private var library
+    let album: Album
+    let change: (TVShelfChange) -> Void
+
+    var body: some View {
+        if library.isHidden(album) {
+            Button("Unhide Album", systemImage: "eye") { change(.hidden(false)) }
+        } else {
+            if library.isShelved(album) {
+                Button("Remove from Top Shelf", systemImage: "rectangle.stack.badge.minus") { change(.top(false)) }
+            } else {
+                Button("Add to Top Shelf", systemImage: "rectangle.stack.badge.plus") { change(.top(true)) }
+            }
+            Button("Hide Album", systemImage: "eye.slash") { change(.hidden(true)) }
+        }
     }
 }
 

@@ -2128,6 +2128,8 @@ final class SongsState {
             // The songs of the last answer come back while the Mac doesn't answer, so only a Mac that answered
             // clears Pair again.
             if mac.status(of: current) == .connected { macFailure = nil }
+            // The top shelf and the hidden albums that another device changed meanwhile.
+            await model.syncShelves()
         } catch {
             if SongsFailure.of(error) == .pairAgain { macFailure = .pairAgain }
         }
