@@ -538,7 +538,7 @@ final class TVPlayer {
     /// plays an album of its library, else the list of the iPhone that drives the TV.
     var songsAround: TVHandoff.Queue {
         guard !queue.isEmpty else { return phoneQueue }
-        return TVHandoff.Queue(hasPrevious: queueIndex > 0, hasNext: queueIndex + 1 < queue.count, canShuffle: queue.count - queueIndex > 2,
+        return TVHandoff.Queue(hasPrevious: queueIndex > 0, hasNext: queueIndex + 1 < queue.count, canShuffle: queue.count > 2,
                                shuffled: queueShuffled)
     }
 
@@ -567,17 +567,24 @@ final class TVPlayer {
         return true
     }
 
-    /// The songs after the one that plays come in a random order, on the TV or on the iPhone that drives it. False with
-    /// fewer than two of them.
+    /// Shuffle, as in CarPlay: the album's other songs come in a smart shuffle, and the first of them plays at once.
+    /// Previous goes back to the song that played before. Each press shuffles again, on the TV or on the iPhone that
+    /// drives it. False with fewer than two other songs.
     @discardableResult
     func shuffle() -> Bool {
         guard song != nil, songsAround.canShuffle else { return false }
         if queue.isEmpty {
             onRequest?(.shuffle)
-        } else {
-            queue = Array(queue[...queueIndex]) + queue[(queueIndex + 1)...].shuffled()
-            queueShuffled = true
+            return true
         }
+        let current = queue[queueIndex]
+        let others = queue.indices.filter { $0 != queueIndex }.map { queue[$0] }
+        var byID = Dictionary(others.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var shuffled = SmartShuffle.order(others.map(\.shuffleItem)).compactMap { byID.removeValue(forKey: $0) }
+        shuffled += others.filter { byID[$0.id] != nil }
+        queue = [current] + shuffled
+        queueShuffled = true
+        playQueued(at: 1)
         return true
     }
 
