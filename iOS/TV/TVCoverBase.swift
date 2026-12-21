@@ -19,8 +19,6 @@ struct TVCoverBase: Sendable {
     /// How bright the cover stays, from 0 (black) to 1 (as it is).
     var brightness: CGFloat
     var saturation: CGFloat = 1
-    /// Blocks of colour before the blur, their side as a share of the screen's width, or 0 for none.
-    var mosaic: CGFloat = 0
     /// The cover's light and shade mapped onto the backdrop's deeper and main colours.
     var duotone = false
     /// 0 fills the screen; more draws the cover as a soft disc around the record, this many record radii wide.
@@ -29,6 +27,21 @@ struct TVCoverBase: Sendable {
     var light: Float = 1
     /// How far the cover drifts and breathes, 0 for a still picture.
     var drift: Float = 1
+    var motion: Motion = .waves
+
+    /// How the shader moves the cover (`base` in TVBackdrop.metal).
+    enum Motion: Float, Sendable {
+        /// Slow waves bend it, and it breathes in and out.
+        case waves
+        /// Noise pushes it around like a liquid.
+        case flow
+        /// Its colours melt into soft blobs that wander over the screen.
+        case blobs
+        /// Blobs with soft edges rise and sink over the darker cover.
+        case lava
+        /// It turns slowly around the record.
+        case turn
+    }
 
     static let styles: [String: TVCoverBase] = [
         "a": TVCoverBase(blur: 0.06, brightness: 0.38),
@@ -37,9 +50,12 @@ struct TVCoverBase: Sendable {
         "d": TVCoverBase(blur: 0.06, brightness: 0.2, saturation: 0.8),
         "e": TVCoverBase(blur: 0.05, brightness: 0.55, saturation: 1.1, halo: 2.8),
         "f": TVCoverBase(blur: 0.06, brightness: 0.45, duotone: true),
-        "g": TVCoverBase(blur: 0.015, brightness: 0.33, mosaic: 0.08),
         "h": TVCoverBase(blur: 0.05, brightness: 0.45, saturation: 1.05, light: 0.55),
-        "i": TVCoverBase(blur: 0.06, brightness: 0.38, drift: 0),
+        "j": TVCoverBase(blur: 0.03, brightness: 0.42, saturation: 1.2, motion: .flow),
+        "k": TVCoverBase(blur: 0.02, brightness: 0.45, saturation: 1.4, motion: .blobs),
+        "l": TVCoverBase(blur: 0.02, brightness: 0.5, saturation: 1.35, motion: .lava),
+        "m": TVCoverBase(blur: 0.07, brightness: 0.4, saturation: 1.1, motion: .turn),
+        "n": TVCoverBase(blur: 0.02, brightness: 0.34, saturation: 1.3, light: 0.8, motion: .blobs),
     ]
 
     /// The style of `--cover-backdrop=<letter>`, nil for none.
@@ -59,13 +75,6 @@ struct TVCoverBase: Sendable {
         image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let extent = image.extent
         image = image.transformed(by: CGAffineTransform(translationX: -(extent.midX - size.width / 2), y: -(extent.midY - size.height / 2)))
-        if mosaic > 0 {
-            let pixellate = CIFilter.pixellate()
-            pixellate.inputImage = image.clampedToExtent()
-            pixellate.scale = Float(mosaic * size.width)
-            pixellate.center = CGPoint(x: size.width / 2, y: size.height / 2)
-            image = pixellate.outputImage ?? image
-        }
         if blur > 0 {
             image = image.clampedToExtent().applyingGaussianBlur(sigma: blur * size.width)
         }

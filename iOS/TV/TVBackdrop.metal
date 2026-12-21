@@ -24,7 +24,7 @@ struct BackdropUniforms {
     float frost;     // how frosted the backdrop is behind the enlarged lyrics, from 0 to 1
     float coverFade; // how far the new blurred cover has faded in over the one before, from 0 to 1
     float2 coverHas; // 1 where the cover before and the new cover exist, 0 where the dark base takes their place
-    float4 coverLook; // the disc's width in record radii (0 fills the screen), the light's strength, the drift
+    float4 coverLook; // the disc's width in record radii (0 fills the screen), the light's strength, the drift, the motion
 };
 
 struct BackdropOut {
@@ -246,30 +246,95 @@ inline float3 look(Ctx c, float2 p, int effect) {
     }
 }
 
-// The blurred cover under the light (TVCoverBase), or the dark base where there is none. It drifts and breathes over
-// half a minute and more, much slower than any look, so the screen never sits still and never competes with the record.
+// The blurred cover at a point of its picture, mixed from the cover before and the new one while they cross-fade.
+inline float3 coverAt(constant BackdropUniforms &u, texture2d<float> before, texture2d<float> now, float2 cuv) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    float3 b0 = u.coverHas.x > 0.5 ? before.sample(s, cuv).rgb : u.bg.rgb;
+    float3 b1 = u.coverHas.y > 0.5 ? now.sample(s, cuv).rgb : u.bg.rgb;
+    return mix(b0, b1, sm(0.0, 1.0, u.coverFade));
+}
+
+// Soft blobs in the cover's colours, each taking its colour from another part of the cover. The weights are shared out
+// between the blobs, so they melt into each other like a gradient with no edges.
+inline float3 coverBlobs(constant BackdropUniforms &u, texture2d<float> before, texture2d<float> now, float2 p, float t) {
+    float3 sum = 0.0;
+    float total = 0.0;
+    for (int i = 0; i < 6; i++) {
+        float fi = float(i);
+        float2 centre = float2(sin(t * (0.7 + 0.13 * fi) + fi * 2.1) * 0.75, cos(t * (0.5 + 0.11 * fi) + fi * 1.7) * 0.42);
+        float2 from = 0.5 + float2(sin(t * 0.37 + fi * 1.9), cos(t * 0.29 + fi * 2.6)) * 0.42;
+        float radius = 0.26 + 0.08 * sin(t * 0.9 + fi * 1.3);
+        float2 d = p - centre;
+        float w = exp(-dot(d, d) / (radius * radius)) + 1e-4;
+        sum += coverAt(u, before, now, from) * w;
+        total += w;
+    }
+    return sum / total;
+}
+
+// Blobs with soft edges that rise and sink slowly over the darker cover, like wax in a lamp.
+inline float3 coverLava(constant BackdropUniforms &u, texture2d<float> before, texture2d<float> now, float2 p, float2 cuv, float t) {
+    float field = 0.0;
+    float3 sum = 0.0;
+    for (int i = 0; i < 6; i++) {
+        float fi = float(i);
+        float2 centre = float2(sin(t * (0.31 + 0.07 * fi) + fi * 2.4) * 0.62, sin(t * (0.53 + 0.09 * fi) + fi * 1.1) * 0.32);
+        float radius = 0.17 + 0.07 * fract(fi * 0.618) + 0.03 * sin(t * 1.1 + fi);
+        float2 d = p - centre;
+        float k = radius * radius / max(dot(d, d), 1e-4);
+        float angle = fi * 1.0472;
+        sum += coverAt(u, before, now, 0.5 + float2(cos(angle), sin(angle)) * 0.38) * k;
+        field += k;
+    }
+    float3 wax = sum / field;
+    float3 under = coverAt(u, before, now, cuv) * 0.5;
+    return mix(under, wax * 1.25, sm(0.55, 1.7, field));
+}
+
+// The blurred cover under the light (TVCoverBase), or the dark base where there is none. It moves over half a minute and
+// more, much slower than any look, so the screen never sits still and never competes with the record. The mode in
+// `coverLook.w` picks how: 0 bends it with slow waves, 1 lets it flow like a liquid, 2 melts its colours into soft
+// blobs, 3 lets blobs with soft edges rise and sink over it, 4 turns it slowly around the record.
 inline float3 base(BackdropOut in, constant BackdropUniforms &u, texture2d<float> before, texture2d<float> now) {
     if (u.coverHas.x < 0.5 && u.coverHas.y < 0.5) return u.bg.rgb;
-    constexpr sampler s(filter::linear, address::clamp_to_edge);
     float t = u.time * 0.035, drift = u.coverLook.z;
+    int mode = int(u.coverLook.w + 0.5);
+    float2 p = float2((in.uv.x - 0.5) * u.res.x / u.res.y, in.uv.y - 0.5);
     float2 cuv;
     float weight = 1.0;
     if (u.coverLook.x > 0.0) {
-        float2 p = float2((in.uv.x - 0.5) * u.res.x / u.res.y, in.uv.y - 0.5);
         float2 q = (p - u.rec.xy) / (u.rec.z * u.coverLook.x);
         weight = sm(1.0, 0.35, length(q));
         cuv = float2(q.x, -q.y) * 0.5 + 0.5;
     } else {
         cuv = float2(in.uv.x, 1.0 - in.uv.y);
     }
-    // Slow waves bend the picture, and the picture breathes in and out by a few percent.
-    float2 w = float2(sin(cuv.y * 3.1 + t * 1.3) + sin(cuv.y * 1.7 - t * 0.9 + 1.2),
-                      sin(cuv.x * 2.7 - t * 1.1 + 2.3) + sin(cuv.x * 1.3 + t * 0.7)) * 0.5;
-    float breathe = 1.0 - drift * 0.05 * (0.5 + 0.5 * sin(t * 0.8));
-    cuv = 0.5 + (cuv - 0.5) * breathe + w * 0.035 * drift;
-    float3 b0 = u.coverHas.x > 0.5 ? before.sample(s, cuv).rgb : u.bg.rgb;
-    float3 b1 = u.coverHas.y > 0.5 ? now.sample(s, cuv).rgb : u.bg.rgb;
-    return mix(u.bg.rgb, mix(b0, b1, sm(0.0, 1.0, u.coverFade)), weight);
+    float3 picture;
+    if (mode == 1) {
+        // Two layers of noise push the picture around, the second one pushed by the first, so it flows like a liquid.
+        float2 q = cuv * 2.2;
+        float2 warp = float2(noise(q + float2(t * 0.9, t * 0.4)), noise(q + float2(5.2 - t * 0.5, 1.3 + t * 0.7))) - 0.5;
+        float2 warp2 = float2(noise(q * 1.9 + warp * 2.0 + t * 0.3), noise(q * 1.9 + warp * 2.0 + 3.7 - t * 0.25)) - 0.5;
+        picture = coverAt(u, before, now, cuv + (warp * 0.4 + warp2 * 0.25) * drift);
+    } else if (mode == 2) {
+        picture = coverBlobs(u, before, now, p, t * drift);
+    } else if (mode == 3) {
+        picture = coverLava(u, before, now, p, cuv, t * drift);
+    } else if (mode == 4) {
+        // Turns around the record, a little faster near it, and breathes in and out.
+        float2 q = p - u.rec.xy;
+        float r = length(q);
+        float a = atan2(q.y, q.x) + drift * (t * 0.6 + 0.5 * sin(t * 0.6) * exp(-r * 1.5));
+        float2 turned = u.rec.xy + float2(cos(a), sin(a)) * r * (1.0 + 0.04 * sin(t * 0.8));
+        picture = coverAt(u, before, now, float2(turned.x * u.res.y / u.res.x + 0.5, 0.5 - turned.y));
+    } else {
+        // Slow waves bend the picture, and the picture breathes in and out by a few percent.
+        float2 w = float2(sin(cuv.y * 3.1 + t * 1.3) + sin(cuv.y * 1.7 - t * 0.9 + 1.2),
+                          sin(cuv.x * 2.7 - t * 1.1 + 2.3) + sin(cuv.x * 1.3 + t * 0.7)) * 0.5;
+        float breathe = 1.0 - drift * 0.05 * (0.5 + 0.5 * sin(t * 0.8));
+        picture = coverAt(u, before, now, 0.5 + (cuv - 0.5) * breathe + w * 0.035 * drift);
+    }
+    return mix(u.bg.rgb, picture, weight);
 }
 
 inline float3 colour(BackdropOut in, constant BackdropUniforms &u, constant uchar4 *history, float3 under) {

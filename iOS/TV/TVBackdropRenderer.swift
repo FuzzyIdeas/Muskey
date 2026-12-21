@@ -197,7 +197,7 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
             phase: Float(historyClock / Self.historyStep),
             previous: Int32(previous), fade: fade, follow: follow, frost: frost,
             coverFade: coverFade, coverHas: SIMD2(coverBefore == nil ? 0 : 1, coverNow == nil ? 0 : 1),
-            coverLook: SIMD4(coverStyle?.halo ?? 0, coverStyle?.light ?? 1, coverStyle?.drift ?? 0, 0)
+            coverLook: SIMD4(coverStyle?.halo ?? 0, coverStyle?.light ?? 1, coverStyle?.drift ?? 0, coverStyle?.motion.rawValue ?? 0)
         )
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
