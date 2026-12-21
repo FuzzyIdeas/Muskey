@@ -27,6 +27,22 @@ final class TVPlayer {
     /// The song that played before this one, with the cover that its record showed, for its record at the edge of the
     /// screen as it moves away. Its small cover may not be on the TV, and the record changed its label as it left.
     private(set) var leftBehind: (song: TVHandoff.Song, cover: UIImage?)?
+    /// The angles of the labels of the records whose songs stopped, by `recordKey`, so a record that moves to the edge
+    /// keeps its angle, and a record that comes back to the middle turns on from it (`TVRecord`).
+    private var recordAngles: [String: Double] = [:]
+
+    func recordAngle(title: String, artist: String, album: String) -> Double? {
+        recordAngles[Self.recordKey(title: title, artist: artist, album: album)]
+    }
+
+    func keepRecordAngle(_ degrees: Double, title: String, artist: String, album: String) {
+        if recordAngles.count > 16 { recordAngles.removeAll() }
+        recordAngles[Self.recordKey(title: title, artist: artist, album: album)] = degrees.truncatingRemainder(dividingBy: 360)
+    }
+
+    private static func recordKey(title: String, artist: String, album: String) -> String {
+        [title, artist, album].joined(separator: "\u{1}")
+    }
     private(set) var macName: String?
     /// The song is heard now, as opposed to paused, loading or waiting for frames that aren't decoded yet.
     private(set) var playing = false {
@@ -162,6 +178,16 @@ final class TVPlayer {
         let startChanges = request.changes ?? keptChanges(for: request.song)
         load?.cancel()
         macs.keep(request.mac)
+        if step == nil, let song, song.entry != request.song.entry {
+            // The iPhone moved on to a song beside this one in its list: its record slides in from its edge, as after
+            // Next or Previous.
+            let songs = listedSongs, index = listedIndex
+            func beside(_ i: Int) -> Bool {
+                songs.indices.contains(i) && songs[i].title == request.song.title && songs[i].artist == request.song.artist
+                    && songs[i].album == request.song.album
+            }
+            if beside(index + 1) { step = (1, song.entry, .now) } else if beside(index - 1) { step = (-1, song.entry, .now) }
+        }
         if let song, song.entry != request.song.entry { leftBehind = (song, self.cover) }
         song = request.song
         self.cover = cover

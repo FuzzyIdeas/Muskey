@@ -132,6 +132,7 @@ struct TVNowPlaying: View {
     /// waveform: from the moment that the focus goes up to them from the controls, until the focus reaches the waveform,
     /// Back, or the lyrics are turned off.
     @State private var lyricsWide = false
+    @State private var motion = TVRecordMotion()
     @Namespace private var names
 
     /// The record's size on a screen of 1920 by 1080 points: a little over a third of its height, which leaves room
@@ -225,7 +226,9 @@ struct TVNowPlaying: View {
         .onChange(of: player.song?.entry) { old, _ in
             var still = Transaction()
             still.disablesAnimations = true
-            if let way = player.takeStep(from: old), abs(remote.swap) < 0.5, !remote.tracks {
+            let way = player.takeStep(from: old)
+            turnOn(from: old, slid: way != nil || abs(remote.swap) >= 0.5)
+            if let way, abs(remote.swap) < 0.5, !remote.tracks {
                 // After Next, Previous or the end of a song, the new song's record comes in from the edge where it
                 // waited, and the record that played moves away to the other edge.
                 withTransaction(still) { remote.swap = -CGFloat(way) }
@@ -286,7 +289,10 @@ struct TVNowPlaying: View {
                             if neighbour.exists {
                                 let t = CGFloat(side) - remote.swap
                                 TVNeighbourDisc(song: neighbour.song, current: song, size: Self.recordSize, side: side, distance: abs(t),
-                                                cover: leftCover(neighbour.song))
+                                                cover: leftCover(neighbour.song),
+                                                angle: neighbour.song.flatMap {
+                                                    player.recordAngle(title: $0.title, artist: $0.artist, album: $0.album)
+                                                } ?? 0)
                                     .modifier(TVDiscPlace(t: t))
                                     .transition(.opacity)
                             }
@@ -295,7 +301,7 @@ struct TVNowPlaying: View {
                     // Only the front goes out of focus: the songs on the back scroll in a UIKit view, which a shader
                     // can't draw, and they vanished under the blur even while it was off. Swipes don't move the
                     // records while the songs show.
-                    TVRecord(size: Self.recordSize)
+                    TVRecord(size: Self.recordSize, motion: motion)
                         .modifier(TVDepthBlur(near: remote.swap < 0 ? -1 : 1, radius: TVDepthBlur.farthest * min(1, abs(remote.swap))))
                         .modifier(DiscFlip(progress: remote.tracks ? 1 : 0, back: sleeve))
                         .modifier(TVDiscPlace(t: -remote.swap))
@@ -304,6 +310,19 @@ struct TVNowPlaying: View {
             }
         }
         .animation(.easeInOut(duration: 0.35), value: player.lyricsShown && player.lyrics != nil)
+    }
+
+    /// The record that moves to the edge keeps the angle of its label, and the new song's record turns on from the angle
+    /// that it showed at the edge, so no label jumps when the songs change places. A song that comes without a slide
+    /// gets the label's angle as it is.
+    private func turnOn(from old: String?, slid: Bool) {
+        let angle = motion.degrees
+        if let old, let left = player.leftBehind?.song, left.entry == old {
+            player.keepRecordAngle(angle, title: left.title, artist: left.artist, album: left.album)
+        }
+        guard let song = player.song else { return }
+        let shown = slid ? player.recordAngle(title: song.title, artist: song.artist, album: song.album) ?? 0 : angle
+        motion.restart(at: shown)
     }
 
     /// The song before (−1) or after (1) the one that plays: from the TV's queue or the iPhone's list, or only whether
@@ -794,6 +813,8 @@ struct TVNeighbourDisc: View {
     let distance: CGFloat
     /// The cover that the record showed while its song played, when it is the song that played before.
     var cover: UIImage?
+    /// The angle of the label: the one that it had when its song stopped, or 0.
+    var angle: Double = 0
     @Environment(\.covers) private var covers
     @State private var image: UIImage?
 
@@ -803,6 +824,7 @@ struct TVNeighbourDisc: View {
             ZStack {
                 Vinyl(size: size)
                 RecordLabel(image: cover ?? image ?? song.flatMap { covers?.artwork.cachedThumbnail($0) }, size: size * 0.54, state: .playing)
+                    .rotationEffect(.degrees(angle))
                 RecordSpindle(side: size * 0.03)
                 RecordSheen()
             }
@@ -860,7 +882,8 @@ struct TVRecord: View {
     @Environment(TVPlayer.self) private var player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let size: CGFloat
-    @State private var motion = TVRecordMotion()
+    /// Kept by Now Playing, which starts it again for each song (`TVNowPlaying.turnOn(from:slid:)`).
+    let motion: TVRecordMotion
 
     var body: some View {
         let turning = player.playing && !reduceMotion

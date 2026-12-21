@@ -25,11 +25,9 @@ struct TVBackdrop: View {
                 still: reduceMotion,
                 player: player
             )
-            // A new song with another look fades into it instead of cutting.
-            .id(effect)
-            .transition(.opacity)
+            // One view for every song: the renderer fades a new look in over the one before. A new view for each look
+            // started from black with the fallback colours and no light, and the screen dimmed for a moment.
         }
-        .animation(.easeInOut(duration: 1.2), value: effect)
     }
 
     /// `--mock-backdrop=<number>` shows that look whatever the song (1 to 10 without a 7), for screenshots of
@@ -64,11 +62,9 @@ private struct TVBackdropMetal: UIViewRepresentable {
     let still: Bool
     let player: TVPlayer
 
-    /// Every look is blurry, so it is drawn small and the screen scales it up. The dots and the thin strings need a
-    /// little more detail than the rest.
-    static func drawableSize(for effect: Int) -> CGSize {
-        effect == 9 || effect == 10 ? CGSize(width: 768, height: 432) : CGSize(width: 480, height: 270)
-    }
+    /// Every look is blurry, so it is drawn small and the screen scales it up. The size is the one that the dots and the
+    /// thin strings need, since one view draws every look.
+    static let drawableSize = CGSize(width: 768, height: 432)
 
     final class Coordinator {
         var renderer: TVBackdropRenderer?
@@ -82,11 +78,12 @@ private struct TVBackdropMetal: UIViewRepresentable {
         view.colorPixelFormat = .bgra8Unorm
         view.framebufferOnly = true
         view.autoResizeDrawable = false
-        view.drawableSize = Self.drawableSize(for: effect)
+        view.drawableSize = Self.drawableSize
         view.isOpaque = true
         view.backgroundColor = .black
         view.preferredFramesPerSecond = 60
         if let device = view.device, let renderer = TVBackdropRenderer(device: device) {
+            renderer.effect = effect
             renderer.setCover(cover)
             context.coordinator.renderer = renderer
             context.coordinator.cover = cover
@@ -98,6 +95,7 @@ private struct TVBackdropMetal: UIViewRepresentable {
     func updateUIView(_ view: MTKView, context: Context) {
         guard let renderer = context.coordinator.renderer else { return }
         renderer.effect = effect
+        renderer.still = still
         renderer.pace = pace
         renderer.record = record
         if context.coordinator.cover !== cover {

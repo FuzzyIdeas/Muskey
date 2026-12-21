@@ -1,9 +1,9 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// The backdrops behind the record on the TV. Each one is drawn into a small drawable (480 × 270 or so) that the
-// screen scales up, because every look here is blurry: the scaling is the blur, and the GPU shades about 130 000
-// pixels a frame instead of 8 million at 4K.
+// The backdrops behind the record on the TV. Each one is drawn into a small drawable (768 × 432) that the screen scales
+// up, because every look here is blurry: the scaling is the blur, and the GPU shades about 330 000 pixels a frame
+// instead of 8 million at 4K.
 //
 // Space: `p` has y from -0.5 at the bottom to 0.5 at the top and x scaled by the aspect ratio, so a circle is round.
 // The record's centre and radius come in that space too, so a look can flow out of the record or around it.
@@ -18,6 +18,9 @@ struct BackdropUniforms {
     float4 rec;      // record centre x, y and radius
     int effect;      // which look to draw, 1 to 10 without a 7
     float phase;     // how far the history has moved toward its next entry, from 0 to 1
+    int previous;    // the look that fades out under `effect` after a song with another look
+    float fade;      // how far `effect` has faded in over `previous`, from 0 to 1
+    float follow;    // how far each pixel moves toward its new colour in this frame (backdropSmoothFragment)
 };
 
 struct BackdropOut {
@@ -223,28 +226,71 @@ float3 strings(Ctx c, float2 p) {
 
 } // namespace backdrop
 
+namespace backdrop {
+
+inline float3 look(Ctx c, float2 p, int effect) {
+    switch (effect) {
+        case 1: return aurora(c, p);
+        case 2: return fromRecord(c, p);
+        case 3: return threeBands(c, p);
+        case 4: return liquid(c, p);
+        case 5: return silk(c, p);
+        case 6: return horizon(c, p);
+        case 8: return ripples(c, p);
+        case 9: return dots(c, p);
+        default: return strings(c, p);
+    }
+}
+
+inline float3 colour(BackdropOut in, constant BackdropUniforms &u, constant uchar4 *history) {
+    Ctx c = { u, history, in.uv };
+    float2 p = float2((in.uv.x - 0.5) * aspect(c), in.uv.y - 0.5);
+    float3 light = look(c, p, u.effect);
+    // A song with another look blends into it: both looks are drawn until the old one has faded out.
+    if (u.fade < 1.0) light = mix(look(c, p, u.previous), light, sm(0.0, 1.0, u.fade));
+    // Light adds up on the dark base and rolls off softly instead of clipping, then the corners darken a little.
+    float3 col = 1.0 - exp(-(u.bg.rgb + light * u.gain) * 1.3);
+    return col * mix(0.5, 1.0, sm(1.3, 0.25, length(p * float2(0.82, 1.15))));
+}
+
+// A little noise keeps the dark gradients from banding once the picture is scaled up to the TV.
+inline float3 dither(float2 position, constant BackdropUniforms &u) {
+    return (h21(position + fract(u.time * 7.0)) - 0.5) / 255.0;
+}
+
+} // namespace backdrop
+
+/// One frame of the look as it is, with nothing smoothed between frames.
 fragment float4 backdropFragment(BackdropOut in [[stage_in]],
                                  constant BackdropUniforms &u [[buffer(0)]],
                                  constant uchar4 *history [[buffer(1)]]) {
     using namespace backdrop;
-    Ctx c = { u, history, in.uv };
-    float2 p = float2((in.uv.x - 0.5) * aspect(c), in.uv.y - 0.5);
-    float3 light;
-    switch (u.effect) {
-        case 1: light = aurora(c, p); break;
-        case 2: light = fromRecord(c, p); break;
-        case 3: light = threeBands(c, p); break;
-        case 4: light = liquid(c, p); break;
-        case 5: light = silk(c, p); break;
-        case 6: light = horizon(c, p); break;
-        case 8: light = ripples(c, p); break;
-        case 9: light = dots(c, p); break;
-        default: light = strings(c, p); break;
-    }
-    // Light adds up on the dark base and rolls off softly instead of clipping, then the corners darken a little.
-    float3 col = 1.0 - exp(-(u.bg.rgb + light * u.gain) * 1.3);
-    col *= mix(0.5, 1.0, sm(1.3, 0.25, length(p * float2(0.82, 1.15))));
-    // A little noise keeps the dark gradients from banding once the picture is scaled up to the TV.
-    col += (h21(in.position.xy + fract(u.time * 7.0)) - 0.5) / 255.0;
-    return float4(col, 1.0);
+    return float4(colour(in, u, history) + dither(in.position.xy, u), 1.0);
+}
+
+struct SmoothOut {
+    float4 screen [[color(0)]];
+    float4 near [[color(1)]];
+    float4 far [[color(2)]];
+};
+
+/// The look as the TV shows it: every pixel eases toward its new colour through two stages, each with a time constant
+/// of 0.12 seconds, so no part of the screen can flash. Light that changes 8 times a second keeps less than a
+/// thirtieth of its swing, while a swell over a second keeps most of it. The two stages are kept from the frame
+/// before in `near` and `far`.
+fragment SmoothOut backdropSmoothFragment(BackdropOut in [[stage_in]],
+                                          constant BackdropUniforms &u [[buffer(0)]],
+                                          constant uchar4 *history [[buffer(1)]],
+                                          texture2d<float, access::read> near [[texture(0)]],
+                                          texture2d<float, access::read> far [[texture(1)]]) {
+    using namespace backdrop;
+    float3 col = colour(in, u, history);
+    uint2 px = uint2(in.position.xy);
+    float3 n = mix(near.read(px).rgb, col, u.follow);
+    float3 f = mix(far.read(px).rgb, n, u.follow);
+    SmoothOut o;
+    o.screen = float4(f + dither(in.position.xy, u), 1.0);
+    o.near = float4(n, 1.0);
+    o.far = float4(f, 1.0);
+    return o;
 }

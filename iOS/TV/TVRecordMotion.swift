@@ -56,6 +56,18 @@ final class TVRecordMotion {
     private var last: Date?
     private var lastPosition: Double?
 
+    /// The angle that the label had at the last frame, in degrees.
+    var degrees: Double { angle }
+
+    /// Starts again for another song, at rest, from the angle that its record showed at the edge of the screen.
+    func restart(at degrees: Double) {
+        angle = degrees
+        speed = 0
+        phase = .cruise(1)
+        last = nil
+        lastPosition = nil
+    }
+
     /// The label's angle in degrees at `date`.
     /// - Parameters:
     ///   - turning: the song is heard, and the record turns
@@ -121,7 +133,9 @@ final class TVRecordMotion {
             }
         }
 
-        speed = Self.speed(of: phase, at: date, even: even)
+        let target = Self.speed(of: phase, at: date, even: even)
+        // A record that starts from rest, for a new song, takes about a second to reach its even speed.
+        if case .cruise = phase { speed += (target - speed) * min(1, dt / 0.3) } else { speed = target }
         angle += speed * dt
         return angle
     }
