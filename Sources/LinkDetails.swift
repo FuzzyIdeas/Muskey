@@ -41,6 +41,8 @@ struct LinkDetails: Codable, Equatable {
     /// For a list: how many of the songs that were read can't be played, like the videos of a YouTube playlist that
     /// were taken down or made private. `count` includes them, and `entries` leaves them out. Nil when there are none.
     var unavailable: Int?
+    /// For a list: the links of the songs that `unavailable` counts, which `/api/linkreasons` asks about.
+    var unavailableLinks: [String]?
     var entries: [Entry]?
     /// For a list: an album or a playlist that Add Album takes, which `/api/album` downloads into the synced folder.
     var album: Bool?
@@ -113,6 +115,9 @@ enum LinkParse {
         let read = entries.prefix(maxEntries)
         // YouTube gives the videos that were taken down no title, or a title like `[Private video]`.
         let unavailable = read.count { entry in entry.title.map(hidden) ?? true }
+        let unavailableLinks = read.filter { entry in entry.title.map(hidden) ?? true }.compactMap { entry in
+            (entry.url ?? entry.webpage_url).flatMap { $0.hasPrefix("https://") || $0.hasPrefix("http://") ? $0 : nil }
+        }
         let songs: [LinkDetails.Entry] = read.compactMap { entry in
             guard let url = entry.url ?? entry.webpage_url, url.hasPrefix("https://") || url.hasPrefix("http://"),
                   let raw = entry.title, !hidden(raw) else { return nil }
@@ -129,7 +134,7 @@ enum LinkParse {
         return LinkDetails(kind: .list, site: site, title: title, artist: owner ?? sharedArtist(songs),
                            cover: cover(page.thumbnails, fallback: page.thumbnail) ?? songs.first?.cover,
                            count: max(page.playlist_count ?? songs.count + unavailable, songs.count), unavailable: unavailable > 0 ? unavailable : nil,
-                           entries: songs)
+                           unavailableLinks: unavailableLinks.isEmpty ? nil : unavailableLinks, entries: songs)
     }
 
     /// YouTube lists private and deleted videos of a playlist by these titles, and they can't be played.
@@ -391,6 +396,49 @@ enum LinkParse {
 
     /// The status of a run of yt-dlp that took too long and was ended.
     nonisolated static let timedOut: Int32 = -2
+
+    /// The reasons that were found for songs that can't be played, by their links. A reason rarely changes, and the
+    /// sheet that shows them is often opened again. Songs without a reason are asked about again each time.
+    private var reasonCache: [String: (at: Date, reason: String)] = [:]
+
+    /// Why the songs at `links` can't be played, grouped by the site's reason. The first `UnavailableReasons.maxLinks`
+    /// are each read alone, with at most `UnavailableReasons.parallel` runs of yt-dlp at once, and the rest count as
+    /// songs without a reason.
+    func reasons(for links: [String]) async -> UnavailableAnswer {
+        guard let downloader = Downloader.find() else {
+            return UnavailableAnswer(error: "links of this site need yt-dlp. Click Install yt-dlp in Muskey's HUD on the Mac", needs: "yt-dlp")
+        }
+        let now = Date()
+        reasonCache = reasonCache.filter { now.timeIntervalSince($0.value.at) < 60 * 60 }
+        let asked = Array(links.prefix(UnavailableReasons.maxLinks))
+        let unknown = Array(Set(asked.filter { reasonCache[$0] == nil }))
+        let started = Date()
+        let found = await withTaskGroup(of: (String, String?).self) { group in
+            var waiting = unknown.makeIterator()
+            for _ in 0 ..< UnavailableReasons.parallel {
+                guard let link = waiting.next() else { break }
+                group.addTask { (link, await Self.reason(downloader, link)) }
+            }
+            var found: [(String, String?)] = []
+            while let result = await group.next() {
+                found.append(result)
+                if let link = waiting.next() { group.addTask { (link, await Self.reason(downloader, link)) } }
+            }
+            return found
+        }
+        for case let (link, reason?) in found { reasonCache[link] = (Date(), reason) }
+        if reasonCache.count > 1000, let oldest = reasonCache.min(by: { $0.value.at < $1.value.at })?.key { reasonCache[oldest] = nil }
+        log.info("\(String(format: "asked about %d unavailable songs in %.1fs, %d found", unknown.count, Date().timeIntervalSince(started), found.count { $0.1 != nil }), privacy: .public)")
+        return UnavailableAnswer(groups: UnavailableReasons.groups(asked.map { reasonCache[$0]?.reason }, total: links.count))
+    }
+
+    /// The site's reason for one song that can't be played. Nil when the read worked, took too long, or failed for a
+    /// reason of yt-dlp's own.
+    nonisolated private static func reason(_ downloader: URL, _ link: String) async -> String? {
+        let result = await run(downloader, UnavailableReasons.probeArguments(link), seconds: UnavailableReasons.seconds)
+        guard result.status != 0, result.status != timedOut else { return nil }
+        return UnavailableReasons.reason(fromError: result.error)
+    }
 
     /// A cover that an answer named, for the web remote. Pictures are kept for an hour.
     func cover(_ url: String) async -> (data: Data, type: String)? {

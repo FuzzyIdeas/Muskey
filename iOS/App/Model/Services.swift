@@ -302,6 +302,9 @@ protocol MacService: AnyObject {
     func estimatedSeconds(forBytes bytes: Int64) -> Double
     /// What a link holds, read by the Mac: a song, or the songs of a playlist or an album.
     func linkDetails(_ link: URL) async throws -> MacWire.LinkDetails
+    /// Why the songs at `links` can't be played, asked by the Mac: the songs that `linkDetails` counted as unavailable,
+    /// grouped by the site's reason.
+    func linkReasons(_ links: [String]) async throws -> [UnavailableGroup]
     /// Sends a link to the Mac, which downloads it with yt-dlp and returns the file, tagged with `names` when given.
     func download(link: URL, names: MacWire.LinkNames?, progress: @Sendable @escaping (Double) -> Void) async throws -> URL
     /// Two-way sync of the Mac's Synced folder with the iPhone's Muskey folder, with `syncMac`. `manual` is for a sync

@@ -591,6 +591,14 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 .link-sub .song-artist:empty { display: none; }
 .link-info { flex: none; display: inline-flex; align-items: center; gap: 3px; font-size: 13px; color: color-mix(in srgb, var(--muted) 70%, transparent); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .link-info .icon { width: 11px; height: 11px; }
+/* The unavailable songs in the count open the reasons that the site gives for them. The target is taller than the line. */
+.link-unavailable { display: inline-flex; align-items: center; gap: 3px; padding: 8px 0; margin: -8px 0; font-variant-numeric: inherit; }
+.link-unavailable:active { color: var(--muted); }
+/* A reason in YouTube's words, which can take several lines. */
+.unavailable-reason { min-height: 44px; padding-top: 11px; padding-bottom: 11px; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
+.unavailable-reason.none { color: var(--muted); }
+#unavailable-list > div + div > .settings-label { padding-top: 14px; }
+.unavailable-loading { display: grid; place-items: center; min-height: 52px; }
 .link-head > .link-actions { grid-column: 1 / -1; grid-row: 2; }
 .link-actions > .button, .link-album-line > .button, .link-album-line > .pill { flex: 1 1 0; min-width: 0; height: 40px; border-radius: calc(14px * var(--rk, 1)); corner-shape: inherit; font-size: 15px; justify-content: center; }
 .link-album-line { display: contents; }

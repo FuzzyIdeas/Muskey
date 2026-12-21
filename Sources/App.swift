@@ -2106,6 +2106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if TestFlags.has("--smart-order") { SmartOrderSelfTest.printLibrary() }
         if let link = TestFlags.value("--link-details") { LinkDetailsSelfTest.read(link) }
+        if let link = TestFlags.value("--link-reasons") { LinkDetailsSelfTest.reasons(link) }
         if let link = TestFlags.value("--add-album"), let folder = TestFlags.value("--add-album-to") { AlbumAddSelfTest.add(link, into: folder) }
         if let link = TestFlags.value("--add-link"), let folder = TestFlags.value("--add-link-to") { LinkAddSelfTest.run(link, into: folder) }
         if let path = TestFlags.value("--stems-cache") { exit(CachedStemsTest.runFile(path, speed: TestFlags.value("--speed").flatMap(Double.init) ?? 1)) }

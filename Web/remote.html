@@ -259,6 +259,17 @@
         <div class="error-line" id="open-in-error" hidden></div>
     </div>
 </div>
+<!-- The unavailable songs of a pasted list, from their count beside its artist: a section for each reason that the site
+     gives, headed by how many songs have it. -->
+<div class="settings" id="unavailable" hidden>
+    <div class="settings-sheet" role="dialog" aria-label="Unavailable songs">
+        <div class="settings-head">
+            <h2>Unavailable songs</h2>
+            <button class="install-pill-close" id="unavailable-close" aria-label="Close unavailable songs"><span class="icon" style="--symbol: url(/api/symbol/xmark)"></span></button>
+        </div>
+        <div id="unavailable-list"></div>
+    </div>
+</div>
 <!-- Settings of this phone, from the gear on Home. -->
 <div class="settings" id="settings" hidden>
     <div class="settings-sheet" role="dialog" aria-label="Settings">

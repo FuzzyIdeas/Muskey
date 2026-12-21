@@ -269,6 +269,8 @@ struct WebNotes: Encodable {
         "pianokeys.inverse", "tuningfork", "bell.fill", "sparkles",
         // The Shuffling glyph of the record's long press.
         "shuffle",
+        // The count of a pasted list's unavailable songs, which opens the reasons for them.
+        "info.circle",
     ]
 
     /// The instruments that the page may name: the live stems and the finer stems of the accurate separation, which
@@ -586,6 +588,19 @@ struct WebNotes: Encodable {
                 return json(LinkAnswer(error: "That isn't a link"))
             }
             return json(await LinkReader.shared.details(for: link))
+        case "api/linkreasons" where request.method == "POST" && parts.count == 2:
+            // Why the songs of a list that `/api/link` counted as unavailable can't be played, grouped by the site's
+            // reason. The links are the `unavailableLinks` of its answer.
+            guard let body = try? JSONDecoder().decode(WebOpen.self, from: request.body), let links = body.links else {
+                return json(UnavailableAnswer(error: "Those aren't links to songs"))
+            }
+            let trimmed = links.prefix(LinkParse.maxEntries).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            guard trimmed.allSatisfy({ link in
+                URL(string: link).map { ["http", "https"].contains($0.scheme?.lowercased() ?? "") && $0.host != nil } == true
+            }) else {
+                return json(UnavailableAnswer(error: "Those aren't links to songs"))
+            }
+            return json(await LinkReader.shared.reasons(for: Array(trimmed)))
         case "api/tv" where reads && parts.count == 2:
             // The Apple TVs that Muskey is paired with, and the ones on the network, after a short browse, with the
             // pairing that runs.

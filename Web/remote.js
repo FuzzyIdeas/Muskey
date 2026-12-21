@@ -7509,10 +7509,19 @@
         info.setAttribute("aria-label", [count, unavailable, minutes != null && lengthText(minutes)].filter(Boolean).join(", "));
         const number = playable > listed ? `${spaced(listed)} of ${spaced(playable)}` : spaced(listed);
         const joined = (...parts) => parts.filter(Boolean).join(" · ");
+        // The unavailable songs are a button of their own in the count, which opens the reasons that the site gives for
+        // them. The line is one span, so the spaces around its dots stay in the flex box.
+        const withUnavailable = (trail) => () => {
+            const line = document.createElement("span");
+            line.append(`${count} · `, unavailableButton(unavailable, details));
+            if (trail) line.append(` · ${trail}`);
+            return [line];
+        };
+        const form = (trail) => (unavailable ? withUnavailable(trail) : joined(count, trail));
         info.forms = [
-            minutes != null && joined(count, unavailable, lengthText(minutes)),
-            minutes != null && joined(count, unavailable, shortLength(minutes)),
-            unavailable && joined(count, unavailable),
+            minutes != null && form(lengthText(minutes)),
+            minutes != null && form(shortLength(minutes)),
+            unavailable && withUnavailable(null),
             count,
             () => [icon("music.note"), number],
         ].filter(Boolean);
@@ -7576,6 +7585,77 @@
         fitCount(sub);
         titleFit.observe(sub);
     }
+
+    /** `8 unavailable ⓘ` in the count beside a list's artist, which opens the reasons that the site gives for them. Its
+     * target is taller than the line, which keeps its height. */
+    function unavailableButton(text, details) {
+        const button = document.createElement("button");
+        button.className = "link-unavailable";
+        button.id = "link-unavailable";
+        button.append(text, icon("info.circle"));
+        button.onclick = () => showUnavailable(details);
+        return button;
+    }
+
+    let unavailableAsked = 0;
+
+    /** The unavailable songs of a pasted list: a section for each reason that the site gives, headed by how many songs
+     * have it, as the iPhone app shows them. The Mac reads each song alone, a few at once, so a spinner shows first. */
+    async function showUnavailable(details) {
+        const asked = ++unavailableAsked;
+        const total = Math.max(0, details.unavailable || 0);
+        const links = details.unavailableLinks || [];
+        const spinner = document.createElement("div");
+        spinner.className = "card unavailable-loading";
+        const ring = document.createElement("span");
+        ring.className = "key-reading";
+        ring.setAttribute("role", "progressbar");
+        ring.setAttribute("aria-label", "Loading");
+        spinner.append(ring);
+        $("unavailable-list").replaceChildren(spinner);
+        $("unavailable").hidden = false;
+        $("unavailable").querySelector(".settings-sheet").scrollTop = 0;
+        let groups = [];
+        if (links.length) {
+            try {
+                // The Mac reads up to 50 songs, 8 at once, for at most 20 seconds each.
+                groups = (await api("/api/linkreasons", { links }, 150000)).groups || [];
+            } catch {}
+        }
+        if (asked !== unavailableAsked) return;
+        // Every unavailable song is in a group: the ones that couldn't be asked about join the songs without a reason.
+        const missing = total - groups.reduce((sum, group) => sum + group.count, 0);
+        if (missing > 0) {
+            const none = groups.find((group) => !group.reason);
+            if (none) none.count += missing;
+            else groups.push({ count: missing });
+        }
+        $("unavailable-list").replaceChildren(...groups.map((group) => {
+            const section = document.createElement("div");
+            const label = document.createElement("div");
+            label.className = "settings-label";
+            label.textContent = group.count === 1 ? "1 song" : `${spaced(group.count)} songs`;
+            const card = document.createElement("div");
+            card.className = "card";
+            const row = document.createElement("div");
+            row.className = "row unavailable-reason";
+            row.classList.toggle("none", !group.reason);
+            row.textContent = group.reason || "No reason given";
+            card.append(row);
+            section.append(label, card);
+            return section;
+        }));
+    }
+
+    function closeUnavailable() {
+        unavailableAsked++;
+        $("unavailable").hidden = true;
+    }
+
+    $("unavailable-close").onclick = closeUnavailable;
+    $("unavailable").addEventListener("click", (event) => {
+        if (event.target === $("unavailable")) closeUnavailable();
+    });
 
     /** The count beside the artist in its longest form that leaves the artist whole: `6 songs · 2 unavailable ·
      * 24 minutes`, then `6 songs · 2 unavailable · 24m`, `6 songs · 2 unavailable`, `6 songs`, and a note with `6`,
@@ -8662,6 +8742,7 @@
     document.addEventListener("keydown", (event) => {
         if (event.metaKey || event.ctrlKey || event.altKey) return;
         if (event.key === "Escape" && !$("open-in").hidden) return closeOpenIn();
+        if (event.key === "Escape" && !$("unavailable").hidden) return closeUnavailable();
         if (event.key === "Escape" && !$("jump").hidden) return showJump(false);
         if (event.key !== "j" && event.key !== "J") return;
         const target = event.target;

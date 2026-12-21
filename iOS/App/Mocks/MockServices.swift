@@ -602,6 +602,10 @@ final class MockMac: MacService {
         return MockLinks.details(for: link)
     }
 
+    func linkReasons(_ links: [String]) async throws -> [UnavailableGroup] {
+        try await MockLinks.reasons(of: links)
+    }
+
     /// The names of the downloads, for UI tests to read in the probe.
     private(set) var downloadedNames: [MacWire.LinkNames?] = []
 

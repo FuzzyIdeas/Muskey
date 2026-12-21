@@ -1390,6 +1390,19 @@ final class MacLink: MacService {
         throw Failure.mac(answer.error ?? "The Mac couldn't read the link")
     }
 
+    /// Asks the Mac why songs of a list can't be played. The Mac reads each one alone, 8 at once for up to 20 seconds
+    /// each, so a long list takes longer than the usual wait.
+    func linkReasons(_ links: [String]) async throws -> [UnavailableGroup] {
+        guard let mac = current else { throw Failure.noMac }
+        let (data, _) = try await call("/api/linkreasons", method: "POST", json: ["links": links], mac: mac, timeout: 150)
+        let answer = try JSONDecoder().decode(UnavailableAnswer.self, from: data)
+        if let groups = answer.groups { return groups }
+        #if !APPSTORE
+            if answer.needs == "yt-dlp" { throw Failure.needsDownloader }
+        #endif
+        throw Failure.mac(answer.error ?? "The Mac couldn't ask about the songs")
+    }
+
     func download(link: URL, names: MacWire.LinkNames?, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         guard let mac = current else { throw Failure.noMac }
         var body: [String: Any] = ["link": link.absoluteString, "mode": "file"]

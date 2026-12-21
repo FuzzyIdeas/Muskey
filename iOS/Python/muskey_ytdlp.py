@@ -408,5 +408,45 @@ def download(request):
 
 
 @_answer
+def reasons(request):
+    """Why the videos at `urls` can't be played: each one is read alone, `parallel` at once, and its read fails with the
+    site's reason. The answer has yt-dlp's error for each link, in their order, or None for a link that read fine. A read
+    that takes longer than `seconds` counts as one without a reason. The app strips yt-dlp's prefix and hints, the same
+    way as the Mac (UnavailableReasons.swift)."""
+    import concurrent.futures
+
+    import yt_dlp
+
+    urls = [str(url) for url in request.get('urls') or []]
+    seconds = float(request.get('seconds') or 20)
+    options = _options(noplaylist=True, playlist_items='1', socket_timeout=min(seconds, 15))
+
+    def probe(url):
+        # Without processing, yt-dlp reads the video's page and stops before picking a format, which is where an
+        # unavailable video fails. Each read gets a YoutubeDL of its own, since one isn't shared between threads.
+        try:
+            with yt_dlp.YoutubeDL(options) as ydl:
+                ydl.extract_info(url, download=False, process=False)
+            return None
+        except Exception as error:  # noqa: BLE001, a read that fails is the answer here
+            return re.sub(r'\x1b\[[0-9;]*m', '', str(error))[:500]
+
+    workers = max(1, int(request.get('parallel') or 8))
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
+    futures = [pool.submit(probe, url) for url in urls]
+    # Every read gets `seconds`, and the reads wait for each other in rounds of `workers`.
+    deadline = time.monotonic() + seconds * -(-len(urls) // workers)
+    probes = []
+    for future in futures:
+        try:
+            probes.append(future.result(timeout=max(0, deadline - time.monotonic())))
+        except Exception:
+            probes.append(None)
+    # Reads that are still running finish in the background, and their answers are dropped.
+    pool.shutdown(wait=False, cancel_futures=True)
+    return {'probes': probes}
+
+
+@_answer
 def version(request):
     return {'version': _state['version'], 'ejs': _state['ejs'], 'source': _state['source']}

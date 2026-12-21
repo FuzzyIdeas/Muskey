@@ -62,6 +62,9 @@ targets:
       # Add Album's names, tags and covers, the same as the Mac writes them.
       - path: ../Sources/AlbumNames.swift
         group: Mac
+      # Why the songs of a pasted playlist can't be played, read from yt-dlp's errors the same as on the Mac.
+      - path: ../Sources/UnavailableReasons.swift
+        group: Mac
       # The tag editor: reading and writing tags, and the place a song gets in a music folder, the same as the Mac.
       - path: ../Sources/TagEdit.swift
         group: Mac

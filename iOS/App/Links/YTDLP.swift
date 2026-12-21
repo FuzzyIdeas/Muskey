@@ -26,9 +26,11 @@ struct YTDLPAnswer: Decodable, Sendable {
     var source: String?
     var python: String?
     var importSeconds: Double?
+    /// For `reasons`: yt-dlp's error for each link, in the order of the links, or nil for a link that read fine.
+    var probes: [String?]?
 
     enum CodingKeys: String, CodingKey {
-        case error, kind, seconds, solves, page, file, version, ejs, source, python
+        case error, kind, seconds, solves, page, file, version, ejs, source, python, probes
         case importSeconds = "import_seconds"
     }
 }
@@ -120,6 +122,9 @@ enum YTDLPParse {
         let read = entries.prefix(maxEntries)
         // YouTube gives the videos that were taken down no title, or a title like `[Private video]`.
         let unavailable = read.count { entry in entry.title.map(hidden) ?? true }
+        let unavailableLinks = read.filter { entry in entry.title.map(hidden) ?? true }.compactMap { entry in
+            (entry.url ?? entry.webpageURL).flatMap { $0.hasPrefix("https://") || $0.hasPrefix("http://") ? $0 : nil }
+        }
         let songs: [MacWire.LinkDetails.Entry] = read.compactMap { entry in
             guard let url = entry.url ?? entry.webpageURL, url.hasPrefix("https://") || url.hasPrefix("http://"),
                   let raw = entry.title, !hidden(raw) else { return nil }
@@ -138,7 +143,8 @@ enum YTDLPParse {
         return MacWire.LinkDetails(kind: .list, site: site, title: title, artist: owner ?? (artists.count == 1 ? artists.first : nil),
                                    cover: cover(page.thumbnails, fallback: page.thumbnail) ?? songs.first?.cover,
                                    count: max(page.playlistCount ?? songs.count + unavailable, songs.count),
-                                   unavailable: unavailable > 0 ? unavailable : nil, entries: songs)
+                                   unavailable: unavailable > 0 ? unavailable : nil,
+                                   unavailableLinks: unavailableLinks.isEmpty ? nil : unavailableLinks, entries: songs)
     }
 
     /// YouTube Music's search for albums, which yt-dlp reads as a list of the albums' links.
@@ -336,6 +342,19 @@ actor YTDLP {
         reads[key] = (Date(), details)
         log.notice("read a \(details.kind.rawValue, privacy: .public) of \(details.site, privacy: .public) in \(String(format: "%.2f", answer.seconds ?? 0), privacy: .public) s")
         return (details, answer)
+    }
+
+    /// Why the songs at `links` can't be played, grouped by the site's reason, as the Mac's `/api/linkreasons` answers.
+    /// Each of the first `UnavailableReasons.maxLinks` is read alone, a few at once, and the rest count as songs without
+    /// a reason.
+    func reasons(of links: [String]) async throws -> [UnavailableGroup] {
+        let asked = Array(links.prefix(UnavailableReasons.maxLinks))
+        guard !asked.isEmpty else { return UnavailableReasons.groups([], total: links.count) }
+        let answer = try await run("reasons", ["urls": asked, "parallel": UnavailableReasons.parallel, "seconds": UnavailableReasons.seconds])
+        let probes = answer.probes ?? []
+        let reasons = asked.indices.map { index in probes.indices.contains(index) ? probes[index].flatMap(UnavailableReasons.reason(fromError:)) : nil }
+        log.notice("asked about \(asked.count, privacy: .public) unavailable songs in \(String(format: "%.2f", answer.seconds ?? 0), privacy: .public) s, \(reasons.count { $0 != nil }, privacy: .public) found")
+        return UnavailableReasons.groups(reasons, total: links.count)
     }
 
     /// The page of a song with its audio: of a video, or of the first result of a search link. `solving` solves

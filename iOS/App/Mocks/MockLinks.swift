@@ -39,7 +39,21 @@ enum MockLinks {
         return MacWire.LinkDetails(kind: .list, site: site, title: title, artist: artist, cover: cover("Night Drive"),
                                    uri: spotify ? "spotify:playlist:mock" : nil,
                                    count: (text.contains("partial") ? 150 : entries.count) + unavailable,
-                                   unavailable: unavailable > 0 ? unavailable : nil, entries: entries)
+                                   unavailable: unavailable > 0 ? unavailable : nil,
+                                   unavailableLinks: unavailable > 0 ? (0 ..< unavailable).map { "https://www.youtube.com/watch?v=gone\($0)" } : nil,
+                                   entries: entries)
+    }
+
+    /// The reasons that the mock Mac and the mock iPhone find for the 3 videos of a list with `unavailable` in its link:
+    /// two taken down for a copyright claim, and one private.
+    static func reasons(of links: [String]) async throws -> [UnavailableGroup] {
+        try await Task.sleep(for: .milliseconds(MockLinks.holdsReading ? 600_000 : 1200))
+        let copyright = "[youtube] gone0: Video unavailable. It was removed following a copyright removal request by Harbour Records"
+        let reasons = links.enumerated().map { index, _ in
+            UnavailableReasons.reason(fromError: index == 2 ? "[youtube] gone2: Private video. If the owner of this video has granted you access, please sign in. "
+                + "Use --cookies-from-browser or --cookies for the authentication." : index < 2 ? copyright : "[youtube] gone3: Unable to download API page")
+        }
+        return UnavailableReasons.groups(reasons)
     }
 
     /// Ada Vale's Open Water as YouTube Music has it, with the four songs that `--shelves` downloaded one at a time.
@@ -223,6 +237,10 @@ final class MockPhoneLinks: PhoneLinkService {
         albumsAdded += 1
         return try await MockLinks.addAlbum(id: "phone\(albumsAdded)", link: link, from: previous, synced: true,
                                             failing: MockServices.failing.contains("phone-album"), onIPhone: true, progress: progress)
+    }
+
+    func reasons(of links: [String]) async throws -> [UnavailableGroup] {
+        try await MockLinks.reasons(of: links)
     }
 
     /// A search finds the mock playlist as an album of YouTube Music, and Open Water after it with `--shelves`.

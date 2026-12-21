@@ -18,6 +18,8 @@ protocol PhoneLinkService: AnyObject {
     func download(link: URL, names: MacWire.LinkNames?, progress: @Sendable @escaping (Double) -> Void) async throws -> URL
     /// The links of the albums that YouTube Music finds for an artist and an album's title, best first.
     func albumLinks(searching query: String) async throws -> [URL]
+    /// Why the songs at `links` can't be played, grouped by the site's reason, read with the iPhone's yt-dlp.
+    func reasons(of links: [String]) async throws -> [UnavailableGroup]
     /// Add Album without a Mac: downloads the songs of an album that `known` doesn't have into the Muskey folder, in
     /// the same layout and with the same tags as the Mac writes, which the folder sync then carries to the Mac.
     /// `previous` is the status of an earlier add of the album that stopped, which this one goes on from. With `sync`,
@@ -27,6 +29,11 @@ protocol PhoneLinkService: AnyObject {
 }
 
 extension PhoneLinkService {
+    /// Without yt-dlp, no song can be asked about, and every one counts as a song without a reason.
+    func reasons(of links: [String]) async throws -> [UnavailableGroup] {
+        UnavailableReasons.groups([], total: links.count)
+    }
+
     func addAlbum(_ details: MacWire.LinkDetails, link: URL, known: [(title: String, artist: String?, file: URL?)], previous: AlbumStatus?,
                   progress: @Sendable @escaping (AlbumStatus) -> Void) async throws -> AlbumStatus {
         try await addAlbum(details, link: link, known: known, previous: previous, sync: nil, progress: progress)
@@ -70,6 +77,12 @@ final class PhoneLinks: PhoneLinkService {
         let background = UIApplication.shared.beginBackgroundTask(withName: "Search for an album") {}
         defer { if background != .invalid { UIApplication.shared.endBackgroundTask(background) } }
         return try await YTDLP.shared.albumLinks(searching: query, limit: FullAlbums.candidates)
+    }
+
+    func reasons(of links: [String]) async throws -> [UnavailableGroup] {
+        let background = UIApplication.shared.beginBackgroundTask(withName: "Ask about unavailable songs") {}
+        defer { if background != .invalid { UIApplication.shared.endBackgroundTask(background) } }
+        return try await YTDLP.shared.reasons(of: links)
     }
 
     /// Finds the song's audio, downloads it with URLSession (or with yt-dlp for a stream without a single file), writes

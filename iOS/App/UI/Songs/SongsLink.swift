@@ -444,6 +444,8 @@ private struct SongsLinkListHeader: View {
     let url: URL
     let details: MacWire.LinkDetails
     let state: SongsState
+    /// The sheet of the reasons why the unavailable songs can't be played, from their count.
+    @State private var showsReasons = false
 
     var body: some View {
         let job = state.playingAll?.url == url ? state.playingAll : nil
@@ -491,6 +493,9 @@ private struct SongsLinkListHeader: View {
         .listRowSeparator(album?.running == true ? .hidden : .automatic, edges: .bottom)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("link-list")
+        .sheet(isPresented: $showsReasons) {
+            SongsUnavailableSheet(details: details, state: state)
+        }
     }
 
     private static let coverSize: CGFloat = 64
@@ -551,27 +556,50 @@ private struct SongsLinkListHeader: View {
             .lineLimit(1)
     }
 
+    /// The count in one of its forms. The unavailable songs are a button of their own in the line, which opens the
+    /// reasons that the site gives for them.
     @ViewBuilder private func countText(_ form: CountForm) -> some View {
-        Group {
-            switch form {
-            case .full: Text([count, unavailable, length].compactMap { $0 }.joined(separator: " · "))
-            case .shortLength: Text([count, unavailable, shortLength].compactMap { $0 }.joined(separator: " · "))
-            case .songsUnavailable: Text([count, unavailable].compactMap { $0 }.joined(separator: " · "))
-            case .songs: Text(count)
-            case .note:
-                HStack(spacing: 3) {
-                    Image(systemName: "music.note").font(.system(size: 11, weight: .semibold))
-                    Text(countNumber)
+        let named = [.full, .shortLength, .songsUnavailable].contains(form) ? unavailable : nil
+        let trail = form == .full ? length : form == .shortLength ? shortLength : nil
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Group {
+                if form == .note {
+                    HStack(spacing: 3) {
+                        Image(systemName: "music.note").font(.system(size: 11, weight: .semibold))
+                        Text(countNumber)
+                    }
+                } else {
+                    Text(count)
                 }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel([count, named == nil ? unavailable : nil, length].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityIdentifier("link-count")
+            if let named {
+                Text(verbatim: " · ").accessibilityHidden(true)
+                unavailableButton(named)
+            }
+            if let trail {
+                Text(verbatim: " · " + trail).accessibilityHidden(true)
             }
         }
         .font(Theme.font(13))
         .monospacedDigit()
         .foregroundStyle(Theme.muted.opacity(0.7))
         .lineLimit(1)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel([count, unavailable, length].compactMap { $0 }.joined(separator: ", "))
-        .accessibilityIdentifier("link-count")
+    }
+
+    /// `8 unavailable ⓘ`, which opens the reasons. Its target is taller than the line, which keeps its height.
+    private func unavailableButton(_ text: String) -> some View {
+        Button { showsReasons = true } label: {
+            Text("\(text) \(Image(systemName: "info.circle"))")
+                .padding(.vertical, 8)
+                .contentShape(.rect)
+                .padding(.vertical, -8)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(text)
+        .accessibilityIdentifier("link-unavailable")
     }
 
     /// `6`, or `100 of 150` when the site lists only part of the list.

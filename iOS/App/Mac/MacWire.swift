@@ -70,6 +70,9 @@ extension MacWire {
         /// down or made private. `count` includes them, and `entries` leaves them out. Nil when there are none, and in
         /// the answer of an older Mac.
         var unavailable: Int?
+        /// The links of the songs that `unavailable` counts, which are asked about for the reason that the site gives.
+        /// Nil in the answer of an older Mac.
+        var unavailableLinks: [String]? = nil
         var entries: [Entry]?
 
         /// The songs of a list: the ones listed, the ones that the site holds that can be played, which is more than

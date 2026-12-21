@@ -32,6 +32,24 @@ enum LinkDetailsSelfTest {
         exit(2)
     }
 
+    /// `--link-reasons <link>` reads a list as `/api/link` does, asks why its unavailable songs can't be played as
+    /// `/api/linkreasons` does, prints the groups and quits, without starting the app.
+    static func reasons(_ link: String) -> Never {
+        Task { @MainActor in
+            let details = await LinkReader.shared.details(for: link).details
+            let links = details?.unavailableLinks ?? []
+            let started = Date()
+            let answer = await LinkReader.shared.reasons(for: links)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            print(String(decoding: (try? encoder.encode(answer)) ?? Data(), as: UTF8.self))
+            print(String(format: "%d unavailable, %d links, asked in %.1fs", details?.unavailable ?? 0, links.count, Date().timeIntervalSince(started)))
+            exit(answer.groups == nil ? 1 : 0)
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(180))
+        exit(2)
+    }
+
     static func run(report: (Bool, String) -> Void) {
         let video = LinkParse.ytdlp(Data(Samples.video.utf8), link: "https://youtu.be/dQw4w9WgXcQ")
         report(video == LinkDetails(kind: .song, site: "YouTube", title: "Never Gonna Give You Up", artist: "Rick Astley", duration: 213,
@@ -50,8 +68,21 @@ enum LinkDetailsSelfTest {
 
         // Videos taken down for a copyright claim have no title, and private or deleted ones have a title in brackets.
         let takenDown = LinkParse.ytdlp(Data(Samples.takenDown.utf8), link: "https://www.youtube.com/playlist?list=PLtakendown")
-        report(takenDown?.count == 5 && takenDown?.unavailable == 3 && takenDown?.entries?.map(\.title) == ["Colind", "Steaua sus răsare"],
-               "link unavailable \(describe(takenDown)), count \(takenDown?.count ?? 0), unavailable \(takenDown?.unavailable ?? 0)")
+        report(takenDown?.count == 5 && takenDown?.unavailable == 3 && takenDown?.entries?.map(\.title) == ["Colind", "Steaua sus răsare"]
+            && takenDown?.unavailableLinks == ["https://www.youtube.com/watch?v=a2", "https://www.youtube.com/watch?v=a3", "https://www.youtube.com/watch?v=a5"],
+               "link unavailable \(describe(takenDown)), count \(takenDown?.count ?? 0), unavailable \(takenDown?.unavailableLinks ?? [])")
+
+        // The site's reason for a song that can't be played, from the error that yt-dlp prints when it reads the song.
+        let copyright = UnavailableReasons.reason(fromError: "[youtube] a2: Video unavailable. It was removed following a copyright removal request by Colinde SRL")
+        let privateVideo = UnavailableReasons.reason(fromError: "[youtube] a3: Private video. If the owner of this video has granted you access, please sign in. "
+            + "Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ  for how to manually pass cookies")
+        let network = UnavailableReasons.reason(fromError: "[youtube] a5: Unable to download API page: <urlopen error timed out> (caused by TransportError())")
+        report(copyright == "Video unavailable. It was removed following a copyright removal request by Colinde SRL"
+            && privateVideo == "Private video. If the owner of this video has granted you access, please sign in." && network == nil,
+            "link reasons     \(copyright ?? "nil") / \(privateVideo ?? "nil") / \(network ?? "nil")")
+        let groups = UnavailableReasons.groups([copyright, privateVideo, copyright, nil], total: 6)
+        report(groups == [UnavailableGroup(reason: copyright, count: 2), UnavailableGroup(reason: privateVideo, count: 1), UnavailableGroup(reason: nil, count: 3)],
+               "link reason groups \(groups.map { "\($0.count) \($0.reason ?? "without a reason")" })")
 
         let album = LinkParse.ytdlp(Data(Samples.musicAlbum.utf8), link: "https://music.youtube.com/browse/MPREb_K8qWMWVqXGi")
         report(album?.site == "YouTube Music" && album?.title == "Random Access Memories" && album?.artist == "Daft Punk" && album?.count == 13

@@ -1441,6 +1441,26 @@ final class SongsState {
         return try await links.details(of: url)
     }
 
+    /// The reasons that the site gives for the songs of a list that can't be played, one group for each reason: asked
+    /// by the Mac while it answers, and with the iPhone's yt-dlp otherwise or once the Mac fails. Every song that
+    /// `details` counts as unavailable is in a group, and the songs that couldn't be asked about are in the group
+    /// without a reason.
+    func unavailableReasons(_ details: MacWire.LinkDetails) async -> [UnavailableGroup] {
+        let total = details.songCounts.unavailable
+        let links = details.unavailableLinks ?? []
+        guard !links.isEmpty else { return UnavailableReasons.completed([], total: total) }
+        if let mac = linkMac {
+            do {
+                return UnavailableReasons.completed(try await mac.linkReasons(links), total: total)
+            } catch where model.links != nil && Self.macAway(error) && !Task.isCancelled {}
+            catch {
+                return UnavailableReasons.completed([], total: total)
+            }
+        }
+        let groups = (try? await model.links?.reasons(of: links)) ?? []
+        return UnavailableReasons.completed(groups, total: total)
+    }
+
     /// Downloads a link's song on the Mac while it answers, and on the iPhone otherwise or once the Mac fails.
     private func fetch(_ url: URL, names: MacWire.LinkNames?, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         if let mac = linkMac {
