@@ -24,9 +24,19 @@ final class TVPlayer {
     private(set) var phase = Phase.waiting
     private(set) var song: TVHandoff.Song?
     private(set) var cover: UIImage?
+    /// The song that played before this one, with the cover that its record showed, for its record at the edge of the
+    /// screen as it moves away. Its small cover may not be on the TV, and the record changed its label as it left.
+    private(set) var leftBehind: (song: TVHandoff.Song, cover: UIImage?)?
     private(set) var macName: String?
     /// The song is heard now, as opposed to paused, loading or waiting for frames that aren't decoded yet.
-    private(set) var playing = false
+    private(set) var playing = false {
+        // The Apple TV's screensaver waits while a song plays, as it does for a video, and comes as usual once the song
+        // pauses or ends. It started in the middle of songs.
+        didSet {
+            guard playing != oldValue, UIApplication.shared.isIdleTimerDisabled != playing else { return }
+            UIApplication.shared.isIdleTimerDisabled = playing
+        }
+    }
     private(set) var position: Double = 0
     private(set) var duration: Double = 0
     private(set) var ended = false
@@ -92,6 +102,9 @@ final class TVPlayer {
     var remoteChanges = 0
     /// Sends Next, Previous or Shuffle to the iPhone that drives the TV, while one is connected.
     @ObservationIgnored var onRequest: ((TVHandoff.Request) -> Void)?
+    /// The way that the last Next or Previous went (1 or −1), the song that it left and when. Now Playing slides the
+    /// records that way when the new song comes, instead of fading one song into the other.
+    @ObservationIgnored private var step: (direction: Int, from: String, at: Date)?
     /// Sends the iPhone's id of a song of its list that was chosen on the back of the record.
     @ObservationIgnored var onPick: ((String) -> Void)?
     @ObservationIgnored var lyricsTask: Task<Void, Never>?
@@ -149,6 +162,7 @@ final class TVPlayer {
         let startChanges = request.changes ?? keptChanges(for: request.song)
         load?.cancel()
         macs.keep(request.mac)
+        if let song, song.entry != request.song.entry { leftBehind = (song, self.cover) }
         song = request.song
         self.cover = cover
         macName = request.mac.name
@@ -458,6 +472,7 @@ final class TVPlayer {
         // The TV plays the album's next song by itself.
         if queueIndex + 1 < queue.count {
             wantsPlaying = true
+            if let entry = song?.entry { step = (1, entry, .now) }
             return playQueued(at: queueIndex + 1)
         }
         if Self.mock != nil {
@@ -575,9 +590,25 @@ final class TVPlayer {
     /// song.
     @discardableResult
     func nextSong() -> Bool {
-        guard song != nil, songsAround.hasNext else { return false }
-        if queue.isEmpty { onRequest?(.next) } else { playQueued(at: queueIndex + 1) }
+        guard let song, songsAround.hasNext else { return false }
+        step = (1, song.entry, .now)
+        if queue.isEmpty { askPhone(.next) } else { playQueued(at: queueIndex + 1) }
         return true
+    }
+
+    /// Whether the song that plays came from a Next or Previous that left `entry` in the last 10 seconds, and which
+    /// way it went. Each step is told once.
+    func takeStep(from entry: String?) -> Int? {
+        defer { step = nil }
+        guard let step, step.from == entry, step.at.timeIntervalSinceNow > -10 else { return nil }
+        return step.direction
+    }
+
+    /// Whether a Next or Previous in the last 10 seconds hasn't been told to Now Playing yet, so a new song slides in
+    /// instead of fading in.
+    var stepping: Bool {
+        guard let step else { return false }
+        return step.at.timeIntervalSinceNow > -10
     }
 
     /// The song before. With `restart`, a song that played for more than 3 seconds, or the first song, starts over
@@ -591,8 +622,9 @@ final class TVPlayer {
             control(.seek, seconds: 0)
             return true
         }
-        guard hasPrevious else { return false }
-        if queue.isEmpty { onRequest?(.previous) } else { playQueued(at: queueIndex - 1) }
+        guard hasPrevious, let entry = song?.entry else { return false }
+        step = (-1, entry, .now)
+        if queue.isEmpty { askPhone(.previous) } else { playQueued(at: queueIndex - 1) }
         return true
     }
 
@@ -644,9 +676,12 @@ final class TVPlayer {
         guard let handed = library.handoff(next) else { return }
         queueIndex = index
         let request = TVHandoff.Play(mac: mac, base: nil, song: handed, position: 0, playing: true, changes: nil)
-        begin(request, cover: library.artwork.cached(next))
+        // The small cover that the record at the edge showed, until the full one loads, so the record that a swipe
+        // brought to the middle keeps its label.
+        let full = library.artwork.cached(next)
+        begin(request, cover: full ?? library.artwork.cachedThumbnail(next))
         if let albumID = queueAlbumID { library.countPlay(of: albumID) }
-        guard cover == nil else { return }
+        guard full == nil else { return }
         let entry = handed.entry
         Task { [weak self, artwork = library.artwork] in
             let image = await artwork.image(for: next)
@@ -838,6 +873,33 @@ final class TVPlayer {
             changes.setVolume(volume, of: stem)
         }
         return changes
+    }
+
+    /// As the iPhone of `--mock-phone-list` answers Next and Previous: the song after or before in its list plays, once
+    /// the time that an iPhone takes to hand a song over has passed (`--mock-phone-delay`, 0.5 seconds unless given).
+    func mockPhoneAnswers(_ request: TVHandoff.Request) -> Bool {
+        guard Self.mock != nil, let songs = phoneQueue.songs, let song else { return false }
+        let way = switch request {
+        case .next: 1
+        case .previous: -1
+        default: 0
+        }
+        guard way != 0 else { return false }
+        let index = listedIndex + way
+        guard songs.indices.contains(index) else { return true }
+        let delay = Self.argument("--mock-phone-delay").flatMap(Double.init) ?? 0.5
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self else { return }
+            let listed = songs[index]
+            phoneQueue.index = index
+            phoneQueue.hasPrevious = index > 0
+            phoneQueue.hasNext = index + 1 < songs.count
+            leftBehind = (song, cover)
+            self.song = TVHandoff.Song(entry: "mock:\(listed.id)", title: listed.title, artist: listed.artist, album: listed.album,
+                                       duration: listed.duration, ext: nil, key: song.key, bpm: song.bpm)
+        }
+        return true
     }
 
     private func startMock(_ path: String) {

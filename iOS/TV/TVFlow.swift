@@ -109,6 +109,9 @@ struct TVCoverBackContent: View {
     let picture: UIImage?
     /// Wider than tall, for the back of the record on Now Playing, which has room on its sides but not under it.
     var width: CGFloat?
+    /// The album's title and artist above the songs. Now Playing shows them under the record already, and gives
+    /// their room to more songs.
+    var header = true
     @Environment(\.covers) private var covers
     @Environment(TVLibrary.self) private var library
     @State private var image: UIImage?
@@ -134,20 +137,22 @@ struct TVCoverBackContent: View {
         ZStack {
             SleeveFlowShadow(width: width ?? side, height: side, corner: radius, blur: side * 0.035, y: side * 0.025)
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(album.title)
-                        .font(.system(size: 40, weight: .black).width(Font.Width(-0.1)))
-                        .foregroundStyle(Theme.ink)
-                        .lineLimit(1)
-                    Text(SleeveFlowCaption.subtitle(album))
-                        .font(SleeveArtistStyle.current.font(28))
-                        .foregroundStyle(Theme.muted)
-                        .lineLimit(1)
+                if header {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(album.title)
+                            .font(.system(size: 40, weight: .black).width(Font.Width(-0.1)))
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                        Text(SleeveFlowCaption.subtitle(album))
+                            .font(SleeveArtistStyle.current.font(28))
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, inset)
+                    .padding(.top, inset)
+                    .padding(.bottom, 14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.horizontal, inset)
-                .padding(.top, inset)
-                .padding(.bottom, 14)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 ScrollView(.vertical) {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(album.songs.enumerated()), id: \.offset) { i, song in
@@ -172,7 +177,7 @@ struct TVCoverBackContent: View {
                     well.fill((tint ?? Theme.ink).opacity(tint == nil ? 0.04 : 0.08))
                         .overlay { well.strokeBorder((tint ?? Theme.ink).opacity(tint == nil ? 0.1 : 0.2), lineWidth: 1) }
                 }
-                .padding([.horizontal, .bottom], Self.wellInset)
+                .padding(header ? [.horizontal, .bottom] : .all, Self.wellInset)
             }
             .frame(width: width ?? side, height: side)
             .background { CoverBackdrop(cover: cover, size: max(width ?? side, side)) }

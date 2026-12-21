@@ -10,17 +10,29 @@ struct ArcText: View {
     let tracking: CGFloat
     let top: Bool
     let color: Color
+    /// How much of the half circle the text may cover.
+    var span: CGFloat = 0.86
+    /// How much smaller than `size` the text may get to fit whole, before it is cut.
+    var minimumScale: CGFloat = 1
 
-    private var font: UIFont {
+    private func font(_ size: CGFloat) -> UIFont {
         let base = UIFont.systemFont(ofSize: size, weight: weight)
         return base.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? base
     }
 
-    /// The characters that fit on most of the half circle, with their widths.
+    /// The size that fits the whole text on the arc, down to `minimumScale` of `size`.
+    private var fittedSize: CGFloat {
+        guard minimumScale < 1 else { return size }
+        let width = (text as NSString).size(withAttributes: [.font: font(size)]).width + tracking * CGFloat(text.count)
+        let room = .pi * radius * span
+        return width > room ? size * max(minimumScale, room / width) : size
+    }
+
+    /// The characters that fit on the arc, with their widths.
     private var glyphs: [(character: String, width: CGFloat)] {
-        let font = font
+        let font = font(fittedSize)
         let measure = { (s: String) in (s as NSString).size(withAttributes: [.font: font]).width + tracking }
-        let room = .pi * radius * 0.86
+        let room = .pi * radius * span
         var result: [(String, CGFloat)] = []
         var used: CGFloat = 0
         let characters = text.map(String.init)
@@ -40,7 +52,7 @@ struct ArcText: View {
     var body: some View {
         let glyphs = glyphs
         let total = glyphs.reduce(0) { $0 + $1.width }
-        let font = Font(font as CTFont)
+        let font = Font(font(fittedSize) as CTFont)
         ZStack {
             ForEach(glyphs.indices, id: \.self) { i in
                 let along = glyphs[..<i].reduce(0) { $0 + $1.width } + glyphs[i].width / 2 - total / 2

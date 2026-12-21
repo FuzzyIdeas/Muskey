@@ -42,7 +42,9 @@ struct TVRootView: View {
                     .focusEffectDisabled()
             }
         }
-        .animation(.easeInOut(duration: 0.4), value: player.song?.entry)
+        // Another song fades in, except after Next or Previous, when Now Playing slides the records instead. The fade
+        // ran after a swipe too, and the old title slid across and faded out under a record that had already landed.
+        .animation(player.stepping ? nil : .easeInOut(duration: 0.4), value: player.song?.entry)
         .animation(.easeInOut(duration: 0.4), value: screen)
         // The waiting screen is only as big as its text, and the backdrop takes the size of the view that it sits behind.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -164,11 +166,24 @@ struct TVNowPlaying: View {
                         .focused($focus, equals: .record)
                         .focusEffectDisabled()
                     if !wide {
-                        songNames(large: true)
-                            .frame(width: Self.waveWidth)
-                            // The title goes with the record that a swipe moves away.
-                            .opacity(1 - min(1, abs(remote.swap)))
-                            .padding(.top, 26)
+                        ZStack {
+                            // The titles go with their records: the next song's title comes in with its record as the
+                            // title that plays leaves with its own.
+                            ForEach([-1, 1], id: \.self) { side in
+                                // Always there, so a title that leaves moves with its record and fades, rather than
+                                // staying where it was while it fades.
+                                let t = CGFloat(side) - remote.swap
+                                if let other = neighbour(side).song {
+                                    SongNames(title: other.title, artist: [other.artist, other.album].filter { !$0.isEmpty }.joined(separator: " · "),
+                                              titleFont: Theme.font(56, .heavy), artistFont: Theme.font(34, .semibold), tracking: -0.56, spacing: 6)
+                                        .modifier(TVNamesPlace(t: t))
+                                }
+                            }
+                            songNames(large: true)
+                                .modifier(TVNamesPlace(t: -remote.swap))
+                        }
+                        .frame(width: Self.waveWidth)
+                        .padding(.top, 26)
                         TVStatusLine()
                             .padding(.top, 12)
                     }
@@ -199,11 +214,18 @@ struct TVNowPlaying: View {
             if !shown, lyricsWide { setLyricsWide(false) }
         }
         .onExitCommand(perform: open ? closeSection : tracks ? { showTracks(false) } : wide ? leaveWideLyrics : nil)
-        .onChange(of: player.song?.entry) {
-            // The record that a swipe brought to the middle is the song's record now, in the same place.
+        .onChange(of: player.song?.entry) { old, _ in
             var still = Transaction()
             still.disablesAnimations = true
-            withTransaction(still) { remote.swap = 0 }
+            if let way = player.takeStep(from: old), abs(remote.swap) < 0.5, !remote.tracks {
+                // After Next, Previous or the end of a song, the new song's record comes in from the edge where it
+                // waited, and the record that played moves away to the other edge.
+                withTransaction(still) { remote.swap = -CGFloat(way) }
+                withAnimation(.spring(duration: 0.55, bounce: 0)) { remote.swap = 0 }
+            } else {
+                // The record that a swipe brought to the middle is the song's record now, in the same place.
+                withTransaction(still) { remote.swap = 0 }
+            }
             if remote.tracks { remote.track = player.listedIndex }
         }
         // The songs can't show without an album, or with the lyrics on the stage.
@@ -214,6 +236,7 @@ struct TVNowPlaying: View {
             TVRemoteGestures(area: { remote.area }, press: { pressed($0, repeated: $1, $2) }, pan: panned)
         }
         .task { await mockFocus() }
+        .task { await TVDepthBlur.compile() }
     }
 
     private var subtitle: String {
@@ -242,7 +265,9 @@ struct TVNowPlaying: View {
     private var stage: some View {
         ZStack {
             if lyricsOnStage, let lyrics = player.lyrics {
-                TVLyrics(lyrics: lyrics, fontSize: lyricsWide ? 76 : 60)
+                // Enlarged, the lyrics show more lines at the same size, and the lines around the sung one dim and blur
+                // half as fast, so the extra lines can be read.
+                TVLyrics(lyrics: lyrics, reach: lyricsWide ? 2 : 1)
                     .transition(.opacity)
             } else {
                 ZStack {
@@ -252,15 +277,20 @@ struct TVNowPlaying: View {
                             let neighbour = neighbour(side)
                             if neighbour.exists {
                                 let t = CGFloat(side) - remote.swap
-                                TVNeighbourDisc(song: neighbour.song, current: song, size: Self.recordSize, side: side, distance: abs(t))
-                                    .modifier(TVDiscPlace(t: t, blurs: false))
+                                TVNeighbourDisc(song: neighbour.song, current: song, size: Self.recordSize, side: side, distance: abs(t),
+                                                cover: leftCover(neighbour.song))
+                                    .modifier(TVDiscPlace(t: t))
                                     .transition(.opacity)
                             }
                         }
                     }
+                    // Only the front goes out of focus: the songs on the back scroll in a UIKit view, which a shader
+                    // can't draw, and they vanished under the blur even while it was off. Swipes don't move the
+                    // records while the songs show.
                     TVRecord(size: Self.recordSize)
+                        .modifier(TVDepthBlur(near: remote.swap < 0 ? -1 : 1, radius: TVDepthBlur.farthest * min(1, abs(remote.swap))))
                         .modifier(DiscFlip(progress: remote.tracks ? 1 : 0, back: sleeve))
-                        .modifier(TVDiscPlace(t: -remote.swap, blurs: true))
+                        .modifier(TVDiscPlace(t: -remote.swap))
                 }
                 .transition(.opacity)
             }
@@ -278,6 +308,13 @@ struct TVNowPlaying: View {
         }
         let around = player.songsAround
         return (side > 0 ? around.hasNext : around.hasPrevious, nil)
+    }
+
+    /// The cover that the record of the song that played before showed, for its record at the edge.
+    private func leftCover(_ song: Song?) -> UIImage? {
+        guard let song, let left = player.leftBehind, left.song.title == song.title, left.song.artist == song.artist,
+              left.song.album == song.album else { return nil }
+        return left.cover
     }
 
     private var lyricsOnStage: Bool {
@@ -302,7 +339,7 @@ struct TVNowPlaying: View {
     @ViewBuilder private var sleeve: some View {
         if let album = queueAlbum {
             TVCoverBackContent(album: album, side: Self.recordSize, radius: (Self.recordSize * 0.09).rounded(), track: remote.track,
-                               playingEntry: player.song?.entry, picture: player.cover, width: Self.sleeveWidth)
+                               playingEntry: player.song?.entry, picture: player.cover, width: Self.sleeveWidth, header: false)
         }
     }
 
@@ -477,9 +514,10 @@ struct TVNowPlaying: View {
             guard player.song?.entry == entry else { return }
             if forward { player.nextSong() } else { player.previousSong(restart: false) }
         }
-        // The records go back if no song follows, as when an iPhone doesn't answer.
+        // The records go back if no song follows, as when an iPhone doesn't answer. A song that comes later still slides
+        // in from the edge.
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: .seconds(6))
             guard remote.swap != 0, player.song?.entry == entry else { return }
             withAnimation(.spring(duration: 0.4, bounce: 0.15)) { remote.swap = 0 }
         }
@@ -489,7 +527,7 @@ struct TVNowPlaying: View {
 
     /// `--mock-focus=<control>` (TVFocus(mock:)) focuses a control for screenshots, opening its row first,
     /// `--mock-sliding` shows a focused instrument as a swipe changes it, `--mock-swap=0.5` holds the records halfway to
-    /// the next song (−0.5 to the previous), `--mock-swipe=left` swipes to the next song, `--mock-tracks` turns the record over to its
+    /// the next song (−0.5 to the previous), `--mock-swipe=left` swipes to the next song, `--mock-next` presses Next, `--mock-tracks` turns the record over to its
     /// songs, and `--mock-steps=up,up,down` clicks up or down on the focused control or the songs once a second, as the
     /// simulator takes no clicks without Simulator.app.
     private func mockFocus() async {
@@ -515,6 +553,11 @@ struct TVNowPlaying: View {
             }
             releaseRecord(sign * 600, speed: 0)
         }
+        // Next on the controls, 2 seconds after launch.
+        if TVPlayer.argument("--mock-next") != nil {
+            try? await Task.sleep(for: .seconds(2))
+            player.nextSong()
+        }
         if TVPlayer.argument("--mock-tracks") != nil {
             try? await Task.sleep(for: .seconds(2))
             showTracks(true)
@@ -533,13 +576,15 @@ struct TVLyrics: View {
     @Environment(TVPlayer.self) private var player
     let lyrics: TVHandoff.Lyrics
     var fontSize: CGFloat = 60
+    /// How many lines away from the sung one each step of dimming and blur takes.
+    var reach = 1
 
     var body: some View {
         // Ten readings a second find the line that is sung within a tenth of a second of the music.
         TimelineView(.animation(minimumInterval: 0.1, paused: !player.playing)) { _ in
             let time = player.heardTime
             let focus = lyrics.lines.lastIndex { $0.time <= time }
-            TVLyricLines(lines: lyrics.lines, focus: focus, marked: !lyrics.estimated, fontSize: fontSize)
+            TVLyricLines(lines: lyrics.lines, focus: focus, marked: !lyrics.estimated, fontSize: fontSize, reach: reach)
         }
     }
 }
@@ -551,16 +596,25 @@ private struct TVLyricLines: View {
     /// The focused line is marked as sung, in honey.
     let marked: Bool
     let fontSize: CGFloat
+    let reach: Int
     @State private var position = ScrollPosition(idType: Int.self)
     /// The current line sits a little above the middle, so more of the lines to come show under it.
     static let anchor = UnitPoint(x: 0.5, y: 0.4)
+
+    /// The distance from the sung line that sets a line's dimming and blur: the lines next to it stay one line away, and
+    /// the rest come `reach` times closer.
+    static func look(_ distance: Int, reach: Int) -> Int {
+        guard reach > 1, distance != 0 else { return distance }
+        let steps = max(1, (abs(distance) + reach - 1) / reach)
+        return distance > 0 ? steps : -steps
+    }
 
     var body: some View {
         GeometryReader { box in
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(lines.indices, id: \.self) { i in
-                        let distance = focus.map { i - $0 } ?? 1
+                        let distance = Self.look(focus.map { i - $0 } ?? 1, reach: reach)
                         let sung = marked && i == focus
                         Text(lines[i].text)
                             .font(Theme.font(fontSize, .heavy))
@@ -609,17 +663,14 @@ private struct TVLyricLines: View {
 }
 
 /// Where a record sits for its distance `t` from the middle, in records: in the middle at 0, and smaller at the edge of
-/// the screen at 1 or −1, as on a farther plane. The record that plays blurs as it moves away; a waiting record blurs
-/// its disc and keeps its title sharp.
+/// the screen at 1 or −1, as on a farther plane. Each record goes out of focus itself (TVDepthBlur), from its far edge.
 private struct TVDiscPlace: ViewModifier {
     let t: CGFloat
-    let blurs: Bool
 
     func body(content: Content) -> some View {
         let far = min(1, abs(t))
         let beyond = min(1, max(0, abs(t) - 1))
         content
-            .blur(radius: blurs ? 10 * far : 0)
             .scaleEffect(1 - (1 - TVNowPlaying.neighbourScale) * far)
             .offset(x: t * TVNowPlaying.neighbourOffset)
             .opacity(1 - beyond)
@@ -627,9 +678,61 @@ private struct TVDiscPlace: ViewModifier {
     }
 }
 
-/// The record of the song before or after the one that plays, waiting at the edge of the screen: blurred, with its
-/// title along the grooves on the side that shows, and its artist and album under the title when they differ from the
-/// song that plays. A record without a song is one that an iPhone has and the TV doesn't know yet.
+/// A record on a farther plane than the one in the middle, as a camera's depth of field shows it (TVDepthBlur.metal):
+/// sharp at the edge that faces the middle of the screen, and more out of focus towards the far edge, with the round
+/// blur of a lens. The layout stays the same.
+struct TVDepthBlur: ViewModifier {
+    /// The edge that stays sharp: −1 the left, 1 the right.
+    let near: CGFloat
+    /// The radius of the blur at the far edge, in points.
+    let radius: CGFloat
+    /// The share of the record's width, from the sharp edge, that stays in focus: enough for the title along the
+    /// grooves on that side, whose ends reach the middle of the record.
+    var focus: CGFloat = 0.34
+
+    /// The blur's radius at the far edge of a record at the edge of the screen.
+    static let farthest: CGFloat = 20
+    /// Room around the record for the blur to spread into, so that the far edge doesn't end in a cut.
+    private static let room: CGFloat = 22
+
+    func body(content: Content) -> some View {
+        let (near, radius, focus) = (near, radius, focus)
+        content
+            .padding(Self.room)
+            .visualEffect { content, proxy in
+                content.layerEffect(
+                    ShaderLibrary.tvDepthBlur(.float2(proxy.size), .float(Self.room), .float(near), .float(radius), .float(focus)),
+                    // With no offset, SwiftUI drew the effect only inside the frame of each shape in the record, and the
+                    // blur ended in straight cuts: at the record's edge, and around the label's square.
+                    maxSampleOffset: CGSize(width: Self.room, height: Self.room),
+                    isEnabled: radius > 0.4
+                )
+            }
+            .padding(-Self.room)
+    }
+
+    /// The shader is compiled before the first record needs it, which would otherwise stall that frame.
+    static func compile() async {
+        try? await ShaderLibrary.tvDepthBlur(.float2(1, 1), .float(0), .float(1), .float(1), .float(0.5)).compile(as: .layerEffect)
+    }
+}
+
+/// Where a song's title and artist sit under the records for the distance `t` of its record from the middle: under it,
+/// fading as it moves away, so that only one title can be read at a time.
+private struct TVNamesPlace: ViewModifier {
+    let t: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: t * 620)
+            .opacity(Double(max(0, 1 - abs(t) * 1.5)))
+    }
+}
+
+/// The record of the song before or after the one that plays, waiting at the edge of the screen: out of focus from its
+/// far edge, with its title along the grooves on the side that faces the middle, and its artist and album under the
+/// title when they differ from the song that plays. The title is part of the record, so it goes out of focus with it.
+/// A record without a song is one that an iPhone has and the TV doesn't know yet.
 struct TVNeighbourDisc: View {
     let song: Song?
     let current: TVHandoff.Song
@@ -638,6 +741,8 @@ struct TVNeighbourDisc: View {
     let side: Int
     /// How far the record is from the middle: 1 at the edge, 0 in the middle.
     let distance: CGFloat
+    /// The cover that the record showed while its song played, when it is the song that played before.
+    var cover: UIImage?
     @Environment(\.covers) private var covers
     @State private var image: UIImage?
 
@@ -646,21 +751,21 @@ struct TVNeighbourDisc: View {
         ZStack {
             ZStack {
                 Vinyl(size: size)
-                RecordLabel(image: image ?? song.flatMap { covers?.artwork.cachedThumbnail($0) }, size: size * 0.54, state: .playing)
+                RecordLabel(image: cover ?? image ?? song.flatMap { covers?.artwork.cachedThumbnail($0) }, size: size * 0.54, state: .playing)
                 RecordSpindle(side: size * 0.03)
                 RecordSheen()
             }
             .frame(width: size, height: size)
-            .blur(radius: 10 * far)
-            .opacity(1 - 0.2 * far)
             if let song {
                 names(song)
-                    // An arc along the top of the grooves, turned to the side that shows.
+                    // An arc along the top of the grooves, turned to the side that faces the middle.
                     .rotationEffect(.degrees(side > 0 ? -90 : 90))
                     .opacity(far)
             }
         }
         .frame(width: size, height: size)
+        .modifier(TVDepthBlur(near: side > 0 ? -1 : 1, radius: TVDepthBlur.farthest * far))
+        .opacity(1 - 0.12 * far)
         .task(id: song?.id) {
             image = nil
             guard let song, let artwork = covers?.artwork else { return }
@@ -673,9 +778,14 @@ struct TVNeighbourDisc: View {
         let other = [song.artist == current.artist ? nil : song.artist, song.album == current.album ? nil : song.album]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         return ZStack {
-            ArcText(text: song.title, radius: size * 0.42, size: 34, weight: .bold, tracking: 2, top: true, color: .white.opacity(0.95))
+            // The title may cover the whole half of the record that faces the middle, smaller if it must, before it is
+            // cut. On 86% of the half circle at full size, "Let the Good Times Roll" was cut after "Times R". Past the
+            // half circle, the letters would reach the blurred side of the record.
+            ArcText(text: song.title, radius: size * 0.42, size: 34, weight: .bold, tracking: 2, top: true, color: .white.opacity(0.95),
+                    span: 1, minimumScale: 0.7)
             if !other.isEmpty {
-                ArcText(text: other, radius: size * 0.33, size: 25, weight: .semibold, tracking: 1.5, top: true, color: .white.opacity(0.65))
+                ArcText(text: other, radius: size * 0.33, size: 25, weight: .semibold, tracking: 1.5, top: true, color: .white.opacity(0.65),
+                        span: 1, minimumScale: 0.7)
             }
         }
         .shadow(color: .black.opacity(0.6), radius: 6)

@@ -302,6 +302,12 @@ extension TVPlayer {
         #endif
     }
 
+    /// Asks the iPhone that drives the TV for the next or the previous song, which it hands over as usual.
+    func askPhone(_ request: TVHandoff.Request) {
+        if mockPhoneAnswers(request) { return }
+        onRequest?(request)
+    }
+
     // MARK: Mock
 
     /// With `--mock-now-playing`: `--mock-locks=key,tempo,instruments` turns those locks on, `--mock-queue` acts as if an iPhone had songs before
@@ -315,7 +321,7 @@ extension TVPlayer {
         if Self.argument("--mock-queue") != nil { phoneQueue = TVHandoff.Queue(hasPrevious: true, hasNext: true, canShuffle: true, shuffled: false) }
         if Self.argument("--mock-shuffled") != nil { phoneQueue = TVHandoff.Queue(hasPrevious: true, hasNext: true, canShuffle: true, shuffled: true) }
         if Self.argument("--mock-phone-list") != nil, let song {
-            let names = ["Low Tide", song.title, "Lantern Row", "Salt and Cedar", "Undertow", "Harbour Bells"]
+            let names = ["Low Tide", song.title, "Lanterns Along the Harbour Wall", "Salt and Cedar", "Undertow", "Harbour Bells"]
             var queue = TVHandoff.Queue(hasPrevious: true, hasNext: true, canShuffle: true, shuffled: false)
             queue.songs = names.enumerated().map { i, name in
                 TVHandoff.Listed(id: "phone:\(i)", title: name, artist: i == 4 ? "Mara Quill" : song.artist,
