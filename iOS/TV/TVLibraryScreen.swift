@@ -175,6 +175,7 @@ struct TVLibraryScreen: View {
             flow.unflip()
             if let shown { focusTile(shown) }
             mockGrid()
+            keepGridFocus()
         }
         if TVMockLibrary.argument("--mock-sort-row") != nil {
             Task {
@@ -234,6 +235,17 @@ struct TVLibraryScreen: View {
 
     private func focusTile(_ id: String) {
         reveal = id
+    }
+
+    /// The grid has no flow that takes the focus when it lands nowhere (TVFlowRemoteView), so once the library has
+    /// faded in and a sleeve had the time to take the focus, a focus that is nowhere goes to the album view's control
+    /// above the sleeves.
+    private func keepGridFocus() {
+        Task {
+            try? await Task.sleep(for: .seconds(TVFlowRemoteView.screenFade + 0.3))
+            guard TVScreenShown.library, showsGrid, tile == nil, control == nil, menuAlbum == nil, reveal == nil else { return }
+            control = .view(.grid)
+        }
     }
 
     private func play(_ album: Album) {
@@ -332,7 +344,8 @@ struct TVLibraryScreen: View {
                 flow.settle()
                 menuAlbum = album
             },
-            focused: { focused in if focused { flowFocused = true } }
+            focused: { focused in if focused { flowFocused = true } },
+            focusElsewhere: { control != nil || menuAlbum != nil || showsGrid }
         )
     }
 

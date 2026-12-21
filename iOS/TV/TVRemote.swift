@@ -1,6 +1,14 @@
 import SwiftUI
 import UIKit
 
+/// The TV's screen that shows, as the root view sets it, for the UIKit views that take the Siri Remote's presses and
+/// touches on a screen. A screen that goes away fades out for a moment, and its views stay on the window until it's
+/// gone, so they check here whether their screen still shows.
+@MainActor enum TVScreenShown {
+    static var nowPlaying = false
+    static var library = false
+}
+
 /// The Siri Remote on Now Playing, where SwiftUI's focus doesn't reach: what a click or a swipe does on the record, on
 /// the waveform and on a value of the Key, Tempo or Instruments row. Everywhere else, the clicks and the swipes move the
 /// focus and select the controls as usual.
@@ -78,6 +86,17 @@ final class TVRemoteGestureView: UIView, UIGestureRecognizerDelegate {
     private var panArea = Area.none
     /// The finger's last moves, for its speed when it lifts.
     private var moves: [(time: TimeInterval, point: CGPoint)] = []
+    /// A swipe started here and hasn't ended yet.
+    private var swiping = false
+
+    /// The view of the Now Playing that showed last. A Now Playing that fades out while another one comes in leaves the
+    /// remote to the new one, or a click in the middle would pause and play again at once.
+    private static weak var newest: TVRemoteGestureView?
+
+    /// Now Playing shows, and this is its view. Back hides Now Playing at once, but it fades out for a moment with its
+    /// recognizers still on the window, and a click or a swipe then would seek, pause or change the song behind the
+    /// library.
+    private var acting: Bool { TVScreenShown.nowPlaying && Self.newest === self && window != nil }
 
     /// The presses that each area takes from the focus engine.
     static func takes(_ type: UIPress.PressType, in area: Area) -> Bool {
@@ -93,12 +112,15 @@ final class TVRemoteGestureView: UIView, UIGestureRecognizerDelegate {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window !== installed else { return }
+        // A removed recognizer never reports the end of the swipe or the held click that it was following.
+        endGestures()
         for recognizer in recognizers {
             installed?.removeGestureRecognizer(recognizer)
         }
         recognizers = []
         installed = window
         guard let window else { return }
+        Self.newest = self
         let clicks = [UIPress.PressType.leftArrow, .rightArrow, .select].map(pressRecognizer)
         // A click up or down steps a value as soon as it is pressed, and again and again while it is held.
         let steps = [UIPress.PressType.upArrow, .downArrow].map(stepRecognizer)
@@ -142,9 +164,19 @@ final class TVRemoteGestureView: UIView, UIGestureRecognizerDelegate {
         return UIPress.PressType(rawValue: raw)
     }
 
+    /// Stops the repeats of a held click, and ends a swipe that is under way as cancelled: the records go back to
+    /// their places and a scrub through the song doesn't seek.
+    private func endGestures() {
+        repeater.stop()
+        guard swiping else { return }
+        swiping = false
+        moves = []
+        pan(.cancelled, panArea)
+    }
+
     /// As the recognizers' delegate. No recognizer sits on this view itself.
     override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-        let area = area()
+        let area = acting ? area() : .none
         if let type = Self.type(of: recognizer) { return Self.takes(type, in: area) }
         panArea = area
         return area != .none
@@ -156,7 +188,7 @@ final class TVRemoteGestureView: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func pressed(_ tap: UITapGestureRecognizer) {
-        guard let type = Self.type(of: tap) else { return }
+        guard acting, let type = Self.type(of: tap) else { return }
         press(type, false, area())
     }
 
@@ -167,7 +199,7 @@ final class TVRemoteGestureView: UIView, UIGestureRecognizerDelegate {
             let area = area()
             press(type, false, area)
             repeater.start(every: TVPressRepeat.slowest, fastest: TVPressRepeat.fastest) { [weak self] in
-                guard let self, self.area() == area else { return false }
+                guard let self, self.acting, self.area() == area else { return false }
                 self.press(type, true, area)
                 return true
             }
@@ -179,9 +211,12 @@ final class TVRemoteGestureView: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func panned(_ recognizer: UIPanGestureRecognizer) {
+        // A swipe that Back interrupted ends there, and the rest of it does nothing.
+        guard acting else { return endGestures() }
         let now = CACurrentMediaTime()
         switch recognizer.state {
         case .began:
+            swiping = true
             moves = [(now, recognizer.translation(in: recognizer.view))]
         case .changed:
             let moved = recognizer.translation(in: recognizer.view)
@@ -190,9 +225,11 @@ final class TVRemoteGestureView: UIView, UIGestureRecognizerDelegate {
             pan(.moved(moved), panArea)
         case .ended:
             let speed = Self.flingSpeed(moves, at: now, lifted: recognizer.velocity(in: recognizer.view))
+            swiping = false
             moves = []
             pan(.ended(recognizer.translation(in: recognizer.view), velocity: speed), panArea)
         case .cancelled, .failed:
+            swiping = false
             moves = []
             pan(.cancelled, panArea)
         default: break

@@ -46,6 +46,12 @@ struct TVRootView: View {
         // ran after a swipe too, and the old title slid across and faded out under a record that had already landed.
         .animation(player.stepping ? nil : .easeInOut(duration: 0.4), value: player.song?.entry)
         .animation(.easeInOut(duration: 0.4), value: screen)
+        // For the views that take the Siri Remote's presses and touches in UIKit: a screen that fades out keeps them on
+        // the window for a moment, and they stop acting as soon as another screen shows.
+        .onChange(of: screen, initial: true) { _, screen in
+            TVScreenShown.nowPlaying = screen == .nowPlaying
+            TVScreenShown.library = screen == .library
+        }
         // The waiting screen is only as big as its text, and the backdrop takes the size of the view that it sits behind.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Under the waiting screen too, so the colours don't fade out and in again between songs. It sits in the

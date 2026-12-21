@@ -1,7 +1,10 @@
 import GameController
+import os
 import QuartzCore
 import SwiftUI
 import UIKit
+
+private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "TVRemote")
 
 /// The Siri Remote on the library's flow. The flow takes the focus, and this view takes its presses and touches:
 ///
@@ -36,6 +39,9 @@ struct TVFlowRemote: UIViewRepresentable {
         /// The click in the middle was held on the front cover.
         var hold: () -> Void = {}
         var focused: (Bool) -> Void
+        /// The focus belongs elsewhere on the library: on a control under the flow, in the album's menu, or on the grid
+        /// that takes the flow's place.
+        var focusElsewhere: () -> Bool = { false }
     }
 
     let actions: Actions
@@ -147,6 +153,7 @@ final class TVFlowRemoteView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window == nil { stopWatchingFocus() } else { watchFocus() }
         guard window != nil, !Self.scripted, let script = TVMockLibrary.argument("--mock-remote") else { return }
         Self.scripted = true
         Task { @MainActor [weak self] in
@@ -157,6 +164,79 @@ final class TVFlowRemoteView: UIView {
                 try? await Task.sleep(for: .seconds(0.9))
             }
         }
+    }
+
+    // MARK: Focus
+
+    /// Seconds after which the library has faded in, when it shows in place of another screen.
+    static let screenFade: TimeInterval = 0.5
+    private var focusWatch: NSObjectProtocol?
+    private var focusCheck: Task<Void, Never>?
+
+    /// The flow takes the focus once the library has faded in, and whenever a focus update leaves nothing focused. Back
+    /// on Now Playing fades the library in while Now Playing fades out, and a focus that moves while the flow is still
+    /// transparent finds nothing to land on: the remote then did nothing at all on the library, neither the clicks nor
+    /// the swipes. A control under the flow and the album's menu keep the focus that they have.
+    private func watchFocus() {
+        if focusWatch == nil {
+            focusWatch = NotificationCenter.default.addObserver(forName: UIFocusSystem.didUpdateNotification, object: nil,
+                                                                queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    let context = note.userInfo?[UIFocusSystem.focusUpdateContextUserInfoKey] as? UIFocusUpdateContext
+                    guard let self, let context, context.nextFocusedItem == nil else { return }
+                    // After the library's own moves of the focus, such as the one to the control that picked the
+                    // grid or the vinyl cabinet.
+                    self.keepFocus(after: 0.15)
+                }
+            }
+        }
+        keepFocus(after: Self.screenFade)
+    }
+
+    private func stopWatchingFocus() {
+        if let focusWatch { NotificationCenter.default.removeObserver(focusWatch) }
+        focusWatch = nil
+        focusCheck?.cancel()
+        focusCheck = nil
+    }
+
+    /// Takes the focus after `delay` if nothing on the library has it, and tries again a few times while the library
+    /// is still fading in.
+    private func keepFocus(after delay: TimeInterval) {
+        focusCheck?.cancel()
+        focusCheck = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            if let self, !Task.isCancelled {
+                let state = self.isFocused ? "the flow" : self.focusLost ? "lost" : "elsewhere on the library"
+                log.debug("library focus after \(delay, privacy: .public) seconds: \(state, privacy: .public)")
+            }
+            for _ in 0 ..< 10 {
+                guard !Task.isCancelled, let self, self.focusLost else { return }
+                self.takeFocus()
+                try? await Task.sleep(for: .seconds(0.1))
+            }
+        }
+    }
+
+    /// The library shows, and neither the flow nor a control under it nor the album's menu has the focus: it is nowhere,
+    /// or on a view of the screen that faded out.
+    private var focusLost: Bool {
+        window != nil && TVScreenShown.library && !isFocused && actions?.focusElsewhere() != true
+    }
+
+    private func takeFocus() {
+        guard let system = UIFocusSystem.focusSystem(for: self) else { return }
+        let before = system.focusedItem.map { String(describing: type(of: $0)) } ?? "nothing"
+        system.requestFocusUpdate(to: self)
+        system.updateFocusIfNeeded()
+        if !isFocused, let window {
+            // The focus system turns down a request from the flow while an item outside it has the focus. The window
+            // holds every item, and the first one on the library is the flow at its top.
+            system.requestFocusUpdate(to: window)
+            system.updateFocusIfNeeded()
+        }
+        let after = isFocused ? "the flow" : system.focusedItem.map { String(describing: type(of: $0)) } ?? "nothing"
+        log.notice("library focus was on \(before, privacy: .public), now on \(after, privacy: .public)")
     }
 
     // MARK: Scripted remote
@@ -451,9 +531,14 @@ final class TVRing {
     static let startAngle: CGFloat = .pi / 5
     static let stepAngle: CGFloat = .pi / 6
 
+    /// The ring whose handlers the remotes have. The flow that shows starts its ring while the flow of a library that
+    /// faded out may still stop its own, which must leave the new ring's handlers in place.
+    private static weak var active: TVRing?
+
     func start() {
-        guard observer == nil else { return }
+        Self.active = self
         for controller in GCController.controllers() { watch(controller) }
+        guard observer == nil else { return }
         observer = NotificationCenter.default.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] note in
             guard let controller = note.object as? GCController else { return }
             MainActor.assumeIsolated { self?.watch(controller) }
@@ -463,12 +548,15 @@ final class TVRing {
     func stop() {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
-        for controller in GCController.controllers() { controller.microGamepad?.dpad.valueChangedHandler = nil }
+        if Self.active === self {
+            Self.active = nil
+            for controller in GCController.controllers() { controller.microGamepad?.dpad.valueChangedHandler = nil }
+        }
         lift()
     }
 
     private func watch(_ controller: GCController) {
-        guard let pad = controller.microGamepad else { return }
+        guard Self.active === self, let pad = controller.microGamepad else { return }
         pad.reportsAbsoluteDpadValues = true
         pad.dpad.valueChangedHandler = { [weak self] _, x, y in
             MainActor.assumeIsolated { self?.feed(CGFloat(x), CGFloat(y)) }
