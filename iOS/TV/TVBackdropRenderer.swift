@@ -23,14 +23,17 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
 
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
-    private let waveTexture: MTLTexture
 
     private static let history = 256
     /// The seconds between two entries of the history. The shader slides the history by the share of this step that
     /// has passed, so the looks that read it at fixed places don't jump 20 times a second.
     private static let historyStep = 0.05
     private var wave = [UInt8](repeating: 0, count: history * 4)
+    /// The levels for the history, which follow the music closely: the looks that draw the history spread it across
+    /// the screen, so a quick change shows as a shape instead of a flash.
     private var smoothed = SIMD4<Float>(repeating: 0)
+    /// The levels that the looks read for their light, slowed down to the phrases of the music.
+    private var light = TVBackdropLevels()
     private var historyClock: Double = 0
     private var time: Float = 0
     private var speed: Float = 1
@@ -48,16 +51,8 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
         descriptor.fragmentFunction = fragment
         descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
         guard let pipeline = try? device.makeRenderPipelineState(descriptor: descriptor) else { return nil }
-        func strip(_ width: Int) -> MTLTexture? {
-            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: width, height: 1, mipmapped: false)
-            d.usage = .shaderRead
-            d.storageMode = .shared
-            return device.makeTexture(descriptor: d)
-        }
-        guard let waveTexture = strip(Self.history) else { return nil }
         self.queue = queue
         self.pipeline = pipeline
-        self.waveTexture = waveTexture
     }
 
     /// The colours move to the new cover's over about a second, the way the record's label changes.
@@ -82,22 +77,24 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
         let size = view.drawableSize
         var u = Uniforms(
             res: SIMD2(Float(size.width), Float(size.height)), time: time, gain: gain,
-            levels: smoothed,
+            levels: light.value,
             c0: palette.colours[0], c1: palette.colours[1], c2: palette.colours[2], c3: palette.colours[3],
             bg: palette.base, rec: SIMD4(record, 0), effect: Int32(effect),
             phase: Float(historyClock / Self.historyStep)
         )
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
-        encoder.setFragmentTexture(waveTexture, index: 0)
+        // The history is copied into this frame's commands, so the next frame's update never changes it while the GPU
+        // still draws this one, as it could in a texture that both share.
+        encoder.setFragmentBytes(wave, length: wave.count, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
         buffer.present(drawable)
         buffer.commit()
     }
 
-    /// Smooths the levels with a quick rise of 0.05 seconds and a fall of 0.25, and keeps
-    /// the last 12.8 seconds of them for the looks that draw the waveform.
+    /// Smooths the levels twice: slowly for the light of the looks (TVBackdropLevels), and with a quick rise of 0.05
+    /// seconds and a fall of 0.25 for the last 12.8 seconds of them, which the looks that draw the waveform keep.
     private func advance(dt: Float, frame: Frame) {
         let blend = 1 - exp(-dt / 0.4)
         for k in 0 ..< 4 { palette.colours[k] += (targetPalette.colours[k] - palette.colours[k]) * blend }
@@ -108,18 +105,14 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
         func step(_ current: Float, _ target: Float) -> Float { current + (target - current) * (target > current ? rise : fall) }
         let target = frame.playing ? frame.levels : .zero
         for i in 0 ..< 4 { smoothed[i] = step(smoothed[i], target[i]) }
+        light.step(toward: target, seconds: dt)
 
         historyClock += Double(dt)
-        var shifted = false
         while historyClock >= Self.historyStep {
             historyClock -= Self.historyStep
             wave.replaceSubrange(4 ..< wave.count, with: wave[0 ..< wave.count - 4])
             let order = [smoothed.w, smoothed.x, smoothed.y, smoothed.z]
             for k in 0 ..< 4 { wave[k] = UInt8(min(1, max(0, order[k])) * 255) }
-            shifted = true
-        }
-        if shifted {
-            waveTexture.replace(region: MTLRegionMake2D(0, 0, Self.history, 1), mipmapLevel: 0, withBytes: wave, bytesPerRow: Self.history * 4)
         }
     }
 

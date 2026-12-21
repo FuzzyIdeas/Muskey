@@ -12,7 +12,7 @@ struct BackdropUniforms {
     float2 res;      // drawable size in pixels
     float time;      // seconds, slowed down while paused
     float gain;      // overall brightness of the light
-    float4 levels;   // bass, mids, highs, loudness, each 0...1 and already smoothed
+    float4 levels;   // bass, mids, highs, loudness, each 0...1, slowed to the phrases of the music (TVBackdropLevels)
     float4 c0, c1, c2, c3;  // the cover's main colour, its neighbour, a deeper main and a faint accent
     float4 bg;       // the dark base, tinted by the cover
     float4 rec;      // record centre x, y and radius
@@ -38,11 +38,9 @@ namespace backdrop {
 
 struct Ctx {
     constant BackdropUniforms &u;
-    texture2d<float> wave;   // 256 × 1: loudness, bass, mids, highs of the last 12.8 seconds, newest first
+    constant uchar4 *wave;   // 256 entries: loudness, bass, mids, highs of the last 12.8 seconds, newest first
     float2 uv;
 };
-
-constexpr sampler lin(filter::linear, address::clamp_to_edge);
 
 inline float aspect(Ctx c) { return c.u.res.x / c.u.res.y; }
 
@@ -83,10 +81,15 @@ inline float fbm(float2 p) {
     return s;
 }
 
+inline float4 entry(Ctx c, int i) { return float4(c.wave[clamp(i, 0, 255)]) / 255.0; }
+
 // The history moves one entry every 0.05 seconds. Reading it `phase` of an entry back slides it smoothly between two
 // moves: the Dot field reads it at the fixed place of each dot, which otherwise jumps 20 times a second and flashes.
+// Two entries are mixed by hand, as a texture's linear filter mixes its texels.
 inline float4 wave(Ctx c, float u) {
-    return c.wave.sample(lin, float2(clamp(u, 0.0, 1.0) * 0.996 + 0.002 - c.u.phase / 256.0, 0.5));
+    float x = (clamp(u, 0.0, 1.0) * 0.996 + 0.002 - c.u.phase / 256.0) * 256.0 - 0.5;
+    float i = floor(x);
+    return mix(entry(c, int(i)), entry(c, int(i) + 1), x - i);
 }
 inline float reach(Ctx c) { return aspect(c) * 0.5 + abs(c.u.rec.x); }
 inline float sq(float x) { return x * x; }
@@ -222,9 +225,9 @@ float3 strings(Ctx c, float2 p) {
 
 fragment float4 backdropFragment(BackdropOut in [[stage_in]],
                                  constant BackdropUniforms &u [[buffer(0)]],
-                                 texture2d<float> waveTex [[texture(0)]]) {
+                                 constant uchar4 *history [[buffer(1)]]) {
     using namespace backdrop;
-    Ctx c = { u, waveTex, in.uv };
+    Ctx c = { u, history, in.uv };
     float2 p = float2((in.uv.x - 0.5) * aspect(c), in.uv.y - 0.5);
     float3 light;
     switch (u.effect) {
