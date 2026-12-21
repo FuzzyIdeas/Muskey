@@ -10,6 +10,8 @@ import UIKit
 /// - Waveform: the same clicks, and a swipe scrubs through the song, which seeks once the finger lifts.
 /// - A value (the key and the tempo, and in their rows an instrument): a click up or down steps it, a held click keeps
 ///   stepping it, and in its row a swipe up or down slides it.
+/// - Record: a swipe up turns it over to the songs of its album. There, a click up or down moves the highlight, a held
+///   click keeps moving it, a click in the middle plays the song, and a swipe down or Back turns the record back.
 ///
 /// The recognizers sit on the window: presses and touches of the remote reach the focused view and every view above
 /// it, and the window is above all of them, whatever SwiftUI focuses. Each one asks `area` whether it acts, and a swipe
@@ -42,6 +44,8 @@ struct TVRemoteGestures: UIViewRepresentable {
 final class TVRemoteGestureView: UIView, UIGestureRecognizerDelegate {
     enum Area: Equatable {
         case record, waveform
+        /// The songs on the back of the record.
+        case tracks
         /// A value that up and down change.
         case adjust
         case none
@@ -78,6 +82,8 @@ final class TVRemoteGestureView: UIView, UIGestureRecognizerDelegate {
         switch area {
         case .record, .waveform: [.leftArrow, .rightArrow, .select].contains(type)
         case .adjust: [.upArrow, .downArrow].contains(type)
+        // Every click, so none moves the focus or plays another song while the songs show.
+        case .tracks: [.upArrow, .downArrow, .leftArrow, .rightArrow, .select].contains(type)
         case .none: false
         }
     }

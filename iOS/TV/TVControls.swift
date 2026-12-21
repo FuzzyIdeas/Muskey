@@ -91,10 +91,13 @@ final class TVRemoteState {
     var sliding = false
     /// The clicks on the key that hit an octave from the song's key, which shake it (`TVKeyControl`).
     var keyShakes = 0
+    /// The record is turned over to the songs of its album, and the highlighted song of them.
+    var tracks = false
+    var track = 0
 
     var area: TVRemoteGestureView.Area {
         guard let focus else { return .none }
-        if section == nil, focus == .record { return .record }
+        if section == nil, focus == .record { return tracks ? .tracks : .record }
         if section == nil, focus == .waveform { return .waveform }
         return focus.adjusts ? .adjust : .none
     }
@@ -135,9 +138,11 @@ struct TVControlStyle: ButtonStyle {
     var plate = Plate.circle
     /// How far the plate reaches out of the face.
     var inset: CGFloat = -14
+    /// Dimmed as disabled. Nil reads whether the button is enabled.
+    var dimmed: Bool?
 
     func makeBody(configuration: Configuration) -> some View {
-        TVControlBody(configuration: configuration, caption: caption, plate: plate, inset: inset)
+        TVControlBody(configuration: configuration, caption: caption, plate: plate, inset: inset, dimmed: dimmed)
     }
 }
 
@@ -148,10 +153,11 @@ private struct TVControlBody: View {
     let caption: String?
     let plate: TVControlStyle.Plate
     let inset: CGFloat
+    let dimmed: Bool?
 
     var body: some View {
         configuration.label
-            .opacity(enabled ? 1 : 0.35)
+            .opacity(dimmed ?? !enabled ? 0.35 : 1)
             .background {
                 plateShape
                     .fill(Theme.ink.opacity(focused ? 0.2 : 0))
@@ -186,6 +192,8 @@ private struct TVControlBody: View {
 
 /// A focusable control of Now Playing: the iPhone's `face`, drawn larger, with its name under it while it is focused.
 struct TVControl<Face: View>: View {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.tvFocusLocked) private var locked
     var caption: String?
     var plate = TVControlStyle.Plate.circle
     var inset: CGFloat = -14
@@ -205,6 +213,14 @@ struct TVControl<Face: View>: View {
         Button(action: action) {
             face.magnified()
         }
-        .buttonStyle(TVControlStyle(caption: caption, plate: plate, inset: inset))
+        .buttonStyle(TVControlStyle(caption: caption, plate: plate, inset: inset, dimmed: !enabled))
+        // Unfocusable while another view takes the clicks and the swipes, and drawn as before.
+        .disabled(locked)
     }
+}
+
+extension EnvironmentValues {
+    /// The controls take no focus while another view takes the clicks and the swipes of the Siri Remote, such as the
+    /// songs on the back of the record, so a click or a swipe there never also moves the focus to them.
+    @Entry var tvFocusLocked = false
 }

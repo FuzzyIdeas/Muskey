@@ -101,6 +101,7 @@ struct TVWaiting: View {
 /// what the clicks and the swipes do on each).
 struct TVNowPlaying: View {
     @Environment(TVPlayer.self) private var player
+    @Environment(TVLibrary.self) private var library
     let song: TVHandoff.Song
     @State private var remote = TVRemoteState()
     @FocusState private var focus: TVFocus?
@@ -113,12 +114,16 @@ struct TVNowPlaying: View {
     static let recordSize: CGFloat = 380
     /// The seek bar's width, and the widest that the title gets before it scrolls.
     static let waveWidth: CGFloat = 1400
+    /// The back of the record: as tall as the record and wide enough for the songs' titles.
+    static let sleeveWidth: CGFloat = 860
 
     var body: some View {
         let open = remote.section != nil
         // Clicks up and down step Key and Tempo in the row of controls while they have the focus. The record and the
         // waveform take no focus then, as while a row is open, or the same click would also move the focus to them.
         let stepping = focus == .key || focus == .tempo
+        // The songs on the back of the record take the clicks and the swipes, so nothing else takes the focus.
+        let tracks = remote.tracks
         VStack(spacing: 0) {
             RaisedCenter {
                 VStack(spacing: 0) {
@@ -144,22 +149,28 @@ struct TVNowPlaying: View {
                 .padding(.bottom, 36)
             }
             TVControlStrip(remote: remote, focus: $focus, open: openSection)
+                .environment(\.tvFocusLocked, tracks)
                 .padding(.bottom, 48)
             TVWaveform(focused: focus == .waveform)
                 .frame(width: Self.waveWidth)
                 .frame(maxWidth: .infinity)
-                .focusable(!open && !stepping)
+                .focusable(!open && !stepping && !tracks)
                 .focused($focus, equals: .waveform)
                 .focusEffectDisabled()
                 .padding(.bottom, 10)
         }
         .defaultFocus($focus, .record)
         .onChange(of: focus, initial: true) { remote.focus = focus }
-        .onExitCommand(perform: open ? closeSection : nil)
+        .onExitCommand(perform: open ? closeSection : tracks ? { showTracks(false) } : nil)
         .onChange(of: player.song?.entry) {
             // The next song comes in where the record left.
             remote.recordSlide = 0
             withAnimation(.easeOut(duration: 0.35)) { remote.flown = 0 }
+            if remote.tracks { remote.track = player.queueIndex }
+        }
+        // The songs can't show without an album, or with the lyrics on the stage.
+        .onChange(of: queueAlbum == nil || lyricsOnStage) { _, gone in
+            if gone, remote.tracks { showTracks(false) }
         }
         .background {
             TVRemoteGestures(area: { remote.area }, press: { pressed($0, repeated: $1, $2) }, pan: panned)
@@ -171,20 +182,56 @@ struct TVNowPlaying: View {
         [song.artist, song.album].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    /// The lyrics take the record's place while they show, as the lyrics face of the iPhone does.
+    /// The lyrics take the record's place while they show, as the lyrics face of the iPhone does. A swipe up turns the
+    /// record over to the songs of its album, as on the iPhone.
     private var stage: some View {
         ZStack {
-            if player.lyricsShown, let lyrics = player.lyrics, lyrics.entry == song.entry {
+            if lyricsOnStage, let lyrics = player.lyrics {
                 TVLyrics(lyrics: lyrics)
                     .transition(.opacity)
             } else {
                 TVRecord(size: Self.recordSize)
+                    .modifier(DiscFlip(progress: remote.tracks ? 1 : 0, back: sleeve))
                     .offset(x: remote.recordSlide + remote.flown * 1300)
                     .opacity(1 - min(0.6, abs(remote.recordSlide) / 900) - abs(remote.flown))
                     .transition(.opacity)
             }
         }
         .animation(.easeInOut(duration: 0.35), value: player.lyricsShown && player.lyrics != nil)
+    }
+
+    private var lyricsOnStage: Bool {
+        player.lyricsShown && player.lyrics?.entry == song.entry
+    }
+
+    /// The album that plays, in the order that it plays, shuffled or not. Nil while an iPhone plays the songs, since
+    /// the TV doesn't have its list.
+    private var queueAlbum: Album? {
+        guard !player.queue.isEmpty, let id = player.queueAlbumID, var album = library.album(id: id) else { return nil }
+        album.songs = player.queue
+        return album
+    }
+
+    /// The back of the record: the songs of its album, as the back of a cover shows them in the vinyl cabinet.
+    @ViewBuilder private var sleeve: some View {
+        if let album = queueAlbum {
+            TVCoverBackContent(album: album, side: Self.recordSize, radius: (Self.recordSize * 0.09).rounded(), track: remote.track,
+                               playingEntry: player.song?.entry, picture: player.cover, width: Self.sleeveWidth)
+        }
+    }
+
+    // MARK: Songs
+
+    private func showTracks(_ shown: Bool) {
+        guard shown != remote.tracks, !shown || queueAlbum != nil && !lyricsOnStage else { return }
+        if shown { remote.track = player.queueIndex }
+        withAnimation(.spring(duration: 0.5, bounce: 0.12)) { remote.tracks = shown }
+    }
+
+    private func moveTrack(_ by: Int) {
+        let count = player.queue.count
+        guard count > 0 else { return }
+        remote.track = min(max(remote.track + by, 0), count - 1)
     }
 
     // MARK: Rows
@@ -216,6 +263,11 @@ struct TVNowPlaying: View {
         case (.record, .select), (.waveform, .select): player.togglePlay()
         case (.adjust, .upArrow): step(1, repeated: repeated)
         case (.adjust, .downArrow): step(-1, repeated: repeated)
+        case (.tracks, .upArrow): moveTrack(-1)
+        case (.tracks, .downArrow): moveTrack(1)
+        case (.tracks, .select):
+            player.playQueuedSong(at: remote.track)
+            showTracks(false)
         default: break
         }
     }
@@ -255,10 +307,15 @@ struct TVNowPlaying: View {
             }
         case let .ended(moved, velocity):
             let horizontal = swipe?.horizontal == true
+            let vertical = swipe?.horizontal == false
             swipe = nil
             remote.sliding = false
             switch area {
-            case .record: releaseRecord(horizontal ? moved.x : 0, speed: horizontal ? velocity.x : 0)
+            case .record:
+                releaseRecord(horizontal ? moved.x : 0, speed: horizontal ? velocity.x : 0)
+                if vertical, moved.y < -Self.turnSwipe || velocity.y < -Self.turnFlick { showTracks(true) }
+            case .tracks:
+                if vertical, moved.y > Self.turnSwipe || velocity.y > Self.turnFlick { showTracks(false) }
             case .waveform: player.scrub(horizontal ? .ended : .cancelled)
             default: break
             }
@@ -296,6 +353,10 @@ struct TVNowPlaying: View {
         }
     }
 
+    /// How far a swipe up or down goes on the touch surface, or how fast, to turn the record over or back.
+    static let turnSwipe: CGFloat = 120
+    static let turnFlick: CGFloat = 900
+
     /// The record follows a sideways swipe, a little, and only a little more towards a side without a song.
     private func slideRecord(_ x: CGFloat) {
         let available = x < 0 ? player.songsAround.hasNext : player.songsAround.hasPrevious
@@ -329,10 +390,11 @@ struct TVNowPlaying: View {
     // MARK: Mock
 
     /// `--mock-focus=<control>` (TVFocus(mock:)) focuses a control for screenshots, opening its row first,
-    /// `--mock-sliding` shows a focused instrument as a swipe changes it, and `--mock-steps=up,up,down` clicks up or
-    /// down on the focused control once a second, as the simulator takes no clicks without Simulator.app.
+    /// `--mock-sliding` shows a focused instrument as a swipe changes it, `--mock-tracks` turns the record over to its
+    /// songs, and `--mock-steps=up,up,down` clicks up or down on the focused control or the songs once a second, as the
+    /// simulator takes no clicks without Simulator.app.
     private func mockFocus() async {
-        guard TVPlayer.mock != nil, let name = TVPlayer.argument("--mock-focus"), let target = TVFocus(mock: name) else { return }
+        guard TVPlayer.mock != nil || TVMockLibrary.enabled, let name = TVPlayer.argument("--mock-focus"), let target = TVFocus(mock: name) else { return }
         try? await Task.sleep(for: .milliseconds(400))
         if let section = target.section {
             remote.section = section
@@ -340,9 +402,13 @@ struct TVNowPlaying: View {
         }
         focus = target
         if TVPlayer.argument("--mock-sliding") != nil { remote.sliding = true }
+        if TVPlayer.argument("--mock-tracks") != nil {
+            try? await Task.sleep(for: .seconds(2))
+            showTracks(true)
+        }
         for click in TVPlayer.argument("--mock-steps")?.split(separator: ",") ?? [] {
             try? await Task.sleep(for: .seconds(1))
-            step(click == "up" ? 1 : -1, repeated: false)
+            if remote.tracks { moveTrack(click == "up" ? -1 : 1) } else { step(click == "up" ? 1 : -1, repeated: false) }
         }
     }
 }

@@ -368,6 +368,8 @@ targets:
       # waveform, and the waveform as the seek bar with its shader and the levels that it draws.
       - path: App/UI/Player/RecordDisc.swift
         group: TV/Shared
+      - path: App/UI/Player/DiscFlip.swift
+        group: TV/Shared
       - path: App/UI/Player/SongNames.swift
         group: TV/Shared
       - path: App/UI/Common/Marquee.swift

@@ -605,6 +605,13 @@ final class TVPlayer {
         queueShuffled = false
     }
 
+    /// Plays the song at `index` of the queue, picked from the songs on the back of the record.
+    func playQueuedSong(at index: Int) {
+        guard queue.indices.contains(index), index != queueIndex || song == nil else { return }
+        wantsPlaying = true
+        playQueued(at: index)
+    }
+
     private func playQueued(at index: Int) {
         guard let library, let mac = library.mac, queue.indices.contains(index) else { return }
         let next = queue[index]

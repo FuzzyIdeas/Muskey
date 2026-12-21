@@ -99,13 +99,16 @@ struct TVCoverBack: View {
     }
 }
 
-private struct TVCoverBackContent: View {
+/// The back of a cover or of the record: the album's title and artist over its tracks, the highlighted one in sight.
+struct TVCoverBackContent: View {
     let album: Album
     let side: CGFloat
     let radius: CGFloat
     let track: Int
     let playingEntry: String?
     let picture: UIImage?
+    /// Wider than tall, for the back of the record on Now Playing, which has room on its sides but not under it.
+    var width: CGFloat?
     @Environment(\.covers) private var covers
     @Environment(TVLibrary.self) private var library
     @State private var image: UIImage?
@@ -129,7 +132,7 @@ private struct TVCoverBackContent: View {
         let tiles = album.severalArtists
         let digits = String(album.songs.map(\.trackNumber).max() ?? 0).count
         ZStack {
-            SleeveFlowShadow(width: side, height: side, corner: radius, blur: side * 0.035, y: side * 0.025)
+            SleeveFlowShadow(width: width ?? side, height: side, corner: radius, blur: side * 0.035, y: side * 0.025)
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(album.title)
@@ -171,13 +174,13 @@ private struct TVCoverBackContent: View {
                 }
                 .padding([.horizontal, .bottom], Self.wellInset)
             }
-            .frame(width: side, height: side)
-            .background { CoverBackdrop(cover: cover, size: side) }
+            .frame(width: width ?? side, height: side)
+            .background { CoverBackdrop(cover: cover, size: max(width ?? side, side)) }
             .clipShape(shape)
             // The paper edge of the front.
             .overlay { shape.strokeBorder(.white.opacity(0.22), lineWidth: 1) }
         }
-        .frame(width: side, height: side)
+        .frame(width: width ?? side, height: side)
         .task(id: covers?.coverRequest(album.coverSong) ?? "") {
             guard let song = album.coverSong, let artwork = covers?.artwork else { return }
             image = await artwork.thumbnail(for: song)
