@@ -217,7 +217,8 @@ final class KeyQueue {
         case let .file(url):
             let result = await readFile(song, url)
             guard !Task.isCancelled else { return }
-            found(song, key: result.key, bpm: result.bpm)
+            // Essentia on the iPhone reads the whole song, and its tempo needs no other octave check.
+            found(song, key: result.key, bpm: result.bpm, wholeSong: true)
         case .mac:
             do {
                 let result = try await askMac(song)
@@ -241,11 +242,12 @@ final class KeyQueue {
 
     /// Keeps the key in the store that the songs read their keys from, and fills it in the library's song. A listen
     /// that found no key is kept too, so Analyze doesn't read the song again.
-    private func found(_ song: Song, key: String?, bpm: Double?) {
+    private func found(_ song: Song, key: String?, bpm: Double?, wholeSong: Bool = false) {
         guard let model else { return }
         let library = model.library
         let current = library.song(id: song.id) ?? song
-        SongAnalysisStore.shared.store(.init(key: key, bpm: bpm, none: key == nil ? true : nil), for: current)
+        SongAnalysisStore.shared.store(.init(key: key, bpm: bpm, none: key == nil ? true : nil,
+                                             tempoChecked: wholeSong && bpm != nil ? SongAnalysisStore.tempoCheck : nil), for: current)
         guard key != nil || bpm != nil else { return }
         func fill(_ songs: inout [Song]) -> Song? {
             guard let index = songs.firstIndex(where: { $0.id == song.id }) else { return nil }

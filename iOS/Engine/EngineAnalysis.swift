@@ -129,7 +129,18 @@ final class SongAnalysisStore {
         /// The loudness and peak that Analyze or a play measured, for the songs whose files don't keep them.
         var loudness: Double?
         var peak: Double?
+        /// The octave choice that judged the tempo over the whole song (`tempoCheck`), so each tempo is judged once.
+        var tempoChecked: Int?
+        /// The tempo of the song's tags that `bpm` replaces, when the octave choice moved the tags' tempo to another
+        /// octave. The file keeps its tags.
+        var tempoFrom: Double?
     }
+
+    /// 1 picks the octave that people tap along to from the whole song (`PerceivedTempo`). An Analyze before it kept
+    /// Essentia's octave.
+    static let tempoCheck = 1
+    /// The tempos of the iPhone's songs are being judged again (`AppModel.checkTempos`).
+    var checkingTempos = false
 
     private var entries: [String: Entry]
     /// Mock launches keep theirs in a file of their own, which each launch starts without.
@@ -162,7 +173,26 @@ final class SongAnalysisStore {
             entry.loudness = entry.loudness ?? old.loudness
             entry.peak = entry.peak ?? old.peak
             if entry.key == nil, entry.none != true { entry.key = old.key; entry.bpm = entry.bpm ?? old.bpm; entry.none = old.none }
+            if entry.bpm == old.bpm, entry.tempoChecked == nil {
+                entry.tempoChecked = old.tempoChecked
+                entry.tempoFrom = old.tempoFrom
+            }
         }
+        store(entry, forID: Self.id(of: song))
+    }
+
+    /// The song's tempo still needs the octave choice over the whole song.
+    func tempoUnchecked(_ song: Song) -> Bool {
+        song.bpm != nil && (entries[Self.id(of: song)]?.tempoChecked ?? 0) < Self.tempoCheck
+    }
+
+    /// Keeps the tempo that the octave choice gave for the song, whose tempo was `from`.
+    func checkedTempo(_ bpm: Double, from: Double, for song: Song) {
+        var entry = entries[Self.id(of: song)] ?? Entry()
+        entry.bpm = bpm
+        // The tags keep their tempo, and the entry says which tempo of theirs it replaces.
+        entry.tempoFrom = abs(bpm - from) > 0.5 ? from : nil
+        entry.tempoChecked = Self.tempoCheck
         store(entry, forID: Self.id(of: song))
     }
 
@@ -187,13 +217,19 @@ final class SongAnalysisStore {
         try? JSONEncoder().encode(entries).write(to: url, options: .atomic)
     }
 
-    /// Songs with the keys and tempos found before filled in where their tags have none.
+    /// Songs with the keys and tempos found before filled in where their tags have none, and the tempo of their tags
+    /// at the octave that people tap along to.
     func apply(to songs: [Song]) -> [Song] {
         songs.map { song in
-            guard song.key == nil || song.bpm == nil || song.loudness == nil, let entry = entries[Self.id(of: song)] else { return song }
+            guard let entry = entries[Self.id(of: song)], song.key == nil || song.bpm == nil || song.loudness == nil || entry.tempoFrom != nil
+            else { return song }
             var song = song
             if song.key == nil { song.key = entry.key }
-            if song.bpm == nil { song.bpm = entry.bpm }
+            if song.bpm == nil {
+                song.bpm = entry.bpm
+            } else if let from = entry.tempoFrom, let bpm = entry.bpm, let tagged = song.bpm, abs(tagged - from) < 0.6 {
+                song.bpm = bpm
+            }
             if song.loudness == nil, let loudness = entry.loudness {
                 song.loudness = loudness
                 song.peak = entry.peak
@@ -222,8 +258,40 @@ extension AppModel {
             }
             let result = await analyzer.analyze(file)
             guard result.key != nil || result.bpm != nil else { return }
-            store.store(.init(key: result.key, bpm: result.bpm), for: song)
+            store.store(.init(key: result.key, bpm: result.bpm, tempoChecked: result.bpm == nil ? nil : SongAnalysisStore.tempoCheck), for: song)
             update(song, key: result.key, bpm: result.bpm)
+        }
+    }
+
+    /// Judges again, once, the octave of the tempos of the iPhone's songs that an Analyze found before the octave choice
+    /// read whole songs, or that their tags carry: the tempo's half, itself or its double, from the song's file, without
+    /// running the beat tracker again. One song at a time at background priority.
+    func checkTempos() {
+        let store = SongAnalysisStore.shared
+        guard !store.checkingTempos else { return }
+        let songs = library.localSongs.filter { store.tempoUnchecked($0) }
+        guard !songs.isEmpty else { return }
+        store.checkingTempos = true
+        Task { @MainActor in
+            defer { store.checkingTempos = false }
+            var changed = 0
+            for song in songs {
+                guard let bpm = song.bpm, let file = fileOnPhone(of: song) else { continue }
+                let found = await Task.detached(priority: .background) { await PerceivedTempo.estimate(file: file, detected: bpm) }.value
+                // The song may have been read again while its tempo was checked.
+                guard let current = library.song(id: song.id), current.bpm == bpm, SongAnalysisStore.id(of: current) == SongAnalysisStore.id(of: song)
+                else { continue }
+                let checked = found?.bpm ?? bpm
+                store.checkedTempo(checked, from: bpm, for: current)
+                guard abs(checked / bpm - 1) > 0.01, let index = library.localSongs.firstIndex(where: { $0.id == song.id }) else { continue }
+                library.localSongs[index].bpm = checked
+                changed += 1
+                if player.song?.id == song.id {
+                    player.songChanged(library.localSongs[index])
+                    playerChanged()
+                }
+            }
+            libraryLog.info("Analyze: checked the octave of \(songs.count) tempos, \(changed) changed")
         }
     }
 

@@ -105,6 +105,10 @@ enum Services {
         if let link = AppModel.shared.macLink { AppModel.shared.library.macSongs = link.listedSongs() }
         TagEditPhone.install(AppModel.shared)
         TagRekey.install(AppModel.shared)
-        Task { await AppModel.shared.library.scanLocal() }
+        Task {
+            await AppModel.shared.library.scanLocal()
+            // Tempos that an Analyze found before the octave choice read whole songs are judged again, once.
+            AppModel.shared.checkTempos()
+        }
     }
 }
