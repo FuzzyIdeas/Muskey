@@ -110,6 +110,11 @@ struct TVWaiting: View {
     }
 }
 
+extension View {
+    /// A soft shadow that keeps text readable where a bright cover lies behind it, and doesn't show over a dark one.
+    func overBackdrop() -> some View { shadow(color: .black.opacity(0.32), radius: 9, y: 1) }
+}
+
 /// Now Playing, laid out as the iPhone's and iPad's player face: the record in the middle with the title under it, a
 /// little above the middle of the room over the controls, and the waveform along the bottom as the seek bar. The Siri
 /// Remote's focus rests on the record, and moves down to the row of controls and the waveform (TVRemote.swift has
@@ -118,6 +123,9 @@ struct TVNowPlaying: View {
     @Environment(TVPlayer.self) private var player
     @Environment(TVLibrary.self) private var library
     let song: TVHandoff.Song
+    /// The artist, the times and the other quiet text over the backdrop. The usual muted grey is hard to read over a
+    /// bright cover.
+    static let quietInk = Theme.ink.opacity(0.86)
     @State private var remote = TVRemoteState()
     @FocusState private var focus: TVFocus?
     /// A swipe on the touch surface: which way it goes, decided once it moved far enough, and the value that it slides
@@ -190,7 +198,9 @@ struct TVNowPlaying: View {
                                 let t = CGFloat(side) - swap
                                 if let other = neighbour(side).song {
                                     SongNames(title: other.title, artist: [other.artist, other.album].filter { !$0.isEmpty }.joined(separator: " · "),
-                                              titleFont: Theme.font(56, .heavy), artistFont: Theme.font(34, .semibold), tracking: -0.56, spacing: 6)
+                                              titleFont: Theme.font(56, .heavy), artistFont: Theme.font(34, .semibold), tracking: -0.56, spacing: 6,
+                                              artistColour: Self.quietInk)
+                                        .overBackdrop()
                                         .modifier(TVNamesPlace(t: t))
                                 }
                             }
@@ -271,7 +281,8 @@ struct TVNowPlaying: View {
     /// The title and the artist: large under the record, and smaller in the row of controls under the enlarged lyrics.
     private func songNames(large: Bool) -> some View {
         SongNames(title: song.title, artist: subtitle, titleFont: Theme.font(large ? 56 : 40, .heavy),
-                  artistFont: Theme.font(large ? 34 : 26, .semibold), tracking: large ? -0.56 : -0.4, spacing: large ? 6 : 2)
+                  artistFont: Theme.font(large ? 34 : 26, .semibold), tracking: large ? -0.56 : -0.4, spacing: large ? 6 : 2, artistColour: Self.quietInk)
+            .overBackdrop()
             .matchedGeometryEffect(id: "names", in: names)
     }
 
@@ -759,7 +770,8 @@ private struct TVLyricLines: View {
                         let sung = marked && i == focus
                         Text(lines[i].text)
                             .font(Theme.font(fontSize, .heavy))
-                            .foregroundStyle(sung ? Theme.honeyText : Theme.ink.opacity(LyricsLook.opacity(distance)))
+                            .foregroundStyle(sung ? Theme.honeyText : Theme.ink.opacity(1 - (1 - LyricsLook.opacity(distance)) * 0.75))
+                            .overBackdrop()
                             .multilineTextAlignment(.leading)
                             .frame(width: box.size.width / LyricsLook.lift, alignment: .leading)
                             .scaleEffect(sung ? LyricsLook.lift : 1, anchor: .leading)
@@ -1032,8 +1044,9 @@ struct TVStatusLine: View {
                         .frame(width: 14, height: 14)
                     Text(shown.text)
                         .font(Theme.font(30, .semibold))
-                        .foregroundStyle(shown.failed ? Theme.failedText : Theme.muted)
+                        .foregroundStyle(shown.failed ? Theme.failedText : TVNowPlaying.quietInk)
                 }
+                .overBackdrop()
             }
         }
         .opacity(visible ? 1 : 0)
@@ -1141,7 +1154,8 @@ struct TVWaveform: View {
                     }
                     .font(Theme.font(28, .semibold))
                     .monospacedDigit()
-                    .foregroundStyle(scrubbing || focused ? Theme.ink : Theme.muted)
+                    .foregroundStyle(scrubbing || focused ? Theme.ink : TVNowPlaying.quietInk)
+                    .overBackdrop()
                     .transition(.opacity)
                 }
             }

@@ -10,6 +10,7 @@ struct SongNames: View {
     /// Tighter letters for the large title under the record.
     var tracking: CGFloat = 0
     var spacing: CGFloat = 2
+    var artistColour = Theme.muted.opacity(0.8)
 
     var body: some View {
         VStack(spacing: spacing) {
@@ -23,7 +24,7 @@ struct SongNames: View {
                 Marquee {
                     Text(artist)
                         .font(artistFont)
-                        .foregroundStyle(Theme.muted.opacity(0.8))
+                        .foregroundStyle(artistColour)
                 }
             }
         }

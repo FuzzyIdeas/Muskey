@@ -13,26 +13,17 @@ import simd
 /// own: it lights up the cover's.
 ///
 /// Each look blurs, moves and darkens the cover in its own way (`coverRoom` in TVBackdrop.metal), and the values here
-/// scale that for all of them. `--cover-backdrop=<name>` picks one of `styles` for screenshots.
+/// scale that for all of them: a bright, very blurred cover with softened colours, which reads as light in the room and
+/// not as a picture. `--cover-backdrop=none` leaves the cover out, for comparing.
 struct TVCoverBase: Sendable {
-    var blur: Float = 1
-    var light: Float = 1
+    var blur: Float = 1.6
+    var light: Float = 1.18
     var movement: Float = 1
-    var brightness: Float = 1
-    var colour: Float = 1
+    var brightness: Float = 1.6
+    var colour: Float = 0.78
 
-    static let styles: [String: TVCoverBase] = [
-        "dim": TVCoverBase(light: 0.85, brightness: 0.72, colour: 0.95),
-        "balanced": TVCoverBase(),
-        "bright": TVCoverBase(light: 1.1, brightness: 1.22, colour: 1.1),
-    ]
-
-    /// The style of `--cover-backdrop=<name>`, nil for none.
-    static let chosen: TVCoverBase? = {
-        guard let value = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--cover-backdrop=") })?
-            .dropFirst("--cover-backdrop=".count) else { return nil }
-        return styles[String(value)]
-    }()
+    /// Nil with `--cover-backdrop=none`, which shows the dark base.
+    static let shown: TVCoverBase? = ProcessInfo.processInfo.arguments.contains("--cover-backdrop=none") ? nil : TVCoverBase()
 
     /// A cover ready for the shader: its blurred picture and its main colours, each with its share of the cover.
     struct Picture: @unchecked Sendable {

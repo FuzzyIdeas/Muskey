@@ -52,7 +52,7 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
 
     /// The blurred cover under the light (TVCoverBase), and the one before it, which fades out over `coverLength`
     /// seconds after a song change. A song without a cover fades to the dark base.
-    private let coverStyle = TVCoverBase.chosen
+    private let coverStyle = TVCoverBase.shown
     private var coverNow: MTLTexture?
     private var coverBefore: MTLTexture?
     private var coverFade: Float = 1
