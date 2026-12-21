@@ -164,7 +164,17 @@ final class TVEngine {
     var outputLatency: Double {
         if Date().timeIntervalSince(latencyRead.at) > 0.5 {
             let session = AVAudioSession.sharedInstance()
-            latencyRead = (session.outputLatency + session.ioBufferDuration, Date())
+            let value = session.outputLatency + session.ioBufferDuration
+            // Everything that moves with the music on screen is timed by this, so a change of it is logged with the
+            // kind of output, to compare what the session reports with what is heard on those speakers.
+            if abs(value - latencyRead.value) > 0.005 {
+                let outputs = session.currentRoute.outputs.map(\.portType.rawValue).joined(separator: ", ")
+                log.info("""
+                output latency \(session.outputLatency, format: .fixed(precision: 3), privacy: .public) s and buffer \
+                \(session.ioBufferDuration, format: .fixed(precision: 3), privacy: .public) s on \(outputs, privacy: .public)
+                """)
+            }
+            latencyRead = (value, Date())
         }
         return latencyRead.value
     }

@@ -5,7 +5,8 @@ import Foundation
 ///
 /// They are found in the song's waveform bars (WaveLevels), which spread a song's loudness so that its sections read
 /// apart: a part counts when the seconds after a moment are much louder than the seconds before it, and it ends when
-/// the song falls back about halfway to where it was before.
+/// the song falls back about halfway to where it was before. Its start is the beat where the loudness steps up the
+/// most, which the record's release lands on.
 enum TVEnergyPlan {
     /// One loud part of the song, in seconds of the song.
     struct Lift: Equatable, Sendable {
@@ -28,6 +29,10 @@ enum TVEnergyPlan {
     /// back before a song that is loud from its first chorus to its end has gone by.
     static let longest = 60.0
     static let first = 6.0
+    /// How far from the best moment of the comparison the start may move to a bigger change in the music, in seconds,
+    /// and how much more the second after that change has to rise over the second before it than at the first guess.
+    static let reach = 2.0
+    static let clearer: Float = 1.6
 
     /// The loud parts of a song whose bars are `bars` over `duration` seconds. A bar of -1 wasn't heard yet.
     static func lifts(bars: [Float], duration: Double) -> [Lift] {
@@ -45,6 +50,20 @@ enum TVEnergyPlan {
         func bins(_ seconds: Double) -> Int { max(1, Int((seconds * rate).rounded())) }
 
         let pre = bins(before), post = bins(after), quarter = bins(0.25), second = bins(1), half = bins(1.5)
+        let earliest = bins(first)
+        /// The steepest step up within `range` of `centre`, over a quarter of a second on each side, no earlier than
+        /// `floor`.
+        func steepest(around centre: Int, within range: Int, floor: Int = 0) -> Int {
+            let from = max(quarter, floor, centre - range), to = max(from, min(n - quarter, centre + range))
+            var at = centre, top: Float = -1
+            for j in from ..< to {
+                let step = mean(j, j + quarter) - mean(j - quarter, j)
+                if step > top { top = step; at = j }
+            }
+            return at
+        }
+        /// How much louder the second after a moment is than the second before it.
+        func gain(_ j: Int) -> Float { mean(j, j + second) - mean(j - second, j) }
         // How much louder the seconds after each moment are than the seconds before it.
         var score = [Float](repeating: 0, count: n)
         for i in max(pre, bins(first)) ..< max(max(pre, bins(first)), n - post) {
@@ -60,11 +79,20 @@ enum TVEnergyPlan {
             var best = i
             for j in i ..< min(n, i + bins(4)) where score[j] > score[best] { best = j }
             // The exact start: the steepest step up within a second of it, over a quarter of a second on each side.
-            var start = best, steepest: Float = -1
-            for j in max(quarter, best - second) ..< min(n - quarter, best + second) {
-                let step = mean(j, j + quarter) - mean(j - quarter, j)
-                if step > steepest { steepest = step; start = j }
+            let start = steepest(around: best, within: second)
+            // Eight seconds on each side find the loud part, but can put its best moment a second or two away from the
+            // beat where the music changes: when the part keeps growing after it starts, or a build-up comes before it.
+            // The biggest rise from one second to the next within reach of the best moment marks that change, and the
+            // steepest step near it becomes the start when it rises clearly more than the first guess, so the record
+            // lets go on that beat. The end and the joining of close parts stay with the first guess.
+            var edge = best, biggest: Float = -1
+            let from = max(second, earliest, best - bins(reach)), to = max(from, min(n - second, best + bins(reach)))
+            for j in from ..< to {
+                let r = gain(j)
+                if r > biggest { biggest = r; edge = j }
             }
+            let other = steepest(around: edge, within: bins(0.5), floor: earliest)
+            let beat = gain(other) > gain(start) * clearer ? other : start
             let below = mean(start - pre, start), above = mean(start, start + post)
             let fallsTo = below + (above - below) * 0.5
             // The end: the first moment after the shortest part where the song stays under halfway for two seconds.
@@ -91,8 +119,8 @@ enum TVEnergyPlan {
                 }
                 end = drop
             }
-            let lift = Lift(start: Double(start) / rate, end: min(duration, Double(end) / rate))
-            if let last = lifts.last, lift.start - last.end < gap {
+            let lift = Lift(start: Double(beat) / rate, end: min(duration, Double(end) / rate))
+            if let last = lifts.last, Double(start) / rate - last.end < gap {
                 // Too close to the last one to read as a new rise: the two make one loud part.
                 lifts[lifts.count - 1].end = max(last.end, lift.end)
             } else {

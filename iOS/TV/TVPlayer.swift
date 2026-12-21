@@ -74,8 +74,14 @@ final class TVPlayer {
     /// The bars of the song's waveform for the seek bar, from 0 to 1 and -1 for a moment that isn't known, worked out
     /// as the iPhone's are. Nil until they arrive from the Mac, or from the file once it is decoded.
     private(set) var wave: [Float]? {
-        didSet { lifts = TVEnergyPlan.mocked ?? wave.map { TVEnergyPlan.lifts(bars: $0, duration: duration) } ?? [] }
+        didSet {
+            let span = waveSpan > 0 ? waveSpan : duration
+            lifts = TVEnergyPlan.mocked ?? wave.map { TVEnergyPlan.lifts(bars: $0, duration: span) } ?? []
+        }
     }
+    /// The seconds that the bars of `wave` cover. The Mac may have read a length a little different from the one that
+    /// plays, and the loud parts are timed by the bars that they were found in.
+    @ObservationIgnored private var waveSpan: Double = 0
     /// The loud parts of the song, found in its waveform, through which the record turns the other way.
     private(set) var lifts: [TVEnergyPlan.Lift] = []
     /// The timed lyrics of the song, from the iPhone that shows them or from the Mac, which take the record's place
@@ -757,6 +763,7 @@ final class TVPlayer {
             guard let self, !Task.isCancelled, song?.entry == entry, wave == nil, let bars else { return }
             // Levels of another length belong to another version of the file.
             if duration > 0, abs(answer.duration - duration) > max(2, duration * 0.02) { return }
+            waveSpan = answer.duration
             wave = bars
         }
     }
@@ -769,6 +776,7 @@ final class TVPlayer {
             guard let self else { return }
             let bars = await engine.waveform(bins: Self.waveBins)
             guard song?.entry == entry, wave == nil, !bars.isEmpty else { return }
+            waveSpan = engine.duration
             wave = bars
         }
     }
@@ -776,6 +784,7 @@ final class TVPlayer {
     private func endWave() {
         waveTask?.cancel()
         waveTask = nil
+        waveSpan = 0
         wave = nil
     }
 

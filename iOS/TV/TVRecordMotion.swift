@@ -6,9 +6,9 @@ import Foundation
 /// - Before the loud part starts, the record winds a spring: it keeps turning from its even speed, never faster, and
 ///   slows down as the spring takes up its turn, until it stops at the spring's full stretch and waits there for the
 ///   music.
-/// - On the first moment of the loud part, the spring lets go: the record snaps back the other way, several times faster
-///   than its even turn, and slows down over one or two seconds to its even speed the other way, with no jump in speed
-///   anywhere.
+/// - Just before the first beat of the loud part, the spring lets go, so that its kick shows on the beat: the record
+///   snaps back the other way, several times faster than its even turn, and slows down over one or two seconds to its
+///   even speed the other way, with no jump in speed anywhere.
 /// - When the song calms down, the record slows over two seconds to a crawl, rests, and starts clockwise again slowly,
 ///   as if something held it back, until it turns at its even speed.
 ///
@@ -28,6 +28,11 @@ final class TVRecordMotion {
     static let snap = 0.1
     static let kick = 5.0
     static let fade = 0.55
+    /// Seconds of the song that the record runs ahead of what is heard, for the loud parts only. The release needs
+    /// about `snap` to show as a kick, and a frame takes a frame or two more to reach the screen, so a release started
+    /// on the beat reads as late. A motion that comes a little before its sound still reads as on the beat, and one
+    /// that comes after it doesn't, so the release starts this much before the loud part, and the wind-up with it.
+    static let early = 0.15
     /// Seconds after the release that the backward turn is the even one, when the extra speed is under a hundredth of
     /// the even speed.
     static let whipLength = 3.5
@@ -85,7 +90,8 @@ final class TVRecordMotion {
         last = date
         defer { lastPosition = position }
 
-        let inside = lifts.first { position >= $0.start && position < $0.end }
+        let ahead = position + Self.early * rate
+        let inside = lifts.first { ahead >= $0.start && ahead < $0.end }
         // A jump in the song, or a song that starts inside a loud part: the record changes direction the way it would
         // have, without waiting for a start that already went by.
         if let before = lastPosition, abs(position - before - dt * rate) > 1 {
@@ -97,7 +103,7 @@ final class TVRecordMotion {
         }
 
         let lead = Self.windUp * rate
-        let next = lifts.first { $0.start > position - 0.05 && $0.start - position <= lead }
+        let next = lifts.first { $0.start > ahead - 0.05 && $0.start - ahead <= lead }
         switch phase {
         case .cruise(let direction):
             if direction > 0 {
