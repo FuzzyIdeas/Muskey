@@ -27,6 +27,10 @@ struct RecordingSensitivity: Codable, Equatable {
     var musicScore: Float { Float(0.3 + 0.5 * noise) }
     /// The speech score that a part needs to count as speech.
     var speechScore: Float { Float(0.8 - 0.6 * speech) }
+    /// The mean music score that voices between two parts of music need to count as singing. Talk scores under half of it.
+    var singingScore: Float { musicScore * 0.45 }
+    /// How much higher voices between two parts of music may score as speech than as music and still count as singing.
+    var talkMargin: Float { Float(1.3 * (1 - speech)) }
 }
 
 /// A recording from the microphone, in cells of a quarter second: the level of each cell, the scores that Apple's sound
@@ -38,6 +42,10 @@ struct RecordingAnalysis: Codable, Equatable {
     static let shortest = 2.0
     /// The longest rest inside the playing (see `isRest`) that a part keeps, in seconds.
     static let longestRest = 8.0
+    /// How many seconds of a gap `isSinging` asks for music in at a time. A held consonant or a breath is shorter.
+    static let singingSpan = 4.0
+    /// How many seconds of plain talk in a gap are enough to make it a pause.
+    static let talkSpan = 2.0
 
     var rate: Double
     var levels: [Float] = []
@@ -143,7 +151,9 @@ struct RecordingAnalysis: Codable, Equatable {
             guard !keep[i] else { i += 1; continue }
             var j = i
             while j < count, !keep[j] { j += 1 }
-            if i > 0, j < count, j - i < short || isRest(i ..< j, kinds: kinds) { for k in i ..< j { keep[k] = true } }
+            if i > 0, j < count, j - i < short || isRest(i ..< j, kinds: kinds) || isSinging(i ..< j, kinds: kinds) {
+                for k in i ..< j { keep[k] = true }
+            }
             i = j
         }
         i = 0
@@ -179,6 +189,32 @@ struct RecordingAnalysis: Codable, Equatable {
             total += music[k]
         }
         return talk < Int(1 / Self.cell) && scored > 0 && total / Float(scored) >= sensitivity.musicScore * 0.8
+    }
+
+    /// A stretch between kept parts that the classifier takes for talk or noise although the voices in it still sing.
+    /// Voices without instruments score high as speech and as music at once, and plain talk scores next to nothing as
+    /// music, so both scores over a few seconds tell them apart where the kind of one quarter second can't. The whole
+    /// stretch needs some music, and no `talkSpan` seconds of it may score much higher as speech than as music, so talk
+    /// between two songs, or over a quiet instrument, stays a pause. A mostly silent stretch is left to `isRest`.
+    private func isSinging(_ cells: Range<Int>, kinds: [SoundKind]) -> Bool {
+        guard keeps(.music), cells.allSatisfy({ music[$0] >= 0 }),
+              cells.filter({ kinds[$0] == .silence }).count * 2 < cells.count else { return false }
+        let leastMusic = means(of: cells, over: Self.singingSpan) { music[$0] }.min() ?? 0
+        let mostTalk = means(of: cells, over: Self.talkSpan) { speech[$0] - music[$0] }.max() ?? 0
+        return leastMusic >= sensitivity.singingScore && mostTalk <= sensitivity.talkMargin
+    }
+
+    /// The mean of a score over each run of `seconds` in `cells`, or over all of them when they are fewer.
+    private func means(of cells: Range<Int>, over seconds: Double, _ score: (Int) -> Float) -> [Float] {
+        let span = min(cells.count, Int(seconds / Self.cell))
+        guard span > 0 else { return [] }
+        var total = cells.prefix(span).reduce(Float(0)) { $0 + score($1) }
+        var out = [total / Float(span)]
+        for k in cells.dropFirst(span) {
+            total += score(k) - score(k - span)
+            out.append(total / Float(span))
+        }
+        return out
     }
 
     /// The run of cells left out of the key around `time`, nil when that cell is used for the key.

@@ -285,6 +285,44 @@ final class RecordingSessionTests: XCTestCase {
         assertRanges(talk.regions(), [0 ... 10, 15 ... 25])
     }
 
+    /// Gives the cells in `range` (in seconds) the scores of voices without instruments, which sound like talk and like
+    /// music at once.
+    private func makeSinging(_ analysis: inout RecordingAnalysis, _ range: Range<Double>, music: Float = 0.4, speech: Float = 0.8) {
+        for i in Int(range.lowerBound / RecordingAnalysis.cell) ..< Int(range.upperBound / RecordingAnalysis.cell) {
+            analysis.music[i] = music
+            analysis.speech[i] = speech
+        }
+    }
+
+    func testVersesThatSoundLikeTalkStayInTheSong() {
+        // Two songs without instruments, with verses that score higher as speech, and talk between the songs.
+        var sound = analysis([(.music, 40), (.speech, 6), (.music, 40), (.speech, 12), (.music, 30), (.speech, 10), (.music, 30)])
+        makeSinging(&sound, 40 ..< 46)
+        makeSinging(&sound, 128 ..< 138)
+        assertRanges(sound.regions(), [0 ... 86, 98 ... 168])
+        XCTAssertEqual(tracks(sound).map(\.parts.count), [1, 1])
+        // Three seconds of plain talk inside a stretch of singing still make it a pause.
+        var talk = analysis([(.music, 40), (.speech, 13), (.music, 40)])
+        makeSinging(&talk, 40 ..< 45)
+        makeSinging(&talk, 48 ..< 53)
+        XCTAssertEqual(tracks(talk).count, 2)
+    }
+
+    func testTalkOverAQuietInstrumentIsNoSinging() {
+        var sound = analysis([(.music, 40), (.speech, 10), (.music, 40)])
+        makeSinging(&sound, 40 ..< 50, music: 0.27, speech: 0.95)
+        assertRanges(sound.regions(), [0 ... 40, 50 ... 90])
+        // A higher Speech takes singing that sounds like talk as talk, and a lower one keeps more of it.
+        makeSinging(&sound, 40 ..< 50)
+        assertRanges(sound.regions(), [0 ... 90])
+        sound.sensitivity.speech = 0.8
+        assertRanges(sound.regions(), [0 ... 40, 50 ... 90])
+    }
+
+    func testNoiseBetweenPartsIsNoSinging() {
+        assertRanges(analysis([(.music, 40), (.noise, 5), (.music, 40)]).regions(), [0 ... 40, 45 ... 85])
+    }
+
     func testTracksBreakOnlyAtRealPauses() {
         // Noodling for 30 seconds, a pause of a few seconds, then a song: two tracks.
         XCTAssertEqual(tracks(analysis([(.music, 30), (.silence, 6), (.music, 70)])).map(\.parts.count), [1, 1])
