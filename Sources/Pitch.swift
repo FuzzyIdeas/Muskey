@@ -988,7 +988,9 @@ enum PitchSelfTest {
                    String(format: "tempo            %.1f BPM at confidence %.2f for a loop at %.0f BPM, in %.2fs", found?.bpm ?? 0, found?.confidence ?? 0, bpm,
                           Date().timeIntervalSince(started)))
         }
-        let pairs: [(heard: Double, online: Double?, shown: Double)] = [(121, 120, 120), (60.5, 120, 120), (240, 120, 120), (40.1, 120, 120), (90, 120, 90), (97, nil, 97)]
+        // Spotify's value at the level of the listen: a ballad heard at 76 stays near 76 when Spotify counts it at 153.
+        let pairs: [(heard: Double, online: Double?, shown: Double)] = [(121, 120, 120), (60.5, 120, 60), (240, 120, 240), (40.1, 120, 40), (76.4, 153, 76.5),
+                                                                        (90, 120, 90), (97, nil, 97)]
         let wrongTempos = pairs.filter { TempoDetector.reconcile(heard: $0.heard, online: $0.online) != $0.shown }.map { "\($0.heard) with \($0.online ?? 0)" }
         report(wrongTempos.isEmpty, "tempo levels     \(pairs.count) pairs\(wrongTempos.isEmpty ? "" : ", wrong: " + wrongTempos.joined(separator: "; "))")
 

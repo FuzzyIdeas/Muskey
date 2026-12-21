@@ -78,15 +78,15 @@ enum TempoDetector {
     }
 
     /// The tempo to show for a listen that heard `heard`, next to Noiseblend's. Spotify's tempo is measured over the
-    /// whole song, so it wins when the two agree, and also when the listen found half or double of it, or a third or
-    /// three times: the beats were counted at another level, and Spotify's level is the one that people count along
-    /// to. A tempo far from all of those comes from another song, or from a part of the song at another tempo, so the
-    /// listen's tempo is kept. Essentia's confidence decides nothing here, since it doesn't tell a right tempo from a
-    /// wrong one.
+    /// whole song, so its value wins when the two agree. When the listen found half or double of it, or a third or
+    /// three times, Spotify's value is scaled to the listen's level: the listen's tempo is already the octave that
+    /// people tap along to (`PerceivedTempo`), and Spotify counts many slow songs at twice their tempo. A tempo far
+    /// from all of those comes from another song, or from a part of the song at another tempo, so the listen's tempo is
+    /// kept. Essentia's confidence decides nothing here, since it doesn't tell a right tempo from a wrong one.
     static func reconcile(heard: Double, online: Double?) -> Double {
         guard let online, online > 0 else { return heard }
-        let related = [1.0, 2, 0.5, 3, 1.0 / 3].contains { abs(heard * $0 - online) / online <= 0.04 }
-        return related ? online : heard
+        guard let ratio = [1.0, 2, 0.5, 3, 1.0 / 3].first(where: { abs(heard * $0 - online) / online <= 0.04 }) else { return heard }
+        return online / ratio
     }
 
     /// Prints the tempo of `seconds` of the file from `start`, mixed to mono and resampled to the 48 kHz of the tap,

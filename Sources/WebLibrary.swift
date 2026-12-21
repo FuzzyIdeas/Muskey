@@ -18,8 +18,18 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "WebLibrary")
 struct KnownSong: Sendable {
     var key: String?
     var bpm: Double?
+    /// The tempo is Noiseblend's, which no listen confirmed. Spotify counts many slow songs at twice their tempo.
+    var bpmOnline = false
     var melodyLow: Double?
     var melodyHigh: Double?
+
+    /// The tempo to list for a song of the music folders: a listen's, or else Noiseblend's at the level of the tempo
+    /// that Analyze found in the file, or else Analyze's.
+    static func tempo(_ known: KnownSong?, analysed: Double?) -> Double? {
+        guard let known, let bpm = known.bpm else { return analysed }
+        guard known.bpmOnline, let analysed else { return bpm }
+        return TempoDetector.reconcile(heard: analysed, online: bpm)
+    }
 }
 
 /// The songs of the music folders in Settings > Library with their tags, for the iPhone app. Tags are read once per file with
@@ -212,7 +222,7 @@ actor WebLibrary {
                 id: song.id, path: Self.path(of: song, in: index, roots: roots),
                 title: tag?.title ?? song.name, artist: tag?.artist, album: tag?.album, track: tag?.track ?? 0, disc: tag?.disc ?? 0,
                 duration: tag?.duration ?? 0, size: stats[i]?.size ?? 0, modified: stats[i]?.modified ?? 0, hash: tag?.hash,
-                cover: tag?.cover ?? false, stems: stems, key: known?.key ?? tag?.key, bpm: known?.bpm ?? tag?.bpm,
+                cover: tag?.cover ?? false, stems: stems, key: known?.key ?? tag?.key, bpm: KnownSong.tempo(known, analysed: tag?.bpm),
                 loudness: tag?.loudness, peak: tag?.peak, melodyLow: known?.melodyLow ?? tag?.melodyLow, melodyHigh: known?.melodyHigh ?? tag?.melodyHigh,
                 source: tag?.links?.song, albumSource: tag?.links?.album,
                 added: song.added == .distantPast ? nil : song.added.timeIntervalSince1970.rounded(), shelf: tag?.shelf?.rawValue,
@@ -417,8 +427,9 @@ actor WebLibrary {
         let tag = tags[path]
         let names: [String?] = [tag?.title ?? SongName.title(url.deletingPathExtension().lastPathComponent), tag?.artist, tag?.album]
         if let heard = await known([names]).first ?? nil, let key = heard.key {
-            save(key: key, bpm: heard.bpm ?? tag?.bpm, of: path)
-            return (key, heard.bpm ?? tag?.bpm)
+            let bpm = KnownSong.tempo(heard, analysed: tag?.bpm)
+            save(key: key, bpm: bpm, of: path)
+            return (key, bpm)
         }
         if let tag, tag.analysed {
             save(key: tag.key, bpm: tag.bpm, of: path)

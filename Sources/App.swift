@@ -3673,10 +3673,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The key, tempo and melody range known for a song of the remote's folders, for the iPhone app.
     private func knownSong(_ song: [String?]) -> KnownSong? {
         let key = knownKey(for: song)?.key
-        let bpm = knownTempo(for: song)?.bpm
+        let tempo = knownTempo(for: song)
         let melody = keyCache.melody(for: song)
-        guard key != nil || bpm != nil || melody != nil else { return nil }
-        return KnownSong(key: key?.code, bpm: bpm, melodyLow: melody?.low, melodyHigh: melody?.high)
+        guard key != nil || tempo != nil || melody != nil else { return nil }
+        return KnownSong(key: key?.code, bpm: tempo?.bpm, bpmOnline: tempo?.online ?? false, melodyLow: melody?.low, melodyHigh: melody?.high)
     }
 
     /// The tempo known for a song without a listen: the one that a full listen found, or else Noiseblend's.
@@ -3723,8 +3723,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return tempo.read * scale
     }
 
-    /// A listen heard `tempo` in `song`. Noiseblend's tempo picks the level at which the beats are counted, and the
-    /// tempo is kept with the song's key.
+    /// A listen heard `tempo` in `song`. Noiseblend's tempo, scaled to the level that the listen counted, makes it more
+    /// exact, and the tempo is kept with the song's key.
     private func heardTempo(_ tempo: (bpm: Double, confidence: Float)?, in song: [String?]?) -> Double? {
         guard let tempo else { return nil }
         let online = prefs.onlineKeys ? song.flatMap(keyLookup.bpm) : nil
