@@ -74,6 +74,7 @@ struct Disc: View {
             isEnabled: lyrics
         )
         .modifier(DiscTracks(ui: ui, size: size))
+        .scratchHole(round: model.discFace == .record)
     }
 }
 

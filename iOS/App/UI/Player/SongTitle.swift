@@ -44,10 +44,12 @@ struct SongTitle: View {
             .modifier(FlightEffect(pose: pose, reach: Self.smear))
             .modifier(FlightEffect(pose: slid(drag, at: context.date, reach: reach), reach: Self.smear))
         }
-        .frame(maxWidth: .infinity)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        // The swipe takes the names only, and the backdrop beside them is free for a scratch.
         .contentShape(Rectangle())
         .gesture(swipe)
+        .scratchHole()
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .accessibilityElement(children: .ignore)
         // The song that plays, also while the old title is still on its way out.
         .accessibilityLabel([song?.title ?? "Nothing playing", song?.artist].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))

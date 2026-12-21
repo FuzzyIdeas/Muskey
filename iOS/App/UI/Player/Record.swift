@@ -78,7 +78,6 @@ struct RecordView: View {
             }
         }
         .overlay { touches(middle: middle) }
-        .scratchZone()
         // A scratch picked another album, which shows as a long press does.
         .onChange(of: model.randomPick?.id) { shuffles += 1 }
         .animation(.easeOut(duration: 0.2), value: player.isPlaying)

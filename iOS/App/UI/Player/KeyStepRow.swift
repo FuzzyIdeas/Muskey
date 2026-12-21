@@ -55,6 +55,8 @@ struct KeyStepRow: View {
         .accessibilityHidden(hidden)
         .animation(.easeInOut(duration: 0.25), value: singing)
         .animation(.easeInOut(duration: 0.25), value: hidden)
+        // The places of the two outer buttons are empty under the record.
+        .scratchHole(width: singing ? 1 : 0.6)
     }
 
     /// Back 30 seconds or Forward 30 seconds, which only the lyrics face shows. The record face keeps its place empty.

@@ -138,6 +138,7 @@ struct PadSideStage: View {
                     .frame(width: min(layout.column, 340))
             }
             .frame(width: layout.column)
+            .scratchBackdrop(enabled: !(ui.lyricsFull && model.discFace == .lyrics))
         }
     }
 }

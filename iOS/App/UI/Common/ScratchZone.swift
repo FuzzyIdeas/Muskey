@@ -1,13 +1,44 @@
 import SwiftUI
 
-/// A scratch on the record, on the vinyl cabinet or on the grid plays a random album or playlist (Scratch to shuffle in
-/// Settings). The views that take one mark their place with `scratchZone()`, so rubbing the waveform, the key ring or a
+/// A scratch on the backdrop of Now Playing, on the vinyl cabinet or on the grid plays a random album or playlist (Scratch
+/// to shuffle in Settings). The views that take one mark their place with `scratchZone()`, so rubbing the waveform or a
 /// slider never starts another album.
 extension View {
     func scratchZone() -> some View { background { ScratchZone() } }
+
+    /// The backdrop around the views inside that mark themselves with `scratchHole()`. A rub that isn't quite a scratch does
+    /// nothing there, where on the record it would skip a song.
+    func scratchBackdrop(enabled: Bool) -> some View {
+        backgroundPreferenceValue(ScratchHoles.self) { holes in
+            GeometryReader { space in
+                ScratchZone(enabled: enabled, holes: holes.map { hole in
+                    let rect = space[hole.bounds]
+                    return ScratchZoneView.Hole(rect: rect.insetBy(dx: rect.width * (1 - hole.width) / 2, dy: 0), round: hole.round)
+                })
+            }
+        }
+    }
+
+    /// Keeps its touches on a backdrop that takes scratches: in the circle of it when `round`, or in the middle `width` of it.
+    func scratchHole(round: Bool = false, width: CGFloat = 1) -> some View {
+        transformAnchorPreference(key: ScratchHoles.self, value: .bounds) { $0.append(ScratchHole(bounds: $1, round: round, width: width)) }
+    }
+}
+
+private struct ScratchHole {
+    let bounds: Anchor<CGRect>
+    let round: Bool
+    let width: CGFloat
+}
+
+private struct ScratchHoles: PreferenceKey {
+    static let defaultValue: [ScratchHole] = []
+    static func reduce(value: inout [ScratchHole], nextValue: () -> [ScratchHole]) { value += nextValue() }
 }
 
 private struct ScratchZone: UIViewRepresentable {
+    var enabled = true
+    var holes: [ScratchZoneView.Hole] = []
     @Environment(AppModel.self) private var model
     @Environment(\.pageCovered) private var covered
 
@@ -19,12 +50,27 @@ private struct ScratchZone: UIViewRepresentable {
 
     func updateUIView(_ view: ScratchZoneView, context: Context) {
         // The tour shows its own songs, which a scratch would replace.
-        view.active = !covered && model === AppModel.shared
+        view.active = enabled && !covered && model === AppModel.shared
+        view.holes = holes
     }
 }
 
 final class ScratchZoneView: UIView {
+    /// A view on the backdrop that keeps its touches.
+    struct Hole {
+        let rect: CGRect
+        let round: Bool
+
+        func contains(_ point: CGPoint) -> Bool {
+            guard round else { return rect.contains(point) }
+            return hypot(point.x - rect.midX, point.y - rect.midY) <= rect.width / 2
+        }
+    }
+
     var active = false
+    var holes: [Hole] = []
+
+    func takes(_ point: CGPoint) -> Bool { active && bounds.contains(point) && !holes.contains { $0.contains(point) } }
 
     private static let zones = NSHashTable<ScratchZoneView>.weakObjects()
     private static let recognizers = NSMapTable<UIWindow, ScratchRecognizer>.weakToWeakObjects()
@@ -45,7 +91,7 @@ final class ScratchZoneView: UIView {
     private static func takes(_ point: CGPoint, in window: UIWindow) -> Bool {
         guard let model = AppModel.shared, model.settings.scratchToShuffle,
               window.rootViewController?.presentedViewController == nil else { return false }
-        return zones.allObjects.contains { $0.active && $0.window === window && $0.convert($0.bounds, to: nil).contains(point) }
+        return zones.allObjects.contains { $0.window === window && $0.takes($0.convert(point, from: nil)) }
     }
 }
 

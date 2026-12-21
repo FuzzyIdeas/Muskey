@@ -240,6 +240,15 @@ struct Stage: View {
                 .animation(.spring(duration: 0.26, bounce: 0), value: model.discFace)
             }
         }
+        // Clear of the bands along the sides, where a swipe turns the page.
+        .padding(.horizontal, -8)
+        .scratchBackdrop(enabled: scratches)
+        .padding(.horizontal, 8)
+    }
+
+    /// The backdrop shows, with no open dock or full screen lyrics over it.
+    private var scratches: Bool {
+        !(ui.lyricsFull && model.discFace == .lyrics) && (ui.dock < 0.5 || pad?.pinsDock == true || size != nil)
     }
 }
 
