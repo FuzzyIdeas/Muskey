@@ -124,11 +124,18 @@ enum TVMockLibrary {
     }
 
     /// A cover in muted colours: bands, circles or a grid, picked by the album's name. With `--mock-covers=<folder>`,
-    /// an image in that folder named after the album ("Harbour Lights.jpg" or ".png") takes the drawn cover's place.
+    /// an image in that folder named after the album ("Harbour Lights.jpg" or ".png") takes the drawn cover's place,
+    /// and an album without one takes another image of the folder, picked by its name, so no drawn cover shows.
     static func cover(for song: Song) -> Data? {
         if let folder = argument("--mock-covers") {
             for ext in ["jpg", "png"] {
                 if let data = FileManager.default.contents(atPath: "\(folder)/\(song.album).\(ext)") { return data }
+            }
+            let images = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [])
+                .filter { $0.hasSuffix(".jpg") || $0.hasSuffix(".png") }.sorted()
+            if !images.isEmpty {
+                let seed = song.album.unicodeScalars.reduce(UInt32(7)) { $0 &* 31 &+ $1.value }
+                return FileManager.default.contents(atPath: "\(folder)/\(images[Int(seed % UInt32(images.count))])")
             }
         }
         let seed = song.album.unicodeScalars.reduce(UInt32(7)) { $0 &* 31 &+ $1.value }
