@@ -1,63 +1,81 @@
 import UIKit
 
-/// Counts the strokes of a finger that rubs from side to side, as a DJ scratches a record. Four strokes in a row, each
-/// long enough and mostly sideways, make a scratch. A swipe has one stroke, and a finger that riffles the albums past
-/// one and back has two or three slow ones, so neither counts.
+/// Counts the strokes of a finger that rubs back and forth on a diagonal, the way that a thumb moves when one hand holds
+/// the phone. Four quick strokes in a row, each long enough and back along the line of the one before, make a scratch.
+/// A swipe or a scroll has one stroke, and a finger that riffles the albums past one and back turns more slowly.
 struct ScratchCounter {
     /// The shortest stroke that counts, in points.
     var stroke: CGFloat
     static let strokes = 4
-    /// The longest time from the start of the first of the four strokes to the moment that the fourth one is long enough.
-    static let window: TimeInterval = 1.2
+    /// The longest time from one turn of the finger to the next.
+    static let slowest: TimeInterval = 0.16
+    /// The slopes that count as a diagonal, in degrees from level.
+    static let slopes: ClosedRange<CGFloat> = 15 ... 75
+
+    private struct Moment { var point: CGPoint, time: TimeInterval }
+    private struct Stroke { var way: CGVector, end: TimeInterval }
 
     /// Where the stroke under way started, and the furthest point that it reached.
-    private var start: (point: CGPoint, time: TimeInterval)?
-    private var far: CGPoint = .zero
-    /// When the stroke reached its furthest point, which is when the next one starts.
-    private var farTime: TimeInterval = 0
-    /// The stroke under way is long enough and was counted.
-    private var counted = false
-    /// When each stroke in a row started.
-    private(set) var starts: [TimeInterval] = []
+    private var start: Moment?
+    private var far = Moment(point: .zero, time: 0)
+    /// The strokes in a row that ended with a turn.
+    private var row: [Stroke] = []
+    /// The strokes in a row with the one under way, once that one is long enough.
+    private(set) var count = 0
 
     init(stroke: CGFloat) { self.stroke = stroke }
 
     enum Step { case none, stroke, scratch }
 
     mutating func down(at point: CGPoint, time: TimeInterval) {
-        start = (point, time)
-        far = point
-        farTime = time
-        counted = false
-        starts = []
+        far = Moment(point: point, time: time)
+        start = far
+        row = []
+        count = 0
     }
 
     mutating func moved(to point: CGPoint, time: TimeInterval) -> Step {
         guard let begun = start else { return .none }
-        let way: CGFloat = far.x >= begun.point.x ? 1 : -1
-        if far.x == begun.point.x || (point.x - far.x) * way >= 0 {
-            far = point
-            farTime = time
-        } else if abs(point.x - far.x) > stroke * 0.3 {
-            // The finger turned back, and a stroke the other way began where it turned. One that was too short to count
-            // breaks the row.
-            if !counted { starts = [] }
-            start = (far, farTime)
-            far = point
-            farTime = time
-            counted = false
+        let now = Moment(point: point, time: time)
+        if Self.distance(begun, now) >= Self.distance(begun, far) {
+            far = now
+        } else if Self.distance(far, now) > stroke * 0.3 {
+            // The finger turned back, and the next stroke began where it turned.
+            turn(from: begun)
+            start = far
+            far = now
         }
-        guard let begun = start, !counted else { return .none }
-        let dx = abs(far.x - begun.point.x), dy = abs(far.y - begun.point.y)
-        guard dx >= stroke, dx > dy * 1.5 else { return .none }
-        counted = true
-        starts.append(begun.time)
-        starts.removeAll { time - $0 > Self.window }
-        guard starts.count >= Self.strokes else { return .stroke }
-        starts = []
+        guard let begun = start else { return .none }
+        let before = count
+        count = row.count + (reaches(from: begun, after: row.last) == nil ? 0 : 1)
+        guard count >= Self.strokes else { return count > before ? .stroke : .none }
         start = nil
         return .scratch
     }
+
+    /// Adds the stroke that ended to the row. One that doesn't go on from the last starts a new row, or none if it was
+    /// too short or not a diagonal.
+    private mutating func turn(from begun: Moment) {
+        if let next = reaches(from: begun, after: row.last) {
+            row.append(next)
+        } else {
+            row = reaches(from: begun, after: nil).map { [$0] } ?? []
+        }
+    }
+
+    /// The stroke from its start to its furthest point, if it counts after the one before it.
+    private func reaches(from begun: Moment, after last: Stroke?) -> Stroke? {
+        let way = CGVector(dx: far.point.x - begun.point.x, dy: far.point.y - begun.point.y)
+        let length = hypot(way.dx, way.dy)
+        guard length >= stroke, Self.slopes.contains(atan2(abs(way.dy), abs(way.dx)) * 180 / .pi) else { return nil }
+        if let last {
+            let along = (way.dx * last.way.dx + way.dy * last.way.dy) / (length * hypot(last.way.dx, last.way.dy))
+            guard far.time - last.end <= Self.slowest, along < -0.6 else { return nil }
+        }
+        return Stroke(way: way, end: far.time)
+    }
+
+    private static func distance(_ a: Moment, _ b: Moment) -> CGFloat { hypot(a.point.x - b.point.x, a.point.y - b.point.y) }
 }
 
 /// A scratch with one finger, anywhere that `accepts` says. It sits on the window and watches the touch beside every
@@ -95,7 +113,7 @@ final class ScratchRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate 
         for touch in event.coalescedTouches(for: finger) ?? [finger] {
             switch counter.moved(to: touch.location(in: nil), time: touch.timestamp) {
             case .none: break
-            case .stroke: if counter.starts.count > 1 { onStroke() }
+            case .stroke: if counter.count > 1 { onStroke() }
             case .scratch:
                 let others = (finger.gestureRecognizers ?? []).filter { $0 !== self && $0.isEnabled }
                 state = .ended

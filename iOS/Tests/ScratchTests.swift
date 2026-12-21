@@ -4,33 +4,39 @@ import XCTest
 /// The scratch that plays a random album, and the album that it picks.
 @MainActor
 final class ScratchTests: XCTestCase {
-    /// Moves a finger from one x to the next, `seconds` for each stroke, with 8 touches a stroke. True once it is a scratch.
-    private func scratches(_ xs: [CGFloat], seconds: TimeInterval = 0.18, drop: CGFloat = 0) -> Bool {
-        var counter = ScratchCounter(stroke: 36)
-        var time = 10.0, y: CGFloat = 300
-        counter.down(at: CGPoint(x: xs[0], y: y), time: time)
-        for (a, b) in zip(xs, xs.dropFirst()) {
+    /// Moves a finger along a line at an angle from level, from one distance to the next, `seconds` for each stroke, with 8
+    /// touches a stroke. True once it is a scratch.
+    private func scratches(_ way: [CGFloat], angle: CGFloat = 40, seconds: TimeInterval = 0.11, drift: CGFloat = 0) -> Bool {
+        var counter = ScratchCounter(stroke: 35)
+        var time = 10.0, sunk: CGFloat = 0
+        let across = cos(angle * .pi / 180), up = sin(angle * .pi / 180)
+        func point(_ d: CGFloat) -> CGPoint { CGPoint(x: 250 - d * across, y: 560 - d * up + sunk) }
+        counter.down(at: point(way[0]), time: time)
+        for (a, b) in zip(way, way.dropFirst()) {
             for i in 1 ... 8 {
                 time += seconds / 8
-                y += drop / 8
-                if counter.moved(to: CGPoint(x: a + (b - a) * CGFloat(i) / 8, y: y), time: time) == .scratch { return true }
+                sunk += drift / 8
+                if counter.moved(to: point(a + (b - a) * CGFloat(i) / 8), time: time) == .scratch { return true }
             }
         }
         return false
     }
 
-    func testFourQuickStrokesScratch() {
-        XCTAssertTrue(scratches([200, 120, 200, 120, 200]))
-        XCTAssertTrue(scratches([200, 260, 190, 255, 185]))
-        XCTAssertTrue(scratches([200, 120, 200, 120, 200], drop: 15), "a hand that sinks a little")
+    func testFourQuickDiagonalStrokesScratch() {
+        XCTAssertTrue(scratches([0, 70, 0, 70, 0]))
+        XCTAssertTrue(scratches([0, 70, 0, 70, 0], angle: 140), "the other thumb")
+        XCTAssertTrue(scratches([0, 60, -10, 55, -15, 50, 0]), "strokes of different lengths")
+        XCTAssertTrue(scratches([0, 70, 0, 70, 0], drift: 6), "a hand that sinks a little")
+        XCTAssertTrue(scratches([0, 12, 0, 70, 0, 70, 0]), "a short stroke first")
     }
 
     func testOtherMovesDoNot() {
-        XCTAssertFalse(scratches([300, 60]), "a swipe")
-        XCTAssertFalse(scratches([300, 100, 200, 160]), "past an album and back")
-        XCTAssertFalse(scratches([200, 120, 200, 120, 200], seconds: 0.5), "a slow riffle back and forth")
-        XCTAssertFalse(scratches([200, 185, 200, 185, 200, 185, 200]), "a finger that trembles")
-        XCTAssertFalse(scratches([200, 120, 200, 120, 200], drop: 120), "a scroll that zigzags")
+        XCTAssertFalse(scratches([0, 240]), "a swipe")
+        XCTAssertFalse(scratches([0, 70, 0, 70]), "three strokes")
+        XCTAssertFalse(scratches([0, 70, 0, 70, 0, 70], seconds: 0.25), "a slow riffle back and forth")
+        XCTAssertFalse(scratches([0, 15, 0, 15, 0, 15, 0]), "a finger that trembles")
+        XCTAssertFalse(scratches([0, 90, 0, 90, 0, 90], angle: 90), "scrolls up and down")
+        XCTAssertFalse(scratches([0, 90, 0, 90, 0, 90], angle: 0), "swipes from side to side")
     }
 
     private func album(_ name: String, songs: Int = 2) -> Album {
