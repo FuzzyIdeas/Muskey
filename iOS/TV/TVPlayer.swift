@@ -47,7 +47,11 @@ final class TVPlayer {
     private(set) var scrubPosition: Double?
     /// The bars of the song's waveform for the seek bar, from 0 to 1 and -1 for a moment that isn't known, worked out
     /// as the iPhone's are. Nil until they arrive from the Mac, or from the file once it is decoded.
-    private(set) var wave: [Float]?
+    private(set) var wave: [Float]? {
+        didSet { lifts = TVEnergyPlan.mocked ?? wave.map { TVEnergyPlan.lifts(bars: $0, duration: duration) } ?? [] }
+    }
+    /// The loud parts of the song, found in its waveform, through which the record turns the other way.
+    private(set) var lifts: [TVEnergyPlan.Lift] = []
     /// The timed lyrics of the song, from the iPhone that shows them or from the Mac, which take the record's place
     /// while `lyricsShown`.
     var lyrics: TVHandoff.Lyrics?
