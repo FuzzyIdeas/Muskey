@@ -188,15 +188,18 @@ float3 ripples(Ctx c, float2 p) {
 }
 
 // 9 Dot field
+// Each column of dots reads the loudness over half a second of the history, not one moment of it, and a dot lights
+// over several rows: read at one moment, the dots at the edge of the lit area switched between dark and bright with
+// every accent of the music, and a big screen of them flashed.
 float3 dots(Ctx c, float2 p) {
     float T = c.u.time; float cell = 0.032;
     float2 g = p / cell, id = floor(g) + 0.5, f = g - id, cp = id * cell;
     float u = abs(cp.x - c.u.rec.x) / reach(c);
-    float4 w = (wave(c, u - 0.01) + wave(c, u) * 2 + wave(c, u + 0.01)) / 4.0;
-    float h = 0.03 + 0.32 * w.r * (1.0 - 0.4 * u), y = abs(cp.y - c.u.rec.y);
-    float lit = sm(h + 0.06, h - 0.04, y), rad = 0.18 + 0.22 * lit;
+    float4 w = (wave(c, u - 0.02) + wave(c, u - 0.01) * 2 + wave(c, u) * 3 + wave(c, u + 0.01) * 2 + wave(c, u + 0.02)) / 9.0;
+    float h = 0.03 + 0.28 * w.r * (1.0 - 0.4 * u), y = abs(cp.y - c.u.rec.y);
+    float lit = sm(h + 0.12, h - 0.08, y), rad = 0.18 + 0.2 * lit;
     float dm = sm(rad + 0.12, rad - 0.12, length(f));
-    return pal(c, u * 0.9 + T * 0.01 + y * 0.6) * dm * (0.08 + 0.9 * lit) * (0.6 + 0.5 * w.r);
+    return pal(c, u * 0.9 + T * 0.01 + y * 0.6) * dm * (0.07 + 0.55 * lit) * (0.8 + 0.25 * w.r);
 }
 
 // 10 Glow strings
