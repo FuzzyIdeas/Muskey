@@ -43,10 +43,10 @@ enum TVFocus: Hashable {
     }
 
     /// The value that a click up or down on the Siri Remote changes while the control is focused, instead of moving the
-    /// focus. Key does it in the row of controls too.
+    /// focus. Key and Tempo do it in the row of controls too.
     var adjusts: Bool {
         switch self {
-        case .key, .keyCircle, .tempoValue, .stem: true
+        case .key, .keyCircle, .tempo, .tempoValue, .stem: true
         default: false
         }
     }

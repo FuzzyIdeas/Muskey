@@ -159,7 +159,7 @@ struct TVNowPlaying: View {
             withAnimation(.easeOut(duration: 0.35)) { remote.flown = 0 }
         }
         .background {
-            TVRemoteGestures(area: { remote.area }, press: { pressed($0, held: $1, $2) }, pan: panned)
+            TVRemoteGestures(area: { remote.area }, press: { pressed($0, repeated: $1, $2) }, pan: panned)
         }
         .task { await mockFocus() }
     }
@@ -206,28 +206,29 @@ struct TVNowPlaying: View {
 
     // MARK: Siri Remote
 
-    private func pressed(_ type: UIPress.PressType, held: Bool, _ area: TVRemoteGestureView.Area) {
+    private func pressed(_ type: UIPress.PressType, repeated: Bool, _ area: TVRemoteGestureView.Area) {
         switch (area, type) {
         case (.record, .leftArrow), (.waveform, .leftArrow): player.skip(by: -10)
         case (.record, .rightArrow), (.waveform, .rightArrow): player.skip(by: 10)
         case (.record, .select), (.waveform, .select): player.togglePlay()
-        case (.adjust, .upArrow): step(1, held: held)
-        case (.adjust, .downArrow): step(-1, held: held)
+        case (.adjust, .upArrow): step(1, repeated: repeated)
+        case (.adjust, .downArrow): step(-1, repeated: repeated)
         default: break
         }
     }
 
-    /// A click up or down on the key, the tempo or an instrument. A hold steps the key an octave, the tempo 5% and an
-    /// instrument to 0 or 100%.
-    private func step(_ direction: Int, held: Bool) {
+    /// A click up or down on the key, the tempo or an instrument, and each repeat of a held click: a semitone, 5 BPM in
+    /// the row of controls and 1% in the Tempo row, and a tenth of an instrument's volume.
+    private func step(_ direction: Int, repeated: Bool) {
         switch remote.focus {
         case .key, .keyCircle:
-            TVKeyControl.click(direction, held: held, player: player, remote: remote)
+            TVKeyControl.click(direction, repeated: repeated, player: player, remote: remote)
+        case .tempo:
+            player.stepTempo(bpm: direction)
         case .tempoValue:
-            player.setSpeed(player.changes.speed + Double(direction * (held ? 5 : 1)) / 100)
+            player.setSpeed(player.changes.speed + Double(direction) / 100)
         case let .stem(stem):
-            let volume = player.volume(of: stem)
-            player.setVolume(held ? (direction > 0 ? max(1, volume) : 0) : volume + Float(direction) / 10, of: stem)
+            player.setVolume(player.volume(of: stem) + Float(direction) / 10, of: stem)
         default:
             break
         }
@@ -324,8 +325,9 @@ struct TVNowPlaying: View {
 
     // MARK: Mock
 
-    /// `--mock-focus=<control>` (TVFocus(mock:)) focuses a control for screenshots, opening its row first, and
-    /// `--mock-sliding` shows a focused instrument as a swipe changes it.
+    /// `--mock-focus=<control>` (TVFocus(mock:)) focuses a control for screenshots, opening its row first,
+    /// `--mock-sliding` shows a focused instrument as a swipe changes it, and `--mock-steps=up,up,down` clicks up or
+    /// down on the focused control once a second, as the simulator takes no clicks without Simulator.app.
     private func mockFocus() async {
         guard TVPlayer.mock != nil, let name = TVPlayer.argument("--mock-focus"), let target = TVFocus(mock: name) else { return }
         try? await Task.sleep(for: .milliseconds(400))
@@ -335,6 +337,10 @@ struct TVNowPlaying: View {
         }
         focus = target
         if TVPlayer.argument("--mock-sliding") != nil { remote.sliding = true }
+        for click in TVPlayer.argument("--mock-steps")?.split(separator: ",") ?? [] {
+            try? await Task.sleep(for: .seconds(1))
+            step(click == "up" ? 1 : -1, repeated: false)
+        }
     }
 }
 

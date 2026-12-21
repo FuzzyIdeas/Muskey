@@ -58,13 +58,15 @@ struct TVControlStrip: View {
                 LoopFace(on: changes.loopRange != nil, started: player.loopStart != nil)
             }
             Spacer().frame(width: 24)
-            // A click up or down changes the key here too, and Key opens the row with Lock key.
+            // A click up or down changes the key a semitone and the tempo 5 BPM here too, and Key and Tempo open their
+            // rows with their locks.
             TVKeyControl(caption: "Key", showsLock: true, shakes: remote.keyShakes) { open(.key) }
                 .focused(focus, equals: .key)
             control(.tempo, "Tempo", plate: .rounded(30), action: { open(.tempo) }) {
                 TempoValueFace(speed: changes.speed, bpm: player.song?.bpm, lit: true)
                     .frame(width: 104, height: 48)
                     .overlay(alignment: .topTrailing) { if player.locks.tempo { LockBadge().offset(x: 6, y: -6) } }
+                    .modifier(TVStepArrows(atTop: changes.speed >= 1.5 - 0.001, atBottom: changes.speed <= 0.5 + 0.001))
             }
             if !recording {
                 control(.instruments, "Instruments", action: { open(.instruments) }) {
@@ -95,11 +97,12 @@ struct TVControlStrip: View {
                 step(5, "5% faster")
             }
             .frame(width: 330 * TVControlStyle.scale)
-            if changed || player.locks.tempo {
-                control(.lockTempo, nil, plate: .capsule, action: player.toggleKeepTempo) {
-                    LockLabel(title: "Lock tempo", isOn: player.locks.tempo)
-                }
+            // Always in the row, and dimmed until the tempo changed, so the row keeps its width while the tempo passes
+            // through the song's own.
+            control(.lockTempo, nil, plate: .capsule, action: player.toggleKeepTempo) {
+                LockLabel(title: "Lock tempo", isOn: player.locks.tempo)
             }
+            .disabled(!changed && !player.locks.tempo)
         }
     }
 

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The key that plays, which a click up or down on the Siri Remote moves a semitone higher or lower while it is
-/// focused, and a hold moves an octave, as Key up and Key down do under the iPhone's lyrics. The key stays within an
+/// focused, and a held click keeps moving a semitone at a time. The key stays within an
 /// octave of the song's key, and the control shakes at that limit. It shows the key that plays, with the shift under it
 /// once the key changed ("F♯" over "+2"), and arrows above and below it while it is focused.
 ///
@@ -26,12 +26,12 @@ struct TVKeyControl: View {
         .accessibilityValue([player.heardKey.map(\.longName), shift != 0 ? FifthsRing.label(ofShift: shift) : nil].compactMap(\.self).joined(separator: ", "))
     }
 
-    /// A click up (1) or down (−1) on the focused control: a semitone, or an octave after a hold. Past an octave from
-    /// the song's key, nothing changes and the control shakes.
-    static func click(_ direction: Int, held: Bool, player: TVPlayer, remote: TVRemoteState) {
-        let shift = player.changes.semitones + direction * (held ? 12 : 1)
+    /// A click up (1) or down (−1) on the focused control, or a repeat of a held click: a semitone. Past an octave from
+    /// the song's key, nothing changes, and the control shakes on a click.
+    static func click(_ direction: Int, repeated: Bool, player: TVPlayer, remote: TVRemoteState) {
+        let shift = player.changes.semitones + direction
         guard player.song != nil, abs(shift) <= 12 else {
-            remote.keyShakes += 1
+            if !repeated { remote.keyShakes += 1 }
             return
         }
         player.setSemitones(shift)
@@ -57,12 +57,13 @@ struct TVKeyRow: View {
             .focused(focus, equals: .keyCircle)
             TVKeyStep(direction: 1)
                 .focused(focus, equals: .keyUp)
-            if player.canKeepKey {
-                TVControl(caption: nil, plate: .capsule, action: player.toggleKeepKey) {
-                    LockLabel(title: "Lock key", isOn: player.locks.key)
-                }
-                .focused(focus, equals: .lockKey)
+            // Always in the row, and dimmed until the key changed, so the row keeps its width while the key passes
+            // through the song's own.
+            TVControl(caption: nil, plate: .capsule, action: player.toggleKeepKey) {
+                LockLabel(title: "Lock key", isOn: player.locks.key)
             }
+            .focused(focus, equals: .lockKey)
+            .disabled(!player.canKeepKey)
         }
     }
 }
@@ -109,7 +110,6 @@ private struct TVKeyStep: View {
 
 /// The iPhone's key circle, with the arrows that the focus shows.
 private struct TVKeyFace: View {
-    @Environment(\.isFocused) private var focused
     let heard: MusicKey?
     let semitones: Int
     let locked: Bool
@@ -119,11 +119,24 @@ private struct TVKeyFace: View {
 
     var body: some View {
         KeyCircleFace(heard: heard, semitones: semitones, changed: semitones != 0, locked: locked)
-            .overlay(alignment: .top) { arrow("chevron.compact.up", dim: atTop).alignmentGuide(.top) { $0[.bottom] + 3 } }
-            .overlay(alignment: .bottom) { arrow("chevron.compact.down", dim: atBottom).alignmentGuide(.bottom) { $0[.top] - 3 } }
+            .modifier(TVStepArrows(atTop: atTop, atBottom: atBottom))
             .keyframeAnimator(initialValue: 0.0, trigger: shakes) { view, x in view.offset(x: x) } keyframes: { _ in
                 KeyframeTrack { SpringKeyframe(5, duration: 0.06); SpringKeyframe(-4, duration: 0.08); SpringKeyframe(0, duration: 0.1) }
             }
+    }
+}
+
+/// The arrows above and below a value that a click up or down changes, shown while its control is focused and dimmed
+/// at the end of its range.
+struct TVStepArrows: ViewModifier {
+    @Environment(\.isFocused) private var focused
+    let atTop: Bool
+    let atBottom: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .top) { arrow("chevron.compact.up", dim: atTop).alignmentGuide(.top) { $0[.bottom] + 3 } }
+            .overlay(alignment: .bottom) { arrow("chevron.compact.down", dim: atBottom).alignmentGuide(.bottom) { $0[.top] - 3 } }
     }
 
     private func arrow(_ name: String, dim: Bool) -> some View {

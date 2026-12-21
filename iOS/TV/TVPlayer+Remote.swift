@@ -43,6 +43,15 @@ extension TVPlayer {
         remoteChange { $0.speed = speed }
     }
 
+    /// Five BPM faster or slower than the tempo that plays, from a click up or down on Tempo in the row of controls, or
+    /// 5% for a song whose tempo isn't known.
+    func stepTempo(bpm direction: Int) {
+        guard let bpm = song?.bpm, bpm > 0 else { return setSpeed(changes.speed + Double(direction) * 0.05) }
+        let target = (bpm * changes.speed).rounded() + Double(5 * direction)
+        let speed = max(0.5, min(1.5, target / bpm))
+        remoteChange { $0.speed = (speed * 1000).rounded() / 1000 }
+    }
+
     func toggleKeepTempo() {
         locks.tempo.toggle()
         remoteChanged()

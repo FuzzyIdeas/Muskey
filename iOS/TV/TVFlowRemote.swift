@@ -187,19 +187,47 @@ final class TVFlowRemoteView: UIView {
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         var others = Set<UIPress>()
         for press in presses {
-            if handle(press.type) { handled.insert(press.type) } else { others.insert(press) }
+            if handle(press.type) {
+                handled.insert(press.type)
+                repeatWhileHeld(press.type)
+            } else {
+                others.insert(press)
+            }
         }
         if !others.isEmpty { super.pressesBegan(others, with: event) }
     }
 
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if presses.contains(where: { handled.contains($0.type) }) { repeater.stop() }
         let others = presses.filter { handled.remove($0.type) == nil }
         if !others.isEmpty { super.pressesEnded(others, with: event) }
     }
 
     override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if presses.contains(where: { handled.contains($0.type) }) { repeater.stop() }
         let others = presses.filter { handled.remove($0.type) == nil }
         if !others.isEmpty { super.pressesCancelled(others, with: event) }
+    }
+
+    private let repeater = TVPressRepeat()
+
+    /// A held click up or down keeps moving through the tracks, and a held click left or right through the covers.
+    private func repeatWhileHeld(_ type: UIPress.PressType) {
+        guard let actions else { return }
+        let tracks = actions.showsTracks()
+        let move: (() -> Void)? = switch type {
+        case .upArrow where tracks: { actions.moveTrack(-1) }
+        case .downArrow where tracks: { actions.moveTrack(1) }
+        case .leftArrow where !tracks: { actions.step(-1) }
+        case .rightArrow where !tracks: { actions.step(1) }
+        default: nil
+        }
+        guard let move else { return }
+        repeater.start(every: TVPressRepeat.slowest, fastest: TVPressRepeat.fastest) { [weak self] in
+            guard let self, isFocused, self.actions?.showsTracks() == tracks else { return false }
+            move()
+            return true
+        }
     }
 
     /// Does what a press asks on the flow, and says whether it was taken. The press that isn't goes on to the focus
