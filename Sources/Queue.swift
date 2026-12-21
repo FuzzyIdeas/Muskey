@@ -136,15 +136,24 @@ struct QueueItem: Identifiable, Equatable {
     }
 
     /// The key and the tempo of a file, from 30 seconds of it a third of the way in, the part where most songs settle
-    /// into their key. About a tenth of a second of work, read off the main thread.
+    /// into their key. The octave of the tempo, which a slow song's eighth notes can double, is chosen from the whole
+    /// song (`PerceivedTempo`), since the middle of a song is its loud, busy part and makes it seem faster. Read off the
+    /// main thread.
     static func analyse(_ file: URL, duration: Double?) async -> (key: DetectedKey?, bpm: Double?) {
         let length = duration ?? 180
         let from = max(0, length * 0.33 - 5)
         let samples = await LoopSnap.excerpt(file, from: from, to: min(length, from + 30))
         guard samples.count > Int(LoopSnap.rate * 8) else { return (nil, nil) }
         let result = samples.withUnsafeBufferPointer { ek_key($0.baseAddress, UInt32($0.count), LoopSnap.rate, KeyAnalyzer.profile) }
-        let bpm = TempoDetector.perceived(samples, sourceRate: LoopSnap.rate)?.bpm
-        return (DetectedKey(result), bpm)
+        return (DetectedKey(result), await tempo(of: file, excerpt: samples))
+    }
+
+    /// The tempo that people tap along to: Essentia's tempo of the excerpt, at the octave that the whole song gives, or
+    /// that the excerpt gives when the file can't be decoded whole.
+    static func tempo(of file: URL, excerpt samples: [Float]) async -> Double? {
+        guard let detected = TempoDetector.bpm(samples, sourceRate: LoopSnap.rate)?.bpm else { return nil }
+        if let felt = await PerceivedTempo.estimate(file: file, detected: detected) { return felt.bpm }
+        return PerceivedTempo.estimate(mono: samples, rate: LoopSnap.rate, detected: detected)?.bpm ?? detected
     }
 }
 
