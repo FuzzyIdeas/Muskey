@@ -379,6 +379,8 @@ targets:
         group: TV/Shared
       - path: App/UI/Common/Marquee.swift
         group: TV/Shared
+      - path: App/UI/Common/ScratchGesture.swift
+        group: TV/Shared
       - path: App/UI/Player/RaisedCenter.swift
         group: TV/Shared
       - path: App/UI/Player/WaveBars.swift

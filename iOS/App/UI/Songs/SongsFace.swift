@@ -133,10 +133,12 @@ private struct SongsFaceContent: View {
                 } else if riffle, state.query.isEmpty {
                     let (shelf, albums, hidden) = state.shelvedAlbums()
                     SongsSleeveFlow(albums: shelf + albums + hidden, shelf: shelf.count, hidden: hidden.count, state: state)
+                        .scratchZone()
                 } else if empty {
                     SongsEmpty(state: state)
                 } else {
                     SongsList(state: state)
+                        .scratchZone()
                 }
             }
             .toolbar(.hidden, for: .navigationBar)

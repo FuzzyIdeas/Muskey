@@ -75,6 +75,8 @@ final class AppSettings {
     var copiedLinks: Bool { didSet { save("copiedLinks", copiedLinks) } }
     /// Analyze writes the key, the tempo and ReplayGain into the tags of the iPhone's own files that lack them.
     var saveAnalysisTags: Bool { didSet { save("saveAnalysisTags", saveAnalysisTags) } }
+    /// A finger that rubs from side to side on the record or the albums plays a random album or playlist.
+    var scratchToShuffle: Bool { didSet { save("scratchToShuffle", scratchToShuffle) } }
     /// Songs play at the same loudness: down to a common level, or up to it as far as their peaks allow.
     var loudnessNormalization: Bool { didSet { save("loudnessNormalization", loudnessNormalization) } }
     /// Path of the Mac folder that syncs with the Muskey folder, as the Mac names it.
@@ -122,6 +124,7 @@ final class AppSettings {
         dashboardLiveActivity = defaults.object(forKey: "dashboardLiveActivity") as? Bool ?? true
         copiedLinks = defaults.object(forKey: "copiedLinks") as? Bool ?? false
         saveAnalysisTags = defaults.object(forKey: "saveAnalysisTags") as? Bool ?? true
+        scratchToShuffle = defaults.object(forKey: "scratchToShuffle") as? Bool ?? true
         loudnessNormalization = defaults.object(forKey: "loudnessNormalization") as? Bool ?? true
         syncedFolder = defaults.string(forKey: "syncedFolder")
         carPlayAlbums = AlbumOrder(rawValue: defaults.string(forKey: "carPlayAlbums") ?? "") ?? .smart
@@ -1819,6 +1822,8 @@ final class AppModel {
         var carPlayConnected = false
     #endif
     var discFace: DiscFace = .record { didSet { if discFace != oldValue { tvLyricsChanged() } } }
+    /// The last random album that a scratch picked (ScratchZone.swift).
+    var randomPick: RandomPick?
     var dockOpen = false
     var lyrics: LyricsState = .none { didSet { if lyrics != oldValue { tvLyricsChanged() } } }
     /// The chords over the lyrics of the song that plays, the Chords pill and the capo under them.

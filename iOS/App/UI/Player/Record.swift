@@ -28,7 +28,7 @@ struct RecordView: View {
     let size: CGFloat
     /// The previous or next glyph that a double tap shows on its side of the record.
     @State private var skip: SkipFlash?
-    /// Counts the long presses that shuffled, so each one wobbles the record and shows the Shuffling glyph again.
+    /// Counts the long presses and the scratches that shuffled, so each one wobbles the record and shows the Shuffling glyph again.
     @State private var shuffles = 0
 
     /// The longest smear on each side of the record, in points.
@@ -78,6 +78,9 @@ struct RecordView: View {
             }
         }
         .overlay { touches(middle: middle) }
+        .scratchZone()
+        // A scratch picked another album, which shows as a long press does.
+        .onChange(of: model.randomPick?.id) { shuffles += 1 }
         .animation(.easeOut(duration: 0.2), value: player.isPlaying)
         accessible(record, player: player)
     }

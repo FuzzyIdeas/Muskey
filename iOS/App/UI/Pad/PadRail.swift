@@ -149,6 +149,7 @@ struct PadRail: View {
             SongsSleeveFlow(albums: albums, shelf: shelf.count, hidden: hidden.count, state: state,
                             rail: SleeveFlowRail(flow: rail.flow, resize: Self.spring))
                 .frame(maxHeight: .infinity)
+                .scratchZone()
         }
     }
 

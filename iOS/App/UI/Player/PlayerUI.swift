@@ -267,7 +267,17 @@ final class PlayerUI {
     func skip(forward: Bool, of model: AppModel, titleFrom: CGFloat = 0, recordFrom: CGFloat = 0, speed: CGFloat = 0,
               fade: Double = 0) {
         let player = model.player
-        guard let song = player.song, forward ? player.hasNext : player.hasPrevious else { return }
+        guard forward ? player.hasNext : player.hasPrevious else { return }
+        fly(forward: forward, of: model, titleFrom: titleFrom, recordFrom: recordFrom, speed: speed, fade: fade) {
+            if forward { await player.next() } else { await player.previous() }
+        }
+    }
+
+    /// Sends the title and the record flying as `skip` does, and runs `play` once they are gone.
+    func fly(forward: Bool, of model: AppModel, titleFrom: CGFloat = 0, recordFrom: CGFloat = 0, speed: CGFloat = 0,
+             fade: Double = 0, play: @escaping @MainActor () async -> Void) {
+        let player = model.player
+        guard let song = player.song else { return }
         if !UIAccessibility.isReduceMotionEnabled {
             flights += 1
             // Only one skip back, which is as far as anyone sees: older ones had settled by then.
@@ -298,7 +308,7 @@ final class PlayerUI {
                 try? await Task.sleep(for: .seconds(clock.leaving))
                 clock.opened = .now
             }
-            if forward { await player.next() } else { await player.previous() }
+            await play()
         }
     }
 

@@ -71,6 +71,10 @@ struct PlayerFace: View {
             // The record coming back ends the full screen lyrics, so the lyrics face opens on the disc next time.
             if model.discFace == .record, ui.lyricsFull { ui.lyricsFull = false }
         }
+        .onChange(of: model.randomPick?.id) {
+            guard let pick = model.randomPick, pick.flies else { return }
+            ui.fly(forward: true, of: model) { await model.player.play(pick.song, context: pick.context) }
+        }
         .onChange(of: model.dockOpen, initial: true) {
             withAnimation(.timingCurve(0.3, 0.7, 0.2, 1, duration: 0.34)) { ui.dock = model.dockOpen ? 1 : 0 }
             if model.dockOpen { sawTranscribe() }

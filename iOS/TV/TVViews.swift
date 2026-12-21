@@ -68,6 +68,7 @@ struct TVRootView: View {
             .opacity(screen == .library ? 0 : 1)
         }
         .onPreferenceChange(TVBackdropBlur.self) { backdropBlurred = $0 }
+        .background(TVScratch())
         .background(Theme.background.ignoresSafeArea())
         // Also a play that a Top Shelf item started as it launched the app, before this view showed.
         .onChange(of: player.starts, initial: true) { if player.starts > 0 { nowPlaying = true } }

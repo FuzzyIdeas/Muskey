@@ -98,6 +98,9 @@ final class TVRemoteGestureView: UIView, UIGestureRecognizerDelegate {
     /// library.
     private var acting: Bool { TVScreenShown.nowPlaying && Self.newest === self && window != nil }
 
+    /// The remote is on the record of the Now Playing that shows.
+    static var onRecord: Bool { newest.map { $0.acting && $0.area() == .record } ?? false }
+
     /// The presses that each area takes from the focus engine.
     static func takes(_ type: UIPress.PressType, in area: Area) -> Bool {
         switch area {

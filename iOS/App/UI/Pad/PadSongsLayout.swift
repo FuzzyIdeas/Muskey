@@ -45,6 +45,7 @@ struct PadSongsLayout: View {
                     SongsSleeveFlow(albums: all, shelf: shelf.count, hidden: hidden.count, state: state, bleed: Self.margin,
                                     foot: Self.rowRoom)
                         .frame(width: width + 2 * Self.margin, height: space.size.height)
+                        .scratchZone()
                 }
                 HStack(alignment: .top, spacing: Self.margin) {
                     if state.showsCabinet {
@@ -52,6 +53,7 @@ struct PadSongsLayout: View {
                     } else {
                         SongsList(state: state, column: true)
                             .frame(width: width, height: height)
+                            .scratchZone()
                     }
                     right(all, width: width, height: height)
                         .frame(width: width, height: height, alignment: .top)

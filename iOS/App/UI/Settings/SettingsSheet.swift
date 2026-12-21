@@ -96,6 +96,9 @@ struct SettingsSheet: View {
                     SongsHeader("Integrations")
                 }
                 Section {
+                    Toggle("Scratch to shuffle", isOn: $settings.scratchToShuffle)
+                        .listRowBackground(Theme.card)
+                        .accessibilityIdentifier("toggle.scratch")
                     Toggle("Loudness normalization", isOn: $settings.loudnessNormalization)
                         .listRowBackground(Theme.card)
                         .accessibilityIdentifier("toggle.loudness")

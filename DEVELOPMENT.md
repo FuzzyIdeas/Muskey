@@ -86,6 +86,10 @@ On the iPhone, the iPad and in the web remote, a button whose tap means one thin
 
 A button keeps acting on the lift when something that happens after the finger lands can still change what the tap does: a double tap (the key between Key down and Key up), a hold that does something else (Loop, Vocals), a swipe of its own (Back 5 seconds and Forward 5 seconds, which a swipe turns into Previous song and Next song), or a scroll view around it (the open dock, lists and sheets). The key's double tap acts as the second finger lands.
 
+### Scratch to shuffle
+
+One finger rubbed quickly from side to side, as a DJ scratches a record, plays a random album or playlist from its start. It works on the record, on the vinyl cabinet and on the grid of the iPhone and the iPad, and on the Siri Remote's touch surface in the TV's library and on the record of its Now Playing. `ScratchCounter` counts four strokes in a row within 1.2 seconds, each long enough and mostly sideways, and `ScratchRecognizer` watches the touch from the window beside every other gesture. When it recognizes a scratch, it cancels the swipe under way and the button under the finger. On the iPhone and the iPad, only touches that start on a view with `scratchZone()` count, so rubbing the waveform or a slider never starts another album, and nothing happens under a sheet or while the microphone records. Hidden albums, recordings and the album that plays are never picked. Scratch to shuffle in the iPhone's Settings turns it off there.
+
 ### Hotkey
 
 The hotkey is registered with Carbon's `RegisterEventHotKey`, which works without the Accessibility permission.
