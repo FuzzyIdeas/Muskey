@@ -8,6 +8,8 @@ struct TVControlStrip: View {
     let remote: TVRemoteState
     var focus: FocusState<TVFocus?>.Binding
     let open: (TVSection) -> Void
+    /// The song's title and artist, in the middle of the row while the lyrics are enlarged, between smaller controls.
+    var names: AnyView?
 
     var body: some View {
         ZStack {
@@ -18,8 +20,8 @@ struct TVControlStrip: View {
             case .instruments: instrumentsRow.transition(.opacity)
             }
         }
-        .padding(.horizontal, 44)
-        .padding(.vertical, 20)
+        .padding(.horizontal, names == nil ? 44 : 30)
+        .padding(.vertical, names == nil ? 20 : 12)
         .faceGlass(.regular, in: Capsule())
         .focusSection()
         .animation(.snappy(duration: 0.25), value: remote.section)
@@ -31,7 +33,9 @@ struct TVControlStrip: View {
         let changes = player.changes
         let instrumentsChanged = changes.instrumentsChanged
         let recording = player.playsRecording
-        return HStack(spacing: 30) {
+        let compact = names != nil
+        let gap: CGFloat = compact ? 10 : 24
+        return HStack(spacing: compact ? 16 : 30) {
             control(.previous, "Previous song", action: { player.previousSong(restart: true) }) {
                 RoundGlyph(systemImage: "backward.end")
             }
@@ -41,7 +45,7 @@ struct TVControlStrip: View {
             .disabled(!player.songsAround.hasNext)
             TVShuffleControl()
                 .focused(focus, equals: .shuffle)
-            Spacer().frame(width: 24)
+            Spacer().frame(width: gap)
             // A recording has no lyrics, and the Mac separates no instruments from one.
             if !recording {
                 control(.lyrics, "Lyrics", action: player.toggleLyrics) {
@@ -52,10 +56,16 @@ struct TVControlStrip: View {
                                failed: player.stemsFailed, progress: player.separating)
                 }
             }
+            // The title and the artist in their own place, with as many controls on each side.
+            if let names {
+                names
+                    .frame(width: Self.namesWidth)
+                    .padding(.horizontal, 14)
+            }
             control(.loop, "Loop", action: player.pressLoop) {
                 LoopFace(on: changes.loopRange != nil, started: player.loopStart != nil)
             }
-            Spacer().frame(width: 24)
+            Spacer().frame(width: gap)
             // A click up or down changes the key a semitone and the tempo 5 BPM here too, and Key and Tempo open their
             // rows with their locks.
             TVKeyControl(caption: "Key", showsLock: true, shakes: remote.keyShakes) { open(.key) }
@@ -74,7 +84,12 @@ struct TVControlStrip: View {
             }
         }
         .disabled(player.song == nil)
+        .environment(\.tvControlScale, compact ? Self.compactScale : TVControlStyle.scale)
     }
+
+    /// The controls' size while the lyrics are enlarged, and the room of the title between them.
+    static let compactScale: CGFloat = 1.66
+    static let namesWidth: CGFloat = 600
 
     // MARK: Tempo
 

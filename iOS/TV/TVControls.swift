@@ -194,6 +194,7 @@ private struct TVControlBody: View {
 struct TVControl<Face: View>: View {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.tvFocusLocked) private var locked
+    @Environment(\.tvControlScale) private var scale
     var caption: String?
     var plate = TVControlStyle.Plate.circle
     var inset: CGFloat = -14
@@ -211,9 +212,9 @@ struct TVControl<Face: View>: View {
 
     var body: some View {
         Button(action: action) {
-            face.magnified()
+            face.magnified(scale)
         }
-        .buttonStyle(TVControlStyle(caption: caption, plate: plate, inset: inset, dimmed: !enabled))
+        .buttonStyle(TVControlStyle(caption: caption, plate: plate, inset: inset * scale / TVControlStyle.scale, dimmed: !enabled))
         // Unfocusable while another view takes the clicks and the swipes, and drawn as before.
         .disabled(locked)
     }
@@ -223,4 +224,6 @@ extension EnvironmentValues {
     /// The controls take no focus while another view takes the clicks and the swipes of the Siri Remote, such as the
     /// songs on the back of the record, so a click or a swipe there never also moves the focus to them.
     @Entry var tvFocusLocked = false
+    /// How much larger than on the iPhone the controls of Now Playing are drawn: smaller under the enlarged lyrics.
+    @Entry var tvControlScale = TVControlStyle.scale
 }

@@ -8,6 +8,8 @@ struct TVRootView: View {
     @Environment(TVMacs.self) private var macs
     /// Now Playing covers the library. A song that a person starts shows it, and the Back button hides it again.
     @State private var nowPlaying = false
+    /// Now Playing enlarged its lyrics over the backdrop.
+    @State private var backdropBlurred = false
 
     private enum Screen: Equatable { case library, nowPlaying, waiting }
 
@@ -51,10 +53,18 @@ struct TVRootView: View {
             GeometryReader { box in
                 TVBackdrop(record: anchor.map { box[$0] })
             }
+            // Frosted behind the enlarged lyrics, so the lines read over any look.
+            .overlay {
+                Rectangle()
+                    .fill(.thinMaterial)
+                    .opacity(backdropBlurred && screen == .nowPlaying ? 1 : 0)
+                    .animation(.easeInOut(duration: 0.5), value: backdropBlurred)
+            }
             .ignoresSafeArea()
             .allowsHitTesting(false)
             .opacity(screen == .library ? 0 : 1)
         }
+        .onPreferenceChange(TVBackdropBlur.self) { backdropBlurred = $0 }
         .background(Theme.background.ignoresSafeArea())
         // Also a play that a Top Shelf item started as it launched the app, before this view showed.
         .onChange(of: player.starts, initial: true) { if player.starts > 0 { nowPlaying = true } }
@@ -110,12 +120,19 @@ struct TVNowPlaying: View {
     /// A swipe on the touch surface: which way it goes, decided once it moved far enough, and the value that it slides
     /// from.
     @State private var swipe: (horizontal: Bool, from: Double)?
+    /// The lyrics fill most of the screen, over a blurred backdrop, with smaller controls under them and a thin
+    /// waveform: from the moment that the focus goes up to them from the controls, until the focus reaches the waveform,
+    /// Back, or the lyrics are turned off.
+    @State private var lyricsWide = false
+    @Namespace private var names
 
     /// The record's size on a screen of 1920 by 1080 points: a little over a third of its height, which leaves room
     /// for the title, the controls and the waveform.
     static let recordSize: CGFloat = 380
     /// The seek bar's width, and the widest that the title gets before it scrolls.
     static let waveWidth: CGFloat = 1400
+    /// The enlarged lyrics, almost as large as the screen.
+    static let wideLyrics = CGSize(width: 1640, height: 820)
     /// The back of the record: as tall as the record and wide enough for the songs' titles.
     static let sleeveWidth: CGFloat = 860
 
@@ -126,44 +143,60 @@ struct TVNowPlaying: View {
         let stepping = focus == .key || focus == .tempo
         // The songs on the back of the record take the clicks and the swipes, so nothing else takes the focus.
         let tracks = remote.tracks
+        let wide = lyricsWide
         VStack(spacing: 0) {
             RaisedCenter {
                 VStack(spacing: 0) {
                     stage
-                        .frame(width: Self.waveWidth, height: Self.recordSize)
+                        .frame(width: wide ? Self.wideLyrics.width : Self.waveWidth, height: wide ? Self.wideLyrics.height : Self.recordSize)
                         // The record is centred in this row and as tall as it, which is all the backdrop needs: the
-                        // row's centre and the smaller of its sides.
-                        .anchorPreference(key: TVRecordFrame.self, value: .bounds) { $0 }
+                        // row's centre and the smaller of its sides. The enlarged lyrics keep the record's size there,
+                        // so the backdrop keeps its scale.
+                        .background {
+                            Color.clear
+                                .frame(width: Self.waveWidth, height: Self.recordSize)
+                                .anchorPreference(key: TVRecordFrame.self, value: .bounds) { $0 }
+                        }
                         // As wide as the screen, so a click or a swipe to the side never moves the focus off the record.
                         .frame(maxWidth: .infinity)
                         .contentShape(Rectangle())
                         .focusable(!open && !stepping)
                         .focused($focus, equals: .record)
                         .focusEffectDisabled()
-                    SongNames(title: song.title, artist: subtitle, titleFont: Theme.font(56, .heavy), artistFont: Theme.font(34, .semibold),
-                              tracking: -0.56, spacing: 6)
-                        .frame(width: Self.waveWidth)
-                        .padding(.top, 26)
-                    TVStatusLine()
-                        .padding(.top, 12)
+                    if !wide {
+                        songNames(large: true)
+                            .frame(width: Self.waveWidth)
+                            .padding(.top, 26)
+                        TVStatusLine()
+                            .padding(.top, 12)
+                    }
                 }
                 // Room between the title and the glass of the controls, which would bend the title's edge.
-                .padding(.bottom, 36)
+                .padding(.bottom, wide ? 24 : 36)
             }
-            TVControlStrip(remote: remote, focus: $focus, open: openSection)
+            TVControlStrip(remote: remote, focus: $focus, open: openSection, names: wide ? AnyView(songNames(large: false)) : nil)
                 .environment(\.tvFocusLocked, tracks)
-                .padding(.bottom, 48)
-            TVWaveform(focused: focus == .waveform)
-                .frame(width: Self.waveWidth)
+                .padding(.bottom, wide ? 28 : 48)
+            TVWaveform(focused: focus == .waveform, thin: wide)
+                .frame(width: wide ? Self.wideLyrics.width : Self.waveWidth)
                 .frame(maxWidth: .infinity)
                 .focusable(!open && !stepping && !tracks)
                 .focused($focus, equals: .waveform)
                 .focusEffectDisabled()
-                .padding(.bottom, 10)
+                .padding(.bottom, wide ? 24 : 10)
         }
+        .preference(key: TVBackdropBlur.self, value: wide)
         .defaultFocus($focus, .record)
-        .onChange(of: focus, initial: true) { remote.focus = focus }
-        .onExitCommand(perform: open ? closeSection : tracks ? { showTracks(false) } : nil)
+        .onChange(of: focus, initial: true) {
+            remote.focus = focus
+            // Up from the controls to the lyrics enlarges them, and down to the waveform brings the seek bar back.
+            if focus == .record, lyricsOnStage, !lyricsWide { setLyricsWide(true) }
+            if focus == .waveform, lyricsWide { setLyricsWide(false) }
+        }
+        .onChange(of: lyricsOnStage) { _, shown in
+            if !shown, lyricsWide { setLyricsWide(false) }
+        }
+        .onExitCommand(perform: open ? closeSection : tracks ? { showTracks(false) } : wide ? leaveWideLyrics : nil)
         .onChange(of: player.song?.entry) {
             // The next song comes in where the record left.
             remote.recordSlide = 0
@@ -184,12 +217,29 @@ struct TVNowPlaying: View {
         [song.artist, song.album].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
+    /// The title and the artist: large under the record, and smaller in the row of controls under the enlarged lyrics.
+    private func songNames(large: Bool) -> some View {
+        SongNames(title: song.title, artist: subtitle, titleFont: Theme.font(large ? 56 : 40, .heavy),
+                  artistFont: Theme.font(large ? 34 : 26, .semibold), tracking: large ? -0.56 : -0.4, spacing: large ? 6 : 2)
+            .matchedGeometryEffect(id: "names", in: names)
+    }
+
+    private func setLyricsWide(_ wide: Bool) {
+        withAnimation(.spring(duration: 0.55, bounce: 0.08)) { lyricsWide = wide }
+    }
+
+    /// Back while the lyrics are enlarged: the usual layout, with the focus on Lyrics.
+    private func leaveWideLyrics() {
+        setLyricsWide(false)
+        focus = .lyrics
+    }
+
     /// The lyrics take the record's place while they show, as the lyrics face of the iPhone does. A swipe up turns the
     /// record over to the songs of its album, as on the iPhone.
     private var stage: some View {
         ZStack {
             if lyricsOnStage, let lyrics = player.lyrics {
-                TVLyrics(lyrics: lyrics)
+                TVLyrics(lyrics: lyrics, fontSize: lyricsWide ? 76 : 60)
                     .transition(.opacity)
             } else {
                 TVRecord(size: Self.recordSize)
@@ -301,7 +351,8 @@ struct TVNowPlaying: View {
             }
             guard let swipe else { return }
             switch area {
-            case .record where swipe.horizontal: slideRecord(moved.x)
+            // A swipe to the side on the lyrics changes nothing: the song only changes with a swipe on the record.
+            case .record where swipe.horizontal && !lyricsOnStage: slideRecord(moved.x)
             case .waveform where swipe.horizontal: player.scrub(.moved(moved.x))
             // Key in the row of controls takes clicks only, since a swipe up or down there moves the focus.
             case .adjust where !swipe.horizontal && remote.section != nil: slide(-moved.y, from: swipe.from)
@@ -314,7 +365,8 @@ struct TVNowPlaying: View {
             remote.sliding = false
             switch area {
             case .record:
-                releaseRecord(horizontal ? moved.x : 0, speed: horizontal ? velocity.x : 0)
+                let sideways = horizontal && !lyricsOnStage
+                releaseRecord(sideways ? moved.x : 0, speed: sideways ? velocity.x : 0)
                 if vertical, moved.y < -Self.turnSwipe || velocity.y < -Self.turnFlick { showTracks(true) }
             case .tracks:
                 if vertical, moved.y > Self.turnSwipe || velocity.y > Self.turnFlick { showTracks(false) }
@@ -421,13 +473,14 @@ struct TVNowPlaying: View {
 struct TVLyrics: View {
     @Environment(TVPlayer.self) private var player
     let lyrics: TVHandoff.Lyrics
+    var fontSize: CGFloat = 60
 
     var body: some View {
         // Ten readings a second find the line that is sung within a tenth of a second of the music.
         TimelineView(.animation(minimumInterval: 0.1, paused: !player.playing)) { _ in
             let time = player.heardTime
             let focus = lyrics.lines.lastIndex { $0.time <= time }
-            TVLyricLines(lines: lyrics.lines, focus: focus, marked: !lyrics.estimated)
+            TVLyricLines(lines: lyrics.lines, focus: focus, marked: !lyrics.estimated, fontSize: fontSize)
         }
     }
 }
@@ -438,9 +491,8 @@ private struct TVLyricLines: View {
     let focus: Int?
     /// The focused line is marked as sung, in honey.
     let marked: Bool
+    let fontSize: CGFloat
     @State private var position = ScrollPosition(idType: Int.self)
-
-    static let fontSize: CGFloat = 60
     /// The current line sits a little above the middle, so more of the lines to come show under it.
     static let anchor = UnitPoint(x: 0.5, y: 0.4)
 
@@ -452,7 +504,7 @@ private struct TVLyricLines: View {
                         let distance = focus.map { i - $0 } ?? 1
                         let sung = marked && i == focus
                         Text(lines[i].text)
-                            .font(Theme.font(Self.fontSize, .heavy))
+                            .font(Theme.font(fontSize, .heavy))
                             .foregroundStyle(sung ? Theme.honeyText : Theme.ink.opacity(LyricsLook.opacity(distance)))
                             .multilineTextAlignment(.leading)
                             .frame(width: box.size.width / LyricsLook.lift, alignment: .leading)
@@ -579,11 +631,14 @@ struct TVWaveform: View {
     @Environment(TVPlayer.self) private var player
     /// The Siri Remote's focus is on the waveform: the playhead is wider and the times are brighter.
     var focused = false
+    /// A thin line of the waveform without the times, under the enlarged lyrics.
+    var thin = false
     @Environment(\.displayScale) private var scale
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let height: CGFloat = 110
+    static let thinHeight: CGFloat = 22
 
     var body: some View {
         let scrubbing = player.scrubPosition != nil
@@ -600,28 +655,31 @@ struct TVWaveform: View {
                             let width: CGFloat = focused ? 8 : 4
                             Capsule()
                                 .fill(Theme.ink)
-                                .frame(width: width, height: box.size.height + (focused ? 28 : 12))
-                                .offset(x: CGFloat(position / duration) * box.size.width - width / 2, y: focused ? -14 : -6)
+                                .frame(width: width, height: box.size.height + (focused ? 28 : thin ? 8 : 12))
+                                .offset(x: CGFloat(position / duration) * box.size.width - width / 2, y: focused ? -14 : thin ? -4 : -6)
                                 .shadow(color: .black.opacity(focused ? 0.4 : 0), radius: 10)
                         }
                     }
                 }
-                .frame(height: Self.height)
-                HStack(alignment: .firstTextBaseline) {
-                    Text(Self.time(position))
-                    Spacer()
-                    // The loop between the times, as under the iPhone's waveform.
-                    if let loop = player.changes.loopRange {
-                        Text("\(Self.time(loop.lowerBound)) to \(Self.time(loop.upperBound))")
-                            .font(Theme.font(28, .bold))
-                            .foregroundStyle(Theme.honeyText)
+                .frame(height: thin ? Self.thinHeight : Self.height)
+                if !thin {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(Self.time(position))
+                        Spacer()
+                        // The loop between the times, as under the iPhone's waveform.
+                        if let loop = player.changes.loopRange {
+                            Text("\(Self.time(loop.lowerBound)) to \(Self.time(loop.upperBound))")
+                                .font(Theme.font(28, .bold))
+                                .foregroundStyle(Theme.honeyText)
+                        }
+                        Spacer()
+                        Text("-" + Self.time(max(0, duration - position)))
                     }
-                    Spacer()
-                    Text("-" + Self.time(max(0, duration - position)))
+                    .font(Theme.font(28, .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(scrubbing || focused ? Theme.ink : Theme.muted)
+                    .transition(.opacity)
                 }
-                .font(Theme.font(28, .semibold))
-                .monospacedDigit()
-                .foregroundStyle(scrubbing || focused ? Theme.ink : Theme.muted)
             }
         }
         .animation(.snappy(duration: 0.2), value: focused)
@@ -660,4 +718,10 @@ struct TVWaveform: View {
         let hours = total / 3600, minutes = total / 60 % 60, rest = total % 60
         return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, rest) : String(format: "%d:%02d", minutes, rest)
     }
+}
+
+/// Now Playing enlarged the lyrics, and the backdrop behind them is frosted.
+struct TVBackdropBlur: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
