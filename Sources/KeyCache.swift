@@ -153,6 +153,17 @@ final class KeyCache: ObservableObject {
         return result
     }
 
+    /// The tempo of a remembered song, judged again from its file (`PerceivedTempo`).
+    func replaceBPM(_ bpm: Double, for id: String) {
+        var entries = load()
+        guard var entry = entries[id], entry.bpm != bpm else { return }
+        entry.bpm = bpm
+        entries[id] = entry
+        objectWillChange.send()
+        self.entries = entries
+        file.save(entries)
+    }
+
     var count: Int { load().count }
 
     /// Every remembered song, the most recent listen first.

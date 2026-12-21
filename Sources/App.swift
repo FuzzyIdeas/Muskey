@@ -4177,6 +4177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         prefs.$cacheCleanup.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.sweepCaches() } }.store(in: &prefChanges)
         cacheSweeper = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in self?.sweepCaches() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.sweepCaches() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak self] in self?.checkRememberedTempos() }
         MainActor.assumeIsolated { DuplicatesModel.shared.scanAfterLaunch() }
         // Every hotkey is off while a recorder in Settings waits for a shortcut, so it can record one that another
         // hotkey of Muskey holds. That hotkey is then removed (Preferences.release), and two of them can be swapped.
@@ -9874,6 +9875,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.seekable = seekable
         if Self.logKeys { log("seek keys \(seekable ? "on" : "off")", .debug) }
         updateHoverKeys()
+    }
+
+    /// The octave choice that last judged the remembered tempos, as `WebLibrary` judges the tempos of its tags.
+    private static let rememberedTempoCheck = 1
+
+    /// Judges again, once, the octave of the tempos that listens remembered before the octave choice read whole songs,
+    /// for the songs that the music folders hold: the remembered tempo's half, itself or its double, from the song's
+    /// file. Songs that only other players have keep their tempo.
+    private func checkRememberedTempos() {
+        let defaults = UserDefaults.standard
+        guard defaults.integer(forKey: "rememberedTempoCheck") < Self.rememberedTempoCheck, prefs.rememberKeys else { return }
+        let songs = keyCache.songs.filter { $0.bpm != nil }
+        Task { @MainActor [weak self] in
+            var changed = 0
+            for song in songs {
+                guard let bpm = song.bpm,
+                      let path = await WebLibrary.shared.file(title: song.title, artist: song.artist, album: song.album, duration: nil)
+                else { continue }
+                let url = URL(fileURLWithPath: path)
+                let found = await Task.detached(priority: .background) { await PerceivedTempo.estimate(file: url, detected: bpm) }.value
+                guard let self, let found, abs(found.bpm / bpm - 1) > 0.01 else { continue }
+                keyCache.replaceBPM(found.bpm, for: song.id)
+                changed += 1
+            }
+            defaults.set(Self.rememberedTempoCheck, forKey: "rememberedTempoCheck")
+            self?.log("tempo: checked the octave of \(songs.count) remembered tempos, \(changed) changed")
+        }
     }
 
     /// Deletes the cached stems and the songs downloaded from links that weren't played for the period in Settings >

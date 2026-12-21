@@ -109,6 +109,9 @@ actor WebLibrary {
         var key: String?
         var bpm: Double?
         var analysed = false
+        /// The octave choice that last judged `bpm` over the whole song (`tempoCheck`). A tempo found before it, or
+        /// read from the file's tags, is judged again once, in the background.
+        var tempoChecked: Int?
         var melodyLow: Double?
         var melodyHigh: Double?
         /// The stems file that the melody range was read from, so new stems are read again.
@@ -125,6 +128,11 @@ actor WebLibrary {
         /// 2 reads the source links, 3 the album artist, 4 the key, tempo and ReplayGain that Analyze saves.
         static let current = 4
         var stale: Bool { (version ?? 1) < Self.current }
+
+        /// 1 picks the octave that people tap along to from the whole song (`PerceivedTempo`), where Analyze before it
+        /// kept Essentia's octave, or chose it from 30 seconds.
+        static let tempoCheck = 1
+        var tempoUnchecked: Bool { bpm != nil && (tempoChecked ?? 0) < Self.tempoCheck }
     }
 
     private var tags: [String: Tags] = [:]
@@ -288,6 +296,7 @@ actor WebLibrary {
         if let old = self.tags[url.path], old.hash == tags.hash {
             kept.key = old.key
             kept.bpm = old.bpm
+            kept.tempoChecked = old.tempoChecked
             kept.analysed = old.analysed
             kept.melodyLow = old.melodyLow
             kept.melodyHigh = old.melodyHigh
@@ -350,6 +359,9 @@ actor WebLibrary {
             let current = Set(waiting.map(\.path))
             waiting.append(contentsOf: (unread + stale).filter { !current.contains($0.path) })
             startWorker()
+        } else if worker == nil, !analysing, tags.values.contains(where: \.tempoUnchecked) {
+            // The albums show the tempos too, so their octaves are checked without a listing from the iPhone.
+            Task { await recheckTempos() }
         }
         return (read, unread.count)
     }
@@ -377,6 +389,7 @@ actor WebLibrary {
                 let found = await QueueItem.analyse(url, duration: tag.duration > 0 ? tag.duration : nil)
                 tag.key = found.key?.code
                 tag.bpm = found.bpm
+                tag.tempoChecked = Tags.tempoCheck
                 tag.analysed = true
             }
             if let stems, stems.lastPathComponent != tag.melodyFrom {
@@ -400,6 +413,48 @@ actor WebLibrary {
             if analysed % 50 == 0 { save() }
         }
         save()
+        await checkTempos()
+    }
+
+    /// Judges again, once, the octave of the tempos that were found before the octave choice read the whole song, or
+    /// that the files' tags carry, while no listen runs.
+    private func recheckTempos() async {
+        guard !analysing else { return }
+        analysing = true
+        defer { analysing = false }
+        await checkTempos()
+    }
+
+    /// The octave of each tempo that `tempoCheck` didn't judge yet, from the whole song, without running the beat
+    /// tracker again: the stored tempo's half, itself or its double. One song at a time at background priority, and
+    /// new files to read stop it until they are read.
+    private func checkTempos() async {
+        let paths = tags.keys.sorted().filter { tags[$0]?.tempoUnchecked == true }
+        guard !paths.isEmpty else { return }
+        var checked = 0, changed = 0
+        let started = Date()
+        for path in paths {
+            guard waiting.isEmpty, !Task.isCancelled else { break }
+            guard let tag = tags[path], let bpm = tag.bpm, tag.tempoUnchecked else { continue }
+            let url = URL(fileURLWithPath: path)
+            let found = FileManager.default.fileExists(atPath: path)
+                ? await Task.detached(priority: .background) { await PerceivedTempo.estimate(file: url, detected: bpm) }.value
+                : nil
+            // The file may have been read again while its tempo was checked.
+            guard var current = tags[path], current.hash == tag.hash, current.bpm == bpm else { continue }
+            if let found, abs(found.bpm / bpm - 1) > 0.01 {
+                log.info("library: tempo \(bpm, format: .fixed(precision: 1)) is \(found.bpm, format: .fixed(precision: 1)) BPM, confidence \(found.confidence, format: .fixed(precision: 2))")
+                current.bpm = found.bpm
+                changed += 1
+            }
+            current.tempoChecked = Tags.tempoCheck
+            tags[path] = current
+            dirty = true
+            checked += 1
+            if checked % 50 == 0 { save() }
+        }
+        save()
+        log.info("library: checked the octave of \(checked) tempos in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s, \(changed) changed")
     }
 
     /// Keys that Analyze found for songs outside the folders, such as Recents songs that played too briefly for a key,
@@ -442,6 +497,7 @@ actor WebLibrary {
         if var current = tags[path], current.hash == tag?.hash {
             current.key = found.key?.code
             current.bpm = found.bpm
+            current.tempoChecked = Tags.tempoCheck
             current.analysed = true
             tags[path] = current
             dirty = true
@@ -561,6 +617,7 @@ actor WebLibrary {
             if let old {
                 new.key = old.key
                 new.bpm = old.bpm
+                new.tempoChecked = old.tempoChecked
                 new.analysed = old.analysed
                 new.melodyLow = old.melodyLow
                 new.melodyHigh = old.melodyHigh
