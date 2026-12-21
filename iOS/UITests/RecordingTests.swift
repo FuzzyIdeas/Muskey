@@ -311,6 +311,35 @@ final class RecordingTransportTests: RecordingTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.exists)
     }
 
+    /// Names typed in the session view start with a capital: the session's name, and a track's name from its menu.
+    func testTypedNamesStartWithACapital() {
+        launch(["--studio=paused", "--recording-session"])
+        let name = sessionName
+        XCTAssertTrue(name.appears(within: 4))
+        // A tap at the end of the name's last line, so the deletes clear all of it.
+        name.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.92)).tap()
+        let old = (name.value as? String) ?? ""
+        name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count + 2))
+        name.typeText("hallway take")
+        XCTAssertEqual(name.value as? String, "Hallway take")
+        name.typeText("\n")
+
+        let track = app.buttons["session-track-1"]
+        XCTAssertTrue(track.appears(within: 3))
+        track.tap()
+        let rename = app.buttons["Name track"].exists ? app.buttons["Name track"] : app.buttons["Rename track"]
+        XCTAssertTrue(rename.appears(within: 2))
+        rename.tap()
+        // The session's own name field has the same identifier, so the placeholder picks the track's.
+        let field = app.textFields.matching(NSPredicate(format: "identifier == 'session-name' AND placeholderValue == 'Track name'")).firstMatch
+        XCTAssertTrue(field.appears(within: 2))
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: ((field.value as? String) ?? "").count + 2))
+        field.typeText("intro")
+        XCTAssertEqual(field.value as? String, "Intro")
+        field.typeText("\n")
+        XCTAssertTrue(app.buttons["session-track-1"].label.hasPrefix("Intro"), app.buttons["session-track-1"].label)
+    }
+
     func testCloseLeavesTheRecordingScreenToo() {
         launch(["--studio=paused", "--recording-session"])
         let close = app.buttons["session-close"]

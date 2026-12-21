@@ -103,6 +103,21 @@ final class RecordingSessionTests: XCTestCase {
         studio.manualFeed([Float](repeating: 0, count: block), host: host + StudioTransport.ticks(0.2))
     }
 
+    // MARK: Names
+
+    func testTypedNamesStartWithACapital() {
+        XCTAssertEqual(RecordingText.capitalized("h", after: ""), "H")
+        XCTAssertEqual(RecordingText.capitalized("hallway take", after: ""), "Hallway take")
+        // Only the first letter: the rest stays as typed, and a name that starts with a digit or a capital is left alone.
+        XCTAssertEqual(RecordingText.capitalized("intro iPhone", after: ""), "Intro iPhone")
+        XCTAssertEqual(RecordingText.capitalized("2nd take", after: ""), "2nd take")
+        // A letter typed over the whole name starts it again.
+        XCTAssertEqual(RecordingText.capitalized("b", after: "Intro"), "B")
+        // A lowercase first letter put in front of a name later stays.
+        XCTAssertEqual(RecordingText.capitalized("iHallway", after: "Hallway"), "iHallway")
+        XCTAssertEqual(RecordingText.capitalized("Hallway t", after: "Hallway "), "Hallway t")
+    }
+
     // MARK: Kinds kept whole
 
     func testKeptKindsDecideWhatIsKept() {

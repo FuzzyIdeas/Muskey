@@ -218,6 +218,12 @@ struct SessionExportSheet: View {
                 .focused($editing)
                 .accessibilityLabel("Name")
                 .accessibilityIdentifier("export-name")
+                .onChange(of: name) { old, typed in
+                    // Only while typing: the album's saved name, loaded when the sheet opens, stays as it was written.
+                    guard editing else { return }
+                    let capitalized = RecordingText.capitalized(typed, after: old)
+                    if capitalized != typed { name = capitalized }
+                }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)

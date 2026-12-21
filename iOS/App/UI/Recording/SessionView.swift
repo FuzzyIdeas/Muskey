@@ -917,9 +917,12 @@ private struct SessionTopRow<Save: View>: View {
             .contentShape(.rect(cornerRadius: 12))
             .onTapGesture { naming.wrappedValue = true }
             // The field wraps a long name, so Return comes in as a new line: it ends the editing instead.
-            .onChange(of: name) { _, typed in
+            .onChange(of: name) { old, typed in
+                // Only while typing: a saved name that is loaded into the field stays as it was written.
+                let capitalized = naming.wrappedValue ? RecordingText.capitalized(typed, after: old) : typed
+                if capitalized != typed { name = capitalized }
                 guard typed.contains(where: \.isNewline) else { return }
-                name = typed.filter { !$0.isNewline }
+                name = capitalized.filter { !$0.isNewline }
                 naming.wrappedValue = false
             }
             .accessibilityLabel("Name")
@@ -2154,6 +2157,13 @@ private struct SessionNameField: View {
             .onAppear { focused = true }
             .onSubmit(commit)
             .onChange(of: focused) { _, now in if !now { commit() } }
+            // A change made in the binding's setter doesn't reach the field while it is being typed in, so the capital
+            // comes in a second change.
+            .onChange(of: state.editing?.text) { old, typed in
+                guard let typed else { return }
+                let text = RecordingText.capitalized(typed, after: old ?? "")
+                if text != typed { state.editing?.text = text }
+            }
             .accessibilityIdentifier("session-name")
     }
 

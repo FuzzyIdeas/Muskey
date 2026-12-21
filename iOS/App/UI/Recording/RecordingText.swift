@@ -15,6 +15,14 @@ enum RecordingText {
         return ("\(tenths / 600):" + String(format: "%02d", tenths / 10 % 60), ".\(tenths % 10)")
     }
 
+    /// A name as it is typed, with its first letter in capitals: the app turns off the keyboard's own capitals
+    /// (`QuietTextInput`). Only the first letter typed into an empty field, or a single letter that replaced the whole
+    /// name, is raised, so that the caret stays at the end and a lowercase first letter typed later stays.
+    static func capitalized(_ typed: String, after old: String) -> String {
+        guard old.isEmpty || typed.count == 1, let first = typed.first, first.isLowercase else { return typed }
+        return first.uppercased() + typed.dropFirst()
+    }
+
     /// "A minor" for the key name "Am".
     static func key(_ key: String?) -> String? {
         key.flatMap(MusicKey.init)?.longName
