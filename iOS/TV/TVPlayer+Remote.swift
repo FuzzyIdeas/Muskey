@@ -305,8 +305,8 @@ extension TVPlayer {
     // MARK: Mock
 
     /// With `--mock-now-playing`: `--mock-locks=key,tempo,instruments` turns those locks on, `--mock-queue` acts as if an iPhone had songs before
-    /// and after this one, `--mock-shuffled` as if it played them shuffled, and `--mock-loop-start=8` as if Loop had been
-    /// picked once at 8 seconds.
+    /// and after this one, `--mock-phone-list` as if it also sent the songs of its list, `--mock-shuffled` as if it
+    /// played them shuffled, and `--mock-loop-start=8` as if Loop had been picked once at 8 seconds.
     func remoteMocks() {
         if let names = Self.argument("--mock-locks")?.split(separator: ",").map(String.init) {
             locks = TVHandoff.Locks(key: names.contains("key"), tempo: names.contains("tempo"), instruments: names.contains("instruments"))
@@ -314,6 +314,18 @@ extension TVPlayer {
         }
         if Self.argument("--mock-queue") != nil { phoneQueue = TVHandoff.Queue(hasPrevious: true, hasNext: true, canShuffle: true, shuffled: false) }
         if Self.argument("--mock-shuffled") != nil { phoneQueue = TVHandoff.Queue(hasPrevious: true, hasNext: true, canShuffle: true, shuffled: true) }
+        if Self.argument("--mock-phone-list") != nil, let song {
+            let names = ["Low Tide", song.title, "Lantern Row", "Salt and Cedar", "Undertow", "Harbour Bells"]
+            var queue = TVHandoff.Queue(hasPrevious: true, hasNext: true, canShuffle: true, shuffled: false)
+            queue.songs = names.enumerated().map { i, name in
+                TVHandoff.Listed(id: "phone:\(i)", title: name, artist: i == 4 ? "Mara Quill" : song.artist,
+                                 album: i == 4 ? "Night Swims" : song.album, duration: 180 + Double(i * 23), trackNumber: i + 1)
+            }
+            queue.index = 1
+            queue.title = song.album
+            queue.artist = song.artist
+            phoneQueue = queue
+        }
         loopStart = Self.argument("--mock-loop-start").flatMap(Double.init)
         if lyrics != nil { lyricsShown = true }
         if Self.argument("--mock-lyrics-lookup") == "loading" { lyricsShown = true; lyricsLookup = .loading }

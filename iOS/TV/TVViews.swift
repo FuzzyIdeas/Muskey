@@ -204,7 +204,7 @@ struct TVNowPlaying: View {
             var still = Transaction()
             still.disablesAnimations = true
             withTransaction(still) { remote.swap = 0 }
-            if remote.tracks { remote.track = player.queueIndex }
+            if remote.tracks { remote.track = player.listedIndex }
         }
         // The songs can't show without an album, or with the lyrics on the stage.
         .onChange(of: queueAlbum == nil || lyricsOnStage) { _, gone in
@@ -268,12 +268,13 @@ struct TVNowPlaying: View {
         .animation(.easeInOut(duration: 0.35), value: player.lyricsShown && player.lyrics != nil)
     }
 
-    /// The song before (−1) or after (1) the one that plays: from the TV's queue, or only whether there is one while an
-    /// iPhone plays the songs, since the TV doesn't have the iPhone's list.
+    /// The song before (−1) or after (1) the one that plays: from the TV's queue or the iPhone's list, or only whether
+    /// there is one, from an iPhone that doesn't send its list.
     private func neighbour(_ side: Int) -> (exists: Bool, song: Song?) {
-        guard player.queue.isEmpty else {
-            let index = player.queueIndex + side
-            return player.queue.indices.contains(index) ? (true, player.queue[index]) : (false, nil)
+        let songs = player.listedSongs
+        guard songs.isEmpty else {
+            let index = player.listedIndex + side
+            return songs.indices.contains(index) ? (true, songs[index]) : (false, nil)
         }
         let around = player.songsAround
         return (side > 0 ? around.hasNext : around.hasPrevious, nil)
@@ -283,12 +284,18 @@ struct TVNowPlaying: View {
         player.lyricsShown && player.lyrics?.entry == song.entry
     }
 
-    /// The album that plays, in the order that it plays, shuffled or not. Nil while an iPhone plays the songs, since
-    /// the TV doesn't have its list.
+    /// The album that plays, in the order that it plays, shuffled or not, or the list of the iPhone that plays the
+    /// songs, with its name. Nil for a single song.
     private var queueAlbum: Album? {
-        guard !player.queue.isEmpty, let id = player.queueAlbumID, var album = library.album(id: id) else { return nil }
-        album.songs = player.queue
-        return album
+        guard player.queue.isEmpty else {
+            guard let id = player.queueAlbumID, var album = library.album(id: id) else { return nil }
+            album.songs = player.queue
+            return album
+        }
+        let songs = player.listedSongs
+        guard songs.count > 1 else { return nil }
+        return Album(id: "iphone-list", title: player.phoneQueue.title ?? song.album, artist: player.phoneQueue.artist ?? song.artist,
+                     songs: songs)
     }
 
     /// The back of the record: the songs of its album, as the back of a cover shows them in the vinyl cabinet.
@@ -303,12 +310,12 @@ struct TVNowPlaying: View {
 
     private func showTracks(_ shown: Bool) {
         guard shown != remote.tracks, !shown || queueAlbum != nil && !lyricsOnStage else { return }
-        if shown { remote.track = player.queueIndex }
+        if shown { remote.track = player.listedIndex }
         withAnimation(.spring(duration: 0.5, bounce: 0.12)) { remote.tracks = shown }
     }
 
     private func moveTrack(_ by: Int) {
-        let count = player.queue.count
+        let count = player.listedSongs.count
         guard count > 0 else { return }
         remote.track = min(max(remote.track + by, 0), count - 1)
     }
@@ -345,7 +352,7 @@ struct TVNowPlaying: View {
         case (.tracks, .upArrow): moveTrack(-1)
         case (.tracks, .downArrow): moveTrack(1)
         case (.tracks, .select):
-            player.playQueuedSong(at: remote.track)
+            player.playListed(at: remote.track)
             showTracks(false)
         default: break
         }

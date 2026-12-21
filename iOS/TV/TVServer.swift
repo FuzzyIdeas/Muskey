@@ -22,6 +22,11 @@ final class TVServer {
             guard let channel = self?.channel, channel.phase == .ready else { return }
             channel.send(TVHandoff.Message(request: request))
         }
+        // A song chosen on the back of the record while an iPhone plays the songs plays from the iPhone's list.
+        player.onPick = { [weak self] id in
+            guard let channel = self?.channel, channel.phase == .ready else { return }
+            channel.send(TVHandoff.Message(pick: id))
+        }
     }
 
     func start() {

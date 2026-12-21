@@ -109,6 +109,28 @@ enum TVHandoff {
         var hasNext = false
         var canShuffle = false
         var shuffled = false
+        /// The songs of the list around the one that plays, in the order that they play, for the records at the edges
+        /// of the TV's screen and the songs on the back of its record. Nil from an iPhone that doesn't send them.
+        var songs: [Listed]?
+        /// Where the song that plays is in `songs`.
+        var index: Int?
+        /// The list's name and artist, for the back of the TV's record: an album's, an artist's, or the Queue.
+        var title: String?
+        var artist: String?
+    }
+
+    /// A song of the list of the iPhone that drives the TV.
+    struct Listed: Codable, Equatable, Sendable {
+        /// The iPhone's id of the song, which a pick on the TV sends back.
+        var id: String
+        var title: String
+        var artist: String
+        var album: String
+        var duration: Double
+        var trackNumber: Int
+        /// The Mac that has the song and the Mac's id of it, for its cover. Nil for a song that only the iPhone has.
+        var macID: String?
+        var macSong: String?
     }
 
     /// What the Siri Remote asks of the iPhone that drives the TV, which plays the next or the previous song of its
@@ -179,10 +201,12 @@ enum TVHandoff {
         var queue: Queue?
         /// From the TV: Next, Previous or Shuffle on the Siri Remote.
         var request: Request?
+        /// From the TV: the iPhone's id of the song of its list that was chosen on the back of the TV's record.
+        var pick: String?
 
         init(play: Play? = nil, control: Control? = nil, seconds: Double? = nil, report: Report? = nil, hello: Bool? = nil,
              changes: Changes? = nil, retryStems: Bool? = nil, lyrics: Lyrics? = nil, locks: Locks? = nil, queue: Queue? = nil,
-             request: Request? = nil) {
+             request: Request? = nil, pick: String? = nil) {
             self.play = play
             self.control = control
             self.seconds = seconds
@@ -194,6 +218,7 @@ enum TVHandoff {
             self.locks = locks
             self.queue = queue
             self.request = request
+            self.pick = pick
         }
     }
 

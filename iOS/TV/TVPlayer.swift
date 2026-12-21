@@ -92,6 +92,8 @@ final class TVPlayer {
     var remoteChanges = 0
     /// Sends Next, Previous or Shuffle to the iPhone that drives the TV, while one is connected.
     @ObservationIgnored var onRequest: ((TVHandoff.Request) -> Void)?
+    /// Sends the iPhone's id of a song of its list that was chosen on the back of the record.
+    @ObservationIgnored var onPick: ((String) -> Void)?
     @ObservationIgnored var lyricsTask: Task<Void, Never>?
 
     /// Called after each change that the iPhone should hear about at once.
@@ -537,6 +539,30 @@ final class TVPlayer {
         playQueued(at: min(max(index, 0), album.songs.count - 1))
     }
 
+    /// The songs of the list that plays, in the order that they play: the TV's queue while it plays an album of its
+    /// library, else the songs around the one that plays in the list of the iPhone that drives the TV. Empty from an
+    /// iPhone that doesn't send them.
+    var listedSongs: [Song] { queue.isEmpty ? (phoneQueue.songs ?? []).map(\.song) : queue }
+
+    /// Where the song that plays is in `listedSongs`. The iPhone's list can come a moment after its song, so the song
+    /// is found by its names first.
+    var listedIndex: Int {
+        guard queue.isEmpty else { return queueIndex }
+        let songs = phoneQueue.songs ?? []
+        if let song, let found = songs.firstIndex(where: { $0.title == song.title && $0.artist == song.artist && $0.album == song.album }) {
+            return found
+        }
+        return phoneQueue.index ?? 0
+    }
+
+    /// Plays a song of `listedSongs`: from the TV's queue, or from the iPhone's list, which the iPhone hands over as
+    /// usual.
+    func playListed(at index: Int) {
+        guard queue.isEmpty else { return playQueuedSong(at: index) }
+        guard let songs = phoneQueue.songs, songs.indices.contains(index), index != listedIndex else { return }
+        onPick?(songs[index].id)
+    }
+
     /// The songs around the one that plays, for Previous, Next and Shuffle on the Siri Remote: the TV's queue while it
     /// plays an album of its library, else the list of the iPhone that drives the TV.
     var songsAround: TVHandoff.Queue {
@@ -959,5 +985,15 @@ enum TVDownload {
         } onCancel: {
             box.task?.cancel()
         }
+    }
+}
+
+extension TVHandoff.Listed {
+    /// The song as the TV's views take it. A song of a Mac keeps the Mac's id of it, for its cover.
+    var song: Song {
+        let source: SongSource = if let macID, let macSong { .mac(macID: macID, songID: macSong) } else { .local(path: "") }
+        return Song(id: id, source: source, title: title, artist: artist, album: album, trackNumber: trackNumber, discNumber: 1,
+                    duration: duration, size: 0, key: nil, bpm: nil, melodyLow: nil, melodyHigh: nil, contentHash: nil,
+                    untagged: false, albumFromFolder: false, downloadedAlone: false)
     }
 }

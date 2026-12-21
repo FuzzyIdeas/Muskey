@@ -153,10 +153,47 @@ extension AppModel {
         }
     }
 
-    /// The songs that the Siri Remote of the TV can go to, and whether Shuffle shuffled them.
-    var tvQueue: TVHandoff.Queue {
-        TVHandoff.Queue(hasPrevious: player.hasPrevious, hasNext: player.hasNext, canShuffle: player.canShuffle, shuffled: player.isShuffled)
+    /// A song of the iPhone's list, chosen on the back of the TV's record: it plays in the same list, which keeps its
+    /// order, shuffled or not.
+    func tvPicked(_ id: String) {
+        guard player.streaming, player.streamOutput == .tv, player.song?.id != id else { return }
+        let list = player.context == .queue ? library.queue : player.contextSongs
+        guard let song = list.first(where: { $0.id == id }) else { return }
+        Task { await player.play(song, context: player.context) }
     }
+
+    /// The songs that the Siri Remote of the TV can go to, whether Shuffle shuffled them, and the songs of the list
+    /// around the one that plays, which the TV shows at the edges of its screen and on the back of its record.
+    var tvQueue: TVHandoff.Queue {
+        var queue = TVHandoff.Queue(hasPrevious: player.hasPrevious, hasNext: player.hasNext, canShuffle: player.canShuffle,
+                                    shuffled: player.isShuffled)
+        guard let song = player.song else { return queue }
+        let list = (player.context == .queue ? [song] + library.queue.filter { $0.id != song.id } : player.contextSongs)
+            .filter { $0.id == song.id || canPlay($0) }
+        guard let index = list.firstIndex(where: { $0.id == song.id }) else { return queue }
+        let window = max(0, index - Self.tvListReach) ..< min(list.count, index + Self.tvListReach + 1)
+        queue.songs = list[window].map { song in
+            var mac: (id: String, song: String)?
+            if case let .mac(macID, songID) = song.source { mac = (macID, songID) }
+            return TVHandoff.Listed(id: song.id, title: song.title, artist: song.artist, album: song.album, duration: song.duration,
+                                    trackNumber: song.trackNumber, macID: mac?.id, macSong: mac?.song)
+        }
+        queue.index = index - window.lowerBound
+        switch player.context {
+        case let .album(id):
+            if let album = library.album(id: id) {
+                queue.title = album.title
+                queue.artist = album.artist
+            }
+        case let .artist(name): queue.title = name
+        case .queue: queue.title = String(localized: "Queue")
+        default: break
+        }
+        return queue
+    }
+
+    /// How many songs on each side of the one that plays the TV gets: a long playlist would make each message large.
+    static let tvListReach = 100
 
     var tvLocks: TVHandoff.Locks {
         TVHandoff.Locks(key: player.keepKey, tempo: player.keepTempo, instruments: player.keepInstruments)
