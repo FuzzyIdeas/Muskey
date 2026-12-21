@@ -426,12 +426,10 @@ final class SleeveFlowModel {
     }
 
     /// A touch lands. The Apple TV passes limits on the gain and on the flick, which the iPhone's finger doesn't need.
-    func touchDown(at time: TimeInterval, screenLength: Double, pointsPerAlbum: Double, gainLimit: Double = .infinity,
-                   coastLimit: Double = .infinity) {
+    func touchDown(at time: TimeInterval, screenLength: Double, pointsPerAlbum: Double, tuning: SleeveFlowMotion.Tuning = .init()) {
         motion.screenLength = screenLength
         motion.pointsPerAlbum = pointsPerAlbum
-        motion.gainLimit = gainLimit
-        motion.coastLimit = coastLimit
+        motion.tuning = tuning
         caught = motion.touchDown(at: time)
         sync()
         run()

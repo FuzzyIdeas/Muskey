@@ -249,11 +249,11 @@ struct TVLibraryScreen: View {
                 switch riffle {
                 case .down:
                     flow.touchDown(at: CACurrentMediaTime(), screenLength: layout.screenLength, pointsPerAlbum: layout.pointsPerAlbum,
-                                   gainLimit: Self.gainLimit, coastLimit: Self.coastLimit)
+                                   tuning: Self.tuning(pointsPerAlbum: layout.pointsPerAlbum))
                 case let .moved(delta, time):
                     if flow.motion.mode != .drag {
                         flow.touchDown(at: time, screenLength: layout.screenLength, pointsPerAlbum: layout.pointsPerAlbum,
-                                       gainLimit: Self.gainLimit, coastLimit: Self.coastLimit)
+                                       tuning: Self.tuning(pointsPerAlbum: layout.pointsPerAlbum))
                         flow.start(after: 0, at: time)
                     }
                     // A finger that moves right brings the next albums to the front, as the focus follows the finger
@@ -305,12 +305,22 @@ struct TVLibraryScreen: View {
     /// The travel on the touch surface for each album of a slow swipe, in the points that it reports, about one for
     /// each point of the screen across its width: a slow swipe across the whole surface riffles six albums.
     static let surfacePerAlbum = 320.0
-    /// A fast swipe riffles at most this many times the albums of a slow one, where the iPhone's finger crosses the
-    /// whole library with one fast swipe.
-    static let gainLimit = 1.6
-    /// The fastest that a flick carries the flow on after the thumb lifts, in albums a second, so that it stops a few
-    /// albums further.
-    static let coastLimit = 10.0
+    /// Thumb speeds on the touch surface, in its points a second, where a swipe starts to riffle more albums than its
+    /// travel and where it riffles the most. Swipes up to the first one move the flow evenly with the thumb, and a fast
+    /// flick from the middle to the edge or from edge to edge crosses most of the library.
+    static let slowSurfaceSpeed = 1500.0
+    static let fastSurfaceSpeed = 6000.0
+    /// The fastest that a flick carries the flow on after the thumb lifts, in albums a second, and how long it carries
+    /// on: a fast flick glides on through tens of albums.
+    static let coastLimit = 80.0
+    static let momentum = 0.7
+
+    /// The flow's motion for the Siri Remote, whose speeds are given in the points of the touch surface.
+    static func tuning(pointsPerAlbum: Double) -> SleeveFlowMotion.Tuning {
+        let flowPerSurface = pointsPerAlbum / surfacePerAlbum
+        return SleeveFlowMotion.Tuning(coastLimit: coastLimit, slowSpeed: slowSurfaceSpeed * flowPerSurface,
+                                       fastSpeed: fastSurfaceSpeed * flowPerSurface, momentum: momentum)
+    }
 }
 
 /// What the flow stands before its first album and after its last: the Recordings box, the albums of the top shelf and

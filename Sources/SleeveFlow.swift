@@ -37,11 +37,21 @@ struct SleeveFlowMotion {
     var screenLength: Double = 844
     /// Points of slow travel for each album, from the side of the sleeves.
     var pointsPerAlbum: Double = basePointsPerAlbum
-    /// The most that a fast finger multiplies its travel by, below the top gain that crosses every album, for a remote
-    /// whose swipes cover a whole room's screen with a thumb.
-    var gainLimit = Double.infinity
-    /// The fastest that a flick carries on after the finger lifts, in albums a second.
-    var coastLimit = Double.infinity
+    /// What a remote changes from a finger on glass: its thumb moves faster for the same intent, and a fast flick on it
+    /// is meant to carry the flow further.
+    struct Tuning {
+        /// The most that a fast finger multiplies its travel by, below the top gain that crosses every album.
+        var gainLimit = Double.infinity
+        /// The fastest that a flick carries on after the finger lifts, in albums a second.
+        var coastLimit = Double.infinity
+        /// Finger speeds, in points of travel a second, where the gain starts to rise and where it reaches its top.
+        var slowSpeed = SleeveFlowMotion.slowSpeed
+        var fastSpeed = SleeveFlowMotion.fastSpeed
+        /// The time constant of the momentum after a flick, in seconds.
+        var momentum = SleeveFlowMotion.momentum
+    }
+
+    var tuning = Tuning()
     /// Sleeves at the start that stand behind a soft stop, like the iPhone's Recordings box and the albums of its top
     /// shelf before the first album. A drag that begins on the first sleeve after them, or on one of them, passes the
     /// stop against resistance. Any other drag or flick meets the stop as an end, with the rubber band, and comes back
@@ -89,7 +99,7 @@ struct SleeveFlowMotion {
 
     var front: Int { count == 0 ? 0 : min(max(Int(pos.rounded()), 0), count - 1) }
     var moving: Bool { mode == .decay || mode == .spring }
-    var topGain: Double { min(Self.topGain(count: count, screenLength: screenLength, pointsPerAlbum: pointsPerAlbum), max(gainLimit, 1)) }
+    var topGain: Double { min(Self.topGain(count: count, screenLength: screenLength, pointsPerAlbum: pointsPerAlbum), max(tuning.gainLimit, 1)) }
     private var last: Double { Double(max(count - 1, 0)) }
 
     /// The slow travel for each album with sleeves of this side, never less than for the sleeves it was tuned on.
@@ -104,8 +114,8 @@ struct SleeveFlowMotion {
 
     /// One album per `pointsPerAlbum` below `slowSpeed`, `top` from `fastSpeed` on, and an eased curve between them
     /// that stays low for medium speeds, like pointer acceleration.
-    static func gain(speed: Double, top: Double) -> Double {
-        let s = min(max((speed - slowSpeed) / (fastSpeed - slowSpeed), 0), 1)
+    static func gain(speed: Double, top: Double, slow: Double = slowSpeed, fast: Double = fastSpeed) -> Double {
+        let s = min(max((speed - slow) / max(fast - slow, 1), 0), 1)
         let eased = s * s * (3 - 2 * s)
         return 1 + (max(top, 1) - 1) * pow(eased, 1.5)
     }
@@ -192,7 +202,7 @@ struct SleeveFlowMotion {
             pending = 0
             lastTime = time
         }
-        gain = Self.gain(speed: speed, top: topGain)
+        gain = Self.gain(speed: speed, top: topGain, slow: tuning.slowSpeed, fast: tuning.fastSpeed)
         raw = advance(raw, by: travel)
         pos = fromRaw(raw)
         samples.append((time, pos))
@@ -244,7 +254,7 @@ struct SleeveFlowMotion {
             mode = .idle
             return
         }
-        let limit = min(70 * topGain, coastLimit)
+        let limit = min(70 * topGain, tuning.coastLimit)
         let v = min(max(v, -limit), limit)
         low = edge
         high = endEdge
@@ -263,10 +273,10 @@ struct SleeveFlowMotion {
             mode = .spring
             return
         }
-        let end = pos + v * Self.momentum
+        let end = pos + v * tuning.momentum
         if end < low - 0.45 || end > high + 0.45 {
             target = end
-            tau = Self.momentum
+            tau = tuning.momentum
             bounded = true
             vel = v
             mode = .decay
