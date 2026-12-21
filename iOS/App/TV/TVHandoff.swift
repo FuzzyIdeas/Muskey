@@ -112,6 +112,8 @@ enum TVHandoff {
     /// list, or shuffles it, and hands the song over as usual.
     enum Request: String, Codable, Sendable {
         case next, previous, shuffle
+        /// The list plays in its own order again, from the song that plays, after Shuffle.
+        case inOrder
     }
 
     enum Control: String, Codable, Sendable {

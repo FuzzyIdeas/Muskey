@@ -66,6 +66,8 @@ final class TVPlayer {
     private(set) var queueAlbumID: String?
     /// Shuffle on the TV put the songs after the one that plays in a random order.
     private(set) var queueShuffled = false
+    /// The album's songs in its own order, which Shuffle's hold or double click goes back to.
+    private var queueInOrder: [Song] = []
     /// Goes up when a person starts a song, from the library or from an iPhone, which shows Now Playing. The next song
     /// of the queue doesn't count, so it doesn't take Now Playing over the library.
     private(set) var starts = 0
@@ -527,6 +529,7 @@ final class TVPlayer {
     func play(_ album: Album, from index: Int = 0) {
         guard !album.songs.isEmpty else { return }
         queue = album.songs
+        queueInOrder = album.songs
         queueAlbumID = album.id
         queueShuffled = false
         wantsPlaying = true
@@ -588,6 +591,20 @@ final class TVPlayer {
         return true
     }
 
+    /// The album plays in its own order again after Shuffle, from the song that plays, on the TV or on the iPhone that
+    /// drives it.
+    func playInOrder() {
+        guard song != nil, songsAround.shuffled else { return }
+        if queue.isEmpty {
+            onRequest?(.inOrder)
+            return
+        }
+        let current = queue[queueIndex]
+        queue = queueInOrder
+        queueIndex = queue.firstIndex { $0.id == current.id } ?? 0
+        queueShuffled = false
+    }
+
     private func playQueued(at index: Int) {
         guard let library, let mac = library.mac, queue.indices.contains(index) else { return }
         let next = queue[index]
@@ -608,6 +625,7 @@ final class TVPlayer {
 
     private func endQueue() {
         queue = []
+        queueInOrder = []
         queueIndex = 0
         queueAlbumID = nil
         queueShuffled = false

@@ -149,6 +149,7 @@ extension AppModel {
         case .previous: Task { await player.previous() }
         // Shuffle plays the first song of the new order at once, as CarPlay's Shuffle does.
         case .shuffle: if player.reshuffle() { Task { await player.next() } }
+        case .inOrder: player.playInOrder()
         }
     }
 

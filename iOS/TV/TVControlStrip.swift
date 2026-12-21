@@ -39,10 +39,8 @@ struct TVControlStrip: View {
                 RoundGlyph(systemImage: "forward.end")
             }
             .disabled(!player.songsAround.hasNext)
-            control(.shuffle, "Shuffle", action: { player.shuffle() }) {
-                RoundGlyph(systemImage: "shuffle", lit: player.songsAround.shuffled)
-            }
-            .disabled(!player.songsAround.canShuffle)
+            TVShuffleControl()
+                .focused(focus, equals: .shuffle)
             Spacer().frame(width: 24)
             // A recording has no lyrics, and the Mac separates no instruments from one.
             if !recording {
@@ -153,5 +151,65 @@ struct TVControlStrip: View {
                          action: @escaping () -> Void, @ViewBuilder face: () -> some View) -> some View {
         TVControl(caption: caption, plate: plate, inset: inset, action: action, face: face)
             .focused(focus, equals: target)
+    }
+}
+
+/// Shuffle: a click plays a smart-shuffled song of the album at once and lights the button for 3 seconds, and a honey
+/// glyph shows after that while the songs play in the shuffled order. Each click shuffles again. A hold or a double
+/// click puts the album's own order back, so a click waits a moment for a second one.
+private struct TVShuffleControl: View {
+    @Environment(TVPlayer.self) private var player
+    @State private var lit = false
+    @State private var unlight: Task<Void, Never>?
+    /// The click that waits to see whether a second one makes it a double click.
+    @State private var pending: Task<Void, Never>?
+    /// The press was held, so its end doesn't click.
+    @State private var held = false
+
+    static let doubleClick = 0.3
+    static let litFor = 3.0
+
+    var body: some View {
+        let around = player.songsAround
+        TVControl(caption: "Shuffle", action: clicked) {
+            RoundGlyph(systemImage: "shuffle", lit: lit, tinted: around.shuffled)
+                .animation(.easeInOut(duration: 0.3), value: lit)
+        }
+        .disabled(!around.canShuffle && !around.shuffled)
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+            held = true
+            inOrder()
+        })
+    }
+
+    private func clicked() {
+        if held {
+            held = false
+            return
+        }
+        if pending != nil {
+            inOrder()
+            return
+        }
+        pending = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(Self.doubleClick))
+            guard !Task.isCancelled else { return }
+            pending = nil
+            guard player.shuffle() else { return }
+            lit = true
+            unlight?.cancel()
+            unlight = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(Self.litFor))
+                if !Task.isCancelled { lit = false }
+            }
+        }
+    }
+
+    private func inOrder() {
+        pending?.cancel()
+        pending = nil
+        unlight?.cancel()
+        lit = false
+        player.playInOrder()
     }
 }

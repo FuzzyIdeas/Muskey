@@ -439,11 +439,13 @@ struct RoundGlyph: View {
     let systemImage: String
     var size: CGFloat = 24
     var lit = false
+    /// A honey glyph on no circle, for a state that lasts after the action that lit it, like a shuffled order.
+    var tinted = false
 
     var body: some View {
         Image(systemName: systemImage)
             .font(.system(size: size * 0.86, weight: .medium))
-            .foregroundStyle(lit ? Color(Theme.honeyInk) : Theme.ink)
+            .foregroundStyle(lit ? Color(Theme.honeyInk) : tinted ? Theme.honeyText : Theme.ink)
             .frame(width: 48, height: 48)
             .background(Circle().fill(lit ? Color(Theme.honey) : .clear))
     }
