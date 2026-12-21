@@ -171,8 +171,9 @@ struct SongsRow: View {
         .animation(.easeOut(duration: 0.35), value: song.key)
         .frame(minHeight: leading == .track ? nil : 44)
         .frame(maxWidth: .infinity, alignment: .leading)
-        // An album's rows have no lines between them, and more room instead.
-        .padding(.vertical, leading == .track ? 10 : 0)
+        // An album's rows have no lines between them, and a little more room instead: 16 points between the tiles, with
+        // no insets of the list on top (SongsAlbumSongs).
+        .padding(.vertical, leading == .track ? 8 : 0)
         .background {
             if leading == .track, isCurrent {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)

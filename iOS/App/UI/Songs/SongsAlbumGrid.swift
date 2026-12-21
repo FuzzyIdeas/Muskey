@@ -615,6 +615,10 @@ struct SongsAlbumSheet: View {
             }
         }
         .listStyle(.insetGrouped)
+        // Each row's card reaches a point under the next one. Rows of a sheet seldom meet on a pixel (the sheet is
+        // scaled a little at its middle height), and where two cards met partway through a pixel, the lighter sheet
+        // showed through as a thin line.
+        .listRowSpacing(-1)
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 40)
         .songsTwoFingerPick(state: state)
@@ -724,7 +728,10 @@ struct SongsAlbumSongs: View {
         let tint = tint ?? (cover ?? album.coverSong.flatMap(model.artwork.cachedThumbnail))?.listTint()
         let first = album.songs.first?.id
         let widestLength = artists ? album.songs.map { timeText($0.duration) }.max { $0.count < $1.count } : nil
-        ForEach(songs) { song in
+        let shown = songs
+        // Only a list on a card keeps room at its ends.
+        let ends = rowBackground == .clear ? (first: nil, last: nil) : (first: shown.first?.id, last: shown.last?.id)
+        ForEach(shown) { song in
             // A track of a session album shows its length, tempo and marks under its name.
             let file = song.source.path.map { ($0 as NSString).lastPathComponent } ?? ""
             let selecting = state.albumSelecting == album.id
@@ -733,9 +740,13 @@ struct SongsAlbumSongs: View {
                      subtitle: album.session ? SessionAlbumInfo.trackLine(song, marks: marks[file]) : artists ? song.artist : Self.lengthLine(song),
                      state: state, testID: "album", selected: selecting ? state.albumPicked.contains(song.id) : nil,
                      select: selecting ? { state.togglePicked(song) } : nil)
+                // The first and the last tiles sit as far from the ends of the card as from its sides.
+                .padding(.top, song.id == ends.first ? 12 : 0)
+                .padding(.bottom, song.id == ends.last ? 12 : 0)
                 .songsSwipes(song, state: state)
                 .songsPickFrame(song, album: album, state: state)
                 .listRowBackground(rowBackground)
+                .listRowInsets(.vertical, 0)
                 .listRowSeparator(.hidden)
                 // Only the first row loads the marks of a session album's tracks, and the cover for the tint.
                 .task(id: album.session && song.id == first ? album.id : "") {
