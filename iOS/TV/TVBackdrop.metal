@@ -17,6 +17,7 @@ struct BackdropUniforms {
     float4 bg;       // the dark base, tinted by the cover
     float4 rec;      // record centre x, y and radius
     int effect;      // which look to draw, 1 to 10 without a 7
+    float phase;     // how far the history has moved toward its next entry, from 0 to 1
 };
 
 struct BackdropOut {
@@ -82,7 +83,11 @@ inline float fbm(float2 p) {
     return s;
 }
 
-inline float4 wave(Ctx c, float u) { return c.wave.sample(lin, float2(clamp(u, 0.0, 1.0) * 0.996 + 0.002, 0.5)); }
+// The history moves one entry every 0.05 seconds. Reading it `phase` of an entry back slides it smoothly between two
+// moves: the Dot field reads it at the fixed place of each dot, which otherwise jumps 20 times a second and flashes.
+inline float4 wave(Ctx c, float u) {
+    return c.wave.sample(lin, float2(clamp(u, 0.0, 1.0) * 0.996 + 0.002 - c.u.phase / 256.0, 0.5));
+}
 inline float reach(Ctx c) { return aspect(c) * 0.5 + abs(c.u.rec.x); }
 inline float sq(float x) { return x * x; }
 

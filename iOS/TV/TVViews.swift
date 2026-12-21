@@ -423,6 +423,10 @@ private struct TVLyricLines: View {
 /// The record of the iPhone's player face, with the cover as its label. It turns while the song is heard, faster or
 /// slower with the tempo, and keeps its angle through a pause, with the play glyph over the label.
 struct TVRecord: View {
+    /// The TV's record turns at half the iPhone's speed, once every 14 seconds: a big screen across a room makes the
+    /// same turn look twice as busy.
+    static let spinRate = 0.5
+
     @Environment(TVPlayer.self) private var player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let size: CGFloat
@@ -447,9 +451,9 @@ struct TVRecord: View {
         .frame(width: size, height: size)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(player.song?.title ?? ""))
-        .onAppear { spin.set(playing: turning, rate: player.speed) }
-        .onChange(of: turning) { spin.set(playing: turning, rate: player.speed) }
-        .onChange(of: player.speed) { spin.set(playing: turning, rate: player.speed) }
+        .onAppear { spin.set(playing: turning, rate: player.speed * Self.spinRate) }
+        .onChange(of: turning) { spin.set(playing: turning, rate: player.speed * Self.spinRate) }
+        .onChange(of: player.speed) { spin.set(playing: turning, rate: player.speed * Self.spinRate) }
     }
 }
 

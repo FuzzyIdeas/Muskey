@@ -26,6 +26,9 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
     private let waveTexture: MTLTexture
 
     private static let history = 256
+    /// The seconds between two entries of the history. The shader slides the history by the share of this step that
+    /// has passed, so the looks that read it at fixed places don't jump 20 times a second.
+    private static let historyStep = 0.05
     private var wave = [UInt8](repeating: 0, count: history * 4)
     private var smoothed = SIMD4<Float>(repeating: 0)
     private var historyClock: Double = 0
@@ -81,7 +84,8 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
             res: SIMD2(Float(size.width), Float(size.height)), time: time, gain: gain,
             levels: smoothed,
             c0: palette.colours[0], c1: palette.colours[1], c2: palette.colours[2], c3: palette.colours[3],
-            bg: palette.base, rec: SIMD4(record, 0), effect: Int32(effect)
+            bg: palette.base, rec: SIMD4(record, 0), effect: Int32(effect),
+            phase: Float(historyClock / Self.historyStep)
         )
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
@@ -107,8 +111,8 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
 
         historyClock += Double(dt)
         var shifted = false
-        while historyClock >= 0.05 {
-            historyClock -= 0.05
+        while historyClock >= Self.historyStep {
+            historyClock -= Self.historyStep
             wave.replaceSubrange(4 ..< wave.count, with: wave[0 ..< wave.count - 4])
             let order = [smoothed.w, smoothed.x, smoothed.y, smoothed.z]
             for k in 0 ..< 4 { wave[k] = UInt8(min(1, max(0, order[k])) * 255) }
@@ -129,6 +133,7 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
         var bg: SIMD4<Float>
         var rec: SIMD4<Float>
         var effect: Int32
+        var phase: Float
     }
 }
 
