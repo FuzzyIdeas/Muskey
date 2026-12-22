@@ -24,6 +24,7 @@ struct TVFlow: View {
     let backTrack: Int
     let playingEntry: String?
     let artwork: ArtworkStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The depth of the blur at both ends of the screen, where the stacks go on under it.
     static let edgeBand: CGFloat = 150
@@ -39,7 +40,8 @@ struct TVFlow: View {
                 .frame(width: layout.size.width, height: layout.size.height)
                 .allowsHitTesting(false)
             SleeveFlowStage(albums: albums, flow: flow, layout: layout, expandedID: nil, playingID: playingID, spinning: spinning,
-                            waitingID: nil, flippedID: turned, boxImage: box, near: SleeveFlowStage.rowNear)
+                            waitingID: nil, flippedID: turned, boxImage: box, near: SleeveFlowStage.rowNear,
+                            pulse: reduceMotion ? nil : { AnyView(TVGroovePulse(size: $0, paused: flow.fast)) })
                 .transaction { $0.animation = nil }
             SleeveFlowCaption(albums: albums, flow: flow, layout: layout, waitingID: nil)
                 .opacity(flippedID != nil ? 0 : 1)

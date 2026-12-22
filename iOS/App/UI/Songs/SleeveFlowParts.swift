@@ -663,6 +663,8 @@ struct SleeveFlowStage: View {
     let boxImage: UIImage?
     /// The sleeves nearer than this to the front, which Core Animation leaves out.
     let near: Double
+    /// What moves with the music over the record of the album that plays, for a record of that size.
+    var pulse: ((CGFloat) -> AnyView)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// How near to the front SwiftUI draws the sleeves of a row, where the record stands between them: the front one and
@@ -760,6 +762,7 @@ struct SleeveFlowStage: View {
                 let peek = album.id == expandedID || album.id == playingID ? SongsSleeveLayout.pulledPeek : SongsSleeveLayout.restingPeek
                 // One record for whichever sleeve is in front, behind it, so the records don't pile up in the stacks.
                 SongsRecord(song: album.coverSong, size: record, spinning: spinning && album.id == playingID, shadow: false)
+                    .overlay { if let pulse, album.id == playingID { pulse(record) } }
                     .background { SleeveFlowShadow(width: record, height: record, circle: true, blur: side * 0.025, y: side * 0.02) }
                     .offset(x: side * (1 + peek) - record)
                     .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: peek)

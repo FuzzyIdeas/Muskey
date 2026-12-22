@@ -451,7 +451,10 @@ private struct TVLibraryControls: View {
             }
             if player.song != nil {
                 Button(action: showNowPlaying) {
-                    Label("Now Playing", systemImage: "waveform")
+                    HStack(spacing: 14) {
+                        TVPlayingBars()
+                        Text("Now Playing")
+                    }
                 }
                 .buttonStyle(TVChipStyle(selected: false))
                 .focused(focus, equals: .nowPlaying)
