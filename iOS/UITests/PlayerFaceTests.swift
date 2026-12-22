@@ -128,7 +128,11 @@ final class PlayerRecordTests: PlayerFaceTestCase {
         XCTAssertTrue(element("lyrics").appears(within: 3))
         let value = element("lyricsTiming")
         waitFor { value.takesTouch }
-        if (value.value as? String) != "0 s" { value.tap() }
+        if (value.value as? String) != "0 s" {
+            // The first tap wakes it.
+            value.tap()
+            value.tap()
+        }
         waitFor { (value.value as? String) == "0 s" }
         element("lyricsLater").tap()
         element("lyricsLater").tap()

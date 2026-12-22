@@ -72,6 +72,8 @@ struct LyricsContent: View {
     let width: CGFloat
     let height: CGFloat
     var full = false
+    /// In a panel with its own timing over the lyrics (`PanelLyricsTiming`), so the top row leaves it out.
+    var panel = false
 
     var body: some View {
         ZStack {
@@ -147,8 +149,8 @@ struct LyricsContent: View {
             }
         }
         .frame(width: width, height: height)
-        .onAppear { ui.lyricsViews += 1 }
-        .onDisappear { ui.lyricsViews -= 1 }
+        .onAppear { if !panel { ui.lyricsViews += 1 } }
+        .onDisappear { if !panel { ui.lyricsViews -= 1 } }
     }
 }
 

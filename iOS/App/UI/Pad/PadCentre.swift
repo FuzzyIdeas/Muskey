@@ -215,8 +215,9 @@ struct PadCentreFace: View {
             case .queue:
                 queueList
             case .lyrics:
+                PanelLyricsTiming()
                 GeometryReader { space in
-                    LyricsContent(ui: ui, width: space.size.width, height: space.size.height)
+                    LyricsContent(ui: ui, width: space.size.width, height: space.size.height, panel: true)
                         .environment(\.lyricsCurve, nil)
                         .environment(\.lyricsFont, 22)
                 }

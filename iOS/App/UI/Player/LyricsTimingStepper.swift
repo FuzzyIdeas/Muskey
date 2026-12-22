@@ -2,11 +2,28 @@ import SwiftUI
 
 /// The timing of the lyrics, in the middle of the top row while they show: − and + move the lines a quarter of a second
 /// for each press and keep moving them while held, and a tap on the value between them puts the lines back.
+///
+/// It is small and faint until a press wakes it, and for a few seconds after the last one. A press on − or + moves the
+/// lines at once either way, but the first tap on the value only wakes it: a reset reaches every device, so it takes a
+/// tap on a value that shows its reset arrow.
 struct LyricsTimingStepper: View {
     @Environment(AppModel.self) private var model
     /// After each press, for a row that hides the control once the presses rest.
     var pressed: () -> Void = {}
+    /// On glass of its own over the backdrop, or on a plain fill in a panel that is glass already.
+    var glass = true
+    @State private var awake: Bool
+    @State private var sleeping: Task<Void, Never>?
     @State private var holding: Task<Void, Never>?
+
+    init(awake: Bool = false, glass: Bool = true, pressed: @escaping () -> Void = {}) {
+        _awake = State(initialValue: awake || PlayerTestHooks.opensTiming)
+        self.glass = glass
+        self.pressed = pressed
+    }
+
+    /// How long it stays awake after the last press.
+    static let rest = Duration.seconds(5)
 
     private var shift: Double { model.lyricsTiming?.shift ?? 0 }
 
@@ -15,10 +32,11 @@ struct LyricsTimingStepper: View {
             step("minus", label: "Earlier", by: -LyricsShift.step)
                 .accessibilityIdentifier("lyricsEarlier")
             Button {
-                guard shift != 0 else { return }
-                Haptics.tap()
-                model.setLyricsShift(0)
-                pressed()
+                if awake, shift != 0 {
+                    Haptics.tap()
+                    model.setLyricsShift(0)
+                }
+                wake()
             } label: {
                 VStack(spacing: 0) {
                     Text("Lyrics timing")
@@ -28,7 +46,7 @@ struct LyricsTimingStepper: View {
                         Text(LyricsShift.label(shift))
                             .monospacedDigit()
                             .contentTransition(.numericText(value: shift))
-                        if shift != 0 { Image(systemName: "arrow.counterclockwise").font(.system(size: 8.5, weight: .heavy)).foregroundStyle(Theme.muted) }
+                        if awake, shift != 0 { Image(systemName: "arrow.counterclockwise").font(.system(size: 8.5, weight: .heavy)).foregroundStyle(Theme.muted) }
                     }
                     .font(Theme.font(13, .bold))
                     .foregroundStyle(Theme.ink)
@@ -39,16 +57,39 @@ struct LyricsTimingStepper: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(shift == 0 ? "Lyrics timing" : "Reset lyrics timing")
+            .accessibilityLabel(awake && shift != 0 ? "Reset lyrics timing" : "Lyrics timing")
             .accessibilityValue(LyricsShift.label(shift))
             .accessibilityIdentifier("lyricsTiming")
             step("plus", label: "Later", by: LyricsShift.step)
                 .accessibilityIdentifier("lyricsLater")
         }
-        .faceGlass(.regular, in: .capsule)
+        .opacity(awake ? 1 : 0.55)
+        .background {
+            if awake, glass {
+                Color.clear.faceGlass(.regular, in: .capsule).transition(.opacity)
+            } else {
+                Capsule().fill(Theme.fill.opacity(awake ? 1 : 0.4)).transition(.opacity)
+            }
+        }
+        // It keeps its place in the row at either size.
+        .scaleEffect(awake ? 1 : 0.82)
         .dynamicTypeSize(...DynamicTypeSize.large)
         .animation(.snappy(duration: 0.2), value: shift)
-        .onDisappear { holding?.cancel() }
+        .animation(.smooth(duration: 0.3), value: awake)
+        .onDisappear {
+            holding?.cancel()
+            sleeping?.cancel()
+        }
+    }
+
+    private func wake() {
+        awake = true
+        sleeping?.cancel()
+        sleeping = Task { @MainActor in
+            try? await Task.sleep(for: Self.rest)
+            if !Task.isCancelled { awake = false }
+        }
+        pressed()
     }
 
     private func step(_ symbol: String, label: LocalizedStringKey, by seconds: Double) -> some View {
@@ -67,7 +108,8 @@ struct LyricsTimingStepper: View {
                 .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(Theme.ink)
                 .frame(minWidth: 34, idealWidth: 44, maxWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
+                // As easy to hit while it is drawn smaller.
+                .contentShape(Rectangle().inset(by: awake ? 0 : -5))
         }
         .accessibilityLabel(label)
     }
@@ -75,7 +117,23 @@ struct LyricsTimingStepper: View {
     private func move(_ seconds: Double) {
         Haptics.tick()
         model.setLyricsShift(shift + seconds)
-        pressed()
+        wake()
+    }
+}
+
+/// The timing between the tabs of a panel on the iPad and the lyrics under them. Its room stays while a song has no
+/// lyrics to move, so the lyrics start at the same height for every song.
+struct PanelLyricsTiming: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let shown = model.lyricsMark != nil
+        LyricsTimingStepper(glass: false)
+            .fixedSize()
+            .frame(maxWidth: .infinity)
+            .opacity(shown ? 1 : 0)
+            .allowsHitTesting(shown)
+            .accessibilityHidden(!shown)
     }
 }
 
@@ -116,7 +174,7 @@ struct TopRowMiddle: View {
             .allowsHitTesting(title)
             .accessibilityHidden(!title)
             if stepper {
-                LyricsTimingStepper(pressed: closeSoon)
+                LyricsTimingStepper(awake: titled, pressed: closeSoon)
                     .scratchHole()
                     .transition(.opacity)
             }
@@ -129,7 +187,7 @@ struct TopRowMiddle: View {
         guard titled else { return }
         closing?.cancel()
         closing = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: LyricsTimingStepper.rest)
             if !Task.isCancelled { open = false }
         }
     }

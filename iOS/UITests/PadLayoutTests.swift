@@ -118,6 +118,16 @@ final class PadLayoutTests: XCTestCase {
         element("railLyricsButton").tap()
         XCTAssertTrue(element("railLyrics").appears(within: 4))
         XCTAssertTrue(element("record").takesTouch, "the record stays on the disc")
+        // The timing is in the rail, between the tabs and the lyrics, and not in the top row as well.
+        let timing = element("lyricsTiming")
+        waitFor({ timing.takesTouch }, "the timing shows in the rail")
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "lyricsTiming").count, 1)
+        XCTAssertLessThan(timing.frame.maxX, element("rail").frame.maxX)
+        XCTAssertGreaterThanOrEqual(timing.frame.minY, element("railLyricsButton").frame.maxY)
+        // A press wakes it, and it rests again a few seconds later.
+        element("lyricsLater").tap()
+        waitFor({ timing.label == "Reset lyrics timing" }, "a press wakes the timing")
+        XCTAssertTrue(poll(9) { timing.label == "Lyrics timing" }, "the timing rests after a few seconds")
         element("railAlbums").tap()
         XCTAssertTrue(element("rail-flow").appears(within: 4))
     }

@@ -84,6 +84,7 @@ struct PadRail: View {
                 withAnimation(Self.spring) { rail.lyrics = lyrics }
             }
             if rail.lyrics {
+                PanelLyricsTiming()
                 lyrics
             } else {
                 PadRailMore(state: state, open: rail.more) {
@@ -155,7 +156,7 @@ struct PadRail: View {
 
     private var lyrics: some View {
         GeometryReader { space in
-            LyricsContent(ui: ui, width: space.size.width, height: space.size.height)
+            LyricsContent(ui: ui, width: space.size.width, height: space.size.height, panel: true)
                 .environment(\.lyricsCurve, nil)
                 .environment(\.lyricsFont, 22)
                 .contentShape(Rectangle())
