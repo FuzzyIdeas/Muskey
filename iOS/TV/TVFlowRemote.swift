@@ -88,10 +88,6 @@ final class TVFlowRemoteView: UIView {
     /// was let go to coast on.
     /// `spent` is a swipe that did what it does, or one that turned back, whose rest does nothing.
     private enum Axis { case along, across, coasting, spent }
-    /// When the last movement along the flow came, and its speed in points of the surface a second, smoothed.
-    private var lastMove: TimeInterval = 0
-    private var moveSpeed: CGFloat = 0
-    private var stallCheck: Task<Void, Never>?
     /// The thumb rested during a riffle, and the flow settled without waiting for it to lift.
     private var rested = false
     private var restX: CGFloat = 0
@@ -114,15 +110,11 @@ final class TVFlowRemoteView: UIView {
     /// How far from the middle of the touch surface the thumb is near its edge, from 0 in the middle to 1 at the edge.
     /// A riffle that gets there lets the flow coast on, as if the thumb had lifted, so the edge never stops it dead.
     static let edge: CGFloat = 0.8
-    /// Without the remote's position of the thumb, as in the simulator, a fast riffle whose thumb stops this long, in
-    /// seconds, lets the flow coast on in the same way.
-    static let stall: TimeInterval = 0.06
-    /// Seconds without a move after which the covers settle, whether the thumb rests or its lift was never reported, so
-    /// they never stay between two albums. A move shorter than `restTravel` points still counts as rest.
-    static let rest: TimeInterval = 0.2
+    /// Seconds without a move after which the nearest cover comes to the front, without the speed of the swipe. This
+    /// holds whether the thumb rests or its lift was never reported, so the covers never stay between two albums. A move
+    /// shorter than `restTravel` points still counts as rest.
+    static let rest: TimeInterval = 0.45
     static let restTravel: CGFloat = 12
-    /// The speed of the thumb, in points of the surface a second, above which a stop counts as reaching the edge.
-    static let stallSpeed: CGFloat = 600
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -446,8 +438,6 @@ final class TVFlowRemoteView: UIView {
                 guard max(abs(t.x), abs(t.y)) > Self.decided else { return }
                 axis = abs(t.x) > abs(t.y) ? .along : .across
                 lastX = t.x
-                lastMove = time
-                moveSpeed = 0
                 if axis == .along {
                     rested = false
                     restX = t.x
@@ -464,8 +454,6 @@ final class TVFlowRemoteView: UIView {
                     restX = t.x
                     watchRest()
                     lastX = t.x
-                    lastMove = time
-                    moveSpeed = 0
                 } else if back != 0, back.sign == coastSign {
                     // Further toward the edge, where a later return starts from.
                     lastX = t.x
@@ -480,8 +468,6 @@ final class TVFlowRemoteView: UIView {
                     restX = t.x
                     watchRest()
                     lastX = t.x
-                    lastMove = time
-                    moveSpeed = 0
                     return
                 }
                 if abs(t.x - restX) > Self.restTravel {
@@ -490,28 +476,21 @@ final class TVFlowRemoteView: UIView {
                 }
                 // A finger that moves right brings the next albums to the front.
                 let delta = t.x - lastX
-                let dt = time - lastMove
-                if dt > 0.001 { moveSpeed += (abs(delta) / dt - moveSpeed) * 0.5 }
-                lastMove = time
                 actions.riffle(.moved(delta, time))
                 lastX = t.x
                 if let x = ring.position?.x, abs(x) >= Self.edge, delta != 0, (x > 0) == (delta > 0) {
                     coast(sign: delta.sign, at: time)
-                } else if ring.position == nil {
-                    watchStall(sign: delta.sign)
                 }
             } else if axis == .across {
                 swipedAcross(t.y)
             }
         case .ended:
-            stallCheck?.cancel()
             restCheck?.cancel()
             if axis == .along, !rested { actions.riffle(.lifted(time)) } else { actions.riffle(.settle) }
             if axis == .across { turnCover() }
             dropTurn()
             axis = nil
         case .cancelled, .failed:
-            stallCheck?.cancel()
             restCheck?.cancel()
             actions.riffle(.settle)
             dropTurn()
@@ -569,7 +548,6 @@ final class TVFlowRemoteView: UIView {
     /// The thumb neared the edge of the touch surface: the flow coasts on with its speed, and the rest of the touch
     /// leaves it alone unless the thumb comes back the other way.
     private func coast(sign: FloatingPointSign, at time: TimeInterval) {
-        stallCheck?.cancel()
         coastSign = sign
         axis = .coasting
         actions?.riffle(.lifted(time))
@@ -581,21 +559,8 @@ final class TVFlowRemoteView: UIView {
         restCheck = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(Self.rest))
             guard !Task.isCancelled, let self, self.axis == nil || self.axis == .along else { return }
-            // As a lift, so a flick that stops at the edge of the touch surface carries on.
             self.rested = self.axis == .along
-            self.actions?.riffle(self.rested ? .lifted(CACurrentMediaTime()) : .settle)
-        }
-    }
-
-    /// Without the thumb's position, a fast riffle that stops moving lets the flow coast on, as at the edge.
-    private func watchStall(sign: FloatingPointSign) {
-        stallCheck?.cancel()
-        guard moveSpeed > Self.stallSpeed else { return }
-        let moved = lastMove
-        stallCheck = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(Self.stall))
-            guard !Task.isCancelled, let self, self.axis == .along, self.lastMove == moved else { return }
-            self.coast(sign: sign, at: moved)
+            self.actions?.riffle(.settle)
         }
     }
 }

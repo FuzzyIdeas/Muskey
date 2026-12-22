@@ -88,10 +88,10 @@ final class TVRemoteGestureView: UIView, UIGestureRecognizerDelegate {
     private var moves: [(time: TimeInterval, point: CGPoint)] = []
     /// A swipe started here and hasn't ended yet.
     private var swiping = false
-    /// A swipe on the record ends once the thumb hasn't moved for this long, in seconds, as if it had lifted, so the
-    /// records never stay between two songs, even when the lift is never reported. A move shorter than `restTravel`
-    /// points still counts as rest.
-    static let rest: TimeInterval = 0.2
+    /// A swipe on the record ends once the thumb hasn't moved for this long, in seconds, as if it had lifted without any
+    /// speed, so the records never stay between two songs, even when the lift is never reported. A move shorter than
+    /// `restTravel` points still counts as rest.
+    static let rest: TimeInterval = 0.45
     static let restTravel: CGFloat = 12
     private var restAt = CGPoint.zero
     private var restCheck: Task<Void, Never>?
@@ -264,9 +264,8 @@ final class TVRemoteGestureView: UIView, UIGestureRecognizerDelegate {
             guard !Task.isCancelled, let self, self.swiping else { return }
             self.swiping = false
             let moved = self.moves.last?.point ?? point
-            let speed = Self.flingSpeed(self.moves, at: CACurrentMediaTime(), lifted: .zero)
             self.moves = []
-            self.pan(.ended(moved, velocity: speed), self.panArea)
+            self.pan(.ended(moved, velocity: .zero), self.panArea)
         }
     }
 
