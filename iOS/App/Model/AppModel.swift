@@ -84,6 +84,8 @@ final class AppSettings {
     var songFade: Bool { didSet { save("songFade", songFade) } }
     /// A pause fades the song out, and the play after it fades it in.
     var pauseFade: Bool { didSet { save("pauseFade", pauseFade) } }
+    /// Without a synced folder, the songs downloaded here are sent to the Synced folder of the browsed Mac (DownloadSender).
+    var sendDownloads: Bool { didSet { save("sendDownloads", sendDownloads) } }
     /// Path of the Mac folder that syncs with the Muskey folder, as the Mac names it.
     var syncedFolder: String? { didSet { save("syncedFolder", syncedFolder) } }
     /// The order of the albums in CarPlay's grids, which hold fewer albums than most libraries have.
@@ -134,6 +136,7 @@ final class AppSettings {
         scratchToShuffle = defaults.object(forKey: "scratchToShuffle") as? Bool ?? true
         loudnessNormalization = defaults.object(forKey: "loudnessNormalization") as? Bool ?? true
         songFade = defaults.object(forKey: "songFade") as? Bool ?? true
+        sendDownloads = defaults.bool(forKey: "sendDownloads")
         pauseFade = defaults.object(forKey: "pauseFade") as? Bool ?? true
         syncedFolder = defaults.string(forKey: "syncedFolder")
         carPlayAlbums = AlbumOrder(rawValue: defaults.string(forKey: "carPlayAlbums") ?? "") ?? .smart
@@ -392,11 +395,31 @@ final class Library {
         guard !localSongs.isEmpty, !macSongs.isEmpty else { return macSongs }
         let hashes = Set(localSongs.compactMap(\.contentHash))
         let files = Set(localSongs.compactMap(fileKey))
+        let downloads = Set(localSongs.compactMap(DownloadSender.key))
         return macSongs.filter { song in
             if let hash = song.contentHash, hashes.contains(hash) { return false }
             if let key = fileKey(song), files.contains(key) { return false }
+            // The same download in the same album, whose tags changed on one side since.
+            if let key = DownloadSender.key(of: song), downloads.contains(key) { return false }
             return true
         }
+    }
+
+    /// The playlist albums that can take all of the songs. The iPhone's songs fit in every playlist, since their copies
+    /// are written here. A Mac's songs are copied by that Mac, so they fit in the playlists that it has, also when the
+    /// iPhone lists its synced copy of the playlist. Songs of several places, and a stream, fit in none.
+    nonisolated static func playlists(_ playlists: [Album], taking songs: [Song], macSongs: [Song]) -> [Album] {
+        guard let first = songs.first else { return [] }
+        if songs.allSatisfy(\.isLocal) { return playlists }
+        guard case let .mac(macID, _) = first.source, songs.allSatisfy({ $0.macID == macID && !$0.isStream && !$0.isLocal }) else { return [] }
+        let links = Set(macSongs.filter { $0.macID == macID }.compactMap(\.albumSourceLink))
+        return playlists.filter { $0.sourceLink.map(links.contains) ?? false }
+    }
+
+    /// The same song by its download's page, or by its names and its length, for a copy whose file isn't on the iPhone.
+    nonisolated static func sameSong(_ a: Song, _ b: Song) -> Bool {
+        if let link = a.sourceLink, link == b.sourceLink { return true }
+        return abs(a.duration - b.duration) < 1 && AlbumNames.matchKey(a.title, artist: a.artist) == AlbumNames.matchKey(b.title, artist: b.artist)
     }
 
     /// The iPhone's copies of the Mac's songs with the date that the Mac's copy came to the Mac, when that is earlier. A
@@ -557,6 +580,7 @@ final class Library {
         AlbumNames.rememberArtists(songs.map(\.artist))
         if scanned != previous { Task.detached(priority: .utility) { Self.saveIndex(scanned) } }
         libraryLog.info("Library: \(self.localSongs.count) songs in \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(read) files read")
+        DownloadSender.shared.sendSoon()
     }
 
     /// What a scan read from one file. A file with the same size and modification date isn't read again.

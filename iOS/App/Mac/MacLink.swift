@@ -635,6 +635,8 @@ final class MacLink: MacService {
         }
         guard let songs = try? await songs() else { return }
         if model.library.macSongs.map(\.withAlbumCover) != songs { model.library.macSongs = songs }
+        // The downloads that waited for the Mac to answer.
+        DownloadSender.shared.sendSoon()
         // The top shelf and the hidden albums that the iPad or the TV changed meanwhile.
         await model.syncShelves()
     }
@@ -1960,6 +1962,9 @@ final class MacLink: MacService {
             try await link.post("/api/sync/move", ["from": path, "to": to, "hash": hash, "tags": "1"], mac: mac, asks: true)
         }
     }
+
+    /// The Synced folder of `mac`, for the downloads that are sent there without a sync.
+    func folderRequests(_ mac: MacInfo) -> SyncRemote { SyncRequests(link: self, mac: mac) }
 
     private func setHasSyncedFolder(_ value: Bool) {
         guard hasSyncedFolder != value else { return }

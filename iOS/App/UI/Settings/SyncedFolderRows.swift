@@ -67,7 +67,27 @@ struct SyncedFolderRows: View {
             replaceReminder(mac)
             if let stop = mac.syncStop { syncStopRow(stop, replacing: mac.syncReplace != nil) }
         }
+        sendRows
         libraryRows(freeShows: sizesShow)
+    }
+
+    /// Send downloads to Mac, while this device syncs with no Mac and the browsed Mac has a folder to take them, and how
+    /// many downloads wait for the Mac.
+    @ViewBuilder private var sendRows: some View {
+        if DownloadSender.mac(of: model.mac) != nil {
+            let waiting = DownloadSender.shared.waiting
+            Toggle("Send downloads to Mac", isOn: Bindable(model.settings).sendDownloads)
+                .listRowBackground(Theme.card)
+                .accessibilityIdentifier("toggle.sendDownloads")
+                .onChange(of: model.settings.sendDownloads) { _, on in
+                    if on { DownloadSender.shared.sendSoon(after: 0) } else { DownloadSender.shared.stop() }
+                }
+            if model.settings.sendDownloads, waiting > 0 {
+                LabeledContent("Downloads not sent yet") { Pill(text: "\(spacedCount(waiting)) \(waiting == 1 ? "song" : "songs")") }
+                    .listRowBackground(Theme.card)
+                    .accessibilityIdentifier("downloads-waiting")
+            }
+        }
     }
 
     @ViewBuilder private var browser: some View {

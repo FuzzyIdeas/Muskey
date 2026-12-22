@@ -124,10 +124,12 @@ enum PlaylistSongs {
     ///
     /// A song without a cover takes the playlist's. The number, that cover and the songs it has come from the playlist's songs, not from the files of its folder: on
     /// the iPhone, a song taken out of the playlist keeps its file in that folder.
-    static func add(_ files: [URL], to playlist: Target, has: [Copy]) async -> Added {
+    ///
+    /// `after` is the highest track number of the playlist's songs that have no file here, such as those only on the Mac.
+    static func add(_ files: [URL], to playlist: Target, has: [Copy], after: Int = 0) async -> Added {
         var cover: Data?
         if let first = has.first(where: \.albumCover) ?? has.first { cover = await TagEdit.cover(of: first.url) }
-        var last = AlbumNames.lastTrack(of: has.map(\.url))
+        var last = max(AlbumNames.lastTrack(of: has.map(\.url)), after)
         let mine = Set(has.map { TagEdit.resolved($0.url).path })
         var known = has
         var added = Added()

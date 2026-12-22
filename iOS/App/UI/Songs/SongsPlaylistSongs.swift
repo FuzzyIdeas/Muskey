@@ -19,26 +19,9 @@ extension SongsState {
         return library.playlistAlbums.first { $0.id == id }
     }
 
-    /// The iPhone or the Mac that has every one of the songs. Nil for songs of both, and for a stream.
-    private static func place(of songs: [Song]) -> String? {
-        var place: String?
-        for song in songs {
-            let here: String? = switch song.source {
-            case .local: ""
-            case let .mac(macID, _): macID
-            case .macStream: nil
-            }
-            guard let here, place == nil || place == here else { return nil }
-            place = here
-        }
-        return place
-    }
-
-    /// The playlist albums that the songs can be added to: those on the same iPhone or Mac as the songs, by title,
-    /// except the album `except`.
+    /// The playlist albums that the songs can be added to, by title, except the album `except`.
     func playlists(for songs: [Song], except: String? = nil) -> [Album] {
-        guard let place = Self.place(of: songs) else { return [] }
-        return library.playlistAlbums.filter { $0.id != except && Self.place(of: $0.songs) == place }
+        Library.playlists(library.playlistAlbums.filter { $0.id != except }, taking: songs, macSongs: library.macSongs)
     }
 
     // MARK: Select
@@ -187,16 +170,23 @@ extension SongsState {
     }
 
     private func addHere(_ songs: [Song], to playlist: Album, link: String, move: Bool) async -> Outcome {
-        guard let folder = playlist.muskeyFolder else { return Outcome(failed: songs.count) }
+        // A playlist that only the Mac has gets the folder that a download of it would make here.
+        let folder = playlist.muskeyFolder ?? AlbumNames.folder(albumArtist: playlist.artist, album: playlist.title)
         let target = PlaylistSongs.Target(title: playlist.title, artist: playlist.artist, link: link, folder: Library.folder.appending(path: folder))
-        let files = songs.compactMap(Self.copy).map(\.url)
-        let result = await PlaylistSongs.add(files, to: target, has: playlist.songs.compactMap(Self.copy))
-        var outcome = Outcome(moved: result.written.count, already: result.already, failed: result.failed + songs.count - files.count)
+        // The playlist's songs that are only on the Mac have no file here to compare with. A song that matches one of
+        // them stays where it is, also on a move.
+        let onlyOnMac = playlist.songs.filter { !$0.isLocal }
+        let new = songs.filter { song in !onlyOnMac.contains { Library.sameSong($0, song) } }
+        let files = new.compactMap(Self.copy).map(\.url)
+        let result = await PlaylistSongs.add(files, to: target, has: playlist.songs.compactMap(Self.copy),
+                                             after: onlyOnMac.map(\.trackNumber).max() ?? 0)
+        let there = songs.count - new.count
+        var outcome = Outcome(moved: result.written.count, already: result.already + there, failed: result.failed + new.count - files.count)
         if move {
             // The originals of the songs that the playlist lists now, by their files.
             let placed = Set(result.placed.map { TagEdit.resolved($0.from).path })
             let originals = songs.filter { Self.copy($0).map { placed.contains(TagEdit.resolved($0.url).path) } ?? false }
-            outcome = Outcome(already: result.own, failed: outcome.failed + result.placed.count - originals.count)
+            outcome = Outcome(already: result.own + there, failed: outcome.failed + result.placed.count - originals.count)
             if !originals.isEmpty {
                 // The playlists that the songs leave, read before the songs go.
                 let sources = Dictionary(grouping: originals) { library.albumID(of: $0) }
@@ -204,6 +194,7 @@ extension SongsState {
                 let trashed = await trash(originals, control: .album(playlist.id)) { [weak self] in self?.move(originals, to: playlist) }
                 if trashed {
                     outcome.moved = originals.count
+                    await DownloadSender.shared.trashed(originals)
                     await leave(sources)
                 } else {
                     outcome.failed += originals.count

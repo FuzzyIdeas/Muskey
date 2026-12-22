@@ -106,6 +106,9 @@ final class PlaylistSongsTests: XCTestCase {
                                                                                                  duration: tags.duration, link: tags.link)])
         XCTAssertEqual(again.written.count, 0)
         XCTAssertEqual(again.already, 1, "a song that the playlist has is skipped")
+        let mac = PlaylistSongs.Target(title: "Low Tide", artist: "Kite", link: link, folder: folder.appending(path: "Kite/Low Tide"))
+        let numbered = await PlaylistSongs.add([loose], to: mac, has: [], after: 7)
+        XCTAssertEqual(numbered.written.first?.lastPathComponent, "08 Harbour.m4a", "after the songs that only the Mac has")
     }
 
     func testAddedSongsKeepTheirCoversAndTakeThePlaylistsOnlyWhenTheyHaveNone() async throws {
