@@ -212,7 +212,8 @@ private struct PadAlbumHeader: View {
             }
             if album.songs.count > 1 {
                 Button {
-                    state.shuffleAlbum(album, turnsPage: false)
+                    // The album that plays already stays here, to show its new order.
+                    state.shuffleAlbum(album, turnsPage: !loaded)
                 } label: {
                     SongsFloatingControls.glyph("shuffle", size: Self.height, ink: shuffled ? Theme.honeyText : Theme.ink)
                 }

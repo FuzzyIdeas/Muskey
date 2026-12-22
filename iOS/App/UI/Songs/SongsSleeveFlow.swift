@@ -156,6 +156,23 @@ struct SongsSleeveFlow: View {
         return RecordingsBox(model.studio?.recordings ?? [])
     }
 
+    /// The rail stands on the album or playlist that plays: its place among the albums. Nil on the songs face, whose riffle
+    /// stays where it was left, and for a song that no album lists.
+    private var railFront: Int? {
+        guard rail != nil, let song = model.player.song else { return nil }
+        if case let .album(id) = model.player.context, let index = albums.firstIndex(where: { $0.id == id }) { return index }
+        let id = model.library.albumID(of: song)
+        return albums.firstIndex { $0.id == id }
+    }
+
+    /// Brings an album to the rail's front, unless a finger is on the sleeves.
+    private func bring(_ index: Int) {
+        guard flow.motion.mode != .drag else { return }
+        flow.setCount(albums.count)
+        // On the back of the page nobody sees the sleeves move.
+        if reduceMotion || model.face != .player { flow.jump(to: index) } else { flow.goTo(index, omega: 7) }
+    }
+
     /// With mocks, `--sleeve-flow-at=12.4` holds the flow between two sleeves, as in the middle of a riffle,
     /// `--caption=right` puts the title on the right, as after a drag on the left half, and `--cover-flipped` turns the
     /// front cover over to its songs, or `--cover-flipped=0.4` holds it that share of the way over.
@@ -300,6 +317,7 @@ struct SongsSleeveFlow: View {
                 flow.draw = state.draws
                 flow.unflip()
                 flow.jump(to: flow.start)
+                if let playing = railFront { flow.jump(to: playing) }
                 if rail == nil { Self.holdForScreenshots(flow, albums: albums) }
             }
             unflipUnlessInFront()
@@ -326,7 +344,15 @@ struct SongsSleeveFlow: View {
             flow.draw = draws
             flow.unflip()
             flow.setCount(albums.count)
-            flow.riffleToStart(reduceMotion: reduceMotion)
+            if let playing = railFront { bring(playing) } else { flow.riffleToStart(reduceMotion: reduceMotion) }
+        }
+        // Another album or playlist plays, or it moved in the order of the albums.
+        .onChange(of: railFront) { _, index in
+            if let index { bring(index) }
+        }
+        // The page turns to Now Playing, after a riffle that left another album in front.
+        .onChange(of: model.face) { _, face in
+            if face == .player, let playing = railFront { bring(playing) }
         }
         // Another album in front, or the turned one hidden or deleted: the new front shows its cover.
         .onChange(of: flow.front) { unflipUnlessInFront() }

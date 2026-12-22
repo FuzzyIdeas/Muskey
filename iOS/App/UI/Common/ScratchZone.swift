@@ -118,8 +118,7 @@ extension AppModel {
         Haptics.flip()
         // The record that shows flies off as for Next, and the player face plays the song once it is gone.
         let flies = face == .player && player.song != nil && discFace == .record
-        // The two columns of an upright iPad window show the player beside the songs already.
-        if SongsState.kept?.padColumns != true { face = .player }
+        face = .player
         discFace = .record
         randomPick = RandomPick(id: (randomPick?.id ?? 0) + 1, song: first, context: .album(id: album.id), flies: flies)
         if !flies { Task { @MainActor in await player.play(first, context: .album(id: album.id)) } }

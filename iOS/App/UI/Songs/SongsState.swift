@@ -543,14 +543,13 @@ final class SongsState {
 
     /// Plays a song from a list and turns the page back to the record. The page turn plays its own haptic. A song
     /// that doesn't start leaves a red pill on its row, seen once the page turns back. The row of the song that plays
-    /// only turns the page back, since a double tap on the record is what starts a song over. The two columns of an
-    /// upright iPad window have the player beside the songs, so another song plays there without the page turn.
+    /// only turns the page back, since a double tap on the record is what starts a song over.
     func play(_ song: Song, _ context: PlaybackContext) {
         if searching, !query.isEmpty { rememberSearch() }
         guard model.canPlay(song) else { return unreachable(song, context) }
         rowFailures[song.id] = nil
         let loaded = model.player.song?.id == song.id && model.player.activity?.failed != true
-        if loaded || !padColumns { model.face = .player }
+        model.face = .player
         if loaded { return }
         Task {
             let player = model.player
@@ -612,7 +611,8 @@ final class SongsState {
 
     /// Plays an album in a smart shuffle (`SmartShuffle`), from a random song, or shuffles the album that plays from
     /// the song that plays, which plays on. The album's songs then list in the new order. Shuffle in an album's
-    /// heading stays on the songs face to show that order; VoiceOver's Shuffle on a sleeve turns the page.
+    /// heading stays on the songs face to show that order, except on an upright iPad window when it starts another album;
+    /// VoiceOver's Shuffle on a sleeve turns the page.
     func shuffleAlbum(_ album: Album, turnsPage: Bool = true) {
         if searching, !query.isEmpty { rememberSearch() }
         let player = model.player

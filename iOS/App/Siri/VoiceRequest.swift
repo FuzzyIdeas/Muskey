@@ -112,7 +112,7 @@ extension AppModel {
             if place == .last { library.enqueue(playable) } else { library.queueIDs.insert(contentsOf: playable.map(\.id), at: 0) }
             return
         }
-        if SongsState.kept?.padColumns != true { face = .player }
+        face = .player
         discFace = .record
         var one = false, artist = false
         if case .song = match { one = true }

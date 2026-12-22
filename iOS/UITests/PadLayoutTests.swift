@@ -131,6 +131,37 @@ final class PadLayoutTests: XCTestCase {
         XCTAssertTrue(app.navigationBars.buttons.firstMatch.appears(within: 4), "the folder opens on the songs face")
     }
 
+    /// A song played from the album beside the riffle shows on the record, as on an iPhone.
+    func testPlayingASongUprightTurnsToNowPlaying() {
+        XCUIDevice.shared.orientation = .portrait
+        app = XCUIApplication.mock(["--scenario=songs", "--album-view=flow"])
+        app.launch()
+        let song = element("album.Salt and Cedar")
+        XCTAssertTrue(song.appears(within: 8))
+        XCTAssertFalse(element("record").takesTouch, "the songs show first")
+        song.tap()
+        waitFor({ self.element("record").takesTouch }, "the page turned to the record")
+        XCTAssertTrue(app.staticTexts["Salt and Cedar"].firstMatch.exists)
+    }
+
+    /// The album that plays stands in front in the rail beside Now Playing.
+    func testRailShowsTheAlbumThatPlays() {
+        XCUIDevice.shared.orientation = .portrait
+        app = XCUIApplication.mock(["--scenario=songs", "--album-view=grid"])
+        app.launch()
+        XCTAssertTrue(element("pad-back").appears(within: 8))
+        let sleeves = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'album-tile'"))
+        guard let other = sleeves.allElementsBoundByIndex.first(where: { $0.isHittable && !$0.label.hasPrefix("Low Tide") }) else {
+            return XCTFail("no other album in the grid")
+        }
+        let title = String(other.label.prefix { $0 != "," })
+        other.tap()
+        if element("pad-album-play").appears(within: 2), !element("record").takesTouch { element("pad-album-play").tap() }
+        waitFor({ self.element("record").takesTouch }, "the page turned to the record")
+        let rail = element("rail-flow")
+        waitFor({ ("\(rail.label) \(rail.value as? String ?? "")").contains(title) }, "\(title) is in front in the rail")
+    }
+
     func testRecordingScreenStaysOpenAcrossATurn() {
         XCUIDevice.shared.orientation = .landscapeLeft
         app = XCUIApplication.mock(["--scenario=songs", "--studio=paused", "--recording-screen"])
