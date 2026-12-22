@@ -297,7 +297,8 @@ final class TVOutput {
         playback = MacPlayback(song: song.entry, title: song.title, playing: false, position: position,
                                duration: song.duration > 0 ? song.duration : nil, speed: changes.speed, shift: changes.semitones, at: Date())
         let play = TVHandoff.Play(mac: mac, base: base?.absoluteString, song: song, position: position, playing: playing, changes: changes,
-                                  shelves: model?.library.tvShelves)
+                                  shelves: model?.library.tvShelves, fade: model?.settings.songFade,
+                                  pauseFade: model?.settings.pauseFade)
         lastPlay = play
         channel.send(TVHandoff.Message(play: play))
         // A play hides the lyrics on the TV, which get them again while the iPhone shows them.

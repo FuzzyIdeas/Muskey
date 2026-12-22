@@ -712,6 +712,13 @@ struct PSShifter {
     float pauseGain = 1;
     bool pauseMuted = false;
     bool pauseCutWas = false;
+    static constexpr double clickFade = 0.01;
+    std::atomic<double> pauseFade{clickFade}, dipFade{0};
+    std::atomic<uint32_t> dipsAsked{0};
+    uint32_t dipsTaken = 0;
+    // The frames that are left of a dip's way down, and how long the fade that runs takes.
+    size_t dipLeft = 0;
+    double cutFade = clickFade;
     // The tap hears every app, so another sound during the pause can keep it from going silent: the fade ends after
     // 1.5 seconds at most, and that sound is heard.
     size_t pauseMutedFrames = 0;
@@ -1318,13 +1325,27 @@ struct PSShifter {
         if (nowPaused && !pauseCutWas) {
             pauseMuted = true;
             pauseMutedFrames = 0;
+            cutFade = pauseFade.load(std::memory_order_relaxed);
         }
+        if (!nowPaused && pauseCutWas) {
+            // The output was let go once the pause was silent, so a slow fade starts over from silence.
+            cutFade = pauseFade.load(std::memory_order_relaxed);
+            if (cutFade > clickFade && !pauseMuted) pauseGain = 0;
+        }
+        uint32_t dips = dipsAsked.load(std::memory_order_acquire);
+        if (dips != dipsTaken) {
+            dipsTaken = dips;
+            cutFade = std::max(clickFade, dipFade.load(std::memory_order_relaxed));
+            dipLeft = size_t(rate * cutFade);
+        }
+        bool dipping = dipLeft > 0;
+        dipLeft -= std::min(dipLeft, n);
         if (pauseMuted) pauseMutedFrames += n;
         if (!nowPaused || quietFrames >= size_t(rate * 0.25) || pauseMutedFrames >= size_t(rate * 1.5)) pauseMuted = false;
         pauseCutWas = nowPaused;
-        if (!pauseMuted && pauseGain >= 1) return;
-        float step = float(1.0 / (rate * 0.01));
-        float target = pauseMuted ? 0.0f : 1.0f;
+        if (!pauseMuted && !dipping && pauseGain >= 1) return;
+        float step = float(1.0 / (rate * cutFade));
+        float target = pauseMuted || dipping ? 0.0f : 1.0f;
         for (size_t f = 0; f < n; f++) {
             pauseGain += std::clamp(target - pauseGain, -step, step);
             outLeft[f] *= pauseGain;
@@ -1618,6 +1639,15 @@ void ps_stems_skip_mapped(PSShifter *s, uint32_t skips) { s->skipsMapped.store(s
 
 void ps_set_paused(PSShifter *s, int paused) {
     s->paused.store(paused != 0, std::memory_order_relaxed);
+}
+
+void ps_set_pause_fade(PSShifter *s, double seconds) {
+    s->pauseFade.store(std::max(PSShifter::clickFade, seconds), std::memory_order_relaxed);
+}
+
+void ps_dip(PSShifter *s, double seconds) {
+    s->dipFade.store(seconds, std::memory_order_relaxed);
+    s->dipsAsked.fetch_add(1, std::memory_order_release);
 }
 
 void ps_set_speakers_silent(PSShifter *s, int silent) {

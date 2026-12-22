@@ -459,6 +459,8 @@ private struct LibraryPane: View {
                 Toggle("Worn sleeves", isOn: $prefs.wornSleeves)
             }
             Section("Songs") {
+                Toggle("Fade between songs", isOn: $prefs.songFade)
+                Toggle("Fade on pause", isOn: $prefs.pauseFade)
                 Toggle("Loudness normalization", isOn: $prefs.loudnessNormalization)
                 Toggle("Save analysis in tags", isOn: $prefs.saveAnalysisTags)
             }

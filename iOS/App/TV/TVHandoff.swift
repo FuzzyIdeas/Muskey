@@ -48,6 +48,10 @@ enum TVHandoff {
         var changes: Changes?
         /// The iPhone's top shelf and hidden albums, which the TV's library stands at its two ends.
         var shelves: Shelves?
+        /// Fade between songs in the iPhone's Settings, which the TV keeps. Missing from an older iPhone.
+        var fade: Bool?
+        /// Fade on pause, the same way.
+        var pauseFade: Bool?
     }
 
     /// The albums that the iPhone put on its top shelf, and the albums that it hides, which the TV's library shows before

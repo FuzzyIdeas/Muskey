@@ -173,6 +173,8 @@ final class TVPlayer {
     // MARK: Commands from the iPhone
 
     func play(_ request: TVHandoff.Play) {
+        if let fade = request.fade { UserDefaults.standard.set(fade, forKey: "songFade") }
+        if let fade = request.pauseFade { UserDefaults.standard.set(fade, forKey: "pauseFade") }
         if let shelves = request.shelves { macs.keep(shelves, of: request.mac.id) }
         endQueue()
         starts += 1
@@ -212,8 +214,8 @@ final class TVPlayer {
         speed = max(0.5, min(1.5, changes.speed))
         songStarted()
         phase = .connecting
-        // The song before stops at once, rather than going on while this one downloads.
-        engine.unload()
+        // The song before fades out now, rather than going on while this one downloads.
+        engine.leave(fading: UserDefaults.standard.object(forKey: "songFade") as? Bool ?? true)
         updateNowPlaying()
         changed()
         load = Task { [weak self] in await self?.open(request) }

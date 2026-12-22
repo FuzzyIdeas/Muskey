@@ -123,6 +123,17 @@ final class PitchChanger {
         didSet { if paused != oldValue, let shifter { ps_set_paused(shifter, paused ? 1 : 0) } }
     }
 
+    /// How long the output takes to fade out at a pause and back in after it. 0 only keeps a click away.
+    var pauseFade = 0.0 {
+        didSet { if pauseFade != oldValue, let shifter { ps_set_pause_fade(shifter, pauseFade) } }
+    }
+
+    /// Fades the output out over `seconds`, and then back in, as the player changes the song. The stems play from
+    /// Muskey, so the player's volume doesn't reach them.
+    func dip(_ seconds: Double) {
+        if let shifter { ps_dip(shifter, seconds) }
+    }
+
     /// Silence on the Mac's speakers while a phone listens to the stream. Muting the output device does the same where
     /// it can, but a display's speakers have no mute or volume.
     var speakersSilent = false {
@@ -371,6 +382,7 @@ final class PitchChanger {
         ps_stream_attach(shifter, stream)
         ps_set_semitones(shifter, Float(semitones))
         ps_set_correction(shifter, Float(correction))
+        ps_set_pause_fade(shifter, pauseFade)
         ps_set_paused(shifter, paused ? 1 : 0)
         ps_set_speakers_silent(shifter, speakersSilent ? 1 : 0)
         ps_set_delay(shifter, lyricsDelay)

@@ -394,8 +394,15 @@ struct MEEngine {
     std::atomic<float> levelWanted{1};
     std::atomic<uint32_t> levelAsked{0};
     uint32_t levelTaken = 0;
+    // The fade between songs: where it goes, the seconds of the whole way, and how far it is.
+    std::atomic<float> fadeWanted{1}, outFade{1};
+    std::atomic<double> fadeSeconds{0};
+    float songFade = 1;
     uint32_t upcomingTaken = 0;
     std::atomic<bool> playWanted{false};
+    // The seconds that a play or a pause fades over.
+    static constexpr double clickFade = 0.012;
+    std::atomic<double> playFade{clickFade};
     std::atomic<double> seekTarget{0};
     std::atomic<uint32_t> seeksAsked{0};
     uint32_t seeksTaken = 0;
@@ -1344,8 +1351,11 @@ struct MEEngine {
         double heardAtStart = -1;
         bool streamingNow = source == Source::stream && (!switching || streamMix >= 0.5f);
         if (source == Source::stream && streamingNow) heardAtStart = streamPosition;
-        const float playStep = float(1.0 / (rate * 0.012));
+        const float playStep = float(1.0 / (rate * playFade.load(std::memory_order_relaxed)));
         const float levelGlide = float(1.0 - std::exp(-1.0 / (rate * 0.015)));
+        const float fadeTarget = fadeWanted.load(std::memory_order_relaxed);
+        const double fadeLength = fadeSeconds.load(std::memory_order_relaxed);
+        const float fadeStep = fadeLength > 0 ? float(1.0 / (rate * fadeLength)) : 1.0f;
         for (uint32_t done = 0; done < frames;) {
             size_t n = std::min<size_t>(frames - done, partFrames);
             bool fileRuns = song && (source == Source::song || switching) && running;
@@ -1410,8 +1420,21 @@ struct MEEngine {
             for (size_t f = 0; f < n; f++) {
                 playGain = std::clamp(playGain + (playing ? playStep : -playStep), 0.0f, 1.0f);
                 level += (levelTarget - level) * levelGlide;
-                outLeft[f] *= playGain * level;
-                outRight[f] *= playGain * level;
+                float gain = level * (0.5f - 0.5f * std::cos(float(M_PI) * playGain));
+                outLeft[f] *= gain;
+                outRight[f] *= gain;
+            }
+            // The fade between songs, on a raised cosine, which starts and ends without a corner. It waits for the
+            // sound, so a new song never comes in halfway through it.
+            bool sounds = running && !waiting && !(source == Source::stream && streamPriming);
+            if (fadeLength <= 0) songFade = fadeTarget;
+            if (songFade < 1 || fadeTarget < 1) {
+                for (size_t f = 0; f < n; f++) {
+                    if (sounds) songFade += std::clamp(fadeTarget - songFade, -fadeStep, fadeStep);
+                    float gain = 0.5f - 0.5f * std::cos(float(M_PI) * songFade);
+                    outLeft[f] *= gain;
+                    outRight[f] *= gain;
+                }
             }
             if (!playing && playGain <= 0) running = false;
             limiter.process(outLeft.data(), outRight.data(), n);
@@ -1463,6 +1486,7 @@ struct MEEngine {
         outAwaiting.store(stemsAwaiting, std::memory_order_relaxed);
         outArrived.store(stemsAwaiting && stemsArrived, std::memory_order_relaxed);
         outAwaitedFrame.store(stemsAskedAt, std::memory_order_relaxed);
+        outFade.store(songFade, std::memory_order_relaxed);
         // Counted after the place heard, so that whoever sees the move also reads a place in the next song.
         if (advancedNow) {
             advancedID.store(advanceID, std::memory_order_relaxed);
@@ -1514,6 +1538,11 @@ void me_queue_song(MEEngine *engine, MESong *song, float semitones, double speed
 void me_set_level(MEEngine *engine, float gain) {
     engine->levelWanted.store(std::clamp(gain, 0.0f, 4.0f), std::memory_order_relaxed);
     engine->levelAsked.fetch_add(1, std::memory_order_seq_cst);
+}
+
+void me_fade(MEEngine *engine, float gain, double seconds) {
+    engine->fadeSeconds.store(std::max(0.0, seconds), std::memory_order_relaxed);
+    engine->fadeWanted.store(std::clamp(gain, 0.0f, 1.0f), std::memory_order_relaxed);
 }
 
 void me_unload(MEEngine *engine) {
@@ -1574,7 +1603,12 @@ size_t me_stream_copy(MEEngine *engine, uint64_t index, float *left, float *righ
 
 uint64_t me_stream_written(MEEngine *engine) { return engine->streamWritten.load(std::memory_order_acquire); }
 
-void me_play(MEEngine *engine, int playing) { engine->playWanted.store(playing != 0, std::memory_order_relaxed); }
+void me_play(MEEngine *engine, int playing) { me_play_fading(engine, playing, MEEngine::clickFade); }
+
+void me_play_fading(MEEngine *engine, int playing, double seconds) {
+    engine->playFade.store(std::max(MEEngine::clickFade, seconds), std::memory_order_relaxed);
+    engine->playWanted.store(playing != 0, std::memory_order_relaxed);
+}
 
 void me_seek(MEEngine *engine, double frame) {
     engine->seekTarget.store(frame, std::memory_order_relaxed);
@@ -1590,6 +1624,7 @@ void me_set_loop(MEEngine *engine, double start, double end) {
 
 void me_rewind(MEEngine *engine, double frame) {
     engine->rewindTarget.store(frame, std::memory_order_relaxed);
+    engine->playFade.store(MEEngine::clickFade, std::memory_order_relaxed);
     engine->playWanted.store(true, std::memory_order_relaxed);
     engine->rewindsAsked.fetch_add(1, std::memory_order_release);
 }
@@ -1638,6 +1673,7 @@ MEState me_state(MEEngine *engine) {
     state.seeksDone = engine->seeksDone.load(std::memory_order_acquire);
     state.underruns = engine->underruns.load(std::memory_order_relaxed);
     state.renders = engine->renders.load(std::memory_order_relaxed);
+    state.fade = engine->outFade.load(std::memory_order_relaxed);
     return state;
 }
 

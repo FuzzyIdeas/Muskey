@@ -53,7 +53,16 @@ extension AppModel {
                 return
             }
         }
-        let stream = try await watched(song) { try await mac.stream(song) }
+        // The Mac plays the new song as soon as it is asked, into the same stream, so the old one fades out before that.
+        if output == .iPhone { await player.engine.leaveStream() }
+        guard player.song?.id == song.id else { throw CancellationError() }
+        let stream: (url: URL, headers: [String: String])
+        do {
+            stream = try await watched(song) { try await mac.stream(song) }
+        } catch {
+            if player.song?.id == song.id { player.engine.streamFailed() }
+            throw error
+        }
         player.setStreaming(true)
         player.streamOutput = output
         // The Mac changes the key and tempo; the iPhone plays its sound as it arrives.

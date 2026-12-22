@@ -109,6 +109,21 @@ final class LiveEngine: AudioEngine {
     private var quietSince: Date?
     private var published: (playing: Bool, stems: StemsState, duration: TimeInterval) = (false, .none, 0)
     private var observers: [NSObjectProtocol] = []
+    /// The song that plays fades out for the one that loads, whose length this is once its file is open. Until the new song
+    /// takes over, the engine tells its start and its length instead of the old song's, and hears of no end of the old one.
+    private var leaving: (generation: Int, duration: TimeInterval?)?
+    /// The song that loaded came after a fade-out, and fades in when it plays.
+    private var fadesIn = false
+    /// How long a song takes to fade out, and the next one to fade in.
+    nonisolated static let songFade = 0.5
+    /// Settings > Songs > Fade between songs.
+    var fadesSongs: () -> Bool = { AppModel.shared?.settings.songFade ?? false }
+    /// The song was paused where it is, so the next play fades in. A song that starts keeps its first note.
+    private var paused = false
+    /// How long a pause takes to fade out, and the play after it to fade in.
+    nonisolated static let pauseFade = 0.25
+    /// Settings > Songs > Fade on pause.
+    var fadesPauses: () -> Bool = { AppModel.shared?.settings.pauseFade ?? false }
     /// `shutDownForGood` ran: nothing plays or polls again.
     private var shutDown = false
 
@@ -141,11 +156,21 @@ final class LiveEngine: AudioEngine {
     func load(_ url: URL) async throws -> TimeInterval {
         generation += 1
         let current = generation
-        let buffer = try await Task.detached { try SongBuffer(url: url) }.value
+        let faded = fadeOut(current)
+        let buffer: SongBuffer
+        do {
+            buffer = try await Task.detached { try SongBuffer(url: url) }.value
+        } catch {
+            stayOn(current)
+            throw error
+        }
+        if leaving?.generation == current { leaving?.duration = buffer.duration }
+        await faded?.value
         guard current == generation else {
             buffer.cancel()
             throw CancellationError()
         }
+        left()
         stopStream()
         retireStems()
         let old = song
@@ -169,6 +194,42 @@ final class LiveEngine: AudioEngine {
         return buffer.duration
     }
 
+    // MARK: Fade between songs
+
+    /// Fades out the song that plays, for the song that loads with `generation`. The task ends once it is silent. Nil
+    /// when nothing plays, as after a song that ended, or with the fade off: the next song then starts at once.
+    private func fadeOut(_ generation: Int) -> Task<Void, Never>? {
+        guard !shutDown, wantsPlay, song != nil || reader != nil, core.state.playing != 0, fadesSongs() else { return nil }
+        // A second change during the fade goes on from where the fade is, and one after it doesn't wait.
+        let left = Double(core.state.fade) * Self.songFade
+        leaving = (generation, leaving?.duration)
+        me_fade(core.pointer, 0, Self.songFade)
+        // The old song's end must not start the song after the one that loads.
+        me_queue_song(core.pointer, nil, 0, 1, 1, 0)
+        onChange?()
+        // A little longer than the fade, for the part that the output renders last.
+        return Task { try? await Task.sleep(for: .seconds(left > 0 ? left + 0.03 : 0)) }
+    }
+
+    /// The song that should have followed didn't open, so the old one comes back.
+    private func stayOn(_ generation: Int) {
+        guard leaving?.generation == generation else { return }
+        leaving = nil
+        me_fade(core.pointer, 1, Self.songFade)
+        publish()
+    }
+
+    /// The new song takes over: it fades in if the old one faded out, and otherwise starts at its full level.
+    private func left() {
+        fadesIn = fadesIn || leaving != nil
+        paused = false
+        leaving = nil
+        me_fade(core.pointer, fadesIn ? 0 : 1, 0)
+        // An end or a gapless move of the old song during its fade belongs to no song now.
+        lastEnds = core.state.ends
+        lastAdvances = core.state.advances
+    }
+
     /// Stems separated before, kept in the cache, are found by the lyrics timing and the notes before they are opened.
     private func indexCachedStems(of buffer: SongBuffer) {
         let key = stemsKey()
@@ -186,8 +247,23 @@ final class LiveEngine: AudioEngine {
         StemsIndex.add(stems.file.url, for: song.url)
     }
 
+    func leaveStream() async {
+        guard reader != nil else { return }
+        generation += 1
+        await fadeOut(generation)?.value
+    }
+
+    func streamFailed() { stayOn(generation) }
+
     func loadStream(_ url: URL, headers: [String: String]) async throws {
         generation += 1
+        let current = generation
+        if let faded = fadeOut(current) {
+            leaving?.duration = AppModel.shared?.player.song?.duration
+            await faded.value
+            guard current == generation else { throw CancellationError() }
+        }
+        left()
         stopStream()
         retireStems()
         let old = song
@@ -446,20 +522,33 @@ final class LiveEngine: AudioEngine {
         guard !shutDown, song != nil || reader != nil else { return }
         if let song, song.finished, currentTime >= song.duration - 0.05 { seek(to: 0) }
         wantsPlay = true
-        me_play(core.pointer, 1)
+        if fadesIn {
+            fadesIn = false
+            me_fade(core.pointer, 1, Self.songFade)
+        }
+        me_play_fading(core.pointer, 1, paused && fadesPauses() ? Self.pauseFade : 0)
+        paused = false
         startOutput()
         publish()
     }
 
     func pause() {
+        paused = paused || wantsPlay
         wantsPlay = false
         resumeAfterInterruption = false
-        me_play(core.pointer, 0)
+        me_play_fading(core.pointer, 0, fadesPauses() ? Self.pauseFade : 0)
         publish()
+    }
+
+    func pauseAtOnce() {
+        pause()
+        me_play(core.pointer, 0)
+        paused = false
     }
 
     func seek(to time: TimeInterval) {
         let target = max(0, duration > 0 ? min(time, duration) : time)
+        if target == 0 { paused = false }
         me_seek(core.pointer, target * engineRate)
         pending = (me_seeks_asked(core.pointer), core.state.renders, target)
         playhead.set(Int(target * engineRate), awaiting: false, speed: speed)
@@ -467,6 +556,7 @@ final class LiveEngine: AudioEngine {
     }
 
     var currentTime: TimeInterval {
+        if leaving != nil { return 0 }
         let state = core.state
         if let pending {
             if Int32(bitPattern: state.seeksDone &- pending.seeks) >= 0, state.renders > pending.renders + 1 {
@@ -520,7 +610,7 @@ final class LiveEngine: AudioEngine {
 
     private var latencyRead: (value: TimeInterval, at: UInt64) = (0, 0)
 
-    var duration: TimeInterval { song?.duration ?? streamDuration }
+    var duration: TimeInterval { leaving?.duration ?? song?.duration ?? streamDuration }
     var isPlaying: Bool { wantsPlay }
 
     func setSemitones(_ semitones: Double) {
@@ -879,6 +969,8 @@ final class LiveEngine: AudioEngine {
     /// Takes the core's news: an end, the stems that came, and the moment heard for the stems' threads. Returns
     /// whether anything moves.
     private func tick() -> Bool {
+        // The old song fades out, and what happens to it isn't news.
+        if leaving != nil { return true }
         let state = core.state
         if state.advances != lastAdvances {
             lastAdvances = state.advances

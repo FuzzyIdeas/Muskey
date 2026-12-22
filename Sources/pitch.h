@@ -72,6 +72,11 @@ void ps_stems_enable(PSShifter *shifter, int on);
 // The player paused the song (1) or plays it again (0). Once the tap is silent too, the stems are held where they
 // are and the silence isn't captured, so the pause and the resume are heard at once despite the stems' delay.
 void ps_set_paused(PSShifter *shifter, int paused);
+// The seconds that the output fades out over at a pause, and back in at the play after it. 0 is 10 ms, which only keeps
+// a click away, and starts at full level again.
+void ps_set_pause_fade(PSShifter *shifter, double seconds);
+// Fades the output out over `seconds`, and then back in over as long.
+void ps_dip(PSShifter *shifter, double seconds);
 // 1 sends silence to the output device while the stream that ps_stream_attach set up keeps the sound, for a phone that
 // listens in place of the Mac.
 void ps_set_speakers_silent(PSShifter *shifter, int silent);

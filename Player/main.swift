@@ -14,6 +14,8 @@
 //                 record the system's audio and its own pitch change can't run. 0 plays the songs in their key.
 //   next <json>   the song that plays right after this one, with no gap, in the form of `open`; `next off` drops it
 //                 `open` and `next` take a `level` from 0 to 1 too, the volume of Loudness normalization for that song
+//                 `open` takes a `fade` too, the seconds in which the song that plays fades out and this one fades in
+//   pausefade <s> the seconds that a pause fades out over, and the play after it fades in
 //   level <0…1>   the volume of the song that plays, for a level found after it started, reached over 0.3 seconds
 // and reads one line per event from stdout:
 //   ready <seconds>   the song plays, and lasts that long
@@ -43,6 +45,8 @@ struct Request: Decodable {
     var name: String?
     /// The volume of loudness normalization, from 0 to 1.
     var level: Float?
+    /// The seconds that the song that plays takes to fade out, and this one to fade in.
+    var fade: Double?
 }
 
 final class Player: NSObject, NSApplicationDelegate {
@@ -52,6 +56,19 @@ final class Player: NSObject, NSApplicationDelegate {
     private var upcoming: (item: AVPlayerItem, info: [String: Any], duration: Double, tap: PitchTap?, path: String, level: Float)?
     /// The volume of the song that plays, and the glide to a new one.
     private var levelGlide: Task<Void, Never>?
+    /// The volume that the song that plays has outside of a fade.
+    private var level: Float = 1
+    /// A song is read or waits for the fade-out of the one before it, and the level that arrived for it meanwhile.
+    private var opening = false
+    private var arrivedLevel: Float?
+    private var fadingOut = false
+    private var pauseFade: Double = 0
+    /// A pause fades the song out, and the player stops after it.
+    private var pausing = false
+    /// The song was paused at volume 0, and fades in when it plays again.
+    private var pausedQuiet = false
+    /// The song plays, or is about to be heard. During the fade of a pause it doesn't, though the player still runs.
+    private var playing: Bool { player.rate > 0 && !pausing }
     private var preparing = 0
     private var itemObserver: NSKeyValueObservation?
     private var info: [String: Any] = [:]
@@ -75,7 +92,7 @@ final class Player: NSObject, NSApplicationDelegate {
         let commands = MPRemoteCommandCenter.shared()
         commands.playCommand.addTarget { [self] _ in play(true) }
         commands.pauseCommand.addTarget { [self] _ in play(false) }
-        commands.togglePlayPauseCommand.addTarget { [self] _ in play(player.rate == 0) }
+        commands.togglePlayPauseCommand.addTarget { [self] _ in play(!playing) }
         // Control Center's scrubber, and the moves that Muskey asks for through MediaRemote, like karaoke's restart.
         commands.changePlaybackPositionCommand.addTarget { [self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
@@ -132,12 +149,16 @@ final class Player: NSObject, NSApplicationDelegate {
             let request = parts.count == 2 ? try? JSONDecoder().decode(Request.self, from: Data(parts[1].utf8)) : nil
             queueNext(request)
         case "level":
-            if parts.count == 2, let level = Float(parts[1]), (0 ... 1).contains(level) { glideLevel(to: level) }
+            if parts.count == 2, let level = Float(parts[1]), (0 ... 1).contains(level) { setLevel(level) }
         // The song being read is dropped, and the one that plays goes on.
-        case "cancel": opened += 1
+        case "cancel":
+            opened += 1
+            stayOn()
+        case "pausefade":
+            if parts.count == 2, let seconds = Double(parts[1]), (0 ... 2).contains(seconds) { pauseFade = seconds }
         case "play": _ = play(true)
         case "pause": _ = play(false)
-        case "toggle": _ = play(player.rate == 0)
+        case "toggle": _ = play(!playing)
         case "seek":
             if parts.count == 2, let seconds = Double(parts[1]) { seek(to: seconds) }
         case "speed":
@@ -164,10 +185,25 @@ final class Player: NSObject, NSApplicationDelegate {
     private func open(_ request: Request) {
         opened += 1
         let current = opened
+        opening = true
+        arrivedLevel = nil
         Task { @MainActor in
             do {
                 // A song that was cancelled or replaced meanwhile says nothing.
                 guard let prepared = try await prepare(request, still: { current == self.opened }) else { return }
+                // Only a song that is heard fades out. One that ended or is paused leaves at once.
+                let fade = playing && player.volume > 0 ? request.fade ?? 0 : 0
+                if fade > 0 {
+                    // The old song's end during its fade isn't the end of this one, and nothing follows it.
+                    endWatch?.cancel()
+                    dropUpcoming()
+                    fadingOut = true
+                    say(String(format: "fading %.3f", fade))
+                    await glide(to: 0, over: fade).value
+                    guard current == self.opened else { return }
+                    fadingOut = false
+                }
+                opening = false
                 self.info = prepared.info
                 pitchTap = prepared.tap
                 // The song given with `next` was for the song that this one replaces.
@@ -177,13 +213,18 @@ final class Player: NSObject, NSApplicationDelegate {
                 player.removeAllItems()
                 player.insert(prepared.item, after: nil)
                 levelGlide?.cancel()
-                player.volume = request.level ?? 1
+                pausing = false
+                pausedQuiet = false
+                level = arrivedLevel ?? request.level ?? 1
+                player.volume = fade > 0 ? 0 : level
                 player.play()
+                if fade > 0 { glide(to: level, over: fade) }
                 report()
                 reportAgain()
                 say(String(format: "ready %.3f", prepared.duration))
             } catch {
                 guard current == opened else { return }
+                stayOn()
                 say("failed \(error.localizedDescription.replacingOccurrences(of: "\n", with: " "))")
             }
         }
@@ -282,7 +323,13 @@ final class Player: NSObject, NSApplicationDelegate {
         self.upcoming = nil
         preparing += 1
         levelGlide?.cancel()
-        player.volume = upcoming.level
+        level = upcoming.level
+        player.volume = level
+        // The song ended during the fade of a pause: the next one waits at its start.
+        if pausing {
+            pausing = false
+            player.pause()
+        }
         info = upcoming.info
         pitchTap = upcoming.tap
         pitchTap?.cents = pitchCents
@@ -345,12 +392,33 @@ final class Player: NSObject, NSApplicationDelegate {
                 playFrom(0)
                 return .success
             }
-            player.play()
-        } else {
+            resume()
+        } else if self.playing, pauseFade > 0, !fadingOut {
+            pausing = true
+            let fade = glide(to: 0, over: pauseFade)
+            Task { @MainActor in
+                await fade.value
+                guard pausing, !fade.isCancelled else { return }
+                pausing = false
+                pausedQuiet = true
+                player.pause()
+                report()
+            }
+        } else if !pausing {
             player.pause()
         }
         report()
         return .success
+    }
+
+    /// Plays on, from the volume that a pause faded to.
+    private func resume() {
+        if pausing || pausedQuiet {
+            pausing = false
+            pausedQuiet = false
+            glide(to: level, over: max(0.02, pauseFade))
+        }
+        player.play()
     }
 
     /// Moves the song to `seconds` and plays it from there once the move is done, and reports it only then. Reported
@@ -362,7 +430,7 @@ final class Player: NSObject, NSApplicationDelegate {
         player.seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.player.play()
+                self.resume()
                 self.report()
                 self.reportAgain()
             }
@@ -391,17 +459,40 @@ final class Player: NSObject, NSApplicationDelegate {
         if player.currentTime().seconds >= ends[1] { seek(to: ends[0]) }
     }
 
-    /// A level that became known while the song plays: the volume glides to it over a third of a second.
-    private func glideLevel(to level: Float) {
+    /// A level that became known while its song plays, which the volume glides to, or while the song is still read or the
+    /// one before it fades out, which it then starts with.
+    private func setLevel(_ level: Float) {
+        if opening {
+            arrivedLevel = level
+        } else {
+            self.level = level
+            if !pausing, !pausedQuiet { glide(to: level, over: 0.3) }
+        }
+    }
+
+    /// The song that was read doesn't play after all: the one that plays goes on, at its level if it was fading out.
+    private func stayOn() {
+        opening = false
+        guard fadingOut else { return }
+        fadingOut = false
+        if let item = player.currentItem { watchEnd(of: item) }
+        glide(to: level, over: 0.3)
+    }
+
+    /// Moves the volume in small steps on a raised cosine, which starts and ends slowly, in place of a move that goes on.
+    @discardableResult private func glide(to target: Float, over seconds: Double) -> Task<Void, Never> {
         levelGlide?.cancel()
         let from = player.volume
-        levelGlide = Task { @MainActor [weak self] in
-            for step in 1 ... 10 {
-                try? await Task.sleep(for: .milliseconds(30))
+        let steps = max(1, Int(seconds / 0.02))
+        let task = Task { @MainActor [weak self] in
+            for step in 1 ... steps {
+                try? await Task.sleep(for: .milliseconds(20))
                 guard let self, !Task.isCancelled else { return }
-                player.volume = from + (level - from) * Float(step) / 10
+                player.volume = from + (target - from) * (0.5 - 0.5 * cos(.pi * Float(step) / Float(steps)))
             }
         }
+        levelGlide = task
+        return task
     }
 
     private func setSpeed(_ rate: Float) {
@@ -455,12 +546,13 @@ final class Player: NSObject, NSApplicationDelegate {
         let center = MPNowPlayingInfoCenter.default()
         var info = info
         let elapsed = position ?? player.currentTime().seconds
-        say(String(format: "at %.4f %.4f %.3f", elapsed, Date().timeIntervalSince1970, Double(player.rate)))
+        let rate = playing ? Double(player.rate) : 0
+        say(String(format: "at %.4f %.4f %.3f", elapsed, Date().timeIntervalSince1970, rate))
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
-        info[MPNowPlayingInfoPropertyPlaybackRate] = Double(player.rate)
+        info[MPNowPlayingInfoPropertyPlaybackRate] = rate
         info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = Double(speed)
         center.nowPlayingInfo = info
-        center.playbackState = player.rate > 0 ? .playing : .paused
+        center.playbackState = playing ? .playing : .paused
     }
 
     private func say(_ line: String) {

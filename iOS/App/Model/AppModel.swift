@@ -79,6 +79,11 @@ final class AppSettings {
     var scratchToShuffle: Bool { didSet { save("scratchToShuffle", scratchToShuffle) } }
     /// Songs play at the same loudness: down to a common level, or up to it as far as their peaks allow.
     var loudnessNormalization: Bool { didSet { save("loudnessNormalization", loudnessNormalization) } }
+    /// A song that is changed while it plays fades out, and the next one fades in. Songs that follow each other on
+    /// their own play with no gap instead.
+    var songFade: Bool { didSet { save("songFade", songFade) } }
+    /// A pause fades the song out, and the play after it fades it in.
+    var pauseFade: Bool { didSet { save("pauseFade", pauseFade) } }
     /// Path of the Mac folder that syncs with the Muskey folder, as the Mac names it.
     var syncedFolder: String? { didSet { save("syncedFolder", syncedFolder) } }
     /// The order of the albums in CarPlay's grids, which hold fewer albums than most libraries have.
@@ -128,6 +133,8 @@ final class AppSettings {
         saveAnalysisTags = defaults.object(forKey: "saveAnalysisTags") as? Bool ?? true
         scratchToShuffle = defaults.object(forKey: "scratchToShuffle") as? Bool ?? true
         loudnessNormalization = defaults.object(forKey: "loudnessNormalization") as? Bool ?? true
+        songFade = defaults.object(forKey: "songFade") as? Bool ?? true
+        pauseFade = defaults.object(forKey: "pauseFade") as? Bool ?? true
         syncedFolder = defaults.string(forKey: "syncedFolder")
         carPlayAlbums = AlbumOrder(rawValue: defaults.string(forKey: "carPlayAlbums") ?? "") ?? .smart
         carPlayColumns = defaults.object(forKey: "carPlayColumns") as? Int
@@ -1140,7 +1147,7 @@ final class Player {
                 let left = 1 - Float(step) / Float(steps)
                 engine.setOutputVolume(left * left)
             }
-            engine.pause()
+            engine.pauseAtOnce()
             engine.seek(to: target)
             engine.setOutputVolume(1)
             refresh()

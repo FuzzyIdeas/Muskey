@@ -79,6 +79,9 @@ void me_queue_song(MEEngine *engine, MESong *song, float semitones, double speed
 // The level gain of loudness normalization for the song that plays, linear, glided to over about 50 ms. A queued
 // song's gain takes over when the output reaches it.
 void me_set_level(MEEngine *engine, float gain);
+// The fade between songs: the output glides to `gain` (0 or 1), over `seconds` for the whole way from one to the other and
+// less from in between. It stands still while the song or the stream waits for its sound, and 0 seconds sets it at once.
+void me_fade(MEEngine *engine, float gain, double seconds);
 void me_unload(MEEngine *engine);
 // Waits, at most a second, until no render can still hold a song or stems that a call above replaced.
 void me_quiesce(MEEngine *engine);
@@ -95,6 +98,8 @@ size_t me_stream_copy(MEEngine *engine, uint64_t index, float *left, float *righ
 uint64_t me_stream_written(MEEngine *engine);
 
 void me_play(MEEngine *engine, int playing);
+// The same with a fade of `seconds`, in place of the few milliseconds that only keep a click away.
+void me_play_fading(MEEngine *engine, int playing, double seconds);
 // Moves the song to `frame`: a fade of 8 ms out and in while it plays, at once while it is paused.
 void me_seek(MEEngine *engine, double frame);
 // Repeats [start, end). An end at or before the start clears it.
@@ -146,6 +151,8 @@ typedef struct {
     uint32_t seeksDone;
     uint64_t underruns;
     uint64_t renders;
+    // How far the fade between songs is, from 0 (silent) to 1.
+    float fade;
 } MEState;
 MEState me_state(MEEngine *engine);
 // Seeks asked for so far; me_state's seeksDone reaches it once the last one is heard.

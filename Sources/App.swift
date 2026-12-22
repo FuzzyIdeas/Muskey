@@ -3350,7 +3350,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 pitch.restartStems()
             }
         }
+        syncPauseFade()
         pitch.paused = !track.playing
+    }
+
+    /// Muskey Player fades out at a pause and back in, so the output does as well. Other players stop at once.
+    private func syncPauseFade() {
+        let fades = prefs.pauseFade && nowPlaying.track?.bundleID == FilePlayer.bundleID
+        pitch.pauseFade = fades ? FilePlayer.pauseFade : 0
     }
 
     /// The song and its position when the player paused it.
@@ -3376,6 +3383,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         log("play or pause: asked \(toMuskeyPlayer ? "Muskey Player" : track.bundleID ?? "the player") to \(playing ? "play" : "pause"), "
             + "which reported the song \(track.playing ? "playing" : "paused")\(playGuess == nil ? "" : ", a press before it answered the last one")")
         playGuess = (playing, Date())
+        syncPauseFade()
         pitch.paused = !playing
         showPlaying(playing, flash: true)
         syncNotesPlaying()
@@ -4200,6 +4208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         prefs.$jumpHotkey.combineLatest(recordingAny).sink { [weak self] shortcut, recording in
             self?.registerJumpHotKey(recording ? nil : shortcut)
         }.store(in: &prefChanges)
+        prefs.$pauseFade.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.filePlayer.sendPauseFade() } }.store(in: &prefChanges)
         prefs.$launchAtLogin.sink { [weak self] in self?.updateLoginItem($0) }.store(in: &prefChanges)
         prefs.$relativeKeys.sink { [weak self] in self?.model.relativeKeys = $0 }.store(in: &prefChanges)
         prefs.$waveform.dropFirst().sink { [weak self] shown in
@@ -4624,6 +4633,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // The links that the file keeps, for the ⋯ menu's Links, which shows without waiting for the file.
             if let path = self?.filePlayer.current?.path { Task.detached(priority: .utility) { _ = await SourceLinkFiles.shared.read(path) } }
         }
+        filePlayer.onFade = { [weak self] in self?.pitch.dip($0) }
         filePlayer.onMove = { [weak self] in self?.playerMoved(to: $0) }
         filePlayer.onClock = { [weak self] elapsed, at, rate in
             self?.nowPlaying.clock(elapsed: elapsed, at: at, rate: rate, bundleID: FilePlayer.bundleID)

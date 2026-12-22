@@ -157,5 +157,14 @@ struct MuskeyShortcuts: AppShortcutsProvider {
                     ],
                     shortTitle: "New Recording",
                     systemImageName: "record.circle")
+        AppShortcut(intent: PlaySomethingIntent(),
+                    phrases: [
+                        "Play something on \(.applicationName)",
+                        "Play something in \(.applicationName)",
+                        "Play music on \(.applicationName)",
+                        "Shuffle \(.applicationName)",
+                    ],
+                    shortTitle: "Play Something",
+                    systemImageName: "shuffle")
     }
 }

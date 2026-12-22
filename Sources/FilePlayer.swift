@@ -135,6 +135,8 @@ final class FilePlayer {
     var onChange: () -> Void = {}
     /// Muskey Player moved its song to a place, in seconds, for any move. Now Playing reports some of them seconds later.
     var onMove: (Double) -> Void = { _ in }
+    /// The song fades out over these seconds, for the next one, which then fades in as slowly.
+    var onFade: (Double) -> Void = { _ in }
     /// Where Muskey Player's song was at a Unix time, and the rate it moves at, with every report it makes.
     var onClock: (_ elapsed: Double, _ at: Double, _ rate: Double) -> Void = { _, _, _ in }
     /// Another file, or the same one again, took the place of the song that played: it starts over, without the region
@@ -369,6 +371,10 @@ final class FilePlayer {
     /// which reaches the player up to a second later.
     func toggle() { send("toggle") }
     func pause() { send("pause") }
+    /// How long a pause takes to fade out, and the play after it to fade in.
+    static let pauseFade = 0.25
+    /// Settings > Library > Fade on pause, which Muskey Player needs for the play key and Control Center too.
+    func sendPauseFade() { send(String(format: "pausefade %.3f", Preferences.shared.pauseFade ? Self.pauseFade : 0)) }
 
     /// Repeats the song from `region.start` to `region.end` seconds, or plays on with nil. Muskey Player moves the song
     /// back at the exact end of the region, without waiting for Muskey.
@@ -649,6 +655,8 @@ final class FilePlayer {
         var dates: PageDates?
         /// The volume that the song plays at for Loudness normalization, from 0 to 1. Nil plays it as it is.
         var level: Float?
+        /// The seconds that the song before takes to fade out, and this one to fade in. Nil changes them at once.
+        var fade: Double?
     }
 
     /// The file that Muskey Player plays, for a level found after it started.
@@ -675,6 +683,8 @@ final class FilePlayer {
         var song = song
         let path = song.path
         levelPath = path
+        // An iPhone that listens to the stream fades the songs itself.
+        song.fade = Preferences.shared.songFade && WebStream.shared.listeners == 0 ? 0.5 : nil
         song.level = level(of: path) { [weak self] in
             guard let self, levelPath == path, let level = LoudnessCache.shared.level(for: path) else { return }
             send(String(format: "level %.4f", level))
@@ -739,6 +749,7 @@ final class FilePlayer {
         nextSent = nil
         sentNext = [:]
         if pitchCents != 0 { send("pitch \(pitchCents)") }
+        sendPauseFade()
         return true
     }
 
@@ -808,6 +819,8 @@ final class FilePlayer {
             skip(1)
         } else if line.hasPrefix("moved "), let seconds = Double(line.dropFirst(6)) {
             onMove(seconds)
+        } else if line.hasPrefix("fading "), let seconds = Double(line.dropFirst(7)) {
+            onFade(seconds)
         } else if line.hasPrefix("at ") {
             let values = line.dropFirst(3).split(separator: " ").compactMap { Double($0) }
             if values.count == 3 { onClock(values[0], values[1], values[2]) }

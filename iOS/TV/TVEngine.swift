@@ -27,6 +27,17 @@ final class TVEngine {
     private var lastEnds: UInt32
     private var quietSince: Date?
     private var generation = 0
+    /// The song that plays fades out for the next one, and stops once it is silent.
+    private var leaving: Task<Void, Never>?
+    /// The next song comes after a fade-out, and fades in when it plays.
+    private var fadesIn = false
+    /// The song was paused where it is, so the next play fades in. A song that starts keeps its first note.
+    private var paused = false
+    /// Fade on pause in the iPhone's Settings.
+    private var fadesPauses: Bool { UserDefaults.standard.object(forKey: "pauseFade") as? Bool ?? true }
+    private static let pauseFade = 0.25
+    /// How long a song takes to fade out, and the next one to fade in, as on the iPhone.
+    private static let songFade = 0.5
     private var latencyRead: (value: Double, at: Date) = (0, .distantPast)
     private var observers: [NSObjectProtocol] = []
 
@@ -50,6 +61,7 @@ final class TVEngine {
         generation += 1
         let current = generation
         let buffer = try await Task.detached(priority: .userInitiated) { try SongBuffer(url: url) }.value
+        await leaving?.value
         guard current == generation else {
             buffer.cancel()
             throw CancellationError()
@@ -58,6 +70,7 @@ final class TVEngine {
         let old = song
         song = buffer
         wantsPlay = false
+        paused = false
         me_play(core, 0)
         loop = nil
         me_set_loop(core, 0, 0)
@@ -71,9 +84,45 @@ final class TVEngine {
         return buffer.duration
     }
 
+    /// The song that plays makes way for another one: it fades out if it is heard, and otherwise stops at once.
+    func leave(fading: Bool) {
+        generation += 1
+        if leaving != nil { return }
+        guard fading, wantsPlay, song != nil, me_state(core).playing != 0 else {
+            let waits = fadesIn
+            unload()
+            if waits, fading { prepareFadeIn() }
+            return
+        }
+        wantsPlay = false
+        let left = Double(me_state(core).fade) * Self.songFade
+        me_fade(core, 0, Self.songFade)
+        leaving = Task { [weak self] in
+            // A little longer than the fade, for the part that the output renders last.
+            try? await Task.sleep(for: .seconds(left + 0.03))
+            guard let self, !Task.isCancelled else { return }
+            stop()
+            prepareFadeIn()
+        }
+    }
+
+    private func prepareFadeIn() {
+        fadesIn = true
+        me_fade(core, 0, 0)
+    }
+
     /// Nothing plays and the song's memory goes.
     func unload() {
         generation += 1
+        leaving?.cancel()
+        stop()
+        fadesIn = false
+        me_fade(core, 1, 0)
+    }
+
+    private func stop() {
+        leaving = nil
+        paused = false
         wantsPlay = false
         me_play(core, 0)
         retireStems()
@@ -99,20 +148,27 @@ final class TVEngine {
     // MARK: Transport
 
     func play() {
-        guard let song else { return }
+        guard let song, leaving == nil else { return }
         if song.finished, currentTime >= song.duration - 0.05, loop == nil { seek(to: 0) }
         wantsPlay = true
-        me_play(core, 1)
+        if fadesIn {
+            fadesIn = false
+            me_fade(core, 1, Self.songFade)
+        }
+        me_play_fading(core, 1, paused && fadesPauses ? Self.pauseFade : 0)
+        paused = false
         startOutput()
     }
 
     func pause() {
+        paused = paused || wantsPlay
         wantsPlay = false
-        me_play(core, 0)
+        me_play_fading(core, 0, fadesPauses ? Self.pauseFade : 0)
     }
 
     func seek(to time: Double) {
         let target = max(0, duration > 0 ? min(time, duration) : time)
+        if target == 0 { paused = false }
         me_seek(core, target * engineRate)
         pending = (me_seeks_asked(core), me_state(core).renders, target)
     }
@@ -190,6 +246,8 @@ final class TVEngine {
         let state = me_state(core)
         if state.ends != lastEnds {
             lastEnds = state.ends
+            // A song that ends while it fades out was left already.
+            guard leaving == nil else { return }
             wantsPlay = false
             onEnd?()
         }

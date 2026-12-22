@@ -36,6 +36,10 @@ protocol AudioEngine: AnyObject {
     func load(_ url: URL) async throws -> TimeInterval
     /// Opens a live AAC or PCM stream from the Mac (songs that only play there). Seeking is done by the Mac.
     func loadStream(_ url: URL, headers: [String: String]) async throws
+    /// Fades out the stream that plays, before its Mac is asked for another song. `loadStream` then fades that one in, and
+    /// `streamFailed` brings the old one back.
+    func leaveStream() async
+    func streamFailed()
     /// Switches from the stream to a downloaded copy of the same song at the same position, without a gap.
     func switchToFile(_ url: URL, at time: TimeInterval) async throws
     /// The file that plays right after the song that plays, with no gap between them, at its own key and speed. Nil
@@ -45,6 +49,8 @@ protocol AudioEngine: AnyObject {
     func setLevel(_ gain: Float)
     func play()
     func pause()
+    /// A pause with no fade, for a song that is silent already, which then plays with no fade as well.
+    func pauseAtOnce()
     func seek(to time: TimeInterval)
     var currentTime: TimeInterval { get }
     var duration: TimeInterval { get }
@@ -107,6 +113,12 @@ protocol AudioEngine: AnyObject {
     var onAdvance: (() -> Void)? { get set }
     /// Called when anything above changes, so observers can refresh.
     var onChange: (() -> Void)? { get set }
+}
+
+extension AudioEngine {
+    func leaveStream() async {}
+    func streamFailed() {}
+    func pauseAtOnce() { pause() }
 }
 
 /// Reads the key and tempo of a local file (Essentia, as the Mac's `KeyAnalyzer.read`).

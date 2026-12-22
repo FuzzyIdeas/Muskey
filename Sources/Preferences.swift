@@ -476,6 +476,15 @@ final class Preferences: ObservableObject {
     @Published var loudnessNormalization: Bool {
         didSet { defaults.set(loudnessNormalization, forKey: "loudnessNormalization") }
     }
+    /// Settings > Library > Fade between songs: a song that is changed while it plays in Muskey Player fades out, and the
+    /// next one fades in. On by default.
+    @Published var songFade: Bool {
+        didSet { defaults.set(songFade, forKey: "songFade") }
+    }
+    /// Settings > Library > Fade on pause: Muskey Player fades out at a pause and back in at the play after it. On by default.
+    @Published var pauseFade: Bool {
+        didSet { defaults.set(pauseFade, forKey: "pauseFade") }
+    }
     @Published var playDownloads: Bool {
         didSet { defaults.set(playDownloads, forKey: "playDownloads") }
     }
@@ -628,6 +637,8 @@ final class Preferences: ObservableObject {
         playDownloads = defaults.object(forKey: "playDownloads") as? Bool ?? true
         saveAnalysisTags = defaults.object(forKey: "saveAnalysisTags") as? Bool ?? true
         loudnessNormalization = defaults.object(forKey: "loudnessNormalization") as? Bool ?? true
+        songFade = defaults.object(forKey: "songFade") as? Bool ?? true
+        pauseFade = defaults.object(forKey: "pauseFade") as? Bool ?? true
         playlistNotice = defaults.object(forKey: "playlistNotice") as? Bool ?? true
         downloadFolder = defaults.string(forKey: "downloadFolder")
         wornSleeves = defaults.object(forKey: "wornSleeves") as? Bool ?? true
