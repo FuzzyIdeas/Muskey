@@ -50,11 +50,12 @@ final class LyricsChords {
             grid = stored
             return
         }
-        if PlayerTestHooks.active {
+        let recording = PlayerTestHooks.active ? MockCoverShelf.recording : nil
+        if PlayerTestHooks.active, recording == nil {
             grid = MockNotesScore.grid(for: .guitar, duration: max(60, duration), bpm: song.bpm ?? 96)
             return
         }
-        guard let file, FileManager.default.fileExists(atPath: file.path) else { return }
+        guard let file = recording ?? file, FileManager.default.fileExists(atPath: file.path) else { return }
         let id = song.id
         task = Task { [weak self] in
             let read = await Task.detached(priority: .utility) { NotesGridStore.read(file, duration: duration) }.value

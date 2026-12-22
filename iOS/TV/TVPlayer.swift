@@ -901,7 +901,9 @@ final class TVPlayer {
     /// With it, `--mock-key=2`, `--mock-tempo=0.9` and `--mock-loop=4-12` play the song with those changes, as if an
     /// iPhone had made them, `--mock-volumes=vocals:0,bass:1.3` plays the instruments at those volumes,
     /// `--mock-stems=separating` or `--mock-stems=failed` shows the instruments' status, and `--mock-lyrics` shows
-    /// made-up lyrics that scroll with the song. TVPlayer+Remote.swift has the flags of the Siri Remote's controls.
+    /// made-up lyrics that scroll with the song. `--mock-details=<file>` names the song at the path from a JSON file with
+    /// its title, artist, album, key and bpm, and shows the lyrics in it with their times once Lyrics is picked, or at once
+    /// with `--mock-lyrics`. `--mock-seek=84` starts the song at that second. TVPlayer+Remote.swift has the flags of the Siri Remote's controls.
     static let mock: String? = argument("--mock-now-playing")
 
     static func argument(_ name: String) -> String? {
@@ -952,6 +954,21 @@ final class TVPlayer {
         return true
     }
 
+    /// The file of `--mock-details`.
+    private struct MockDetails: Decodable {
+        struct Line: Decodable {
+            let time: TimeInterval
+            let text: String
+        }
+
+        let title: String
+        let artist: String
+        let album: String
+        let key: String?
+        let bpm: Double?
+        let lyrics: [Line]?
+    }
+
     private func startMock(_ path: String) {
         let file = path.isEmpty ? nil : URL(fileURLWithPath: path)
         let title = file?.deletingPathExtension().lastPathComponent ?? "Night Ferry"
@@ -959,10 +976,18 @@ final class TVPlayer {
                               duration: 0, ext: file?.pathExtension, key: file == nil ? MusicKey(tonic: 0, minor: false) : nil,
                               bpm: file == nil ? 96 : nil)
         cover = Self.argument("--mock-cover").flatMap { UIImage(contentsOfFile: $0) } ?? Self.mockCover()
+        if let data = Self.argument("--mock-details").flatMap({ FileManager.default.contents(atPath: $0) }),
+           let details = try? JSONDecoder().decode(MockDetails.self, from: data) {
+            song = TVHandoff.Song(entry: "mock", title: details.title, artist: details.artist, album: details.album, duration: 0,
+                                  ext: file?.pathExtension, key: details.key.flatMap(MusicKey.init), bpm: details.bpm)
+            if let lines = details.lyrics {
+                lyrics = TVHandoff.Lyrics(entry: "mock", lines: lines.map { LyricLine(time: $0.time, text: $0.text) })
+            }
+        }
         macName = "MacBook Pro"
         changes = Self.mockChanges
         speed = max(0.5, min(1.5, changes.speed))
-        if Self.argument("--mock-lyrics") != nil {
+        if Self.argument("--mock-lyrics") != nil, lyrics == nil {
             let words = ["Lanterns on the water", "Rope against the pier", "Every light behind us", "Fading as we steer", "",
                          "Hold the rail and listen", "Engines hum below", "Night ferry, carry me home"]
             lyrics = TVHandoff.Lyrics(entry: "mock", lines: words.enumerated().map { LyricLine(time: Double($0.offset) * 2.5, text: $0.element) })
@@ -984,6 +1009,8 @@ final class TVPlayer {
                 url = made
             }
             await self?.start(url)
+            if let time = Self.argument("--mock-seek").flatMap(Double.init) { self?.engine.seek(to: time) }
+            self?.runRemoteTest()
         }
     }
 

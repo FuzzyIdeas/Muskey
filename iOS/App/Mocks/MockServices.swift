@@ -223,7 +223,7 @@ enum MockServices {
         ] + more
     }()
 
-    static let lyrics: [LyricLine] = (MockCoverShelf.lyrics ?? [
+    static let lyrics: [LyricLine] = MockCoverShelf.details?.lyrics?.map { LyricLine(time: $0.time, text: $0.text) } ?? (MockCoverShelf.lyrics ?? [
         "Paper lanterns on the water", "Drifting where the river bends", "Every light a little promise",
         "Every promise someone sends", "Hold the line until the morning", "Hold the line until it ends",
         "Paper lanterns on the water", "Burning down to start again",
@@ -406,6 +406,13 @@ final class MockEngine: AudioEngine {
     /// drums on the beat and the vocals in phrases, and instruments played together add up as the powers of sounds that
     /// don't line up do.
     fileprivate static func meanSquare(of instruments: [Stem], at x: Double) -> Float {
+        // The recording that `--mock-covers` describes, in place of the made-up song.
+        if let loudness = MockCoverShelf.details?.loudness {
+            return instruments.reduce(0) { sum, stem in
+                guard let steps = loudness[stem.name], !steps.isEmpty else { return sum }
+                return sum + steps[min(steps.count - 1, max(0, Int(x * Double(steps.count))))]
+            }
+        }
         // Intro, verse, chorus, breakdown, outro.
         let part = switch x {
         case ..<0.06: 0
@@ -1072,6 +1079,7 @@ struct MockNotes: NotesTranscriber {
         } else {
             progress(1)
         }
+        if let stem, let notes = MockCoverShelf.notes(of: stem, in: range) { return notes }
         return (0 ..< 32).map { Note(pitch: 60 + [0, 2, 4, 5, 7, 9, 11, 12][$0 % 8], start: Double($0) * 0.5, duration: 0.45, velocity: 0.8) }
     }
 }

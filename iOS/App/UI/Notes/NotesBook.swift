@@ -166,10 +166,11 @@ final class NotesBook {
         if let songID, let stored = NotesGridStore.shared.grid(for: songID) {
             return apply(stored)
         }
-        if mock {
+        let recording = mock ? MockCoverShelf.recording : nil
+        if mock, recording == nil {
             return apply(MockNotesScore.grid(for: sheet.stem, duration: duration, bpm: taggedBPM ?? 96))
         }
-        guard let file, FileManager.default.fileExists(atPath: file.path) else {
+        guard let file = recording ?? file, FileManager.default.fileExists(atPath: file.path) else {
             chordsState = .notCopied
             return
         }

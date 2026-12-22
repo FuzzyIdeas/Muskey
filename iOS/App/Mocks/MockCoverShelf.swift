@@ -13,14 +13,51 @@ import Foundation
 ///     }
 ///
 /// An album can name the artist of each song in `artists`, in the order of `songs`, for a playlist of several artists.
+/// `playing` can also name a file beside `covers.json` in `details`, which describes a real recording of the song:
+/// its key, its tempo, its length, its lyrics with their times, and how loud each instrument is from the start of the
+/// song to its end, so that the waveform and the lyrics fit the recording. `recording` is the path of its audio file,
+/// whose chords are then read as in a real launch, and `notes` holds the notes of its instruments: pitch, start and
+/// length in seconds.
+///
+///     { "key": "Gm", "bpm": 86, "duration": 180, "lyrics": [{ "time": 23.4, "text": "First line" }],
+///       "loudness": { "Vocals": [0, 0.01], "Drums": [0.02, 0.03] },
+///       "recording": "/Users/alex/song.m4a", "notes": { "Guitar": [[55, 1.2, 0.4]] } }
+///
 /// Other keys of an album, such as its year or genre, are ignored. Without `playing`, the first song of the first
 /// album plays, with the built-in mock lyrics.
 enum MockCoverShelf {
+    struct Details: Decodable, Sendable {
+        struct Line: Decodable, Sendable {
+            let time: TimeInterval
+            let text: String
+        }
+
+        let key: String?
+        let bpm: Double?
+        let duration: TimeInterval?
+        let lyrics: [Line]?
+        /// The mean square of each instrument, by its name, at even steps through the song.
+        let loudness: [String: [Float]]?
+        let recording: String?
+        let notes: [String: [[Double]]]?
+    }
+
+    /// The audio file of the song that plays.
+    static let recording = details?.recording.map { URL(filePath: $0) }
+
+    /// The notes of an instrument in the song that plays, those that start within `range` when there is one.
+    static func notes(of stem: Stem, in range: ClosedRange<TimeInterval>?) -> [Note]? {
+        details?.notes?[stem.name]?.filter { $0.count == 3 && range?.contains($0[1]) != false }.map {
+            Note(pitch: Int($0[0]), start: $0[1], duration: $0[2], velocity: 0.8)
+        }
+    }
+
     private struct Shelf: Decodable, Sendable {
         struct Playing: Decodable, Sendable {
             let album: String?
             let song: String?
             let lyrics: [String]?
+            let details: String?
         }
 
         struct Album: Decodable, Sendable {
@@ -48,6 +85,12 @@ enum MockCoverShelf {
         return try? JSONDecoder().decode(Shelf.self, from: data)
     }()
 
+    /// The recording of the song that plays, when `covers.json` names a file with its details.
+    static let details: Details? = {
+        guard let folder, let name = shelf?.playing?.details, let data = try? Data(contentsOf: folder.appending(path: name)) else { return nil }
+        return try? JSONDecoder().decode(Details.self, from: data)
+    }()
+
     static var active: Bool { !albums.isEmpty }
 
     /// The songs of each album, in the order of `covers.json`. Every other album is on the iPhone and the rest on the
@@ -71,6 +114,11 @@ enum MockCoverShelf {
                                 title: title, artist: album.artists.flatMap { $0.indices.contains(offset) ? $0[offset] : nil } ?? album.artist, album: album.album, trackNumber: n,
                                 discNumber: 1, duration: 166 + Double(count * 37 % 140), size: 7_200_000, key: keys[count % keys.count],
                                 bpm: 72 + Double(count * 13 % 64))
+                if album.album == playingAlbum, title == shelf.playing?.song, let details {
+                    song.key = details.key ?? song.key
+                    song.bpm = details.bpm ?? song.bpm
+                    song.duration = details.duration ?? song.duration
+                }
                 if album.artists != nil { song.albumArtist = album.artist }
                 songs.append(song)
                 count += 1
@@ -83,7 +131,11 @@ enum MockCoverShelf {
     static let songs: [Song] = albums.flatMap { $0 }
 
     /// The song that the scenarios play: the one that `playing` names, or the first song of the first album.
+    /// `--mock-start-album=Oranges` starts with the first song of the album Oranges instead, so that a recording can show
+    /// a tap on the sleeve of the named song.
     static let playing: Song? = {
+        let other = ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--mock-start-album=") }?.dropFirst(19)
+        if let other, let song = songs.first(where: { $0.album == other }) { return song }
         let named = shelf?.playing.flatMap { playing in
             songs.first { ($0.album == playing.album || playing.album == nil) && $0.title == playing.song }
         }

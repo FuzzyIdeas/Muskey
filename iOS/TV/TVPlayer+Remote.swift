@@ -268,7 +268,7 @@ extension TVPlayer {
     /// `--test-remote=key+1@6,lock-key@8,next@12` does those Siri Remote actions that many seconds after the first song
     /// starts, for a test of the hand-over without a remote. The actions: `next`, `previous`, `shuffle`, `in-order`, `key+1`,
     /// `key-1`, `tempo+1`, `tempo-1`, `vocals`, `loop`, `lyrics`, `lock-key`, `lock-tempo`, `lock-instruments`.
-    private func runRemoteTest() {
+    func runRemoteTest() {
         #if DEBUG
             guard !Self.remoteTestStarted, let plan = Self.argument("--test-remote") else { return }
             Self.remoteTestStarted = true
@@ -333,7 +333,7 @@ extension TVPlayer {
             phoneQueue = queue
         }
         loopStart = Self.argument("--mock-loop-start").flatMap(Double.init)
-        if lyrics != nil { lyricsShown = true }
+        if lyrics != nil { lyricsShown = Self.argument("--mock-lyrics") != nil }
         if Self.argument("--mock-lyrics-lookup") == "loading" { lyricsShown = true; lyricsLookup = .loading }
         if Self.argument("--mock-lyrics-lookup") == "unavailable" { lyricsShown = true; lyricsLookup = .unavailable }
     }

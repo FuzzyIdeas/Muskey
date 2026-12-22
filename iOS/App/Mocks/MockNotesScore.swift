@@ -17,6 +17,7 @@ enum MockNotesScore {
     }
 
     static func notes(for stem: Stem, duration: Double, bpm: Double) -> [Note] {
+        if let real = MockCoverShelf.notes(of: stem, in: nil) { return real }
         let beat = 60 / bpm
         var notes: [Note] = []
         func add(_ pitch: Int, bar: Int, at place: Double, length: Double) {
