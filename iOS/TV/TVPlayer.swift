@@ -132,6 +132,8 @@ final class TVPlayer {
     /// The lines of the lyrics were moved with the Siri Remote, for the iPhone that drives the TV.
     @ObservationIgnored var onLyricsMove: ((TVHandoff.LyricsMove) -> Void)?
     @ObservationIgnored var lyricsTask: Task<Void, Never>?
+    /// A shift of the lyrics on its way to the Mac.
+    @ObservationIgnored var lyricsShare: Task<Void, Never>?
 
     /// Called after each change that the iPhone should hear about at once.
     @ObservationIgnored var onChange: (() -> Void)?

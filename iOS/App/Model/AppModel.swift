@@ -712,6 +712,7 @@ final class Library {
         let covers = await TagEdit.coverMarks(all)
         let albumArtist = await TagEdit.albumArtist(all)
         let session = await TagEdit.session(all)
+        let timing = await TagEdit.lyricsTiming(all)
         // What Analyze saved in the file, here or on a Mac, or what another app wrote.
         let analysis = await AnalysisTags.read(all)
         do {
@@ -747,7 +748,7 @@ final class Library {
                     contentHash: ContentHash.of(file), untagged: artist.isEmpty, albumFromFolder: !artist.isEmpty && album.isEmpty,
                     downloadedAlone: fromMuskey && track == 0, sourceLink: links.song, albumSourceLink: links.album, shelfMark: mark,
                     albumCover: covers.album ? true : nil, shelfCover: covers.shelf ? true : nil, albumPicture: covers.picture, session: session,
-                    albumArtist: artist.isEmpty ? nil : albumArtist)
+                    albumArtist: artist.isEmpty ? nil : albumArtist, lyricsTiming: timing)
             .with(analysis)
     }
 }
@@ -1890,14 +1891,19 @@ final class AppModel {
         set {
             foundLyrics = newValue
             refreshLyricsShift()
+            if lyricsMark != nil, let song = player.song { shareLyricsTiming(of: song) }
         }
     }
 
     private var shownLyrics: LyricsState = .none { didSet { if shownLyrics != oldValue { tvLyricsChanged() } } }
     /// The lyrics at the times that they came with.
     @ObservationIgnored private var foundLyrics: LyricsState = .none
-    /// The shift kept for the lyrics that show, nil when none was ever set.
-    private(set) var lyricsShiftKept: Double?
+    /// The timing of the lyrics that show, nil when none was ever set.
+    private(set) var lyricsTiming: LyricsTiming?
+    /// Names the times of the lyrics that show (`LyricsTiming.mark`), nil while there are none to move.
+    private(set) var lyricsMark: String?
+    /// The timings on their way into the files of songs, by song id.
+    @ObservationIgnored var lyricsTimingShares: [String: Task<Void, Never>] = [:]
     /// The chords over the lyrics of the song that plays, the Chords pill and the capo under them.
     let lyricsChords = LyricsChords()
     /// The key shift that Voice range detection suggests for the song that plays, if any.
@@ -2204,21 +2210,17 @@ final class AppModel {
         if player.song?.id == song.id { lyrics = timed }
     }
 
-    /// Moves the lines of the lyrics that show, and keeps the shift for the song.
-    func setLyricsShift(_ shift: Double) {
-        guard let song = player.song, case let .ready(lines, _, _) = foundLyrics else { return }
-        LyricsShift.keep(LyricsShift.clamped(shift), for: song.memoryKey, mark: LyricsShift.mark(of: lines))
-        refreshLyricsShift()
-    }
-
     func refreshLyricsShift() {
         guard case let .ready(lines, credit, estimated) = foundLyrics, let song = player.song else {
-            lyricsShiftKept = nil
+            lyricsTiming = nil
+            lyricsMark = nil
             shownLyrics = foundLyrics
             return
         }
-        lyricsShiftKept = LyricsShift.kept(for: song.memoryKey, mark: LyricsShift.mark(of: lines))
-        shownLyrics = .ready(lines: LyricsShift.moved(lines, by: lyricsShiftKept ?? 0), credit: credit, estimated: estimated)
+        let mark = LyricsShift.mark(of: lines)
+        lyricsMark = mark
+        lyricsTiming = timing(of: song, mark: mark)
+        shownLyrics = .ready(lines: LyricsShift.moved(lines, by: lyricsTiming?.shift ?? 0), credit: credit, estimated: estimated)
     }
 
     /// The lyrics line at the current time, and the next one.

@@ -138,14 +138,17 @@ extension AppModel {
             lines = ready
             estimated = guessed
         }
-        tvOutput.sendLyrics(TVHandoff.Lyrics(entry: entry, lines: lines, estimated: estimated, shift: lines.isEmpty ? nil : lyricsShiftKept))
+        tvOutput.sendLyrics(TVHandoff.Lyrics(entry: entry, lines: lines, estimated: estimated, shift: lines.isEmpty ? nil : lyricsTiming?.shift,
+                                             shiftAt: lines.isEmpty ? nil : lyricsTiming?.at))
     }
 
     /// The Siri Remote moved the lines of the lyrics: the iPhone keeps the shift too, and sends the lines moved.
     func tvMovedLyrics(_ move: TVHandoff.LyricsMove) {
         guard let song = player.song else { return }
-        LyricsShift.keep(LyricsShift.clamped(move.shift), for: song.memoryKey, mark: move.mark)
+        let timing = LyricsTiming(shift: LyricsShift.clamped(move.shift), mark: move.mark, at: move.at ?? Date().timeIntervalSince1970)
+        LyricsShift.keep(timing, for: song.memoryKey, pending: move.at == nil)
         refreshLyricsShift()
+        shareLyricsTiming(of: song, after: .seconds(1.5))
     }
 
     /// Next, Previous or Shuffle on the Siri Remote of the TV that plays the song. The TV restarts the song by itself

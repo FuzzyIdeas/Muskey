@@ -174,25 +174,56 @@ extension TVPlayer {
 
     func moveLyrics(by seconds: Double) { setLyricsShift(lyricsShift + seconds) }
 
-    /// Moves the lines, keeps the shift for the song, and tells the iPhone that drives the TV, which keeps it too.
+    /// Moves the lines, keeps the shift for the song, tells the iPhone that drives the TV, and has the Mac write it into
+    /// the song's file, where every device finds it.
     func setLyricsShift(_ value: Double) {
         guard let lyrics else { return }
         let shift = LyricsShift.clamped(value)
         guard shift != lyricsShift else { return }
-        LyricsShift.keep(shift, for: lyrics.entry, mark: lyrics.mark)
+        let timing = LyricsTiming(shift: shift, mark: lyrics.mark)
+        LyricsShift.keep(timing, for: lyrics.entry, pending: true)
         self.lyrics = lyrics.moved(to: shift)
-        onLyricsMove?(TVHandoff.LyricsMove(entry: lyrics.entry, shift: shift, mark: lyrics.mark))
+        onLyricsMove?(TVHandoff.LyricsMove(entry: lyrics.entry, shift: shift, mark: timing.mark, at: timing.at))
+        shareLyricsTiming(after: .seconds(1.5))
     }
 
-    /// Lyrics from the iPhone, with its shift, which the TV keeps. The iPhone gets the TV's when it has none for them.
-    func lyricsFromPhone(_ lyrics: TVHandoff.Lyrics) -> TVHandoff.Lyrics {
-        if let shift = lyrics.shift {
-            LyricsShift.keep(shift, for: lyrics.entry, mark: lyrics.mark)
-            return lyrics
+    /// The newer of the timing kept on the TV and the one in the song's tags.
+    private func lyricsTiming(of lyrics: TVHandoff.Lyrics) -> LyricsTiming? {
+        LyricsTiming.newest(LyricsShift.kept(for: lyrics.entry), library?.lyricsTiming(of: lyrics.entry), mark: lyrics.mark)
+    }
+
+    /// Sends the Mac a timing that the song's file doesn't have yet, once the presses rest. One that the Mac couldn't take
+    /// is sent when the song's lyrics show again.
+    private func shareLyricsTiming(after delay: Duration = .zero) {
+        guard let source, let entry = lyrics?.entry, LyricsShift.pending(for: entry) != nil else { return }
+        lyricsShare?.cancel()
+        lyricsShare = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self, let timing = LyricsShift.pending(for: entry),
+                  let route = await macs.route(for: source.mac, hint: source.base) else { return }
+            var request = URLRequest(url: route.base.appending(path: "api/lyrics/timing"))
+            request.httpMethod = "POST"
+            request.setValue(source.mac.key, forHTTPHeaderField: MacReach.keyHeader)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONEncoder().encode(["song": entry, "timing": timing.text])
+            guard let (_, response) = try? await URLSession.shared.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200 else { return }
+            LyricsShift.written(timing, for: entry)
         }
-        guard let kept = LyricsShift.kept(for: lyrics.entry, mark: lyrics.mark) else { return lyrics }
-        onLyricsMove?(TVHandoff.LyricsMove(entry: lyrics.entry, shift: kept, mark: lyrics.mark))
-        return lyrics.moved(to: kept)
+    }
+
+    /// Lyrics from the iPhone, with its shift, which the TV keeps. The iPhone gets the TV's when that one is newer.
+    func lyricsFromPhone(_ lyrics: TVHandoff.Lyrics) -> TVHandoff.Lyrics {
+        guard !lyrics.lines.isEmpty else { return lyrics }
+        let theirs = lyrics.shift.map { LyricsTiming(shift: $0, mark: lyrics.mark, at: lyrics.shiftAt ?? Date().timeIntervalSince1970) }
+        if let mine = lyricsTiming(of: lyrics), mine.at > theirs?.at ?? 0 {
+            guard mine.shift != theirs?.shift else { return lyrics }
+            onLyricsMove?(TVHandoff.LyricsMove(entry: lyrics.entry, shift: mine.shift, mark: mine.mark, at: mine.at))
+            return lyrics.moved(to: mine.shift)
+        }
+        // The same timing may still wait for the Mac.
+        if let theirs, theirs != LyricsShift.kept(for: lyrics.entry) { LyricsShift.keep(theirs, for: lyrics.entry, pending: false) }
+        return lyrics
     }
 
     /// A new song: its lyrics are looked up while the lyrics show, and a loop that was started stays with the song before.
@@ -226,7 +257,10 @@ extension TVPlayer {
             guard !Task.isCancelled, self.song?.entry == entry else { return }
             if let found {
                 // Lines from the iPhone arrived first.
-                if lyrics?.entry != entry { lyrics = found.moved(to: LyricsShift.kept(for: entry, mark: found.mark)) }
+                if lyrics?.entry != entry {
+                    lyrics = found.moved(to: lyricsTiming(of: found)?.shift)
+                    shareLyricsTiming()
+                }
                 lyricsLookup = nil
             } else if lyrics?.entry != entry {
                 lyricsLookup = .unavailable

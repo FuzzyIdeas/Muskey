@@ -3,8 +3,8 @@ import SwiftUI
 import UIKit
 
 /// The top row, always reserved: Songs on the left, which turns the page over (or closes the notes), and AirPlay beside
-/// it, or Output while a Mac's song plays, the title when the Song title setting puts it here or the activity pill, and
-/// Open in and Share on the right.
+/// it, or Output while a Mac's song plays, the title when the Song title setting puts it here, the timing of the lyrics
+/// or the activity pill, and Open in and Share on the right.
 struct TopRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.turnPage) private var turnPage
@@ -42,9 +42,7 @@ struct TopRow: View {
                 let busy = model.player.activity != nil
                 // The full screen lyrics hide the record and what is under it, so the title moves up here.
                 let shown = model.settings.songTitle == .top || full
-                SongTitle(ui: ui, place: .top)
-                    .opacity(shown && !busy ? 1 : 0)
-                    .accessibilityHidden(!shown || busy)
+                TopRowMiddle(ui: ui, titled: shown, busy: busy)
                 ActivityPill()
             }
             .frame(maxWidth: .infinity)

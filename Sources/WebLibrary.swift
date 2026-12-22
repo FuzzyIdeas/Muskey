@@ -78,6 +78,8 @@ actor WebLibrary {
         var albumPicture: String? = nil
         /// The artist that the album is listed under, which the iPhone groups by when the file names one.
         var albumArtist: String? = nil
+        /// How far the lines of the lyrics are moved (`LyricsTiming.text`), from the file's tags.
+        var lyricsTiming: String? = nil
     }
 
     struct Listing: Encodable, Sendable {
@@ -131,12 +133,15 @@ actor WebLibrary {
         /// The loudness and peak from the file's ReplayGain tags.
         var loudness: Double?
         var peak: Double?
+        /// How far the lines of the lyrics are moved (`LyricsTiming.text`).
+        var lyricsTiming: String?
         /// What the tags were read for, which `current` raises when a new tag is read: a file read before is read
         /// again in the background, and its old tags serve until then.
         var version: Int?
 
-        /// 2 reads the source links, 3 the album artist, 4 the key, tempo and ReplayGain that Analyze saves.
-        static let current = 4
+        /// 2 reads the source links, 3 the album artist, 4 the key, tempo and ReplayGain that Analyze saves,
+        /// 5 the timing of the lyrics.
+        static let current = 5
         var stale: Bool { (version ?? 1) < Self.current }
 
         /// 1 picks the octave that people tap along to from the whole song (`PerceivedTempo`), where Analyze before it
@@ -246,7 +251,7 @@ actor WebLibrary {
                 source: tag?.links?.song, albumSource: tag?.links?.album,
                 added: song.added == .distantPast ? nil : song.added.timeIntervalSince1970.rounded(), shelf: tag?.shelf?.rawValue,
                 albumCover: tag?.albumCover, shelfCover: tag?.shelfCover, albumPicture: tag?.albumPicture,
-                albumArtist: tag?.albumArtist
+                albumArtist: tag?.albumArtist, lyricsTiming: tag?.lyricsTiming
             ))
         }
         // The tags that the Mac's albums asked for may still be read, and the listens wait for them.
@@ -598,6 +603,7 @@ actor WebLibrary {
         tags.albumCover = marks.album ? true : nil
         tags.shelfCover = marks.shelf ? true : nil
         tags.albumPicture = marks.picture
+        tags.lyricsTiming = await TagEdit.lyricsTiming(metadata)
         // A key that Analyze saved, or that another app wrote, needs no listen.
         let analysis = await AnalysisTags.read(metadata)
         if let key = analysis.key {

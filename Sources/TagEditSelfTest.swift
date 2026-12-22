@@ -350,6 +350,16 @@ enum TagEditSelfTest {
                          "analysis: the libraries read them from an \(kind)")
             report.check(!(await AnalysisTags.write(AnalysisTags.Values(key: "Am", bpm: 120, loudness: -12), to: file)),
                          "analysis: values already in an \(kind) stay")
+            let timing = LyricsTiming(shift: -0.75, mark: "24/12/190", at: 1000)
+            report.check(await TagEdit.keep(timing, in: file), "lyrics timing: written into an \(kind)")
+            let timed = (try? await AVURLAsset(url: file).load(.metadata)) ?? []
+            report.check(LyricsTiming(text: await TagEdit.lyricsTiming(timed)) == timing, "lyrics timing: the libraries read it from an \(kind)")
+            _ = await TagEdit.keep(LyricsTiming(shift: 3, mark: timing.mark, at: 900), in: file)
+            var kept = try await TagEdit.read(file)
+            report.check(LyricsTiming(text: kept.lyricsTiming) == timing && kept.key == "F#m", "lyrics timing: an older one leaves an \(kind) as it is")
+            _ = await TagEdit.keep(LyricsTiming(shift: 0, mark: timing.mark, at: 1100), in: file)
+            kept = try await TagEdit.read(file)
+            report.check(LyricsTiming(text: kept.lyricsTiming)?.shift == 0, "lyrics timing: a reset replaces it in an \(kind)")
         }
 
         try await chapters(plain, root: root, outside: outside, report)

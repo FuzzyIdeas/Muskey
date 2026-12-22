@@ -119,27 +119,40 @@ final class PlayerRecordTests: PlayerFaceTestCase {
         XCTAssertTrue(element("title").label.contains("Paper Lanterns"))
     }
 
-    /// The clock under the lyrics opens Earlier and Later, which move the lines, and Reset timing puts them back.
-    func testTimingUnderTheLyricsMovesTheLines() {
+    /// The timing of the lyrics sits in the middle of the top row while they show: + and − move the lines, a tap on the
+    /// value puts them back, and the record takes the control away.
+    func testTimingInTheTopRowMovesTheLines() {
         launch()
+        XCTAssertFalse(element("lyricsTiming").exists)
         drag(element("record"), by: CGVector(dx: 0, dy: 200))
         XCTAssertTrue(element("lyrics").appears(within: 3))
-        let pill = element("lyricsTiming")
-        waitFor { pill.takesTouch }
-        pill.tap()
-        waitFor { self.element("lyricsLater").takesTouch }
-        if element("lyricsTimingReset").isEnabled { element("lyricsTimingReset").tap() }
+        let value = element("lyricsTiming")
+        waitFor { value.takesTouch }
+        if (value.value as? String) != "0 s" { value.tap() }
+        waitFor { (value.value as? String) == "0 s" }
         element("lyricsLater").tap()
         element("lyricsLater").tap()
-        waitFor { self.element("lyricsTimingValue").label == "+0.5 s" }
+        waitFor { (value.value as? String) == "+0.5 s" }
         element("lyricsEarlier").tap()
-        waitFor { self.element("lyricsTimingValue").label == "+0.25 s" }
-        element("lyricsTimingClose").tap()
-        waitFor { (pill.value as? String) == "+0.25 s" }
-        pill.tap()
-        waitFor { self.element("lyricsTimingReset").takesTouch }
-        element("lyricsTimingReset").tap()
-        waitFor { self.element("lyricsTimingValue").label == "0 s" }
+        waitFor { (value.value as? String) == "+0.25 s" }
+        value.tap()
+        waitFor { (value.value as? String) == "0 s" }
+        element("lyrics").swipeRight()
+        waitFor { !value.exists }
+    }
+
+    /// With the title in the top row, a clock beside it opens the timing in its place, and the title comes back once the
+    /// presses rest.
+    func testClockBesideTheTitleOpensTheTiming() {
+        launch("--title=top", "--scenario=lyrics")
+        XCTAssertTrue(element("lyrics").appears(within: 5))
+        let clock = element("lyricsTimingOpen")
+        waitFor { clock.takesTouch }
+        XCTAssertFalse(element("lyricsTiming").exists)
+        clock.tap()
+        XCTAssertTrue(element("lyricsTiming").appears(within: 3))
+        XCTAssertTrue(element("lyricsTiming").disappears(within: 9))
+        waitFor { clock.takesTouch }
     }
 
     /// The lyrics peek in while a finger slides the record down. A slow slide that stops short of the threshold lets them

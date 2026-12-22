@@ -1555,6 +1555,13 @@ final class MacLink: MacService {
         return try JSONDecoder().decode(PlaylistSyncList.self, from: data)
     }
 
+    // MARK: Lyrics timing
+
+    func keep(_ timing: LyricsTiming, of song: Song) async throws {
+        guard let id = song.macID, let mac = mac(id: id), let entry = libraryEntry(of: song, on: id, hash: nil) else { throw Failure.noMac }
+        try await post("/api/lyrics/timing", ["song": entry.id, "timing": timing.text], mac: mac)
+    }
+
     // MARK: Top shelf and hidden albums
 
     func exchangeShelves(_ marks: ShelfMarks) async throws -> ShelfMarks {

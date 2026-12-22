@@ -135,6 +135,7 @@ enum TagRekey {
             let old = pair.old, new = pair.new
             if old.memoryKey != new.memoryKey {
                 stores.memory?.rekey(from: old.memoryKey, to: new.memoryKey)
+                LyricsShift.rekey(from: old.memoryKey, to: new.memoryKey)
                 stores.voice?.rekey(from: old.memoryKey, to: new.memoryKey)
                 if let folder = stores.stems {
                     renameStems(from: old.memoryKey, to: new.memoryKey, in: folder)

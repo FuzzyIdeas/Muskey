@@ -78,6 +78,8 @@ struct Song: Identifiable, Hashable, Codable, Sendable {
     /// The artist that the song's album is listed under, when the file names one. A compilation or an album made from
     /// a playlist names one, and each of its songs names its own artist.
     var albumArtist: String? = nil
+    /// How far the lines of the lyrics are moved, as the file's tags keep it (`LyricsTiming.text`).
+    var lyricsTiming: String? = nil
 
     var isLocal: Bool {
         if case .local = source { return true }

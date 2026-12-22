@@ -40,6 +40,8 @@ final class LyricsStore {
         /// The file, as the name of its stems in the cache, or the player, as `app.` and its bundle ID.
         var file: String
         var seconds: Double
+        /// When it was set, in seconds since 1970, against the time in the file's tags. Nil for one kept before that.
+        var at: Double?
     }
 
     /// The times found by fitting lyrics onto the vocals of a song file, kept so the next play has them from its start.
@@ -99,13 +101,22 @@ final class LyricsStore {
         load()[id]?.shifts?.last { $0.key == key && $0.file == file }?.seconds ?? 0
     }
 
-    func setShift(_ seconds: Double, for id: String, key: String, file: String) {
+    func setShift(_ seconds: Double, for id: String, key: String, file: String, at: Double = Date().timeIntervalSince1970.rounded()) {
         update(id) { entry in
             var shifts = (entry.shifts ?? []).filter { $0.key != key || $0.file != file }
-            if seconds != 0 { shifts.append(Shift(key: key, file: file, seconds: seconds)) }
-            entry.shifts = shifts.isEmpty ? nil : Array(shifts.suffix(Self.perSong))
+            // A shift of 0 is kept too, so an older one in the file's tags doesn't come back after a reset.
+            shifts.append(Shift(key: key, file: file, seconds: seconds, at: at))
+            entry.shifts = Array(shifts.suffix(Self.perSong))
         }
     }
+
+    /// When the shift was set, 0 when none was or when that isn't known. Timings removed in Settings were removed for
+    /// the files' tags too, so the time of that counts as well.
+    func shiftTime(for id: String, key: String, file: String) -> Double {
+        max(load()[id]?.shifts?.last { $0.key == key && $0.file == file }?.at ?? 0, UserDefaults.standard.double(forKey: Self.removedKey))
+    }
+
+    private static let removedKey = "lyricsTimingsRemoved"
 
     /// Forgets the fit and the shift of one text on one file or player.
     func removeTiming(for id: String, key: String, file: String) {
@@ -168,10 +179,11 @@ final class LyricsStore {
     }
 
     /// The songs that have a fit or a shift kept (Settings > Lyrics > Saved timings).
-    var timedSongs: Int { load().values.count { $0.fits?.isEmpty == false || $0.shifts?.isEmpty == false } }
+    var timedSongs: Int { load().values.count { $0.fits?.isEmpty == false || $0.shifts?.contains { $0.seconds != 0 } == true } }
 
     /// Forgets every fit and every shift.
     func removeTimings() {
+        UserDefaults.standard.set(Date().timeIntervalSince1970.rounded(), forKey: Self.removedKey)
         var entries = load()
         for (id, var entry) in entries {
             entry.fits = nil

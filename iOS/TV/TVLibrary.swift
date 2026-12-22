@@ -402,6 +402,11 @@ final class TVLibrary: CoverSupply, CoverSources {
         return entries[song.id]?.id
     }
 
+    /// The timing of the lyrics in the tags of the Mac's song with this id.
+    func lyricsTiming(of entry: String) -> LyricsTiming? {
+        LyricsTiming(text: entries.values.first { $0.id == entry }?.lyricsTiming)
+    }
+
     /// The song as the TV's player takes it, with the Mac's id of the song.
     func handoff(_ song: Song) -> TVHandoff.Song? {
         if song.macID == TVMockLibrary.macID { return TVMockLibrary.handoff(song) }

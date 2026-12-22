@@ -1,30 +1,49 @@
 import Foundation
 
-/// How far the lines of a song's lyrics are moved, in seconds: later above 0 and earlier below it. Each device keeps
-/// the shift of every song that it was set on, and the iPhone and the TV that it drives give each other theirs.
+/// The shifts of lyrics that this device keeps (`LyricsTiming`), by song, until the song's file has them in its tags,
+/// and for songs whose file can't keep one.
 enum LyricsShift {
     /// How far one press moves the lines.
     static let step = 0.25
-    static let limit = 30.0
-    private static let storeKey = "lyricsShifts"
+    static let limit = 60.0
+    private static let storeKey = "lyricsTimings"
 
-    /// Names the times that a shift belongs to. The same song can get lyrics with other times later, from another
-    /// source or timed by ear, and the shift of the old times would be wrong for them.
     static func mark(of lines: [LyricLine], shift: Double = 0) -> String {
-        guard let first = lines.first, let last = lines.last else { return "" }
-        return "\(lines.count)/\(Int((first.time - shift).rounded()))/\(Int((last.time - shift).rounded()))"
+        LyricsTiming.mark(of: lines.map { ($0.time, $0.text) }, shift: shift)
     }
 
-    /// The shift kept for a song's lyrics, 0 after it was reset, and nil when none was ever set.
-    static func kept(for song: String, mark: String, in defaults: UserDefaults = .standard) -> Double? {
-        guard let entry = defaults.dictionary(forKey: storeKey)?[song] as? [String: Any], entry["mark"] as? String == mark else { return nil }
-        return entry["shift"] as? Double
+    /// The timing kept for a song, 0 after it was reset, and nil when none was ever set.
+    static func kept(for song: String, in defaults: UserDefaults = .standard) -> LyricsTiming? {
+        LyricsTiming(text: entry(song, defaults)?["timing"] as? String)
     }
 
-    static func keep(_ shift: Double, for song: String, mark: String, in defaults: UserDefaults = .standard) {
+    /// Keeps a timing. `pending` says that the song's file doesn't have it yet.
+    static func keep(_ timing: LyricsTiming, for song: String, pending: Bool, in defaults: UserDefaults = .standard) {
         var all = defaults.dictionary(forKey: storeKey) ?? [:]
-        all[song] = ["mark": mark, "shift": shift]
+        all[song] = ["timing": timing.text, "pending": pending] as [String: Any]
         defaults.set(all, forKey: storeKey)
+    }
+
+    /// The timing that still has to be written into the song's file, as after its Mac was away.
+    static func pending(for song: String, in defaults: UserDefaults = .standard) -> LyricsTiming? {
+        entry(song, defaults)?["pending"] as? Bool == true ? kept(for: song, in: defaults) : nil
+    }
+
+    /// The song's file has this timing. One that was set since is still pending.
+    static func written(_ timing: LyricsTiming, for song: String, in defaults: UserDefaults = .standard) {
+        if kept(for: song, in: defaults) == timing { keep(timing, for: song, pending: false, in: defaults) }
+    }
+
+    /// An edit of the song's tags gave it another key.
+    static func rekey(from old: String, to new: String, in defaults: UserDefaults = .standard) {
+        var all = defaults.dictionary(forKey: storeKey) ?? [:]
+        guard old != new, let entry = all.removeValue(forKey: old) else { return }
+        all[new] = entry
+        defaults.set(all, forKey: storeKey)
+    }
+
+    private static func entry(_ song: String, _ defaults: UserDefaults) -> [String: Any]? {
+        defaults.dictionary(forKey: storeKey)?[song] as? [String: Any]
     }
 
     static func clamped(_ shift: Double) -> Double {

@@ -78,6 +78,8 @@ enum TagEdit {
         /// ReplayGain's gain and sample peak of the song, as written: `-6.20 dB` and `0.988553`.
         var trackGain: String?
         var trackPeak: String?
+        /// How far the lines of the lyrics are moved (`LyricsTiming.text`).
+        var lyricsTiming: String?
         var hasCover = false
         /// In seconds, or 0 when it couldn't be read.
         var duration: Double = 0
@@ -123,12 +125,14 @@ enum TagEdit {
         /// ReplayGain's gain and peak (`Tags.trackGain`), or "" to remove them.
         var trackGain: String?
         var trackPeak: String?
+        /// The timing of the lyrics (`Tags.lyricsTiming`), or "" to remove it.
+        var lyricsTiming: String?
         var cover: Data?
 
         init(title: String? = nil, artist: String? = nil, albumArtist: String? = nil, album: String? = nil, track: Int? = nil, trackCount: Int? = nil,
              disc: Int? = nil, discCount: Int? = nil, year: String? = nil, genre: String? = nil, link: String? = nil, albumLink: String? = nil,
              shelf: String? = nil, session: String? = nil, albumCover: Bool? = nil, shelfCover: Bool? = nil, albumPicture: Data? = nil, key: String? = nil,
-             bpm: Int? = nil, trackGain: String? = nil, trackPeak: String? = nil, cover: Data? = nil)
+             bpm: Int? = nil, trackGain: String? = nil, trackPeak: String? = nil, lyricsTiming: String? = nil, cover: Data? = nil)
         {
             self.title = title
             self.artist = artist
@@ -151,6 +155,7 @@ enum TagEdit {
             self.bpm = bpm
             self.trackGain = trackGain
             self.trackPeak = trackPeak
+            self.lyricsTiming = lyricsTiming
             self.cover = cover
         }
 
@@ -197,6 +202,7 @@ enum TagEdit {
                 || shelfCover.map { $0 != (tags.shelfCover == true) } == true
                 || albumPicture.map { !$0.isEmpty || tags.albumPicture != nil } == true
                 || text(key, tags.key) || number(bpm, tags.bpm) || text(trackGain, tags.trackGain) || text(trackPeak, tags.trackPeak)
+                || text(lyricsTiming, tags.lyricsTiming)
         }
 
         /// The tags after this change, without the cover and the duration.
@@ -225,6 +231,7 @@ enum TagEdit {
             result.bpm = number(bpm, tags.bpm)
             result.trackGain = text(trackGain, tags.trackGain)
             result.trackPeak = text(trackPeak, tags.trackPeak)
+            result.lyricsTiming = text(lyricsTiming, tags.lyricsTiming)
             if let cover { result.hasCover = !cover.isEmpty }
             return result
         }
@@ -254,6 +261,7 @@ enum TagEdit {
             if bpm != nil { back.bpm = tags.bpm ?? 0 }
             if trackGain != nil { back.trackGain = tags.trackGain ?? "" }
             if trackPeak != nil { back.trackPeak = tags.trackPeak ?? "" }
+            if lyricsTiming != nil { back.lyricsTiming = tags.lyricsTiming ?? "" }
             if cover != nil { back.cover = oldCover ?? Data() }
             return back
         }
@@ -371,6 +379,7 @@ enum TagEdit {
             case "itlk/\(albumLinkKey)": tags.albumLink = await text(item) ?? tags.albumLink
             case "itlk/\(shelfKey)": tags.shelf = AlbumShelfMark(text: await text(item)) ?? tags.shelf
             case "itlk/\(sessionKey)": tags.session = await text(item) ?? tags.session
+            case "itlk/\(lyricsTimingKey)": tags.lyricsTiming = await text(item) ?? tags.lyricsTiming
             case "itlk/\(albumCoverKey)": tags.albumCover = true
             case "itlk/\(shelfCoverKey)": tags.shelfCover = true
             case "itlk/\(albumPictureKey)": tags.albumPicture = await picture(item).flatMap(pictureName) ?? tags.albumPicture
@@ -378,6 +387,7 @@ enum TagEdit {
                 let name = await userTextName(item)
                 if name == shelfKey { tags.shelf = AlbumShelfMark(text: await text(item)) ?? tags.shelf }
                 if name == sessionKey { tags.session = await text(item) ?? tags.session }
+                if name == lyricsTimingKey { tags.lyricsTiming = await text(item) ?? tags.lyricsTiming }
                 if name == albumCoverKey { tags.albumCover = true }
                 if name == shelfCoverKey { tags.shelfCover = true }
                 if name == albumPictureKey { tags.albumPicture = await picture(item).flatMap(pictureName) ?? tags.albumPicture }
@@ -490,6 +500,8 @@ enum TagEdit {
 
     /// The freeform key of the session that a song is a track of (`Tags.session`), next to the links.
     static let sessionKey = "com.lowtechguys.Muskey.session"
+    /// The freeform key of the timing of the lyrics (`Tags.lyricsTiming`), next to the links.
+    static let lyricsTimingKey = "com.lowtechguys.Muskey.lyrics-timing"
     /// The freeform key of the mark on the song whose cover its album shows (`Tags.albumCover`). It holds `1`.
     static let albumCoverKey = "com.lowtechguys.Muskey.album-cover"
 
@@ -531,6 +543,26 @@ enum TagEdit {
             if let text = try? await item.load(.stringValue), !clean(text).isEmpty { return clean(text) }
         }
         return nil
+    }
+
+    /// The timing of the lyrics among a file's metadata items, as the library reads it.
+    static func lyricsTiming(_ items: [AVMetadataItem]) async -> String? {
+        for item in items where await freeformName(item) == lyricsTimingKey {
+            if let text = try? await item.load(.stringValue), LyricsTiming(text: text) != nil { return text }
+        }
+        return nil
+    }
+
+    /// Writes the timing of the lyrics into the tags of the file at `url`, in place and without an undo step, unless
+    /// the file has a newer one. False when it can't be written.
+    static func keep(_ timing: LyricsTiming, in url: URL) async -> Bool {
+        guard writable.contains(url.pathExtension.lowercased()), let tags = try? await read(url), tags.editable else { return false }
+        let old = LyricsTiming(text: tags.lyricsTiming)
+        if let old, old.at >= timing.at { return true }
+        // A reset of lines that the file never moved leaves nothing to write.
+        if old == nil, timing.shift == 0 { return true }
+        let result = await apply([Edit(url: url, change: Change(lyricsTiming: timing.text))], move: false, undoable: false)
+        return result.failed.isEmpty
     }
 
     /// The formats that keep the mark of `shelfKey`: a freeform atom in an M4A, and a TXXX frame named the same in an
@@ -1064,6 +1096,7 @@ enum TagWriter {
         }
         freeform(change.shelfCover.map { $0 ? "1" : "" }, TagEdit.shelfCoverKey)
         freeform(change.albumPicture?.base64EncodedString(), TagEdit.albumPictureKey)
+        freeform(change.lyricsTiming, TagEdit.lyricsTimingKey)
         freeform(change.key, TagEdit.initialKeyKey)
         freeform(change.trackGain, TagEdit.trackGainKey)
         freeform(change.trackPeak, TagEdit.trackPeakKey)

@@ -130,7 +130,8 @@ enum ID3Tag {
         }
         // The mark of Singles or Live, and the picture that the album or the shelf shows, the same way.
         for (value, key) in [(change.shelfCover.map { $0 ? "1" : "" }, TagEdit.shelfCoverKey),
-                             (change.albumPicture?.base64EncodedString(), TagEdit.albumPictureKey)] {
+                             (change.albumPicture?.base64EncodedString(), TagEdit.albumPictureKey),
+                             (change.lyricsTiming, TagEdit.lyricsTimingKey)] {
             guard let value, !value.isEmpty else { continue }
             added.append(Frame(id: "TXXX", flags: [0, 0], body: [0] + Array(key.utf8) + [0] + Array(value.utf8)))
         }
@@ -165,6 +166,7 @@ enum ID3Tag {
                 && !(change.albumCover != nil && name == TagEdit.albumCoverKey)
                 && !(change.shelfCover != nil && name == TagEdit.shelfCoverKey)
                 && !(change.albumPicture != nil && name == TagEdit.albumPictureKey)
+                && !(change.lyricsTiming != nil && name == TagEdit.lyricsTimingKey)
                 && !droppedNames.contains(name?.lowercased() ?? "")
         } + added
         let tag = build(major: major, frames: frames, room: parsed?.room)

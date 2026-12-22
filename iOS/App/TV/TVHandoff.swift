@@ -85,6 +85,8 @@ enum TVHandoff {
         var estimated = false
         /// How far `lines` were moved from the times that the lyrics came with. Nil when no shift was ever set.
         var shift: Double?
+        /// When the shift was set, in seconds since 1970. Missing from an older iPhone.
+        var shiftAt: Double?
     }
 
     /// The Siri Remote moved the lines of a song's lyrics (`LyricsShift`).
@@ -93,6 +95,8 @@ enum TVHandoff {
         var shift: Double
         /// The times that the shift belongs to.
         var mark: String
+        /// When it was set. Such a TV also has the Mac keep the shift. Missing from an older TV, which doesn't.
+        var at: Double?
     }
 
     /// What plays differently from the song as it is: the key, the tempo, the region loop and the volume of each

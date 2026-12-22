@@ -82,6 +82,9 @@ targets:
       # The top shelf and the hidden albums that the Mac shares, as /api/shelves answers them.
       - path: ../Shared/ShelfMarks.swift
         group: Mac
+      # How far the lines of a song's lyrics are moved, as the song's tags keep it for every device.
+      - path: ../Shared/LyricsTiming.swift
+        group: Mac
       # The link that a song was downloaded from, kept in its file, and the links of the pages to other sites.
       - path: ../Sources/SourceLinks.swift
         group: Mac
@@ -423,6 +426,9 @@ targets:
         group: TV/Shared
       # The top shelf and the hidden albums that the Mac shares, which the TV reads and changes.
       - path: ../Shared/ShelfMarks.swift
+        group: TV/Shared
+      # How far the lines of a song's lyrics are moved, as the song's tags keep it for every device.
+      - path: ../Shared/LyricsTiming.swift
         group: TV/Shared
       # The library of the paired Mac as the iPhone shows it: its songs, albums, orders and covers.
       - path: App/Model/Song.swift

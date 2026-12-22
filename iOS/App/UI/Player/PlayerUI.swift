@@ -71,6 +71,8 @@ final class PlayerUI {
     var pinch: CGFloat = 1
     /// When a pinch last moved, so that the ring and the swipe on the lyrics ignore the fingers of a pinch.
     @ObservationIgnored var lastPinch: Date?
+    /// How many views show the lyrics now: the disc, the full screen, the rail or the songs card.
+    var lyricsViews = 0
     /// The line of the lyrics at the height where they keep the current line, kept up to date while they scroll. The
     /// zoom between the disc and the full screen is anchored on it.
     @ObservationIgnored var lyricsLine: Int?

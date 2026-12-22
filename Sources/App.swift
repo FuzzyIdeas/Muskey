@@ -4345,6 +4345,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.lyricsTimingsRemoved()
             }
         }
+        NotificationCenter.default.addObserver(forName: TagEditMac.changed, object: nil, queue: .main) { [weak self] note in
+            guard let done = note.object as? [TagEdit.Done] else { return }
+            MainActor.assumeIsolated { self?.lyricsTimingEdited(done) }
+        }
         // Songs from other apps are checked and fitted as Settings allows, and never without both models.
         lyricsSync.canFit = { [weak self] in
             guard let self else { return false }
@@ -11303,6 +11307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 model.lyricsTimingKept = true
                 log(String(format: "lyrics: their times moved by %+.2f s, kept from an earlier play", shift))
             }
+            if file != nil { readLyricsTiming(of: lyrics, song: song) }
             if let kept = lyricsStore.fit(for: song, key: key, file: source) {
                 model.lyricsTimingKept = true
                 // A fit kept before the limit for an offset went up reads as right below it.
@@ -11355,6 +11360,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lyricsMoved = false
     /// Lyrics with times at their own times, which the Fix timing pill moves and puts back.
     private var lyricsOriginal: Lyrics?
+    /// The shifts on their way into the tags of files, by the file's path.
+    private var lyricsTimingWrites: [String: Task<Void, Never>] = [:]
     /// The Fix timing pill was clicked: the fit shows its progress, and the offset it finds moves the lines at once.
     /// A check that started by itself only turns the pill red.
     private var lyricsFixManual = false
@@ -11410,17 +11417,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Shows lyrics with times moved by `seconds`, 0 for their own times, and keeps that for the next play of the
     /// song in the same file or app.
     private func setLyricsShift(_ seconds: Double) {
+        guard let timing = showLyricsShift(seconds) else { return }
+        writeLyricsTiming(timing)
+    }
+
+    /// Shows the lines moved and keeps the shift in the store, as set at `at`. Gives what the file's tags keep of it.
+    @discardableResult
+    private func showLyricsShift(_ seconds: Double, at: Double = Date().timeIntervalSince1970) -> LyricsTiming? {
         guard let song = lyricsSong, let original = lyricsOriginal, let source = lyricsFile ?? lyricsApp, case let .found(shown) = model.lyrics,
-              shown.timing == .synced else { return }
+              shown.timing == .synced else { return nil }
         // Hundredths keep the arrows from adding up to 0.49999 and showing -0.0.
         let seconds = min(max((seconds * 100).rounded() / 100, -60), 60)
         model.lyrics = .found(seconds == 0 ? original : original.moved(by: seconds))
         lyricsMoved = seconds != 0
         model.lyricsShift = seconds
-        lyricsStore.setShift(seconds, for: song, key: LyricsFit.key(original), file: source)
+        let timing = LyricsTiming(shift: seconds, mark: Self.timingMark(original), at: at)
+        lyricsStore.setShift(seconds, for: song, key: LyricsFit.key(original), file: source, at: timing.at)
         model.lyricsTimingKept = seconds != 0 || lyricsStore.fit(for: song, key: LyricsFit.key(original), file: source) != nil
         updateLyricLine()
         log(seconds == 0 ? "lyrics: back at their own times" : String(format: "lyrics: their times moved by %+.2f s", seconds))
+        return timing
+    }
+
+    private static func timingMark(_ lyrics: Lyrics) -> String { LyricsTiming.mark(of: lyrics.lines.map { ($0.time, $0.text) }) }
+
+    /// Writes the shift into the tags of the song's file, for the iPhones, iPads and Apple TVs that play it, once the
+    /// arrows rest. Only for songs of the music folders, the ones that other devices get.
+    private func writeLyricsTiming(_ timing: LyricsTiming) {
+        guard playsInFilePlayer, let path = filePlayer.current.map({ realPath($0.path) }),
+              prefs.remoteFolders.contains(where: { path.hasPrefix(realPath($0) + "/") }) else { return }
+        lyricsTimingWrites[path]?.cancel()
+        lyricsTimingWrites[path] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            self?.lyricsTimingWrites[path] = nil
+            if await !TagEdit.keep(timing, in: URL(fileURLWithPath: path)) { self?.log("lyrics: the shift can't be kept in the file's tags") }
+        }
+    }
+
+    /// Reads the shift from the tags of the song's file, which another device may have set.
+    private func readLyricsTiming(of lyrics: Lyrics, song: String) {
+        guard let path = filePlayer.current?.path else { return }
+        Task { @MainActor [weak self] in
+            let items = (try? await AVURLAsset(url: URL(fileURLWithPath: path)).load(.metadata)) ?? []
+            let timing = LyricsTiming(text: await TagEdit.lyricsTiming(items))
+            guard let self, lyricsSong == song, lyricsOriginal == lyrics else { return }
+            if let timing { return takeLyricsTiming(timing) }
+            // A shift that was set before the tags kept it, or whose write was cut off.
+            if model.lyricsShift != 0 { writeLyricsTiming(LyricsTiming(shift: model.lyricsShift, mark: Self.timingMark(lyrics))) }
+        }
+    }
+
+    /// Shows the lines moved by the shift of the file's tags, when it belongs to these lyrics and is newer than the one
+    /// kept here.
+    private func takeLyricsTiming(_ timing: LyricsTiming) {
+        guard let song = lyricsSong, let original = lyricsOriginal, let source = lyricsFile, timing.fits(Self.timingMark(original)),
+              timing.at > lyricsStore.shiftTime(for: song, key: LyricsFit.key(original), file: source), timing.shift != model.lyricsShift
+        else { return }
+        showLyricsShift(timing.shift, at: timing.at)
+    }
+
+    /// The tags of the song that plays were edited, maybe by an iPhone that moved the lines of its lyrics.
+    private func lyricsTimingEdited(_ done: [TagEdit.Done]) {
+        guard playsInFilePlayer, let path = filePlayer.current.map({ realPath($0.path) }) else { return }
+        for change in done where change.before.lyricsTiming != change.after.lyricsTiming && TagEdit.samePath(change.to.path, path) {
+            if let timing = LyricsTiming(text: change.after.lyricsTiming) { takeLyricsTiming(timing) }
+        }
     }
 
     /// The ✕ of the Fix timing pill: forgets the fit and the shift kept for the song in this file or app, and shows
@@ -11428,6 +11490,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func forgetLyricsTiming() {
         guard let song = lyricsSong, let original = lyricsOriginal, let source = lyricsFile ?? lyricsApp else { return }
         lyricsStore.removeTiming(for: song, key: LyricsFit.key(original), file: source)
+        if lyricsFile != nil {
+            let reset = LyricsTiming(shift: 0, mark: Self.timingMark(original))
+            lyricsStore.setShift(0, for: song, key: LyricsFit.key(original), file: source, at: reset.at)
+            writeLyricsTiming(reset)
+        }
         log("lyrics: the saved timing was removed")
         lyricsTimingsRemoved()
     }

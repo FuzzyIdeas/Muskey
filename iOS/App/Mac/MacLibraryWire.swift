@@ -54,6 +54,8 @@ extension MacWire {
         var albumPicture: String?
         /// The artist that the album is listed under, when the file names one. An older Mac doesn't send it.
         var albumArtist: String?
+        /// How far the lines of the lyrics are moved (`LyricsTiming.text`). An older Mac doesn't send it.
+        var lyricsTiming: String?
 
         /// The song as the songs face lists it. Songs without tags are grouped under their folder's name.
         func song(macID: String) -> Song {
@@ -65,7 +67,7 @@ extension MacWire {
                         sourceLink: SourceLinks.clean(source), albumSourceLink: SourceLinks.clean(albumSource),
                         added: added.map(Date.init(timeIntervalSince1970:)), shelfMark: AlbumShelfMark(text: shelf),
                         albumCover: albumCover, shelfCover: shelfCover, albumPicture: albumPicture,
-                        albumArtist: artist == nil ? nil : albumArtist)
+                        albumArtist: artist == nil ? nil : albumArtist, lyricsTiming: lyricsTiming)
         }
     }
 }

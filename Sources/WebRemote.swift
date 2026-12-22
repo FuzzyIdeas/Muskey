@@ -950,6 +950,15 @@ struct WebNotes: Encodable {
             let answer = await Self.lyricsFinder.lookup(title: title, artist: request.query["artist"] ?? "", album: request.query["album"],
                                                         duration: request.query["duration"].flatMap(Double.init))
             return json(WebLyrics(answer))
+        case "api/lyrics" where request.method == "POST" && parts.count == 3 && parts[2] == "timing":
+            // `{song, timing}`: how far a device moved the lines of a song's lyrics (`LyricsTiming.text`), which the Mac keeps
+            // in the tags of the song's file for every device, unless the file has a newer one.
+            guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let song = body["song"],
+                  let timing = LyricsTiming(text: body["timing"])
+            else { return .text("Unreadable request", status: 400) }
+            guard let path = await shared.file(of: song) else { return .text("No such song", status: 404) }
+            guard await TagEdit.keep(timing, in: URL(fileURLWithPath: path)) else { return .text("The timing can't be kept in this file", status: 409) }
+            return json(["kept": true])
         case "api/notes", "api/lyrics", "api/instruments":
             // The iPhone app has the Mac transcribe an instrument of a song, find the lines of its lyrics in the vocals,
             // or write the lyrics that Whisper hears in the vocals (`"write": true`, for a song that no lyrics source
@@ -2133,6 +2142,7 @@ struct WebNotes: Encodable {
         out.genre = change.genre ?? base.genre
         out.link = change.link ?? base.link
         out.shelf = change.shelf ?? base.shelf
+        out.lyricsTiming = change.lyricsTiming ?? base.lyricsTiming
         out.albumCover = change.albumCover ?? base.albumCover
         out.shelfCover = change.shelfCover ?? base.shelfCover
         out.albumPicture = change.albumPicture ?? base.albumPicture
