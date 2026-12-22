@@ -1884,7 +1884,20 @@ final class AppModel {
     /// The last random album that a scratch picked (ScratchZone.swift).
     var randomPick: RandomPick?
     var dockOpen = false
-    var lyrics: LyricsState = .none { didSet { if lyrics != oldValue { tvLyricsChanged() } } }
+    /// The lyrics of the song that plays, with their lines moved by the shift that was set for them.
+    var lyrics: LyricsState {
+        get { shownLyrics }
+        set {
+            foundLyrics = newValue
+            refreshLyricsShift()
+        }
+    }
+
+    private var shownLyrics: LyricsState = .none { didSet { if shownLyrics != oldValue { tvLyricsChanged() } } }
+    /// The lyrics at the times that they came with.
+    @ObservationIgnored private var foundLyrics: LyricsState = .none
+    /// The shift kept for the lyrics that show, nil when none was ever set.
+    private(set) var lyricsShiftKept: Double?
     /// The chords over the lyrics of the song that plays, the Chords pill and the capo under them.
     let lyricsChords = LyricsChords()
     /// The key shift that Voice range detection suggests for the song that plays, if any.
@@ -2189,6 +2202,23 @@ final class AppModel {
         background.end(job)
         guard let timed else { return }
         if player.song?.id == song.id { lyrics = timed }
+    }
+
+    /// Moves the lines of the lyrics that show, and keeps the shift for the song.
+    func setLyricsShift(_ shift: Double) {
+        guard let song = player.song, case let .ready(lines, _, _) = foundLyrics else { return }
+        LyricsShift.keep(LyricsShift.clamped(shift), for: song.memoryKey, mark: LyricsShift.mark(of: lines))
+        refreshLyricsShift()
+    }
+
+    func refreshLyricsShift() {
+        guard case let .ready(lines, credit, estimated) = foundLyrics, let song = player.song else {
+            lyricsShiftKept = nil
+            shownLyrics = foundLyrics
+            return
+        }
+        lyricsShiftKept = LyricsShift.kept(for: song.memoryKey, mark: LyricsShift.mark(of: lines))
+        shownLyrics = .ready(lines: LyricsShift.moved(lines, by: lyricsShiftKept ?? 0), credit: credit, estimated: estimated)
     }
 
     /// The lyrics line at the current time, and the next one.

@@ -17,6 +17,7 @@ struct TVControlStrip: View {
             case nil: controls.transition(.opacity)
             case .key: TVKeyRow(remote: remote, focus: focus).transition(.opacity)
             case .tempo: tempoRow.transition(.opacity)
+            case .timing: timingRow.transition(.opacity)
             case .instruments: instrumentsRow.transition(.opacity)
             }
         }
@@ -50,6 +51,12 @@ struct TVControlStrip: View {
             if !recording {
                 control(.lyrics, "Lyrics", action: player.toggleLyrics) {
                     RoundGlyph(systemImage: "quote.bubble", lit: player.lyricsShown)
+                }
+                // A click up or down moves the lines a quarter of a second later or earlier here too.
+                if player.showsLyrics {
+                    control(.timing, "Timing", plate: .rounded(30), inset: -4, action: { open(.timing) }) {
+                        TVTimingFace(shift: player.lyricsShift)
+                    }
                 }
                 control(.vocals, "Vocals", action: player.toggleVocals) {
                     VocalsFace(off: player.vocalsOff, lit: player.vocalsOff && !player.instrumentsWaiting && !player.stemsFailed,
@@ -127,6 +134,26 @@ struct TVControlStrip: View {
         .disabled(disabled)
     }
 
+    // MARK: Timing
+
+    /// The seconds that the lyrics are moved by, between Earlier and Later. A click on a changed timing sets the lines back
+    /// to their own times.
+    private var timingRow: some View {
+        let shift = player.lyricsShift
+        return HStack(spacing: 34) {
+            SectionLabel(text: "Timing").magnified()
+            control(.earlier, "Earlier", action: { player.moveLyrics(by: -LyricsShift.step) }) {
+                SingGlyph(systemImage: "minus", enabled: shift > -LyricsShift.limit)
+            }
+            control(.timingValue, shift != 0 ? "Reset timing" : "Timing", plate: .rounded(30), action: { player.setLyricsShift(0) }) {
+                TVTimingFace(shift: shift)
+            }
+            control(.later, "Later", action: { player.moveLyrics(by: LyricsShift.step) }) {
+                SingGlyph(systemImage: "plus", enabled: shift < LyricsShift.limit)
+            }
+        }
+    }
+
     // MARK: Instruments
 
     /// The iPhone's instrument circles: a click mutes or plays one, and a click or a swipe up or down changes its volume.
@@ -165,6 +192,22 @@ struct TVControlStrip: View {
                          action: @escaping () -> Void, @ViewBuilder face: () -> some View) -> some View {
         TVControl(caption: caption, plate: plate, inset: inset, action: action, face: face)
             .focused(focus, equals: target)
+    }
+}
+
+/// The seconds that the lyrics are moved by, with arrows above and below them while the control is focused.
+private struct TVTimingFace: View {
+    let shift: Double
+
+    var body: some View {
+        Text(LyricsShift.label(shift))
+            .font(Theme.font(17, .heavy))
+            .monospacedDigit()
+            .foregroundStyle(shift == 0 ? Theme.muted : Theme.ink)
+            .contentTransition(.numericText(value: shift))
+            .frame(width: 84, height: 48)
+            .modifier(TVStepArrows(atTop: shift >= LyricsShift.limit, atBottom: shift <= -LyricsShift.limit))
+            .animation(.snappy(duration: 0.2), value: shift)
     }
 }
 

@@ -398,6 +398,7 @@ targets:
       - path: App/Model/MusicKey.swift
         group: TV/Shared
       - path: App/Model/LyricLine.swift
+      - path: App/Lyrics/LyricsShift.swift
         group: TV/Shared
       - path: App/UI/Player/LyricsLook.swift
         group: TV/Shared

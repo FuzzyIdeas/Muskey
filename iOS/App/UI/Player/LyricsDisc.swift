@@ -81,7 +81,7 @@ struct LyricsContent: View {
                 // Lyrics that a zoom brings in open on the line that the other face showed. Lines with estimated times
                 // get no chords, which would land on the wrong words.
                 let chords = estimated ? [] : model.lyricsChords.fitted(for: model.player.song)
-                LyricsLines(ui: ui, lines: lines, width: width, height: height, full: full, credited: (credit != nil || !chords.isEmpty) && !full,
+                LyricsLines(ui: ui, lines: lines, width: width, height: height, full: full, credited: !full,
                             start: ui.zoomLine ?? model.currentLyric.index,
                             chords: model.lyricsChords.shown ? chords : [], chordMove: model.player.semitones - model.lyricsChords.capo)
                     .task(id: estimated ? nil : model.player.song?.id) {
@@ -424,17 +424,20 @@ private struct LyricsFoot: View {
     let width: CGFloat
     let height: CGFloat
     @Environment(\.lyricsCurve) private var curve
+    /// The timing took the place of the row, until its checkmark or the next song.
+    @State private var timing = PlayerTestHooks.opensTiming
 
     var body: some View {
         let bottom = curve != nil ? 4 : width * 0.07
-        HStack(spacing: 8) {
-            if let chords { LyricsChordsGroup(chords: chords, ui: ui) }
-            if chords != nil, credit != nil { LyricsRowSeparator() }
-            if let credit {
-                CreditPill(ui: ui, credit: credit)
-            }
+        ViewThatFits(in: .horizontal) {
+            row(clock: true)
+            // A shift beside the chords and a long source leaves no room for the clock on a small iPhone.
+            row(clock: false)
         }
-        // Beside the ring, the credit starts on the curve, under the lines.
+        // Under the record, the row can be a little wider than the lines.
+        .padding(.horizontal, curve == nil ? -22 : 0)
+        .onChange(of: model.player.song?.id) { timing = false }
+        // Beside the ring, the row starts on the curve, under the lines.
         .frame(maxWidth: .infinity, alignment: curve != nil ? .leading : .center)
         .padding(.leading, curve.map { $0.indent(height - bottom - 18) } ?? 0)
         .frame(height: 22 + 14, alignment: .bottom)
@@ -452,6 +455,18 @@ private struct LyricsFoot: View {
                     ui.showDiscFace(.record, of: model)
                 }
         )
+    }
+
+    private func row(clock: Bool) -> some View {
+        HStack(spacing: 8) {
+            LyricsTimingGroup(ui: ui, clock: clock, open: $timing)
+            if !timing, chords != nil || credit != nil { LyricsRowSeparator() }
+            if !timing, let chords { LyricsChordsGroup(chords: chords, ui: ui) }
+            if !timing, chords != nil, credit != nil { LyricsRowSeparator() }
+            if !timing, let credit {
+                CreditPill(ui: ui, credit: credit)
+            }
+        }
     }
 }
 

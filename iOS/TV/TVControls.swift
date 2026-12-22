@@ -6,11 +6,13 @@ import SwiftUI
 enum TVFocus: Hashable {
     case record, waveform
     // The row of controls.
-    case previous, next, shuffle, lyrics, vocals, loop, key, tempo, instruments
+    case previous, next, shuffle, lyrics, timing, vocals, loop, key, tempo, instruments
     // The Key row.
     case keyDown, keyCircle, keyUp, lockKey
     // The Tempo row.
     case tempoStep(Int), tempoValue, lockTempo
+    // The Timing row.
+    case earlier, timingValue, later
     // The Instruments row.
     case stem(Stem), playAll, lockInstruments
 
@@ -26,7 +28,7 @@ enum TVFocus: Hashable {
             self = .tempoStep(percent)
             return
         }
-        let all: [TVFocus] = [.record, .waveform, .previous, .next, .shuffle, .lyrics, .vocals, .loop, .key, .tempo, .instruments, .keyDown,
+        let all: [TVFocus] = [.record, .waveform, .previous, .next, .shuffle, .lyrics, .timing, .earlier, .timingValue, .later, .vocals, .loop, .key, .tempo, .instruments, .keyDown,
                               .keyCircle, .keyUp, .lockKey, .tempoValue, .lockTempo, .playAll, .lockInstruments]
         guard let focus = all.first(where: { "\($0)" == mock }) else { return nil }
         self = focus
@@ -37,16 +39,17 @@ enum TVFocus: Hashable {
         switch self {
         case .keyDown, .keyCircle, .keyUp, .lockKey: .key
         case .tempoStep, .tempoValue, .lockTempo: .tempo
+        case .earlier, .timingValue, .later: .timing
         case .stem, .playAll, .lockInstruments: .instruments
         default: nil
         }
     }
 
     /// The value that a click up or down on the Siri Remote changes while the control is focused, instead of moving the
-    /// focus. Key and Tempo do it in the row of controls too.
+    /// focus. Key, Tempo and Timing do it in the row of controls too.
     var adjusts: Bool {
         switch self {
-        case .key, .keyCircle, .tempo, .tempoValue, .stem: true
+        case .key, .keyCircle, .tempo, .tempoValue, .timing, .timingValue, .stem: true
         default: false
         }
     }
@@ -54,13 +57,14 @@ enum TVFocus: Hashable {
 
 /// The rows that Key, Tempo and Instruments open in place of the row of controls, until Back.
 enum TVSection: String {
-    case key, tempo, instruments
+    case key, tempo, timing, instruments
 
     /// The control that a row opens on: the one that up and down change.
     var first: TVFocus {
         switch self {
         case .key: .keyCircle
         case .tempo: .tempoValue
+        case .timing: .timingValue
         case .instruments: .stem(.vocals)
         }
     }
@@ -70,6 +74,7 @@ enum TVSection: String {
         switch self {
         case .key: .key
         case .tempo: .tempo
+        case .timing: .timing
         case .instruments: .instruments
         }
     }

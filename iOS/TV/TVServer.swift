@@ -27,6 +27,10 @@ final class TVServer {
             guard let channel = self?.channel, channel.phase == .ready else { return }
             channel.send(TVHandoff.Message(pick: id))
         }
+        player.onLyricsMove = { [weak self] move in
+            guard let channel = self?.channel, channel.phase == .ready else { return }
+            channel.send(TVHandoff.Message(lyricsMove: move))
+        }
     }
 
     func start() {

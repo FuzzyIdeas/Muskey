@@ -477,6 +477,7 @@ final class TVOutput {
             guard let self, self.channel === channel else { return }
             if let request = message.request { model?.tvRequested(request) }
             if let pick = message.pick { model?.tvPicked(pick) }
+            if let move = message.lyricsMove, move.entry == source?.entry { model?.tvMovedLyrics(move) }
             if let report = message.report { received(report) }
         }
         channel.onClose = { [weak self, weak channel] in

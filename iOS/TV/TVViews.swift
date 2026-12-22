@@ -260,6 +260,7 @@ struct TVNowPlaying: View {
         }
         .onChange(of: lyricsOnStage) { _, shown in
             if !shown, lyricsWide { setLyricsWide(false) }
+            if !shown, remote.section == .timing { closeSection() }
         }
         .onExitCommand(perform: open ? closeSection : tracks ? { showTracks(false) } : wide ? leaveWideLyrics : nil)
         .onAppear { slide.entry = player.song?.entry }
@@ -486,6 +487,8 @@ struct TVNowPlaying: View {
             player.stepTempo(bpm: direction)
         case .tempoValue:
             player.setSpeed(player.changes.speed + Double(direction) / 100)
+        case .timing, .timingValue:
+            player.moveLyrics(by: Double(direction) * LyricsShift.step)
         case let .stem(stem):
             player.setVolume(player.volume(of: stem) + Float(direction) / 10, of: stem)
         default:
@@ -549,7 +552,7 @@ struct TVNowPlaying: View {
 
     /// Moves the focus from Key or Tempo in the row of controls up to the record or down to the waveform, once a swipe.
     private func leaveRow(up: Bool) {
-        guard !leavingRow, focus == .key || focus == .tempo else { return }
+        guard !leavingRow, focus == .key || focus == .tempo || focus == .timing else { return }
         let target: TVFocus = up ? .record : .waveform
         guard up || !remote.tracks else { return }
         leavingRow = true

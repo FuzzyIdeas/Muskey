@@ -83,6 +83,16 @@ enum TVHandoff {
         var lines: [LyricLine]
         /// The times are worked out from the length of each line, so the lines scroll by without one marked as sung.
         var estimated = false
+        /// How far `lines` were moved from the times that the lyrics came with. Nil when no shift was ever set.
+        var shift: Double?
+    }
+
+    /// The Siri Remote moved the lines of a song's lyrics (`LyricsShift`).
+    struct LyricsMove: Codable, Equatable, Sendable {
+        var entry: String
+        var shift: Double
+        /// The times that the shift belongs to.
+        var mark: String
     }
 
     /// What plays differently from the song as it is: the key, the tempo, the region loop and the volume of each
@@ -218,10 +228,12 @@ enum TVHandoff {
         var request: Request?
         /// From the TV: the iPhone's id of the song of its list that was chosen on the back of the TV's record.
         var pick: String?
+        /// From the TV: the lines of the lyrics were moved with the Siri Remote.
+        var lyricsMove: LyricsMove?
 
         init(play: Play? = nil, control: Control? = nil, seconds: Double? = nil, report: Report? = nil, hello: Bool? = nil,
              changes: Changes? = nil, retryStems: Bool? = nil, lyrics: Lyrics? = nil, locks: Locks? = nil, queue: Queue? = nil,
-             request: Request? = nil, pick: String? = nil, level: Level? = nil) {
+             request: Request? = nil, pick: String? = nil, level: Level? = nil, lyricsMove: LyricsMove? = nil) {
             self.play = play
             self.control = control
             self.seconds = seconds
@@ -235,6 +247,7 @@ enum TVHandoff {
             self.request = request
             self.pick = pick
             self.level = level
+            self.lyricsMove = lyricsMove
         }
     }
 

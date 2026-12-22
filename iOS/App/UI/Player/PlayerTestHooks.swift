@@ -33,6 +33,8 @@ enum PlayerTestHooks {
         return arguments.first { $0.hasPrefix("--\(name)=") }.map { String($0.dropFirst(name.count + 3)) }
     }
 
+    static var opensTiming: Bool { flag("lyrics-timing-open") }
+
     private static func flag(_ name: String) -> Bool { active && arguments.contains("--\(name)") }
 
     /// `on the CPU` once a model's window moved to the CPU, and the windows of the slow mock transcription that ended
@@ -158,6 +160,17 @@ enum PlayerTestHooks {
         // the second fret.
         model.lyricsChords.shown = !flag("chords-hidden")
         if let capo = value("lyrics-capo").flatMap(Int.init), let song = player.song { NotesCapoStore.set(capo, for: song.id) }
+        // `--lyrics-timing=0.5` moves the lines of the lyrics half a second later, and `--lyrics-timing-open` opens the
+        // row that moves them.
+        if let shift = value("lyrics-timing").flatMap(Double.init) {
+            Task { @MainActor in
+                for _ in 0 ..< 30 {
+                    if case .ready = model.lyrics { break }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                model.setLyricsShift(shift)
+            }
+        }
         if flag("dock") { model.dockOpen = true }
         if let scale = value("pinch").flatMap(Double.init) { ui.pinch = scale }
         if flag("lyrics-full") {

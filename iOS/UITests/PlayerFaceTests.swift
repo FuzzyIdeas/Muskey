@@ -119,6 +119,29 @@ final class PlayerRecordTests: PlayerFaceTestCase {
         XCTAssertTrue(element("title").label.contains("Paper Lanterns"))
     }
 
+    /// The clock under the lyrics opens Earlier and Later, which move the lines, and Reset timing puts them back.
+    func testTimingUnderTheLyricsMovesTheLines() {
+        launch()
+        drag(element("record"), by: CGVector(dx: 0, dy: 200))
+        XCTAssertTrue(element("lyrics").appears(within: 3))
+        let pill = element("lyricsTiming")
+        waitFor { pill.takesTouch }
+        pill.tap()
+        waitFor { self.element("lyricsLater").takesTouch }
+        if element("lyricsTimingReset").isEnabled { element("lyricsTimingReset").tap() }
+        element("lyricsLater").tap()
+        element("lyricsLater").tap()
+        waitFor { self.element("lyricsTimingValue").label == "+0.5 s" }
+        element("lyricsEarlier").tap()
+        waitFor { self.element("lyricsTimingValue").label == "+0.25 s" }
+        element("lyricsTimingClose").tap()
+        waitFor { (pill.value as? String) == "+0.25 s" }
+        pill.tap()
+        waitFor { self.element("lyricsTimingReset").takesTouch }
+        element("lyricsTimingReset").tap()
+        waitFor { self.element("lyricsTimingValue").label == "0 s" }
+    }
+
     /// The lyrics peek in while a finger slides the record down. A slow slide that stops short of the threshold lets them
     /// spring back up, and the record stays; one that stops past it opens them when the finger lifts. The lyrics that
     /// peek in can still be found by the test while they spring back, so it checks that they go away and stay away.

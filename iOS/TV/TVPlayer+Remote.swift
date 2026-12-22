@@ -166,6 +166,35 @@ extension TVPlayer {
         if lyricsShown, lyrics == nil { findLyrics() } else if !lyricsShown { lyricsLookup = nil }
     }
 
+    /// The lyrics of the song that plays are in the record's place.
+    var showsLyrics: Bool { lyricsShown && lyrics != nil && lyrics?.entry == song?.entry }
+
+    /// How far the lines are moved from their own times, in seconds.
+    var lyricsShift: Double { lyrics?.shift ?? 0 }
+
+    func moveLyrics(by seconds: Double) { setLyricsShift(lyricsShift + seconds) }
+
+    /// Moves the lines, keeps the shift for the song, and tells the iPhone that drives the TV, which keeps it too.
+    func setLyricsShift(_ value: Double) {
+        guard let lyrics else { return }
+        let shift = LyricsShift.clamped(value)
+        guard shift != lyricsShift else { return }
+        LyricsShift.keep(shift, for: lyrics.entry, mark: lyrics.mark)
+        self.lyrics = lyrics.moved(to: shift)
+        onLyricsMove?(TVHandoff.LyricsMove(entry: lyrics.entry, shift: shift, mark: lyrics.mark))
+    }
+
+    /// Lyrics from the iPhone, with its shift, which the TV keeps. The iPhone gets the TV's when it has none for them.
+    func lyricsFromPhone(_ lyrics: TVHandoff.Lyrics) -> TVHandoff.Lyrics {
+        if let shift = lyrics.shift {
+            LyricsShift.keep(shift, for: lyrics.entry, mark: lyrics.mark)
+            return lyrics
+        }
+        guard let kept = LyricsShift.kept(for: lyrics.entry, mark: lyrics.mark) else { return lyrics }
+        onLyricsMove?(TVHandoff.LyricsMove(entry: lyrics.entry, shift: kept, mark: lyrics.mark))
+        return lyrics.moved(to: kept)
+    }
+
     /// A new song: its lyrics are looked up while the lyrics show, and a loop that was started stays with the song before.
     func songStarted() {
         runRemoteTest()
@@ -197,7 +226,7 @@ extension TVPlayer {
             guard !Task.isCancelled, self.song?.entry == entry else { return }
             if let found {
                 // Lines from the iPhone arrived first.
-                if lyrics?.entry != entry { lyrics = found }
+                if lyrics?.entry != entry { lyrics = found.moved(to: LyricsShift.kept(for: entry, mark: found.mark)) }
                 lyricsLookup = nil
             } else if lyrics?.entry != entry {
                 lyricsLookup = .unavailable
@@ -267,7 +296,8 @@ extension TVPlayer {
 
     /// `--test-remote=key+1@6,lock-key@8,next@12` does those Siri Remote actions that many seconds after the first song
     /// starts, for a test of the hand-over without a remote. The actions: `next`, `previous`, `shuffle`, `in-order`, `key+1`,
-    /// `key-1`, `tempo+1`, `tempo-1`, `vocals`, `loop`, `lyrics`, `lock-key`, `lock-tempo`, `lock-instruments`.
+    /// `key-1`, `tempo+1`, `tempo-1`, `vocals`, `loop`, `lyrics`, `lock-key`, `lock-tempo`, `lock-instruments`,
+    /// `later`, `earlier`.
     func runRemoteTest() {
         #if DEBUG
             guard !Self.remoteTestStarted, let plan = Self.argument("--test-remote") else { return }
@@ -292,6 +322,8 @@ extension TVPlayer {
                     case "vocals": toggleVocals()
                     case "loop": pressLoop()
                     case "lyrics": toggleLyrics()
+                    case "later": moveLyrics(by: LyricsShift.step)
+                    case "earlier": moveLyrics(by: -LyricsShift.step)
                     case "lock-key": toggleKeepKey()
                     case "lock-tempo": toggleKeepTempo()
                     case "lock-instruments": toggleKeepInstruments()
@@ -336,6 +368,19 @@ extension TVPlayer {
         if lyrics != nil { lyricsShown = Self.argument("--mock-lyrics") != nil }
         if Self.argument("--mock-lyrics-lookup") == "loading" { lyricsShown = true; lyricsLookup = .loading }
         if Self.argument("--mock-lyrics-lookup") == "unavailable" { lyricsShown = true; lyricsLookup = .unavailable }
+    }
+}
+
+extension TVHandoff.Lyrics {
+    /// The times that a shift of these lyrics belongs to.
+    var mark: String { LyricsShift.mark(of: lines, shift: shift ?? 0) }
+
+    /// The same lyrics moved by another shift, nil for none.
+    func moved(to shift: Double?) -> Self {
+        var moved = self
+        moved.lines = LyricsShift.moved(lines, by: (shift ?? 0) - (self.shift ?? 0))
+        moved.shift = shift
+        return moved
     }
 }
 

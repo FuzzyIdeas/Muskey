@@ -129,6 +129,8 @@ final class TVPlayer {
     @ObservationIgnored private var step: (direction: Int, from: String, at: Date)?
     /// Sends the iPhone's id of a song of its list that was chosen on the back of the record.
     @ObservationIgnored var onPick: ((String) -> Void)?
+    /// The lines of the lyrics were moved with the Siri Remote, for the iPhone that drives the TV.
+    @ObservationIgnored var onLyricsMove: ((TVHandoff.LyricsMove) -> Void)?
     @ObservationIgnored var lyricsTask: Task<Void, Never>?
 
     /// Called after each change that the iPhone should hear about at once.
@@ -309,7 +311,7 @@ final class TVPlayer {
     /// The lyrics that the iPhone shows for this song, or none after the iPhone hides them.
     func showLyrics(_ lyrics: TVHandoff.Lyrics) {
         guard lyrics.entry == song?.entry else { return }
-        if !lyrics.lines.isEmpty { self.lyrics = lyrics }
+        if !lyrics.lines.isEmpty { self.lyrics = lyricsFromPhone(lyrics) }
         lyricsShown = !lyrics.lines.isEmpty
         lyricsLookup = nil
     }
