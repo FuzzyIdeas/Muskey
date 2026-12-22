@@ -150,7 +150,7 @@ private struct PadAlbumColumn: View {
         let others = PadArtistAlbums.albums(for: album, in: model.library)
         let layout = SongsSleeveLayout(width: width)
         // The back is as tall as its songs, up to the height that the albums under it leave.
-        let wanted = PadSleeveBack.height(album, sides: PadSleeveBack.sides(album, model.player))
+        let wanted = PadSleeveBack.height(album)
         let room = height - PadAlbumHeader.height - Self.headerGap
         let two = room - Self.albumsGap - PadArtistAlbums.height(rows: 2, layout: layout)
         let one = room - Self.albumsGap - PadArtistAlbums.height(rows: 1, layout: layout)
@@ -227,8 +227,8 @@ private struct PadAlbumHeader: View {
     }
 }
 
-/// The back of the front album's sleeve: the artist and title printed small at the top, the songs on Side A and
-/// Side B, and the album's facts at the foot. The songs scroll inside the card, and play as in the album's sheet.
+/// The back of the front album's sleeve: the artist and title printed small at the top, the songs, and the
+/// album's facts at the foot. The songs scroll inside the card, and play as in the album's sheet.
 private struct PadSleeveBack: View {
     let album: Album
     let state: SongsState
@@ -239,27 +239,18 @@ private struct PadSleeveBack: View {
     /// The space between the card's edges and its text.
     static let inset: CGFloat = 16
     static let printedHeight: CGFloat = inset + 14 + 4
-    static let sideHeight: CGFloat = 32
     static let factsHeight: CGFloat = 10 + 18 + inset - 2
     /// A song's row: a tile as tall as its two lines, with room above and under it.
     static let rowHeight: CGFloat = SongsRow.tileSize + 20
 
-    /// A record of a few songs, or one that plays shuffled, lists its songs without the two sides.
-    static func sides(_ album: Album, _ player: Player) -> Bool {
-        album.songs.count >= 4 && !SongsAlbumSongs.shuffled(album, player)
-    }
-
     /// The height of the whole back, with every song in view.
-    static func height(_ album: Album, sides: Bool) -> CGFloat {
-        printedHeight + 8 + CGFloat(album.songs.count) * rowHeight + (sides ? 2 * sideHeight : 0) + factsHeight
+    static func height(_ album: Album) -> CGFloat {
+        printedHeight + 8 + CGFloat(album.songs.count) * rowHeight + factsHeight
     }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
         let tint = (cover ?? album.coverSong.flatMap(model.artwork.cachedThumbnail))?.listTint()
-        let count = album.songs.count
-        let sides = Self.sides(album, model.player)
-        let half = (count + 1) / 2
         let rows = EdgeInsets(top: 0, leading: Self.inset - 4, bottom: 0, trailing: Self.inset - 4)
         VStack(alignment: .leading, spacing: 0) {
             Text(verbatim: "\(album.artist) · \(album.title)".uppercased())
@@ -273,17 +264,8 @@ private struct PadSleeveBack: View {
                 // The header above the card says the same.
                 .accessibilityHidden(true)
             List {
-                if sides {
-                    side("Side A")
-                    SongsAlbumSongs(album: album, state: state, rowBackground: .clear, tint: tint, tracks: 0 ..< half)
-                        .listRowInsets(rows)
-                    side("Side B")
-                    SongsAlbumSongs(album: album, state: state, rowBackground: .clear, tint: tint, tracks: half ..< count)
-                        .listRowInsets(rows)
-                } else {
-                    SongsAlbumSongs(album: album, state: state, rowBackground: .clear, tint: tint)
-                        .listRowInsets(rows)
-                }
+                SongsAlbumSongs(album: album, state: state, rowBackground: .clear, tint: tint)
+                    .listRowInsets(rows)
             }
             .listStyle(.plain)
             .songsTwoFingerPick(state: state)
@@ -318,15 +300,6 @@ private struct PadSleeveBack: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Tracks")
         .accessibilityIdentifier("pad-back")
-    }
-
-    /// The heading of one side of the record, as a row of the list, since the list's own section headings stick to
-    /// its top on a bar of their own.
-    private func side(_ name: String) -> some View {
-        SongsHeader(name)
-            .listRowInsets(EdgeInsets(top: 4, leading: Self.inset, bottom: 0, trailing: Self.inset))
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
     }
 }
 

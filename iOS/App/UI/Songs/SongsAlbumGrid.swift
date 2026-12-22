@@ -756,9 +756,6 @@ struct SongsAlbumSongs: View {
     let rowBackground: Color
     /// The tint of the tiles, from the cover. Without one, the list loads the cover's thumbnail for it.
     var tint: Color?
-    /// Only these songs of the album's own order, for one side of the record on an upright iPad window. Every song
-    /// lists while the album plays shuffled.
-    var tracks: Range<Int>?
     /// The marks of each track of a session album, by file name.
     @State private var marks: [String: Int] = [:]
     @State private var cover: UIImage?
@@ -767,10 +764,7 @@ struct SongsAlbumSongs: View {
     /// The album's songs in the order that plays: the shuffled one while the album plays shuffled.
     private var songs: [Song] {
         let player = model.player
-        guard Self.shuffled(album, player) else {
-            guard let tracks else { return album.songs }
-            return Array(album.songs[tracks.clamped(to: album.songs.indices)])
-        }
+        guard Self.shuffled(album, player) else { return album.songs }
         let byID = Dictionary(album.songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ordered = player.contextSongs.compactMap { byID[$0.id] }
         let listed = Set(ordered.map(\.id))
