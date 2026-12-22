@@ -24,6 +24,25 @@ final class PlaylistSongsMenuTests: SongsFaceTestCase {
         XCTAssertTrue(poll(2) { !count.exists })
     }
 
+    /// The record and the backdrop show the cover of the playing song, and a playlist's songs have no row of an artist's
+    /// albums under them.
+    func testTheRecordShowsTheCoverOfEachSongOfAPlaylist() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("An upright iPad lists the songs in its own column") }
+        launch("songs", ["--playlist-sync=off", "--mock-song-covers", "--album-view=grid"])
+        openAlbum("Road Trip")
+        let first = reveal(app.buttons["album.Open Road"])
+        XCTAssertFalse(app.staticTexts["artist-albums-heading"].exists)
+        first.tap()
+        XCTAssertTrue(onPlayerFace())
+        sleep(2)
+        shot("playlist-record-first")
+        backToSongs()
+        reveal(app.buttons["album.Mile Marker"]).tap()
+        XCTAssertTrue(onPlayerFace())
+        sleep(2)
+        shot("playlist-record-second")
+    }
+
     /// A song of a playlist shows Playlist where the Release menu goes, as a value that can't be changed, and a song of
     /// an album keeps the menu.
     func testASongOfAPlaylistShowsPlaylistForItsRelease() {

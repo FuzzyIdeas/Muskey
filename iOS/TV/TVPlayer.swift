@@ -719,12 +719,19 @@ final class TVPlayer {
         let full = library.artwork.cached(next)
         begin(request, cover: full ?? library.artwork.cachedThumbnail(next))
         if let albumID = queueAlbumID { library.countPlay(of: albumID) }
-        if let full { TVShelfStore.coverLoaded(full, of: handed, mac: mac) }
+        // The Top Shelf shows the album's cover, also while a song shows its own.
+        if next.ownCover == true {
+            Task { [artwork = library.artwork] in
+                if let image = await artwork.image(for: next.withAlbumCover) { TVShelfStore.coverLoaded(image, of: handed, mac: mac) }
+            }
+        } else if let full {
+            TVShelfStore.coverLoaded(full, of: handed, mac: mac)
+        }
         guard full == nil else { return }
         let entry = handed.entry
         Task { [weak self, artwork = library.artwork] in
             let image = await artwork.image(for: next)
-            if let image { TVShelfStore.coverLoaded(image, of: handed, mac: mac) }
+            if let image, next.ownCover != true { TVShelfStore.coverLoaded(image, of: handed, mac: mac) }
             guard let self, self.song?.entry == entry, let image else { return }
             self.cover = image
             self.updateNowPlaying()

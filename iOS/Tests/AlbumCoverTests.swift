@@ -39,6 +39,56 @@ import XCTest
         XCTAssertNotEqual(album.coverSong?.coverID, album.songs[2].coverID, "the shelf's cover is kept apart from the song's")
     }
 
+    func testSongsOfMixedAlbumsShowTheirOwnCover() {
+        func made(_ id: String, album: String, artist: String = "Kite", owner: String? = nil, link: String? = nil, marked: Bool? = nil) -> Song {
+            Song(id: id, source: .local(path: "\(id).m4a"), title: id, artist: artist, album: album, trackNumber: 1, discNumber: 1,
+                 duration: 100, size: 0, albumSourceLink: link, albumCover: marked, albumArtist: owner)
+        }
+        let playlist = "https://www.youtube.com/playlist?list=PLabcdefghijklmnop"
+        let songs = [made("a1", album: "Low Tide"), made("a2", album: "Low Tide"),
+                     made("p1", album: "Drives", link: playlist), made("p2", album: "Drives", link: playlist),
+                     made("m1", album: "Picked", marked: true), made("m2", album: "Picked"),
+                     made("v1", album: "Gathered", artist: "Wren", owner: "Various Artists"), made("v2", album: "Gathered", artist: "Lark", owner: "Various Artists"),
+                     made("s1", album: "Alone")]
+        let own = AlbumGrouping.ownCovers(songs, shelves: ["s1": .singles])
+        XCTAssertEqual(own, ["p1", "p2", "m1", "m2", "v1", "v2"], "an album of one artist shares one cover, and a lone song's album is its cover")
+
+        let library = Library(transient: true)
+        library.localSongs = songs
+        XCTAssertEqual(library.song(id: "a1")?.coverID, library.song(id: "a2")?.coverID)
+        XCTAssertNotEqual(library.song(id: "p1")?.coverID, library.song(id: "p2")?.coverID)
+        let album = library.song(id: "p1").flatMap(library.album(of:))
+        XCTAssertEqual(album?.songs.count, 2)
+        XCTAssertEqual(album?.coverSong?.coverID, album?.id, "the sleeve keeps the album's cover")
+        XCTAssertNotEqual(album?.songs[0].coverID, album?.songs[1].coverID, "the songs of the album play with their own")
+        XCTAssertEqual(library.localSongs.map(\.withAlbumCover), songs, "nothing else of the songs changes")
+
+        library.localSongs = songs.map { song in
+            var song = song
+            song.albumSourceLink = nil
+            return song
+        }
+        XCTAssertEqual(library.song(id: "p1")?.coverID, library.song(id: "p2")?.coverID, "an album that is no playlist anymore shares its cover again")
+    }
+
+    func testTheRowOfTheArtistsAlbumsLeavesPlaylistsOut() {
+        func made(_ id: String, album: String, artist: String = "Kite", link: String? = nil) -> Song {
+            Song(id: id, source: .local(path: "\(id).m4a"), title: id, artist: artist, album: album, trackNumber: 1, discNumber: 1,
+                 duration: 100, size: 0, albumSourceLink: link)
+        }
+        let playlist = "https://www.youtube.com/playlist?list=PLabcdefghijklmnop"
+        let library = Library(transient: true)
+        library.localSongs = [made("a1", album: "Low Tide"), made("a2", album: "Low Tide"), made("b1", album: "High Tide"), made("b2", album: "High Tide"),
+                              made("p1", album: "Drives", link: playlist), made("p2", album: "Drives", link: playlist),
+                              made("w1", album: "Alone", artist: "Wren"), made("w2", album: "Alone", artist: "Wren")]
+        func others(_ title: String) -> [String] {
+            library.artists.flatMap(\.albums).first { $0.title == title }.map { SongsArtistAlbums.others(of: $0, in: library).map(\.title) } ?? ["no album"]
+        }
+        XCTAssertEqual(others("Low Tide"), ["High Tide"])
+        XCTAssertEqual(others("Drives"), [], "a playlist has no row")
+        XCTAssertEqual(others("Alone"), [], "the artist has no other album")
+    }
+
     func testAnotherPictureOfAShelfIsReported() {
         let defaults = UserDefaults(suiteName: "album-cover-tests")!
         defaults.removePersistentDomain(forName: "album-cover-tests")

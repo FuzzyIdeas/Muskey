@@ -107,9 +107,16 @@ private struct SongsFaceContent: View {
     }
 
     /// The album whose songs show in a sheet over the sleeves, after a long press on the front one.
-    private func albumSheet(_ riffle: Bool) -> Binding<Album?> {
-        Binding(get: { riffle ? state.expandedAlbumID.flatMap { model.library.album(id: $0) } : nil },
+    private func albumSheet(_ riffle: Bool) -> Binding<OpenAlbum?> {
+        Binding(get: { riffle ? state.expandedAlbumID.flatMap { model.library.album(id: $0) }.map(OpenAlbum.init) : nil },
                 set: { if $0 == nil { state.expandedAlbumID = nil } })
+    }
+
+    /// The sheet's album. Every album has the same id, so another album of the artist takes the place of the open one in
+    /// the sheet, rather than closing it and opening a new one.
+    private struct OpenAlbum: Identifiable {
+        let album: Album
+        var id: String { "open-album" }
     }
 
     /// No songs and nothing playing: the ways to add songs fill the face, until the search bar opens.
@@ -173,8 +180,8 @@ private struct SongsFaceContent: View {
         .fullScreenCover(isPresented: $state.showSetup) {
             TourScreen(state: state).environment(model).environment(\.covers, model).testAnimationsOff()
         }
-        .sheet(item: albumSheet(riffle)) { album in
-            SongsAlbumSheet(album: album, state: state).environment(model).environment(\.covers, model).testAnimationsOff()
+        .sheet(item: albumSheet(riffle)) { open in
+            SongsAlbumSheet(album: open.album, state: state).environment(model).environment(\.covers, model).testAnimationsOff()
         }
         .songsDeleteDialogs(state: state, active: !(riffle && state.expandedAlbumID != nil))
         .songsTagEditor(state: state, active: !(riffle && state.expandedAlbumID != nil))

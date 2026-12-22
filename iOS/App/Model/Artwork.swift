@@ -86,7 +86,12 @@ final class ArtworkStore {
     /// The large cover, when it is in memory already.
     func cached(_ song: Song) -> UIImage? {
         forgetPicturesIfOff()
-        return given[song.coverID] ?? large.object(forKey: song.coverID as NSString)
+        return given(song) ?? large.object(forKey: song.coverID as NSString)
+    }
+
+    /// A song that shows its own cover may have been given its album's.
+    private func given(_ song: Song) -> UIImage? {
+        given[song.coverID] ?? (song.ownCover == true ? given[song.albumID] : nil)
     }
 
     /// Gives the songs of `song`'s cover id this cover, in place of one read from a file or a Mac.
@@ -104,7 +109,7 @@ final class ArtworkStore {
     func image(for song: Song) async -> UIImage? {
         forgetPicturesIfOff()
         let key = song.coverID
-        if let image = given[key] ?? large.object(forKey: key as NSString) { return image }
+        if let image = given(song) ?? large.object(forKey: key as NSString) { return image }
         if missing.contains(key) { return nil }
         if let task = pending[key] { return await task.value }
         let task = Task { [sources, shelf = sources?.shelf(of: song)] () -> UIImage? in

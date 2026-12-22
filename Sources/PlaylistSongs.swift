@@ -8,7 +8,7 @@ enum PlaylistSongs {
     /// that isn't an album of YouTube Music.
     nonisolated static func isPlaylist(_ link: String?) -> Bool {
         guard let link, !link.isEmpty else { return false }
-        return AlbumNames.kind(of: link) == .youtubePlaylist
+        return SourceLinks.youtubeList(of: link) == .playlist
     }
 
     /// The songs are the songs of one playlist: each of them has the same playlist as the link of its album.

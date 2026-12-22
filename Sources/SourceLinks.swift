@@ -29,6 +29,26 @@ enum SourceLinks {
         return path == "/results" || path == "/search"
     }
 
+    enum YouTubeList: Equatable, Sendable {
+        case album
+        case playlist
+    }
+
+    /// The list that a YouTube link names: an album of YouTube Music or any other playlist, or nil for another link.
+    static func youtubeList(of link: String) -> YouTubeList? {
+        let text = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        let full = text.contains("://") ? text : "https://" + text
+        guard let components = URLComponents(string: full), let host = components.host?.lowercased() else { return nil }
+        let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        guard ["youtube.com", "m.youtube.com", "music.youtube.com"].contains(bare) else { return nil }
+        if components.path.hasPrefix("/browse/MPREb_") { return .album }
+        guard let list = components.queryItems?.first(where: { $0.name == "list" })?.value, !list.isEmpty else { return nil }
+        if list.hasPrefix("OLAK5uy_") { return .album }
+        // A song opened from a playlist is the song, and a Mix, Liked and Watch Later aren't albums.
+        if components.path.hasPrefix("/watch") || list.hasPrefix("RD") || list == "LL" || list == "WL" { return nil }
+        return components.path.hasPrefix("/playlist") ? .playlist : nil
+    }
+
     /// The link of a song of a list that a page read: its Spotify page for a Spotify song, whose link is a YouTube
     /// search, and its own page otherwise.
     static func songSource(link: String?, uri: String?) -> String? {

@@ -69,6 +69,9 @@ struct Song: Identifiable, Hashable, Codable, Sendable {
     /// The shelf that the song stands for as its picked cover, whose cover is kept apart from the song's. Only
     /// `Album.coverSong` sets it.
     var coverOfShelf: String? = nil
+    /// True for a song of an album whose songs may carry different covers, as in a playlist, so the song shows its own
+    /// while it plays and in lists. The library sets it (`AlbumGrouping.ownCovers`), and `Album.coverSong` takes it away.
+    var ownCover: Bool? = nil
     /// The id of the long recording that the song is a track of, for the albums that Muskey makes of sessions. Nil for
     /// every other song.
     var session: String? = nil
@@ -113,7 +116,23 @@ struct Song: Identifiable, Hashable, Codable, Sendable {
 
     /// What a cover is kept under: the album's, shared by its songs, or the song's own for a song with no album, since
     /// the songs that a link downloaded one at a time each bring their own cover.
-    var coverID: String { coverOfShelf ?? (albumless && isLocal ? "song\u{1F}\(memoryKey)" : albumID) }
+    var coverID: String {
+        if let coverOfShelf { return coverOfShelf }
+        if albumless, isLocal { return "song\u{1F}\(memoryKey)" }
+        return ownCover == true ? ownCoverID : albumID
+    }
+
+    private var ownCoverID: String { "own\u{1F}\(memoryKey)" }
+
+    /// Every id that the song's cover and its album's may be kept under, to forget them after an edit.
+    var coverIDs: Set<String> { [coverID, ownCoverID, albumID] }
+
+    /// The song as one of its album's, with the cover of the album.
+    var withAlbumCover: Song {
+        var song = self
+        song.ownCover = nil
+        return song
+    }
 }
 
 /// An album as the songs face and CarPlay show it.
@@ -125,7 +144,7 @@ struct Album: Identifiable, Hashable, Sendable {
     /// Singles or Live, which collect songs of several albums. Nil for an album of the tags.
     var shelf: AlbumShelf?
     /// Song whose cover stands for the album: the one picked in the tag editor, else the first.
-    var coverSong: Song? { pickedCover ?? songs.first }
+    var coverSong: Song? { (pickedCover ?? songs.first)?.withAlbumCover }
     /// The songs of Singles and Live may be picked for the albums they come from, so a shelf has a mark of its own.
     var pickedCover: Song? { Self.pickedCover(among: songs, shelf: shelf == nil ? nil : id) }
 

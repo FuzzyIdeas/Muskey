@@ -46,16 +46,11 @@ enum AlbumNames {
     static func kind(of link: String) -> LinkKind? {
         let text = link.trimmingCharacters(in: .whitespacesAndNewlines)
         if let uri = SpotifyLinks.uri(from: text) { return uri.hasPrefix("spotify:album:") ? .spotifyAlbum : nil }
-        let full = text.contains("://") ? text : "https://" + text
-        guard let components = URLComponents(string: full), let host = components.host?.lowercased() else { return nil }
-        let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-        guard ["youtube.com", "m.youtube.com", "music.youtube.com"].contains(bare) else { return nil }
-        if components.path.hasPrefix("/browse/MPREb_") { return .youtubeMusicAlbum }
-        guard let list = components.queryItems?.first(where: { $0.name == "list" })?.value, !list.isEmpty else { return nil }
-        if list.hasPrefix("OLAK5uy_") { return .youtubeMusicAlbum }
-        // A song opened from a playlist is the song, and a Mix, Liked and Watch Later aren't albums.
-        if components.path.hasPrefix("/watch") || list.hasPrefix("RD") || list == "LL" || list == "WL" { return nil }
-        return components.path.hasPrefix("/playlist") ? .youtubePlaylist : nil
+        return switch SourceLinks.youtubeList(of: text) {
+        case .album: .youtubeMusicAlbum
+        case .playlist: .youtubePlaylist
+        case nil: nil
+        }
     }
 
     // MARK: Names

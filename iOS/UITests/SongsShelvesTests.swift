@@ -46,6 +46,44 @@ final class SongsShelvesTests: SongsFaceTestCase {
         #endif
     }
 
+    /// The sheet of an album ends with the artist's other albums, and a tap on one shows its songs in the same sheet.
+    func testTheSheetOfAnAlbumLeadsToTheArtistsOtherAlbums() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("An upright iPad shows the artist's albums beside the cover flow") }
+        launch("songs", ["--shelves", "--mock-song-covers", "--album-view=cabinet", "--album-order=alphabetical"])
+        XCTAssertTrue(sleeveFlow.appears(within: 4))
+        var other = app.buttons["none"]
+        // The first albums may be an artist's only one, which has no row.
+        for _ in 0 ..< 5 {
+            frontSleeve.press(forDuration: 0.8)
+            XCTAssertTrue(app.staticTexts["album-sheet-title"].appears(within: 3))
+            app.collectionViews.firstMatch.swipeUp(velocity: .fast)
+            app.collectionViews.firstMatch.swipeUp(velocity: .fast)
+            other = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'artist-album.'")).firstMatch
+            if other.appears(within: 1) { break }
+            app.collectionViews.firstMatch.swipeDown(velocity: .fast)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
+            sleep(1)
+            sleeveFlow.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(other.exists)
+        shot("artist-albums-row")
+        let name = other.label
+        other.tap()
+        let title = app.staticTexts["album-sheet-title"]
+        XCTAssertTrue(poll(4) { title.exists && title.label == name }, "\(title.label) in place of \(name)")
+        shot("artist-albums-opened")
+    }
+
+    /// In the grid, the row stands under the open album's songs.
+    func testTheGridShowsTheArtistsOtherAlbumsUnderTheSongs() {
+        launch("songs", ["--shelves", "--mock-song-covers", "--album-view=grid"])
+        openAlbum("Singles")
+        let other = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'artist-album.'")).firstMatch
+        XCTAssertTrue(reveal(other).exists)
+        sleep(1)
+        shot("artist-albums-grid")
+    }
+
     /// Singles and Live without cover art show the artist's pictures, a different one on each when there are two.
     func testShelvesWithoutCoversShowTheArtistPicture() {
         launch("songs", ["--shelves", "--album-view=grid", "--artist-pictures"])

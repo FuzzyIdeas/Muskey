@@ -159,7 +159,9 @@ final class TVLibrary: CoverSupply, CoverSources {
         }
         self.entries = entries
         self.covered = covered
-        all = AlbumGrouping.artists(of: songs, shelves: AlbumShelves.shelves(of: songs)).flatMap(\.albums)
+        let shelves = AlbumShelves.shelves(of: songs)
+        songs = AlbumGrouping.marked(songs, own: AlbumGrouping.ownCovers(songs, shelves: shelves))
+        all = AlbumGrouping.artists(of: songs, shelves: shelves).flatMap(\.albums)
         // Another cover was picked for an album on the Mac, an iPhone or an iPad.
         let picked = CoverPicks.changed(in: all)
         for id in picked { artwork.forget(id) }
@@ -431,6 +433,7 @@ final class TVLibrary: CoverSupply, CoverSources {
             guard let entry = entries[song.id] else { return nil }
             return try? await get("/api/cover/\(entry.id)", query: [URLQueryItem(name: "album", value: "1")], mac: mac)
         }
+        if song.ownCover == true, let entry = entries[song.id], entry.cover, let data = try? await get("/api/cover/\(entry.id)", mac: mac) { return data }
         let query = [URLQueryItem(name: "artist", value: song.albumOwner), URLQueryItem(name: "album", value: song.album)]
         return try? await get("/api/albumcover", query: query, mac: mac)
     }

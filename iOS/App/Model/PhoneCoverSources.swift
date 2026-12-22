@@ -11,9 +11,14 @@ import Foundation
         self.library = library
     }
 
-    /// The cover is kept for the whole album, so any of its songs asks for the one that stands for the album.
+    /// The cover is kept for the whole album, so any of its songs asks for the one that stands for the album. A song that
+    /// shows its own cover shows the album's when its file has none.
     func coverData(for song: Song) async -> Data? {
-        if let picked = song.coverOfShelf != nil ? song : library?.album(id: song.albumID)?.pickedCover, song.coverID == picked.coverID,
+        if song.ownCover == true, song.coverOfShelf == nil {
+            if let data = await data(for: song) { return data }
+            return await coverData(for: song.withAlbumCover)
+        }
+        if let picked = song.coverOfShelf != nil ? song : library?.album(id: song.albumID)?.pickedCover, song.coverID == picked.withAlbumCover.coverID,
            let name = picked.albumPicture, let picture = await picture(name, of: picked) { return picture }
         if song.coverID == song.albumID, let cover = library?.album(id: song.albumID)?.coverSong, cover.id != song.id,
            let data = await data(for: cover) { return data }

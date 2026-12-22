@@ -34,6 +34,7 @@ struct SongsAlbumGrid: View {
             // The open album's songs go under the row that holds its sleeve, and the rows after it follow them.
             if let open, let album = rows[open].albums.first(where: { $0.id == state.expandedAlbumID }) {
                 openAlbumSongs(album)
+                SongsArtistAlbums(album: album, state: state)
                 if open + 1 < rows.count {
                     Section {
                         sleeveRows(rows.suffix(from: open + 1), layout: layout)
@@ -145,6 +146,9 @@ struct SongsSleeveTile: View {
     let state: SongsState
     /// The line under the title in place of the artist, as the song count under the albums of one artist.
     var subtitleText: String?
+    /// What a tap and a long press do in place of playing the album and opening its songs under `rowID`.
+    var open: (() -> Void)?
+    var testID = "album-tile"
     @Environment(AppModel.self) private var model
     @State private var longPressed = false
 
@@ -161,7 +165,9 @@ struct SongsSleeveTile: View {
                 longPressed = false
                 return
             }
-            if state.padColumns {
+            if let open {
+                open()
+            } else if state.padColumns {
                 state.pickPadAlbum(album)
             } else {
                 state.playAlbum(album, row: rowID)
@@ -177,7 +183,7 @@ struct SongsSleeveTile: View {
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in
             // The tap that ends a long press doesn't play the album.
             longPressed = true
-            state.toggleAlbum(album.id, row: rowID)
+            if let open { open() } else { state.toggleAlbum(album.id, row: rowID) }
             Task {
                 try? await Task.sleep(for: .seconds(1))
                 longPressed = false
@@ -194,11 +200,11 @@ struct SongsSleeveTile: View {
             .accessibilityLabel(album.title)
             .accessibilityValue(value)
             .accessibilityAddTraits(expanded || picked ? .isSelected : [])
-            .accessibilityAction(named: songs) { state.toggleAlbum(album.id, row: rowID) }
+            .accessibilityAction(named: songs) { if let open { open() } else { state.toggleAlbum(album.id, row: rowID) } }
             .accessibilityAction(named: "Queue") { state.queueAlbum(album) }
             .accessibilityAction(named: model.library.isHidden(album) ? "Unhide album" : "Hide album") { state.toggleHidden(album) }
             .accessibilityAction(named: "Delete album") { state.askDelete(album.songs, name: album.title, from: .album(album.id)) }
-            .accessibilityIdentifier("album-tile.\(album.title)")
+            .accessibilityIdentifier("\(testID).\(album.title)")
     }
 
     /// The artist, or for a folder of songs without tags (named after the folder, like its artist), its song count.
@@ -613,7 +619,10 @@ struct SongsAlbumSheet: View {
                 SongsAlbumTitle(album: album, state: state, titleID: "album-sheet-title")
                     .padding(.top, 14)
             }
+            SongsArtistAlbums(album: album, state: state)
         }
+        // Another album's songs start at their top.
+        .id(album.id)
         .listStyle(.insetGrouped)
         // Each row's card reaches a point under the next one. Rows of a sheet seldom meet on a pixel (the sheet is
         // scaled a little at its middle height), and where two cards met partway through a pixel, the lighter sheet
@@ -630,6 +639,52 @@ struct SongsAlbumSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .accessibilityIdentifier("album-sheet")
+    }
+}
+
+/// The other albums of the artist under an album's songs, Singles and Live among them, as the grid's sleeves in a row
+/// that scrolls sideways. A tap opens that album's songs in place of these. A playlist, a session and a folder of songs
+/// without tags have no such row, and none of them stands in one.
+struct SongsArtistAlbums: View {
+    let album: Album
+    let state: SongsState
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let others = Self.others(of: album, in: model.library)
+        if !others.isEmpty, state.albumSelecting != album.id {
+            let layout = SongsSleeveLayout(width: 0)
+            Section {
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: SongsSleeveLayout.gutter) {
+                        ForEach(others) { other in
+                            SongsSleeveTile(album: other, rowID: "artist-albums", layout: layout, state: state,
+                                            subtitleText: other.songs.count == 1 ? "1 song" : "\(spacedCount(other.songs.count)) songs",
+                                            open: { state.openAlbum(other) }, testID: "artist-album")
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .contentMargins(.horizontal, 20, for: .scrollContent)
+                .scrollIndicators(.hidden)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            } header: {
+                SongsHeader(album.artist, id: "artist-albums-heading") {
+                    Pill(text: others.count == 1 ? "1 album" : "\(spacedCount(others.count)) albums")
+                }
+            }
+        }
+    }
+
+    static func others(of album: Album, in library: Library) -> [Album] {
+        guard listed(album) else { return [] }
+        return (library.artists.first { $0.name == album.artist }?.albums ?? []).filter { $0.id != album.id && listed($0) }
+    }
+
+    private static func listed(_ album: Album) -> Bool {
+        !album.session && !album.untagged && !PlaylistSongs.isPlaylist(album.sourceLink)
     }
 }
 

@@ -634,7 +634,7 @@ final class MacLink: MacService {
             return
         }
         guard let songs = try? await songs() else { return }
-        if model.library.macSongs != songs { model.library.macSongs = songs }
+        if model.library.macSongs.map(\.withAlbumCover) != songs { model.library.macSongs = songs }
         // The top shelf and the hidden albums that the iPad or the TV changed meanwhile.
         await model.syncShelves()
     }
@@ -708,6 +708,7 @@ final class MacLink: MacService {
                 guard let entry = await entry(of: song) else { return nil }
                 return await songCover(entry: entry.id, mac: mac, album: true)
             }
+            if song.ownCover == true, let entry = await entry(of: song), entry.cover, let data = await songCover(entry: entry.id, mac: mac) { return data }
             // Albums without a cover in any of their songs aren't asked for.
             let songs = listings[macID]?.songs ?? []
             guard songs.isEmpty || songs.contains(where: { ($0.cover || $0.albumPicture != nil) && $0.song(macID: macID).albumID == song.albumID }) else { return nil }

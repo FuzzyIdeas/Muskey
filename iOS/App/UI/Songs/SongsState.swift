@@ -646,6 +646,14 @@ final class SongsState {
         }
     }
 
+    /// Opens the songs of another album in place of the ones that show, from the row of the artist's albums, and brings
+    /// its sleeve into view.
+    func openAlbum(_ album: Album) {
+        Haptics.tick()
+        expandedAlbumID = album.id
+        revealAlbumID = album.id
+    }
+
     // MARK: Queue
 
     func enqueue(_ songs: [Song]) {

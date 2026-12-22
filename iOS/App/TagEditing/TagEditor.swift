@@ -643,7 +643,9 @@ final class TagEditor: Identifiable {
     /// The song whose cover the album or the shelf shows now, before the edits.
     var coverSong: Song? {
         let id = shelf.flatMap { shelf in songs.first.map { AlbumShelves.id(artist: $0.albumOwner, shelf: shelf) } }
-        return Album.pickedCover(among: songs, shelf: id) ?? songs.first
+        let song = Album.pickedCover(among: songs, shelf: id) ?? songs.first
+        // One song shows its own cover, and several show their album's.
+        return songs.count > 1 ? song?.withAlbumCover : song
     }
 
     /// The album or the shelf shows a picture of its own, with the edits so far.

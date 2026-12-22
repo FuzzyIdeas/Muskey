@@ -305,17 +305,30 @@ final class Library {
 
     func album(of song: Song) -> Album? { album(id: albumID(of: song)) }
 
+    /// The songs are marked with whose cover they show, which changes them again.
+    @ObservationIgnored private var markingCovers = false
+
     private func songsChanged() {
+        guard !markingCovers else { return }
         let all = allSongs
         byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         // The copies are matched against every iPhone song, hidden ones too, so hiding the iPhone's copy of a synced
         // song hides the Mac's copy with it.
         // The songs of the Recordings folder show in the Recordings box, so no album lists them too.
-        let shown = (Self.withArrivals(localSongs, from: macSongs) + Self.withoutCopies(macSongs, of: localSongs)).filter { !Self.inRecordings($0) }
+        var shown = (Self.withArrivals(localSongs, from: macSongs) + Self.withoutCopies(macSongs, of: localSongs)).filter { !Self.inRecordings($0) }
         // Shelves are found among all the songs, hidden ones too, so hiding one song of an album doesn't move the
         // others of it to Singles.
         let shelves = AlbumShelves.shelves(of: shown)
         self.shelves = shelves
+        let own = AlbumGrouping.ownCovers(all, shelves: shelves)
+        if all.contains(where: { ($0.ownCover == true) != own.contains($0.id) }) {
+            markingCovers = true
+            localSongs = AlbumGrouping.marked(localSongs, own: own)
+            macSongs = AlbumGrouping.marked(macSongs, own: own)
+            markingCovers = false
+            shown = AlbumGrouping.marked(shown, own: own)
+            byID = Dictionary(allSongs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
         shelfIDs = shelves.reduce(into: [:]) { ids, entry in
             if let song = byID[entry.key] { ids[entry.key] = AlbumShelves.id(artist: song.albumOwner, shelf: entry.value) }
         }
@@ -529,7 +542,7 @@ final class Library {
         let (scanned, read) = await Task.detached(priority: .userInitiated) { await Self.scan(root, previous: previous) }.value
         index = scanned
         let songs = SongAnalysisStore.shared.apply(to: Self.songs(in: scanned))
-        if songs != localSongs { localSongs = songs }
+        if songs != localSongs.map(\.withAlbumCover) { localSongs = songs }
         // The artists of the songs tell the artist of a downloaded video apart from its channel.
         AlbumNames.rememberArtists(songs.map(\.artist))
         if scanned != previous { Task.detached(priority: .utility) { Self.saveIndex(scanned) } }

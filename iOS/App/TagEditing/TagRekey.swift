@@ -149,8 +149,7 @@ enum TagRekey {
             if !old.isLocal { stores.macCache?.rekey(from: old.id, to: new.id, hash: new.contentHash) }
             stores.player?.retagged(from: old, to: new)
             (stores.player?.engine as? LiveEngine)?.retagged(from: old.id, to: new.id)
-            stores.artwork?.forget(old.coverID)
-            stores.artwork?.forget(new.coverID)
+            for id in old.coverIDs.union(new.coverIDs) { stores.artwork?.forget(id) }
         }
         log.info("tags: carried what the iPhone keeps for \(pairs.count) songs")
     }

@@ -2,6 +2,31 @@ import Foundation
 
 /// How the songs of a library stand under their artists and albums, the same on the iPhone and on the Apple TV.
 enum AlbumGrouping {
+    /// The ids of the songs that show their own cover: those of playlists, of albums of several artists, of albums whose
+    /// cover was picked among several, and the songs of Singles and Live that share an album tag. The other albums
+    /// share one cover, which is then read and kept once.
+    static func ownCovers(_ songs: [Song], shelves: [String: AlbumShelf]) -> Set<String> {
+        var own: Set<String> = []
+        for (_, songs) in Dictionary(grouping: songs, by: \.albumID) where songs.count > 1 {
+            guard !songs.contains(where: { $0.session != nil }) else { continue }
+            let mixed = songs.contains { song in
+                song.albumCover == true || song.albumPicture != nil || shelves[song.id] != nil || song.albumSourceLink.map(SourceLinks.youtubeList(of:)) == .playlist
+                    || song.artist.caseInsensitiveCompare(song.albumOwner) != .orderedSame
+            }
+            if mixed { own.formUnion(songs.map(\.id)) }
+        }
+        return own
+    }
+
+    /// The songs with `Song.ownCover` set for the ones in `own` and for no other.
+    static func marked(_ songs: [Song], own: Set<String>) -> [Song] {
+        songs.map { song in
+            var song = song
+            song.ownCover = own.contains(song.id) ? true : nil
+            return song
+        }
+    }
+
     /// The albums of the songs under their artists. A song in `shelves` is listed in its artist's Singles or Live, by
     /// title, which come after the artist's albums. A song without a track number takes the one that `hints` holds
     /// for it in its album.
