@@ -108,6 +108,9 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     static let margin: CGFloat = 20
     static let headerHeight: CGFloat = 112
     static let titleHeight: CGFloat = 46
+    /// The title row of Singles or Live as a whole, which has the shelf's cover before the title.
+    static let shelfTitleHeight: CGFloat = 72
+    static let shelfCoverSize: CGFloat = 52
     /// The notice and the buttons. The sheet shows no key hints, since its keys are the usual ones of a table.
     static let footerHeight: CGFloat = 46
 
@@ -142,7 +145,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
             }
             return height + 1 + footerHeight
         }
-        let top = sheet.table.mode == .album ? headerHeight : titleHeight
+        let top = sheet.table.mode == .album ? headerHeight : sheet.table.onShelf ? shelfTitleHeight : titleHeight
         let rows = CGFloat(max(min(sheet.table.rows.count, 12), 3)) * TagGrid.rowHeight
         return top + 1 + TagGrid.headerHeight + 1 + rows + 8 + 1 + footerHeight
     }
@@ -241,7 +244,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     }
 
     func setCover(_ data: Data, joining step: Int? = nil) {
-        guard let sheet, sheet.table.mode == .album || sheet.inspects else { return }
+        guard let sheet, sheet.table.mode == .album || sheet.inspects || sheet.table.onShelf else { return }
         if !sheet.table.setCover(data, joining: step) { sheet.notice = "That image can't be read" }
     }
 
@@ -814,7 +817,8 @@ struct TagSheetView: View {
     }
 
     private var titleRow: some View {
-        HStack {
+        HStack(spacing: 12) {
+            if table.onShelf { cover(side: TagSheet.shelfCoverSize) }
             Text(sheet.title)
                 .font(.system(size: 14, weight: .semibold, design: .rounded))
                 .foregroundStyle(palette.ink)
@@ -822,7 +826,7 @@ struct TagSheetView: View {
             Spacer()
         }
         .padding(.horizontal, 18)
-        .frame(height: TagSheet.titleHeight)
+        .frame(height: table.onShelf ? TagSheet.shelfTitleHeight : TagSheet.titleHeight)
     }
 
     /// The cover of the surest suggestion that has one, while the songs have none.
@@ -831,7 +835,9 @@ struct TagSheetView: View {
         return url
     }
 
-    @ViewBuilder private var cover: some View {
+    private var cover: some View { cover(side: TagSheet.coverSize) }
+
+    @ViewBuilder private func cover(side: CGFloat) -> some View {
         let tile = ZStack {
             RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.ink.opacity(0.07))
             if let image = table.coverImage {
@@ -855,26 +861,26 @@ struct TagSheetView: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(palette.ink.opacity(0.4), lineWidth: 2)
             }
         }
-        .frame(width: 86, height: 86)
+        .frame(width: side, height: side)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(alignment: .bottomTrailing) {
-            if table.covers.count > 1 {
+            if table.picksCover {
                 Image(systemName: "photo.stack")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.9))
                     .frame(width: 20, height: 20)
                     .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .padding(5)
+                    .padding(side < TagSheet.coverSize ? 3 : 5)
             }
         }
         .contentShape(Rectangle())
-        .onTapGesture { if table.covers.count > 1 { pickingCover = true } }
+        .onTapGesture { if table.picksCover { pickingCover = true } }
         .popover(isPresented: $pickingCover, arrowEdge: .leading) {
             AlbumCoverPicker(table: table) { pickingCover = false }
         }
-        .help(table.covers.count > 1 ? "Choose the album cover, or drop or paste an image (⌘V)" : "Drop or paste an image to set the cover (⌘V)")
-        .accessibilityLabel(table.covers.count > 1 ? "Album cover" : "Cover")
-        .accessibilityAddTraits(table.covers.count > 1 ? .isButton : [])
+        .help(table.picksCover ? "Choose the album cover, or drop or paste an image (⌘V)" : "Drop or paste an image to set the cover (⌘V)")
+        .accessibilityLabel(table.picksCover ? "Album cover" : "Cover")
+        .accessibilityAddTraits(table.picksCover ? .isButton : [])
         .overlay(alignment: .bottom) {
             if let url = suggestedCover, let suggestion = TagSuggest.surest(sheet.suggestions, having: { _ in true }, cover: true) {
                 usePill(help: Self.source(suggestion.source), label: "Use the suggested cover") {

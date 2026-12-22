@@ -53,6 +53,23 @@ enum TagTableSelfTest {
             && table.change(of: 2).albumCover == nil, "covers: a pick moves the mark")
         table.undo()
         report.check(table.albumCover?.id == "0" && !table.rows.contains { $0.changed }, "covers: undo takes the pick back in one step")
+
+        // Singles as a whole: its mark is another one, and a new image leaves the covers of its songs alone.
+        let picture = NSImage(size: NSSize(width: 40, height: 40), flipped: false) { rect in
+            NSColor.brown.setFill()
+            rect.fill()
+            return true
+        }.tiffRepresentation ?? Data()
+        let shelf = TagTableModel(mode: .songs, rows: rows)
+        shelf.from = .singles
+        report.check(!shelf.rows.contains { $0.albumCover || $0.changed }, "covers: a shelf doesn't show a song that was picked for its album")
+        shelf.setCover(picture)
+        report.check(shelf.cover == nil && shelf.hasPicture && shelf.change(of: 0).shelfCover == true && shelf.change(of: 0).albumPicture?.isEmpty == false
+            && shelf.change(of: 0).cover == nil && shelf.change(of: 1).isEmpty, "covers: a new image for a shelf goes into one song, beside its cover")
+        shelf.covers = table.covers
+        shelf.pickCover(shelf.covers[1])
+        report.check(!shelf.hasPicture && shelf.change(of: 0).isEmpty && shelf.change(of: 1).shelfCover == true && shelf.change(of: 1).albumPicture == nil,
+                     "covers: a song's cover takes the place of the new image")
     }
 
     private static func tags(_ title: String, _ artist: String, track: Int?) -> TagEdit.Tags {

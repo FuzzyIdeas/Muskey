@@ -9,9 +9,9 @@ import XCTest
         MockCovers.cover(for: name, side: side).jpegData(compressionQuality: quality)!
     }
 
-    private func song(_ n: Int, marked: Bool? = nil, album: String = "Road Mix") -> Song {
+    private func song(_ n: Int, marked: Bool? = nil, onShelf: Bool? = nil, picture: String? = nil, album: String = "Road Mix") -> Song {
         Song(id: "s\(n)", source: .local(path: "\(n).m4a"), title: "Song \(n)", artist: "Kite", album: album, trackNumber: n, discNumber: 1,
-             duration: 100, size: 0, albumCover: marked)
+             duration: 100, size: 0, albumCover: marked, shelfCover: onShelf, albumPicture: picture)
     }
 
     func testTheSamePictureSavedAgainIsOneCover() async {
@@ -34,6 +34,47 @@ import XCTest
         XCTAssertEqual(album.coverSong?.id, "s2")
         album.shelf = .singles
         XCTAssertEqual(album.coverSong?.id, "s1", "Singles hold songs that were picked for other albums")
+        album.songs[2].shelfCover = true
+        XCTAssertEqual(album.coverSong?.id, "s3")
+        XCTAssertNotEqual(album.coverSong?.coverID, album.songs[2].coverID, "the shelf's cover is kept apart from the song's")
+    }
+
+    func testAnotherPictureOfAShelfIsReported() {
+        let defaults = UserDefaults(suiteName: "album-cover-tests")!
+        defaults.removePersistentDomain(forName: "album-cover-tests")
+        func shelf(_ picture: String?) -> Album {
+            Album(id: "x", title: "Singles", artist: "Kite", songs: [song(1), song(2, onShelf: true, picture: picture)], shelf: .singles)
+        }
+        let id = Album.shelfCoverID("x")
+        XCTAssertEqual(CoverPicks.changed(in: [shelf(nil)], defaults: defaults), [id])
+        XCTAssertEqual(CoverPicks.changed(in: [shelf("a")], defaults: defaults), [id])
+        XCTAssertEqual(CoverPicks.changed(in: [shelf("a")], defaults: defaults), [])
+        XCTAssertEqual(CoverPicks.changed(in: [shelf("b")], defaults: defaults), [id])
+    }
+
+    func testAPictureForAShelfLeavesTheCoversOfItsSongs() {
+        func row(_ id: String, marked: Bool = false, picture: String? = nil) -> TagRow {
+            var tags = TagEdit.Tags()
+            tags.format = "m4a"
+            tags.editable = true
+            tags.shelfCover = marked ? true : nil
+            tags.albumPicture = picture
+            return TagRow(id: id, tags: tags).onAShelf()
+        }
+        var draft = TagDraft(rows: [row("a"), row("b")])
+        draft.setPicture(Data([1]))
+        XCTAssertEqual(draft.edits.map(\.id), ["a"])
+        XCTAssertEqual(draft.edits.first?.change, TagEdit.Change(shelfCover: true, albumPicture: Data([1])))
+        draft.setPicture(Data())
+        XCTAssertTrue(draft.edits.isEmpty, "removing a picture that wasn't saved leaves nothing to save")
+
+        var saved = TagDraft(rows: [row("a"), row("b", marked: true, picture: "0a")])
+        XCTAssertTrue(saved.rows[1].hasPicture)
+        saved.pickCover(of: "b")
+        XCTAssertEqual(saved.edits.map(\.change), [TagEdit.Change(albumPicture: Data())], "the song's own cover takes the place of the picture")
+        saved.undo()
+        saved.pickCover(of: "a")
+        XCTAssertEqual(saved.edits.map(\.change), [TagEdit.Change(shelfCover: true), TagEdit.Change(shelfCover: false, albumPicture: Data())])
     }
 
     func testAChangedPickIsReportedOnce() {

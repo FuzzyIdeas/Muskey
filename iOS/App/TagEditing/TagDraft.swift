@@ -74,8 +74,12 @@ struct TagRow: Identifiable, Equatable, Sendable {
     var trackCount: Int?
     /// A new cover as JPEG, or empty data to remove the cover.
     var cover: Data?
-    /// The album shows this song's cover, as picked or as its file says.
+    /// The album shows this song's cover, as picked or as its file says. For Singles or Live as a whole, the shelf.
     var albumCover = false
+    /// The row is one of a shelf that is edited as a whole, whose mark is another one than an album's.
+    let onShelf: Bool
+    /// A new picture for the album or the shelf, as JPEG, or empty data to remove the one that the file has.
+    var picture: Data?
     /// Why the tags of this song can't be edited, or why the last save left it alone.
     var error: String?
     /// Single, Live or Album for the only song of an album, as picked: the file's mark until a pick changes it.
@@ -84,16 +88,27 @@ struct TagRow: Identifiable, Equatable, Sendable {
     /// and put it back.
     var cleanedFrom: [TagField: String] = [:]
 
-    init(id: String, tags: TagEdit.Tags, error: String? = nil) {
+    init(id: String, tags: TagEdit.Tags, error: String? = nil, onShelf: Bool = false) {
         self.id = id
         self.tags = tags
+        self.onShelf = onShelf
         shelf = tags.shelf
-        albumCover = tags.albumCover == true
+        albumCover = (onShelf ? tags.shelfCover : tags.albumCover) == true
         values = Dictionary(uniqueKeysWithValues: TagField.allCases.map { ($0, $0.text(in: tags)) })
         self.error = error ?? (tags.editable ? nil : "Tags can't be read")
     }
 
     var editable: Bool { tags.editable }
+
+    /// The mark that the file has.
+    var marked: Bool { (onShelf ? tags.shelfCover : tags.albumCover) == true }
+    /// The file has a picture that the album or the shelf shows.
+    var savedPicture: Bool { marked && tags.albumPicture != nil }
+    /// The same with the edits so far.
+    var hasPicture: Bool { picture.map { !$0.isEmpty } ?? (albumCover && savedPicture) }
+
+    /// The row of a shelf that is edited as a whole.
+    func onAShelf() -> TagRow { TagRow(id: id, tags: tags, error: error, onShelf: true) }
 
     subscript(_ field: TagField) -> String {
         get { values[field] ?? "" }
@@ -111,7 +126,10 @@ struct TagRow: Identifiable, Equatable, Sendable {
             change.track = Int(self[.track]) ?? 0
         }
         if shelf != tags.shelf { change.shelf = shelf?.rawValue ?? "" }
-        if albumCover != (tags.albumCover == true) { change.albumCover = albumCover }
+        if albumCover != marked {
+            if onShelf { change.shelfCover = albumCover } else { change.albumCover = albumCover }
+        }
+        change.albumPicture = picture
         change.cover = cover
         return change
     }
@@ -370,12 +388,26 @@ struct TagDraft: Equatable, Sendable {
 
     /// The album shows the cover of the song `id`. A new cover for every song that isn't saved yet goes.
     mutating func pickCover(of id: String) {
-        guard let i = index(of: id), rows[i].editable, !rows[i].albumCover || rows.contains(where: { $0.cover != nil }) else { return }
+        guard let i = index(of: id), rows[i].editable, !rows[i].albumCover || rows.contains(where: { $0.cover != nil || $0.hasPicture }) else { return }
         checkpoint()
         for i in rows.indices where rows[i].editable {
             rows[i].albumCover = rows[i].id == id
+            rows[i].picture = rows[i].savedPicture ? Data() : nil
             rows[i].cover = nil
         }
+    }
+
+    /// A new picture for the album or the shelf, kept in the file of its picked song, so every song keeps its cover.
+    /// Empty data takes the picture away, and the cover picked before shows again.
+    mutating func setPicture(_ jpeg: Data) {
+        guard let target = rows.firstIndex(where: { $0.editable && $0.albumCover }) ?? rows.firstIndex(where: \.editable) else { return }
+        checkpoint()
+        for i in rows.indices where rows[i].editable {
+            rows[i].albumCover = jpeg.isEmpty ? rows[i].marked : i == target
+            rows[i].picture = rows[i].savedPicture ? Data() : nil
+            rows[i].cover = nil
+        }
+        if !jpeg.isEmpty { rows[target].picture = jpeg }
     }
 
     /// The fields of a suggestion, written into one row or, with `albumOnly`, the album-wide fields of every row.

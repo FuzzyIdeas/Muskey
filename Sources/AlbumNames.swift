@@ -595,7 +595,8 @@ enum AlbumNames {
                                     track: tags.track, trackCount: tags.tracks, disc: tags.disc, discCount: tags.discs,
                                     year: tags.year.map(String.init), link: tags.links?.song ?? "", albumLink: tags.links?.album ?? "",
                                     shelf: old.shelf == nil ? nil : "", session: old.session == nil ? nil : "",
-                                    albumCover: tags.albumCover ?? (old.albumCover == nil ? nil : false), cover: cover)
+                                    albumCover: tags.albumCover ?? (old.albumCover == nil ? nil : false), shelfCover: old.shelfCover == nil ? nil : false,
+                                    albumPicture: old.albumPicture == nil ? nil : Data(), cover: cover)
         do { try await TagWriter.write(change, to: hidden, tags: old, playing: false) } catch { return nil }
         let final = unique(target.deletingPathExtension().appendingPathExtension(ext))
         do { try fm.moveItem(at: hidden, to: final) } catch { return nil }

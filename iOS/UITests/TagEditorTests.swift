@@ -264,6 +264,33 @@ final class PadTagTableTests: SongsFaceTestCase {
         XCTAssertTrue(cell("title", 0).appears(within: 5), "the table opens in a wide window")
     }
 
+    func testCoverOfSinglesIsPickedFromTheBarOfTheTable() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launch("songs", ["--shelves", "--mock-song-covers"])
+        openAlbum("Singles")
+        app.buttons["album-more"].tap()
+        let edit = app.buttons["Edit Album"]
+        XCTAssertTrue(edit.appears(within: 3))
+        edit.tap()
+        let tile = app.buttons["tag-cover"]
+        XCTAssertTrue(tile.appears(within: 5))
+        XCTAssertTrue(poll(5) { tile.label == "Album cover" }, "the covers were read: \(tile.label)")
+        tile.tap()
+        XCTAssertTrue(app.staticTexts["Current cover"].appears(within: 5))
+        app.descendants(matching: .any)["sleeve-flow"].firstMatch.swipeLeft(velocity: .slow)
+        let use = app.buttons["album-cover-use"]
+        XCTAssertTrue(use.appears(within: 5))
+        use.tap()
+        XCTAssertTrue(use.disappears(within: 4))
+        app.buttons["tag-save"].tap()
+        XCTAssertTrue(app.buttons["tag-undo"].appears(within: 5))
+        sleep(1)
+        shot("pad-shelf-cover-saved")
+        app.buttons["tag-close"].tap()
+        sleep(1)
+        shot("pad-shelf-cover-album")
+    }
+
     func testTypingFillsEveryPickedCellAndUndoTakesItBack() {
         openTable()
         XCTAssertTrue(app.staticTexts["Low Tide"].exists, "the songs of one album are named by their album")

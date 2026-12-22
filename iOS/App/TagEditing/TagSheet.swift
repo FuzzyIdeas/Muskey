@@ -208,19 +208,16 @@ struct TagSheet: View {
     private var head: some View {
         Section {
             HStack(spacing: 12) {
-                // The songs of Singles and Live each keep the cover of the single they came from.
-                if !editor.isAlbum || editor.shelf == nil {
-                    Group {
-                        if editor.isAlbum {
-                            AlbumCoverTile(editor: editor, size: 56)
-                        } else {
-                            TagCoverTile(song: headSong, pending: editor.row?.cover, size: 56, badge: true) { jpeg in
-                                if let row = editor.row { editor.draft.setCover(jpeg, rows: [row.id]) }
-                            }
+                Group {
+                    if editor.isAlbum {
+                        AlbumCoverTile(editor: editor, size: 56)
+                    } else {
+                        TagCoverTile(song: headSong, pending: editor.row?.cover, size: 56, badge: true) { jpeg in
+                            if let row = editor.row { editor.draft.setCover(jpeg, rows: [row.id]) }
                         }
                     }
-                    .disabled(editor.loading || editor.row.map { !$0.editable } ?? false)
                 }
+                .disabled(editor.loading || editor.row.map { !$0.editable } ?? false)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(headTitle)
                         .font(Theme.font(16, .semibold))

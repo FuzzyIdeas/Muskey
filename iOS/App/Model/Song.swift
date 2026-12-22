@@ -62,6 +62,13 @@ struct Song: Identifiable, Hashable, Codable, Sendable {
     var shelfMark: AlbumShelfMark? = nil
     /// True for the song whose cover its album shows, as picked in the tag editor and kept in the song's file.
     var albumCover: Bool? = nil
+    /// The same for the artist's Singles or Live.
+    var shelfCover: Bool? = nil
+    /// The name of the picture that the album or the shelf shows in place of this song's cover (`TagEdit.Tags.albumPicture`).
+    var albumPicture: String? = nil
+    /// The shelf that the song stands for as its picked cover, whose cover is kept apart from the song's. Only
+    /// `Album.coverSong` sets it.
+    var coverOfShelf: String? = nil
     /// The id of the long recording that the song is a track of, for the albums that Muskey makes of sessions. Nil for
     /// every other song.
     var session: String? = nil
@@ -106,7 +113,7 @@ struct Song: Identifiable, Hashable, Codable, Sendable {
 
     /// What a cover is kept under: the album's, shared by its songs, or the song's own for a song with no album, since
     /// the songs that a link downloaded one at a time each bring their own cover.
-    var coverID: String { albumless && isLocal ? "song\u{1F}\(memoryKey)" : albumID }
+    var coverID: String { coverOfShelf ?? (albumless && isLocal ? "song\u{1F}\(memoryKey)" : albumID) }
 }
 
 /// An album as the songs face and CarPlay show it.
@@ -117,10 +124,20 @@ struct Album: Identifiable, Hashable, Sendable {
     var songs: [Song]
     /// Singles or Live, which collect songs of several albums. Nil for an album of the tags.
     var shelf: AlbumShelf?
-    /// Song whose cover stands for the album: the one picked in the tag editor, else the first. Singles and Live hold
-    /// songs picked for other albums.
+    /// Song whose cover stands for the album: the one picked in the tag editor, else the first.
     var coverSong: Song? { pickedCover ?? songs.first }
-    var pickedCover: Song? { shelf == nil ? songs.first { $0.albumCover == true } : nil }
+    /// The songs of Singles and Live may be picked for the albums they come from, so a shelf has a mark of its own.
+    var pickedCover: Song? { Self.pickedCover(among: songs, shelf: shelf == nil ? nil : id) }
+
+    /// The picked song of an album, or of the shelf with the id `shelf`.
+    static func pickedCover(among songs: [Song], shelf: String?) -> Song? {
+        guard let shelf else { return songs.first { $0.albumCover == true } }
+        guard var song = songs.first(where: { $0.shelfCover == true }) else { return nil }
+        song.coverOfShelf = shelfCoverID(shelf)
+        return song
+    }
+
+    static func shelfCoverID(_ shelf: String) -> String { "shelf\u{1F}" + shelf }
     /// A folder of files without tags, named after the folder.
     var untagged: Bool { songs.allSatisfy { $0.untagged == true } }
     /// An album that Muskey made of a long recording, which sits on the Sessions shelf above the other albums.

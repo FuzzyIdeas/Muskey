@@ -13,9 +13,18 @@ import Foundation
 
     /// The cover is kept for the whole album, so any of its songs asks for the one that stands for the album.
     func coverData(for song: Song) async -> Data? {
+        if let picked = song.coverOfShelf != nil ? song : library?.album(id: song.albumID)?.pickedCover, song.coverID == picked.coverID,
+           let name = picked.albumPicture, let picture = await picture(name, of: picked) { return picture }
         if song.coverID == song.albumID, let cover = library?.album(id: song.albumID)?.coverSong, cover.id != song.id,
            let data = await data(for: cover) { return data }
         return await data(for: song)
+    }
+
+    /// The picture that the album or the shelf of `song` shows in place of its cover.
+    private func picture(_ name: String, of song: Song) async -> Data? {
+        if let data = MockCovers.pictures[name] { return data }
+        guard case let .local(path) = song.source else { return await mac?.cover(for: song) }
+        return await TagEdit.albumPicture(of: Library.folder.appendingPathComponent(path))
     }
 
     private func data(for song: Song) async -> Data? {

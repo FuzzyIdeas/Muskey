@@ -7,6 +7,9 @@ enum MockCovers {
     /// With `--mock-song-covers`, the songs of a mock album carry three different covers, for the picker of its cover.
     static let perSong = ProcessInfo.processInfo.arguments.contains("--mock") && ProcessInfo.processInfo.arguments.contains("--mock-song-covers")
 
+    /// The pictures that the mock tag editor saved for an album or a shelf, by name (`Song.albumPicture`).
+    @MainActor static var pictures: [String: Data] = [:]
+
     static func data(of song: Song) -> Data? {
         guard perSong else { return nil }
         return cover(for: "\(song.album) \(["Day", "Night", "Live"][song.trackNumber % 3])", side: 600).pngData()

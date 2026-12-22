@@ -49,6 +49,9 @@ extension MacWire {
         var shelf: String?
         /// True for the song whose cover its album shows.
         var albumCover: Bool?
+        /// The same for the artist's Singles or Live, and the name of the picture that either shows in its place.
+        var shelfCover: Bool?
+        var albumPicture: String?
         /// The artist that the album is listed under, when the file names one. An older Mac doesn't send it.
         var albumArtist: String?
 
@@ -61,7 +64,7 @@ extension MacWire {
                         untagged: artist == nil, albumFromFolder: artist != nil && album == nil,
                         sourceLink: SourceLinks.clean(source), albumSourceLink: SourceLinks.clean(albumSource),
                         added: added.map(Date.init(timeIntervalSince1970:)), shelfMark: AlbumShelfMark(text: shelf),
-                        albumCover: albumCover,
+                        albumCover: albumCover, shelfCover: shelfCover, albumPicture: albumPicture,
                         albumArtist: artist == nil ? nil : albumArtist)
         }
     }

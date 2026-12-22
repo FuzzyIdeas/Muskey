@@ -52,6 +52,8 @@ enum TagBackends {
         tags.duration = song.duration
         tags.shelf = song.shelfMark
         tags.albumCover = song.albumCover
+        tags.shelfCover = song.shelfCover
+        tags.albumPicture = song.albumPicture
         return tags
     }
 
@@ -69,6 +71,8 @@ enum TagWire {
 
         let songs: [Song]
         let canUndo: Bool
+        /// The Mac keeps the picks of Singles and Live, and pictures of an album. An older one ignores them.
+        var pictures: Bool?
     }
 
     struct Result: Decodable {
@@ -119,6 +123,8 @@ final class LiveTagBackend: TagBackend {
     }
 
     private var steps: [[Side]] = []
+    /// The Mac that gave the tags takes the changes that `TagWire.Tags.pictures` names.
+    private var macTakesPictures = false
 
     init(model: AppModel) {
         self.model = model
@@ -163,6 +169,7 @@ final class LiveTagBackend: TagBackend {
                 do {
                     let answer: TagWire.Tags = try await link.get("/api/tags", query: [URLQueryItem(name: "songs", value: songOf.keys.joined(separator: ","))],
                                                                   mac: mac)
+                    macTakesPictures = answer.pictures == true
                     for item in answer.songs {
                         guard let id = songOf[item.id], let song = songs.first(where: { $0.id == id }) else { continue }
                         rows[id] = TagRow(id: id, tags: item.tags ?? TagBackends.shown(song), error: item.error)
@@ -323,6 +330,11 @@ final class LiveTagBackend: TagBackend {
                 change.track = nil
                 change.trackCount = nil
             }
+            if !macTakesPictures, change.shelfCover == true || change.albumPicture?.isEmpty == false {
+                saved.failed[edit.song.id] = "This cover needs a newer Muskey on the Mac"
+                change.shelfCover = nil
+                change.albumPicture = nil
+            }
             guard !change.isEmpty, let entry = entryOf[edit.song.id] else { continue }
             if let i = groups.firstIndex(where: { $0.change == change }) { groups[i].ids.append(entry) } else { groups.append((change, [entry])) }
         }
@@ -429,6 +441,7 @@ final class MockTagBackend: TagBackend {
                 saved.failed[song.id] = TagBackends.unreachable
                 continue
             }
+            let change = change.markingOnce(TagBackends.shown(current))
             before.append(current)
             var new = current
             if let title = change.title { new.title = title }
@@ -437,6 +450,11 @@ final class MockTagBackend: TagBackend {
             if let track = change.track { new.trackNumber = track }
             if let shelf = change.shelf { new.shelfMark = AlbumShelfMark(text: shelf) }
             if let albumCover = change.albumCover { new.albumCover = albumCover ? true : nil }
+            if let shelfCover = change.shelfCover { new.shelfCover = shelfCover ? true : nil }
+            if let picture = change.albumPicture {
+                new.albumPicture = TagEdit.pictureName(picture)
+                if let name = new.albumPicture { MockCovers.pictures[name] = picture }
+            }
             write(new)
             saved.ids[song.id] = song.id
         }
@@ -581,16 +599,20 @@ final class TagEditor: Identifiable {
 
     func load() async {
         loading = true
-        draft = TagDraft(rows: await backend.read(songs))
+        draft = TagDraft(rows: await read())
         loading = false
         suggest()
         readCovers()
     }
 
+    private func read() async -> [TagRow] {
+        let rows = await backend.read(songs)
+        return isAlbum && shelf != nil ? rows.map { $0.onAShelf() } : rows
+    }
+
     private func readCovers() {
         readingCovers?.cancel()
-        // The songs of Singles and Live each keep the cover of the single they came from.
-        guard isAlbum, shelf == nil, songs.count > 1 else { return }
+        guard isAlbum, songs.count > 1 || shelf != nil else { return }
         readingCovers = Task { @MainActor in
             let groups = await backend.covers(of: songs)
             guard !Task.isCancelled else { return }
@@ -607,15 +629,55 @@ final class TagEditor: Identifiable {
         }
     }
 
-    /// The cover that the album shows with the edits so far, among several: the picked one, else the first.
+    /// The cover that the album shows with the edits so far, among several: the picked one, else the first. A shelf with
+    /// no pick shows its first song's, which may have none.
     var albumCover: AlbumCover? {
         guard covers.count > 1 else { return nil }
-        let picked = draft.rows.first(where: \.albumCover)?.id
-        return covers.first { cover in cover.songs.contains { $0.id == picked } } ?? covers.first
+        let picked = draft.rows.first(where: \.albumCover)?.id ?? (shelf == nil ? nil : songs.first?.id)
+        return covers.first { cover in cover.songs.contains { $0.id == picked } } ?? (shelf == nil ? covers.first : nil)
     }
 
     /// The album shows this cover from the next save on.
     func pickCover(_ cover: AlbumCover) { draft.pickCover(of: cover.id) }
+
+    /// The song whose cover the album or the shelf shows now, before the edits.
+    var coverSong: Song? {
+        let id = shelf.flatMap { shelf in songs.first.map { AlbumShelves.id(artist: $0.albumOwner, shelf: shelf) } }
+        return Album.pickedCover(among: songs, shelf: id) ?? songs.first
+    }
+
+    /// The album or the shelf shows a picture of its own, with the edits so far.
+    var hasPicture: Bool { draft.rows.contains(where: \.hasPicture) }
+
+    /// A new image becomes the picture of the album or the shelf, and its songs keep their covers: for Singles and Live,
+    /// whose songs each have the cover of the single they came from, and for an album whose songs carry several covers.
+    private var takesPicture: Bool { shelf != nil || covers.count > 1 || hasPicture }
+
+    /// The picker has something to offer: another cover, or the songs' only one in place of the picture.
+    var picksCover: Bool { covers.count > 1 || !covers.isEmpty && hasPicture }
+
+    /// The new image that isn't saved yet, or empty data when no cover is left to show.
+    var pendingCover: Data? {
+        if let picture = draft.rows.compactMap(\.picture).first(where: { !$0.isEmpty }) { return picture }
+        if removesPicture, covers.isEmpty { return Data() }
+        return draft.rows.first?.cover
+    }
+
+    /// The cover picked among those of the songs, for the tile. Nil while a picture of the album's own shows.
+    var pickedCover: UIImage? {
+        if hasPicture { return nil }
+        return (albumCover ?? (removesPicture ? covers.first : nil))?.image
+    }
+
+    private var removesPicture: Bool { !hasPicture && draft.rows.contains { $0.picture?.isEmpty == true } }
+
+    /// The songs' covers can be removed, or the picture over them. The covers of a shelf belong to its songs.
+    var removesCover: Bool { hasPicture || !takesPicture }
+
+    /// A new image for the album or the shelf, or empty data to remove it.
+    func setCover(_ jpeg: Data) {
+        if takesPicture { draft.setPicture(jpeg) } else { draft.setCover(jpeg) }
+    }
 
     func move(by offset: Int) {
         let next = current + offset
@@ -705,7 +767,7 @@ final class TagEditor: Identifiable {
                 usedCover = nil
                 return
             }
-            draft.setCover(jpeg, rows: rows)
+            if isAlbum { setCover(jpeg) } else { draft.setCover(jpeg, rows: rows) }
         }
     }
 
@@ -789,7 +851,7 @@ final class TagEditor: Identifiable {
 
     private func reload(after result: TagSaved) async {
         songs = songs.map { song in result.ids[song.id].flatMap(backend.song(id:)) ?? backend.song(id: song.id) ?? song }
-        var rows = await backend.read(songs)
+        var rows = await read()
         for i in rows.indices {
             let old = result.ids.first { $0.value == rows[i].id }?.key ?? rows[i].id
             if let failure = result.failed[old] ?? result.failed[rows[i].id] { rows[i].error = failure }

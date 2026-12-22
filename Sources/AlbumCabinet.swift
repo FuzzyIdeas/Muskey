@@ -365,6 +365,9 @@ struct LibraryArtist: Identifiable, Equatable {
                 self?.keepMarks(done)
                 guard let self else { return }
                 self.coversDue.formUnion(done.map { MacAlbum.id(artist: $0.after.albumArtist ?? $0.after.artist ?? "", album: $0.after.album ?? "") })
+                // The tags of a song in Singles or Live name another album, so the shelf is found by its files.
+                let edited = Set(done.flatMap { [$0.from.standardizedFileURL.path, $0.to.standardizedFileURL.path] })
+                self.coversDue.formUnion(self.allAlbums.filter { $0.urls.contains { edited.contains($0.standardizedFileURL.path) } }.map(\.id))
                 guard self.isOpen else { return }
                 if let moved, self.view.albums { self.revealing = moved.standardizedFileURL.path }
                 self.log("albums: read again after a tag edit")

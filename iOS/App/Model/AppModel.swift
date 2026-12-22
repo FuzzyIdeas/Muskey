@@ -662,7 +662,7 @@ final class Library {
         }
         let links = await SourceLinks.read(all)
         let mark = await TagEdit.shelfMark(all)
-        let albumCover = await TagEdit.isAlbumCover(all)
+        let covers = await TagEdit.coverMarks(all)
         let albumArtist = await TagEdit.albumArtist(all)
         let session = await TagEdit.session(all)
         // What Analyze saved in the file, here or on a Mac, or what another app wrote.
@@ -699,7 +699,7 @@ final class Library {
                     trackNumber: track, discNumber: disc, duration: duration.isFinite ? duration : 0, size: size,
                     contentHash: ContentHash.of(file), untagged: artist.isEmpty, albumFromFolder: !artist.isEmpty && album.isEmpty,
                     downloadedAlone: fromMuskey && track == 0, sourceLink: links.song, albumSourceLink: links.album, shelfMark: mark,
-                    albumCover: albumCover ? true : nil, session: session,
+                    albumCover: covers.album ? true : nil, shelfCover: covers.shelf ? true : nil, albumPicture: covers.picture, session: session,
                     albumArtist: artist.isEmpty ? nil : albumArtist)
             .with(analysis)
     }

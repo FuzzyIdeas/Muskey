@@ -55,6 +55,55 @@ final class SongsShelvesTests: SongsFaceTestCase {
         shot("shelves-artist-pictures")
     }
 
+    /// Singles shows the cover of any of its songs, or an image of its own, which leaves the songs' covers alone.
+    func testCoverOfSinglesIsPickedAmongItsSongsOrFromAnImage() {
+        launch("songs", ["--shelves", "--mock-song-covers", "--album-view=grid"])
+        openAlbum("Singles")
+        reveal(app.buttons["album-more"]).tap()
+        let edit = app.buttons["Edit Album"]
+        XCTAssertTrue(edit.appears(within: 3))
+        edit.tap()
+        let tile = app.buttons["tag-cover"]
+        XCTAssertTrue(tile.appears(within: 5))
+        XCTAssertTrue(poll(5) { tile.label == "Album cover" }, "the covers were read: \(tile.label)")
+        shot("shelf-cover-sheet")
+        tile.tap()
+        XCTAssertTrue(app.staticTexts["Current cover"].appears(within: 5), "the picker opens on the cover that Singles shows")
+        app.descendants(matching: .any)["sleeve-flow"].firstMatch.swipeUp(velocity: .slow)
+        let use = app.buttons["album-cover-use"]
+        XCTAssertTrue(use.appears(within: 5))
+        sleep(1)
+        shot("shelf-cover-picker")
+        use.tap()
+        XCTAssertTrue(use.disappears(within: 4))
+        app.buttons["tag-save"].tap()
+        XCTAssertTrue(app.buttons["tag-undo"].appears(within: 5))
+        sleep(1)
+        shot("shelf-cover-saved")
+
+        UIPasteboard.general.image = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 400)).image { context in
+            UIColor.brown.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 400, height: 400))
+            UIColor.white.setFill()
+            context.cgContext.fillEllipse(in: CGRect(x: 100, y: 100, width: 200, height: 200))
+        }
+        tile.tap()
+        app.buttons["album-cover-images"].tap()
+        let paste = app.buttons["Paste Image"]
+        XCTAssertTrue(paste.appears(within: 3))
+        paste.tap()
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Paste"]
+        if allow.waitForExistence(timeout: 3) { allow.tap() }
+        XCTAssertTrue(poll(5) { self.app.buttons["tag-save"].isHittable && self.app.buttons["tag-save"].isEnabled }, "the image waits for Save")
+        app.buttons["tag-save"].tap()
+        XCTAssertTrue(poll(5) { !self.app.buttons["tag-save"].isEnabled })
+        sleep(1)
+        shot("shelf-picture-saved")
+        app.buttons["tag-close"].tap()
+        sleep(1)
+        shot("shelf-picture-album")
+    }
+
     /// The Edit sheet of an album of one song has Single, Live and Album in the menu at the end of its Album field, and
     /// Single moves the song to Singles.
     func testAlbumOfOneSongMovesToSingles() {

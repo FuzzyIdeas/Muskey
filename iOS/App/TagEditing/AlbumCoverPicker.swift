@@ -8,8 +8,8 @@ struct AlbumCoverTile: View {
     @State private var picking = false
 
     var body: some View {
-        TagCoverTile(song: editor.songs.first, pending: editor.draft.rows.first?.cover, picked: editor.albumCover?.image, size: size, badge: true,
-                     choose: editor.covers.count > 1 ? { picking = true } : nil) { editor.draft.setCover($0) }
+        TagCoverTile(song: editor.coverSong, pending: editor.pendingCover, picked: editor.pickedCover, size: size, badge: true,
+                     removable: editor.removesCover, choose: editor.picksCover ? { picking = true } : nil) { editor.setCover($0) }
             // Over the whole screen, since a drag down riffles through the covers, and would close a sheet.
             .fullScreenCover(isPresented: $picking) { AlbumCoverPicker(editor: editor) }
     }
@@ -55,8 +55,8 @@ struct AlbumCoverPicker: View {
                             .keyboardShortcut(.cancelAction)
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        CoverSourceMenu(removable: true) { jpeg in
-                            editor.draft.setCover(jpeg)
+                        CoverSourceMenu(removable: editor.removesCover) { jpeg in
+                            editor.setCover(jpeg)
                             dismiss()
                         } label: {
                             Image(systemName: "photo.badge.plus")
@@ -80,7 +80,7 @@ struct AlbumCoverPicker: View {
     }
 
     /// The front cover is the album's already, with no new image over it.
-    private var current: Bool { front?.id == editor.albumCover?.id && editor.draft.rows.first?.cover == nil }
+    private var current: Bool { front?.id == editor.albumCover?.id && editor.draft.rows.first?.cover == nil && !editor.hasPicture }
 
     @ViewBuilder private var button: some View {
         if current {

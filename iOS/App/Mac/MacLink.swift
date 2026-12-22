@@ -704,9 +704,13 @@ final class MacLink: MacService {
             return nil
         case let .mac(macID, _):
             guard let mac = mac(macID), statuses[macID] == .connected else { return nil }
+            if song.coverOfShelf != nil {
+                guard let entry = await entry(of: song) else { return nil }
+                return await songCover(entry: entry.id, mac: mac, album: true)
+            }
             // Albums without a cover in any of their songs aren't asked for.
             let songs = listings[macID]?.songs ?? []
-            guard songs.isEmpty || songs.contains(where: { $0.cover && $0.song(macID: macID).albumID == song.albumID }) else { return nil }
+            guard songs.isEmpty || songs.contains(where: { ($0.cover || $0.albumPicture != nil) && $0.song(macID: macID).albumID == song.albumID }) else { return nil }
             return try? await call("/api/albumcover", query: [URLQueryItem(name: "artist", value: song.albumOwner), URLQueryItem(name: "album", value: song.album)],
                                    mac: mac).0
         case let .macStream(macID):
@@ -716,8 +720,9 @@ final class MacLink: MacService {
     }
 
     /// The cover that one song's file carries, by the Mac's id of the song. The cover of `cover(for:)` is its album's.
-    func songCover(entry id: String, mac: MacInfo) async -> Data? {
-        try? await call("/api/cover/\(id)", mac: mac).0
+    /// With `album`, the picture that the song's album or shelf shows in place of it, when there is one.
+    func songCover(entry id: String, mac: MacInfo, album: Bool = false) async -> Data? {
+        try? await call("/api/cover/\(id)", query: album ? [URLQueryItem(name: "album", value: "1")] : [], mac: mac).0
     }
 
     // MARK: Copies

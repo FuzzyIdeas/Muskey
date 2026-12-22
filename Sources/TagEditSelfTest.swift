@@ -294,7 +294,7 @@ enum TagEditSelfTest {
             let items = try await AVURLAsset(url: file).load(.metadata)
             report.check(result.failed.isEmpty && marked.albumCover == true && marked.title == before.title && marked.link == before.link,
                          "album cover: an \(kind) keeps the mark and its other tags")
-            report.check(await TagEdit.isAlbumCover(items), "album cover: the library's reader finds the mark in an \(kind)")
+            report.check(await TagEdit.coverMarks(items).album, "album cover: the library's reader finds the mark in an \(kind)")
             result = await TagEdit.apply([TagEdit.Edit(url: file, change: TagEdit.Change(albumCover: false))])
             report.check(try await TagEdit.read(file).albumCover == nil, "album cover: false removes the mark from an \(kind)")
             _ = await TagEdit.undo()
@@ -304,6 +304,33 @@ enum TagEditSelfTest {
             report.check(try await TagEdit.read(left).albumCover == nil, "album cover: a song that leaves its album drops the mark of an \(kind)")
             _ = await TagEdit.undo()
             _ = await TagEdit.apply([TagEdit.Edit(url: file, change: TagEdit.Change(albumCover: false))])
+        }
+        // The mark of Singles or Live, and a picture beside it in place of the song's cover.
+        let pictures = [Data((0 ..< 9000).map { UInt8($0 % 251) }), Data((0 ..< 5000).map { UInt8($0 % 13) })]
+        for (file, kind) in [(single, "M4A"), (mp3, "MP3")] {
+            let before = try await TagEdit.read(file), ownCover = await TagEdit.cover(of: file)
+            result = await TagEdit.apply([TagEdit.Edit(url: file, change: TagEdit.Change(shelfCover: true, albumPicture: pictures[0]))])
+            let marked = try await TagEdit.read(file)
+            report.check(result.failed.isEmpty && marked.shelfCover == true && marked.albumCover == nil && marked.title == before.title
+                && marked.albumPicture == TagEdit.pictureName(pictures[0]), "shelf cover: an \(kind) keeps the mark and the picture's name")
+            report.check(await TagEdit.albumPicture(of: file) == pictures[0], "shelf cover: the picture is read back from an \(kind)")
+            report.check(await TagEdit.cover(of: file) == ownCover, "shelf cover: an \(kind) keeps its own cover")
+            report.check(await TagEdit.coverMarks(try await AVURLAsset(url: file).load(.metadata))
+                == TagEdit.CoverMarks(shelf: true, picture: TagEdit.pictureName(pictures[0])), "shelf cover: the library's reader finds both in an \(kind)")
+            _ = await TagEdit.apply([TagEdit.Edit(url: file, change: TagEdit.Change(albumPicture: pictures[1]))])
+            report.check(await TagEdit.albumPicture(of: file) == pictures[1], "shelf cover: another picture takes its place in an \(kind)")
+            _ = await TagEdit.undo()
+            report.check(await TagEdit.albumPicture(of: file) == pictures[0], "shelf cover: undo puts the first picture back in an \(kind)")
+            _ = await TagEdit.apply([TagEdit.Edit(url: file, change: TagEdit.Change(albumCover: true))])
+            let moved = try await TagEdit.read(file)
+            report.check(moved.albumCover == true && moved.shelfCover == nil && moved.albumPicture == nil,
+                         "shelf cover: a pick for the album takes the shelf's mark and picture from an \(kind)")
+            _ = await TagEdit.undo()
+            let back = try await TagEdit.read(file)
+            report.check(back.albumCover == nil && back.shelfCover == true && back.albumPicture == marked.albumPicture, "shelf cover: undo puts both back in an \(kind)")
+            _ = await TagEdit.apply([TagEdit.Edit(url: file, change: TagEdit.Change(shelfCover: false))])
+            let gone = try await TagEdit.read(file)
+            report.check(gone.shelfCover == nil && gone.albumPicture == nil, "shelf cover: the picture goes with the mark in an \(kind)")
         }
 
         // MARK: What Analyze saves

@@ -58,7 +58,7 @@ struct AlbumCoverPicker: View {
     }
 
     @ViewBuilder private var button: some View {
-        if front?.id == table.albumCover?.id, table.cover == nil {
+        if front?.id == table.albumCover?.id, table.cover == nil, !table.hasPicture {
             HStack(spacing: 5) {
                 Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
                 Text("Current cover")

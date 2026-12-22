@@ -63,6 +63,12 @@ enum TagEdit {
         var session: String?
         /// The album shows this song's cover (`Tags.albumCover` of its other songs is nil), as picked in the tag editor.
         var albumCover: Bool?
+        /// The artist's Singles or Live shows this song's cover. Apart from `albumCover`, since the songs of a shelf come
+        /// from other albums, which may show another song's.
+        var shelfCover: Bool?
+        /// A picture of the album or the shelf that shows this song's cover, which it shows in place of that cover, named
+        /// by a hash of its content. `TagEdit.albumPicture(of:)` reads it. The song keeps its own cover.
+        var albumPicture: String?
         /// The app that wrote the file. Muskey's downloads say `Muskey`.
         var encoder: String?
         /// The key as tags write it, `F#m` or `Bb`, which Analyze saves and DJ apps read.
@@ -105,6 +111,11 @@ enum TagEdit {
         var session: String?
         /// True makes this song's cover the cover of its album, and false takes the mark away. Kept like `shelf`.
         var albumCover: Bool?
+        /// The same for the artist's Singles or Live (`Tags.shelfCover`).
+        var shelfCover: Bool?
+        /// The JPEG that the album or the shelf shows in place of the cover of this song, which has its mark, or `Data()`
+        /// to remove it (`Tags.albumPicture`).
+        var albumPicture: Data?
         /// The key (`Tags.key`), or "" to remove it.
         var key: String?
         /// Beats per minute, or 0 to remove them.
@@ -116,8 +127,8 @@ enum TagEdit {
 
         init(title: String? = nil, artist: String? = nil, albumArtist: String? = nil, album: String? = nil, track: Int? = nil, trackCount: Int? = nil,
              disc: Int? = nil, discCount: Int? = nil, year: String? = nil, genre: String? = nil, link: String? = nil, albumLink: String? = nil,
-             shelf: String? = nil, session: String? = nil, albumCover: Bool? = nil, key: String? = nil, bpm: Int? = nil, trackGain: String? = nil,
-             trackPeak: String? = nil, cover: Data? = nil)
+             shelf: String? = nil, session: String? = nil, albumCover: Bool? = nil, shelfCover: Bool? = nil, albumPicture: Data? = nil, key: String? = nil,
+             bpm: Int? = nil, trackGain: String? = nil, trackPeak: String? = nil, cover: Data? = nil)
         {
             self.title = title
             self.artist = artist
@@ -134,6 +145,8 @@ enum TagEdit {
             self.shelf = shelf
             self.session = session
             self.albumCover = albumCover
+            self.shelfCover = shelfCover
+            self.albumPicture = albumPicture
             self.key = key
             self.bpm = bpm
             self.trackGain = trackGain
@@ -155,6 +168,16 @@ enum TagEdit {
             return change
         }
 
+        /// This change with what a new mark takes away from a file: a song shows its cover for one album or shelf, and a
+        /// picture that isn't given again belonged to the mark before.
+        func markingOnce(_ tags: Tags) -> Change {
+            var change = self
+            if albumCover == true, shelfCover == nil, tags.shelfCover == true { change.shelfCover = false }
+            if shelfCover == true, albumCover == nil, tags.albumCover == true { change.albumCover = false }
+            if albumPicture == nil, tags.albumPicture != nil, albumCover != nil || shelfCover != nil { change.albumPicture = Data() }
+            return change
+        }
+
         /// The fields of `tags` that this change would make different. A cover always counts as different.
         func differs(from tags: Tags) -> Bool {
             func text(_ new: String?, _ old: String?) -> Bool {
@@ -171,6 +194,8 @@ enum TagEdit {
                 || text(year, tags.year) || text(genre, tags.genre) || text(link, tags.link) || text(albumLink, tags.albumLink) || cover != nil
                 || shelf.map { AlbumShelfMark(text: $0) != tags.shelf } == true || text(session, tags.session)
                 || albumCover.map { $0 != (tags.albumCover == true) } == true
+                || shelfCover.map { $0 != (tags.shelfCover == true) } == true
+                || albumPicture.map { !$0.isEmpty || tags.albumPicture != nil } == true
                 || text(key, tags.key) || number(bpm, tags.bpm) || text(trackGain, tags.trackGain) || text(trackPeak, tags.trackPeak)
         }
 
@@ -194,6 +219,8 @@ enum TagEdit {
             if let shelf { result.shelf = AlbumShelfMark(text: shelf) }
             result.session = text(session, tags.session)
             if let albumCover { result.albumCover = albumCover ? true : nil }
+            if let shelfCover { result.shelfCover = shelfCover ? true : nil }
+            if let albumPicture { result.albumPicture = pictureName(albumPicture) }
             result.key = text(key, tags.key)
             result.bpm = number(bpm, tags.bpm)
             result.trackGain = text(trackGain, tags.trackGain)
@@ -202,8 +229,9 @@ enum TagEdit {
             return result
         }
 
-        /// The change that puts back the fields of `tags` that this change touches. The cover comes from `cover`.
-        func reverse(_ tags: Tags, cover oldCover: Data?) -> Change {
+        /// The change that puts back the fields of `tags` that this change touches. The cover comes from `cover`, and the
+        /// album's picture from `picture`.
+        func reverse(_ tags: Tags, cover oldCover: Data?, picture: Data? = nil) -> Change {
             var back = Change()
             if title != nil { back.title = tags.title ?? "" }
             if artist != nil { back.artist = tags.artist ?? "" }
@@ -220,6 +248,8 @@ enum TagEdit {
             if shelf != nil { back.shelf = tags.shelf?.rawValue ?? "" }
             if session != nil { back.session = tags.session ?? "" }
             if albumCover != nil { back.albumCover = tags.albumCover == true }
+            if shelfCover != nil { back.shelfCover = tags.shelfCover == true }
+            if albumPicture != nil { back.albumPicture = picture ?? Data() }
             if key != nil { back.key = tags.key ?? "" }
             if bpm != nil { back.bpm = tags.bpm ?? 0 }
             if trackGain != nil { back.trackGain = tags.trackGain ?? "" }
@@ -342,11 +372,15 @@ enum TagEdit {
             case "itlk/\(shelfKey)": tags.shelf = AlbumShelfMark(text: await text(item)) ?? tags.shelf
             case "itlk/\(sessionKey)": tags.session = await text(item) ?? tags.session
             case "itlk/\(albumCoverKey)": tags.albumCover = true
+            case "itlk/\(shelfCoverKey)": tags.shelfCover = true
+            case "itlk/\(albumPictureKey)": tags.albumPicture = await picture(item).flatMap(pictureName) ?? tags.albumPicture
             case "id3/TXXX":
                 let name = await userTextName(item)
                 if name == shelfKey { tags.shelf = AlbumShelfMark(text: await text(item)) ?? tags.shelf }
                 if name == sessionKey { tags.session = await text(item) ?? tags.session }
                 if name == albumCoverKey { tags.albumCover = true }
+                if name == shelfCoverKey { tags.shelfCover = true }
+                if name == albumPictureKey { tags.albumPicture = await picture(item).flatMap(pictureName) ?? tags.albumPicture }
                 switch name?.lowercased() {
                 case trackGainName?: tags.trackGain = await text(item) ?? tags.trackGain
                 case trackPeakName?: tags.trackPeak = await text(item) ?? tags.trackPeak
@@ -458,6 +492,13 @@ enum TagEdit {
     static let sessionKey = "com.lowtechguys.Muskey.session"
     /// The freeform key of the mark on the song whose cover its album shows (`Tags.albumCover`). It holds `1`.
     static let albumCoverKey = "com.lowtechguys.Muskey.album-cover"
+
+    /// The same mark for the artist's Singles or Live (`Tags.shelfCover`).
+    static let shelfCoverKey = "com.lowtechguys.Muskey.shelf-cover"
+
+    /// The freeform key of the picture that an album or a shelf shows in place of the cover of the marked song
+    /// (`Tags.albumPicture`): a JPEG as base64, since a second `covr` or APIC would show as the song's cover in some players.
+    static let albumPictureKey = "com.lowtechguys.Muskey.album-picture"
     /// The freeform atoms of an M4A that DJ apps and taggers keep the key and ReplayGain in, and the TXXX frames of an
     /// MP3 that keep ReplayGain. AVFoundation splits the freeform name at its last dot, into `com.apple.iTunes` and
     /// `initialkey`.
@@ -518,14 +559,51 @@ enum TagEdit {
         return item
     }
 
-    /// The mark of `albumCoverKey` is among a file's metadata items, as the library reads it.
-    static func isAlbumCover(_ items: [AVMetadataItem]) async -> Bool {
+    /// What a file's metadata items say about the cover of its album or its shelf, as the library reads it.
+    static func coverMarks(_ items: [AVMetadataItem]) async -> CoverMarks {
+        var marks = CoverMarks()
         for item in items {
-            let identifier = item.identifier?.rawValue
-            if identifier == "itlk/\(albumCoverKey)" { return true }
-            if identifier == "id3/TXXX", await userTextName(item) == albumCoverKey { return true }
+            switch await freeformName(item) {
+            case albumCoverKey: marks.album = true
+            case shelfCoverKey: marks.shelf = true
+            case albumPictureKey: marks.picture = await picture(item).flatMap(pictureName)
+            default: break
+            }
         }
-        return false
+        return marks
+    }
+
+    struct CoverMarks: Equatable, Sendable {
+        /// The album shows the song's cover (`Tags.albumCover`).
+        var album = false
+        /// The artist's Singles or Live shows it (`Tags.shelfCover`).
+        var shelf = false
+        /// The name of the picture shown in its place (`Tags.albumPicture`).
+        var picture: String?
+    }
+
+    /// The JPEG that the album or the shelf shows in place of the cover of the song at `url` (`Tags.albumPicture`).
+    static func albumPicture(of url: URL) async -> Data? {
+        for item in (try? await AVURLAsset(url: url).load(.metadata)) ?? [] where await freeformName(item) == albumPictureKey {
+            return await picture(item)
+        }
+        return nil
+    }
+
+    /// The name of a freeform atom of an M4A or of a TXXX frame of an MP3.
+    private static func freeformName(_ item: AVMetadataItem) async -> String? {
+        guard let identifier = item.identifier?.rawValue else { return nil }
+        if identifier.hasPrefix("itlk/") { return String(identifier.dropFirst(5)) }
+        return identifier == "id3/TXXX" ? await userTextName(item) : nil
+    }
+
+    private static func picture(_ item: AVMetadataItem) async -> Data? {
+        (try? await item.load(.stringValue)).flatMap { Data(base64Encoded: clean($0)) }
+    }
+
+    /// A short hash that tells one picture from another. Nil for no picture.
+    static func pictureName(_ jpeg: Data) -> String? {
+        jpeg.isEmpty ? nil : SHA256.hash(data: jpeg).prefix(6).map { String(format: "%02x", $0) }.joined()
     }
 
     /// The album artist among a file's metadata items: the artist that its album is listed under, which differs from
@@ -730,8 +808,11 @@ enum TagEdit {
                 // An undo writes back exactly what the step changed, album artist included.
                 var change = undoing ? edit.change : edit.change.carryingArtist(to: before, compilation: place?.compilation == true)
                 // A song that leaves its album alone doesn't take its cover mark into the next one.
-                if !undoing, edits.count == 1, before.albumCover == true, change.albumCover == nil, let album = change.album,
-                   TagEdit.clean(album) != before.album ?? "" { change.albumCover = false }
+                if !undoing, edits.count == 1, let album = change.album, TagEdit.clean(album) != before.album ?? "" {
+                    if before.albumCover == true, change.albumCover == nil { change.albumCover = false }
+                    if before.shelfCover == true, change.shelfCover == nil { change.shelfCover = false }
+                }
+                if !undoing { change = change.markingOnce(before) }
                 let rewrite = change.differs(from: before)
                 guard rewrite || target != nil else { continue }
                 let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -739,6 +820,7 @@ enum TagEdit {
                 let oldModified = attributes[.modificationDate] as? Date ?? Date()
                 let oldHash = ContentHash.of(url)
                 let oldCover = change.cover != nil && before.hasCover ? await TagEdit.cover(of: url) : nil
+                let oldPicture = change.albumPicture != nil && before.albumPicture != nil ? await TagEdit.albumPicture(of: url) : nil
                 if rewrite {
                     let playing = await MainActor.run { host.isPlaying(url) }
                     try await TagWriter.write(change, to: url, tags: before, playing: playing)
@@ -756,7 +838,7 @@ enum TagEdit {
                                         newHash: rewrite ? ContentHash.of(now) : oldHash, undo: undoing)
                 guard rewrite || done.moved else { continue }
                 written.append((done, root))
-                entries.append(Step.Entry(now: now, was: url, back: change.reverse(before, cover: oldCover)))
+                entries.append(Step.Entry(now: now, was: url, back: change.reverse(before, cover: oldCover, picture: oldPicture)))
             } catch let failure as TagEdit.Failure {
                 log.error("tags of \(url.lastPathComponent, privacy: .public) not written: \(failure.message, privacy: .public)")
                 result.failed.append(TagEdit.Failed(url: edit.url, failure: failure))
@@ -980,6 +1062,8 @@ enum TagWriter {
             item.dataType = kCMMetadataBaseDataType_UTF8 as String
             added.append(item)
         }
+        freeform(change.shelfCover.map { $0 ? "1" : "" }, TagEdit.shelfCoverKey)
+        freeform(change.albumPicture?.base64EncodedString(), TagEdit.albumPictureKey)
         freeform(change.key, TagEdit.initialKeyKey)
         freeform(change.trackGain, TagEdit.trackGainKey)
         freeform(change.trackPeak, TagEdit.trackPeakKey)

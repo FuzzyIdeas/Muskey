@@ -155,7 +155,7 @@ final class TVLibrary: CoverSupply, CoverSources {
             let song = entry.song(macID: mac.id)
             songs.append(song)
             entries[song.id] = entry
-            if entry.cover { covered.insert(song.albumID) }
+            if entry.cover || entry.albumPicture != nil { covered.insert(song.albumID) }
         }
         self.entries = entries
         self.covered = covered
@@ -427,6 +427,10 @@ final class TVLibrary: CoverSupply, CoverSources {
     func coverData(for song: Song) async -> Data? {
         if TVMockLibrary.enabled { return TVMockLibrary.cover(for: song) }
         guard let mac, song.macID == mac.id, covered.contains(song.albumID) else { return nil }
+        if song.coverOfShelf != nil {
+            guard let entry = entries[song.id] else { return nil }
+            return try? await get("/api/cover/\(entry.id)", query: [URLQueryItem(name: "album", value: "1")], mac: mac)
+        }
         let query = [URLQueryItem(name: "artist", value: song.albumOwner), URLQueryItem(name: "album", value: song.album)]
         return try? await get("/api/albumcover", query: query, mac: mac)
     }

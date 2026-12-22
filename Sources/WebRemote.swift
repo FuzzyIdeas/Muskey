@@ -899,6 +899,10 @@ struct WebNotes: Encodable {
             // The artists of the music folders, most songs first, which the Artist fields of the tag editor complete from.
             return json(await shared.artists())
         case "api/cover" where reads:
+            // With `album=1`, the picture that the song's album or shelf shows in place of the song's cover, when it has one.
+            if let id, request.query["album"] == "1", let path = await shared.file(of: id), let picture = await TagEdit.albumPicture(of: URL(fileURLWithPath: path)) {
+                return WebResponse(status: 200, headers: [("Content-Type", "image/jpeg"), ("Cache-Control", "private, no-cache")], body: .data(picture))
+            }
             guard let id, let jpeg = await shared.cover(id) else { return .notFound }
             return WebResponse(status: 200, headers: [("Content-Type", "image/jpeg"), ("Cache-Control", "private, max-age=600")], body: .data(jpeg))
         case "api/song" where reads:
@@ -1836,6 +1840,10 @@ struct WebNotes: Encodable {
         let canUndo: Bool
         /// The songs are the songs of one playlist, whose Release menu shows Playlist and can't be changed.
         var playlist: Bool? = nil
+        /// An album or a shelf can take a picture of its own (`TagEdit.Change.albumPicture`), which an older Mac ignores.
+        var pictures = true
+        /// The songs are all of one artist's Singles or Live, whose songs these are, in the shelf's order.
+        var shelf: [Song]?
         /// Every song of the album that the songs belong to, in track order, when they are several songs of one album
         /// in one folder. The web remote's track order numbers the whole album.
         var album: [Song]?
@@ -2007,6 +2015,7 @@ struct WebNotes: Encodable {
         var answer = WebTags(songs: songs, canUndo: await TagEdit.canUndo)
         let read = songs.compactMap(\.tags)
         if !read.isEmpty, PlaylistSongs.arePlaylist(read.map(\.albumLink)) { answer.playlist = true }
+        answer.shelf = await shelfSongs(of: songs, files: files)
         answer.album = await albumSongs(of: songs, files: files)
         return answer
     }
@@ -2020,6 +2029,22 @@ struct WebNotes: Encodable {
         let files = await tagFiles(ids)
         let found = await CoverPrint.groups(ids.compactMap { id in files[id].map { (id, $0) } }) { await TagEdit.cover(of: $0) }
         return found.map { WebCovers(id: $0.ids[0], songs: $0.ids) }
+    }
+
+    /// Every song of the artist's Singles or Live that holds all of `songs`, when they are several. Nil when they aren't
+    /// on one shelf.
+    private func shelfSongs(of songs: [WebTags.Song], files: [String: URL]) async -> [WebTags.Song]? {
+        guard songs.count > 1 else { return nil }
+        let paths = Set(songs.compactMap { files[$0.id].map { TagEdit.resolved($0).path } })
+        guard paths.count == songs.count else { return nil }
+        let index = await folderIndex()
+        let albums = MacAlbums.group(index, tags: await WebLibrary.shared.albumTags(index).tags)
+        guard let shelf = albums.first(where: { $0.shelf != nil && paths.isSubset(of: $0.urls.map { TagEdit.resolved($0).path }) }),
+              shelf.songs.count <= Self.tagLimit else { return nil }
+        let ids = Dictionary(index.songs.map { ($0.url.path, $0.id) }, uniquingKeysWith: { a, _ in a })
+        var found: [WebTags.Song] = []
+        for url in shelf.urls { if let id = ids[url.path] { found.append(await tagSong(id, url)) } }
+        return found
     }
 
     private func tagSong(_ id: String, _ url: URL) async -> WebTags.Song {
@@ -2078,6 +2103,12 @@ struct WebNotes: Encodable {
                 }
                 change.cover = jpeg
             }
+            if let picture = change.albumPicture, !picture.isEmpty {
+                guard let jpeg = TagEdit.cover(from: picture) else {
+                    return WebTagResult(done: [], failed: ids.map { .init(id: $0, error: "That image can't be read") }, canUndo: await TagEdit.canUndo)
+                }
+                change.albumPicture = jpeg
+            }
             for id in group.songs { if let url = files[id] { add(url, change) } }
         }
         if let order = body.order {
@@ -2103,6 +2134,8 @@ struct WebNotes: Encodable {
         out.link = change.link ?? base.link
         out.shelf = change.shelf ?? base.shelf
         out.albumCover = change.albumCover ?? base.albumCover
+        out.shelfCover = change.shelfCover ?? base.shelfCover
+        out.albumPicture = change.albumPicture ?? base.albumPicture
         out.cover = change.cover ?? base.cover
         return out
     }

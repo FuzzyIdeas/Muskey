@@ -1067,7 +1067,7 @@ private struct SleeveFlowFace: View, Equatable {
     let waiting: Bool
 
     static func == (a: Self, b: Self) -> Bool {
-        a.album.id == b.album.id && a.album.coverSong?.id == b.album.coverSong?.id && a.side == b.side && a.radius == b.radius
+        a.album.id == b.album.id && a.album.coverSong?.id == b.album.coverSong?.id && a.album.coverSong?.coverID == b.album.coverSong?.coverID && a.side == b.side && a.radius == b.radius
             && a.wear == b.wear && a.open == b.open && a.waiting == b.waiting
     }
 

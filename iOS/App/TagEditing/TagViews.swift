@@ -460,6 +460,8 @@ struct TagCoverTile: View {
     var size: CGFloat = 96
     /// A small photo badge on the corner, which says the cover can be changed where the tile is small.
     var badge = false
+    /// The shown cover can be removed.
+    var removable = true
     /// Opens the album's covers, when there are several.
     var choose: (() -> Void)?
     let set: (Data) -> Void
@@ -472,7 +474,7 @@ struct TagCoverTile: View {
                 Button(action: choose) { tile }
                     .accessibilityLabel("Album cover")
             } else {
-                CoverSourceMenu(removable: shown != nil, set: set) { tile }
+                CoverSourceMenu(removable: removable && shown != nil, set: set) { tile }
                     .accessibilityLabel("Cover")
             }
         }
@@ -497,7 +499,7 @@ struct TagCoverTile: View {
             set(jpeg)
             return true
         }
-        .task(id: "\(song?.id ?? "")|\(model.coverEdits)") {
+        .task(id: "\(song?.id ?? "")|\(song?.coverID ?? "")|\(model.coverEdits)") {
             guard let song else { return }
             image = await model.artwork.thumbnail(for: song)
         }

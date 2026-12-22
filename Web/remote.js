@@ -861,7 +861,9 @@
         current.coverOnRow = Boolean(row?.querySelector(":scope > .cover"));
         const head = document.createElement("div");
         head.className = "tag-head";
-        const tile = shelved || current.coverOnRow ? null : tagCover(current, songs);
+        // The songs that show the cover: all of the artist's Singles or Live, or the whole album.
+        const covered = answer.shelf ?? (answer.album?.length > songs.length ? answer.album.filter((song) => song.tags) : songs);
+        const tile = (shelved && !answer.shelf) || current.coverOnRow ? null : tagCover(current, covered.filter((song) => song.tags), answer);
         if (tile) head.append(tile);
         if (songs.length > 1) {
             const count = document.createElement("span");
@@ -871,8 +873,8 @@
         }
         if (head.children.length) parts.push(head);
         const inAlbum = new Set(songs.map((song) => song.tags.album ?? ""));
-        if (tile && songs.length > 1 && inAlbum.size === 1 && !inAlbum.has("")) {
-            readAlbumCovers(current, tile, answer.album?.length > songs.length ? answer.album.filter((song) => song.tags) : songs);
+        if (tile && (answer.shelf || (songs.length > 1 && inAlbum.size === 1 && !inAlbum.has("")))) {
+            readAlbumCovers(current, tile, covered.filter((song) => song.tags));
         }
         const block = document.createElement("div");
         block.className = "tag-block";
@@ -1011,14 +1013,31 @@
     }
 
     /** The cover tile above the fields, which picks a new cover. */
-    function tagCover(form, songs) {
+    function tagCover(form, songs, answer) {
         const tile = document.createElement("label");
         tile.className = "tag-cover";
         tile.setAttribute("aria-label", "Cover");
-        const withCover = songs.find((song) => song.tags.albumCover && song.tags.hasCover) ?? songs.find((song) => song.tags.hasCover);
-        tile.append(withCover ? cover(`/api/cover/${withCover.id}?v=${Date.now()}`) : cover(null), tagCoverBadge(), tagCoverInput(form));
+        // Singles and Live have a mark of their own, since their songs may be picked for the albums they come from.
+        form.mark = answer.shelf ? "shelfCover" : "albumCover";
+        form.shelf = Boolean(answer.shelf);
+        // An older Mac can't keep a picture for the album apart from the covers of its songs.
+        form.pictures = answer.pictures === true;
+        form.marked = songs.filter((song) => song.tags[form.mark]).map((song) => song.id);
+        const picked = songs.find((song) => song.tags[form.mark]);
+        form.picture = picked?.tags.albumPicture ? picked.id : null;
+        form.showsPicture = form.picture !== null;
+        form.target = (picked ?? songs.find((song) => song.tags.editable))?.id;
+        const withCover = picked?.tags.hasCover ? picked : songs.find((song) => song.tags.hasCover);
+        const url = form.picture ? `/api/cover/${form.picture}?album=1&v=${Date.now()}` : withCover ? `/api/cover/${withCover.id}?v=${Date.now()}` : null;
+        tile.append(cover(url), tagCoverBadge(), tagCoverInput(form));
         return tile;
     }
+
+    /**
+     * A new image becomes the picture of the album or the shelf and its songs keep their covers: for Singles and Live, whose
+     * songs each have the cover of the single they came from, and for an album whose songs carry several covers.
+     */
+    const takesPicture = (form) => Boolean(form.pictures && (form.shelf || form.picture || form.covers?.length > 1));
 
     function tagCoverBadge(symbol = "photo") {
         const badge = document.createElement("span");
@@ -1039,11 +1058,11 @@
         const writable = new Map(songs.filter((song) => song.tags.editable).map((song) => [song.id, song]));
         covers = covers.map((found) => ({ id: found.songs.find((id) => writable.has(id)), songs: songs.filter((song) => found.songs.includes(song.id)) }));
         covers = covers.filter((found) => found.id !== undefined);
-        if (tagForm !== form || covers.length < 2) return;
+        // One cover is worth the picker only in place of a picture of the album's own.
+        if (tagForm !== form || covers.length < (form.picture ? 1 : 2)) return;
         form.covers = covers;
-        form.marked = songs.filter((song) => song.tags.albumCover).map((song) => song.id);
         form.albumCover = (covers.find((found) => found.songs.some((song) => song.id === form.marked[0])) ?? covers[0]).id;
-        if (form.cover === undefined) tile.firstChild.replaceWith(cover(albumCoverURL(form.albumCover)));
+        if (form.cover === undefined && !form.showsPicture) tile.firstChild.replaceWith(cover(albumCoverURL(form.albumCover)));
         tile.querySelector(".tag-cover-badge").replaceWith(tagCoverBadge("photo.stack"));
         tile.setAttribute("aria-label", "Album cover");
         tile.setAttribute("role", "button");
@@ -1137,8 +1156,9 @@
             const found = form.covers[front];
             if (!found) return;
             form.albumCover = found.id;
-            // A new image for every song that isn't saved yet goes.
+            // A new image that isn't saved yet goes, and so does the album's picture.
             form.cover = undefined;
+            form.showsPicture = false;
             form.coverURL = undefined;
             const input = form.element.querySelector(".tag-cover-input");
             if (input) input.value = "";
@@ -1164,7 +1184,7 @@
             front = nearest;
             sleeves.forEach((slot, index) => slot.setAttribute("aria-selected", String(index === front)));
             [name.textContent, detail.textContent] = names(form.covers[front]);
-            const used = form.covers[front].id === form.albumCover && form.cover === undefined;
+            const used = form.covers[front].id === form.albumCover && form.cover === undefined && !form.showsPicture;
             useButton.hidden = used;
             current.hidden = !used;
         };
@@ -2194,7 +2214,8 @@
                 set[field.name] = value;
             }
         }
-        if (form.cover !== undefined) set.cover = form.cover;
+        const picture = form.cover !== undefined && takesPicture(form);
+        if (form.cover !== undefined && !picture) set.cover = form.cover;
         if (form.release !== undefined) {
             const mark = form.release === form.lone ? null : form.release;
             if (mark !== form.startShelf) set.shelf = mark ?? "";
@@ -2204,16 +2225,21 @@
             const item = form.element.querySelector(`.tag-order-row[data-id="${CSS.escape(id)}"]`);
             return item && title !== item.dataset.title;
         });
-        // The picked cover is a mark in one song's file, and the other songs of the album lose theirs. A new image goes
-        // into every song, so the mark stays where it is.
+        // The picked cover is a mark in one song's file, and the other songs of the album lose theirs. The picture of the
+        // album goes beside the mark. A new image for every song leaves the mark where it is.
         const marks = [];
-        if (form.covers && form.cover === undefined) {
+        if (picture) {
+            for (const id of form.marked) if (id !== form.target) marks.push({ songs: [id], set: { [form.mark]: false } });
+            marks.push({ songs: [form.target], set: { ...(form.marked.includes(form.target) ? {} : { [form.mark]: true }), albumPicture: form.cover } });
+        } else if (form.covers && form.cover === undefined) {
             const shown = form.covers.find((found) => found.id === form.albumCover);
             const kept = form.marked.length === 1 && shown.songs.some((song) => song.id === form.marked[0]);
             if (!kept && (form.marked.length || shown !== form.covers[0])) {
-                for (const id of form.marked) if (id !== shown.id) marks.push({ songs: [id], set: { albumCover: false } });
-                if (!form.marked.includes(shown.id)) marks.push({ songs: [shown.id], set: { albumCover: true } });
+                for (const id of form.marked) if (id !== shown.id) marks.push({ songs: [id], set: { [form.mark]: false } });
+                if (!form.marked.includes(shown.id)) marks.push({ songs: [shown.id], set: { [form.mark]: true } });
             }
+            // The picture goes with a mark that moves. Under a mark that stays, it is taken away here.
+            if (form.picture && !form.showsPicture && (kept || form.picture === shown.id)) marks.push({ songs: [form.picture], set: { albumPicture: "" } });
         }
         if (!Object.keys(set).length && !ordered && !titles.length && !marks.length) return cancelTags();
         tagBusy = true;
