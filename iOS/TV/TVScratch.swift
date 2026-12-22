@@ -18,6 +18,32 @@ struct TVScratch: UIViewRepresentable {
     }
 }
 
+/// Whether a finger rubs back and forth on the touch surface, from its second stroke until a moment after it lifts. The
+/// focus and the front cover stay where they are meanwhile, since each stroke is also a swipe.
+@MainActor @Observable
+final class TVRub {
+    static let shared = TVRub()
+    private(set) var rubbing = false
+    @ObservationIgnored private var end: Task<Void, Never>?
+
+    func began() {
+        end?.cancel()
+        end = nil
+        if !rubbing { rubbing = true }
+    }
+
+    /// The thumb often goes on for a few strokes once the scratch is recognized.
+    func ended(after seconds: TimeInterval) {
+        guard rubbing, end == nil else { return }
+        end = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.rubbing = false
+            self?.end = nil
+        }
+    }
+}
+
 final class TVScratchView: UIView {
     var scratched: () -> Void = {}
     private var scratch: ScratchRecognizer?
@@ -27,14 +53,21 @@ final class TVScratchView: UIView {
         if let scratch { scratch.view?.removeGestureRecognizer(scratch) }
         scratch = nil
         guard let window else { return }
-        // The touch surface is about as wide as the screen, so a stroke is about an eighth of it.
-        let scratch = ScratchRecognizer(stroke: 240)
+        // The touch surface is as wide and as tall as the screen in points, but the real one is a circle, so a point up
+        // or down is a longer way for the thumb. A stroke is about an eighth of it, on a diagonal or straight up and
+        // down, as a thumb moves on the narrow remote.
+        let scratch = ScratchRecognizer(ScratchCounter(stroke: 240, slopes: 15 ... 90, rise: 16 / 9))
         scratch.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
         scratch.accepts = { [weak window] _ in
             guard window?.rootViewController?.presentedViewController == nil else { return false }
             return TVScreenShown.library || TVRemoteGestureView.onRecord
         }
-        scratch.onScratch = { [weak self] in self?.scratched() }
+        scratch.onStroke = { TVRub.shared.began() }
+        scratch.onScratch = { [weak self] in
+            TVRub.shared.ended(after: 1)
+            self?.scratched()
+        }
+        scratch.onEnd = { TVRub.shared.ended(after: 0.3) }
         window.addGestureRecognizer(scratch)
         self.scratch = scratch
     }

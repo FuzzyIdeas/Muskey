@@ -86,16 +86,29 @@ final class TVFlowRemoteView: UIView {
 
     /// Along the flow, across it, or along it until the thumb neared the edge of the touch surface, where the flow
     /// was let go to coast on.
-    private enum Axis { case along, across, coasting }
+    /// `spent` is a swipe that did what it does, or one that turned back, whose rest does nothing.
+    private enum Axis { case along, across, coasting, spent }
     /// When the last movement along the flow came, and its speed in points of the surface a second, smoothed.
     private var lastMove: TimeInterval = 0
     private var moveSpeed: CGFloat = 0
     private var stallCheck: Task<Void, Never>?
+    /// The thumb rested during a riffle, and the flow settled without waiting for it to lift.
+    private var rested = false
+    private var restX: CGFloat = 0
+    private var restCheck: Task<Void, Never>?
+    /// The way that a swipe up or down is about to turn the cover, and how far it went.
+    private var turnDue: Bool?
+    private var turnFar: CGFloat = 0
+    private var turnWait: Task<Void, Never>?
 
     /// A swipe goes along or across once it has moved this far, in points of the screen.
     static let decided: CGFloat = 24
     /// A swipe up or down turns the cover once it has moved this far.
     static let turnTravel: CGFloat = 80
+    /// Seconds until a swipe that went far enough turns the cover while the thumb still rests. The first stroke of a
+    /// scratch turns back sooner, by more than `turnBack` points, and leaves the cover alone.
+    static let turnRest: TimeInterval = 0.15
+    static let turnBack: CGFloat = 30
     /// Seconds that a click in the middle is held for the album's menu.
     static let holdTime: TimeInterval = 0.5
     /// How far from the middle of the touch surface the thumb is near its edge, from 0 in the middle to 1 at the edge.
@@ -104,6 +117,10 @@ final class TVFlowRemoteView: UIView {
     /// Without the remote's position of the thumb, as in the simulator, a fast riffle whose thumb stops this long, in
     /// seconds, lets the flow coast on in the same way.
     static let stall: TimeInterval = 0.06
+    /// Seconds without a move after which the covers settle, whether the thumb rests or its lift was never reported, so
+    /// they never stay between two albums. A move shorter than `restTravel` points still counts as rest.
+    static let rest: TimeInterval = 0.2
+    static let restTravel: CGFloat = 12
     /// The speed of the thumb, in points of the surface a second, above which a stop counts as reaching the edge.
     static let stallSpeed: CGFloat = 600
 
@@ -141,6 +158,7 @@ final class TVFlowRemoteView: UIView {
             // A flow that still coasts stops on the nearest album once the controls take the focus.
             if context.previouslyFocusedItem === self {
                 axis = nil
+                restCheck?.cancel()
                 actions?.riffle(.settle)
             }
         }
@@ -273,7 +291,7 @@ final class TVFlowRemoteView: UIView {
     /// While the cover shows its tracks, swipes and clicks belong to them, so the focus stays on the flow. During a
     /// swipe along the flow it stays too, so a riffle that drifts down doesn't land on the controls.
     override func shouldUpdateFocus(in context: UIFocusUpdateContext) -> Bool {
-        if context.previouslyFocusedItem === self, actions?.showsTracks() == true || axis == .along || ring.turning { return false }
+        if context.previouslyFocusedItem === self, actions?.showsTracks() == true || axis == .along || ring.turning || TVRub.shared.rubbing { return false }
         return super.shouldUpdateFocus(in: context)
     }
 
@@ -393,18 +411,22 @@ final class TVFlowRemoteView: UIView {
         super.touchesBegan(touches, with: event)
         axis = nil
         ignoring = !isFocused
-        if !ignoring, actions?.showsTracks() == false { actions?.riffle(.down) }
+        rested = false
+        if !ignoring, actions?.showsTracks() == false {
+            actions?.riffle(.down)
+            watchRest()
+        }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesEnded(touches, with: event)
-        if !ignoring, isFocused, axis == nil { actions?.riffle(.settle) }
+        if axis != .along { actions?.riffle(.settle) }
         ignoring = false
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesCancelled(touches, with: event)
-        if !ignoring, isFocused, axis == nil { actions?.riffle(.settle) }
+        if axis != .along { actions?.riffle(.settle) }
         ignoring = false
     }
 
@@ -426,6 +448,11 @@ final class TVFlowRemoteView: UIView {
                 lastX = t.x
                 lastMove = time
                 moveSpeed = 0
+                if axis == .along {
+                    rested = false
+                    restX = t.x
+                    watchRest()
+                }
             }
             if axis == .coasting {
                 let back = t.x - lastX
@@ -433,6 +460,9 @@ final class TVFlowRemoteView: UIView {
                     // The thumb comes back from the edge: it catches the flow and riffles it again.
                     actions.riffle(.down)
                     axis = .along
+                    rested = false
+                    restX = t.x
+                    watchRest()
                     lastX = t.x
                     lastMove = time
                     moveSpeed = 0
@@ -443,6 +473,21 @@ final class TVFlowRemoteView: UIView {
                 return
             }
             if axis == .along, !actions.showsTracks() {
+                if rested {
+                    // A thumb that rests still trembles, which must not stop the covers on their way.
+                    guard abs(t.x - lastX) >= Self.decided else { return }
+                    rested = false
+                    restX = t.x
+                    watchRest()
+                    lastX = t.x
+                    lastMove = time
+                    moveSpeed = 0
+                    return
+                }
+                if abs(t.x - restX) > Self.restTravel {
+                    restX = t.x
+                    watchRest()
+                }
                 // A finger that moves right brings the next albums to the front.
                 let delta = t.x - lastX
                 let dt = time - lastMove
@@ -456,28 +501,66 @@ final class TVFlowRemoteView: UIView {
                     watchStall(sign: delta.sign)
                 }
             } else if axis == .across {
-                let tracks = actions.showsTracks()
-                if !tracks, t.y < -Self.turnTravel {
-                    actions.turn(true)
-                    axis = .none
-                    pan.state = .ended
-                } else if tracks, t.y > Self.turnTravel {
-                    actions.turn(false)
-                    axis = .none
-                    pan.state = .ended
-                }
+                swipedAcross(t.y)
             }
         case .ended:
             stallCheck?.cancel()
-            if axis == .along { actions.riffle(.lifted(time)) }
+            restCheck?.cancel()
+            if axis == .along, !rested { actions.riffle(.lifted(time)) } else { actions.riffle(.settle) }
+            if axis == .across { turnCover() }
+            dropTurn()
             axis = nil
         case .cancelled, .failed:
             stallCheck?.cancel()
-            if axis == .along { actions.riffle(.settle) }
+            restCheck?.cancel()
+            actions.riffle(.settle)
+            dropTurn()
             axis = nil
         default:
             break
         }
+    }
+
+    /// A swipe up turns the front cover over to its tracks, and one down turns it back: as the thumb lifts, or once it
+    /// rested for a moment.
+    private func swipedAcross(_ y: CGFloat) {
+        guard let actions, !TVRub.shared.rubbing else {
+            dropTurn()
+            axis = .spent
+            return
+        }
+        if let due = turnDue {
+            let far = due ? -y : y
+            turnFar = max(turnFar, far)
+            if turnFar - far > Self.turnBack {
+                dropTurn()
+                axis = .spent
+            }
+            return
+        }
+        let tracks = actions.showsTracks()
+        guard tracks ? y > Self.turnTravel : y < -Self.turnTravel else { return }
+        turnDue = !tracks
+        turnFar = abs(y)
+        turnWait = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.turnRest))
+            guard !Task.isCancelled else { return }
+            self?.turnCover()
+        }
+    }
+
+    private func turnCover() {
+        guard let due = turnDue else { return }
+        dropTurn()
+        axis = .spent
+        if isFocused { actions?.turn(due) }
+    }
+
+    private func dropTurn() {
+        turnWait?.cancel()
+        turnWait = nil
+        turnDue = nil
+        turnFar = 0
     }
 
     /// The way that the flow coasts after the thumb neared the edge.
@@ -490,6 +573,18 @@ final class TVFlowRemoteView: UIView {
         coastSign = sign
         axis = .coasting
         actions?.riffle(.lifted(time))
+    }
+
+    /// Settles the covers once the thumb hasn't moved for a moment.
+    private func watchRest() {
+        restCheck?.cancel()
+        restCheck = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.rest))
+            guard !Task.isCancelled, let self, self.axis == nil || self.axis == .along else { return }
+            // As a lift, so a flick that stops at the edge of the touch surface carries on.
+            self.rested = self.axis == .along
+            self.actions?.riffle(self.rested ? .lifted(CACurrentMediaTime()) : .settle)
+        }
     }
 
     /// Without the thumb's position, a fast riffle that stops moving lets the flow coast on, as at the edge.

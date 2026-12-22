@@ -161,7 +161,10 @@ struct TVNowPlaying: View {
         let open = remote.section != nil
         // Clicks up and down step Key and Tempo in the row of controls while they have the focus. The record and the
         // waveform take no focus then, as while a row is open, or the same click would also move the focus to them.
-        let stepping = (focus == .key || focus == .tempo) && !leavingRow
+        // A finger that rubs back and forth on the record keeps the focus there, or brings it back after its first stroke
+        // moved it.
+        let rubbing = TVRub.shared.rubbing
+        let stepping = (focus == .key || focus == .tempo) && !leavingRow && !rubbing
         // The songs on the back of the record take the clicks and the swipes, so nothing else takes the focus.
         let tracks = remote.tracks
         let wide = lyricsWide
@@ -223,7 +226,7 @@ struct TVNowPlaying: View {
                 .padding(.bottom, wide ? 24 : 36)
             }
             TVControlStrip(remote: remote, focus: $focus, open: openSection, names: wide ? AnyView(songNames(large: false)) : nil)
-                .environment(\.tvFocusLocked, tracks)
+                .environment(\.tvFocusLocked, tracks || rubbing)
                 // The new song's key and tempo show at once. Under the fade of a new song, their digits rolled and the
                 // row looked unsettled until they stopped.
                 .transaction(value: player.song?.entry) { $0.animation = nil }
@@ -231,7 +234,7 @@ struct TVNowPlaying: View {
             TVWaveform(focused: focus == .waveform, thin: wide)
                 .frame(width: wide ? Self.wideLyrics.width : Self.waveWidth)
                 .frame(maxWidth: .infinity)
-                .focusable(!open && !stepping && !tracks)
+                .focusable(!open && !stepping && !tracks && !rubbing)
                 .focused($focus, equals: .waveform)
                 .focusEffectDisabled()
                 .padding(.bottom, wide ? 24 : 10)
@@ -243,8 +246,17 @@ struct TVNowPlaying: View {
             leavingRow = false
             if focus == .record { recordFocused = .now }
             // Up from the controls to the lyrics enlarges them, and down to the waveform brings the seek bar back.
-            if focus == .record, lyricsOnStage, !lyricsWide { setLyricsWide(true) }
+            if focus == .record, lyricsOnStage, !lyricsWide, !TVRub.shared.rubbing { setLyricsWide(true) }
             if focus == .waveform, lyricsWide { setLyricsWide(false) }
+        }
+        // The first stroke of a rub on the record may have moved the focus to the controls or the waveform.
+        .onChange(of: rubbing) { _, rubbing in
+            guard rubbing, focus != .record else { return }
+            Task { @MainActor in
+                // The record takes the focus once it can.
+                try? await Task.sleep(for: .milliseconds(30))
+                focus = .record
+            }
         }
         .onChange(of: lyricsOnStage) { _, shown in
             if !shown, lyricsWide { setLyricsWide(false) }
@@ -505,14 +517,17 @@ struct TVNowPlaying: View {
             }
         case let .ended(moved, velocity):
             let horizontal = swipe?.horizontal == true
-            let vertical = swipe?.horizontal == false
+            // A rub that wasn't enough for a scratch changes nothing.
+            let rubbed = TVRub.shared.rubbing
+            let vertical = swipe?.horizontal == false && !rubbed
             let began = swipe?.began ?? .now
             swipe = nil
             remote.sliding = false
             switch area {
             case .record:
                 let sideways = horizontal && !lyricsOnStage
-                if sideways { releaseRecord(speed: velocity.x) }
+                // The records also go back when the lyrics came up during the swipe.
+                if sideways, !rubbed { releaseRecord(speed: velocity.x) } else if slide.dragging { slide.release(to: 0) }
                 let settled = recordFocused < began.addingTimeInterval(-0.2)
                 if vertical, settled, moved.y < -Self.turnSwipe || velocity.y < -Self.turnFlick { showTracks(true) }
             case .tracks:

@@ -10,7 +10,11 @@ struct ScratchCounter {
     /// The longest time from one turn of the finger to the next.
     static let slowest: TimeInterval = 0.16
     /// The slopes that count as a diagonal, in degrees from level.
-    static let slopes: ClosedRange<CGFloat> = 15 ... 75
+    static let diagonal: ClosedRange<CGFloat> = 15 ... 75
+    var slopes: ClosedRange<CGFloat>
+    /// How much further the finger goes for a point up or down than for a point sideways. On the iPhone's screen they are
+    /// the same.
+    var rise: CGFloat
 
     private struct Moment { var point: CGPoint, time: TimeInterval }
     private struct Stroke { var way: CGVector, end: TimeInterval }
@@ -23,12 +27,16 @@ struct ScratchCounter {
     /// The strokes in a row with the one under way, once that one is long enough.
     private(set) var count = 0
 
-    init(stroke: CGFloat) { self.stroke = stroke }
+    init(stroke: CGFloat, slopes: ClosedRange<CGFloat> = Self.diagonal, rise: CGFloat = 1) {
+        self.stroke = stroke
+        self.slopes = slopes
+        self.rise = rise
+    }
 
     enum Step { case none, stroke, scratch }
 
     mutating func down(at point: CGPoint, time: TimeInterval) {
-        far = Moment(point: point, time: time)
+        far = moment(point, time)
         start = far
         row = []
         count = 0
@@ -36,7 +44,7 @@ struct ScratchCounter {
 
     mutating func moved(to point: CGPoint, time: TimeInterval) -> Step {
         guard let begun = start else { return .none }
-        let now = Moment(point: point, time: time)
+        let now = moment(point, time)
         if Self.distance(begun, now) >= Self.distance(begun, far) {
             far = now
         } else if Self.distance(far, now) > stroke * 0.3 {
@@ -54,7 +62,7 @@ struct ScratchCounter {
     }
 
     /// Adds the stroke that ended to the row. One that doesn't go on from the last starts a new row, or none if it was
-    /// too short or not a diagonal.
+    /// too short or at another slope.
     private mutating func turn(from begun: Moment) {
         if let next = reaches(from: begun, after: row.last) {
             row.append(next)
@@ -67,13 +75,15 @@ struct ScratchCounter {
     private func reaches(from begun: Moment, after last: Stroke?) -> Stroke? {
         let way = CGVector(dx: far.point.x - begun.point.x, dy: far.point.y - begun.point.y)
         let length = hypot(way.dx, way.dy)
-        guard length >= stroke, Self.slopes.contains(atan2(abs(way.dy), abs(way.dx)) * 180 / .pi) else { return nil }
+        guard length >= stroke, slopes.contains(atan2(abs(way.dy), abs(way.dx)) * 180 / .pi) else { return nil }
         if let last {
             let along = (way.dx * last.way.dx + way.dy * last.way.dy) / (length * hypot(last.way.dx, last.way.dy))
             guard far.time - last.end <= Self.slowest, along < -0.6 else { return nil }
         }
         return Stroke(way: way, end: far.time)
     }
+
+    private func moment(_ point: CGPoint, _ time: TimeInterval) -> Moment { Moment(point: CGPoint(x: point.x, y: point.y * rise), time: time) }
 
     private static func distance(_ a: Moment, _ b: Moment) -> CGFloat { hypot(a.point.x - b.point.x, a.point.y - b.point.y) }
 }
@@ -87,12 +97,14 @@ final class ScratchRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate 
     /// Each stroke from the second one on, which feels like the start of a scratch.
     var onStroke: () -> Void = {}
     var onScratch: () -> Void = {}
+    /// The touch is over, or it became a scratch.
+    var onEnd: () -> Void = {}
 
     private var counter: ScratchCounter
     private var finger: UITouch?
 
-    init(stroke: CGFloat) {
-        counter = ScratchCounter(stroke: stroke)
+    init(_ counter: ScratchCounter) {
+        self.counter = counter
         super.init(target: nil, action: nil)
         delegate = self
         cancelsTouchesInView = true
@@ -143,6 +155,7 @@ final class ScratchRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate 
     override func reset() {
         super.reset()
         finger = nil
+        onEnd()
     }
 
     func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool { true }

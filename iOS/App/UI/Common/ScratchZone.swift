@@ -80,7 +80,7 @@ final class ScratchZoneView: UIView {
         guard let window else { return Self.zones.remove(self) }
         Self.zones.add(self)
         guard Self.recognizers.object(forKey: window) == nil else { return }
-        let scratch = ScratchRecognizer(stroke: 35)
+        let scratch = ScratchRecognizer(ScratchCounter(stroke: 35))
         scratch.accepts = { [weak window] point in window.map { Self.takes(point, in: $0) } ?? false }
         scratch.onStroke = { Haptics.tick() }
         scratch.onScratch = { AppModel.shared?.playRandomAlbum() }

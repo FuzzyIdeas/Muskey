@@ -6,8 +6,9 @@ import XCTest
 final class ScratchTests: XCTestCase {
     /// Moves a finger along a line at an angle from level, from one distance to the next, `seconds` for each stroke, with 8
     /// touches a stroke. True once it is a scratch.
-    private func scratches(_ way: [CGFloat], angle: CGFloat = 40, seconds: TimeInterval = 0.11, drift: CGFloat = 0) -> Bool {
-        var counter = ScratchCounter(stroke: 35)
+    private func scratches(_ way: [CGFloat], angle: CGFloat = 40, seconds: TimeInterval = 0.11, drift: CGFloat = 0,
+                           counter: ScratchCounter = ScratchCounter(stroke: 35)) -> Bool {
+        var counter = counter
         var time = 10.0, sunk: CGFloat = 0
         let across = cos(angle * .pi / 180), up = sin(angle * .pi / 180)
         func point(_ d: CGFloat) -> CGPoint { CGPoint(x: 250 - d * across, y: 560 - d * up + sunk) }
@@ -20,6 +21,19 @@ final class ScratchTests: XCTestCase {
             }
         }
         return false
+    }
+
+    /// The Siri Remote's touch surface reports the points of the whole screen, though it is as wide as it is tall.
+    func testStrokesUpAndDownScratchOnTheRemote() {
+        let remote = ScratchCounter(stroke: 240, slopes: 15 ... 90, rise: 16 / 9)
+        XCTAssertTrue(scratches([0, 200, 0, 200, 0], angle: 90, counter: remote), "straight up and down")
+        XCTAssertTrue(scratches([0, 200, 0, 200, 0], angle: 84, counter: remote), "leaning to one side")
+        XCTAssertTrue(scratches([0, 200, 0, 200, 0], angle: 97, counter: remote), "leaning to the other side")
+        XCTAssertTrue(scratches([0, 300, 0, 300, 0], angle: 35, counter: remote), "a diagonal")
+        XCTAssertFalse(scratches([0, 200, 0, 200], angle: 90, counter: remote), "three strokes")
+        XCTAssertFalse(scratches([0, 200, 0, 200, 0], angle: 90, seconds: 0.25, counter: remote), "slow swipes up and down")
+        XCTAssertFalse(scratches([0, 100, 0, 100, 0], angle: 90, counter: remote), "short strokes")
+        XCTAssertFalse(scratches([0, 400, 0, 400, 0], angle: 2, counter: remote), "swipes from side to side")
     }
 
     func testFourQuickDiagonalStrokesScratch() {

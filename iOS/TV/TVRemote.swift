@@ -88,6 +88,13 @@ final class TVRemoteGestureView: UIView, UIGestureRecognizerDelegate {
     private var moves: [(time: TimeInterval, point: CGPoint)] = []
     /// A swipe started here and hasn't ended yet.
     private var swiping = false
+    /// A swipe on the record ends once the thumb hasn't moved for this long, in seconds, as if it had lifted, so the
+    /// records never stay between two songs, even when the lift is never reported. A move shorter than `restTravel`
+    /// points still counts as rest.
+    static let rest: TimeInterval = 0.2
+    static let restTravel: CGFloat = 12
+    private var restAt = CGPoint.zero
+    private var restCheck: Task<Void, Never>?
 
     /// The view of the Now Playing that showed last. A Now Playing that fades out while another one comes in leaves the
     /// remote to the new one, or a click in the middle would pause and play again at once.
@@ -171,6 +178,7 @@ final class TVRemoteGestureView: UIView, UIGestureRecognizerDelegate {
     /// their places and a scrub through the song doesn't seek.
     private func endGestures() {
         repeater.stop()
+        restCheck?.cancel()
         guard swiping else { return }
         swiping = false
         moves = []
@@ -221,21 +229,44 @@ final class TVRemoteGestureView: UIView, UIGestureRecognizerDelegate {
         case .began:
             swiping = true
             moves = [(now, recognizer.translation(in: recognizer.view))]
+            watchRest(at: recognizer.translation(in: recognizer.view))
         case .changed:
+            // The thumb rested, and the swipe already ended.
+            guard swiping else { return }
             let moved = recognizer.translation(in: recognizer.view)
             moves.append((now, moved))
             moves.removeAll { now - $0.time > 0.3 }
+            if hypot(moved.x - restAt.x, moved.y - restAt.y) > Self.restTravel { watchRest(at: moved) }
             pan(.moved(moved), panArea)
         case .ended:
+            restCheck?.cancel()
+            guard swiping else { return }
             let speed = Self.flingSpeed(moves, at: now, lifted: recognizer.velocity(in: recognizer.view))
             swiping = false
             moves = []
             pan(.ended(recognizer.translation(in: recognizer.view), velocity: speed), panArea)
         case .cancelled, .failed:
+            restCheck?.cancel()
+            guard swiping else { return }
             swiping = false
             moves = []
             pan(.cancelled, panArea)
         default: break
+        }
+    }
+
+    private func watchRest(at point: CGPoint) {
+        restAt = point
+        restCheck?.cancel()
+        guard panArea == .record else { return }
+        restCheck = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.rest))
+            guard !Task.isCancelled, let self, self.swiping else { return }
+            self.swiping = false
+            let moved = self.moves.last?.point ?? point
+            let speed = Self.flingSpeed(self.moves, at: CACurrentMediaTime(), lifted: .zero)
+            self.moves = []
+            self.pan(.ended(moved, velocity: speed), self.panArea)
         }
     }
 
