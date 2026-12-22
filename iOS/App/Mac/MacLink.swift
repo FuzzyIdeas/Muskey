@@ -715,6 +715,11 @@ final class MacLink: MacService {
         }
     }
 
+    /// The cover that one song's file carries, by the Mac's id of the song. The cover of `cover(for:)` is its album's.
+    func songCover(entry id: String, mac: MacInfo) async -> Data? {
+        try? await call("/api/cover/\(id)", mac: mac).0
+    }
+
     // MARK: Copies
 
     func estimatedSeconds(forBytes bytes: Int64) -> Double {

@@ -256,7 +256,7 @@ struct WebNotes: Encodable {
         "repeat", "checkmark", "exclamationmark.triangle.fill", "square.and.arrow.down", "arrow.down.app", "square.and.arrow.up", "folder", "gearshape", "arrow.counterclockwise",
         "mic.fill", "stop.fill", "trash", "speaker.slash.fill", "aqi.medium", "text.bubble.fill", "record.circle",
         "backward.fill", "forward.fill", "backward.end", "forward.end", "repeat.1", "hand.tap", "lock.fill", "lock.open",
-        "magnifyingglass", "person.fill", "square.stack", "arrow.up.right", "line.3.horizontal", "photo", "square.dashed",
+        "magnifyingglass", "person.fill", "square.stack", "arrow.up.right", "line.3.horizontal", "photo", "photo.stack", "square.dashed",
         // The features of Noiseblend integration in Settings.
         "metronome", "tag", "calendar", "guitars", "arrow.up.right.square", "person.crop.square",
         // The wand of the tag editor that cleans up titles and artists, and the arrow that puts back what it replaced.
@@ -847,6 +847,12 @@ struct WebNotes: Encodable {
             let ids = (request.query["songs"] ?? "").split(separator: ",").map(String.init)
             guard ids.count <= Self.tagLimit else { return .text("Too many songs", status: 400) }
             return json(await shared.tags(ids))
+        case "api/tags" where reads && id == "covers":
+            // The different covers of songs, for the picker of an album's cover: a song that carries each one, whose
+            // `/api/cover` gives the picture, with every song that carries the same picture.
+            let ids = (request.query["songs"] ?? "").split(separator: ",").map(String.init)
+            guard ids.count <= Self.tagLimit else { return .text("Too many songs", status: 400) }
+            return json(await shared.differentCovers(ids))
         case "api/tags" where request.method == "POST" && parts.count == 2:
             // `{songs, set, album}`: the fields of `set` written into every song, as one change for the whole album with
             // `album`. A cover comes as base64 JPEG data, and an empty one removes the cover. A batch,
@@ -1108,7 +1114,7 @@ struct WebNotes: Encodable {
             guard let artist = request.query["artist"], let album = request.query["album"] else { return .notFound }
             let index = await shared.folderIndex()
             guard let jpeg = await WebLibrary.shared.cover(artist: artist, album: album, index: index) else { return .notFound }
-            return WebResponse(status: 200, headers: [("Content-Type", "image/jpeg"), ("Cache-Control", "private, max-age=3600")], body: .data(jpeg))
+            return WebResponse(status: 200, headers: [("Content-Type", "image/jpeg"), ("Cache-Control", "private, no-cache")], body: .data(jpeg))
         case "api/stems" where reads && parts.count == 2:
             // The stems that the Mac separated for a song, in the format of its stems cache, which the iPhone reads too.
             guard let song = request.query["song"], let path = await shared.libraryFile(song), let stems = StemsCache.url(for: path),
@@ -2005,6 +2011,17 @@ struct WebNotes: Encodable {
         return answer
     }
 
+    struct WebCovers: Encodable {
+        let id: String
+        let songs: [String]
+    }
+
+    func differentCovers(_ ids: [String]) async -> [WebCovers] {
+        let files = await tagFiles(ids)
+        let found = await CoverPrint.groups(ids.compactMap { id in files[id].map { (id, $0) } }) { await TagEdit.cover(of: $0) }
+        return found.map { WebCovers(id: $0.ids[0], songs: $0.ids) }
+    }
+
     private func tagSong(_ id: String, _ url: URL) async -> WebTags.Song {
         do {
             let tags = try await TagEdit.read(url)
@@ -2085,6 +2102,7 @@ struct WebNotes: Encodable {
         out.genre = change.genre ?? base.genre
         out.link = change.link ?? base.link
         out.shelf = change.shelf ?? base.shelf
+        out.albumCover = change.albumCover ?? base.albumCover
         out.cover = change.cover ?? base.cover
         return out
     }

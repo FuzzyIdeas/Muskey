@@ -24,6 +24,8 @@ protocol TagBackend: AnyObject {
     func suggestions(for song: Song, tags: TagEdit.Tags) async -> [TagSuggest.Suggestion]
     /// The song's file on the iPhone, nil for a song of the Mac.
     func file(of song: Song) -> URL?
+    /// The different covers that the songs' files carry, in the order of the songs.
+    func covers(of songs: [Song]) async -> [CoverPrint.Group]
     /// The suggestions with the language model's added, which come a second or so after the others.
     func addingModel(_ found: [TagSuggest.Suggestion], for song: Song, tags: TagEdit.Tags) async -> [TagSuggest.Suggestion]
     /// The song's tags can be written now: an iPhone song, or a song of the Mac in use while it answers.
@@ -49,6 +51,7 @@ enum TagBackends {
         tags.track = song.trackNumber > 0 ? song.trackNumber : nil
         tags.duration = song.duration
         tags.shelf = song.shelfMark
+        tags.albumCover = song.albumCover
         return tags
     }
 
@@ -82,6 +85,12 @@ enum TagWire {
         let done: [Done]
         let failed: [Failed]
         let canUndo: Bool
+    }
+
+    /// A song that carries a cover, and every song that carries the same picture.
+    struct Cover: Decodable {
+        let id: String
+        let songs: [String]
     }
 
     struct Suggestion: Decodable {
@@ -166,6 +175,31 @@ final class LiveTagBackend: TagBackend {
         return songs.map { song in
             rows[song.id] ?? TagRow(id: song.id, tags: TagBackends.shown(song), error: reachable(song) ? "Tags can't be read" : TagBackends.unreachable)
         }
+    }
+
+    /// The iPhone reads its own files. The Mac compares the covers of its songs and gives one picture for each. An older
+    /// Mac doesn't know the request, and its songs then offer no covers.
+    func covers(of songs: [Song]) async -> [CoverPrint.Group] {
+        let local = songs.filter(\.isLocal).compactMap { song in file(song).map { (song.id, $0) } }
+        var found = await Task.detached(priority: .userInitiated) {
+            await CoverPrint.groups(local) { await ArtworkStore.embeddedData(in: $0) }
+        }.value
+        let fromMac = songs.filter { !$0.isLocal && reachable($0) }
+        if let link, let macID = fromMac.first?.macID, let mac = link.mac(id: macID) {
+            var songOf: [String: String] = [:], entries: [String] = []
+            for song in fromMac {
+                guard let entry = await link.entry(of: song) else { continue }
+                songOf[entry.id] = song.id
+                entries.append(entry.id)
+            }
+            let groups: [TagWire.Cover] = await (try? link.get("/api/tags/covers", query: [URLQueryItem(name: "songs", value: entries.joined(separator: ","))],
+                                                               mac: mac, timeout: 60)) ?? []
+            for group in groups {
+                guard !Task.isCancelled, let data = await link.songCover(entry: group.id, mac: mac) else { continue }
+                found.append(CoverPrint.Group(ids: group.songs.compactMap { songOf[$0] }, data: data))
+            }
+        }
+        return await CoverPrint.merged(found, order: songs.map(\.id))
     }
 
     func save(_ edits: [(song: Song, change: TagEdit.Change)], order: [Song]?, album: Bool) async -> TagSaved {
@@ -402,6 +436,7 @@ final class MockTagBackend: TagBackend {
             if let album = change.album { new.album = album }
             if let track = change.track { new.trackNumber = track }
             if let shelf = change.shelf { new.shelfMark = AlbumShelfMark(text: shelf) }
+            if let albumCover = change.albumCover { new.albumCover = albumCover ? true : nil }
             write(new)
             saved.ids[song.id] = song.id
         }
@@ -428,6 +463,12 @@ final class MockTagBackend: TagBackend {
 
     func file(of song: Song) -> URL? { nil }
 
+    /// With `--mock-song-covers`, every third song of an album carries a cover of its own.
+    func covers(of songs: [Song]) async -> [CoverPrint.Group] {
+        guard MockCovers.perSong else { return [] }
+        return await CoverPrint.groups(songs.map { ($0.id, $0) }) { MockCovers.data(of: $0) }
+    }
+
     func suggestions(for song: Song, tags: TagEdit.Tags) async -> [TagSuggest.Suggestion] {
         var found: [TagSuggest.Suggestion] = []
         if let dash = song.title.range(of: " - ") {
@@ -446,6 +487,17 @@ final class MockTagBackend: TagBackend {
 }
 
 // MARK: Editor
+
+/// One of the different covers that the songs of an album carry.
+struct AlbumCover: Identifiable, Equatable {
+    /// The song that gets the mark when this cover is picked, by `Song.id`.
+    let id: String
+    /// Every song with this picture.
+    let songs: [Song]
+    let image: UIImage
+
+    static func == (a: Self, b: Self) -> Bool { a.id == b.id && a.songs == b.songs }
+}
 
 /// The edits of one Edit sheet or one iPad table: the songs, their rows, and the song that the sheet shows.
 @MainActor @Observable
@@ -472,6 +524,9 @@ final class TagEditor: Identifiable {
     private(set) var suggestions: [TagSuggest.Suggestion] = []
     /// The suggested cover that Use took, which the sheet no longer offers.
     private var usedCover: URL?
+    /// The different covers of an album's songs, once they were read. The sheet offers them when there are several.
+    private(set) var covers: [AlbumCover] = []
+    @ObservationIgnored private var readingCovers: Task<Void, Never>?
     @ObservationIgnored let backend: TagBackend
     @ObservationIgnored private var suggesting: Task<Void, Never>?
 
@@ -529,7 +584,38 @@ final class TagEditor: Identifiable {
         draft = TagDraft(rows: await backend.read(songs))
         loading = false
         suggest()
+        readCovers()
     }
+
+    private func readCovers() {
+        readingCovers?.cancel()
+        // The songs of Singles and Live each keep the cover of the single they came from.
+        guard isAlbum, shelf == nil, songs.count > 1 else { return }
+        readingCovers = Task { @MainActor in
+            let groups = await backend.covers(of: songs)
+            guard !Task.isCancelled else { return }
+            var found: [AlbumCover] = []
+            for group in groups {
+                // The mark goes into a song's file, so a cover that only sits in files that can't be written isn't offered.
+                guard let mark = group.ids.first(where: { id in draft.rows.first { $0.id == id }?.editable == true }),
+                      let image = await Task.detached(priority: .userInitiated, operation: { ArtworkStore.prepared(group.data) }).value
+                else { continue }
+                found.append(AlbumCover(id: mark, songs: songs.filter { group.ids.contains($0.id) }, image: image))
+            }
+            guard !Task.isCancelled else { return }
+            covers = found
+        }
+    }
+
+    /// The cover that the album shows with the edits so far, among several: the picked one, else the first.
+    var albumCover: AlbumCover? {
+        guard covers.count > 1 else { return nil }
+        let picked = draft.rows.first(where: \.albumCover)?.id
+        return covers.first { cover in cover.songs.contains { $0.id == picked } } ?? covers.first
+    }
+
+    /// The album shows this cover from the next save on.
+    func pickCover(_ cover: AlbumCover) { draft.pickCover(of: cover.id) }
 
     func move(by offset: Int) {
         let next = current + offset
@@ -711,5 +797,6 @@ final class TagEditor: Identifiable {
         draft.saved(rows)
         canUndo = backend.canUndo
         suggest()
+        readCovers()
     }
 }

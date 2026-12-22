@@ -68,13 +68,18 @@ final class ArtworkStore {
         image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
     }
 
+    /// How often the cover of each id was forgotten, so what is drawn from a cover is drawn again.
+    private(set) var edits: [String: Int] = [:]
+
     /// Forgets a cover, in memory and on disk, after a new cover was written into the songs of `key`.
     func forget(_ key: String) {
         large.removeObject(forKey: key as NSString)
         small.removeObject(forKey: key as NSString)
         // The styled covers are kept by the cover and the sleeve's styles together.
         worn.removeAllObjects()
+        wornLarge.removeAllObjects()
         missing.remove(key)
+        edits[key, default: 0] += 1
         try? FileManager.default.removeItem(at: Self.file(for: key))
     }
 

@@ -47,6 +47,8 @@ extension MacWire {
         var added: Double?
         /// Single, Live or Album for the only song of an album (`AlbumShelfMark`).
         var shelf: String?
+        /// True for the song whose cover its album shows.
+        var albumCover: Bool?
         /// The artist that the album is listed under, when the file names one. An older Mac doesn't send it.
         var albumArtist: String?
 
@@ -59,6 +61,7 @@ extension MacWire {
                         untagged: artist == nil, albumFromFolder: artist != nil && album == nil,
                         sourceLink: SourceLinks.clean(source), albumSourceLink: SourceLinks.clean(albumSource),
                         added: added.map(Date.init(timeIntervalSince1970:)), shelfMark: AlbumShelfMark(text: shelf),
+                        albumCover: albumCover,
                         albumArtist: artist == nil ? nil : albumArtist)
         }
     }

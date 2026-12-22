@@ -28,7 +28,8 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "Playlis
         albums.flatMap { album in
             album.songs.map { song in
                 let artist = song.keyName.flatMap { $0.count > 1 ? $0[1] : nil } ?? album.artist
-                return PlaylistSongs.Copy(url: song.url, title: song.title, artist: artist, duration: song.duration, link: song.source)
+                return PlaylistSongs.Copy(url: song.url, title: song.title, artist: artist, duration: song.duration, link: song.source,
+                                          albumCover: song.albumCover)
             }
         }
     }

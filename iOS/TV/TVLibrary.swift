@@ -160,6 +160,10 @@ final class TVLibrary: CoverSupply, CoverSources {
         self.entries = entries
         self.covered = covered
         all = AlbumGrouping.artists(of: songs, shelves: AlbumShelves.shelves(of: songs)).flatMap(\.albums)
+        // Another cover was picked for an album on the Mac, an iPhone or an iPad.
+        let picked = CoverPicks.changed(in: all)
+        for id in picked { artwork.forget(id) }
+        if !picked.isEmpty { coverEdits += 1 }
         arrange()
     }
 
@@ -412,9 +416,12 @@ final class TVLibrary: CoverSupply, CoverSources {
 
     // MARK: Covers
 
+    /// Goes up when an album gets another cover, so the views ask for their covers again.
+    private(set) var coverEdits = 0
+
     func coverRequest(_ song: Song?) -> String {
         guard let song else { return "" }
-        return song.coverID + (answers ? "|answers" : "|away")
+        return song.coverID + (answers ? "|answers" : "|away") + (coverEdits == 0 ? "" : "|\(coverEdits)")
     }
 
     func coverData(for song: Song) async -> Data? {

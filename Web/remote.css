@@ -1556,6 +1556,32 @@ html[data-song-title="cover"] .repeat-badge { top: 73%; }
 .tag-cover-badge .icon { width: 11px; height: 11px; }
 .tag-cover .tag-cover-badge { right: -4px; bottom: -4px; width: 17px; height: 17px; border-radius: min(calc(6px * var(--rk, 1)), 7.1px); }
 .tag-cover .tag-cover-badge .icon { width: 10px; height: 10px; }
+/* The different covers of an album's songs in a cover flow, over the whole phone and as a card on a wide screen. */
+.album-covers { display: none; flex-direction: column; width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); border: 0; background: var(--card); color: var(--ink); overflow: hidden; }
+.album-covers[open] { display: flex; }
+.album-covers::backdrop { background: rgb(0 0 0 / 0.32); }
+.album-covers-bar { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; }
+.album-covers-bar h2 { margin: 0; font-size: 16px; font-weight: 700; }
+.album-covers-round { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 20px; corner-shape: round; background: var(--fill); color: var(--ink); }
+.album-covers-round .icon { width: 15px; height: 15px; }
+.album-covers-flow { --sleeve: min(64vw, 46dvh, 340px); display: flex; align-items: center; flex: none; margin: auto 0 0; padding: 48px calc(50% - var(--sleeve) / 2) 44px; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.album-covers-flow::-webkit-scrollbar { display: none; }
+.album-covers-flow:focus-visible { outline: none; }
+.album-covers-slot { position: relative; flex: none; width: var(--sleeve); height: var(--sleeve); scroll-snap-align: center; scroll-snap-stop: always; cursor: pointer; }
+.album-covers-slot .cover { width: 100%; height: 100%; border-radius: calc(12px * var(--rk, 1)); object-fit: cover; box-shadow: 0 8px 22px rgb(0 0 0 / 0.26); }
+.album-covers-caption { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 46px; padding: 0 24px; text-align: center; }
+.album-covers-caption > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.album-covers-caption strong { font-size: 18px; font-weight: 700; }
+.album-covers-caption span { font-size: 14px; color: var(--muted); }
+.album-covers-foot { display: grid; place-items: center; min-height: 48px; margin: auto 0 22px; padding-top: 18px; }
+.album-covers-use { height: 48px; padding: 0 28px; border-radius: 24px; corner-shape: round; background: var(--honey); color: var(--honey-ink); font-size: 16px; font-weight: 700; }
+.album-covers-current { display: flex; align-items: center; gap: 6px; font-size: 16px; font-weight: 600; color: var(--muted); }
+.album-covers-current .icon { width: 13px; height: 13px; }
+.album-covers-use[hidden], .album-covers-current[hidden] { display: none; }
+@media (min-width: 700px) {
+    .album-covers { width: 620px; height: fit-content; margin: auto; padding: 0; border: 0.5px solid var(--card-line); border-radius: 22px; box-shadow: 0 12px 36px rgb(0 0 0 / 0.18); }
+    .album-covers-flow { --sleeve: 280px; margin: 0; padding-top: 20px; }
+}
 .tag-block { border-radius: calc(12px * var(--rk, 1)); background: var(--card); border: 0.5px solid var(--card-line); overflow: hidden; }
 .tag-irow { position: relative; display: flex; align-items: center; gap: 6px; width: 100%; min-height: 38px; padding: 0 8px 0 10px; color: var(--ink); text-align: left; }
 /* Separators start at the values, as in an inspector. */

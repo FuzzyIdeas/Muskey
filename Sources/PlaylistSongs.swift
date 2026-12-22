@@ -46,7 +46,8 @@ enum PlaylistSongs {
     /// Noiseblend knows the song from once the library has four of its songs, and on its artist's Singles or Live
     /// otherwise, as a song downloaded alone does.
     nonisolated static func takeOut(found: TagEdit.Change?) -> TagEdit.Change {
-        var change = TagEdit.Change(albumArtist: "", album: "", track: 0, trackCount: 0, disc: 0, discCount: 0, albumLink: "", shelf: "")
+        var change = TagEdit.Change(albumArtist: "", album: "", track: 0, trackCount: 0, disc: 0, discCount: 0, albumLink: "", shelf: "",
+                                    albumCover: false)
         guard let album = found?.album?.trimmingCharacters(in: .whitespacesAndNewlines), !album.isEmpty else { return change }
         change.album = album
         if let track = found?.track, track > 0 { change.track = track }
@@ -79,6 +80,8 @@ enum PlaylistSongs {
         let duration: Double
         /// The page that the song was downloaded from.
         var link: String? = nil
+        /// The playlist shows this song's cover.
+        var albumCover = false
     }
 
     /// The other copy of `song` among `others`: a clone that shares its audio with it on disk, a song downloaded from
@@ -123,7 +126,7 @@ enum PlaylistSongs {
     /// the iPhone, a song taken out of the playlist keeps its file in that folder.
     static func add(_ files: [URL], to playlist: Target, has: [Copy]) async -> Added {
         var cover: Data?
-        if let first = has.first { cover = await TagEdit.cover(of: first.url) }
+        if let first = has.first(where: \.albumCover) ?? has.first { cover = await TagEdit.cover(of: first.url) }
         var last = AlbumNames.lastTrack(of: has.map(\.url))
         let mine = Set(has.map { TagEdit.resolved($0.url).path })
         var known = has

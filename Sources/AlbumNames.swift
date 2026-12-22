@@ -574,11 +574,13 @@ enum AlbumNames {
         defer { try? fm.removeItem(at: hidden) }
         do { try FileClone.clone(copy, to: hidden) } catch { return nil }
         guard let old = try? await TagEdit.read(hidden), old.editable else { return nil }
-        // A song of an album is neither a single nor a track of a recording session.
+        // A song of an album is neither a single nor a track of a recording session, and it gave its cover to the album
+        // that it was in.
         let change = TagEdit.Change(title: tags.title, artist: tags.artist ?? tags.albumArtist, albumArtist: tags.albumArtist, album: tags.album,
                                     track: tags.track, trackCount: tags.tracks, disc: tags.disc, discCount: tags.discs,
                                     year: tags.year.map(String.init), link: tags.links?.song ?? "", albumLink: tags.links?.album ?? "",
-                                    shelf: old.shelf == nil ? nil : "", session: old.session == nil ? nil : "", cover: cover)
+                                    shelf: old.shelf == nil ? nil : "", session: old.session == nil ? nil : "",
+                                    albumCover: old.albumCover == nil ? nil : false, cover: cover)
         do { try await TagWriter.write(change, to: hidden, tags: old, playing: false) } catch { return nil }
         let final = unique(target.deletingPathExtension().appendingPathExtension(ext))
         do { try fm.moveItem(at: hidden, to: final) } catch { return nil }

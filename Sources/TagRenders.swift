@@ -53,6 +53,21 @@ import SwiftUI
             write(TagSheetView(sheet: sheet, table: table).frame(width: TagSheet.width + TagSheet.margin * 2, height: TagSheet.height(for: sheet) + TagSheet.margin * 2)
                 .background(backdrop(scheme)), "tags-sheet", scheme)
 
+            // The covers of an album whose songs carry several, on the one in use and on another one.
+            let several = TagTableModel(mode: .album, rows: albumRows())
+            several.stacked = true
+            several.covers = [("0", ["0", "1", "2", "4"]), ("3", ["3"]), ("5", ["5", "6", "7", "8", "9"])].enumerated().map { index, group in
+                TagTableModel.AlbumCover(id: group.0, rows: group.1, image: index == 0 ? cover ?? CoverPlates.plate(2) : CoverPlates.plate(index))
+            }
+            several.coverImage = cover
+            for start in [0, 1] {
+                write(AlbumCoverPicker(table: several, start: start) {}.background(backdrop(scheme)), "tags-covers-\(start)", scheme)
+            }
+            let severalSheet = TagSheetModel(table: several, title: "Harbour")
+            write(TagSheetView(sheet: severalSheet, table: several)
+                .frame(width: TagSheet.width + TagSheet.margin * 2, height: TagSheet.height(for: severalSheet) + TagSheet.margin * 2)
+                .background(backdrop(scheme)), "tags-covers-sheet", scheme)
+
             // Typing into a cell, with several cells of the column selected.
             let typing = TagTableModel(mode: .album, rows: albumRows())
             typing.stacked = true
@@ -340,4 +355,17 @@ let previewDownloads: [(String, String, String, String?, String?)] = [
                                                   running: false, ending: false, failure: "2 songs failed")],
                                    song: ActiveDownloads.Song(name: "Paper Lanterns", progress: 0.45),
                                    queued: ["https://www.youtube.com/watch?v=Hx3kq9TzP1c"], failed: [ActiveDownloads.Failed(link: "x", name: "Saltwater")])
+}
+
+/// Two plain covers in other colours, for the renders of an album with several covers.
+@MainActor enum CoverPlates {
+    static func plate(_ index: Int) -> NSImage {
+        NSImage(size: NSSize(width: 400, height: 400), flipped: false) { rect in
+            (index == 1 ? NSColor(srgbRed: 0.83, green: 0.77, blue: 0.66, alpha: 1) : NSColor(srgbRed: 0.24, green: 0.33, blue: 0.36, alpha: 1)).setFill()
+            rect.fill()
+            (index == 1 ? NSColor(srgbRed: 0.56, green: 0.30, blue: 0.24, alpha: 1) : NSColor(srgbRed: 0.76, green: 0.72, blue: 0.58, alpha: 1)).setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 110, dy: 110).offsetBy(dx: 0, dy: 40)).fill()
+            return true
+        }
+    }
 }

@@ -124,6 +124,10 @@ enum ID3Tag {
                 added.append(Frame(id: "TXXX", flags: [0, 0], body: [0] + Array(TagEdit.sessionKey.utf8) + [0] + [UInt8](latin)))
             }
         }
+        // The mark of the song whose cover its album shows, the same way.
+        if change.albumCover == true {
+            added.append(Frame(id: "TXXX", flags: [0, 0], body: [0] + Array(TagEdit.albumCoverKey.utf8) + [0] + Array("1".utf8)))
+        }
         // The key and the tempo in their own frames, which DJ apps read, and ReplayGain in frames of user text, named
         // the way foobar2000 and the ReplayGain scanners write them.
         text(change.key, "TKEY")
@@ -152,6 +156,7 @@ enum ID3Tag {
             guard frame.id == "TXXX" else { return true }
             let name = userTextName(frame)
             return !(dropsMark && name == TagEdit.shelfKey) && !(dropsSession && name == TagEdit.sessionKey)
+                && !(change.albumCover != nil && name == TagEdit.albumCoverKey)
                 && !droppedNames.contains(name?.lowercased() ?? "")
         } + added
         let tag = build(major: major, frames: frames, room: parsed?.room)

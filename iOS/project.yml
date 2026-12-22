@@ -106,6 +106,9 @@ targets:
       # The black bars cropped off video thumbnails, the same on the Mac.
       - path: ../Sources/CoverTrim.swift
         group: Mac
+      # The different covers of an album's songs, the same on the Mac.
+      - path: ../Sources/CoverPrint.swift
+        group: Mac
       # The Smart order of the albums, the same in the Mac's vinyl cabinet.
       - path: ../Sources/SmartOrder.swift
         group: Mac
@@ -428,6 +431,8 @@ targets:
       - path: App/Model/AlbumOrder.swift
         group: TV/Shared
       - path: App/Model/Artwork.swift
+        group: TV/Shared
+      - path: App/Model/CoverPicks.swift
         group: TV/Shared
       - path: App/Mac/MacLibraryWire.swift
         group: TV/Shared

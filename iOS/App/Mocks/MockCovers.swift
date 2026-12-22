@@ -4,6 +4,14 @@ import UIKit
 /// can be judged on the kinds of covers a library holds. The design and its details come from the album's name, so
 /// each album keeps its cover between launches.
 enum MockCovers {
+    /// With `--mock-song-covers`, the songs of a mock album carry three different covers, for the picker of its cover.
+    static let perSong = ProcessInfo.processInfo.arguments.contains("--mock") && ProcessInfo.processInfo.arguments.contains("--mock-song-covers")
+
+    static func data(of song: Song) -> Data? {
+        guard perSong else { return nil }
+        return cover(for: "\(song.album) \(["Day", "Night", "Live"][song.trackNumber % 3])", side: 600).pngData()
+    }
+
     static func cover(for album: String, side: CGFloat) -> UIImage {
         let designs: [(CGContext, CGFloat, String, SleeveDice) -> Void] = [rings, noir, type, sea, dusk, stripes, swiss, night,
                                                                          bauhaus, blush, checker, neon, halftone]

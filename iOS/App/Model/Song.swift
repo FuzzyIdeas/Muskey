@@ -60,6 +60,8 @@ struct Song: Identifiable, Hashable, Codable, Sendable {
     var added: Date? = nil
     /// Single, Live or Album for the only song of an album, as its file says (`AlbumShelfMark`).
     var shelfMark: AlbumShelfMark? = nil
+    /// True for the song whose cover its album shows, as picked in the tag editor and kept in the song's file.
+    var albumCover: Bool? = nil
     /// The id of the long recording that the song is a track of, for the albums that Muskey makes of sessions. Nil for
     /// every other song.
     var session: String? = nil
@@ -115,8 +117,10 @@ struct Album: Identifiable, Hashable, Sendable {
     var songs: [Song]
     /// Singles or Live, which collect songs of several albums. Nil for an album of the tags.
     var shelf: AlbumShelf?
-    /// Song whose cover stands for the album.
-    var coverSong: Song? { songs.first }
+    /// Song whose cover stands for the album: the one picked in the tag editor, else the first. Singles and Live hold
+    /// songs picked for other albums.
+    var coverSong: Song? { pickedCover ?? songs.first }
+    var pickedCover: Song? { shelf == nil ? songs.first { $0.albumCover == true } : nil }
     /// A folder of files without tags, named after the folder.
     var untagged: Bool { songs.allSatisfy { $0.untagged == true } }
     /// An album that Muskey made of a long recording, which sits on the Sessions shelf above the other albums.

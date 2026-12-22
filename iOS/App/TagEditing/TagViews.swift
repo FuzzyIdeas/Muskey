@@ -449,17 +449,86 @@ struct TagReleaseMenu: View {
     }
 }
 
-/// The cover of the songs that a sheet edits: a new one comes from the camera, the photos, the clipboard or a drop.
+/// The cover of the songs that a sheet edits: a new one comes from the camera, the photos, the clipboard or a drop. An
+/// album whose songs carry several covers opens them in the cover flow instead (`AlbumCoverPicker`).
 struct TagCoverTile: View {
     let song: Song?
     /// A new cover that isn't saved yet, or empty data for a removed one.
     let pending: Data?
+    /// The cover picked among several, which the album shows after the next save.
+    var picked: UIImage?
     var size: CGFloat = 96
     /// A small photo badge on the corner, which says the cover can be changed where the tile is small.
     var badge = false
+    /// Opens the album's covers, when there are several.
+    var choose: (() -> Void)?
     let set: (Data) -> Void
     @Environment(AppModel.self) private var model
     @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let choose {
+                Button(action: choose) { tile }
+                    .accessibilityLabel("Album cover")
+            } else {
+                CoverSourceMenu(removable: shown != nil, set: set) { tile }
+                    .accessibilityLabel("Cover")
+            }
+        }
+        .buttonStyle(.plain)
+        // The badge sits outside the menu, which clips its label to the tile.
+        .overlay(alignment: .bottomTrailing) {
+            if badge {
+                Image(systemName: choose == nil ? "photo" : "photo.stack")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.muted)
+                    .frame(width: 20, height: 20)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.separator))
+                    .offset(x: 5, y: 5)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityIdentifier("tag-cover")
+        .dropDestination(for: Data.self) { items, _ in
+            guard let jpeg = items.lazy.compactMap(TagEdit.cover(from:)).first else { return false }
+            set(jpeg)
+            return true
+        }
+        .task(id: "\(song?.id ?? "")|\(model.coverEdits)") {
+            guard let song else { return }
+            image = await model.artwork.thumbnail(for: song)
+        }
+    }
+
+    private var tile: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.fill)
+            if let shown {
+                Image(uiImage: shown).resizable().scaledToFill()
+            } else {
+                Image(systemName: badge ? "music.note" : "photo.badge.plus").font(.system(size: size * 0.3)).foregroundStyle(Theme.muted.opacity(0.6))
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: badge ? 9 : 10, style: .continuous))
+    }
+
+    private var shown: UIImage? {
+        if let pending { return pending.isEmpty ? nil : UIImage(data: pending) }
+        return picked ?? image
+    }
+}
+
+/// The menu of the places that a new cover comes from: the camera, the photos and the clipboard.
+struct CoverSourceMenu<Label: View>: View {
+    /// There is a cover to remove.
+    let removable: Bool
+    /// The new cover as JPEG, or empty data to remove the cover.
+    let set: (Data) -> Void
+    @ViewBuilder let label: () -> Label
     @State private var picking = false
     @State private var photo: PhotosPickerItem?
     @State private var camera = false
@@ -472,39 +541,13 @@ struct TagCoverTile: View {
             Button("Choose Photo", systemImage: "photo") { picking = true }
             Button("Paste Image", systemImage: "doc.on.clipboard") { paste() }
                 .disabled(!UIPasteboard.general.hasImages)
-            if shown != nil {
+            if removable {
                 Button("Remove Cover", systemImage: "trash", role: .destructive) { set(Data()) }
             }
         } label: {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.fill)
-                if let shown {
-                    Image(uiImage: shown).resizable().scaledToFill()
-                } else {
-                    Image(systemName: badge ? "music.note" : "photo.badge.plus").font(.system(size: size * 0.3)).foregroundStyle(Theme.muted.opacity(0.6))
-                }
-            }
-            .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: badge ? 9 : 10, style: .continuous))
+            label()
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
-        // The badge sits outside the menu, which clips its label to the tile.
-        .overlay(alignment: .bottomTrailing) {
-            if badge {
-                Image(systemName: "photo")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Theme.muted)
-                    .frame(width: 20, height: 20)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.separator))
-                    .offset(x: 5, y: 5)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
-        .accessibilityLabel("Cover")
-        .accessibilityIdentifier("tag-cover")
         .photosPicker(isPresented: $picking, selection: $photo, matching: .images)
         .onChange(of: photo) { _, item in
             guard let item else { return }
@@ -516,20 +559,6 @@ struct TagCoverTile: View {
         .sheet(isPresented: $camera) {
             CameraPicker { data in if let jpeg = TagEdit.cover(from: data) { set(jpeg) } }.ignoresSafeArea()
         }
-        .dropDestination(for: Data.self) { items, _ in
-            guard let jpeg = items.lazy.compactMap(TagEdit.cover(from:)).first else { return false }
-            set(jpeg)
-            return true
-        }
-        .task(id: song?.id) {
-            guard let song else { return }
-            image = await model.artwork.thumbnail(for: song)
-        }
-    }
-
-    private var shown: UIImage? {
-        if let pending { return pending.isEmpty ? nil : UIImage(data: pending) }
-        return image
     }
 
     private func paste() {

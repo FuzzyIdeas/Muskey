@@ -418,6 +418,7 @@ struct TagSheetView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.renderingPreview) private var renderingPreview
     @State private var coverTargeted = false
+    @State private var pickingCover = false
     /// The suggested cover that Use took, which the tile no longer offers.
     @State private var usedCover: URL?
 
@@ -848,7 +849,7 @@ struct TagSheetView: View {
                     .font(.system(size: 22, weight: .light))
                     .foregroundStyle(palette.muted.opacity(0.6))
             }
-            if table.cover != nil {
+            if table.cover != nil || table.rows.contains(where: \.coverChanged) {
                 RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(TagGrid.changed.opacity(0.9), lineWidth: 2)
             } else if coverTargeted {
                 RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(palette.ink.opacity(0.4), lineWidth: 2)
@@ -856,8 +857,24 @@ struct TagSheetView: View {
         }
         .frame(width: 86, height: 86)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .help("Drop or paste an image to set the cover (⌘V)")
-        .accessibilityLabel("Cover")
+        .overlay(alignment: .bottomTrailing) {
+            if table.covers.count > 1 {
+                Image(systemName: "photo.stack")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .frame(width: 20, height: 20)
+                    .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .padding(5)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { if table.covers.count > 1 { pickingCover = true } }
+        .popover(isPresented: $pickingCover, arrowEdge: .leading) {
+            AlbumCoverPicker(table: table) { pickingCover = false }
+        }
+        .help(table.covers.count > 1 ? "Choose the album cover, or drop or paste an image (⌘V)" : "Drop or paste an image to set the cover (⌘V)")
+        .accessibilityLabel(table.covers.count > 1 ? "Album cover" : "Cover")
+        .accessibilityAddTraits(table.covers.count > 1 ? .isButton : [])
         .overlay(alignment: .bottom) {
             if let url = suggestedCover, let suggestion = TagSuggest.surest(sheet.suggestions, having: { _ in true }, cover: true) {
                 usePill(help: Self.source(suggestion.source), label: "Use the suggested cover") {

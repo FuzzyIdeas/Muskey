@@ -74,6 +74,8 @@ struct TagRow: Identifiable, Equatable, Sendable {
     var trackCount: Int?
     /// A new cover as JPEG, or empty data to remove the cover.
     var cover: Data?
+    /// The album shows this song's cover, as picked or as its file says.
+    var albumCover = false
     /// Why the tags of this song can't be edited, or why the last save left it alone.
     var error: String?
     /// Single, Live or Album for the only song of an album, as picked: the file's mark until a pick changes it.
@@ -86,6 +88,7 @@ struct TagRow: Identifiable, Equatable, Sendable {
         self.id = id
         self.tags = tags
         shelf = tags.shelf
+        albumCover = tags.albumCover == true
         values = Dictionary(uniqueKeysWithValues: TagField.allCases.map { ($0, $0.text(in: tags)) })
         self.error = error ?? (tags.editable ? nil : "Tags can't be read")
     }
@@ -108,6 +111,7 @@ struct TagRow: Identifiable, Equatable, Sendable {
             change.track = Int(self[.track]) ?? 0
         }
         if shelf != tags.shelf { change.shelf = shelf?.rawValue ?? "" }
+        if albumCover != (tags.albumCover == true) { change.albumCover = albumCover }
         change.cover = cover
         return change
     }
@@ -362,6 +366,16 @@ struct TagDraft: Equatable, Sendable {
     mutating func setCover(_ jpeg: Data, rows ids: [String]? = nil) {
         checkpoint()
         for i in rows.indices where rows[i].editable && (ids?.contains(rows[i].id) ?? true) { rows[i].cover = jpeg }
+    }
+
+    /// The album shows the cover of the song `id`. A new cover for every song that isn't saved yet goes.
+    mutating func pickCover(of id: String) {
+        guard let i = index(of: id), rows[i].editable, !rows[i].albumCover || rows.contains(where: { $0.cover != nil }) else { return }
+        checkpoint()
+        for i in rows.indices where rows[i].editable {
+            rows[i].albumCover = rows[i].id == id
+            rows[i].cover = nil
+        }
     }
 
     /// The fields of a suggestion, written into one row or, with `albumOnly`, the album-wide fields of every row.

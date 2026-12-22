@@ -71,9 +71,9 @@ final class SleeveFlowStackView: UIView {
     /// The flow moved: called on every frame of its display link.
     func flowMoved() { render() }
 
-    private static func coverKey(_ album: Album) -> String {
+    private func coverKey(_ album: Album) -> String {
         guard let song = album.coverSong else { return "none|" + album.id }
-        return song.coverID + "|" + SleeveWear.of(album: album.id).id
+        return song.coverID + "|" + SleeveWear.of(album: album.id).id + (artwork.edits[song.coverID].map { "|\($0)" } ?? "")
     }
 
     private func render() {
@@ -174,7 +174,7 @@ final class SleeveFlowStackView: UIView {
     private func cover(of album: Album) -> (CGImage?, String?) {
         guard let song = album.coverSong else { return (nil, nil) }
         let wear = SleeveWear.of(album: album.id)
-        let key = Self.coverKey(album)
+        let key = coverKey(album)
         if let image = artwork.cachedWorn(song, wear: wear) { return (image.cgImage, key) }
         if !loading.contains(key) {
             loading.insert(key)

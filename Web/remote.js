@@ -861,7 +861,8 @@
         current.coverOnRow = Boolean(row?.querySelector(":scope > .cover"));
         const head = document.createElement("div");
         head.className = "tag-head";
-        if (!shelved && !current.coverOnRow) head.append(tagCover(current, songs));
+        const tile = shelved || current.coverOnRow ? null : tagCover(current, songs);
+        if (tile) head.append(tile);
         if (songs.length > 1) {
             const count = document.createElement("span");
             count.className = "tag-count";
@@ -869,6 +870,10 @@
             head.append(count);
         }
         if (head.children.length) parts.push(head);
+        const inAlbum = new Set(songs.map((song) => song.tags.album ?? ""));
+        if (tile && songs.length > 1 && inAlbum.size === 1 && !inAlbum.has("")) {
+            readAlbumCovers(current, tile, answer.album?.length > songs.length ? answer.album.filter((song) => song.tags) : songs);
+        }
         const block = document.createElement("div");
         block.className = "tag-block";
         let albumRow = null;
@@ -1010,16 +1015,187 @@
         const tile = document.createElement("label");
         tile.className = "tag-cover";
         tile.setAttribute("aria-label", "Cover");
-        const withCover = songs.find((song) => song.tags.hasCover);
+        const withCover = songs.find((song) => song.tags.albumCover && song.tags.hasCover) ?? songs.find((song) => song.tags.hasCover);
         tile.append(withCover ? cover(`/api/cover/${withCover.id}?v=${Date.now()}`) : cover(null), tagCoverBadge(), tagCoverInput(form));
         return tile;
     }
 
-    function tagCoverBadge() {
+    function tagCoverBadge(symbol = "photo") {
         const badge = document.createElement("span");
         badge.className = "tag-cover-badge";
-        badge.append(icon("photo"));
+        badge.append(icon(symbol));
         return badge;
+    }
+
+    /** The different covers of an album's songs. With several of them, the tile opens the picker instead of the photos. */
+    async function readAlbumCovers(form, tile, songs) {
+        let covers;
+        try {
+            covers = await api(`/api/tags/covers?songs=${songs.map((song) => encodeURIComponent(song.id)).join(",")}`, undefined, 60000);
+        } catch {
+            return; // An older Mac has no covers to offer.
+        }
+        // The mark goes into a song's file, so a cover that only sits in files that can't be written isn't offered.
+        const writable = new Map(songs.filter((song) => song.tags.editable).map((song) => [song.id, song]));
+        covers = covers.map((found) => ({ id: found.songs.find((id) => writable.has(id)), songs: songs.filter((song) => found.songs.includes(song.id)) }));
+        covers = covers.filter((found) => found.id !== undefined);
+        if (tagForm !== form || covers.length < 2) return;
+        form.covers = covers;
+        form.marked = songs.filter((song) => song.tags.albumCover).map((song) => song.id);
+        form.albumCover = (covers.find((found) => found.songs.some((song) => song.id === form.marked[0])) ?? covers[0]).id;
+        if (form.cover === undefined) tile.firstChild.replaceWith(cover(albumCoverURL(form.albumCover)));
+        tile.querySelector(".tag-cover-badge").replaceWith(tagCoverBadge("photo.stack"));
+        tile.setAttribute("aria-label", "Album cover");
+        tile.setAttribute("role", "button");
+        tile.tabIndex = 0;
+        tile.onclick = (event) => {
+            // The picker's Other images clicks the tile's file input, whose click comes through here too.
+            if (event.target === tile.querySelector(".tag-cover-input")) return;
+            event.preventDefault();
+            openAlbumCovers(form);
+        };
+        tile.onkeydown = (event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            event.stopPropagation();
+            openAlbumCovers(form);
+        };
+    }
+
+    const albumCoverURL = (id) => `/api/cover/${encodeURIComponent(id)}?v=${tagVersion}`;
+
+    /**
+     * The different covers of an album in a cover flow. A tap on the front one, or Use cover, makes it the album's
+     * cover, which Save writes as a mark in that song's file.
+     */
+    function openAlbumCovers(form) {
+        const dialog = document.createElement("dialog");
+        dialog.className = "album-covers";
+        dialog.setAttribute("aria-label", "Album cover");
+        const button = (symbol, label, action) => {
+            const made = document.createElement("button");
+            made.type = "button";
+            made.className = "album-covers-round";
+            made.setAttribute("aria-label", label);
+            made.append(icon(symbol));
+            made.onclick = action;
+            return made;
+        };
+        const bar = document.createElement("div");
+        bar.className = "album-covers-bar";
+        const title = document.createElement("h2");
+        title.textContent = "Album cover";
+        bar.append(button("xmark", "Close album cover", () => dialog.close()), title, button("photo", "Other images", () => {
+            dialog.close();
+            form.element.querySelector(".tag-cover-input")?.click();
+        }));
+        const flow = document.createElement("div");
+        flow.className = "album-covers-flow";
+        flow.tabIndex = 0;
+        flow.setAttribute("role", "listbox");
+        flow.setAttribute("aria-label", "Covers");
+        const names = (found) =>
+            found.songs.length === 1
+                ? [tagValue(found.songs[0].tags, "title"), tagValue(found.songs[0].tags, "artist")]
+                : [`${found.songs.length} songs`, found.songs.slice(0, 4).map((song) => tagValue(song.tags, "title")).join(", ")];
+        const sleeves = form.covers.map((found, index) => {
+            const slot = document.createElement("div");
+            slot.className = "album-covers-slot";
+            slot.setAttribute("role", "option");
+            slot.setAttribute("aria-label", names(found).join(", "));
+            slot.append(cover(albumCoverURL(found.id), true));
+            slot.onclick = () => (index === front ? use() : stand(index, true));
+            flow.append(slot);
+            return slot;
+        });
+        const caption = document.createElement("div");
+        caption.className = "album-covers-caption";
+        const name = document.createElement("strong");
+        const detail = document.createElement("span");
+        caption.append(name, detail);
+        const useButton = document.createElement("button");
+        useButton.type = "button";
+        useButton.className = "album-covers-use";
+        useButton.onclick = () => use();
+        const current = document.createElement("div");
+        current.className = "album-covers-current";
+        current.append(icon("checkmark"), "Current cover");
+        useButton.textContent = "Use cover";
+        const foot = document.createElement("div");
+        foot.className = "album-covers-foot";
+        foot.append(useButton, current);
+        dialog.append(bar, flow, caption, foot);
+
+        const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const start = Math.max(0, form.covers.findIndex((found) => found.id === form.albumCover));
+        let front = -1;
+        const stand = (index, moving) => {
+            const slot = sleeves[Math.min(sleeves.length - 1, Math.max(0, index))];
+            flow.scrollTo({ left: slot.offsetLeft + slot.offsetWidth / 2 - flow.clientWidth / 2, behavior: moving && !still ? "smooth" : "instant" });
+        };
+        const use = () => {
+            const found = form.covers[front];
+            if (!found) return;
+            form.albumCover = found.id;
+            // A new image for every song that isn't saved yet goes.
+            form.cover = undefined;
+            form.coverURL = undefined;
+            const input = form.element.querySelector(".tag-cover-input");
+            if (input) input.value = "";
+            form.element.querySelector(".tag-cover")?.firstChild.replaceWith(cover(albumCoverURL(found.id)));
+            dialog.close();
+        };
+        const draw = () => {
+            const middle = flow.scrollLeft + flow.clientWidth / 2;
+            let nearest = 0;
+            let least = Infinity;
+            sleeves.forEach((slot, index) => {
+                const away = (slot.offsetLeft + slot.offsetWidth / 2 - middle) / slot.offsetWidth;
+                if (Math.abs(away) < least) [least, nearest] = [Math.abs(away), index];
+                const turn = Math.max(-1, Math.min(1, away));
+                // The sleeves beside the front one lean back, slide under it and darken.
+                slot.firstChild.style.transform = still
+                    ? `scale(${1 - Math.abs(turn) * 0.14})`
+                    : `perspective(900px) translateX(${-away * 34}%) translateZ(${-Math.abs(turn) * 120}px) rotateY(${-turn * 52}deg)`;
+                slot.firstChild.style.filter = `brightness(${1 - Math.min(1, Math.abs(away)) * 0.35})`;
+                slot.style.zIndex = String(100 - Math.round(Math.abs(away) * 10));
+            });
+            if (nearest === front) return;
+            front = nearest;
+            sleeves.forEach((slot, index) => slot.setAttribute("aria-selected", String(index === front)));
+            [name.textContent, detail.textContent] = names(form.covers[front]);
+            const used = form.covers[front].id === form.albumCover && form.cover === undefined;
+            useButton.hidden = used;
+            current.hidden = !used;
+        };
+        flow.onscroll = () => requestAnimationFrame(draw);
+        const resized = new ResizeObserver(() => {
+            stand(front < 0 ? start : front, false);
+            draw();
+        });
+        dialog.onkeydown = (event) => {
+            // The page's keys belong to the fields under the picker.
+            event.stopPropagation();
+            const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
+            if (step) {
+                event.preventDefault();
+                stand(front + step, true);
+            } else if (event.key === "Enter" && event.target === flow) {
+                event.preventDefault();
+                use();
+            }
+        };
+        dialog.onclick = (event) => event.target === dialog && dialog.close();
+        dialog.onclose = () => {
+            resized.disconnect();
+            dialog.remove();
+            form.element.querySelector(".tag-cover")?.focus({ preventScroll: true });
+        };
+        document.body.append(dialog);
+        dialog.showModal();
+        flow.focus({ preventScroll: true });
+        // The first call places the flow on the album's cover, once the dialog has a size.
+        resized.observe(flow);
     }
 
     /**
@@ -1076,6 +1252,7 @@
             form.coverURL = url;
             const tile = form.element.querySelector(".tag-cover") ?? document.querySelector(".tag-cover-pick");
             tile?.firstChild.replaceWith(tagCoverImage(url));
+            if (form.covers) form.element.querySelector(".tag-cover")?.focus({ preventScroll: true });
         } catch {
             drawTagError("That image can't be read");
         }
@@ -2027,7 +2204,18 @@
             const item = form.element.querySelector(`.tag-order-row[data-id="${CSS.escape(id)}"]`);
             return item && title !== item.dataset.title;
         });
-        if (!Object.keys(set).length && !ordered && !titles.length) return cancelTags();
+        // The picked cover is a mark in one song's file, and the other songs of the album lose theirs. A new image goes
+        // into every song, so the mark stays where it is.
+        const marks = [];
+        if (form.covers && form.cover === undefined) {
+            const shown = form.covers.find((found) => found.id === form.albumCover);
+            const kept = form.marked.length === 1 && shown.songs.some((song) => song.id === form.marked[0]);
+            if (!kept && (form.marked.length || shown !== form.covers[0])) {
+                for (const id of form.marked) if (id !== shown.id) marks.push({ songs: [id], set: { albumCover: false } });
+                if (!form.marked.includes(shown.id)) marks.push({ songs: [shown.id], set: { albumCover: true } });
+            }
+        }
+        if (!Object.keys(set).length && !ordered && !titles.length && !marks.length) return cancelTags();
         tagBusy = true;
         form.element.classList.add("saving");
         try {
@@ -2036,6 +2224,7 @@
             body.edits = [];
             if (Object.keys(set).length) body.edits.push({ songs: form.ids, set, album: form.ids.length > 1 });
             for (const [id, title] of titles) body.edits.push({ songs: [id], set: { title } });
+            body.edits.push(...marks);
             if (!body.edits.length) delete body.edits;
             if (ordered) body.order = form.order;
             const answer = await api("/api/tags", body, 120000);

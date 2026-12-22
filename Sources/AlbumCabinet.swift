@@ -351,6 +351,9 @@ struct LibraryArtist: Identifiable, Equatable {
     /// Bumped on each open and close, so a read that started before stops.
     private var generation = 0
     private var reading: Task<Void, Never>?
+    /// Albums whose covers may have changed since they were drawn.
+    private var coversDue: Set<String> = []
+    private var coversObserver: NSObjectProtocol?
 
     init() {
         // A tag edit renames albums and moves songs, so the albums are read again, with the album that was edited in
@@ -360,10 +363,20 @@ struct LibraryArtist: Identifiable, Equatable {
             let moved = done.first?.to
             MainActor.assumeIsolated {
                 self?.keepMarks(done)
-                guard let self, self.isOpen else { return }
+                guard let self else { return }
+                self.coversDue.formUnion(done.map { MacAlbum.id(artist: $0.after.albumArtist ?? $0.after.artist ?? "", album: $0.after.album ?? "") })
+                guard self.isOpen else { return }
                 if let moved, self.view.albums { self.revealing = moved.standardizedFileURL.path }
                 self.log("albums: read again after a tag edit")
                 self.open()
+            }
+        }
+        // An edit made on another device came with a sync and gave an album another cover.
+        coversObserver = NotificationCenter.default.addObserver(forName: WebLibrary.coversChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.coversDue.formUnion(self.allAlbums.map(\.id))
+                if self.isOpen { self.open() }
             }
         }
         // A recording that was added, recovered or played: Recordings lists it, or drops its New mark.
@@ -417,6 +430,7 @@ struct LibraryArtist: Identifiable, Equatable {
                 let grouped = await Task.detached(priority: .userInitiated) { MacAlbums.group(index, tags: read.tags) }.value
                 guard generation == self.generation else { return }
                 apply(grouped, pending: read.pending, noFolders: false)
+                refreshCovers()
                 reads += 1
                 guard read.pending > 0, reads < 120 else { return }
                 try? await Task.sleep(for: .seconds(reads < 6 ? 0.5 : 2))
@@ -573,6 +587,15 @@ struct LibraryArtist: Identifiable, Equatable {
         reading = nil
         flow.stop()
         flow.unflip()
+    }
+
+    /// The covers of albums that an edit changed are read again, once the albums hold the files as the edit left them.
+    private func refreshCovers() {
+        guard !coversDue.isEmpty else { return }
+        covers.forget(coversDue)
+        coversDue = []
+        for album in shown where covers.showsTile(album.id) { covers.requestTile(album) }
+        if riffles { covers.request(shown, around: flow.front) }
     }
 
     /// New albums keep the album in front where the flow stands still, and the new ones fill in around it.
@@ -1710,7 +1733,7 @@ private final class CabinetTicker: NSObject {
         let order = (lo ... hi).sorted { abs($0 - front) < abs($1 - front) }
         for i in order {
             let album = albums[i]
-            guard images[album.id] == nil, !asked.contains(album.id), !missing.contains(album.id) else { continue }
+            guard images[album.id] == nil || stale.contains(album.id), !asked.contains(album.id), !missing.contains(album.id) else { continue }
             asked.insert(album.id)
             let generation = generation
             Task { @MainActor [weak self] in
@@ -1774,7 +1797,7 @@ private final class CabinetTicker: NSObject {
     /// A tile of the grid appeared: its cover is made with the others that appeared in the same turn.
     func requestTile(_ album: MacAlbum) {
         tilesShown.insert(album.id)
-        guard tiles[album.id] == nil, !tilesAsked.contains(album.id), !tilesMissing.contains(album.id) else { return }
+        guard tiles[album.id] == nil || staleTiles.contains(album.id), !tilesAsked.contains(album.id), !tilesMissing.contains(album.id) else { return }
         tilesAsked.insert(album.id)
         tilesWanted.append(album)
         guard tilesWanted.count == 1 else { return }
@@ -1806,6 +1829,7 @@ private final class CabinetTicker: NSObject {
             for id in tiles.keys where !tilesShown.contains(id) { tiles[id] = nil }
         }
         tiles.merge(made) { $1 }
+        staleTiles.subtract(made.keys)
     }
 
     /// Asks for the covers around the front again, for an open vinyl cabinet.
@@ -1819,6 +1843,23 @@ private final class CabinetTicker: NSObject {
         asked.removeAll()
         missing.removeAll()
         onReset()
+    }
+
+    /// Covers that an edit may have changed: the old ones show until the new ones are drawn.
+    private var stale: Set<String> = []
+    private var staleTiles: Set<String> = []
+
+    func showsTile(_ id: String) -> Bool { tilesShown.contains(id) }
+
+    func forget(_ ids: Set<String>) {
+        generation += 1
+        asked.removeAll()
+        missing.subtract(ids)
+        tilesMissing.subtract(ids)
+        spinesAsked.subtract(ids)
+        stale.formUnion(ids.filter { images[$0] != nil })
+        staleTiles.formUnion(ids.filter { tiles[$0] != nil })
+        for id in ids where spines[id] != nil { spines[id] = nil }
     }
 
     /// Covers that were missing are asked for again once more tags were read.
@@ -1844,6 +1885,7 @@ private final class CabinetTicker: NSObject {
             images.removeAll()
             clean.removeAll()
         }
+        stale.remove(id)
         images[id] = sleeve
         clean[id] = label
     }
@@ -3634,7 +3676,7 @@ private struct CabinetStage: View {
 
 /// One sleeve: its album's cover, or a plain sleeve with its title for an album without one. A recording that wasn't
 /// played yet has New in its bottom right corner.
-private struct CabinetSleeve: View, Equatable {
+struct CabinetSleeve: View, Equatable {
     let album: MacAlbum
     let cover: NSImage?
     let side: CGFloat
@@ -4337,7 +4379,7 @@ private struct CabinetShadow: View {
 }
 
 /// The record behind the front sleeve: black vinyl with a few grooves catching the light, and the cover on its label.
-private struct CabinetRecord: View {
+struct CabinetRecord: View {
     let cover: NSImage?
     let size: CGFloat
 

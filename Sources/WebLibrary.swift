@@ -71,6 +71,8 @@ actor WebLibrary {
         var added: Double? = nil
         /// Single, Live or Album for the only song of an album (`AlbumShelfMark`), which the iPhone groups by.
         var shelf: String? = nil
+        /// The album shows this song's cover (`TagEdit.Tags.albumCover`).
+        var albumCover: Bool? = nil
         /// The artist that the album is listed under, which the iPhone groups by when the file names one.
         var albumArtist: String? = nil
     }
@@ -118,6 +120,8 @@ actor WebLibrary {
         var melodyFrom: String?
         var links: SourceLinks.Pair?
         var shelf: AlbumShelfMark?
+        /// The album shows this song's cover. Read again with every change of the file, so older entries have none.
+        var albumCover: Bool?
         /// The loudness and peak from the file's ReplayGain tags.
         var loudness: Double?
         var peak: Double?
@@ -235,6 +239,7 @@ actor WebLibrary {
                 loudness: tag?.loudness, peak: tag?.peak, melodyLow: known?.melodyLow ?? tag?.melodyLow, melodyHigh: known?.melodyHigh ?? tag?.melodyHigh,
                 source: tag?.links?.song, albumSource: tag?.links?.album,
                 added: song.added == .distantPast ? nil : song.added.timeIntervalSince1970.rounded(), shelf: tag?.shelf?.rawValue,
+                albumCover: tag?.albumCover,
                 albumArtist: tag?.albumArtist
             ))
         }
@@ -293,6 +298,11 @@ actor WebLibrary {
     private func keep(_ tags: Tags?, for url: URL) {
         guard let tags else { return }
         var kept = tags
+        // An edit that a sync brought from an iPhone, unlike one of the tag editor here, comes as a changed file.
+        if let old = self.tags[url.path], old.albumCover != tags.albumCover || old.cover != tags.cover {
+            covers.removeAll()
+            coversEdited = true
+        }
         // A song that changed keeps what was learned about it only while its content is the same.
         if let old = self.tags[url.path], old.hash == tags.hash {
             kept.key = old.key
@@ -311,6 +321,10 @@ actor WebLibrary {
     private func workerEnded() async {
         worker = nil
         save()
+        if coversEdited {
+            coversEdited = false
+            await MainActor.run { NotificationCenter.default.post(name: Self.coversChanged, object: nil) }
+        }
         // Only a listing for the iPhone or the web remote starts the listens. The Mac's albums read the tags alone.
         guard analyseAfterReads else { return }
         analyseAfterReads = false
@@ -331,6 +345,8 @@ actor WebLibrary {
         var links: SourceLinks.Pair? = nil
         var shelf: AlbumShelfMark? = nil
         var albumArtist: String? = nil
+        /// The album shows this song's cover.
+        var albumCover = false
         /// The tempo that Analyze saved in the file's tags, or that a short listen found.
         var bpm: Double? = nil
 
@@ -354,7 +370,7 @@ actor WebLibrary {
             }
             if tag.stale { stale.append(song.url) }
             return AlbumTags(title: tag.title, artist: tag.artist, album: tag.album, track: tag.track, disc: tag.disc, duration: tag.duration,
-                             links: tag.links, shelf: tag.shelf, albumArtist: tag.albumArtist, bpm: tag.bpm)
+                             links: tag.links, shelf: tag.shelf, albumArtist: tag.albumArtist, albumCover: tag.albumCover == true, bpm: tag.bpm)
         }
         if !unread.isEmpty || !stale.isEmpty {
             let current = Set(waiting.map(\.path))
@@ -571,6 +587,7 @@ actor WebLibrary {
         tags.links = links.isEmpty ? nil : links
         tags.shelf = await TagEdit.shelfMark(metadata)
         tags.albumArtist = await TagEdit.albumArtist(metadata)
+        tags.albumCover = await TagEdit.isAlbumCover(metadata) ? true : nil
         // A key that Analyze saved, or that another app wrote, needs no listen.
         let analysis = await AnalysisTags.read(metadata)
         if let key = analysis.key {
@@ -633,7 +650,7 @@ actor WebLibrary {
         save()
     }
 
-    /// The cover of an album, from the first of its songs that carries one, as a JPEG of at most 1000 pixels.
+    /// The cover of an album, from the song picked for it or the first of its songs that carries one, as a JPEG of at most 1000 pixels.
     func cover(artist: String, album: String, index: FolderIndex) async -> Data? {
         load()
         let key = "\(artist.lowercased())\u{1F}\(album.lowercased())"
@@ -647,7 +664,7 @@ actor WebLibrary {
             guard songAlbum.lowercased() == album.lowercased() else { return false }
             return songArtist.lowercased() == artist.lowercased() || tag.albumArtist?.lowercased() == artist.lowercased()
         }
-        return await cover(key: key, from: candidates.map(\.url))
+        return await cover(key: key, from: picked(candidates.map(\.url)))
     }
 
     /// The cover of an album of the Mac's albums, from its own files, which saves the search through every song. Its
@@ -655,12 +672,32 @@ actor WebLibrary {
     func cover(of album: MacAlbum) async -> Data? {
         load()
         if let data = covers[album.id] { return data }
-        if let data = await cover(key: album.id, from: album.songs.map(\.url).filter { tags[$0.path]?.cover == true }) { return data }
+        if let data = await cover(key: album.id, from: files(of: album)) { return data }
         // A Singles or Live shelf without cover art shows the artist's picture, which isn't kept with the covers read
         // from the files, so the next cover asked for after Noiseblend integration is turned off has none.
         guard let shelf = album.shelf else { return nil }
         return await ArtistPicture.data(artist: album.artist, shelf: shelf)
     }
+
+    /// The songs of an album that carry a cover, with the song picked for the album's cover first.
+    private func files(of album: MacAlbum) -> [URL] {
+        let files = album.songs.map(\.url).filter { tags[$0.path]?.cover == true }
+        // Singles and Live hold songs picked for other albums.
+        return album.shelf == nil ? picked(files) : files
+    }
+
+    private func picked(_ files: [URL]) -> [URL] {
+        guard let i = files.firstIndex(where: { tags[$0.path]?.albumCover == true }), i > 0 else { return files }
+        var files = files
+        files.insert(files.remove(at: i), at: 0)
+        return files
+    }
+
+    /// A changed file gave an album another cover, which the albums on screen hear about once the reads are done.
+    private var coversEdited = false
+
+    /// Posted on the main thread after `coversEdited`.
+    static let coversChanged = Notification.Name("com.lowtechguys.Muskey.libraryCoversChanged")
 
     private func cover(key: String, from files: [URL]) async -> Data? {
         for url in files.prefix(4) {

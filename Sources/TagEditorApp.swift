@@ -36,6 +36,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
         // their shelf.
         let name = mode == .album || urls.count > 1 ? title : songs.first?.tags.title ?? title
         let sheet = TagSheetModel(table: table, title: name)
+        Task { @MainActor in await table.readCovers() }
         if table.stacked, let first = songs.first(where: \.tags.editable) { suggest(sheet, for: first.url, tags: first.tags) }
         return sheet
     }

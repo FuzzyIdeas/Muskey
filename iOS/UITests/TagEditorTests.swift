@@ -193,6 +193,40 @@ final class SongsTagEditorTests: SongsFaceTestCase {
         XCTAssertTrue(album.disappears(within: 4))
     }
 
+    /// An album whose songs carry three covers: the tile opens them in the vinyl cabinet, and the picked one is saved.
+    func testAlbumCoverIsPickedAmongTheCoversOfItsSongs() {
+        launch("songs", ["--mock-song-covers"])
+        openAlbum("Low Tide")
+        app.buttons["album-more"].tap()
+        let edit = app.buttons["Edit Album"]
+        XCTAssertTrue(edit.appears(within: 3))
+        edit.tap()
+        let tile = app.buttons["tag-cover"]
+        XCTAssertTrue(tile.appears(within: 5))
+        XCTAssertTrue(poll(5) { tile.label == "Album cover" }, "the covers were read: \(tile.label)")
+        XCTAssertFalse(app.buttons["tag-save"].isEnabled)
+        tile.tap()
+        let flow = app.descendants(matching: .any)["sleeve-flow"].firstMatch
+        XCTAssertTrue(app.staticTexts["Current cover"].appears(within: 5), "the picker opens on the album's cover")
+        sleep(1)
+        shot("album-cover-current")
+        flow.swipeUp(velocity: .slow)
+        let use = app.buttons["album-cover-use"]
+        XCTAssertTrue(use.appears(within: 5), "another cover can be used")
+        sleep(1)
+        shot("album-cover-other")
+        use.tap()
+        XCTAssertTrue(use.disappears(within: 4))
+        XCTAssertTrue(app.buttons["tag-save"].isEnabled)
+        app.buttons["tag-save"].tap()
+        XCTAssertTrue(app.buttons["tag-undo"].appears(within: 5))
+        sleep(1)
+        shot("album-cover-saved")
+        app.buttons["tag-close"].tap()
+        sleep(1)
+        shot("album-cover-album")
+    }
+
     func testMacSongWhileTheMacIsAwayIsNotReachable() {
         launch("songs", ["--mac-offline"])
         openAlbum("Field Notes")
@@ -249,6 +283,32 @@ final class PadTagTableTests: SongsFaceTestCase {
         XCTAssertEqual(cell("title", 0).label, "Paper Lanterns", "a cell that isn't picked keeps its text")
         app.buttons["tag-undo"].tap()
         for row in 1 ... 3 { XCTAssertTrue(poll(2) { self.cell("title", row).label != "Folk" }, "undo takes back every cell") }
+    }
+
+    func testAlbumCoverIsPickedFromTheBarOfTheTable() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launch("songs", ["--mock-song-covers"])
+        openAlbum("Low Tide")
+        app.buttons["album-more"].tap()
+        let edit = app.buttons["Edit Album"]
+        XCTAssertTrue(edit.appears(within: 3))
+        edit.tap()
+        let tile = app.buttons["tag-cover"]
+        XCTAssertTrue(tile.appears(within: 5))
+        XCTAssertTrue(poll(5) { tile.label == "Album cover" }, "the covers were read: \(tile.label)")
+        shot("pad-cover-table")
+        tile.tap()
+        XCTAssertTrue(app.staticTexts["Current cover"].appears(within: 5))
+        sleep(1)
+        shot("pad-cover-current")
+        app.descendants(matching: .any)["sleeve-flow"].firstMatch.swipeLeft(velocity: .slow)
+        let use = app.buttons["album-cover-use"]
+        XCTAssertTrue(use.appears(within: 5), "another cover can be used")
+        sleep(1)
+        shot("pad-cover-other")
+        use.tap()
+        XCTAssertTrue(use.disappears(within: 4))
+        XCTAssertTrue(app.buttons["tag-save"].isEnabled)
     }
 
     func testSuggestedValuesAreInTheColumnHeaders() {

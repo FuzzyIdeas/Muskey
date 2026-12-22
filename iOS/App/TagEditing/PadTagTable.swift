@@ -120,6 +120,11 @@ struct PadTagTable: View {
             .accessibilityLabel("Close tag editor")
             .accessibilityIdentifier("tag-close")
             .keyboardShortcut(editing == nil ? .cancelAction : nil)
+            if editor.isAlbum, editor.shelf == nil {
+                AlbumCoverTile(editor: editor, size: 40)
+                    .padding(.trailing, 4)
+                    .disabled(editor.loading)
+            }
             Text(title)
                 .font(Theme.font(19, .semibold))
                 .foregroundStyle(Theme.ink)

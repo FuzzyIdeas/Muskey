@@ -286,6 +286,25 @@ enum TagEditSelfTest {
         report.check(try await TagEdit.read(mp3).shelf == .live && mp3Frames.count == 1, "mark: Live replaces Album in an MP3, in one frame")
         result = await TagEdit.apply([TagEdit.Edit(url: mp3, change: TagEdit.Change(shelf: ""))])
         report.check(try await TagEdit.read(mp3).shelf == nil, "mark: an empty one removes it from an MP3")
+        // The mark of the song whose cover its album shows.
+        for (file, kind) in [(single, "M4A"), (mp3, "MP3")] {
+            let before = try await TagEdit.read(file)
+            result = await TagEdit.apply([TagEdit.Edit(url: file, change: TagEdit.Change(albumCover: true))])
+            let marked = try await TagEdit.read(file)
+            let items = try await AVURLAsset(url: file).load(.metadata)
+            report.check(result.failed.isEmpty && marked.albumCover == true && marked.title == before.title && marked.link == before.link,
+                         "album cover: an \(kind) keeps the mark and its other tags")
+            report.check(await TagEdit.isAlbumCover(items), "album cover: the library's reader finds the mark in an \(kind)")
+            result = await TagEdit.apply([TagEdit.Edit(url: file, change: TagEdit.Change(albumCover: false))])
+            report.check(try await TagEdit.read(file).albumCover == nil, "album cover: false removes the mark from an \(kind)")
+            _ = await TagEdit.undo()
+            report.check(try await TagEdit.read(file).albumCover == true, "album cover: undo puts the mark back in an \(kind)")
+            result = await TagEdit.apply([TagEdit.Edit(url: file, change: TagEdit.Change(album: "Another Album"))])
+            let left = result.done.first?.to ?? file
+            report.check(try await TagEdit.read(left).albumCover == nil, "album cover: a song that leaves its album drops the mark of an \(kind)")
+            _ = await TagEdit.undo()
+            _ = await TagEdit.apply([TagEdit.Edit(url: file, change: TagEdit.Change(albumCover: false))])
+        }
 
         // MARK: What Analyze saves
 

@@ -11,11 +11,18 @@ import Foundation
         self.library = library
     }
 
+    /// The cover is kept for the whole album, so any of its songs asks for the one that stands for the album.
     func coverData(for song: Song) async -> Data? {
+        if song.coverID == song.albumID, let cover = library?.album(id: song.albumID)?.coverSong, cover.id != song.id,
+           let data = await data(for: cover) { return data }
+        return await data(for: song)
+    }
+
+    private func data(for song: Song) async -> Data? {
         switch song.source {
         case let .local(path):
             // Mock songs have no files; with `--mock-covers` their covers come from that folder.
-            if let data = MockCoverShelf.cover(for: song) { return data }
+            if let data = MockCoverShelf.cover(for: song) ?? MockCovers.data(of: song) { return data }
             return await ArtworkStore.embeddedData(in: Library.folder.appendingPathComponent(path))
         case .mac, .macStream:
             if let file = mac?.cachedFile(for: song), let data = await ArtworkStore.embeddedData(in: file) { return data }

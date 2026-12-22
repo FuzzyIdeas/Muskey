@@ -84,6 +84,7 @@ final class PlaylistSongsTests: XCTestCase {
                                                                                      link: "https://www.youtube.com/watch?v=bbbbbbbbbbb"))
         let target = PlaylistSongs.Target(title: "Road Mix", artist: "Kite", link: link, folder: mix)
         let has = [PlaylistSongs.Copy(url: first, title: "Open Road", artist: "June Harlow", duration: 2)]
+        _ = await TagEdit.apply([TagEdit.Edit(url: loose, change: TagEdit.Change(albumCover: true))])
         let added = await PlaylistSongs.add([loose], to: target, has: has)
         XCTAssertEqual(added.failed, 0)
         let clone = try XCTUnwrap(added.written.first)
@@ -97,6 +98,7 @@ final class PlaylistSongsTests: XCTestCase {
         XCTAssertEqual(tags.title, "Harbour")
         XCTAssertEqual(tags.artist, "Mira Vale")
         XCTAssertEqual(tags.link, "https://www.youtube.com/watch?v=bbbbbbbbbbb")
+        XCTAssertNil(tags.albumCover, "the mark of the song whose cover an album shows stays with that album")
         let kept = try await TagEdit.read(loose)
         XCTAssertNil(kept.album, "the song stays where it was, with its own tags")
         XCTAssertNil(kept.albumLink)

@@ -17,6 +17,7 @@ enum TagTableSelfTest {
             releaseMenu(report)
             inspector(report)
             years(report)
+            covers(report)
             suggestedValues(report)
             await cleanup(report)
             do {
@@ -32,6 +33,26 @@ enum TagTableSelfTest {
         if !flag.done { report.check(false, "self-test didn't finish in 4 minutes") }
         print(report.failures == 0 ? "tag table: every check passed" : "tag table: \(report.failures) checks failed")
         return report.failures
+    }
+
+    /// The picker of an album's cover: the pick is a change of two rows and one step of Undo, and it replaces a new image.
+    @MainActor private static func covers(_ report: TagEditSelfTest.Report) {
+        let rows = (0 ..< 4).map { index in
+            var tags = tags("Song \(index)", "Ada Vale", track: index + 1)
+            tags.editable = true
+            tags.format = "m4a"
+            tags.albumCover = index == 0 ? true : nil
+            return TagTableModel.Row(id: "\(index)", url: URL(fileURLWithPath: "/music/\(index).m4a"), tags: tags)
+        }
+        let table = TagTableModel(mode: .album, rows: rows)
+        report.check(table.albumCover == nil, "covers: nothing to pick before the covers are read")
+        table.covers = [TagTableModel.AlbumCover(id: "0", rows: ["0", "3"], image: NSImage()), TagTableModel.AlbumCover(id: "1", rows: ["1", "2"], image: NSImage())]
+        report.check(table.albumCover?.id == "0" && !table.rows.contains { $0.changed }, "covers: the marked song's cover is the album's")
+        table.pickCover(table.covers[1])
+        report.check(table.albumCover?.id == "1" && table.change(of: 0).albumCover == false && table.change(of: 1).albumCover == true
+            && table.change(of: 2).albumCover == nil, "covers: a pick moves the mark")
+        table.undo()
+        report.check(table.albumCover?.id == "0" && !table.rows.contains { $0.changed }, "covers: undo takes the pick back in one step")
     }
 
     private static func tags(_ title: String, _ artist: String, track: Int?) -> TagEdit.Tags {

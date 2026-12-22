@@ -124,6 +124,8 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         var editable = true
         /// Single, Live or Album for the only song of an album, as picked: the file's mark until a pick changes it.
         var shelf: AlbumShelfMark?
+        /// The album shows this song's cover, as picked or as its file says.
+        var albumCover: Bool
         /// The values that a cleanup replaced, by field, until the sheet is saved or closed, so the row can show what it
         /// held and put it back.
         var cleanedFrom: [TagField: String] = [:]
@@ -133,6 +135,7 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
             self.url = url
             original = tags
             shelf = tags.shelf
+            albumCover = tags.albumCover == true
             values = Dictionary(uniqueKeysWithValues: TagField.allCases.map { ($0, $0.value(of: tags)) })
             self.download = download
             self.source = source
@@ -141,7 +144,8 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
 
         func value(_ field: TagField) -> String { values[field] ?? "" }
         func changed(_ field: TagField) -> Bool { TagEdit.clean(value(field)) != field.value(of: original) }
-        var changed: Bool { TagField.allCases.contains { changed($0) } || shelfChanged }
+        var changed: Bool { TagField.allCases.contains { changed($0) } || shelfChanged || coverChanged }
+        var coverChanged: Bool { albumCover != (original.albumCover == true) }
         var shelfChanged: Bool { shelf != original.shelf }
         /// The file can keep Single, Live or Album: an M4A, or a song that still downloads as one.
         var markable: Bool { url == nil || TagEdit.markable.contains(original.format) }
@@ -915,6 +919,51 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         return true
     }
 
+    /// One of the different covers that the songs of an album carry.
+    struct AlbumCover: Identifiable {
+        /// The row that gets the mark when this cover is picked.
+        let id: String
+        /// Every row with this picture.
+        let rows: [String]
+        let image: NSImage
+    }
+
+    /// The different covers of an album's songs, once they were read. The sheet offers them when there are several.
+    @Published var covers: [AlbumCover] = []
+
+    /// Reads the covers of an album's songs. The songs of Singles and Live each keep the cover of the single they came from.
+    func readCovers() async {
+        guard mode == .album, from == nil, rows.count > 1 else { return }
+        let files = rows.compactMap { row in row.url.map { (row.id, $0) } }
+        let groups = await Task.detached(priority: .userInitiated) { await CoverPrint.groups(files) { await TagEdit.cover(of: $0) } }.value
+        covers = groups.compactMap { group in
+            // The mark goes into a song's file, so a cover that only sits in files that can't be written isn't offered.
+            guard let mark = group.ids.first(where: { id in rows.first { $0.id == id }?.editable == true }),
+                  let image = CabinetCovers.small(group.data, pixels: CabinetCovers.pixels)
+            else { return nil }
+            return AlbumCover(id: mark, rows: group.ids, image: CabinetCovers.image(image))
+        }
+        if cover == nil, let shown = albumCover { coverImage = shown.image }
+    }
+
+    /// The cover that the album shows with the edits so far, among several: the picked one, else the first.
+    var albumCover: AlbumCover? {
+        guard covers.count > 1 else { return nil }
+        let picked = rows.first(where: \.albumCover)?.id
+        return covers.first { $0.rows.contains(picked ?? "") } ?? covers.first
+    }
+
+    /// The album shows this cover after the next save. A new image for every song that isn't saved yet goes.
+    func pickCover(_ picked: AlbumCover) {
+        guard picked.id != albumCover?.id || cover != nil else { return }
+        remember()
+        for i in rows.indices where rows[i].editable { rows[i].albumCover = rows[i].id == picked.id }
+        cover = nil
+        coverImage = picked.image
+        onChange()
+        log("tag table: the cover of \(picked.rows.count) of \(rows.count) songs picked for the album")
+    }
+
     // MARK: Suggestions
 
     /// The cells that a suggestion of the tag sheet fills: the album's fields of an album, or the fields of its one song.
@@ -986,6 +1035,7 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
             change.track = index + 1
             change.trackCount = rows.count
         }
+        if row.coverChanged { change.albumCover = row.albumCover }
         if let cover { change.cover = cover }
         return change
     }
@@ -1018,6 +1068,7 @@ struct TagCell: Hashable, Sendable, CustomStringConvertible {
         var row = Row(id: id, url: url, tags: tags, source: old.source)
         for field in TagField.allCases where old.changed(field) { row.values[field] = old.value(field) }
         if old.shelfChanged { row.shelf = old.shelf }
+        if old.coverChanged { row.albumCover = old.albumCover }
         row.suggestion = old.suggestion
         row.cleanedFrom = old.cleanedFrom
         rows[index] = row

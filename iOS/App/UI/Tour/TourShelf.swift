@@ -34,23 +34,12 @@ final class TourShelf {
     /// A song of each album, with the cover that its album gets.
     @ObservationIgnored private var covers: [(song: Song, draw: () -> UIImage?)] = []
     @ObservationIgnored private var prepared = false
-    private let folder: URL
-    private let defaults: UserDefaults?
-    private static let suite = "com.lowtechguys.Muskey.tour-shelf"
+    private let silent: SilentModel
 
     /// `demo` holds the songs of the demo song's album, which leads the vinyl cabinet with `demoCover`.
     init(demo: [Song], demoCover: UIImage?) {
-        folder = FileManager.default.temporaryDirectory.appending(path: "TourShelf", directoryHint: .isDirectory)
-        try? FileManager.default.removeItem(at: folder)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let defaults = UserDefaults(suiteName: Self.suite)
-        defaults?.removePersistentDomain(forName: Self.suite)
-        self.defaults = defaults
-        model = AppModel(engine: MockEngine(), mac: nil, lyrics: nil, analyzer: nil,
-                         settings: defaults.map { AppSettings(defaults: $0) },
-                         memory: SongMemoryStore(url: folder.appending(path: "memory.json")),
-                         voice: MyVoice(url: folder.appending(path: "voice.json")),
-                         library: Library(transient: true))
+        silent = SilentModel(name: "tour-shelf")
+        model = silent.model
         model.player.demoFile = URL(filePath: "/tour-shelf.m4a")
         // The tour's songs face: a tap that plays an album turns it to the player, which the Albums card watches for.
         model.face = .songs
@@ -105,7 +94,6 @@ final class TourShelf {
     /// Stops the album that a tap played and removes everything that the shelf wrote.
     func stop() {
         if player.isPlaying { player.togglePlay() }
-        try? FileManager.default.removeItem(at: folder)
-        defaults?.removePersistentDomain(forName: Self.suite)
+        silent.remove()
     }
 }

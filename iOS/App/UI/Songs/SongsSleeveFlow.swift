@@ -127,6 +127,9 @@ struct SongsSleeveFlow: View {
     var foot: CGFloat = 0
     /// Riffle or Scroll whatever the setting says, as on the tour, whose card is no taller than a sleeve and a half.
     var motion: CabinetMotion?
+    /// Takes a tap on the front sleeve instead of playing its album, as in the picker of an album's cover, whose sleeves
+    /// don't turn over or open.
+    var pick: ((Album) -> Void)?
     @Environment(AppModel.self) private var model
     @Environment(\.turnPage) private var turnPage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -149,7 +152,7 @@ struct SongsSleeveFlow: View {
 
     /// The Recordings box, on the songs face while there are recordings. The iPad's rail keeps to the albums.
     private var box: RecordingsBox? {
-        guard rail == nil else { return nil }
+        guard rail == nil, pick == nil else { return nil }
         return RecordingsBox(model.studio?.recordings ?? [])
     }
 
@@ -257,7 +260,7 @@ struct SongsSleeveFlow: View {
                 }
             }
             .modifier(SleeveFlowVoiceOver(front: front, value: boxInFront ? box?.voiceValue ?? "" : front.map(value) ?? "", flow: flow, state: state,
-                                          rowID: Self.rowID, box: boxInFront, openRecordings: openRecordings))
+                                          rowID: Self.rowID, box: boxInFront, openRecordings: openRecordings, pick: pick))
             .accessibilityIdentifier(rail == nil ? "sleeve-flow" : "rail-flow")
             // Outside the flow's one VoiceOver element, so the back's songs can be reached one by one.
             if let flipped {
@@ -386,7 +389,7 @@ struct SongsSleeveFlow: View {
     private func zone(at point: CGPoint, layout: SleeveFlowLayout) -> SleeveFlowZone {
         let rect = layout.placed(flow).front
         // The rail's covers never turn over, so a touch anywhere riffles.
-        guard rect.contains(point), rail == nil else { return .outside }
+        guard rect.contains(point), rail == nil, pick == nil else { return .outside }
         if flow.flippedID != nil {
             let y = point.y - rect.minY
             // The list starts under the heading's line, 1 point tall, and its last song's row ends at `backSongsEnd`.
@@ -461,6 +464,7 @@ struct SongsSleeveFlow: View {
         if index != flow.front { return flow.goTo(index) }
         flow.settle()
         guard abs(flow.pos - Double(index)) < 0.12 else { return }
+        if let pick { return pick(albums[index]) }
         if index < 0 { openRecordings() } else { state.playAlbum(albums[index], row: Self.rowID) }
     }
 
@@ -473,6 +477,7 @@ struct SongsSleeveFlow: View {
     private func longPress(at point: CGPoint, layout: SleeveFlowLayout) {
         if flow.flippedID != nil, layout.placed(flow).front.contains(point) { return }
         flow.settle()
+        guard pick == nil else { return }
         // The Recordings box has no songs to open.
         guard !state.searching || rail != nil, let index = sleeve(at: point, layout: layout), index == flow.front, index >= 0 else { return }
         // The rail opens the album's songs on the songs face.
@@ -498,6 +503,7 @@ private struct SleeveFlowVoiceOver: ViewModifier {
     /// The Recordings box is in front.
     let box: Bool
     let openRecordings: () -> Void
+    var pick: ((Album) -> Void)?
 
     func body(content: Content) -> some View {
         let songs: LocalizedStringKey = front?.id == state.expandedAlbumID ? "Close songs" : "Songs"
@@ -506,7 +512,7 @@ private struct SleeveFlowVoiceOver: ViewModifier {
         // SwiftUI build the whole flow again whenever the box comes to the front, and its covers load again.
         content
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Albums")
+            .accessibilityLabel(pick == nil ? "Albums" : "Covers")
             .accessibilityValue(value)
             .accessibilityAdjustableAction { direction in
                 switch direction {
@@ -517,7 +523,9 @@ private struct SleeveFlowVoiceOver: ViewModifier {
             }
             .accessibilityAction { if box { openRecordings() } else { play() } }
             .accessibilityActions {
-                if box {
+                if pick != nil {
+                    Button("Use cover") { play() }
+                } else if box {
                     Button("Recordings") { openRecordings() }
                 } else {
                     Button("Play") { play() }
@@ -539,7 +547,8 @@ private struct SleeveFlowVoiceOver: ViewModifier {
     }
 
     private func play() {
-        if let front { state.playAlbum(front, row: rowID) }
+        guard let front else { return }
+        if let pick { pick(front) } else { state.playAlbum(front, row: rowID) }
     }
 
     private func deleteAlbum() {

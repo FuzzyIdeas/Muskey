@@ -248,6 +248,8 @@ final class Library {
     }
     /// An album was put on the top shelf or taken off it here, which the Mac gets.
     @ObservationIgnored var shelfMarked: (@MainActor () -> Void)?
+    /// Albums whose covers are picked from another song now, by id.
+    @ObservationIgnored var coversPicked: (@MainActor (Set<String>) -> Void)?
     nonisolated static let shelfMarksKey = "shelfMarks"
     /// Ids in the Queue, in play order.
     var queueIDs: [String] = [] { didSet { if !transient { UserDefaults.standard.set(queueIDs, forKey: "queue") } } }
@@ -323,6 +325,11 @@ final class Library {
         playlistAlbums = (artists.flatMap(\.albums) + hiddenAlbums).filter { PlaylistSongs.isPlaylist($0.sourceLink) }
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         generation += 1
+        // Another cover was picked for an album, here, on the Mac or on another device.
+        if !transient {
+            let changed = CoverPicks.changed(in: artists.flatMap(\.albums) + hiddenAlbums)
+            if !changed.isEmpty { coversPicked?(changed) }
+        }
         // The genres of new artists, for the Smart order's albums like the music played lately.
         guard !transient else { return }
         let names = artists.flatMap(\.albums).filter { !$0.untagged }.map(\.artist)
@@ -655,6 +662,7 @@ final class Library {
         }
         let links = await SourceLinks.read(all)
         let mark = await TagEdit.shelfMark(all)
+        let albumCover = await TagEdit.isAlbumCover(all)
         let albumArtist = await TagEdit.albumArtist(all)
         let session = await TagEdit.session(all)
         // What Analyze saved in the file, here or on a Mac, or what another app wrote.
@@ -690,7 +698,8 @@ final class Library {
                     album: album.isEmpty ? (folderName == "Documents" ? "iPhone" : folderName) : album,
                     trackNumber: track, discNumber: disc, duration: duration.isFinite ? duration : 0, size: size,
                     contentHash: ContentHash.of(file), untagged: artist.isEmpty, albumFromFolder: !artist.isEmpty && album.isEmpty,
-                    downloadedAlone: fromMuskey && track == 0, sourceLink: links.song, albumSourceLink: links.album, shelfMark: mark, session: session,
+                    downloadedAlone: fromMuskey && track == 0, sourceLink: links.song, albumSourceLink: links.album, shelfMark: mark,
+                    albumCover: albumCover ? true : nil, session: session,
                     albumArtist: artist.isEmpty ? nil : albumArtist)
             .with(analysis)
     }
@@ -1884,6 +1893,10 @@ final class AppModel {
         self.notes = notes
         artwork.sources = PhoneCoverSources(mac: mac, library: library)
         library.shelfMarked = { [weak self] in self?.shareShelves() }
+        library.coversPicked = { [weak self] ids in
+            for id in ids { self?.artwork.forget(id) }
+            self?.coverEdits += 1
+        }
         library.picturesCame = { [weak self] in
             self?.artwork.retryMissing()
             self?.coverEdits += 1

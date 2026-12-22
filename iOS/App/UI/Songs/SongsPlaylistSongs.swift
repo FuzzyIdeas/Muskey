@@ -146,7 +146,7 @@ extension SongsState {
     private static func copy(_ song: Song) -> PlaylistSongs.Copy? {
         guard case let .local(path) = song.source else { return nil }
         return PlaylistSongs.Copy(url: Library.folder.appendingPathComponent(path), title: song.title, artist: song.artist, duration: song.duration,
-                                  link: song.sourceLink)
+                                  link: song.sourceLink, albumCover: song.albumCover == true)
     }
 
     private func takeOutHere(_ songs: [Song], of playlist: Album) async -> Outcome {
