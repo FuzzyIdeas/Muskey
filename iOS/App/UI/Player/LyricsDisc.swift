@@ -342,6 +342,17 @@ private struct LyricsLines: View {
                 position.scrollTo(id: current ?? 0, anchor: anchor)
             }
         }
+        .onChange(of: chords) {
+            // The chords come in after the lines are laid out, or are shown and hidden, and change the height of every
+            // row above the current line, which left the scroll position far from it, on empty space, until the next
+            // line.
+            guard following else { return }
+            Task { @MainActor in
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { position.scrollTo(id: model.currentLyric.index ?? 0, anchor: anchor) }
+            }
+        }
         .mask {
             // The lines fade out towards the top and the bottom, with no edge to the area that holds them.
             LinearGradient(stops: [
