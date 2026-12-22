@@ -108,6 +108,35 @@ final class PlaylistSongsTests: XCTestCase {
         XCTAssertEqual(again.already, 1, "a song that the playlist has is skipped")
     }
 
+    func testAddedSongsKeepTheirCoversAndTakeThePlaylistsOnlyWhenTheyHaveNone() async throws {
+        let picture = { (name: String) in try XCTUnwrap(TagEdit.cover(from: MockCovers.cover(for: name, side: 300).jpegData(compressionQuality: 0.9)!)) }
+        let mixCover = try picture("Day"), ownCover = try picture("Night")
+        let first = try await song("Kite/Road Mix/01 Open Road.m4a", TagEdit.Change(title: "Open Road", artist: "June Harlow", albumArtist: "Kite",
+                                                                                  album: "Road Mix", track: 1, trackCount: 1, albumLink: link, cover: mixCover))
+        let covered = try await song("Mira Vale/Harbour.m4a", seconds: 3, TagEdit.Change(title: "Harbour", artist: "Mira Vale", cover: ownCover))
+        let bare = try await song("Mira Vale/Lantern.m4a", seconds: 4, TagEdit.Change(title: "Lantern", artist: "Mira Vale"))
+        let target = PlaylistSongs.Target(title: "Road Mix", artist: "Kite", link: link, folder: folder.appending(path: "Kite/Road Mix"))
+        let added = await PlaylistSongs.add([covered, bare], to: target, has: [PlaylistSongs.Copy(url: first, title: "Open Road", artist: "June Harlow", duration: 2)])
+        XCTAssertEqual(added.written.count, 2)
+        let covers = [await TagEdit.cover(of: added.written[0]), await TagEdit.cover(of: added.written[1])]
+        XCTAssertEqual(covers[0], ownCover, "a song keeps its cover in the playlist")
+        XCTAssertEqual(covers[1], mixCover, "a song without a cover takes the playlist's")
+    }
+
+    func testAPlaylistsOwnPictureIsMarkedOnTheSongThatCarriesIt() async throws {
+        let source = try await song("Mira Vale/Harbour.m4a", TagEdit.Change(title: "Harbour", artist: "Mira Vale"))
+        let tags = AlbumTags(title: "Harbour", artist: "Mira Vale", album: "Road Mix", albumArtist: "Kite", track: 1, tracks: 2, albumCover: true)
+        let written = await AlbumNames.write(source, tags: tags, cover: nil, to: folder.appending(path: "Kite/Road Mix/01 Harbour.m4a"))
+        let clone = await AlbumNames.clone(source, tags: tags, cover: nil, to: folder.appending(path: "Kite/Road Mix/02 Harbour.m4a"))
+        for file in [written, clone] {
+            let read = try await TagEdit.read(try XCTUnwrap(file))
+            XCTAssertEqual(read.albumCover, true)
+        }
+        XCTAssertTrue(AlbumNames.isVideoCover("https://i.ytimg.com/vi/aaaaaaaaaaa/hqdefault.jpg?x=1"))
+        XCTAssertFalse(AlbumNames.isVideoCover("https://i.ytimg.com/pl_c/PLx/generated_thumbnail.jpg"))
+        XCTAssertEqual(AlbumNames.videoCovers(of: "https://music.youtube.com/watch?v=aaaaaaaaaaa").first, "https://i.ytimg.com/vi/aaaaaaaaaaa/maxresdefault.jpg")
+    }
+
     func testTakingOutWritesTheTagsThatPutTheSongBack() async throws {
         let url = try await song("Kite/Road Mix/03 Harbour.m4a", TagEdit.Change(title: "Harbour", artist: "Mira Vale", albumArtist: "Kite",
                                                                                 album: "Road Mix", track: 3, trackCount: 15, albumLink: link))

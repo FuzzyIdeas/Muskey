@@ -219,11 +219,24 @@ final class PhoneLinks: PhoneLinkService {
         let run = PhoneAlbumRun(status: status, report: progress)
         defer { run.end() }
         run.send()
-        // The songs added to a synced album take the cover of its songs, as on the Mac.
+        // A song added to a synced album takes the cover of its songs when its video has none, as on the Mac.
         let albumFolder = Library.folder.appending(path: folder)
         var cover: Data?
         if sync != nil, let first = AlbumNames.songFiles(in: albumFolder).first { cover = await TagEdit.cover(of: first) }
         if cover == nil { cover = await Self.albumCover(details) }
+        // The songs of a playlist carry the pictures of their videos, as on the Mac. A picture of the playlist's own goes
+        // on the first song written, marked as the one that the album shows.
+        var ownCover = !plain && sync == nil && cover != nil && details.cover.map { !AlbumNames.isVideoCover($0) } ?? false
+            && AlbumNames.songFiles(in: albumFolder).isEmpty
+        let songCover = { (index: Int, tags: inout AlbumTags, copy: URL?) async -> Data? in
+            guard !plain else { return cover }
+            if ownCover {
+                tags.albumCover = true
+                return cover
+            }
+            if let copy, let old = try? await TagEdit.read(copy), old.hasCover { return nil }
+            return await Self.firstCover(AlbumNames.videoCovers(of: entries[index].link)) ?? cover
+        }
         // The album's year: Noiseblend's for an album that it knows, else the first year that a song's page says
         // the song came out in, as each song is written once it downloads. The songs of a playlist that isn't an album
         // keep the year of their own page.
@@ -237,11 +250,13 @@ final class PhoneLinks: PhoneLinkService {
                   let copy = known.first(where: { $0.file != nil && AlbumNames.sameSong(($0.title, $0.artist), songs[index]) })?.file,
                   !copy.standardizedFileURL.path.hasPrefix(albumFolder.standardizedFileURL.path + "/")
             else { continue }
-            let tags = AlbumTags(title: songs[index].title, artist: songs[index].artist ?? albumArtist, album: album, albumArtist: albumArtist,
+            var tags = AlbumTags(title: songs[index].title, artist: songs[index].artist ?? albumArtist, album: album, albumArtist: albumArtist,
                                  track: track(index), tracks: tracks, year: kind == .youtubePlaylist ? nil : albumYear,
                                  links: SourceLinks.Pair(song: SourceLinks.songSource(link: entries[index].link, uri: entries[index].uri),
                                                          album: link.absoluteString))
-            if let written = await AlbumNames.clone(copy, tags: tags, cover: cover, to: target) {
+            let picture = await songCover(index, &tags, copy)
+            if let written = await AlbumNames.clone(copy, tags: tags, cover: picture, to: target) {
+                ownCover = false
                 run.cloned(index, file: (places[index] as NSString).deletingLastPathComponent + "/" + written.lastPathComponent)
             }
         }
@@ -261,14 +276,16 @@ final class PhoneLinks: PhoneLinkService {
                     Task { @MainActor in run.part(index, max(part, from)) }
                 }
                 if kind != .youtubePlaylist, albumYear == nil { albumYear = song.dates?.released }
-                let tags = AlbumTags(title: songs[index].title, artist: songs[index].artist ?? albumArtist, album: album, albumArtist: albumArtist,
+                var tags = AlbumTags(title: songs[index].title, artist: songs[index].artist ?? albumArtist, album: album, albumArtist: albumArtist,
                                      track: track(index), tracks: tracks,
                                      year: kind == .youtubePlaylist ? song.dates?.year : albumYear ?? song.dates?.year,
                                      links: SourceLinks.Pair(song: SourceLinks.songSource(link: entries[index].link, uri: entries[index].uri),
                                                              album: link.absoluteString))
                 let target = Library.folder.appending(path: places[index])
-                let wrote = await AlbumNames.write(song.file, tags: tags, cover: cover, to: target) != nil
+                let picture = await songCover(index, &tags, nil)
+                let wrote = await AlbumNames.write(song.file, tags: tags, cover: picture, to: target) != nil
                 if wrote {
+                    ownCover = false
                     try? FileManager.default.removeItem(at: song.file)
                     try? FileManager.default.removeItem(at: keeping)
                     run.finished(index, file: places[index])
@@ -348,7 +365,11 @@ final class PhoneLinks: PhoneLinkService {
 
     /// The album's cover, square and at most as large as the Mac writes it, from Spotify's largest when it is one.
     private static func albumCover(_ details: MacWire.LinkDetails) async -> Data? {
-        let addresses = [details.cover.map(AlbumNames.largeSpotifyCover), details.cover, details.entries?.first?.cover].compactMap { $0 }
+        await firstCover([details.cover.map(AlbumNames.largeSpotifyCover), details.cover, details.entries?.first?.cover].compactMap { $0 })
+    }
+
+    /// The first picture that loads, as a cover.
+    private static func firstCover(_ addresses: [String]) async -> Data? {
         for address in addresses {
             guard let url = URL(string: address), url.scheme == "https",
                   let (data, response) = try? await URLSession.shared.data(from: url), (response as? HTTPURLResponse)?.statusCode == 200,

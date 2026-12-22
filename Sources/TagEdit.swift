@@ -508,6 +508,16 @@ enum TagEdit {
         return nil
     }
 
+    /// The mark of `albumCoverKey` as an atom of an M4A.
+    static func albumCoverMark() -> AVMetadataItem {
+        let item = AVMutableMetadataItem()
+        item.keySpace = AVMetadataKeySpace(rawValue: "itlk")
+        item.key = albumCoverKey as NSString
+        item.value = "1" as NSString
+        item.dataType = kCMMetadataBaseDataType_UTF8 as String
+        return item
+    }
+
     /// The mark of `albumCoverKey` is among a file's metadata items, as the library reads it.
     static func isAlbumCover(_ items: [AVMetadataItem]) async -> Bool {
         for item in items {
@@ -953,12 +963,7 @@ enum TagWriter {
         if let albumCover = change.albumCover {
             removed.insert("itlk/\(TagEdit.albumCoverKey)")
             if albumCover {
-                let item = AVMutableMetadataItem()
-                item.keySpace = AVMetadataKeySpace(rawValue: "itlk")
-                item.key = TagEdit.albumCoverKey as NSString
-                item.value = "1" as NSString
-                item.dataType = kCMMetadataBaseDataType_UTF8 as String
-                added.append(item)
+                added.append(TagEdit.albumCoverMark())
             }
         }
         // Freeform atoms that other apps may have written in another case.

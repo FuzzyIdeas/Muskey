@@ -19,6 +19,8 @@ struct AlbumTags: Codable, Equatable, Sendable {
     var year: Int?
     /// The page that the song was downloaded from and the link of its album, kept in the file.
     var links: SourceLinks.Pair?
+    /// The album shows this song's cover (`TagEdit.Tags.albumCover`).
+    var albumCover: Bool?
 }
 
 /// Names, numbers, file names and covers for Add Album, which downloads every song of an album from a link into the
@@ -470,6 +472,19 @@ enum AlbumNames {
         address.replacingOccurrences(of: "ab67616d00001e02", with: "ab67616d0000b273").replacingOccurrences(of: "ab67616d00004851", with: "ab67616d0000b273")
     }
 
+    /// The pictures of the video that a song downloads from, the best first. The songs of a playlist come from many
+    /// albums, so each one takes the picture of its video rather than one for the whole playlist.
+    static func videoCovers(of link: String?) -> [String] {
+        guard let id = PlaylistFeed.videoID(of: link) else { return [] }
+        return ["maxresdefault", "hq720", "sddefault", "hqdefault"].map { "https://i.ytimg.com/vi/\(id)/\($0).jpg" }
+    }
+
+    /// The picture is one that YouTube keeps for a video. A playlist without a picture of its own shows its first video's.
+    static func isVideoCover(_ address: String) -> Bool {
+        let path = URLComponents(string: address)?.path ?? ""
+        return path.hasPrefix("/vi/") || path.hasPrefix("/vi_webp/")
+    }
+
     /// The cover that tags hold: the square in the middle of the picture (a video's thumbnail is 16:9, with the
     /// album's cover in its middle), at most `coverSide` pixels on a side, as JPEG.
     static func coverJPEG(_ data: Data, side: Int = coverSide) -> Data? {
@@ -526,7 +541,7 @@ enum AlbumNames {
             item(.iTunesMetadataDiscNumber, pair(tags.disc, tags.discs, length: 6), type: kCMMetadataBaseDataType_RawData),
             item(.iTunesMetadataCoverArt, cover as NSData?, type: kCMMetadataBaseDataType_JPEG),
             item(.iTunesMetadataEncodingTool, encoder as NSString),
-        ].compactMap { $0 } + SourceLinks.items(tags.links)
+        ].compactMap { $0 } + SourceLinks.items(tags.links) + (tags.albumCover == true ? [TagEdit.albumCoverMark()] : [])
     }
 
     // MARK: Writing
@@ -580,7 +595,7 @@ enum AlbumNames {
                                     track: tags.track, trackCount: tags.tracks, disc: tags.disc, discCount: tags.discs,
                                     year: tags.year.map(String.init), link: tags.links?.song ?? "", albumLink: tags.links?.album ?? "",
                                     shelf: old.shelf == nil ? nil : "", session: old.session == nil ? nil : "",
-                                    albumCover: old.albumCover == nil ? nil : false, cover: cover)
+                                    albumCover: tags.albumCover ?? (old.albumCover == nil ? nil : false), cover: cover)
         do { try await TagWriter.write(change, to: hidden, tags: old, playing: false) } catch { return nil }
         let final = unique(target.deletingPathExtension().appendingPathExtension(ext))
         do { try fm.moveItem(at: hidden, to: final) } catch { return nil }

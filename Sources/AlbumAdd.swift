@@ -31,6 +31,8 @@ struct AlbumPlan {
     var songs: [Song]
     /// The channel of the playlist, which is the album's artist when its songs share none.
     var owner: String? = nil
+    /// The first of `covers` is a picture that the playlist's owner chose, which none of its songs has.
+    var ownCover = false
 }
 
 // MARK: Reading an album
@@ -91,10 +93,10 @@ enum AlbumReader {
             guard let width = t.width, let height = t.height, width > 0 else { return false }
             return abs(width - height) * 20 < width && t.url.hasPrefix("https://")
         }.sorted { ($0.width ?? 0) > ($1.width ?? 0) }.map(\.url)
-        let video = (listed.first?.0.id ?? listed.first.flatMap { URLComponents(string: $0.0.url ?? "")?.queryItems?.first { $0.name == "v" }?.value })
-            .map { id in ["maxresdefault", "hq720", "sddefault", "hqdefault"].map { "https://i.ytimg.com/vi/\(id)/\($0).jpg" } } ?? []
+        let video = AlbumNames.videoCovers(of: listed.first?.0.url)
         return AlbumPlan(title: album.isEmpty ? "Unknown Album" : album, artist: albumArtist, covers: square + video, songs: songs,
-                         owner: page.uploader ?? page.channel)
+                         owner: page.uploader ?? page.channel,
+                         ownCover: kind == .youtubePlaylist && square.first.map { !AlbumNames.isVideoCover($0) } ?? false)
     }
 
     /// The plan with the names that the language model reads from the titles of the playlist's videos. The album's
@@ -404,6 +406,8 @@ final class AlbumJob: @unchecked Sendable {
     fileprivate(set) var plan: AlbumPlan?
     /// The file written for each song of `plan`, by its index.
     fileprivate(set) var files: [Int: URL] = [:]
+    /// The pictures of the videos of a playlist's songs, by the song's index, read while the songs download.
+    fileprivate var pictures: [Int: Data] = [:]
     /// Ctrl-C in `muskey --add`: the songs that download stop, no new song starts downloading, and nothing more is
     /// written.
     fileprivate(set) var cancelled = false
@@ -458,6 +462,8 @@ private struct AlbumContext {
     let kind: AlbumNames.LinkKind?
     var year: Int?
     var art: Data?
+    /// The next song written carries `art`, which is the playlist's own picture.
+    var ownCover = false
 }
 
 /// Add Album: downloads every song of an album or a playlist from a link into the synced folder, in the layout of
@@ -903,10 +909,13 @@ private struct AlbumContext {
         }
         if year == nil, kind != .youtubePlaylist { year = AlbumNames.albumYear(downloaded.values.map { $0.info?.dates }) }
         var art = await cover
-        // The songs added to a synced album take the cover of its songs.
+        // A song added to a synced album takes the cover of its songs when its video has none.
         if job.sync != nil, let first = AlbumNames.songFiles(in: folder).first { art = await TagEdit.cover(of: first) ?? art }
         context.year = year
         context.art = art
+        // The songs of a playlist carry the pictures of their videos. A picture of the playlist's own goes on the first
+        // song written, marked as the one that the album shows.
+        context.ownCover = plan.ownCover && job.sync == nil && art != nil && AlbumNames.songFiles(in: folder).isEmpty
         job.context = context
         guard let (added, duplicates) = await write(downloaded, of: job, plan: plan, context: context) else { return }
         if !job.cancelled { await clone(clones, of: job, plan: plan, context: context) }
@@ -942,6 +951,7 @@ private struct AlbumContext {
     /// that the library had under another name. Nil when the add was stopped while it wrote.
     private func write(_ downloaded: [Int: (file: URL, info: AlbumDownload.Info?)], of job: AlbumJob, plan: AlbumPlan,
                        context: AlbumContext) async -> (added: Int, duplicates: Int)? {
+        var context = context
         var added = 0, duplicates = 0
         for index in downloaded.keys.sorted() {
             if job.cancelled, job.ending != .kept {
@@ -957,7 +967,9 @@ private struct AlbumContext {
             // library's copy in the album. A song that an earlier song of this list wrote keeps that one.
             if job.into == nil || job.library, let copy = await DuplicateFinder.libraryCopy(of: file, also: Array(job.files.values)) {
                 let inAlbum = copy.path.hasPrefix(context.folder.path + "/")
-                let target = inAlbum ? nil : await AlbumNames.clone(copy, tags: tags, cover: context.art, to: context.folder.appending(path: context.names[index]))
+                let cover = inAlbum ? nil : await cover(of: index, tags: &tags, copy: copy, job: job, context: context)
+                let target = inAlbum ? nil : await AlbumNames.clone(copy, tags: tags, cover: cover, to: context.folder.appending(path: context.names[index]))
+                if target != nil { context.ownCover = false }
                 if inAlbum || target != nil {
                     log.info("song \(index + 1) of the album is in the library already as \(copy.lastPathComponent, privacy: .public)")
                     duplicates += 1
@@ -973,7 +985,9 @@ private struct AlbumContext {
                 }
                 // A copy whose tags can't be written leaves the downloaded song to be written as a song of its own.
             }
-            if let target = await AlbumNames.write(file, tags: tags, cover: context.art, to: context.folder.appending(path: context.names[index])) {
+            let cover = await cover(of: index, tags: &tags, copy: nil, job: job, context: context)
+            if let target = await AlbumNames.write(file, tags: tags, cover: cover, to: context.folder.appending(path: context.names[index])) {
+                context.ownCover = false
                 added += 1
                 job.files[index] = target
                 if let page = plan.songs[index].link { written[Self.pageKey(page)] = target }
@@ -985,19 +999,36 @@ private struct AlbumContext {
         return (added, duplicates)
     }
 
+    /// The cover that a song of the album carries: the album's, or for a playlist the picture of the song's video. A
+    /// `copy` in the library keeps its cover, which is nil here.
+    private func cover(of index: Int, tags: inout AlbumTags, copy: URL?, job: AlbumJob, context: AlbumContext) async -> Data? {
+        guard context.kind == .youtubePlaylist else { return context.art }
+        if context.ownCover {
+            tags.albumCover = true
+            return context.art
+        }
+        if let copy, let old = try? await TagEdit.read(copy), old.hasCover { return nil }
+        if let picture = job.pictures[index] { return picture }
+        return await AlbumReader.cover(AlbumNames.videoCovers(of: job.plan?.songs[index].link)) ?? context.art
+    }
+
     /// Writes the songs that the library has outside the album into it, each as a clone of the library's copy with the
     /// album's tags. A song whose copy can't take the album's tags stays out, as before.
     private func clone(_ clones: [Int: URL], of job: AlbumJob, plan: AlbumPlan, context: AlbumContext) async {
+        var context = context
+        context.ownCover = context.ownCover && AlbumNames.songFiles(in: context.folder).isEmpty
         for (index, copy) in clones.sorted(by: { $0.key < $1.key }) {
             guard !job.cancelled else { return }
             var tags = plan.songs[index].tags
             tags.year = context.kind == .youtubePlaylist ? nil : context.year
             tags.discs = max(tags.discs, context.discs)
             tags.links = SourceLinks.Pair(song: plan.songs[index].page ?? plan.songs[index].link, album: job.link)
-            guard let target = await AlbumNames.clone(copy, tags: tags, cover: context.art, to: context.folder.appending(path: context.names[index])) else {
+            let cover = await cover(of: index, tags: &tags, copy: copy, job: job, context: context)
+            guard let target = await AlbumNames.clone(copy, tags: tags, cover: cover, to: context.folder.appending(path: context.names[index])) else {
                 log.info("song \(index + 1) of the album stays out: the library's copy can't take the album's tags")
                 continue
             }
+            context.ownCover = false
             job.files[index] = target
             if let page = plan.songs[index].link { written[Self.pageKey(page)] = target }
             update(job) { $0.cloned(index, file: context.synced ? context.albumFolder + "/" + target.lastPathComponent : nil) }
@@ -1141,10 +1172,17 @@ private struct AlbumContext {
         try? FileManager.default.removeItem(at: keptURL(index, in: work))
     }
 
+    /// Reads the picture of the song's video, for a playlist's songs.
+    private func readPicture(_ index: Int, of plan: AlbumPlan) async {
+        guard AlbumNames.kind(of: job.link) == .youtubePlaylist, job.pictures[index] == nil else { return }
+        job.pictures[index] = await AlbumReader.cover(AlbumNames.videoCovers(of: plan.songs[index].link))
+    }
+
     func download(_ index: Int, of plan: AlbumPlan, into work: URL, downloader: URL) async {
         if let kept = Self.kept(index, in: work) {
             log.info("song \(index + 1) of the album downloaded before, taking it from there")
             downloaded[index] = kept
+            await readPicture(index, of: plan)
             return onDone(index)
         }
         onStart(index)
@@ -1168,6 +1206,7 @@ private struct AlbumContext {
                 if let data = try? JSONEncoder().encode(Kept(file: result.file.lastPathComponent, info: result.info)) {
                     try? data.write(to: Self.keptURL(index, in: work), options: .atomic)
                 }
+                await readPicture(index, of: plan)
                 return onDone(index)
             }
             // The song of an album that was stopped is neither failed nor tried again.

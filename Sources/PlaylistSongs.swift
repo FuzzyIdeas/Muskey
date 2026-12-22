@@ -118,11 +118,11 @@ enum PlaylistSongs {
                          links: SourceLinks.Pair(song: tags.link ?? "", album: playlist.link))
     }
 
-    /// Adds songs to a playlist as clones that keep the playlist's tags and cover, numbered after its last track, so
+    /// Adds songs to a playlist as clones that keep the playlist's tags and their own covers, numbered after its last track, so
     /// the songs stay where they were too. A song that the playlist has already is skipped. Returns the files written,
     /// and the songs that the playlist had already.
     ///
-    /// The number, the cover and the songs it has come from the playlist's songs, not from the files of its folder: on
+    /// A song without a cover takes the playlist's. The number, that cover and the songs it has come from the playlist's songs, not from the files of its folder: on
     /// the iPhone, a song taken out of the playlist keeps its file in that folder.
     static func add(_ files: [URL], to playlist: Target, has: [Copy]) async -> Added {
         var cover: Data?
@@ -151,7 +151,7 @@ enum PlaylistSongs {
             let track = last + 1
             let album = Self.tags(of: tags, file: file, in: playlist, track: track, tracks: last + files.count - added.already - added.failed)
             let target = playlist.folder.appending(path: AlbumNames.fileName(title: album.title, track: track, ext: file.pathExtension.lowercased()))
-            guard let clone = await AlbumNames.clone(file, tags: album, cover: cover, to: target) else {
+            guard let clone = await AlbumNames.clone(file, tags: album, cover: tags.hasCover ? nil : cover, to: target) else {
                 added.failed += 1
                 continue
             }

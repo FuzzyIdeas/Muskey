@@ -292,6 +292,7 @@ struct AlbumSyncPlan: Sendable {
         result.title = album
         result.artist = artist
         result.covers = []
+        result.ownCover = false
         var seen = known
         var songs: [AlbumPlan.Song] = []
         for var song in plan.songs {

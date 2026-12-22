@@ -104,6 +104,15 @@ enum AlbumAddSelfTest {
             && plan?.songs[1].tags.tracks == 2 && plan?.covers.first?.contains("sddefault") == true && plan?.covers.last?.contains("/vi/zrtHaaVpRl8/") == true,
             "album plan       \(plan.map { "\($0.artist) / \($0.title): \($0.songs.map(\.tags.title)), \($0.covers.count) covers" } ?? "nothing")")
 
+        // The songs of a playlist take the pictures of their videos, and a picture that the playlist's owner chose is told
+        // apart from the first video's.
+        let plain = AlbumReader.plan(youtube: Samples.playlist(entries: 2), kind: .youtubePlaylist)
+        let chosen = AlbumReader.plan(youtube: Samples.playlist(entries: 2, picture: "https://i.ytimg.com/pl_c/PLlong/generated_thumbnail.jpg"), kind: .youtubePlaylist)
+        report(plain?.ownCover == false && chosen?.ownCover == true && chosen?.covers.first?.contains("/pl_c/") == true && plan?.ownCover == false
+            && AlbumNames.videoCovers(of: "https://music.youtube.com/watch?v=dQw4w9WgXcQ").first == "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg"
+            && AlbumNames.isVideoCover("https://i.ytimg.com/vi_webp/dQw4w9WgXcQ/hq720.webp"),
+            "playlist covers  one for each song, own picture \(chosen?.ownCover == true ? "kept" : "missed")")
+
         // An add keeps the first 200 songs of a long playlist, and a synced playlist keeps the songs past them.
         let long = Samples.playlist(entries: 250)
         let added = AlbumReader.plan(youtube: long, kind: .youtubePlaylist)?.songs.count
@@ -114,11 +123,12 @@ enum AlbumAddSelfTest {
 
     private enum Samples {
         /// A YouTube playlist with `entries` songs.
-        static func playlist(entries: Int) -> Data {
+        static func playlist(entries: Int, picture: String? = nil) -> Data {
             let songs = (1 ... entries).map { n in
                 #"{"_type":"url","id":"v\#(n)","url":"https://www.youtube.com/watch?v=v\#(n)","title":"Song \#(n)","duration":200,"uploader":"Band"}"#
             }
-            return Data(#"{"_type":"playlist","id":"PLlong","title":"Long","uploader":"Someone","entries":[\#(songs.joined(separator: ","))]}"#.utf8)
+            let pictures = picture.map { #""thumbnails":[{"url":"\#($0)","width":720,"height":720}],"# } ?? ""
+            return Data(#"{"_type":"playlist","id":"PLlong","title":"Long","uploader":"Someone",\#(pictures)"entries":[\#(songs.joined(separator: ","))]}"#.utf8)
         }
 
         static let album = #"""
