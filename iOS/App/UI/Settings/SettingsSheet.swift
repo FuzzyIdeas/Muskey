@@ -62,6 +62,13 @@ struct SettingsSheet: View {
                     }
                     .accessibilityIdentifier("skip-buttons")
                     .listRowBackground(Theme.card)
+                    SettingsMenuPicker(title: "CarPlay covers per line", selection: $settings.carPlayColumns,
+                                       value: settings.carPlayColumns.map { "\($0)" } ?? "Automatic") {
+                        Text("Automatic").tag(Int?.none)
+                        ForEach(CarPlayColumns.choices, id: \.self) { count in Text("\(count)").tag(Int?.some(count)) }
+                    }
+                    .accessibilityIdentifier("carplay-columns")
+                    .listRowBackground(Theme.card)
                 } header: {
                     SongsHeader("Appearance")
                 }

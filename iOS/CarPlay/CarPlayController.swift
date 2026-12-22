@@ -36,6 +36,7 @@ final class CarPlayController: NSObject {
     var modelAlert: (id: String, template: CPAlertTemplate)?
     private var watchers: [ChangeWatcher] = []
     private var refreshTask: Task<Void, Never>?
+    private var coversTask: Task<Void, Never>?
     /// Covers drawn at the sizes that the screens asked for, by album and size.
     private var covers: [String: UIImage] = [:]
     /// Covers asked for and not drawn yet, by the same key, and the loads waiting for a turn.
@@ -46,6 +47,8 @@ final class CarPlayController: NSObject {
     private var noCover: Set<String> = []
     /// Reads a song's cover: the artwork store's 400 pixel cover, which fits CarPlay's largest tile on a 3x screen.
     var loadCover: (Song) async -> UIImage?
+    /// The width of the car's screen in points, or nil when it isn't known.
+    var carScreenWidth: () -> CGFloat? = { CarPlayColumns.screenWidth }
 
     /// What the screens show from the player, to update only what changed (the player reports ten times a second).
     private struct Shown: Equatable {
@@ -66,6 +69,7 @@ final class CarPlayController: NSObject {
     }
 
     func start() {
+        CarPlayDump.log.info("Car screen: width \(self.carScreenWidth().map { "\($0)" } ?? "unknown", privacy: .public), \(self.tilesPerRow) tiles in a row")
         home = CPListTemplate(title: nil, sections: homeSections())
         setGridButtons(home)
         navigation.setRootTemplate(home, animated: false, completion: nil)
@@ -78,7 +82,7 @@ final class CarPlayController: NSObject {
         let library = model.library, settings = model.settings, player = model.player
         watchers = [
             // A Mac that stops or starts answering dims or brings back its songs that have no copy on the iPhone.
-            ChangeWatcher({ [weak self] in _ = library.localSongs; _ = library.macSongs; _ = library.hidden; _ = library.recentIDs; _ = library.queueIDs; _ = self?.model.macStatuses }) { [weak self] in self?.scheduleRefresh() },
+            ChangeWatcher({ [weak self] in _ = library.localSongs; _ = library.macSongs; _ = library.hidden; _ = library.shelfMarks; _ = settings.carPlayColumns; _ = library.recentIDs; _ = library.queueIDs; _ = self?.model.macStatuses }) { [weak self] in self?.scheduleRefresh() },
             ChangeWatcher({ _ = settings.lyricsScreen }) { [weak self] in self?.lyricsSettingChanged() },
             ChangeWatcher({ [weak self] in _ = self?.model.lyrics }) { [weak self] in self?.lyricsChanged() },
             ChangeWatcher({ _ = player.repeatSong; _ = player.volumes; _ = player.stemsState; _ = player.separationProgress; _ = player.isShuffled; _ = player.canShuffle }) { [weak self] in self?.playerChanged() },
@@ -95,6 +99,7 @@ final class CarPlayController: NSObject {
         watchers.forEach { $0.cancel() }
         watchers = []
         refreshTask?.cancel()
+        coversTask?.cancel()
         nowPlaying.remove(self)
     }
 
@@ -188,8 +193,8 @@ final class CarPlayController: NSObject {
 
     // MARK: Home
 
-    /// Home is one grid: Recents, Queue, Artists and Albums, then as many albums as a car screen lists, in the order
-    /// that the bar's left button picks. A cover here plays its album, since that is what a drive needs most; the
+    /// Home is one grid: Recents, Queue, Artists and Albums, then the top shelf, then as many albums as a car screen
+    /// lists, in the order that the bar's left button picks. A cover here plays its album, since that is what a drive needs most; the
     /// Albums tile opens the same covers for picking a song.
     func homeSections() -> [CPListSection] {
         gridSections([.recents, .queue, .artists, .albums] + gridAlbums().map { .album($0) }) { [weak self] tile in
@@ -207,32 +212,39 @@ final class CarPlayController: NSObject {
     // MARK: Album order
 
     /// How many covers a grid holds: as many rows as CarPlay lists, less the four tiles at the start of Home.
-    var albumsPerGrid: Int { max(1, Int(CPListTemplate.maximumItemCount) * max(1, Int(CPMaximumNumberOfGridImages)) - 4) }
+    var albumsPerGrid: Int { max(1, Int(CPListTemplate.maximumItemCount) * tilesPerRow - 4) }
+
+    /// The tiles of one image row: the most that CarPlay takes and that fill whole lines on this car's screen. A row
+    /// always starts on a new line, so any other number leaves empty places at the end of every row.
+    var tilesPerRow: Int {
+        let columns = model.settings.carPlayColumns ?? CarPlayColumns.estimate(screenWidth: carScreenWidth())
+        return CarPlayColumns.tilesPerRow(columns: columns, limit: Int(CPMaximumNumberOfGridImages))
+    }
 
     var albumPages: Int {
         let count = model.library.artists.reduce(0) { $0 + $1.albums.count }
         return max(1, (count + albumsPerGrid - 1) / albumsPerGrid)
     }
 
-    /// The albums that the grids show: a page of A–Z (artists by name, then their albums, as on the iPhone) or of
-    /// Recently added, or the start of the last Smart or Random draw, followed by the albums that came after it. The
-    /// albums of the top shelf stay out of the draws, as on the songs face.
+    /// The albums that the grids show: the top shelf, newest first as in the grid of the songs face, then the others by
+    /// A–Z (artists by name, then their albums, as on the iPhone), Recently added, or the last Smart or Random draw,
+    /// followed by the albums that came after it. A–Z and Recently added show a page of them at a time.
     func gridAlbums() -> [Album] {
-        let all = model.library.artists.flatMap(\.albums)
+        let library = model.library
+        let (shelf, albums) = library.onTopShelf(library.artists.flatMap(\.albums))
         let size = albumsPerGrid
-        switch model.settings.carPlayAlbums {
+        let order = model.settings.carPlayAlbums
+        switch order {
         case .alphabetical, .added:
             if albumPage >= albumPages { albumPage = 0 }
-            let ordered = model.settings.carPlayAlbums == .added ? AlbumOrder.recentlyAdded(all) : all
+            let ordered = shelf.reversed() + (order == .added ? AlbumOrder.recentlyAdded(albums) : albums)
             return Array(ordered.dropFirst(albumPage * size).prefix(size))
         case .smart, .random:
-            let library = model.library
-            let albums = library.onTopShelf(all).albums
             if drawnAlbums.isEmpty {
                 let now = Date()
-                drawnAlbums = AlbumOrder.draw(albums, model.settings.carPlayAlbums, signals: { library.smartSignals(of: $0, now: now) })
+                drawnAlbums = AlbumOrder.draw(albums, order, signals: { library.smartSignals(of: $0, now: now) })
             }
-            return Array(AlbumOrder.arrange(albums, drawn: drawnAlbums).prefix(size))
+            return Array((shelf.reversed() + AlbumOrder.arrange(albums, drawn: drawnAlbums)).prefix(size))
         }
     }
 
@@ -291,10 +303,10 @@ final class CarPlayController: NSObject {
         setGridButtons(albumsTemplate)
     }
 
-    /// CarPlay takes up to `CPMaximumNumberOfGridImages` tiles in one image row and wraps them over as many lines as its
-    /// width needs, so a grid is made of rows of that many tiles with no headers between them.
+    /// CarPlay wraps the tiles of an image row over as many lines as its width needs, so a grid is made of rows of
+    /// `tilesPerRow` tiles with no headers between them.
     private func gridSections(_ tiles: [HomeTile], open: @escaping (HomeTile) -> Void) -> [CPListSection] {
-        let perRow = max(1, Int(CPMaximumNumberOfGridImages))
+        let perRow = tilesPerRow
         let rows = stride(from: 0, to: tiles.count, by: perRow).prefix(Int(CPListTemplate.maximumItemCount)).map { start in
             let slice = Array(tiles[start ..< min(start + perRow, tiles.count)])
             let row = CPListImageRowItem(text: nil, imageGridElements: slice.map(homeElement), allowsMultipleLines: true)
@@ -748,13 +760,25 @@ final class CarPlayController: NSObject {
                 coverLoads.remove(job.key)
                 if let image {
                     covers[job.key] = CarPlayArt.cover(image, size: job.size, scale: scale)
-                    scheduleRefresh()
+                    showCovers()
                 } else if job.song.isLocal || model.macStatuses[job.song.macID ?? ""] == .connected {
                     // A Mac that doesn't answer wasn't asked, so its covers are asked again once it answers.
                     noCover.insert(job.song.coverID)
                 }
                 loadCovers()
             }
+        }
+    }
+
+    /// Shows the covers that arrived, at most once a second while more of them load. Every cover must not start the wait
+    /// again, or the grid of a large library would show no cover until the last one is loaded.
+    private func showCovers() {
+        guard coversTask == nil else { return }
+        coversTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard let self, !Task.isCancelled else { return }
+            coversTask = nil
+            refreshLists()
         }
     }
 

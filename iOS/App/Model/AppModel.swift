@@ -83,6 +83,8 @@ final class AppSettings {
     var syncedFolder: String? { didSet { save("syncedFolder", syncedFolder) } }
     /// The order of the albums in CarPlay's grids, which hold fewer albums than most libraries have.
     var carPlayAlbums: AlbumOrder { didSet { save("carPlayAlbums", carPlayAlbums.rawValue) } }
+    /// How many covers the car shows on a line, or nil to work it out from the car's screen.
+    var carPlayColumns: Int? { didSet { save("carPlayColumns", carPlayColumns) } }
     /// The order of the albums on the songs face, set from the albums' heading.
     var songsAlbums: AlbumOrder { didSet { save("songsAlbums", songsAlbums.rawValue) } }
     /// The grid or the vinyl cabinet on the songs face, or the one that suits the order. The vinyl cabinet when nothing
@@ -128,6 +130,7 @@ final class AppSettings {
         loudnessNormalization = defaults.object(forKey: "loudnessNormalization") as? Bool ?? true
         syncedFolder = defaults.string(forKey: "syncedFolder")
         carPlayAlbums = AlbumOrder(rawValue: defaults.string(forKey: "carPlayAlbums") ?? "") ?? .smart
+        carPlayColumns = defaults.object(forKey: "carPlayColumns") as? Int
         songsAlbums = AlbumOrder(rawValue: defaults.string(forKey: "songsAlbums") ?? "") ?? .alphabetical
         albumView = AlbumView(rawValue: defaults.string(forKey: "albumView") ?? "") ?? .cabinet
         cabinetMotion = defaults.string(forKey: "cabinetMotion").flatMap(CabinetMotion.init(rawValue:))

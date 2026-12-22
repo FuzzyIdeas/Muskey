@@ -179,6 +179,65 @@ final class CarPlayTests: XCTestCase {
         XCTAssertEqual(Array(homeTitles(controller).joined().dropFirst(4)), second)
     }
 
+    /// The top shelf comes right after the four tiles in every order, newest first, and each of its albums shows once.
+    func testTopShelfLeadsTheGrid() async throws {
+        model.library.localSongs.append(contentsOf: manyAlbums(30))
+        try await waitFor("the new albums") { homeTitles(controller).joined().count == 4 + 33 }
+        let marks = model.library.shelfMarks
+        defer { model.library.shelfMarks = marks }
+        let albums = model.library.artists.flatMap(\.albums)
+        for title in ["Album 020", "Album 007"] {
+            model.library.setShelved(try XCTUnwrap(albums.first { $0.title == title }), true)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try await waitFor("the shelf") { Array(homeTitles(controller).joined().dropFirst(4).prefix(2)) == ["Album 007", "Album 020"] }
+        for _ in AlbumOrder.allCases {
+            controller.changeAlbumOrder()
+            let titles = homeTitles(controller).joined().dropFirst(4)
+            XCTAssertEqual(Array(titles.prefix(2)), ["Album 007", "Album 020"], "\(model.settings.carPlayAlbums)")
+            XCTAssertEqual(titles.count, 33)
+            XCTAssertEqual(Set(titles).count, 33)
+        }
+    }
+
+    /// Every row but the last fills whole lines, whatever number of covers the car shows on a line.
+    func testRowsFillTheLinesOfTheCar() async throws {
+        let columns = model.settings.carPlayColumns
+        defer { model.settings.carPlayColumns = columns }
+        model.library.localSongs.append(contentsOf: manyAlbums(60))
+        for count in CarPlayColumns.choices {
+            model.settings.carPlayColumns = count
+            controller.refreshLists()
+            let rows = homeTitles(controller)
+            XCTAssertEqual(rows.joined().count, 4 + 63)
+            XCTAssertGreaterThan(rows.count, 1)
+            XCTAssertTrue(rows.dropLast().allSatisfy { $0.count % count == 0 && $0.count <= Int(CPMaximumNumberOfGridImages) }, "\(count) on a line")
+        }
+        model.settings.carPlayColumns = nil
+        controller.carScreenWidth = { 500 }
+        XCTAssertEqual(controller.tilesPerRow, 20, "five on a line")
+        controller.carScreenWidth = { 960 }
+        XCTAssertEqual(controller.tilesPerRow, 21, "seven on a line")
+    }
+
+    /// Covers show while others still load, however fast they arrive.
+    func testCoversShowWhileOthersLoad() async throws {
+        controller.invalidate()
+        model.library.localSongs.append(contentsOf: manyAlbums(60, artist: "Artist"))
+        let cover = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+        }
+        controller = CarPlayController(model: model, navigation: OffscreenCarPlayNavigation())
+        controller.loadCover = { _ in
+            try? await Task.sleep(for: .milliseconds(150))
+            return cover
+        }
+        controller.start()
+        try await waitFor("the first covers", timeout: 5) { covered(controller) > 0 }
+        XCTAssertGreaterThan(controller.coversPending, 0)
+    }
+
     /// The left button goes from A–Z to Recently added to Smart to Random, and the shuffle button draws another grid.
     func testOrderButtonAndShuffle() async throws {
         model.library.localSongs.append(contentsOf: manyAlbums(60))
