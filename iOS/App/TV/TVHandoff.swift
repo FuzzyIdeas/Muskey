@@ -52,6 +52,15 @@ enum TVHandoff {
         var fade: Bool?
         /// Fade on pause, the same way.
         var pauseFade: Bool?
+        /// Loudness normalization for the song. Missing from an older iPhone.
+        var level: Level?
+    }
+
+    /// Loudness normalization in the iPhone's Settings, which the TV keeps, and the linear gain of the song that plays.
+    /// Without a gain, the TV measures the song.
+    struct Level: Codable, Equatable, Sendable {
+        var on = true
+        var gain: Float?
     }
 
     /// The albums that the iPhone put on its top shelf, and the albums that it hides, which the TV's library shows before
@@ -197,6 +206,8 @@ enum TVHandoff {
         var changes: Changes?
         /// Asks the TV to have the instruments separated again, after they failed.
         var retryStems: Bool?
+        /// Loudness normalization was turned on or off on the iPhone, or the song's loudness was found there.
+        var level: Level?
         /// The lyrics that the iPhone shows, or none after the iPhone hides them.
         var lyrics: Lyrics?
         /// The iPhone's locks, from the iPhone.
@@ -210,7 +221,7 @@ enum TVHandoff {
 
         init(play: Play? = nil, control: Control? = nil, seconds: Double? = nil, report: Report? = nil, hello: Bool? = nil,
              changes: Changes? = nil, retryStems: Bool? = nil, lyrics: Lyrics? = nil, locks: Locks? = nil, queue: Queue? = nil,
-             request: Request? = nil, pick: String? = nil) {
+             request: Request? = nil, pick: String? = nil, level: Level? = nil) {
             self.play = play
             self.control = control
             self.seconds = seconds
@@ -223,6 +234,7 @@ enum TVHandoff {
             self.queue = queue
             self.request = request
             self.pick = pick
+            self.level = level
         }
     }
 

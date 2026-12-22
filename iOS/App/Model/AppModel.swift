@@ -1648,25 +1648,28 @@ final class Player {
 
     // MARK: Loudness
 
-    /// The linear gain of loudness normalization for `song` played from `context`. One artist's album that plays in
-    /// order, with a loudness for every song, gets one gain for all of its songs, so they keep the levels that they
-    /// were mastered at; a shuffle, an album of several artists or the Queue gets the song's own. 1 with Loudness normalization off,
-    /// or for a song whose loudness isn't known yet.
+    /// The linear gain of loudness normalization for `song` played from `context`: an album that plays in order can have
+    /// one gain for all of its songs (`ReplayGain.level`), and a shuffle or the Queue gets the song's own. 1 with
+    /// Loudness normalization off, or for a song whose loudness isn't known yet.
     func levelGain(for song: Song, context: PlaybackContext) -> Float {
         guard !demo, model?.settings.loudnessNormalization == true else { return 1 }
-        var loudness = song.loudness, peak = song.peak
-        if case let .album(id) = context, shuffleOrder == nil, let record = library.album(id: id), record.masteredTogether,
-           case let songs = record.songs, songs.count > 1, songs.allSatisfy({ $0.loudness != nil }),
-           let album = ReplayGain.albumLoudness(songs.map { ($0.loudness ?? 0, max($0.duration, 1)) }) {
-            loudness = album
-            peak = songs.compactMap(\.peak).max()
-        }
-        guard let loudness else { return 1 }
-        return Float(pow(10, ReplayGain.playbackGain(loudness: loudness, peak: peak) / 20))
+        return knownLevel(of: song, context: context) ?? 1
+    }
+
+    private func knownLevel(of song: Song, context: PlaybackContext) -> Float? {
+        var album: Album?
+        if case let .album(id) = context, shuffleOrder == nil { album = library.album(id: id) }
+        return ReplayGain.level(of: song, playedIn: album)
+    }
+
+    /// Loudness normalization for the TV that plays `song`. The TV measures a song whose loudness isn't known here.
+    func tvLevel(of song: Song) -> TVHandoff.Level {
+        TVHandoff.Level(on: model?.settings.loudnessNormalization ?? true, gain: knownLevel(of: song, context: context))
     }
 
     /// Sets the level of the song that plays again, after its loudness was measured or the setting changed.
     func refreshLevel() {
+        if let song, streaming, streamOutput == .tv { model?.tvOutput.sendLevel(tvLevel(of: song)) }
         guard let song, !streaming else { return }
         engine.setLevel(levelGain(for: song, context: context))
         updateUpcoming(now: true)

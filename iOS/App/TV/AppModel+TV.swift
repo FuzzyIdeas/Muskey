@@ -67,7 +67,8 @@ extension AppModel {
                                     bpm: song.bpm.flatMap { $0 > 0 ? $0 : nil })
         do {
             try await tvOutput.play(handed, mac: source.mac, base: macLink.answers(source.mac)?.base, position: resume?.time ?? 0,
-                                    playing: resume?.playing ?? true, changes: tvChanges(of: player), on: tv, macLink: macLink)
+                                    playing: resume?.playing ?? true, changes: tvChanges(of: player), level: player.tvLevel(of: song),
+                                    on: tv, macLink: macLink)
         } catch {
             // Retry starts the song on the TV from the same moment.
             if let resume { tvResume = resume }

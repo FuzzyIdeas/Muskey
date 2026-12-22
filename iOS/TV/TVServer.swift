@@ -110,6 +110,7 @@ final class TVServer {
             report()
         }
         if let changes = message.changes { player.apply(changes) }
+        if let level = message.level { player.apply(level) }
         if message.retryStems == true { player.retryStems() }
         if let lyrics = message.lyrics { player.showLyrics(lyrics) }
         if let locks = message.locks { player.adoptLocks(locks) }

@@ -426,6 +426,11 @@ targets:
       # The library of the paired Mac as the iPhone shows it: its songs, albums, orders and covers.
       - path: App/Model/Song.swift
         group: TV/Shared
+      # Loudness normalization, the same as on the iPhone.
+      - path: App/Model/SongLevel.swift
+        group: TV/Shared
+      - path: ../Sources/Loudness.swift
+        group: TV/Shared
       - path: App/Model/AlbumGrouping.swift
         group: TV/Shared
       - path: App/Model/AlbumOrder.swift

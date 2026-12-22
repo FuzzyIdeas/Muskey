@@ -150,6 +150,12 @@ final class TVPlayer {
     @ObservationIgnored private var separationID = 0
     @ObservationIgnored private var prefetchedAt = Date.distantPast
     @ObservationIgnored private var waveTask: Task<Void, Never>?
+    /// The gain of loudness normalization that the iPhone gave the song. Nil when it doesn't know the song's loudness,
+    /// and for the songs that the TV plays from its library.
+    @ObservationIgnored private var phoneGain: Float?
+    @ObservationIgnored private let loudness = TVLoudness()
+    /// The file of the song that plays, for its loudness once normalization is turned on.
+    @ObservationIgnored private var measurable: URL?
 
     init(macs: TVMacs) {
         self.macs = macs
@@ -175,6 +181,7 @@ final class TVPlayer {
     func play(_ request: TVHandoff.Play) {
         if let fade = request.fade { UserDefaults.standard.set(fade, forKey: "songFade") }
         if let fade = request.pauseFade { UserDefaults.standard.set(fade, forKey: "pauseFade") }
+        if let level = request.level { UserDefaults.standard.set(level.on, forKey: "loudnessNormalization") }
         if let shelves = request.shelves { macs.keep(shelves, of: request.mac.id) }
         endQueue()
         starts += 1
@@ -207,6 +214,7 @@ final class TVPlayer {
         ended = false
         loaded = nil
         source = (request.mac, request.base)
+        phoneGain = request.level?.gain
         lyrics = nil
         endWave()
         endSeparation()
@@ -314,6 +322,65 @@ final class TVPlayer {
         changed()
     }
 
+    // MARK: Loudness
+
+    /// Loudness normalization in the iPhone's Settings.
+    private var normalizesLoudness: Bool { UserDefaults.standard.object(forKey: "loudnessNormalization") as? Bool ?? true }
+
+    /// Loudness normalization was turned on or off on the iPhone, or the iPhone found the song's loudness.
+    func apply(_ level: TVHandoff.Level) {
+        UserDefaults.standard.set(level.on, forKey: "loudnessNormalization")
+        // A song that the TV plays from its library has the level that its album gives it here.
+        if queue.isEmpty, let gain = level.gain { phoneGain = gain }
+        guard phase == .ready else { return }
+        applyLevel()
+        if let measurable { measureLoudness(measurable) }
+    }
+
+    private func applyLevel() {
+        let gain = normalizesLoudness ? knownLevel ?? 1 : 1
+        engine.setLevel(gain)
+        log.info("level \(20 * log10(gain), format: .fixed(precision: 1), privacy: .public) dB")
+    }
+
+    /// The gain of the song that plays: the iPhone's, or for a song from the TV's library the one that the library and
+    /// the TV's own measurements give. Nil while the song's loudness isn't known. A recording plays as it is.
+    private var knownLevel: Float? {
+        guard let song else { return nil }
+        if TVPlayer.isRecording(song.entry) { return 1 }
+        if let phoneGain { return phoneGain }
+        if queue.indices.contains(queueIndex) {
+            var album = queueShuffled ? nil : queueAlbumID.flatMap { library?.album(id: $0) }
+            if let songs = album?.songs { album?.songs = songs.map(measured) }
+            if let level = ReplayGain.level(of: measured(queue[queueIndex]), playedIn: album) { return level }
+        }
+        return loudness[loudnessName(of: song)].map { ReplayGain.level(loudness: $0.loudness, peak: $0.peak) }
+    }
+
+    /// The name that the TV keeps the measured loudness of the song that plays under. The song of `--mock-now-playing` has no Mac.
+    private func loudnessName(of song: TVHandoff.Song) -> String { Self.fileName(mac: source?.mac.id ?? "", entry: song.entry) }
+
+    /// The song of the library with the loudness that the TV measured, when the Mac lists it without one.
+    private func measured(_ song: Song) -> Song {
+        guard song.loudness == nil, let mac = song.macID, let entry = library?.entry(of: song),
+              let found = loudness[Self.fileName(mac: mac, entry: entry)] else { return song }
+        var song = song
+        song.loudness = found.loudness
+        song.peak = found.peak
+        return song
+    }
+
+    /// Measures the file of a song whose loudness isn't known, and plays the song at its level from then on.
+    private func measureLoudness(_ file: URL) {
+        measurable = file
+        guard normalizesLoudness, knownLevel == nil, let song else { return }
+        let name = loudnessName(of: song)
+        Task { [weak self] in
+            guard await self?.loudness.measure(file, name: name) != nil, let self, self.song?.entry == song.entry, phase == .ready else { return }
+            applyLevel()
+        }
+    }
+
     private func applyChanges() {
         engine.setSemitones(changes.semitones)
         engine.setSpeed(speed)
@@ -415,6 +482,8 @@ final class TVPlayer {
             phase = .ready
             // The loop goes with the song before, and the changes that the song starts with take its place.
             applyChanges()
+            applyLevel()
+            measureLoudness(file)
             waveFromFile()
             if wantsPlaying { engine.play() }
             refreshPlaying()

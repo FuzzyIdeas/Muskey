@@ -286,8 +286,8 @@ final class TVOutput {
     // MARK: Playing
 
     /// Hands the song to the TV, after opening Muskey there and connecting when the TV isn't connected.
-    func play(_ song: TVHandoff.Song, mac: MacInfo, base: URL?, position: Double, playing: Bool, changes: TVHandoff.Changes, on tv: TV,
-              macLink: MacLink) async throws {
+    func play(_ song: TVHandoff.Song, mac: MacInfo, base: URL?, position: Double, playing: Bool, changes: TVHandoff.Changes,
+              level: TVHandoff.Level, on tv: TV, macLink: MacLink) async throws {
         let channel = try await connect(to: tv, opening: mac, macLink: macLink, seconds: Self.findSeconds)
         entry = song.entry
         endReported = false
@@ -298,7 +298,7 @@ final class TVOutput {
                                duration: song.duration > 0 ? song.duration : nil, speed: changes.speed, shift: changes.semitones, at: Date())
         let play = TVHandoff.Play(mac: mac, base: base?.absoluteString, song: song, position: position, playing: playing, changes: changes,
                                   shelves: model?.library.tvShelves, fade: model?.settings.songFade,
-                                  pauseFade: model?.settings.pauseFade)
+                                  pauseFade: model?.settings.pauseFade, level: level)
         lastPlay = play
         channel.send(TVHandoff.Message(play: play))
         // A play hides the lyrics on the TV, which get them again while the iPhone shows them.
@@ -338,6 +338,12 @@ final class TVOutput {
         // A TV that connects again and plays another song gets the song with these changes.
         lastPlay?.changes = changes
         channel?.send(TVHandoff.Message(changes: changes))
+    }
+
+    /// Loudness normalization was turned on or off, or the loudness of the song was found.
+    func sendLevel(_ level: TVHandoff.Level) {
+        lastPlay?.level = level
+        channel?.send(TVHandoff.Message(level: level))
     }
 
     /// Asks the TV to have the instruments separated again, after they failed.

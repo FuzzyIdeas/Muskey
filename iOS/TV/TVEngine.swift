@@ -272,6 +272,12 @@ final class TVEngine {
         me_set_speed(core, speed)
     }
 
+    /// The linear gain of loudness normalization for the song that plays. The core's limiter holds the peaks of a song
+    /// that is raised.
+    func setLevel(_ gain: Float) {
+        me_set_level(core, gain)
+    }
+
     func setLoop(_ range: ClosedRange<Double>?) {
         if let range, range.upperBound > range.lowerBound {
             loop = range
