@@ -168,6 +168,10 @@ struct Album: Identifiable, Hashable, Sendable {
     /// Some songs name an artist other than the one that the album is listed under, as on a compilation.
     var severalArtists: Bool { songs.contains { otherArtist(of: $0) != nil } }
 
+    /// Songs that were mastered together, as one artist's album: each names the album's artist, alone or with guests. A
+    /// compilation, a playlist made into an album, Singles and Live collect songs of different loudness.
+    var masteredTogether: Bool { shelf == nil && songs.allSatisfy { $0.artist.localizedCaseInsensitiveContains(artist) } }
+
     /// The song's artist when it isn't the album's, for the rows of an album of several artists.
     func otherArtist(of song: Song) -> String? {
         song.artist.caseInsensitiveCompare(artist) == .orderedSame ? nil : song.artist

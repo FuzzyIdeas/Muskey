@@ -121,7 +121,10 @@ enum ReplayGain {
     /// than it and play quieter; a quieter one plays louder only as far as its peak allows.
     static let target = -14.0
     /// A quiet song is lifted by at most this many decibels, so a recording of near silence isn't raised to noise.
-    static let mostBoost = 9.0
+    static let mostBoost = 12.0
+    /// How far a lift may take the peaks of a song past the limiter's ceiling, in decibels. Many quiet songs have a few
+    /// peaks at full scale, which the engine's limiter holds, so the rest of the song still comes up.
+    static let mostLimited = 6.0
 
     static func gain(forLoudness loudness: Double) -> Double { reference - loudness }
 
@@ -155,12 +158,12 @@ enum ReplayGain {
     }
 
     /// The gain in decibels for a song of `loudness` with this sample peak: down to the target, or up to it as far as
-    /// the peak stays 1 dB under full scale.
+    /// the limiter can hold its peaks, 1 dB under full scale.
     static func playbackGain(loudness: Double, peak: Double?) -> Double {
         var gain = target - loudness
         if gain > 0 {
             gain = min(gain, mostBoost)
-            if let peak, peak > 0 { gain = min(gain, max(0, -1 - 20 * log10(peak))) }
+            if let peak, peak > 0 { gain = min(gain, max(0, -1 - 20 * log10(peak) + mostLimited)) }
         }
         return gain
     }
@@ -187,7 +190,7 @@ enum ReplayGain {
         zeros.withUnsafeBufferPointer { quiet.add([$0.baseAddress!, $0.baseAddress!], count: zeros.count) }
         guard quiet.integrated == nil else { return false }
         guard parseGain("-6.20 dB") == -6.2, parseGain("+1.3") == 1.3, parsePeak("0.988553") == 0.988553,
-              playbackGain(loudness: -8, peak: 1) == -6, playbackGain(loudness: -20, peak: 0.5) <= 5.03,
+              playbackGain(loudness: -8, peak: 1) == -6, abs(playbackGain(loudness: -20, peak: 1) - 5) < 0.001,
               let album = albumLoudness([(-10, 100), (-10, 300)]), abs(album + 10) < 0.0001
         else { return false }
         return true

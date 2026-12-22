@@ -1648,15 +1648,15 @@ final class Player {
 
     // MARK: Loudness
 
-    /// The linear gain of loudness normalization for `song` played from `context`. An album that plays in order, with a
-    /// loudness for every song, gets one gain for all of its songs, so they keep the levels that they were mastered
-    /// at; a shuffle, a playlist of other albums or the Queue gets the song's own. 1 with Loudness normalization off,
+    /// The linear gain of loudness normalization for `song` played from `context`. One artist's album that plays in
+    /// order, with a loudness for every song, gets one gain for all of its songs, so they keep the levels that they
+    /// were mastered at; a shuffle, an album of several artists or the Queue gets the song's own. 1 with Loudness normalization off,
     /// or for a song whose loudness isn't known yet.
     func levelGain(for song: Song, context: PlaybackContext) -> Float {
         guard !demo, model?.settings.loudnessNormalization == true else { return 1 }
         var loudness = song.loudness, peak = song.peak
-        if case let .album(id) = context, shuffleOrder == nil, let songs = library.album(id: id)?.songs, songs.count > 1,
-           songs.allSatisfy({ $0.loudness != nil }),
+        if case let .album(id) = context, shuffleOrder == nil, let record = library.album(id: id), record.masteredTogether,
+           case let songs = record.songs, songs.count > 1, songs.allSatisfy({ $0.loudness != nil }),
            let album = ReplayGain.albumLoudness(songs.map { ($0.loudness ?? 0, max($0.duration, 1)) }) {
             loudness = album
             peak = songs.compactMap(\.peak).max()

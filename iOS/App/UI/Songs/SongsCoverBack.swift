@@ -84,6 +84,9 @@ private struct SleeveFlowBackContent: View {
                 .animation(.snappy(duration: 0.25), value: state.albumSelecting)
                 .scrollContentBackground(.hidden)
                 .scrollIndicators(.hidden)
+                // The mask fades the ends of the list. The blur that the system adds at its edges covers the first songs
+                // until the cover has turned over.
+                .scrollEdgeEffectHidden(true, for: .all)
                 .environment(\.defaultMinListRowHeight, 40)
                 .contentMargins(.vertical, 6, for: .scrollContent)
                 // A short list doesn't scroll, so a swipe across the empty part under it turns the cover.

@@ -30,8 +30,23 @@ final class PlaybackOrderTests: XCTestCase {
     func testPlaybackGain() {
         XCTAssertEqual(ReplayGain.playbackGain(loudness: -8, peak: 1), -6, accuracy: 0.001)
         XCTAssertEqual(ReplayGain.playbackGain(loudness: -30, peak: nil), ReplayGain.mostBoost, accuracy: 0.001)
-        XCTAssertEqual(ReplayGain.playbackGain(loudness: -20, peak: 0.5), -1 - 20 * log10(0.5), accuracy: 0.001)
-        XCTAssertEqual(ReplayGain.playbackGain(loudness: -20, peak: 0.9), 0, accuracy: 0.001, "a quiet song never plays quieter")
+        XCTAssertEqual(ReplayGain.playbackGain(loudness: -20, peak: 0.5), 6, accuracy: 0.001)
+        XCTAssertEqual(ReplayGain.playbackGain(loudness: -22, peak: 1), ReplayGain.mostLimited - 1, accuracy: 0.001, "the limiter holds only so much")
+        XCTAssertEqual(ReplayGain.playbackGain(loudness: -20, peak: 3), 0, accuracy: 0.001, "a quiet song never plays quieter")
+    }
+
+    /// One artist's album keeps the levels that it was mastered at, and each song of a mix gets its own.
+    func testSongsMasteredTogether() {
+        func song(_ artist: String) -> Song {
+            Song(id: "local:\(artist).m4a", source: .local(path: "\(artist).m4a"), title: "A", artist: artist, album: "Summer mix", trackNumber: 1,
+                 discNumber: 1, duration: 200, size: 1)
+        }
+        func album(_ artists: String..., shelf: AlbumShelf? = nil) -> Album {
+            Album(id: "a", title: "Summer mix", artist: "Mara Lind", songs: artists.map(song), shelf: shelf)
+        }
+        XCTAssertTrue(album("Mara Lind", "Mara Lind feat. Ada Quill").masteredTogether)
+        XCTAssertFalse(album("Mara Lind", "Hollis Reed").masteredTogether)
+        XCTAssertFalse(album("Mara Lind", shelf: .singles).masteredTogether)
     }
 
     /// The tags of a file of the Muskey folder read back as a song's key, tempo and loudness.
