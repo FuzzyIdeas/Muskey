@@ -364,154 +364,104 @@ targets:
     sources:
       - path: TV
       - path: App/TV/TVHandoff.swift
-        group: TV/Shared
       - path: App/Mac/MacPairing.swift
-        group: TV/Shared
       - path: App/Mac/MacHello.swift
-        group: TV/Shared
       - path: App/Mac/MacReach.swift
-        group: TV/Shared
       - path: App/Design/Theme.swift
-        group: TV/Shared
       # The player face's pieces that Now Playing shows on the TV: the record, the title, their place over the
       # waveform, and the waveform as the seek bar with its shader and the levels that it draws.
       - path: App/UI/Player/RecordDisc.swift
-        group: TV/Shared
       - path: App/UI/Player/DiscFlip.swift
-        group: TV/Shared
       - path: App/UI/Player/ArcText.swift
-        group: TV/Shared
       - path: App/UI/Player/SongNames.swift
-        group: TV/Shared
       - path: App/UI/Common/Marquee.swift
-        group: TV/Shared
       - path: App/UI/Common/ScratchGesture.swift
-        group: TV/Shared
       - path: App/UI/Player/RaisedCenter.swift
-        group: TV/Shared
       - path: App/UI/Player/WaveBars.swift
-        group: TV/Shared
       - path: App/UI/Player/Waveform.metal
-        group: TV/Shared
       - path: ../Sources/WaveLevels.swift
-        group: TV/Shared
+        group: Mac
       - path: App/Mac/MacWave.swift
-        group: TV/Shared
       # The song's key, which the TV gets with the song, and its lyrics and their look.
       - path: App/Model/MusicKey.swift
-        group: TV/Shared
       - path: App/Model/LyricLine.swift
       - path: App/Lyrics/LyricsShift.swift
-        group: TV/Shared
       - path: App/UI/Player/LyricsLook.swift
-        group: TV/Shared
       # The iPhone's engine, which plays the song with its key, tempo, loop and instruments, and the stems files.
       - path: Engine/ios_engine.cpp
-        group: TV/Shared
         compilerFlags: "-O3 -DNDEBUG"
       - path: ../vendor/rubberband/single/RubberBandSingle.cpp
-        group: TV/Shared
+        group: Engine
         compilerFlags: "-O3 -DNDEBUG -w"
       - path: Engine/SongBuffer.swift
-        group: TV/Shared
       - path: Engine/StemsCacheFile.swift
-        group: TV/Shared
       # The stems that the Mac separates for the TV arrive packed as AAC.
       - path: ../Sources/StemsPack.swift
-        group: TV/Shared
+        group: Mac
       - path: App/Model/Stem.swift
-        group: TV/Shared
       # The Mac's playlist albums, which the Top Shelf lists, and the black bars cropped off the covers that it shows.
       - path: ../Shared/PlaylistSyncState.swift
-        group: TV/Shared
+        group: Mac
       # The top shelf and the hidden albums that the Mac shares, which the TV reads and changes.
       - path: ../Shared/ShelfMarks.swift
-        group: TV/Shared
+        group: Mac
       # How far the lines of a song's lyrics are moved, as the song's tags keep it for every device.
       - path: ../Shared/LyricsTiming.swift
-        group: TV/Shared
+        group: Mac
       # The library of the paired Mac as the iPhone shows it: its songs, albums, orders and covers.
       - path: App/Model/Song.swift
-        group: TV/Shared
       # Loudness normalization, the same as on the iPhone.
       - path: App/Model/SongLevel.swift
-        group: TV/Shared
       - path: ../Sources/Loudness.swift
-        group: TV/Shared
+        group: Mac
       - path: App/Model/AlbumGrouping.swift
-        group: TV/Shared
       - path: App/Model/AlbumOrder.swift
-        group: TV/Shared
       - path: App/Model/Artwork.swift
-        group: TV/Shared
       - path: App/Model/CoverPicks.swift
-        group: TV/Shared
       - path: App/Mac/MacLibraryWire.swift
-        group: TV/Shared
       - path: ../Sources/SmartOrder.swift
-        group: TV/Shared
+        group: Mac
       - path: ../Sources/SmartShuffle.swift
-        group: TV/Shared
+        group: Mac
       - path: ../Sources/AlbumShelves.swift
-        group: TV/Shared
+        group: Mac
       - path: ../Sources/SourceLinks.swift
-        group: TV/Shared
+        group: Mac
       - path: App/Model/SongShelves.swift
-        group: TV/Shared
       - path: ../Sources/CoverTrim.swift
-        group: TV/Shared
+        group: Mac
       # The vinyl cabinet of the iPhone: its motion, layout, sleeves, records, titles and the cover turned to its tracks.
       - path: ../Sources/SleeveFlow.swift
-        group: TV/Shared
+        group: Mac
       - path: ../Sources/SleeveStyles.swift
-        group: TV/Shared
+        group: Mac
       - path: ../Sources/SleeveStyleDrawing.swift
-        group: TV/Shared
+        group: Mac
       - path: App/UI/Songs/SleeveFlowParts.swift
-        group: TV/Shared
       - path: App/UI/Songs/SleeveFlowStacks.swift
-        group: TV/Shared
       - path: App/UI/Songs/SleeveFlowMeter.swift
-        group: TV/Shared
       - path: App/UI/Songs/SleeveSheen.swift
-        group: TV/Shared
       - path: App/UI/Songs/SongsSleeve.swift
-        group: TV/Shared
       - path: App/UI/Songs/SongsPieces.swift
-        group: TV/Shared
       - path: App/UI/Songs/CoverSupply.swift
-        group: TV/Shared
       - path: App/UI/Common/Haptics.swift
-        group: TV/Shared
       - path: App/UI/Common/Components.swift
-        group: TV/Shared
       - path: App/UI/Common/CoverColors.swift
-        group: TV/Shared
       # The controls of Now Playing: the looks of the iPhone's controls, which the TV draws larger and focuses.
       - path: App/UI/Player/ControlFaces.swift
-        group: TV/Shared
       - path: App/UI/Player/StemLook.swift
-        group: TV/Shared
       - path: App/UI/Common/Orb.swift
-        group: TV/Shared
       - path: App/UI/Common/KeyName.swift
-        group: TV/Shared
       - path: App/UI/Common/FaceGlass.swift
-        group: TV/Shared
       # The library's grid and its Recordings box: the sections of the grid, the box of recordings and the sleeves that
       # it fans out, drawn from what each recording sounds like.
       - path: App/UI/Songs/SongsAlbumGroups.swift
-        group: TV/Shared
       - path: App/UI/Songs/RecordingsBox.swift
-        group: TV/Shared
       - path: App/Model/StudioRecording.swift
-        group: TV/Shared
       - path: Engine/SessionSleeveSource.swift
-        group: TV/Shared
       - path: App/UI/Recording/SessionSleeve.swift
-        group: TV/Shared
       - path: ../Sources/RecordingAnalysis.swift
-        group: TV/Shared
+        group: Mac
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lowtechguys.Muskey
@@ -543,7 +493,6 @@ targets:
     sources:
       - path: TVTopShelf
       - path: TV/Shelf/TVShelfStore.swift
-        group: TVTopShelf/Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lowtechguys.Muskey.TopShelf
