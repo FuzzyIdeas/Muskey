@@ -1,6 +1,7 @@
 import SwiftUI
 
 /// The capo for the tab and the chords, with round buttons that move it a fret down or up, as in the Mac's status bar.
+/// A double tap on the text takes the capo off.
 /// The notes screen shows it beside the tempo, and the lyrics beside the Chords pill. The text keeps the width of its
 /// longest form, so that the buttons stay where they are.
 struct CapoStepper: View {
@@ -22,6 +23,12 @@ struct CapoStepper: View {
             }
             .monospacedDigit()
             .fixedSize()
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                guard capo != 0 else { return }
+                Haptics.tick()
+                set(0)
+            }
             step("plus", label: "Capo up", by: 1).disabled(capo >= NotesCapoStore.highest)
         }
         .animation(.snappy(duration: 0.2), value: capo)

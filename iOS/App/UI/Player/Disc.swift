@@ -10,18 +10,20 @@ struct Disc: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let ui: PlayerUI
     let size: CGFloat
-    /// The room of the lyrics where they are taller than the disc (`tallLyrics`). They come down onto the disc over it.
-    var tall: CGSize?
+    /// Tall lyrics lie in a layer of their own over the disc (`Stage`), so the disc keeps its size and its place under
+    /// them.
+    @Environment(\.tallLyrics) private var tallLyrics
     /// In a wide window the lyrics can show beside the disc (PadSideStage, PadRail), and the record stays on it.
     @Environment(\.padPlayer) private var pad
 
     var body: some View {
         let lyrics = PadPlayer.lyricsOnDisc(model.discFace, pad: pad)
         let pull = ui.pull
-        let peeking = pull.held && pull.peeks
+        // The ring and the record go down together, as far as this, and fade. They come back up the same way.
+        let drop = reduceMotion ? 0 : size * 0.3
+        let pulled = pull.peeks && !reduceMotion ? pull.offset(limit: size * Self.record * 0.4) : 0
         // While a finger slides the record down, the ring starts to step aside as it does for the lyrics.
         let ringAside = lyrics ? 1 : pull.ringFade
-        let room = (lyrics ? tall : nil) ?? CGSize(width: size, height: size)
         ZStack {
             Glow(colors: ui.glow, size: size)
             ZStack {
@@ -29,55 +31,88 @@ struct Disc: View {
                 // of focus, while the record sinks back a little, and they go back up the same way.
                 // The record stays on the front while the disc is turned over to the tracks (DiscTracks).
                 if !lyrics {
-                    // After a slide down, the record carries on down the way the finger took it while it sinks back.
+                    // After a slide down, the record carries on down from where the finger took it.
                     RecordView(ui: ui, size: size * Self.record)
-                        .transition(.modifier(active: LowerPlane(depth: 1, drop: peeking && !reduceMotion ? size * 0.12 : 0),
+                        .transition(.modifier(active: LowerPlane(depth: 1, drop: max(0, drop - pulled)),
                                               identity: LowerPlane(depth: 0)))
                 }
-                // While singing, the shift matters more than the key, so the ring steps aside and the lyrics take its
-                // whole circle; Key down and Key up sit under the disc instead.
-                //
-                // While a finger slides the record down, these same lyrics peek in from above. They are one view from
-                // the first point of the slide until they settle on the disc, so when the finger lifts past the
-                // threshold they come on down from where they were, rather than starting again from the top.
-                if lyrics || peeking {
-                    LyricsDisc(ui: ui, room: tall ?? CGSize(width: size, height: size), tall: tall != nil)
-                        .modifier(PeekFocus(stage: lyrics ? .open : pull.armed ? .firm : .faint, size: size, still: reduceMotion))
-                        // The DiscFlip around the disc drops the animations of every change that comes from outside,
-                        // so the step at the threshold and the spring back are animated here, each by the change
-                        // that starts it.
-                        .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.25, bounce: 0.15), value: pull.armed)
-                        .modifier(PeekPlane(lift: lyrics ? 0 : pull.lift, opacity: lyrics ? 1 : pull.toThreshold, size: size,
-                                            still: reduceMotion))
-                        .animation(LyricsPull.back, value: pull.releases)
-                        .allowsHitTesting(lyrics)
-                        .accessibilityHidden(!lyrics)
-                        .transition(.modifier(active: HigherPlane(lift: 1, size: size), identity: HigherPlane(lift: 0, size: size)))
-                }
+                if !tallLyrics { LyricsPlane(ui: ui, size: size, room: CGSize(width: size, height: size)) }
             }
-            .frame(width: room.width, height: room.height)
+            .frame(width: size, height: size)
             // A record that a finger slides sideways or down, or that flies off after a skip, passes over the ring
             // rather than under its keys.
             .zIndex(ui.flight == nil && !ui.recordRaised ? 0 : 1)
             KeyRing(ui: ui, size: size)
-                .scaleEffect(1 + 0.08 * (reduceMotion && !lyrics ? 0 : ringAside))
+                .scaleEffect(reduceMotion ? 1 : 1 - 0.12 * (lyrics ? 1 : pull.depth))
                 .opacity(1 - ringAside)
+                .offset(y: lyrics ? drop : pulled)
                 .animation(LyricsPull.back, value: pull.releases)
                 .allowsHitTesting(!lyrics)
                 .accessibilityHidden(lyrics)
         }
-        .frame(width: room.width, height: room.height)
+        .frame(width: size, height: size)
         // Slow enough to see the lyrics come down and settle.
         .animation(.spring(duration: 0.45, bounce: 0), value: model.discFace)
         // The pinch is caught on the whole disc, so fingers anywhere on it count.
-        .simultaneousGesture(
+        .lyricsPinch(ui: ui, enabled: lyrics && !tallLyrics)
+        .modifier(DiscTracks(ui: ui, size: size))
+        .scratchHole(round: model.discFace == .record)
+    }
+}
+
+/// The lyrics on the plane above the record: on the disc, or over all the room of tall lyrics.
+///
+/// While singing, the shift matters more than the key, so the ring steps aside for the lyrics, and Key down and Key up
+/// sit under them instead.
+///
+/// While a finger slides the record down, these same lyrics peek in from above. They are one view from the first point
+/// of the slide until they settle, so when the finger lifts past the threshold they come on down from where they were,
+/// rather than starting again from the top.
+struct LyricsPlane: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.padPlayer) private var pad
+    @Environment(\.tallLyrics) private var tall
+    let ui: PlayerUI
+    /// The disc's size, which the lyrics rise and fall against.
+    let size: CGFloat
+    let room: CGSize
+
+    var body: some View {
+        let lyrics = PadPlayer.lyricsOnDisc(model.discFace, pad: pad)
+        let pull = ui.pull
+        // Tall lyrics start at the side of the screen, where larger ones would be cut and would slide sideways as they
+        // settle, so they only come down.
+        let grow = tall ? 0 : HigherPlane.grow
+        ZStack {
+            if lyrics || (pull.held && pull.peeks) {
+                LyricsDisc(ui: ui, room: room, tall: tall)
+                    .modifier(PeekFocus(stage: lyrics ? .open : pull.armed ? .firm : .faint, size: size, still: reduceMotion))
+                    // The DiscFlip around the disc drops the animations of every change that comes from outside, so the
+                    // step at the threshold and the spring back are animated here, each by the change that starts it.
+                    .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.25, bounce: 0.15), value: pull.armed)
+                    .modifier(PeekPlane(lift: lyrics ? 0 : pull.lift, opacity: lyrics ? 1 : pull.toThreshold, size: size,
+                                        grow: grow, still: reduceMotion))
+                    .animation(LyricsPull.back, value: pull.releases)
+                    .allowsHitTesting(lyrics)
+                    .accessibilityHidden(!lyrics)
+                    .transition(.modifier(active: HigherPlane(lift: 1, size: size, grow: grow), identity: HigherPlane(lift: 0, size: size, grow: grow)))
+            }
+        }
+        .frame(width: room.width, height: room.height)
+        .animation(.spring(duration: 0.45, bounce: 0), value: model.discFace)
+    }
+}
+
+extension View {
+    /// The pinch that opens and closes the full screen lyrics.
+    func lyricsPinch(ui: PlayerUI, enabled: Bool) -> some View {
+        simultaneousGesture(
             MagnifyGesture(minimumScaleDelta: 0.04)
                 .onChanged { ui.pinchChanged($0.magnification) }
                 .onEnded { ui.pinchEnded($0.magnification, velocity: $0.velocity) },
-            isEnabled: lyrics
+            isEnabled: enabled
         )
-        .modifier(DiscTracks(ui: ui, size: size))
-        .scratchHole(round: model.discFace == .record)
     }
 }
 
@@ -87,6 +122,7 @@ private struct HigherPlane: ViewModifier {
     /// 0 on the disc, 1 up and away.
     let lift: CGFloat
     let size: CGFloat
+    var grow = Self.grow
 
     /// How much larger the lyrics are, and how far above the disc they are, against its size, up and away.
     static let grow: CGFloat = 0.45
@@ -94,7 +130,7 @@ private struct HigherPlane: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .scaleEffect(1 + Self.grow * lift)
+            .scaleEffect(1 + grow * lift)
             .blur(radius: 16 * lift)
             .offset(y: -size * Self.rise * lift)
             .opacity(1 - lift)
@@ -108,11 +144,12 @@ private struct PeekPlane: ViewModifier {
     let lift: CGFloat
     let opacity: Double
     let size: CGFloat
+    let grow: CGFloat
     let still: Bool
 
     func body(content: Content) -> some View {
         content
-            .scaleEffect(still ? 1 : 1 + HigherPlane.grow * lift)
+            .scaleEffect(still ? 1 : 1 + grow * lift)
             .offset(y: still ? 0 : -size * HigherPlane.rise * lift)
             .opacity(opacity)
     }

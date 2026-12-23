@@ -125,9 +125,10 @@ final class PadLayoutTests: XCTestCase {
         XCTAssertLessThan(timing.frame.maxX, element("rail").frame.maxX)
         XCTAssertGreaterThanOrEqual(timing.frame.minY, element("railLyricsButton").frame.maxY)
         // A press wakes it, and it rests again a few seconds later.
+        let resting = timing.frame.height
         element("lyricsLater").tap()
-        waitFor({ timing.label == "Reset lyrics timing" }, "a press wakes the timing")
-        XCTAssertTrue(poll(9) { timing.label == "Lyrics timing" }, "the timing rests after a few seconds")
+        waitFor({ timing.frame.height > resting * 1.1 }, "a press wakes the timing")
+        XCTAssertTrue(poll(9) { timing.frame.height < resting * 1.05 }, "the timing rests after a few seconds")
         element("railAlbums").tap()
         XCTAssertTrue(element("rail-flow").appears(within: 4))
     }

@@ -46,7 +46,7 @@ struct TopRow: View {
                 let busy = model.player.activity != nil
                 // The full screen lyrics hide the record and what is under it, so the title moves up here.
                 let shown = model.settings.songTitle == .top || full || singing
-                TopRowMiddle(ui: ui, titled: shown, busy: busy, timing: !singing || full)
+                TopRowMiddle(ui: ui, titled: shown, busy: busy, timing: !tallLyrics || full)
                 ActivityPill()
             }
             .frame(maxWidth: .infinity)

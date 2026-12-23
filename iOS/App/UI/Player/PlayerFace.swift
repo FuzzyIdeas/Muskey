@@ -9,6 +9,8 @@ struct PlayerFace: View {
     @State private var ui = PlayerUI()
     /// Room that the closed dock takes at the bottom, which the record stays above.
     @State private var dockRoom: CGFloat = 230
+    /// `dockRoom` was read from the dock.
+    @State private var dockRead = false
     /// Sideways, the room that the card of Tempo and Instruments takes under the lyrics, which their band stays above.
     @State private var toolsRoom: CGFloat = 280
     @Environment(\.horizontalSizeClass) private var horizontal
@@ -163,7 +165,12 @@ struct PlayerFace: View {
                         proxy.frame(in: .named("face")).minY
                     } action: { top in
                         // The open dock that a wide window keeps open is part of the layout, and the stage sits above it.
-                        if ui.dock < 0.01 || pinned { dockRoom = max(0, size.height - top) }
+                        guard ui.dock < 0.01 || pinned else { return }
+                        let room = max(0, size.height - top)
+                        // The dock gets lower for tall lyrics, and the disc glides to its new place with it. The first
+                        // room is set without a glide.
+                        withAnimation(dockRead && pad == nil ? .spring(duration: 0.45, bounce: 0) : nil) { dockRoom = room }
+                        dockRead = true
                     }
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .ignoresSafeArea(edges: .bottom)
@@ -213,6 +220,8 @@ struct Stage: View {
     /// The largest disc, in the column between the cards of a window held sideways (`PadCentreFace`).
     var size: CGFloat?
     @Environment(\.tallLyrics) private var tallLyrics
+    /// The height of the title and the key row under the disc, which they leave there while tall lyrics hide them.
+    @State private var underHeight: CGFloat?
 
     var body: some View {
         GeometryReader { space in
@@ -226,32 +235,52 @@ struct Stage: View {
             // The lyrics take all the height over their row of controls, and come closer to the sides than the disc.
             let tall = tallLyrics ? CGSize(width: fullWidth - 8, height: max(disc, space.size.height - LyricsControls.room - 6)) : nil
             let singing = lyrics && tall != nil
-            RaisedCenter {
-                VStack(spacing: singing ? 6 : 10) {
-                    Disc(ui: ui, size: disc, tall: tall)
-                    // The title and the key row streak too while the lyrics zoom to the full screen.
-                    if below, !singing {
-                        SongTitle(ui: ui, place: .below)
-                            .lyricsZoomBlur()
-                            .padding(.top, 8)
+            ZStack(alignment: .top) {
+                // The disc keeps its place under tall lyrics, so the record and the ring only go down and come back up.
+                RaisedCenter {
+                    VStack(spacing: 10) {
+                        Disc(ui: ui, size: disc)
+                        // Under tall lyrics only the height of the title and the key row stays.
+                        ZStack(alignment: .top) {
+                            if singing { Color.clear.frame(height: underHeight ?? PadPlayer.under(below: below) - 10) }
+                            if !singing {
+                                VStack(spacing: 10) {
+                                    // The title and the key row streak too while the lyrics zoom to the full screen.
+                                    if below {
+                                        SongTitle(ui: ui, place: .below)
+                                            .lyricsZoomBlur()
+                                            .padding(.top, 8)
+                                    }
+                                    // The same row on both faces, so Key down, the key and Key up stay in place when
+                                    // the face turns. Under the record it spreads no wider than an iPhone's, since only
+                                    // its middle three buttons show there.
+                                    KeyStepRow(ui: ui, singing: lyrics)
+                                        .frame(width: min(fullWidth - 32, max(disc, 336), lyrics ? .infinity : 340))
+                                        .lyricsZoomBlur()
+                                }
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { underHeight = $0 }
+                                .transition(.opacity)
+                            }
+                        }
                     }
-                    if singing {
-                        LyricsControls(ui: ui)
-                            .frame(width: fullWidth - 24)
-                            .lyricsZoomBlur()
-                            .transition(.opacity)
-                    } else {
-                        // The same row on both faces, so Key down, the key and Key up stay in place when the face
-                        // turns. Under the record it spreads no wider than an iPhone's, since only its middle three
-                        // buttons show there.
-                        KeyStepRow(ui: ui, singing: lyrics)
-                            .frame(width: min(fullWidth - 32, max(disc, 336), lyrics ? .infinity : 340))
-                            .lyricsZoomBlur()
-                            .transition(.opacity)
-                    }
+                    .animation(.spring(duration: 0.26, bounce: 0), value: model.discFace)
                 }
-                .animation(.spring(duration: 0.26, bounce: 0), value: model.discFace)
+                if let tall {
+                    VStack(spacing: 6) {
+                        LyricsPlane(ui: ui, size: disc, room: tall)
+                            .lyricsPinch(ui: ui, enabled: singing)
+                        if singing {
+                            LyricsControls(ui: ui)
+                                .frame(width: fullWidth - 24)
+                                .lyricsZoomBlur()
+                                .transition(.opacity)
+                        }
+                    }
+                    .animation(.spring(duration: 0.26, bounce: 0), value: model.discFace)
+                }
             }
+            // The lyrics are wider than this room, which would push the disc aside in a stack that grew with them.
+            .frame(width: space.size.width, height: space.size.height, alignment: .top)
         }
         // Clear of the bands along the sides, where a swipe turns the page.
         .padding(.horizontal, -8)

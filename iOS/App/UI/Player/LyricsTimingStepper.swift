@@ -1,11 +1,10 @@
 import SwiftUI
 
 /// The timing of the lyrics, in the middle of the top row while they show: − and + move the lines a quarter of a second
-/// for each press and keep moving them while held, and a tap on the value between them puts the lines back.
+/// for each press and keep moving them while held, and a double tap on the value between them puts the lines back.
 ///
 /// It is small and faint until a press wakes it, and for a few seconds after the last one. A press on − or + moves the
-/// lines at once either way, but the first tap on the value only wakes it: a reset reaches every device, so it takes a
-/// tap on a value that shows its reset arrow.
+/// lines at once either way.
 struct LyricsTimingStepper: View {
     @Environment(AppModel.self) private var model
     /// After each press, for a row that hides the control once the presses rest.
@@ -37,15 +36,10 @@ struct LyricsTimingStepper: View {
         HStack(spacing: 0) {
             step("minus", label: "Earlier", by: -LyricsShift.step)
                 .accessibilityIdentifier("lyricsEarlier")
-            Button {
-                if awake, shift != 0 {
-                    Haptics.tap()
-                    model.setLyricsShift(0)
-                }
-                wake()
-            } label: {
+            Group {
                 if cell {
-                    LyricsCellValue(name: Text("Timing")) { value.font(Theme.font(15, .bold)) }
+                    // Wide enough for "−12.25 s", so the value is never cut.
+                    LyricsCellValue(name: Text("Timing"), width: 66) { value.font(Theme.font(15, .bold)) }
                 } else {
                     VStack(spacing: 0) {
                         Text("Lyrics timing")
@@ -59,9 +53,12 @@ struct LyricsTimingStepper: View {
                     .contentShape(Rectangle())
                 }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(awake && shift != 0 ? "Reset lyrics timing" : "Lyrics timing")
+            .onTapGesture(count: 2) { reset() }
+            .simultaneousGesture(TapGesture().onEnded { wake() })
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Lyrics timing")
             .accessibilityValue(LyricsShift.label(shift))
+            .accessibilityAction(named: "Reset lyrics timing") { reset() }
             .accessibilityIdentifier("lyricsTiming")
             step("plus", label: "Later", by: LyricsShift.step)
                 .accessibilityIdentifier("lyricsLater")
@@ -89,13 +86,17 @@ struct LyricsTimingStepper: View {
     }
 
     private var value: some View {
-        HStack(spacing: 3) {
-            Text(LyricsShift.label(shift))
-                .monospacedDigit()
-                .contentTransition(.numericText(value: shift))
-            if awake, shift != 0 { Image(systemName: "arrow.counterclockwise").font(.system(size: 8.5, weight: .heavy)).foregroundStyle(Theme.muted) }
-        }
-        .foregroundStyle(Theme.ink)
+        Text(LyricsShift.label(shift))
+            .monospacedDigit()
+            .contentTransition(.numericText(value: shift))
+            .foregroundStyle(Theme.ink)
+    }
+
+    private func reset() {
+        guard shift != 0 else { return }
+        Haptics.tap()
+        model.setLyricsShift(0)
+        wake()
     }
 
     private func wake() {

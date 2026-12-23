@@ -6,7 +6,8 @@ extension EnvironmentValues {
     @Entry var tallLyrics = false
 }
 
-/// The row under the lyrics: the capo, the key and the timing of the lines, each a value between − and +. The key is in
+/// The row under the lyrics: the capo, the key and the timing of the lines, each a value between − and +, which a
+/// double tap on the value sets back. The key is in
 /// the middle, where the key row under the record has it. A chevron over the key points the way out: a tap on it, or a
 /// swipe up that starts anywhere on the row, brings the record back, since a swipe on the lines scrolls them.
 struct LyricsControls: View {
@@ -97,6 +98,7 @@ extension AppModel {
 struct LyricsCellValue<Value: View>: View {
     let name: Text
     var color: Color = Theme.muted
+    var width: CGFloat = 52
     @ViewBuilder let value: Value
 
     var body: some View {
@@ -109,7 +111,7 @@ struct LyricsCellValue<Value: View>: View {
         }
         .lineLimit(1)
         .minimumScaleFactor(0.7)
-        .frame(width: 52, height: LyricsControls.height)
+        .frame(width: width, height: LyricsControls.height)
         .contentShape(Rectangle())
     }
 }
@@ -123,7 +125,7 @@ struct LyricsCellGlyph: View {
         Image(systemName: systemImage)
             .font(.system(size: 15, weight: .bold))
             .foregroundStyle(Theme.ink.opacity(enabled ? 0.85 : 0.3))
-            .frame(minWidth: 30, idealWidth: 38, maxWidth: 38)
+            .frame(minWidth: 24, idealWidth: 38, maxWidth: 38)
             .frame(height: LyricsControls.height)
             .contentShape(Rectangle())
     }
@@ -141,12 +143,18 @@ private struct CapoCell: View {
             step("minus", label: "Capo down", identifier: "lyricsCapoDown", by: -1)
                 .disabled(!enabled || capo == 0)
             LyricsCellValue(name: Text("Capo")) {
-                Text(capo == 0 ? "None" : "\(capo)")
+                Text("\(capo)")
                     .font(Theme.font(15, .bold))
                     .foregroundStyle(Theme.ink)
                     .contentTransition(.numericText(value: Double(capo)))
             }
+            .onTapGesture(count: 2) {
+                guard enabled, capo != 0 else { return }
+                Haptics.tap()
+                chords.capo = 0
+            }
             .accessibilityElement(children: .ignore)
+            .accessibilityAction(named: "Reset capo") { if enabled { chords.capo = 0 } }
             .accessibilityLabel(capo == 0 ? "No capo" : "Capo \(capo)")
             .accessibilityIdentifier("lyricsCapo")
             step("plus", label: "Capo up", identifier: "lyricsCapoUp", by: 1)

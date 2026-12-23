@@ -14,6 +14,7 @@ struct Dock: View {
     @State private var drag: HandleDrag?
     /// A wide window with room for the open sheet keeps it open, without the handle (PadPlayer).
     @Environment(\.padPlayer) private var padPlayer
+    @Environment(\.tallLyrics) private var tallLyrics
 
     private struct HandleDrag {
         var startOpen: CGFloat
@@ -65,6 +66,8 @@ struct Dock: View {
         }
         .padding(.horizontal, 10 * floating)
         .padding(.bottom, (14 + safeBottom * 0.6) * floating)
+        // The glass changes its height with the waveform in it, not ahead of it.
+        .animation(.spring(duration: 0.45, bounce: 0), value: tallLyrics && model.discFace == .lyrics)
     }
 
     private var handle: some View {

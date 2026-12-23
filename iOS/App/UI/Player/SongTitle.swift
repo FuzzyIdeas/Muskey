@@ -10,6 +10,7 @@ struct SongTitle: View {
     @Environment(AppModel.self) private var model
     /// In a wide window the lyrics show beside the record, which keeps its title at full size.
     @Environment(\.padPlayer) private var pad
+    @Environment(\.tallLyrics) private var tallLyrics
     let ui: PlayerUI
     let place: SongTitlePlace
     @ScaledMetric(relativeTo: .title) private var largeSize: CGFloat = 26
@@ -58,7 +59,7 @@ struct SongTitle: View {
 
     private func names(title: String, artist: String?) -> some View {
         let large = place == .below
-        let lyrics = large && PadPlayer.lyricsOnDisc(model.discFace, pad: pad)
+        let lyrics = large && PadPlayer.lyricsOnDisc(model.discFace, pad: pad) && !tallLyrics
         return SongNames(title: title, artist: artist,
                          titleFont: Theme.font(lyrics ? lyricsSize : large ? largeSize : barSize, large ? .heavy : .bold),
                          artistFont: Theme.font(lyrics ? lyricsArtist : large ? largeArtist : barArtist, large ? .semibold : .medium),
