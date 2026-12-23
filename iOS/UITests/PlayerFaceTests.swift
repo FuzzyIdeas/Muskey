@@ -153,6 +153,8 @@ final class PlayerRecordTests: PlayerFaceTestCase {
         let line = element("lyric-3").coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
         line.press(forDuration: 0.9, thenDragTo: line.withOffset(CGVector(dx: 0, dy: 90)), withVelocity: .slow, thenHoldForDuration: 0.1)
         XCTAssertEqual(value.value as? String, "0 s")
+        // The next line has just begun, so the lines don't scroll away under the finger as it comes down.
+        waitFor { self.element("lyric-4").isSelected }
         let before = elapsed()
         // This line is a few seconds away, so the timing can't come out as 0.
         element("lyric-6").coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 1.2)

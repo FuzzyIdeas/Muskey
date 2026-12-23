@@ -121,7 +121,7 @@ final class AppSettings {
     /// The format of the files that Share writes and of the album's tracks that Save writes, kept for both sheets.
     var sessionFormat: SessionFormat { didSet { save("sessionFormat", sessionFormat.stored) } }
 
-    private let defaults: UserDefaults
+    @ObservationIgnored let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults

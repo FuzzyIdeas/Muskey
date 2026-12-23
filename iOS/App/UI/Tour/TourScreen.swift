@@ -410,7 +410,9 @@ struct TourCardText {
                          hint: TourHintText(text: "Slide up and down to adjust instrument volume", symbol: "arrow.up.and.down"),
                          oneLine: true)
         case .lyrics:
-            TourCardText(title: "Lyrics", line: "")
+            TourCardText(title: "Lyrics", line: "",
+                         hint: TourHintText(text: "Double tap the capo, key or timing to reset it", symbol: "arrow.counterclockwise"),
+                         oneLine: true)
         case .gestures: TourCardText(title: "Gestures", line: "")
         case .albums:
             TourCardText(title: "Albums", line: "Thumb through your albums and tap one to play it",

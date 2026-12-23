@@ -65,6 +65,8 @@ final class PlayerUI {
     @ObservationIgnored private var flights = 0
     /// The lyrics fill the room of the disc in a rectangle, without the ring, after a pinch out on the lyrics face.
     var lyricsFull = false
+    /// How many times a finger held a line of the lyrics until it was sung, which the tour ticks.
+    var linesTimed = 0
     /// The scale that a pinch shows on the lyrics while it lasts, already held within its limits: above 1 the lyrics on
     /// the disc grow towards the full screen, below 1 the full screen lyrics shrink back towards the disc. Both grow
     /// around the line in the middle, as the zoom between them does (LyricsZoom).

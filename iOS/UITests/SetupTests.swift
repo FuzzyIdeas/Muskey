@@ -315,7 +315,8 @@ final class SetupTests: SongsFaceTestCase {
         launchTour(["--setup-page=lyrics"])
         XCTAssertTrue(poll(3) { self.title == "Lyrics" })
         let page = app.descendants(matching: .any)["tour-page-lyrics"]
-        let done = { (row: String) in self.app.descendants(matching: .any)["tour-lyrics.\(row)"].value as? String == "Done" }
+        // Only the newest row shows, so a row that came in says that the gesture before it counted.
+        let row = { (name: String) in self.app.descendants(matching: .any)["tour-lyrics.\(name)"] }
         let record = page.descendants(matching: .any)["record"]
         XCTAssertTrue(record.appears(within: 4))
         // A drag while the card still moves in can start off the record.
@@ -324,27 +325,33 @@ final class SetupTests: SongsFaceTestCase {
         let middle = record.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         middle.press(forDuration: 0.01, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: 180)), withVelocity: .fast,
                      thenHoldForDuration: 0.05)
-        XCTAssertTrue(poll(3) { done("show") }, "the slide down didn't show the lyrics")
+        XCTAssertTrue(poll(3) { row("timing").exists && !row("show").exists }, "the slide down didn't show the lyrics")
         let lyrics = page.descendants(matching: .any)["lyrics"]
         XCTAssertTrue(lyrics.appears(within: 3))
+        // The player's row under the lyrics.
+        let timing = page.descendants(matching: .any)["lyricsTiming"]
+        XCTAssertTrue(timing.appears(within: 3))
+        XCTAssertTrue(page.descendants(matching: .any)["lyricsCapo"].exists)
+        shot("tour-lyrics")
+        page.descendants(matching: .any)["lyric-2"].coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 1.2)
+        XCTAssertTrue(poll(3) { row("full").exists }, "a finger held on a line didn't set the timing")
+        XCTAssertNotEqual(timing.value as? String, "0 s")
+        timing.doubleTap()
+        XCTAssertTrue(poll(3) { timing.value as? String == "0 s" }, "the double tap didn't put the timing back")
         lyrics.pinch(withScale: 2.2, velocity: 2)
         let full = page.descendants(matching: .any)["lyricsFull"]
         XCTAssertTrue(full.appears(within: 3), "the pinch open didn't open the full screen lyrics")
-        // While the full screen lyrics are open, the rows already done step aside and only the zoom out row shows.
-        let row = { (name: String) in self.app.descendants(matching: .any)["tour-lyrics.\(name)"] }
-        XCTAssertTrue(poll(3) { !row("show").exists && !row("full").exists && row("close").exists },
-                      "the rows done didn't step aside for the full screen lyrics")
+        XCTAssertTrue(poll(3) { row("close").exists })
         shot("tour-lyrics-full")
         full.pinch(withScale: 0.4, velocity: -2)
-        XCTAssertTrue(poll(3) { done("close") }, "the pinch closed didn't close the full screen lyrics")
-        XCTAssertTrue(done("full"), "the rows done didn't come back with the record")
-        XCTAssertFalse(done("hide"))
-        // Under the lyrics on the disc, where the player's slide up hides them.
+        XCTAssertTrue(poll(3) { row("hide").exists }, "the pinch closed didn't close the full screen lyrics")
+        XCTAssertNotEqual(row("hide").value as? String, "Done")
         _ = poll(2) { !full.exists }
-        let foot = lyrics.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: -10))
+        // On the row under the lyrics, where the player's slide up hides them.
+        let foot = timing.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         foot.press(forDuration: 0.01, thenDragTo: foot.withOffset(CGVector(dx: 0, dy: -150)), withVelocity: .fast,
                    thenHoldForDuration: 0.05)
-        XCTAssertTrue(poll(3) { done("hide") }, "the slide up didn't hide the lyrics")
+        XCTAssertTrue(poll(3) { row("hide").value as? String == "Done" }, "the slide up didn't hide the lyrics")
         shot("tour-lyrics-rows")
     }
 

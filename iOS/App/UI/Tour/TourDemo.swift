@@ -98,6 +98,8 @@ final class TourDemo {
                          memory: SongMemoryStore(url: folder.appending(path: "memory.json")),
                          voice: MyVoice(url: folder.appending(path: "voice.json")),
                          library: Library(transient: true))
+        // A scratch on the backdrop would play a random album, and the tour has one song.
+        model.settings.scratchToShuffle = false
         // The instruments' levels only move while the dock is open.
         model.dockOpen = true
 
@@ -187,6 +189,8 @@ final class TourDemo {
             if player.song?.id != song.id { await player.play(song, context: albumContext) }
             if player.stemsState == .none { placeStems() }
         }
+        // The lyrics were set before their song, which the timing of their lines belongs to.
+        model.refreshLyricsShift()
         if !player.isPlaying { player.togglePlay() }
         spin()
     }

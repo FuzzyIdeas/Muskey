@@ -95,7 +95,7 @@ struct LyricsContent: View {
                     .task(id: estimated ? nil : model.player.song?.id) {
                         guard !estimated else { return }
                         let song = model.player.song
-                        model.lyricsChords.follow(song, file: song.flatMap { model.fileOnPhone(of: $0) },
+                        model.lyricsChords.follow(song, file: song.flatMap { model.player.demoFiles[$0.id] ?? model.player.demoFile ?? model.fileOnPhone(of: $0) },
                                                   duration: model.player.duration > 0 ? model.player.duration : song?.duration ?? 0)
                         model.lyricsChords.refreshCapo()
                     }
@@ -282,7 +282,10 @@ private struct LyricsLines: View {
                 Haptics.flip()
                 // Not inside the recognizer's callback: SwiftUI redraws there as soon as a value is about to change, so
                 // the Timing control was drawn with the old one.
-                Task { @MainActor in model.setLyricsShift(shift) }
+                Task { @MainActor in
+                    model.setLyricsShift(shift)
+                    ui.linesTimed += 1
+                }
             case .cancelled:
                 if held == index { release(anchor: anchor) }
             }

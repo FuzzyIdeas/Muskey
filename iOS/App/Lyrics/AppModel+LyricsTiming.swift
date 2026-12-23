@@ -3,18 +3,22 @@ import Foundation
 /// The timing of the lyrics, shared through the tags of the song's file: a song on this device gets it in its own file,
 /// which a sync carries, and the Mac writes it into the file of a song that it lists.
 extension AppModel {
+    /// Where the timings are kept. The tour's song has settings of its own, which end with the tour, so a timing set there
+    /// never reaches the same song in the library.
+    var timingStore: UserDefaults { library.transient ? settings.defaults : .standard }
+
     /// Moves the lines of the lyrics that show, and shares the shift once the presses rest.
     func setLyricsShift(_ shift: Double) {
         guard let song = player.song, let mark = lyricsMark else { return }
         let timing = LyricsTiming(shift: LyricsShift.clamped(shift), mark: mark)
-        LyricsShift.keep(timing, for: song.memoryKey, pending: !song.isStream)
+        LyricsShift.keep(timing, for: song.memoryKey, pending: !song.isStream, in: timingStore)
         refreshLyricsShift()
         shareLyricsTiming(of: song, after: .seconds(1.5))
     }
 
     /// The timing for lyrics with this mark: the newer of the one kept here and the one in the song's tags.
     func timing(of song: Song, mark: String) -> LyricsTiming? {
-        LyricsTiming.newest(LyricsShift.kept(for: song.memoryKey), LyricsTiming(text: (library.song(id: song.id) ?? song).lyricsTiming), mark: mark)
+        LyricsTiming.newest(LyricsShift.kept(for: song.memoryKey, in: timingStore), LyricsTiming(text: (library.song(id: song.id) ?? song).lyricsTiming), mark: mark)
     }
 
     /// Writes a timing that the song's file doesn't have yet. One that the Mac couldn't take stays pending, and is
