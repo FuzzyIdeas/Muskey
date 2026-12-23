@@ -46,8 +46,9 @@ enum LyricsShift {
         defaults.dictionary(forKey: storeKey)?[song] as? [String: Any]
     }
 
+    /// A line held until it is sung sets the timing to a twentieth of a second, finer than a press.
     static func clamped(_ shift: Double) -> Double {
-        max(-limit, min(limit, (shift / step).rounded() * step))
+        max(-limit, min(limit, (shift * 20).rounded() / 20))
     }
 
     static func moved(_ lines: [LyricLine], by seconds: Double) -> [LyricLine] {

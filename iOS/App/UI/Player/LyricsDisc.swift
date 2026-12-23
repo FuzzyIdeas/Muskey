@@ -224,6 +224,10 @@ private struct LyricsLines: View {
     /// The line at the height of the current line while a finger has the lines, which is drawn sharp.
     @State private var browsed: Int?
     @State private var resume: Task<Void, Never>?
+    /// The line that a finger holds until it is sung, which sets the timing of the lyrics as the finger lifts.
+    @State private var held: Int?
+    /// When a hold last began or ended: the lift of its finger isn't a tap on the line.
+    @State private var heldAt = Date.distantPast
     /// The line that the lyrics open on.
     private let start: Int
 
@@ -248,6 +252,54 @@ private struct LyricsLines: View {
         guard !chords.isEmpty else { return [] }
         let start = lines[index].time, end = next(after: index)
         return chords.filter { $0.time >= start - 0.3 && $0.time < end - 0.3 }
+    }
+
+    /// The timing that puts the line at `index` where the song is now.
+    private func timing(for index: Int) -> Double {
+        let shift = model.lyricsTiming?.shift ?? 0
+        return LyricsShift.clamped(shift + model.player.engine.currentTime - lines[index].time)
+    }
+
+    /// A finger that stays on a line while the song plays holds it, and lets it go as the line is sung, which moves all
+    /// the lines so that this one starts there. A finger that slides away first changes nothing.
+    private func hold(_ index: Int, anchor: UnitPoint) -> LineHold {
+        LineHold { phase in
+            switch phase {
+            case .began:
+                guard model.player.isPlaying, model.lyricsMark != nil, lines.indices.contains(index) else { return }
+                held = index
+                heldAt = .now
+                following = false
+                browsed = index
+                resume?.cancel()
+                Haptics.flip()
+            case let .moved(distance):
+                if held == index, distance > Self.holdSlip { release(anchor: anchor) }
+            case .lifted:
+                guard held == index else { return }
+                let shift = timing(for: index)
+                release(anchor: anchor, line: index)
+                Haptics.flip()
+                // Not inside the recognizer's callback: SwiftUI redraws there as soon as a value is about to change, so
+                // the Timing control was drawn with the old one.
+                Task { @MainActor in model.setLyricsShift(shift) }
+            case .cancelled:
+                if held == index { release(anchor: anchor) }
+            }
+        }
+    }
+
+    /// How far a finger that holds a line slides before it lets the line go without a change.
+    private static var holdSlip: CGFloat { 48 }
+
+    private func release(anchor: UnitPoint, line: Int? = nil) {
+        held = nil
+        heldAt = .now
+        following = true
+        browsed = nil
+        withAnimation(.spring(duration: 0.55, bounce: 0.1)) {
+            position.scrollTo(id: line ?? model.currentLyric.index ?? 0, anchor: anchor)
+        }
     }
 
     private func next(after index: Int) -> Double {
@@ -292,7 +344,20 @@ private struct LyricsLines: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(LyricLineStyle(inset: max(0, margin - 10), lit: tapped == i))
+                    .buttonStyle(LyricLineStyle(inset: max(0, margin - 10), lit: tapped == i || held == i))
+                    .overlay(alignment: .topTrailing) {
+                        if held == i {
+                            HeldTiming { timing(for: i) }
+                                .padding(.trailing, max(10, margin))
+                                // Clear of the finger on the line.
+                                .offset(y: -30)
+                                .transition(.opacity)
+                        }
+                    }
+                    .opacity(held == nil || held == i ? 1 : 0.35)
+                    .animation(.smooth(duration: 0.2), value: held)
+                    .gesture(hold(i, anchor: anchor))
+                    .zIndex(held == i ? 1 : 0)
                     // The whole row moves with its line, the fill of a tap too, so the room that the line leaves free
                     // beside the ring plays or pauses as the rest of the band does.
                     .modifier(CurveIndent(curve: curve))
@@ -324,6 +389,7 @@ private struct LyricsLines: View {
         }
         .scrollPosition($position, anchor: anchor)
         .scrollIndicators(.hidden)
+        .scrollDisabled(held != nil)
         .onScrollPhaseChange { _, phase in
             switch phase {
             case .interacting, .decelerating:
@@ -334,7 +400,7 @@ private struct LyricsLines: View {
                 }
                 resume?.cancel()
             case .idle:
-                guard !following else { return }
+                guard !following, held == nil else { return }
                 resume?.cancel()
                 resume = Task { @MainActor in
                     try? await Task.sleep(for: Self.browseTime)
@@ -385,7 +451,7 @@ private struct LyricsLines: View {
     /// Plays the song from a second before the line starts (never before the start of the song), so the music leads
     /// into the line, and lights the line for a moment. A finger that swiped and lifted over a line plays nothing.
     private func play(from i: Int) {
-        guard !ui.lyricsJustDragged else { return }
+        guard !ui.lyricsJustDragged, held == nil, Date.now.timeIntervalSince(heldAt) > 0.4 else { return }
         resume?.cancel()
         following = true
         browsed = nil
@@ -407,6 +473,67 @@ private struct LyricsLines: View {
         withAnimation(.spring(duration: 0.55, bounce: 0.1)) {
             position.scrollTo(id: model.currentLyric.index ?? 0, anchor: anchor)
         }
+    }
+}
+
+/// A finger that stays on a line. The system's recognizer gives way to a scroll that starts first, which a long press
+/// followed by a drag in SwiftUI doesn't.
+private struct LineHold: UIGestureRecognizerRepresentable {
+    enum Phase { case began, moved(CGFloat), lifted, cancelled }
+    let changed: (Phase) -> Void
+
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var start = CGPoint.zero
+
+        /// The line's button has the touch from the start and would keep the hold from beginning. A scroll still ends it.
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            !(other is UIPanGestureRecognizer)
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let press = UILongPressGestureRecognizer()
+        press.minimumPressDuration = 0.4
+        press.delegate = context.coordinator
+        return press
+    }
+
+    func handleUIGestureRecognizerAction(_ press: UILongPressGestureRecognizer, context: Context) {
+        let point = press.location(in: nil)
+        switch press.state {
+        case .began:
+            context.coordinator.start = point
+            changed(.began)
+        case .changed:
+            changed(.moved(hypot(point.x - context.coordinator.start.x, point.y - context.coordinator.start.y)))
+        case .ended: changed(.lifted)
+        case .cancelled, .failed: changed(.cancelled)
+        default: break
+        }
+    }
+}
+
+/// The timing that a lift would set now, over the line that a finger holds.
+private struct HeldTiming: View {
+    let timing: () -> Double
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.05)) { _ in
+            HStack(spacing: 6) {
+                Text("Timing").foregroundStyle(Theme.muted)
+                Text(LyricsShift.label(timing())).monospacedDigit().foregroundStyle(Theme.ink)
+            }
+            .font(Theme.font(13, .bold))
+            .fixedSize()
+            .padding(.horizontal, 11)
+            .frame(height: 28)
+            .background(.regularMaterial, in: .capsule)
+        }
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("lyricsHeldTiming")
     }
 }
 

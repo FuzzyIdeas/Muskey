@@ -119,7 +119,7 @@ final class PlayerRecordTests: PlayerFaceTestCase {
         XCTAssertTrue(element("title").label.contains("Paper Lanterns"))
     }
 
-    /// The timing of the lyrics is in the row under them: + and − move the lines, a tap on the value puts them back, and
+    /// The timing of the lyrics is in the row under them: + and − move the lines, a double tap on the value puts them back, and
     /// the record takes the control away.
     func testTimingUnderTheLyricsMovesTheLines() {
         launch()
@@ -129,9 +129,7 @@ final class PlayerRecordTests: PlayerFaceTestCase {
         let value = element("lyricsTiming")
         waitFor { value.takesTouch }
         if (value.value as? String) != "0 s" {
-            // The first tap wakes it.
-            value.tap()
-            value.tap()
+            value.doubleTap()
         }
         waitFor { (value.value as? String) == "0 s" }
         element("lyricsLater").tap()
@@ -139,10 +137,31 @@ final class PlayerRecordTests: PlayerFaceTestCase {
         waitFor { (value.value as? String) == "+0.5 s" }
         element("lyricsEarlier").tap()
         waitFor { (value.value as? String) == "+0.25 s" }
-        value.tap()
+        value.doubleTap()
         waitFor { (value.value as? String) == "0 s" }
         element("lyrics").swipeRight()
         waitFor { !value.exists }
+    }
+
+    /// A line held while the song plays starts where the finger lifts, and the lift plays nothing. A finger that slides
+    /// away changes nothing.
+    func testHoldOnALineSetsTheTiming() {
+        launch("--scenario=lyrics", "--long-lyrics", "--seek=20", "--lyrics-timing=0")
+        let value = element("lyricsTiming")
+        XCTAssertTrue(element("lyric-3").appears(within: 4))
+        waitFor { value.takesTouch }
+        let line = element("lyric-3").coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        line.press(forDuration: 0.9, thenDragTo: line.withOffset(CGVector(dx: 0, dy: 90)), withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertEqual(value.value as? String, "0 s")
+        let before = elapsed()
+        // This line is a few seconds away, so the timing can't come out as 0.
+        element("lyric-6").coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 1.2)
+        waitFor { (value.value as? String)?.hasPrefix("−") == true }
+        XCTAssertGreaterThanOrEqual(elapsed(), before + 1, "the lift played from the line")
+        // The held line is the one that is sung.
+        waitFor { self.element("lyric-6").isSelected }
+        value.doubleTap()
+        waitFor { (value.value as? String) == "0 s" }
     }
 
     /// Over the full screen lyrics, a clock beside the title opens the timing in its place, and the title comes back once the
@@ -381,7 +400,11 @@ final class PlayerLyricsTests: PlayerFaceTestCase {
         XCTAssertFalse(element("lyricsCapoUp").isEnabled)
         pill.tap()
         waitFor { self.value("lyricsChords") == "On" }
+        element("lyricsCapoUp").tap()
+        waitFor { self.element("lyricsCapo").label == "Capo 2" }
         element("lyricsCapoDown").tap()
+        waitFor { self.element("lyricsCapo").label == "Capo 1" }
+        element("lyricsCapo").doubleTap()
         waitFor { self.element("lyricsCapo").label == "No capo" }
     }
 
