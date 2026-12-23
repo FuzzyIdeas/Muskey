@@ -221,3 +221,32 @@ enum FileClone {
         return atoms
     }
 }
+
+/// When a file came to the path where a listing finds it, at the latest. Moving a folder changes the folder's own date
+/// and none of the files inside, so the folders on the way count too: whichever changed last. It tells a file that was
+/// put back after a removal from one that the removal is about.
+struct FileArrivals {
+    let now: Double
+    private var folders: [String: Double] = [:]
+
+    init(now: Double) { self.now = now }
+
+    /// `depth` is how many folders lie between the listed folder and the file.
+    mutating func latest(_ url: URL, changed: Double?, depth: Int) -> Double {
+        guard var latest = changed else { return now }
+        var folder = url.deletingLastPathComponent()
+        for _ in 0 ..< depth {
+            let date: Double
+            if let known = folders[folder.path] {
+                date = known
+            } else {
+                var info = stat()
+                date = lstat(folder.path, &info) == 0 ? Double(info.st_ctimespec.tv_sec) + Double(info.st_ctimespec.tv_nsec) / 1e9 : now
+                folders[folder.path] = date
+            }
+            latest = max(latest, date)
+            folder = folder.deletingLastPathComponent()
+        }
+        return min(latest, now)
+    }
+}

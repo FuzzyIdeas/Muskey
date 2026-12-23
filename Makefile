@@ -423,7 +423,7 @@ sync-test:
 	mkdir -p $(BUILD)
 	swiftc -O -target $(TARGET) Shared/Logging.swift Sources/ContentHash.swift Sources/FileClone.swift Sources/MusicFolderApps.swift Sources/WebSync.swift Scripts/websync-tests/main.swift -o $(BUILD)/websync-tests
 	$(BUILD)/websync-tests
-	swiftc -O -target $(TARGET) Shared/Logging.swift Sources/ContentHash.swift Sources/FileClone.swift Sources/MusicFolderApps.swift Sources/WebSync.swift iOS/App/Mac/FolderSync.swift Scripts/foldersync-tests/shim.swift Scripts/foldersync-tests/main.swift -o $(BUILD)/foldersync-tests
+	swiftc -O -target $(TARGET) Shared/Logging.swift Sources/ContentHash.swift Sources/FileClone.swift Sources/MusicFolderApps.swift Sources/WebSync.swift iOS/App/Mac/FolderSync.swift Scripts/foldersync-tests/shim.swift Scripts/foldersync-tests/library.swift Scripts/foldersync-tests/main.swift -o $(BUILD)/foldersync-tests
 	$(BUILD)/foldersync-tests
 
 # Checks the folders of the home folder that the iPhone app lists to pick the Synced folder, on a home folder made in a

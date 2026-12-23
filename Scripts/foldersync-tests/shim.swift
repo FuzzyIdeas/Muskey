@@ -12,5 +12,24 @@ enum MacWire {
         var held: [String]?
         var moves: [SyncMove]?
         var features: [String]?
+        var library: String?
+        var at: Double?
     }
+}
+
+/// As in the iPhone app's SyncActivity.swift.
+struct SyncProgress: Equatable, Sendable {
+    /// Files in the plan, and their bytes.
+    var total = 0
+    var bytesTotal: Int64 = 0
+    /// Files copied, moved or removed, and their bytes.
+    var done = 0
+    var bytesDone: Int64 = 0
+    /// Files whose copy, move or removal failed, and their bytes.
+    var failed = 0
+    var bytesFailed: Int64 = 0
+    /// Files started so far, the one that runs now included.
+    var started = 0
+    /// The bytes of the file that runs now, 0 between files.
+    var current: Int64 = 0
 }

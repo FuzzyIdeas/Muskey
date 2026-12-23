@@ -13,6 +13,9 @@ enum MacWire {
         var tailscale: String?
         var https: Bool
         var syncFolder: String?
+        /// The library that the Synced folder holds (`SyncListing.library`). Missing from older Macs, and until the Mac
+        /// listed its folder once.
+        var syncLibrary: String?
         /// Missing on Macs that can't separate songs for the iPhone.
         var compute: Compute?
         /// What kind of Mac it is (`MacKind`). Missing from older Macs.

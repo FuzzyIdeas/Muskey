@@ -718,6 +718,10 @@ final class MockMac: MacService {
     /// `--sync-stopped` stands for a sync that stopped before removing 120 files on the iPhone and 3 on the Mac.
     var syncStop: SyncStop? = ProcessInfo.processInfo.arguments.contains("--sync-stopped")
         ? SyncStop(onIPhone: (1 ... 120).map { "Album/\($0).m4a" }, onMac: ["One.m4a", "Two.m4a", "Three.m4a"]) : nil
+    var syncStopMac: String? { syncMac?.name }
+    var syncStandsIn: Bool { false }
+    /// `--one-library` stands for two Macs that keep one library in step.
+    func sharesLibrary(_ mac: MacInfo, with other: MacInfo) -> Bool { ProcessInfo.processInfo.arguments.contains("--one-library") }
     private(set) var syncAnswers: [Bool] = []
 
     func answerSyncStop(remove: Bool) async throws {

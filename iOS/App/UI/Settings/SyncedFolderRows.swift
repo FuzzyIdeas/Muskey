@@ -54,7 +54,9 @@ struct SyncedFolderRows: View {
                 switch sheet {
                 case .folders: browser
                 case let .replace(choice):
-                    SyncReplaceSheet(choice: choice) { source, backup in run(choice, from: source, backup: backup) }
+                    SyncReplaceSheet(choice: choice, merge: choice.folder == nil && model.mac?.syncMac != nil ? { merge(choice) } : nil) { source, backup in
+                        run(choice, from: source, backup: backup)
+                    }
                         .environment(model).environment(\.covers, model)
                 }
             }
@@ -103,19 +105,31 @@ struct SyncedFolderRows: View {
     }
 
     /// With mocks, `--synced-open=folders` opens the folders of the Mac and `--synced-open=replace` the question for the
-    /// Albums folder, for a screenshot without a UI test.
+    /// Albums folder and `--synced-open=merge` the one for another Mac, for a screenshot without a UI test.
     private func openForScreenshot() async {
         guard SongsTestProbe.enabled, let open = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--synced-open=") })?.dropFirst(14),
               let mac = model.mac?.syncMac
         else { return }
         try? await Task.sleep(for: .milliseconds(600))
         if open == "folders" { sheet = .folders }
+        if open == "merge", let other = model.mac?.macs.first(where: { $0.id != mac.id }) {
+            sheet = .replace(SyncChoice(mac: other, folder: nil, folderName: "Music"))
+        }
         if open == "replace" { sheet = .replace(SyncChoice(mac: mac, folder: "/Users/alex/Music/Albums", folderName: "Albums")) }
     }
 
     private func run(_ choice: SyncChoice, from source: SyncSource, backup: Bool) {
         Haptics.tap()
         model.mac?.replaceSync(with: choice.mac, folder: choice.folder, from: source, backup: backup)
+        sheet = nil
+        state.version += 1
+    }
+
+    /// Nothing is replaced: songs missing on either side are copied over. When both Macs turn out to hold one library, they
+    /// stand in for each other from then on.
+    private func merge(_ choice: SyncChoice) {
+        Haptics.tap()
+        model.mac?.setSyncMac(choice.mac)
         sheet = nil
         state.version += 1
     }
@@ -191,13 +205,16 @@ struct SyncedFolderRows: View {
         }
     }
 
-    /// Another Mac with a folder asks first. A Mac without a synced folder has nothing to replace, and None stops the
+    /// Another Mac with a folder asks first, unless both Macs hold the same library. A Mac without a synced folder has nothing to replace, and None stops the
     /// sync, so neither asks.
     private func pick(_ id: String, on mac: MacService) {
         Haptics.tick()
         guard id != mac.syncMac?.id else { return }
         if let info = mac.macs.first(where: { $0.id == id }) {
-            if let name = mac.syncFolderName(of: info), !name.isEmpty {
+            if let old = mac.syncMac, mac.sharesLibrary(info, with: old) {
+                // The same library on another Mac: nothing to replace.
+                mac.setSyncMac(info)
+            } else if let name = mac.syncFolderName(of: info), !name.isEmpty {
                 sheet = .replace(SyncChoice(mac: info, folder: nil, folderName: name))
             } else {
                 mac.setSyncMac(info)
@@ -440,7 +457,7 @@ struct SyncedFolderRows: View {
             LabeledContent("Files to delete") {
                 VStack(alignment: .trailing, spacing: 2) {
                     if !stop.onIPhone.isEmpty { Text("\(spacedCount(stop.onIPhone.count)) on \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")") }
-                    if !stop.onMac.isEmpty { Text("\(spacedCount(stop.onMac.count)) on \(model.mac?.syncMac?.name ?? "Mac")") }
+                    if !stop.onMac.isEmpty { Text("\(spacedCount(stop.onMac.count)) on \(model.mac?.syncStopMac ?? model.mac?.syncMac?.name ?? "Mac")") }
                 }
                 .monospacedDigit()
                 .foregroundStyle(Theme.muted)
@@ -480,12 +497,14 @@ struct SyncedFolderRows: View {
     }
 }
 
-/// Which side's files to keep after another folder or another Mac was picked: four choices and Cancel, under the size
+/// Which side's files to keep after another folder or another Mac was picked: Merge for another Mac, four Replace choices and Cancel, under the size
 /// of the Mac's folder and how long a copy of it takes. A sheet instead of a confirmation dialog, because the dialog cuts
 /// each choice to one line and drops the middle of it. The two choices that replace without a backup first are red,
 /// since files go to the Trash on the side they replace.
 private struct SyncReplaceSheet: View {
     let choice: SyncedFolderRows.SyncChoice
+    /// Merge, when another Mac was picked, or nil when only its folder changed.
+    let merge: (() -> Void)?
     let run: (SyncSource, Bool) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var height: CGFloat = 360
@@ -505,6 +524,9 @@ private struct SyncReplaceSheet: View {
                 .padding(.vertical, 4)
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .padding(.bottom, 6)
+            if let merge {
+                option("Merge this \(device)’s files with the contents of \(folder) on \(mac)", id: "merge", action: merge)
+            }
             option("Replace \(device) files with the contents of \(folder) on \(mac)", red: true, id: "replace-iphone") { run(.mac, false) }
             option("Replace \(folder)’s contents on \(mac) with the files from this \(device)", red: true, id: "replace-mac") { run(.iPhone, false) }
             option("Backup this \(device)’s files then replace with the contents of \(folder) on \(mac)", id: "backup-replace-iphone") { run(.mac, true) }

@@ -21,6 +21,9 @@ struct SyncEntry: Codable, Hashable, Sendable {
     /// M4A laid out otherwise; nil for other files, for an M4A that a listing didn't look at yet, and from older Macs.
     var prefix: Int64?
     var prefixHash: String?
+    /// When this content came to this path at the latest (`FileArrivals`), by the clock of its side. Missing from older
+    /// Macs.
+    var arrived: Double?
 
     /// An M4A with its prefix identity, read once: an entry of the last listing keeps it while the file stays the same.
     func withPrefix(_ url: URL) -> SyncEntry {
@@ -82,6 +85,11 @@ struct SyncTombstone: Codable, Hashable, Sendable {
     /// Seconds since 1970.
     var deleted: Double
     var hash: String?
+    /// The last time that the file was known to be there: the removal came after it, and at `deleted` at the latest.
+    /// Nil when nobody knows.
+    var seen: Double?
+    /// A Mac of the library knows of the removal, so the sync app between the Macs brings it to the others.
+    var told: Bool?
 }
 
 /// A file that was moved inside a synced folder after an edit of its tags, on the Mac or on the iPhone, with its hash
@@ -220,6 +228,137 @@ enum SyncPlanner {
         return actions
     }
 
+    // MARK: Several Macs with one library
+
+    /// What the last syncs with the other Macs of the library tell about a Mac that may be behind them.
+    struct Evidence {
+        /// The base of this Mac, with what the other Macs' syncs explain filled in, for `plan`.
+        var base: [String: String]
+        /// Paths that the sync leaves alone for a while: files that differ and that nothing explains, and files that another
+        /// Mac of the library removed or renamed, which the sync app between the Macs still has to bring here. The iPhone
+        /// never removes the latter itself, since they may be back on the other Mac by now.
+        var held: [String]
+        /// Files that came back after the removal that the base stands for. The base forgets them also when their copy fails,
+        /// or the next sync would take the removal for a new one.
+        var back: Set<String> = []
+    }
+
+    struct Times {
+        /// The end of the last sync with this Mac, by the iPhone's clock and by the Mac's.
+        var synced: Double?
+        var macSynced: Double?
+    }
+
+    /// A path that waits for the other Mac of the library does so for this long. A Mac that never comes back explains
+    /// nothing, and a song that is there twice, or came back, is better than one that is missing.
+    nonisolated(unsafe) static var patience: Double = 7 * 24 * 3600
+
+    /// The clocks of two devices may differ by this many seconds.
+    nonisolated(unsafe) static var clockSlack: Double = 10
+
+    /// Two Macs keep one library in step through another sync app, which takes its time and stops while one of them is
+    /// off. So the Mac of this sync may hold an older version of a file, or a file that the library lost since, and
+    /// `base` may be older than both sides. `siblings` are the bases of the other Macs, and `older` the hashes that each
+    /// path had on the iPhone before.
+    ///
+    /// - A Mac's file with a content that the iPhone had before is behind, and gets the iPhone's, unless it may have been
+    ///   put back.
+    /// - A Mac's newer file replaces an iPhone's copy that is still as another Mac's sync left it.
+    /// - A removal counts for a file that the last sync with this Mac knew, or that was surely at its path before the
+    ///   removal. When the order isn't sure, the file stays and is copied: a song that comes back is better than one that
+    ///   is lost. The dates of the files don't tell, since a folder that is moved or put back keeps them.
+    static func evidence(base: [String: String], siblings: [[String: String]], older: [String: [String]], local: [SyncEntry], remote: [SyncEntry],
+                         localTombstones: [String: SyncTombstone], remoteTombstones: [SyncTombstone], moves: [SyncMove], returned: Set<String>, waiting: Set<String> = [], times: Times) -> Evidence {
+        var result = Evidence(base: base, held: [])
+        guard !siblings.isEmpty else { return result }
+        let l = Dictionary(local.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+        let r = Dictionary(remote.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+        let rt = Dictionary(remoteTombstones.map { ($0.path, $0) }, uniquingKeysWith: { a, b in a.deleted > b.deleted ? a : b })
+        let movesTo = Dictionary(grouping: moves, by: \.to)
+        func synced(_ path: String, _ hash: String) -> Bool { siblings.contains { $0[path] == hash } }
+        func had(_ path: String, _ hash: String) -> Bool { older[path]?.contains(hash) == true || synced(path, hash) }
+        /// The file was at its path before the removal, and the removal is of that content, or of another version while the
+        /// iPhone had this one too.
+        func covers(_ removal: SyncTombstone, _ file: SyncEntry) -> Bool {
+            guard let seen = removal.seen, let arrived = file.arrived, arrived + clockSlack <= seen, let hash = removal.hash else { return false }
+            // A version that the iPhone never had isn't removed unseen.
+            return hash == file.hash || had(file.path, file.hash)
+        }
+        func later(_ arrived: Double?, _ sync: Double?) -> Bool {
+            guard let arrived, let sync else { return false }
+            return arrived > sync
+        }
+        func hold(_ path: String, _ removal: SyncTombstone, removes: Bool, _ hash: String) {
+            // Each Mac may keep its recordings outside the folder that the Macs share.
+            let shared = removal.told == true && !path.hasPrefix("Recordings/")
+            if removes, shared { result.held.append(path) }
+            result.base[path] = removes && !shared ? hash : nil
+            if !removes { result.back.insert(path) }
+        }
+        for path in Set(l.keys).union(r.keys) {
+            switch (l[path], r[path]) {
+            case let (mine?, theirs?):
+                guard mine.hash != theirs.hash else { continue }
+                if waiting.contains(path), base[path] != mine.hash {
+                    // Held since an earlier sync, until a sync with the other Mac makes both the same.
+                    result.held.append(path)
+                    result.base[path] = nil
+                } else if older[path]?.contains(theirs.hash) == true || base[path] == theirs.hash, base[path] != mine.hash || later(mine.arrived, times.synced) {
+                    // The Mac is behind when it had the older version before the newer one was made, or since before the last
+                    // sync while only the iPhone has the newer one. Otherwise someone may have put the older one back, and
+                    // the other Mac has to tell.
+                    let behind = theirs.arrived.map { $0 + clockSlack <= mine.modified } ?? true
+                    if !behind, later(theirs.arrived, times.macSynced) || synced(path, mine.hash) {
+                        result.held.append(path)
+                        result.base[path] = nil
+                    } else {
+                        result.base[path] = theirs.hash
+                    }
+                } else if base[path] == mine.hash {
+                    continue
+                } else if synced(path, theirs.hash) {
+                    result.base[path] = theirs.hash
+                } else if synced(path, mine.hash) {
+                    if theirs.modified > mine.modified + min(1, clockSlack) { result.base[path] = mine.hash } else { result.held.append(path) }
+                }
+            case let (mine?, nil):
+                guard let removal = rt[path] else { continue }
+                if returned.contains(path) {
+                    result.base[path] = nil
+                    result.back.insert(path)
+                    continue
+                }
+                let known = base[path] == mine.hash
+                if known, !later(mine.arrived, times.synced) { continue }
+                result.base[path] = (known || synced(path, mine.hash)) && covers(removal, mine) ? mine.hash : nil
+                if result.base[path] == nil { result.back.insert(path) }
+            case let (nil, theirs?):
+                guard let removal = localTombstones[path] else { continue }
+                if base[path] == theirs.hash, !later(theirs.arrived, times.macSynced) {
+                    hold(path, removal, removes: true, theirs.hash)
+                    continue
+                }
+                // An earlier sync renamed the Mac's file after the iPhone's move, and the iPhone removed the file since.
+                let renamed = theirs.hash != removal.hash
+                    && movesTo[path]?.contains { $0.fromHash == theirs.hash && $0.date <= removal.deleted } == true
+                hold(path, removal, removes: renamed || covers(removal, theirs), theirs.hash)
+            case (nil, nil):
+                continue
+            }
+        }
+        return result
+    }
+
+    /// Whether a Mac's folder holds the library that `known` (the base of another Mac) describes: at least `share` of its
+    /// files are there with the same content. A shared id alone doesn't say so, since a copy of a folder carries the id.
+    /// Recordings don't count, which each Mac may keep outside its folder.
+    static func sameLibrary(_ known: [String: String], as remote: [SyncEntry], share: Double) -> Bool {
+        let known = known.filter { !$0.key.hasPrefix("Recordings/") }
+        guard !known.isEmpty else { return false }
+        let hashes = Dictionary(remote.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
+        return Double(known.filter { hashes[$0.key] == $0.value }.count) >= share * Double(known.count)
+    }
+
     /// A name as a case-insensitive disk compares it.
     static func fold(_ path: String) -> String { path.lowercased() }
 
@@ -310,12 +449,15 @@ enum SyncPlanner {
     /// nothing at `to`, and the iPhone no longer has `from`. `remote` and `base` give hashes by path.
     static func send(_ moves: [SyncMove], local: Set<String>, remote: [String: String], base: [String: String]) -> [SyncMove] {
         var remote = remote, base = base
+        var names = Dictionary(grouping: remote.keys, by: fold).mapValues(Set.init)
         var sent: [SyncMove] = []
         for move in moves.sorted(by: { $0.date < $1.date }) where move.from != move.to {
             guard !local.contains(move.from), let hash = remote[move.from], hash == base[move.from] || hash == move.fromHash,
-                  !remote.keys.contains(where: { $0 != move.from && fold($0) == fold(move.to) })
+                  names[fold(move.to)]?.contains(where: { $0 != move.from }) != true
             else { continue }
             remote[move.to] = remote.removeValue(forKey: move.from)
+            names[fold(move.from)]?.remove(move.from)
+            names[fold(move.to), default: []].insert(move.to)
             if let old = base.removeValue(forKey: move.from) { base[move.to] = old }
             sent.append(move)
         }
@@ -370,14 +512,15 @@ enum SyncPlanner {
     }
 
     /// The tombstones for the files of `previous` that `current` lacks, added to `tombstones`, without those of files
-    /// that are back, of `held` files that couldn't be read, and of those older than 30 days.
+    /// that are back (`scanned` is when `previous` was listed), of `held` files that couldn't be read, and of those older than 30 days.
     static func tombstones(previous: [String: SyncEntry], current: [SyncEntry], held: [String] = [], tombstones: [String: SyncTombstone],
-                           now: Date) -> [String: SyncTombstone] {
+                           scanned: Double? = nil, now: Date) -> [String: SyncTombstone] {
         var result = tombstones
         let present = Set(current.map(\.path))
         let holds = SyncHeld(held)
         for (path, entry) in previous where !present.contains(path) && result[path] == nil && !holds.holds(path) {
-            result[path] = SyncTombstone(path: path, deleted: now.timeIntervalSince1970, hash: entry.hash)
+            result[path] = SyncTombstone(path: path, deleted: now.timeIntervalSince1970, hash: entry.hash,
+                                         seen: [scanned, entry.arrived].compactMap(\.self).max())
         }
         for path in present { result[path] = nil }
         return result.filter { now.timeIntervalSince1970 - $0.value.deleted < tombstoneAge }
@@ -412,6 +555,63 @@ struct SyncState: Codable, Sendable {
     /// By Mac id and the id of its Synced folder, or its name for a Mac too old to give an id.
     var bases: [String: [String: String]] = [:]
     var lastSync: [String: Date] = [:]
+    /// The library that each folder of `bases` holds, by the same key: Macs that keep one library in step through another
+    /// sync app give the same id. Optional, as the two after it, so that a state from before them still decodes.
+    var libraries: [String: String]?
+    /// The hashes that each path had on the iPhone before its current one, newest last. A Mac that still holds one of
+    /// them is behind the iPhone, rather than changed on its own.
+    var older: [String: [String]]?
+
+    static let olderLimit = 8
+
+    /// When the iPhone's folder was last listed for a sync.
+    var scanned: Double?
+    /// When the last sync with each folder ended, by the iPhone's clock and by the Mac's. What came to a path later isn't
+    /// what the base knows, also when the content is the same.
+    var synced: [String: Double]?
+    var macSynced: [String: Double]?
+    /// For each Mac's folder, since when each path waits because nothing explains which side is newer.
+    var waiting: [String: [String: Double]]?
+    /// Folders that gave the id of a library whose songs they didn't hold, until they do.
+    var strangers: Set<String>?
+    /// Folders that count to a library by their songs alone, until their Mac names one itself.
+    var linked: Set<String>?
+    /// For each Mac's folder, the files that came back to the iPhone after a removal that a Mac of the library knows of, by
+    /// when. That removal may still be on its way to another Mac, so the first removal of such a file isn't taken from a
+    /// Mac: the file is copied there again, and one after that counts.
+    var returned: [String: [String: Double]]?
+
+    mutating func noteReturned(_ entries: [SyncEntry], keys: [String], now: Double) {
+        let back = entries.filter { tombstones[$0.path]?.told == true }
+        guard !back.isEmpty else { return }
+        if returned == nil { returned = [:] }
+        for key in keys {
+            for entry in back { returned?[key, default: [:]][entry.path] = now }
+        }
+    }
+
+    /// `path` had the content `hash` on the iPhone, and has `current` now.
+    mutating func outdate(_ path: String, _ hash: String, current: String?) {
+        let old = older?[path] ?? []
+        var hashes = old.filter { $0 != hash && $0 != current }
+        if hash != current { hashes.append(hash) }
+        guard hashes != old else { return }
+        if older == nil { older = [:] }
+        older?[path] = hashes.isEmpty ? nil : Array(hashes.suffix(Self.olderLimit))
+    }
+
+    /// The key of the folder that the Mac synced last, which tells its folder from the ones that it had before.
+    func currentKey(of macID: String) -> String? {
+        lastSync.filter { $0.key.hasPrefix(macID + "/") }.max { $0.value < $1.value }?.key
+    }
+
+    /// The keys of the other Macs' folders that hold the library of the folder at `key` and have synced.
+    func siblings(of key: String) -> [String] {
+        guard let libraries, let library = libraries[key] else { return [] }
+        let mac = key.prefix { $0 != "/" }
+        return libraries.filter { $0.value == library && $0.key.prefix { $0 != "/" } != mac && bases[$0.key]?.isEmpty == false }.map(\.key)
+            .filter { currentKey(of: String($0.prefix { $0 != "/" })) == $0 }
+    }
 
     static var url: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("MacSync/state.json")
@@ -488,6 +688,8 @@ enum SyncFailure: LocalizedError {
     case stopped
     /// The disk lacks the space that a backup before a Replace needs.
     case noRoomForBackup
+    /// A Mac that stands in for the one picked for the sync doesn't hold the same library.
+    case otherLibrary
 
     var errorDescription: String? {
         switch self {
@@ -496,6 +698,7 @@ enum SyncFailure: LocalizedError {
         case .incomplete: "The file didn't arrive whole"
         case .stopped: "The sync would remove many files"
         case .noRoomForBackup: "Not enough storage for the backup"
+        case .otherLibrary: "The Mac holds another library"
         }
     }
 }
@@ -527,6 +730,7 @@ enum LocalFolder {
         else { return nil }
         var entries: [SyncEntry] = []
         var held: [String] = []
+        var arrivals = FileArrivals(now: Date().timeIntervalSince1970)
         for case let url as URL in walker {
             guard let path = relative(url), !path.isEmpty, path != "Inbox", !path.hasPrefix("Inbox/") else { continue }
             // The backups that a Replace makes stay on the iPhone, and the Mac's folder of that name stays on the Mac.
@@ -547,9 +751,15 @@ enum LocalFolder {
             if let entry = known[path], entry.size == size, entry.modified == modified, entry.changed != nil, entry.changed == changed,
                entry.inode == inode
             {
+                var entry = entry
+                if entry.arrived == nil { entry.arrived = arrivals.latest(url, changed: changed, depth: walker.level - 1) }
                 entries.append(entry.withPrefix(url))
             } else if let hash = ContentHash.of(url) {
-                entries.append(SyncEntry(path: path, size: size, modified: modified, hash: hash, changed: changed, inode: inode).withPrefix(url))
+                var entry = SyncEntry(path: path, size: size, modified: modified, hash: hash, changed: changed, inode: inode)
+                // The same file with other dates isn't a new arrival. Another file with the same content may have been put
+                // back since.
+                entry.arrived = known[path].flatMap { $0.hash == hash && $0.inode == inode ? $0.arrived : nil } ?? arrivals.latest(url, changed: changed, depth: walker.level - 1)
+                entries.append(entry.withPrefix(url))
             } else {
                 held.append(path)
             }
@@ -803,11 +1013,17 @@ enum SyncRun {
     /// With `source`, the run is a Replace (`SyncPlanner.replace`): the other side ends with the files of `source`,
     /// and moves, tombstones and the last sync don't count. Its removals stop only when `source` lists no files.
     ///
+    /// `alike` names a Mac whose library this Mac's folder may hold too, when the Macs didn't say so themselves: the one
+    /// that the folder synced with before another was picked, when its Muskey is too old to name its library. Its folders count as the same library once the listing
+    /// shows it (`SyncPlanner.sameLibrary`). `standsInFor` names the picked Mac in a run with another one while the picked
+    /// one doesn't answer: it does nothing and throws unless the listing shows the library that the picked Mac synced last.
+    ///
     /// `progress` hears of the plan once it is made, and of each file as it starts and ends, for SyncActivity. A run
     /// that is cancelled stops before its next file, and keeps what the files before it did as the base of the next
     /// sync, which goes on from there.
     static func run(root: URL, remote: some SyncRemote, state: inout SyncState, macID: String, macName: String, answer: SyncAnswer? = nil,
                     now: Date = Date(), moves: [SyncMove]? = nil, replacing source: SyncSource? = nil,
+                    alike: String? = nil, standsInFor picked: String? = nil,
                     recycle: @escaping (URL) throws -> URL? = LocalFolder.recycle,
                     progress onProgress: (@MainActor (SyncProgress) -> Void)? = nil) async throws -> SyncReport {
         var listing = try await remote.list()
@@ -818,6 +1034,38 @@ enum SyncRun {
         let key = "\(macID)/\(listing.id ?? listing.name)"
         // What the iPhone knew of the folder by its name, from before the Mac named its folders by id.
         let oldKey = "\(macID)/\(listing.name)"
+        if let library = listing.library {
+            // Two Macs that each made an id before their folders met settle on one of them, and the Macs already known to
+            // share the library go along.
+            if let old = state.libraries?[key], old != library, state.linked?.contains(key) != true {
+                for (other, id) in state.libraries ?? [:] where id == old { state.libraries?[other] = library }
+            }
+            state.libraries = (state.libraries ?? [:]).merging([key: library]) { _, new in new }
+            state.linked?.remove(key)
+        }
+        let fresh = (state.bases[key] ?? state.bases[oldKey] ?? [:]).isEmpty
+        if let alike, let library = state.libraries?[key], let other = state.currentKey(of: alike), other != key, state.libraries?[other] == nil,
+           let known = state.bases[other], known.count >= 10, SyncPlanner.sameLibrary(known, as: listing.files, share: 0.9)
+        {
+            state.libraries?[other] = library
+            state.linked = (state.linked ?? []).union([other])
+        }
+        // A copy of a folder carries its id, so the first sync with a Mac also looks at the files, and so does each one
+        // with a Mac that nobody picked.
+        var siblingKeys = state.siblings(of: key)
+        if let picked {
+            guard let other = siblingKeys.first(where: { $0.hasPrefix(picked + "/") }), let known = state.bases[other],
+                  SyncPlanner.sameLibrary(known, as: listing.files, share: 0.5)
+            else { throw SyncFailure.otherLibrary }
+        } else if fresh || state.strangers?.contains(key) == true, !siblingKeys.isEmpty, !siblingKeys.contains(where: { SyncPlanner.sameLibrary(state.bases[$0] ?? [:], as: listing.files, share: 0.5) }) {
+            siblingKeys = []
+            state.libraries?[key] = nil
+            state.strangers = (state.strangers ?? []).union([key])
+        } else if !siblingKeys.isEmpty {
+            state.strangers?.remove(key)
+        }
+        var siblings = siblingKeys.compactMap { state.bases[$0] }
+        if source != nil { siblings = [] }
         var base = state.bases[key] ?? (listing.id != nil ? state.bases[oldKey] : nil) ?? [:]
         var moved: [(from: String, to: String)] = []
         var unsent: [String] = []
@@ -825,11 +1073,29 @@ enum SyncRun {
         let ownMoves = source != nil ? [] : moves ?? SyncJournal.load(now: now)
         let macMoves = source != nil ? [] : listing.moves ?? []
 
+        /// Another Mac of the library that is behind still has the old name of a moved file, which is removed there
+        /// instead of coming back.
+        func leave(_ move: SyncMove, hash: String?) {
+            guard !siblings.isEmpty else { return }
+            if move.date >= state.tombstones[move.from]?.deleted ?? 0 {
+                state.tombstones[move.from] = SyncTombstone(path: move.from, deleted: move.date, hash: hash, seen: move.date)
+            }
+            // Also when the iPhone noticed that the old name is gone before it told the Mac.
+            state.tombstones[move.from]?.told = true
+            for old in [move.fromHash, hash].compactMap(\.self) { state.outdate(move.from, old, current: nil) }
+        }
+
         // Moves that went through on both sides before the answer or the state got lost.
         let localBefore = Dictionary(scan.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
         let remoteBefore = Dictionary(listing.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
         for move in SyncPlanner.settled(macMoves + ownMoves, local: localBefore, remote: remoteBefore, base: base) {
             if let hash = base.removeValue(forKey: move.from) { base[move.to] = hash }
+            // What the moved file was before the edit is older than the edit, also when it came from another Mac.
+            // The side that made the move may hold other changes under `fromHash`, so only the other side's file counts.
+            if let from = move.fromHash, from != move.toHash, (macMoves.contains(move) ? localBefore : remoteBefore)[move.to] == from {
+                base[move.to] = from
+            }
+            leave(move, hash: base[move.to])
             if var entry = state.lastLocal.removeValue(forKey: move.from) {
                 entry.path = move.to
                 state.lastLocal[move.to] = entry
@@ -837,9 +1103,16 @@ enum SyncRun {
             state.bases[key] = base
         }
 
-        // The Mac's moves: the iPhone renames its copy, which keeps the path's base and gets no tombstone.
+        // The Mac's moves: the iPhone renames its copy, which keeps the path's base and gets no tombstone. With another Mac
+        // of the library, the iPhone may have had the moved file from there already and removed it since, and then the
+        // old copy is removed too.
         let localHashes = Dictionary(scan.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
-        for move in SyncPlanner.follow(macMoves, local: localHashes, remote: Set(listing.files.map(\.path)), base: base) {
+        let arrivals = Dictionary(scan.files.map { ($0.path, $0.arrived ?? 0) }, uniquingKeysWith: { a, _ in a })
+        let followed = siblings.isEmpty ? macMoves : macMoves.filter {
+            // Nor is a song renamed that was put back under its old name since.
+            (localHashes[$0.to] != nil || state.lastLocal[$0.to] == nil && state.tombstones[$0.to] == nil) && arrivals[$0.from] ?? 0 <= $0.date
+        }
+        for move in SyncPlanner.follow(followed, local: localHashes, remote: Set(listing.files.map(\.path)), base: base) {
             guard let from = LocalFolder.resolve(move.from, in: root), let to = LocalFolder.resolve(move.to, in: root),
                   let index = scan.files.firstIndex(where: { $0.path == move.from })
             else { continue }
@@ -850,18 +1123,33 @@ enum SyncRun {
                 continue
             }
             scan.files[index].path = move.to
+            // It takes the place that the Mac's file took then, and which the Mac may have emptied since.
+            scan.files[index].arrived = move.date
             if var entry = state.lastLocal.removeValue(forKey: move.from) {
                 entry.path = move.to
                 state.lastLocal[move.to] = entry
             }
             if let hash = base.removeValue(forKey: move.from) { base[move.to] = hash }
+            // The iPhone has what the Mac had before the edit, also when it got it from another Mac.
+            if localHashes[move.from] == move.fromHash, let from = move.fromHash { base[move.to] = from }
+            leave(move, hash: scan.files[index].hash)
             moved.append((move.from, move.to))
         }
         // The iPhone's moves: the Mac renames its copy, and the iPhone's new content goes up as a change of it.
         let remoteHashes = Dictionary(listing.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
         let movedHashes = Dictionary(scan.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
         let caseMoves = source != nil ? [] : SyncPlanner.caseRenames(local: movedHashes, remote: remoteHashes, base: base, now: now)
-        for move in SyncPlanner.send(ownMoves + caseMoves, local: Set(scan.files.map(\.path)), remote: remoteHashes, base: base) {
+        // A move that one Mac of the library made comes to the others through the sync app between them, apart from one of a
+        // recording. A file that came to the old name after the move stays there.
+        let theirArrivals = Dictionary(listing.files.map { ($0.path, $0.arrived ?? 0) }, uniquingKeysWith: { a, _ in a })
+        let lastListed = state.macSynced?[key] ?? .infinity
+        let sendable = siblings.isEmpty ? ownMoves : ownMoves.filter {
+            let arrived = theirArrivals[$0.from] ?? 0
+            if arrived > $0.date, arrived > lastListed { return false }
+            guard let removal = state.tombstones[$0.from], removal.told == true, removal.deleted >= $0.date else { return true }
+            return $0.from.hasPrefix("Recordings/")
+        }
+        for move in SyncPlanner.send(sendable + caseMoves, local: Set(scan.files.map(\.path)), remote: remoteHashes, base: base) {
             guard let index = listing.files.firstIndex(where: { $0.path == move.from }) else { continue }
             do {
                 try await remote.moveAfterTagEdit(move.from, to: move.to, hash: listing.files[index].hash)
@@ -878,6 +1166,8 @@ enum SyncRun {
                 state.lastLocal[move.to] = entry
             }
             if let hash = base.removeValue(forKey: move.from) { base[move.to] = hash }
+            if let from = move.fromHash, listing.files[index].hash == from { base[move.to] = from }
+            leave(move, hash: listing.files[index].hash)
             moved.append((move.from, move.to))
         }
         if !moved.isEmpty {
@@ -886,15 +1176,50 @@ enum SyncRun {
         }
 
         let original = state
-        state.tombstones = SyncPlanner.tombstones(previous: state.lastLocal, current: scan.files, held: scan.held + unsent, tombstones: state.tombstones, now: now)
+        state.noteReturned(scan.files, keys: [key] + siblingKeys, now: now.timeIntervalSince1970)
+        state.tombstones = SyncPlanner.tombstones(previous: state.lastLocal, current: scan.files, held: scan.held + unsent, tombstones: state.tombstones,
+                                                  scanned: state.scanned, now: now)
+        // The versions that the iPhone had before the ones it has now.
+        for entry in scan.files {
+            if let old = state.lastLocal[entry.path], old.hash != entry.hash { state.outdate(entry.path, old.hash, current: entry.hash) }
+        }
         var remoteTombstones = listing.tombstones
+        if !siblings.isEmpty {
+            // A Mac lists a move without a removal of the old path, which the other Macs of the library may still have.
+            let there = Set(listing.files.map(\.path)), gone = Set(listing.tombstones.map(\.path))
+            remoteTombstones += macMoves.filter { !there.contains($0.from) && !gone.contains($0.from) }
+                .map { SyncTombstone(path: $0.from, deleted: $0.date, hash: $0.fromHash, seen: $0.date) }
+            // The iPhone passes the removals of one Mac on to the others, also of files that it never had.
+            let here = Dictionary(scan.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
+            for removal in remoteTombstones {
+                if let hash = removal.hash { state.outdate(removal.path, hash, current: here[removal.path]) }
+                guard here[removal.path] == nil else { continue }
+                if removal.seen != nil, removal.deleted > state.tombstones[removal.path]?.deleted ?? 0 { state.tombstones[removal.path] = removal }
+                state.tombstones[removal.path]?.told = true
+            }
+        }
         if source == nil, case let .keep(stop) = answer {
             // The iPhone forgets that it removed these, and takes no removal of these from the Mac, so each file goes
             // back to the side that lacks it.
             for path in stop.onMac { state.tombstones[path] = nil }
             let ignored = Set(stop.onIPhone)
+            // The other Macs of the library may report the same removals.
+            if !siblings.isEmpty {
+                for key in [key] + siblingKeys {
+                    if state.returned == nil { state.returned = [:] }
+                    for path in ignored { state.returned?[key, default: [:]][path] = now.timeIntervalSince1970 }
+                }
+            }
             remoteTombstones.removeAll { ignored.contains($0.path) }
         }
+        let evidence = SyncPlanner.evidence(base: base, siblings: siblings, older: state.older ?? [:], local: scan.files, remote: listing.files,
+                                            localTombstones: state.tombstones, remoteTombstones: remoteTombstones, moves: ownMoves,
+                                            returned: Set((state.returned?[key] ?? [:]).keys),
+                                            waiting: Set((state.waiting?[key] ?? [:]).keys), times: .init(synced: state.synced?[key], macSynced: state.macSynced?[key]))
+        let waiting = Dictionary(uniqueKeysWithValues: evidence.held.map { ($0, state.waiting?[key]?[$0] ?? now.timeIntervalSince1970) })
+        state.waiting = (state.waiting ?? [:]).merging([key: waiting]) { _, new in new }
+        let waits = evidence.held.filter { now.timeIntervalSince1970 - (waiting[$0] ?? 0) < SyncPlanner.patience }
+        if !waits.isEmpty { log.notice("sync: \(waits.count) files wait for the other Mac of the library") }
         let heldHere = scan.held + unsent, heldThere = listing.held ?? []
         let actions: [SyncAction]
         let stop: SyncStop?
@@ -905,7 +1230,8 @@ enum SyncRun {
                                            remoteCount: listing.files.filter { !holds.holds($0.path) }.count)
         } else {
             actions = SyncPlanner.plan(local: scan.files, remote: listing.files, localTombstones: Array(state.tombstones.values),
-                                       remoteTombstones: remoteTombstones, base: base, macName: macName, held: heldHere + heldThere)
+                                       remoteTombstones: remoteTombstones, base: evidence.base, macName: macName,
+                                       held: heldHere + heldThere + waits)
             stop = SyncPlanner.stop(actions, localCount: scan.files.count, remoteCount: listing.files.count)
         }
         var report = SyncReport(folder: listing.name, actions: actions)
@@ -926,6 +1252,8 @@ enum SyncRun {
         let r = Dictionary(listing.files.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
         // The hash that each path had on both sides when a copy between them succeeded.
         var transferred: [String: String] = [:]
+        // The files that this sync removed, which no side has from then on, also when the listing after it fails.
+        var removed: Set<String> = []
 
         // The files of each side by content hash and by prefix identity, kept up to date as files are copied: a file that
         // the receiving side has already, under another path or with other tags, is cloned there, and only the bytes
@@ -1046,12 +1374,24 @@ enum SyncRun {
                     guard try LocalFolder.currentHash(file) == mine.hash else { throw SyncFailure.changed }
                     _ = try recycle(file)
                     here.remove(path)
+                    removed.insert(path)
+                    // The other Macs of the library may still have it, and one that is behind would send it back.
+                    if !siblings.isEmpty {
+                        // With the times of the Mac's removal, which tell it from a file put back later.
+                        var removal = remoteTombstones.filter { $0.path == path }.max { $0.deleted < $1.deleted }
+                            ?? SyncTombstone(path: path, deleted: now.timeIntervalSince1970)
+                        removal.hash = mine.hash
+                        removal.told = true
+                        state.tombstones[path] = removal
+                    }
                 case let .deleteRemote(path):
                     guard let theirs = r[path] else { continue }
                     try await remote.delete(path, hash: theirs.hash)
                     there.remove(path)
-                    // Done its job: a file that comes back to the Mac later comes down again.
-                    state.tombstones[path] = nil
+                    removed.insert(path)
+                    // Done its job: a file that comes back to the Mac later comes down again. With other Macs of the
+                    // library, it stays for them, and a file that comes back is told apart by when it came.
+                    if siblings.isEmpty { state.tombstones[path] = nil } else { state.tombstones[path]?.told = true }
                 case let .conflict(path, keptAs):
                     guard let mine = l[path], let theirs = r[path] else { continue }
                     try await remote.move(path, to: keptAs, hash: theirs.hash)
@@ -1082,6 +1422,7 @@ enum SyncRun {
 
         // What both sides hold now is the base of the next sync.
         let merged = known.merging(l) { _, new in new }
+        let end = Date().timeIntervalSince1970
         guard let after = await Task.detached(priority: .utility, operation: { LocalFolder.scan(root, known: merged) }).value else { return report }
         let remoteAfter: MacWire.SyncListing? = actions.isEmpty ? listing : try? await remote.list()
         let mineAfter = Dictionary(after.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { a, _ in a })
@@ -1096,18 +1437,33 @@ enum SyncRun {
                 newBase[path] = copied
             } else if let mine = l[path]?.hash, mine == r[path]?.hash {
                 newBase[path] = mine
-            } else if let old = base[path] {
+            } else if let old = base[path], !removed.contains(path), !evidence.back.contains(path) {
                 newBase[path] = old
             }
         }
         for (path, hash) in base where newBase[path] == nil && heldAfter.holds(path) { newBase[path] = hash }
         state.bases[key] = newBase
         if key != oldKey { state.bases[oldKey] = nil }
+        for entry in after.files {
+            if let old = l[entry.path], old.hash != entry.hash { state.outdate(entry.path, old.hash, current: entry.hash) }
+        }
         var lastLocal = Dictionary(after.files.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
         for (path, entry) in state.lastLocal where lastLocal[path] == nil && SyncHeld(after.held + unsent).holds(path) { lastLocal[path] = entry }
         state.lastLocal = lastLocal
+        state.noteReturned(after.files, keys: siblingKeys, now: now.timeIntervalSince1970)
+        state.returned = state.returned?.mapValues { paths in
+            paths.filter { mineAfter[$0.key] != nil && now.timeIntervalSince1970 - $0.value < SyncPlanner.patience }
+        }
+        for path in transferred.keys { state.returned?[key]?[path] = nil }
         state.tombstones = SyncPlanner.tombstones(previous: [:], current: after.files, tombstones: state.tombstones, now: now)
         state.lastSync[key] = now
+        state.scanned = end
+        state.synced = (state.synced ?? [:]).merging([key: end]) { _, new in new }
+        if let at = remoteAfter?.at { state.macSynced = (state.macSynced ?? [:]).merging([key: at]) { _, new in new } }
+        if state.older?.isEmpty == false {
+            let there = Set(listing.files.map(\.path)), tombstones = state.tombstones
+            state.older = state.older?.filter { mineAfter[$0.key] != nil || there.contains($0.key) || tombstones[$0.key] != nil }
+        }
         return report
     }
 }

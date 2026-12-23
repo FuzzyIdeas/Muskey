@@ -63,9 +63,9 @@ final class MacLink: MacService {
 
     /// The Mac whose Synced folder the iPhone's Muskey folder syncs with, picked in Settings > Synced folder apart from
     /// `current`. A sync with another Mac merges the two folders: songs missing on either side are copied over, and a
-    /// song that differs is kept twice. Two Macs can share one folder through another sync app, and switching between
-    /// them would turn every song changed since the last sync into two copies. So picking a Mac to browse never moves
-    /// the sync, and an iPhone that never synced adopts the first Mac that syncs. Forgetting the Mac keeps its id, so
+    /// song that differs is kept twice. Two Macs that share one folder through another sync app are told apart from that by
+    /// the library id in the folder (`answeringMac`), and one stands in while the other doesn't answer. Picking a Mac to
+    /// browse never moves the sync, and an iPhone that never synced adopts the first Mac that syncs. Forgetting the Mac keeps its id, so
     /// pairing it again resumes the sync instead of moving it to another Mac.
     private(set) var syncMacID: String?
     var syncMac: MacInfo? { macs.first { $0.id == syncMacID } }
@@ -89,6 +89,8 @@ final class MacLink: MacService {
         if syncReplace != nil { syncTask?.cancel() }
         keepReplace(nil)
         syncReplaceFailure = nil
+        keepAlike(mac == nil ? nil : syncMacID)
+        otherLibraries = [:]
         syncMacID = mac?.id
         defaults.set(syncMacID, forKey: "macSync")
         stoppedSync = nil
@@ -104,6 +106,11 @@ final class MacLink: MacService {
             try? await sync(manual: true)
             onChange?()
         }
+    }
+
+    private func keepAlike(_ id: String?) {
+        syncAlike = id
+        defaults.set(id, forKey: "macSyncAlike")
     }
 
     /// The Mac that the sync ran with before it had a Mac of its own: the one that synced last, among the paired Macs.
@@ -173,6 +180,15 @@ final class MacLink: MacService {
     /// What each Mac said in its last hello about its kind and the name of its Synced folder (empty for none), by id.
     private var kinds: [String: String]
     private var syncFolderNames: [String: String]
+    /// The library that each Mac's Synced folder holds, by the Mac's id. Macs with the same library stand in for each
+    /// other in a sync.
+    private var syncLibraries: [String: String]
+    /// Macs that gave the library's id with other songs in their folder, by the time they did. They aren't asked to stand
+    /// in for an hour, after which the other sync app may have brought the songs.
+    private var otherLibraries: [String: Date] = [:]
+    /// The Mac that the folder synced with before another was picked, until a sync with the new one tells whether both
+    /// hold the same library.
+    private var syncAlike = UserDefaults.standard.string(forKey: "macSyncAlike")
     /// The Replace picked in Settings > Synced folder, kept in the defaults until a run of it finishes. While it is
     /// there, every sync runs it instead of a two-way sync, so the two folders are never merged.
     private(set) var syncReplace: SyncReplace?
@@ -198,6 +214,7 @@ final class MacLink: MacService {
         hasSyncedFolder = UserDefaults.standard.bool(forKey: "macHasSyncedFolder")
         kinds = UserDefaults.standard.dictionary(forKey: "macKinds") as? [String: String] ?? [:]
         syncFolderNames = UserDefaults.standard.dictionary(forKey: "macSyncFolders") as? [String: String] ?? [:]
+        syncLibraries = UserDefaults.standard.dictionary(forKey: "macSyncLibraries") as? [String: String] ?? [:]
         syncReplace = UserDefaults.standard.data(forKey: "syncReplace").flatMap { try? JSONDecoder().decode(SyncReplace.self, from: $0) }
         if let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--mac-copy-delay=") }) {
             copyDelay = Double(arg.dropFirst("--mac-copy-delay=".count)) ?? 0
@@ -296,6 +313,9 @@ final class MacLink: MacService {
         answered[mac.id] = nil
         rememberStatuses()
         listings[mac.id] = nil
+        syncLibraries[mac.id] = nil
+        otherLibraries[mac.id] = nil
+        rememberLibraries()
         try? FileManager.default.removeItem(at: Self.listingURL(mac.id))
         saveMacs()
         if current?.id == mac.id { current = macs.first }
@@ -1647,6 +1667,8 @@ final class MacLink: MacService {
     /// A sync that stopped before removing many files, until Delete Files or Keep Files answers it, or another sync
     /// runs without removing that many.
     private var stoppedSync: SyncStop?
+    /// The name of the Mac that the stopped sync ran with.
+    private(set) var syncStopMac: String?
     /// The stop whose reminder was put away, which shows again only for other files.
     private var dismissedSync: SyncStop?
     /// The answer that the next sync runs with.
@@ -1672,7 +1694,12 @@ final class MacLink: MacService {
         var state = SyncState.load()
         // An iPhone that never synced syncs with the Mac that is browsed, which keeps the sync from then on.
         let first = syncMacID == nil && !syncDeclined && state.bases.isEmpty ? current : nil
-        guard let mac = syncMac ?? first else { throw macs.isEmpty ? Failure.noMac : Failure.noSyncMac }
+        guard let picked = syncMac ?? first else { throw macs.isEmpty ? Failure.noMac : Failure.noSyncMac }
+        let mac = await answeringMac(for: picked), standIn = mac.id != picked.id
+        // Another choice made while the Macs were asked has a sync of its own.
+        guard syncReplace == nil, !Task.isCancelled, first == nil ? syncMacID == picked.id : syncMacID == nil && !syncDeclined else {
+            throw CancellationError()
+        }
         // A sync stopped while a share of the copies ended doesn't show.
         try Task.checkCancellation()
         let answer = syncAnswer
@@ -1681,21 +1708,32 @@ final class MacLink: MacService {
         let report: SyncReport
         do {
             report = try await SyncRun.run(root: Library.folder, remote: SyncRequests(link: self, mac: mac), state: &state, macID: mac.id,
-                                           macName: mac.name, answer: answer, progress: { SyncActivity.shared.update($0) })
+                                           macName: mac.name, answer: answer, alike: syncAlike, standsInFor: standIn ? picked.id : nil,
+                                           progress: { SyncActivity.shared.update($0) })
+        } catch SyncFailure.otherLibrary {
+            log.notice("sync: a Mac with the library's id holds other songs, and doesn't stand in")
+            if state.currentKey(of: picked.id) != nil { otherLibraries[mac.id] = Date() }
+            throw Failure.unreachable(picked.name)
+        } catch Failure.mac(let text) where standIn && text.hasPrefix("No synced folder") {
+            syncLibraries[mac.id] = nil
+            rememberLibraries()
+            throw Failure.unreachable(picked.name)
         } catch Failure.mac(let text) where text.hasPrefix("No synced folder") {
             setHasSyncedFolder(false)
             AppModel.shared?.settings.syncedFolder = nil
             throw Failure.noSyncedFolder
         }
-        if syncMacID == nil {
+        if syncMacID == nil, !syncDeclined {
             syncMacID = mac.id
             defaults.set(mac.id, forKey: "macSync")
         }
         setHasSyncedFolder(true)
-        if AppModel.shared?.settings.syncedFolder != report.folder { AppModel.shared?.settings.syncedFolder = report.folder }
+        // The folder's row in Settings names the picked Mac's folder.
+        if !standIn, AppModel.shared?.settings.syncedFolder != report.folder { AppModel.shared?.settings.syncedFolder = report.folder }
         if let stop = report.stop {
-            if stoppedSync != stop {
+            if stoppedSync != stop || syncStopMac != mac.name {
                 stoppedSync = stop
+                syncStopMac = mac.name
                 onChange?()
             }
             throw SyncFailure.stopped
@@ -1706,6 +1744,8 @@ final class MacLink: MacService {
             onChange?()
         }
         state.save()
+        takeLibraries(state)
+        if !standIn { keepAlike(nil) }
         lastSync = Date()
         if !report.actions.isEmpty { await AppModel.shared?.library.scanLocal() }
         if let failure = report.failures.first { throw failure.error }
@@ -1725,6 +1765,12 @@ final class MacLink: MacService {
             syncFolderNames[hello.id] = folder
             defaults.set(syncFolderNames, forKey: "macSyncFolders")
             changed = true
+        }
+        if folder.isEmpty {
+            if syncLibraries.removeValue(forKey: hello.id) != nil { rememberLibraries() }
+        } else if let library = hello.syncLibrary, syncLibraries[hello.id] != library {
+            syncLibraries[hello.id] = library
+            rememberLibraries()
         }
         if changed { onChange?() }
     }
@@ -1815,6 +1861,9 @@ final class MacLink: MacService {
                 next.folderSet = true
                 try advance(next)
                 syncFolderNames[mac.id] = set.name
+                // The next hello or sync names the library of the new folder.
+                syncLibraries[mac.id] = nil
+                rememberLibraries()
                 defaults.set(syncFolderNames, forKey: "macSyncFolders")
             }
             var state = SyncState.load()
@@ -1847,6 +1896,7 @@ final class MacLink: MacService {
             if let stop = report.stop {
                 if stoppedSync != stop {
                     stoppedSync = stop
+                    syncStopMac = mac.name
                     onChange?()
                 }
                 throw SyncFailure.stopped
@@ -1972,6 +2022,49 @@ final class MacLink: MacService {
 
     /// The Synced folder of `mac`, for the downloads that are sent there without a sync.
     func folderRequests(_ mac: MacInfo) -> SyncRemote { SyncRequests(link: self, mac: mac) }
+
+    // MARK: Macs with one library
+
+    /// The Macs that hold the library of the Mac picked for the sync, by their hellos and by the syncs so far.
+    private func libraryMacs(of mac: MacInfo) -> [MacInfo] {
+        guard let library = syncLibraries[mac.id] else { return [] }
+        return macs.filter { $0.id != mac.id && syncLibraries[$0.id] == library && Date().timeIntervalSince(otherLibraries[$0.id] ?? .distantPast) > 3600 }
+    }
+
+    func sharesLibrary(_ mac: MacInfo, with other: MacInfo) -> Bool {
+        syncLibraries[mac.id].map { $0 == syncLibraries[other.id] } ?? false
+    }
+
+    /// The picked Mac doesn't answer, and another Mac with the same library syncs in its place.
+    var syncStandsIn: Bool {
+        guard let mac = syncMac, statuses[mac.id] == .unreachable else { return false }
+        return !libraryMacs(of: mac).isEmpty
+    }
+
+    /// The Mac that this sync runs with: the picked one while it answers, or else the first Mac with the same library that
+    /// does. The picked one stays picked, and takes the sync back once it answers.
+    private func answeringMac(for picked: MacInfo) async -> MacInfo {
+        let others = libraryMacs(of: picked)
+        guard !others.isEmpty else { return picked }
+        // All are asked at once, so a Mac that is off holds the sync only as long as its own probe.
+        let probes = others.map { ($0, startProbe($0)) }
+        if await probe(picked) != nil { return macs.first { $0.id == picked.id } ?? picked }
+        for (mac, probe) in probes where await probe.value != nil {
+            log.info("sync: another Mac with the same library stands in")
+            return macs.first { $0.id == mac.id } ?? mac
+        }
+        return picked
+    }
+
+    private func rememberLibraries() { defaults.set(syncLibraries, forKey: "macSyncLibraries") }
+
+    /// What the sync found about the libraries of the paired Macs, also of one whose Muskey is too old to say it.
+    private func takeLibraries(_ state: SyncState) {
+        for mac in macs where syncLibraries[mac.id] == nil {
+            syncLibraries[mac.id] = state.currentKey(of: mac.id).flatMap { state.libraries?[$0] }
+        }
+        rememberLibraries()
+    }
 
     private func setHasSyncedFolder(_ value: Bool) {
         guard hasSyncedFolder != value else { return }

@@ -329,6 +329,10 @@ protocol MacService: AnyObject {
     func stopSync()
     /// The Mac that the sync runs with, picked apart from `current` in Settings > Synced folder.
     var syncMac: MacInfo? { get }
+    /// `syncMac` doesn't answer, and another Mac with the same library syncs in its place.
+    var syncStandsIn: Bool { get }
+    /// Both Macs' Synced folders hold one library, which another sync app keeps in step.
+    func sharesLibrary(_ mac: MacInfo, with other: MacInfo) -> Bool
     /// Settings > Synced folder > Mac: the Mac that the next sync runs with, or nil for no sync.
     func setSyncMac(_ mac: MacInfo?)
     /// Settings' Delete on the Library on this iPhone row, before the songs are deleted: None is picked, a sync that
@@ -340,6 +344,8 @@ protocol MacService: AnyObject {
     var syncDecided: Bool { get }
     /// A sync that stopped before removing many files, while its reminder shows.
     var syncStop: SyncStop? { get }
+    /// The name of the Mac that the stopped sync ran with.
+    var syncStopMac: String? { get }
     /// Runs the stopped sync again: `remove` removes the files that it named, otherwise they are copied back to the side
     /// that lacks them.
     func answerSyncStop(remove: Bool) async throws

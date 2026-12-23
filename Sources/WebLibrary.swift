@@ -901,6 +901,8 @@ extension WebRemote {
         let tailscale: String?
         let https: Bool
         let syncFolder: String?
+        /// The library that the Synced folder holds, the same on every Mac that keeps it in step (`WebSync.library`).
+        let syncLibrary: String?
         let compute: Compute
         /// What kind of Mac this is (`MacKind`), for the symbol that the iPhone shows for it.
         let kind: String
@@ -946,6 +948,7 @@ extension WebRemote {
         let learned = StemsSpeed.learned
         return Hello(id: macID, name: computerName, version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
                      addresses: addresses.map(\.address), tailscale: tailscale, https: tailscale != nil, syncFolder: WebSync.folder?.lastPathComponent,
+                     syncLibrary: WebSync.library,
                      compute: Compute(stems: learned?.speed, runs: learned?.runs ?? 0, busy: StemsSpeed.busy, warm: StemsSpeed.warm,
                                       startup: StemsSpeed.coldStartup, notes: WorkSpeed.learned(.notes), lyrics: WorkSpeed.learned(.lyrics),
                                       writing: WorkSpeed.learned(.write), stemsModel: StemModel.installed, notesModel: Dettato.installed,

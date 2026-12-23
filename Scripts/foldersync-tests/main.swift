@@ -15,6 +15,12 @@ func check(_ condition: Bool, _ what: String, line: Int = #line) {
 
 let fm = FileManager.default
 
+// `RANDOM_LIBRARIES=200 build/foldersync-tests` runs only that many random libraries, in as many processes as wanted.
+if ProcessInfo.processInfo.environment["RANDOM_LIBRARIES"] != nil || ProcessInfo.processInfo.environment["SEED"] != nil {
+    await randomLibraries()
+    exit(failures == 0 ? 0 : 1)
+}
+
 /// The Mac's WebSync answering in place of the network.
 @MainActor final class Loopback: SyncRemote {
     let uploads: URL
@@ -26,6 +32,7 @@ let fm = FileManager.default
 
     /// The next this many downloads fail, as a connection that drops does.
     var failingDownloads = 0
+    var failingUploads = 0
 
     func download(_ path: String, to destination: URL) async throws {
         if failingDownloads > 0 {
@@ -37,6 +44,10 @@ let fm = FileManager.default
     }
 
     func upload(_ path: String, from file: URL, modified: Double, hash: String, replaces: String?) async throws {
+        if failingUploads > 0 {
+            failingUploads -= 1
+            throw URLError(.networkConnectionLost)
+        }
         let folder = uploads.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: folder) }
@@ -418,6 +429,8 @@ do {
     }
     world.cleanUp()
 }
+
+await libraryTests()
 
 WebSync.testFolder = nil
 WebSync.testStateFile = nil

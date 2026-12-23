@@ -226,6 +226,11 @@ extension MacWire {
         /// What the Mac can do beyond the first sync: `clone` a file that it has under another path, and receive only the
         /// `tail` of a file that starts like one of its files. Missing from older Macs, which get whole files.
         var features: [String]?
+        /// The library that the folder holds, from a file inside it that another sync app copies to every Mac with the
+        /// same library. Missing from older Macs.
+        var library: String?
+        /// When the listing was made, by the Mac's clock. Missing from older Macs.
+        var at: Double?
     }
 }
 

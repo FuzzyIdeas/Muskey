@@ -913,7 +913,9 @@ final class SongsState {
     func trash(_ songs: [Song], control: SongsControl, retry: @escaping @MainActor () -> Void) async -> Bool {
         let local = songs.filter(\.isLocal)
         let fromMac = songs.filter(Self.onMac)
-        let syncs = syncsWithMac
+        // While another Mac stands in for the one that syncs, the iPhone's songs go here, and the next sync removes them from
+        // both Macs.
+        let syncs = syncsWithMac && model.mac?.syncStandsIn != true
         var copies: [Song] = []
         if let mac = model.mac, !fromMac.isEmpty || syncs && !local.isEmpty {
             working.insert(control)

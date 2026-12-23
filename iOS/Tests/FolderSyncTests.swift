@@ -1249,7 +1249,7 @@ final class FolderSyncTests: XCTestCase {
             let lost = created.subtracting(everywhere)
             XCTAssertTrue(lost.isEmpty, "\(label), \(step): lost \(lost.map { String($0.prefix(30)) })")
             for folder in [world.phone, world.mac, world.phoneTrash, world.macTrash] {
-                for (path, text) in world.contents(folder, hidden: true) where !created.contains(text) {
+                for (path, text) in world.contents(folder, hidden: true) where !created.contains(text) && path != WebSync.libraryFile {
                     XCTFail("\(label), \(step): \(folder.lastPathComponent)/\(path) holds part of a file: \(text.prefix(30))")
                 }
             }

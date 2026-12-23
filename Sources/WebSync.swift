@@ -152,12 +152,20 @@ enum WebSync {
         /// M4A laid out otherwise; nil for other files and for an M4A that a listing didn't look at yet.
         var prefix: Int64?
         var prefixHash: String?
+        /// When this content came to this path at the latest (`FileArrivals`), by the first listing that found it.
+        var arrived: Double?
     }
 
     struct Tombstone: Codable, Sendable {
         let path: String
         let deleted: Double
         let hash: String?
+        /// The last time that the file was known to be there, so the removal came after it. `deleted` is when a listing
+        /// noticed it, which can be much later. Nil for a removal that an iPhone asked for, which knows its own times.
+        var seen: Double?
+        /// When a device got this removal first. The 30 days count from then, not from a listing that the Mac made for
+        /// itself while no device was near.
+        var served: Double?
     }
 
     /// A file that Muskey moved inside the folder after an edit of its tags, with its hash before and after the edit.
@@ -185,6 +193,10 @@ enum WebSync {
         /// What this Mac can do beyond the first sync: `clone` (`receiveClone`) and `tail` (`receiveTail`). The iPhone
         /// sends whole files to a Mac that doesn't list them.
         let features: [String]
+        /// The library that the folder holds (`libraryID`), or nil when the folder takes no file.
+        let library: String?
+        /// When the listing was made, by the Mac's clock.
+        let at: Double
     }
 
     static let features = ["clone", "tail"]
@@ -196,6 +208,10 @@ enum WebSync {
         var files: [String: File] = [:]
         var tombstones: [String: Tombstone] = [:]
         var moves: [Move]?
+        /// The library id that the folder had at the last listing.
+        var library: String?
+        /// When the last listing was made.
+        var listed: Double?
     }
 
     /// The moves kept, at most this many.
@@ -232,13 +248,78 @@ enum WebSync {
         try? JSONEncoder().encode(state).write(to: stateFile, options: .atomic)
     }
 
+    // MARK: Library
+
+    /// The file at the top of the Synced folder that names its library. Another sync app, such as Syncthing, copies it
+    /// with the songs, so every Mac that keeps the folder in step gives the iPhone the same id, and the iPhone syncs with
+    /// whichever of them answers. The listing leaves it out, as every hidden file. Two Macs that each made one before
+    /// their folders met end with the one that the sync app keeps.
+    static let libraryFile = ".muskey-library"
+
+    private struct LibraryFile: Codable { var id: String }
+
+    /// The library of the Synced folder as the last listing found it. The hello gives it, so nothing here waits for the
+    /// folder, which may be on a drive that is slow or gone.
+    static var library: String? { known.withLock { $0.folder == folder?.path ? $0.id : nil } }
+    private static let known = OSAllocatedUnfairLock(initialState: (folder: String?, id: String?)(nil, nil))
+
+    /// Reads the id in `folder`, and makes one when there is no file yet. A file that is there but can't be read is never
+    /// replaced: the id of the last listing holds meanwhile.
+    private static func libraryID(in folder: URL, last: String?) -> String? {
+        let url = folder.appending(path: libraryFile)
+        func read() -> String? {
+            guard let data = try? Data(contentsOf: url), let id = try? JSONDecoder().decode(LibraryFile.self, from: data).id,
+                  (8 ... 64).contains(id.count), id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") })
+            else { return nil }
+            return id
+        }
+        if let id = read() { return id }
+        // A file that went missing comes back with the id that it had.
+        let id = last ?? newID()
+        guard let data = try? JSONEncoder().encode(LibraryFile(id: id)) else { return last }
+        do {
+            try data.write(to: url, options: .withoutOverwriting)
+            return id
+        } catch {
+            return read() ?? last
+        }
+    }
+
+    #if os(macOS)
+        /// Lists the folder every half an hour while it is set, from a minute after launch. The Mac then knows which files
+        /// were removed, and when, also while the iPhone synced with another Mac of the library, and its hashes are ready
+        /// for the first sync. New files are read before the lock is taken, so nothing that waits for it waits for them. A folder on another drive is left to the iPhone's own requests.
+        static func keepListed() {
+            let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+            timer.schedule(deadline: .now() + 60, repeating: 1800, leeway: .seconds(60))
+            timer.setEventHandler {
+                guard let folder, !folder.path.hasPrefix("/Volumes/") else { return }
+                do { _ = try list(served: false, warmed: warm(folder)) } catch { log.info("sync: the folder wasn't listed: \(error.localizedDescription, privacy: .public)") }
+            }
+            timer.resume()
+            listTimer = timer
+        }
+
+        nonisolated(unsafe) private static var listTimer: DispatchSourceTimer?
+
+        private static func warm(_ folder: URL) throws -> [String: File] {
+            let known = lock.withLock { loadState(folder).files }
+            let recordings = recordingsFolder
+            var files = try scan(folder, known: known, skipping: recordings == nil ? nil : recordingsName).files
+            if let recordings, let more = try? scan(recordings, known: known, prefix: recordingsName) { files.merge(more.files) { kept, _ in kept } }
+            return files
+        }
+    #endif
+
     // MARK: Listing
 
     /// Lists the folder, and adds a tombstone for each file that the last listing had and this one doesn't. A folder
     /// that can't be reached or read throws, so a drive that isn't plugged in or a folder that Muskey lost access to
     /// never reads as every file removed. A file or a folder inside that can't be read is held: it gets no tombstone,
     /// and the iPhone leaves it alone.
-    static func list(now: Date = Date()) throws -> Listing {
+    ///
+    /// `served` is false for a listing that no device asked for, and `warmed` are files read for it just before.
+    static func list(now: Date = Date(), served: Bool = true, warmed: [String: File] = [:]) throws -> Listing {
         try lock.withLock {
             guard let folder else { throw Failure("No synced folder on the Mac") }
             guard (try? folder.checkResourceIsReachable()) == true else { throw Failure("The synced folder can't be reached") }
@@ -246,9 +327,11 @@ enum WebSync {
             var state = loadState(folder)
             let recordings = recordingsFolder
             if let recordings { adoptRecordings(folder, into: recordings) }
-            var scan = try scan(folder, known: state.files, skipping: recordings == nil ? nil : recordingsName)
+            // A warmed entry holds only while the file has the dates that it was read with.
+            let before = state.files.merging(warmed) { _, new in new }
+            var scan = try scan(folder, known: before, skipping: recordings == nil ? nil : recordingsName)
             if let recordings, FileManager.default.fileExists(atPath: recordings.path) {
-                if let more = try? Self.scan(recordings, known: state.files, prefix: recordingsName) {
+                if let more = try? Self.scan(recordings, known: before, prefix: recordingsName) {
                     scan.files.merge(more.files) { kept, _ in kept }
                     scan.held += more.held
                 } else {
@@ -263,17 +346,25 @@ enum WebSync {
                 if held.holds(path) {
                     kept[path] = file
                 } else {
-                    state.tombstones[path] = Tombstone(path: path, deleted: now.timeIntervalSince1970, hash: file.hash)
+                    state.tombstones[path] = Tombstone(path: path, deleted: now.timeIntervalSince1970, hash: file.hash,
+                                                       seen: [state.listed, file.arrived].compactMap(\.self).max())
                 }
             }
             for path in scan.files.keys { state.tombstones[path] = nil }
-            state.tombstones = state.tombstones.filter { now.timeIntervalSince1970 - $0.value.deleted < tombstoneAge }
+            if served {
+                for (path, removal) in state.tombstones where removal.served == nil { state.tombstones[path]?.served = now.timeIntervalSince1970 }
+            }
+            state.tombstones = state.tombstones.filter { now.timeIntervalSince1970 - ($0.value.served ?? now.timeIntervalSince1970) < tombstoneAge }
+            state.listed = now.timeIntervalSince1970
             state.files = kept
             state.moves = state.moves?.filter { now.timeIntervalSince1970 - $0.date < tombstoneAge }
+            let library = libraryID(in: folder, last: state.library)
+            state.library = library
+            known.withLock { $0 = (folder.path, library) }
             saveState(state)
             return Listing(name: folder.lastPathComponent, id: state.id ?? "", files: scan.files.values.sorted { $0.path < $1.path },
                            tombstones: state.tombstones.values.sorted { $0.path < $1.path }, held: scan.held.sorted(), moves: state.moves ?? [],
-                           features: features)
+                           features: features, library: library, at: now.timeIntervalSince1970)
         }
     }
 
@@ -437,6 +528,7 @@ enum WebSync {
                                                           })
         else { throw Failure("The synced folder can't be read") }
         var result = Scan()
+        var arrivals = FileArrivals(now: Date().timeIntervalSince1970)
         while let url = walker.nextObject() as? URL {
             let path = relative(url)
             guard !path.isEmpty else { continue }
@@ -463,9 +555,15 @@ enum WebSync {
             if let entry = known[path], entry.size == size, entry.modified == modified, entry.changed != nil, entry.changed == changed,
                entry.inode == inode
             {
+                var entry = entry
+                if entry.arrived == nil { entry.arrived = arrivals.latest(url, changed: changed, depth: walker.level - 1) }
                 result.files[path] = withPrefix(entry, url)
             } else if let hash = ContentHash.of(url) {
-                result.files[path] = withPrefix(File(path: path, size: size, modified: modified, hash: hash, changed: changed, inode: inode), url)
+                var file = File(path: path, size: size, modified: modified, hash: hash, changed: changed, inode: inode)
+                // The same file with a date or a tag of Finder that changed isn't a new arrival. Another file with the same
+                // content may have been put back since.
+                file.arrived = known[path].flatMap { $0.hash == hash && $0.inode == inode ? $0.arrived : nil } ?? arrivals.latest(url, changed: changed, depth: walker.level - 1)
+                result.files[path] = withPrefix(file, url)
             } else {
                 result.held.append(path)
             }
@@ -779,6 +877,7 @@ enum WebSync {
         let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .attributeModificationDateKey, .fileIdentifierKey])
         guard let hash = ContentHash.of(url) else { throw Failure("The file can't be read") }
         return withPrefix(File(path: path, size: Int64(values.fileSize ?? 0), modified: values.contentModificationDate?.timeIntervalSince1970 ?? 0,
-                               hash: hash, changed: values.attributeModificationDate?.timeIntervalSince1970, inode: values.fileIdentifier), url)
+                               hash: hash, changed: values.attributeModificationDate?.timeIntervalSince1970, inode: values.fileIdentifier,
+                               arrived: Date().timeIntervalSince1970), url)
     }
 }
