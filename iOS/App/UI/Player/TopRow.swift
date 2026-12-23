@@ -4,7 +4,8 @@ import UIKit
 
 /// The top row, always reserved: Songs on the left, which turns the page over (or closes the notes), and AirPlay beside
 /// it, or Output while a Mac's song plays, the title when the Song title setting puts it here, the timing of the lyrics
-/// or the activity pill, and Open in and Share on the right.
+/// or the activity pill, and Open in and Share on the right. Over tall lyrics the title is always in the middle, and
+/// Chords takes the place of Share, which moves into the dock (`LyricsDockRow`).
 struct TopRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.turnPage) private var turnPage
@@ -13,7 +14,10 @@ struct TopRow: View {
     /// notes were being set, read them as closed and stayed on Songs with the notes open, so they couldn't be closed.
     let notesOpen: Bool
 
+    @Environment(\.tallLyrics) private var tallLyrics
+
     private var full: Bool { ui.lyricsFull && model.discFace == .lyrics }
+    private var singing: Bool { tallLyrics && model.discFace == .lyrics && !notesOpen }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -41,17 +45,24 @@ struct TopRow: View {
             ZStack {
                 let busy = model.player.activity != nil
                 // The full screen lyrics hide the record and what is under it, so the title moves up here.
-                let shown = model.settings.songTitle == .top || full
-                TopRowMiddle(ui: ui, titled: shown, busy: busy)
+                let shown = model.settings.songTitle == .top || full || singing
+                TopRowMiddle(ui: ui, titled: shown, busy: busy, timing: !singing || full)
                 ActivityPill()
             }
             .frame(maxWidth: .infinity)
             // Its place stays taken without a song, as Share's does, so the title doesn't move when one loads.
             OpenInButton(subjects: model.player.song.map { OpenIn.song($0) } ?? [], style: .glass, song: model.player.song)
                 .frame(width: 44, height: 44)
-            ShareButton(ui: ui)
-                .opacity(model.player.song == nil ? 0 : 1)
-                .allowsHitTesting(model.player.song != nil)
+            ZStack {
+                if singing {
+                    LyricsChordsButton().transition(.opacity)
+                } else {
+                    ShareButton(ui: ui).transition(.opacity)
+                }
+            }
+            .opacity(model.player.song == nil ? 0 : 1)
+            .allowsHitTesting(model.player.song != nil)
+            .animation(.smooth(duration: 0.25), value: singing)
         }
         .frame(minHeight: 48)
         .padding(.top, 6)
@@ -224,7 +235,7 @@ struct ShareButton: View {
             GlassRoundButton(systemImage: "square.and.arrow.up", label: "Share",
                              tint: ui.share == .failed ? Theme.redTint : nil,
                              glyph: ui.share == .failed ? Theme.redText : Theme.ink) {
-                share()
+                SongShare.start(ui: ui, player: model.player)
             } badge: {
                 if case let .rendering(progress) = ui.share {
                     Circle()
@@ -260,9 +271,12 @@ struct ShareButton: View {
         if case let .rendering(progress) = ui.share { return "\(Int(progress * 100))%" }
         return ""
     }
+}
 
-    private func share() {
-        let player = model.player
+/// Renders the song that plays for Share, from the top row or the dock.
+@MainActor
+enum SongShare {
+    static func start(ui: PlayerUI, player: Player) {
         guard let song = player.song else { return }
         if case .rendering = ui.share { return }
         ui.share = .rendering(0)

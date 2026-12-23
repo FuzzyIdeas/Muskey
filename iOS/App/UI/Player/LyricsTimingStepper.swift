@@ -12,13 +12,19 @@ struct LyricsTimingStepper: View {
     var pressed: () -> Void = {}
     /// On glass of its own over the backdrop, or on a plain fill in a panel that is glass already.
     var glass = true
+    /// One of the three controls under tall lyrics, which doesn't fade while it rests.
+    var cell = false
+    /// − or + is about to move the lines, before its first step.
+    var stepping: (() -> Void)?
     @State private var awake: Bool
     @State private var sleeping: Task<Void, Never>?
     @State private var holding: Task<Void, Never>?
 
-    init(awake: Bool = false, glass: Bool = true, pressed: @escaping () -> Void = {}) {
+    init(awake: Bool = false, glass: Bool = true, cell: Bool = false, stepping: (() -> Void)? = nil, pressed: @escaping () -> Void = {}) {
         _awake = State(initialValue: awake || PlayerTestHooks.opensTiming)
         self.glass = glass
+        self.cell = cell
+        self.stepping = stepping
         self.pressed = pressed
     }
 
@@ -38,23 +44,20 @@ struct LyricsTimingStepper: View {
                 }
                 wake()
             } label: {
-                VStack(spacing: 0) {
-                    Text("Lyrics timing")
-                        .font(Theme.font(9.5, .semibold))
-                        .foregroundStyle(Theme.muted)
-                    HStack(spacing: 3) {
-                        Text(LyricsShift.label(shift))
-                            .monospacedDigit()
-                            .contentTransition(.numericText(value: shift))
-                        if awake, shift != 0 { Image(systemName: "arrow.counterclockwise").font(.system(size: 8.5, weight: .heavy)).foregroundStyle(Theme.muted) }
+                if cell {
+                    LyricsCellValue(name: Text("Timing")) { value.font(Theme.font(15, .bold)) }
+                } else {
+                    VStack(spacing: 0) {
+                        Text("Lyrics timing")
+                            .font(Theme.font(9.5, .semibold))
+                            .foregroundStyle(Theme.muted)
+                        value.font(Theme.font(13, .bold))
                     }
-                    .font(Theme.font(13, .bold))
-                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(minWidth: 52, idealWidth: 66, maxWidth: 66, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .frame(minWidth: 52, idealWidth: 66, maxWidth: 66, minHeight: 44)
-                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(awake && shift != 0 ? "Reset lyrics timing" : "Lyrics timing")
@@ -63,16 +66,19 @@ struct LyricsTimingStepper: View {
             step("plus", label: "Later", by: LyricsShift.step)
                 .accessibilityIdentifier("lyricsLater")
         }
-        .opacity(awake ? 1 : 0.55)
+        .frame(maxWidth: cell ? .infinity : nil)
+        .opacity(awake || cell ? 1 : 0.55)
         .background {
-            if awake, glass {
+            if cell {
+                EmptyView()
+            } else if awake, glass {
                 Color.clear.faceGlass(.regular, in: .capsule).transition(.opacity)
             } else {
                 Capsule().fill(Theme.fill.opacity(awake ? 1 : 0.4)).transition(.opacity)
             }
         }
         // It keeps its place in the row at either size.
-        .scaleEffect(awake ? 1 : 0.82)
+        .scaleEffect(awake || cell ? 1 : 0.82)
         .dynamicTypeSize(...DynamicTypeSize.large)
         .animation(.snappy(duration: 0.2), value: shift)
         .animation(.smooth(duration: 0.3), value: awake)
@@ -80,6 +86,16 @@ struct LyricsTimingStepper: View {
             holding?.cancel()
             sleeping?.cancel()
         }
+    }
+
+    private var value: some View {
+        HStack(spacing: 3) {
+            Text(LyricsShift.label(shift))
+                .monospacedDigit()
+                .contentTransition(.numericText(value: shift))
+            if awake, shift != 0 { Image(systemName: "arrow.counterclockwise").font(.system(size: 8.5, weight: .heavy)).foregroundStyle(Theme.muted) }
+        }
+        .foregroundStyle(Theme.ink)
     }
 
     private func wake() {
@@ -103,13 +119,20 @@ struct LyricsTimingStepper: View {
                     try? await Task.sleep(for: .milliseconds(120))
                 }
             }
-        }, action: { move(seconds) }) {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(Theme.ink)
-                .frame(minWidth: 34, idealWidth: 44, maxWidth: 44, minHeight: 44)
-                // As easy to hit while it is drawn smaller.
-                .contentShape(Rectangle().inset(by: awake ? 0 : -5))
+        }, action: {
+            stepping?()
+            move(seconds)
+        }) {
+            if cell {
+                LyricsCellGlyph(systemImage: symbol)
+            } else {
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                    .frame(minWidth: 34, idealWidth: 44, maxWidth: 44, minHeight: 44)
+                    // As easy to hit while it is drawn smaller.
+                    .contentShape(Rectangle().inset(by: awake ? 0 : -5))
+            }
         }
         .accessibilityLabel(label)
     }
@@ -144,11 +167,13 @@ struct TopRowMiddle: View {
     let ui: PlayerUI
     let titled: Bool
     let busy: Bool
+    /// Off over tall lyrics, which have the timing under them.
+    var timing = true
     @State private var open = PlayerTestHooks.opensTiming
     @State private var closing: Task<Void, Never>?
 
     var body: some View {
-        let timed = ui.lyricsViews > 0 && model.lyricsMark != nil && !busy && ui.notes == nil
+        let timed = timing && ui.lyricsViews > 0 && model.lyricsMark != nil && !busy && ui.notes == nil
         let stepper = timed && (!titled || open)
         let title = titled && !busy && !stepper
         ZStack {

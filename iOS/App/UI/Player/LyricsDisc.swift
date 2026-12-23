@@ -11,21 +11,24 @@ struct LyricsDisc: View {
     @Environment(\.turnPage) private var turnPage
     @Environment(\.lyricsPinch) private var pinch
     let ui: PlayerUI
-    let size: CGFloat
+    /// The disc's square, or the room of tall lyrics.
+    let room: CGSize
+    /// Tall lyrics lay their lines out as the full screen lyrics do, with the credit after the last line.
+    var tall = false
 
     var body: some View {
-        let zoom = LyricsLayout.zoomPoint(in: CGRect(x: 0, y: 0, width: size, height: size), full: false)
-        LyricsContent(ui: ui, width: size, height: size)
-            .frame(width: size, height: size)
+        let zoom = LyricsLayout.zoomPoint(in: CGRect(origin: .zero, size: room), full: tall)
+        LyricsContent(ui: ui, width: room.width, height: room.height, full: tall, ends: tall)
+            .frame(width: room.width, height: room.height)
             .contentShape(Rectangle())
             .onTapGesture { playPause(model.player) }
             // A pinch out grows the lyrics a little while the fingers move, around the line that the zoom to the full
             // screen keeps in place. The disc that catches the pinch keeps its size.
-            .scaleEffect(pinch, anchor: UnitPoint(x: zoom.x / size, y: zoom.y / size))
+            .scaleEffect(pinch, anchor: UnitPoint(x: zoom.x / max(1, room.width), y: zoom.y / max(1, room.height)))
             // Read outside the pinch's scale, which only draws the lyrics larger.
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(LyricsLayout.zoomSpace)) } action: {
                 ui.discLyricsFrame = $0
-                ui.discZoomPoint = nil
+                ui.discZoomPoint = tall ? LyricsLayout.zoomPoint(in: $0, full: true) : nil
             }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 10, coordinateSpace: .global)
@@ -72,6 +75,8 @@ struct LyricsContent: View {
     let width: CGFloat
     let height: CGFloat
     var full = false
+    /// The credit follows the last line and scrolls with the lines.
+    var ends = false
     /// In a panel with its own timing over the lyrics (`PanelLyricsTiming`), so the top row leaves it out.
     var panel = false
 
@@ -84,6 +89,7 @@ struct LyricsContent: View {
                 // get no chords, which would land on the wrong words.
                 let chords = estimated ? [] : model.lyricsChords.fitted(for: model.player.song)
                 LyricsLines(ui: ui, lines: lines, width: width, height: height, full: full, credited: (credit != nil || !chords.isEmpty) && !full,
+                            credit: ends ? credit : nil,
                             start: ui.zoomLine ?? model.currentLyric.index,
                             chords: model.lyricsChords.shown ? chords : [], chordMove: model.player.semitones - model.lyricsChords.capo)
                     .task(id: estimated ? nil : model.player.song?.id) {
@@ -203,6 +209,8 @@ private struct LyricsLines: View {
     var full = false
     /// The credit pill sits at the bottom, so the lines fade out above it instead of running under it.
     var credited = false
+    /// The source of the lyrics, after the last line.
+    var credit: String?
     /// The chords of the song, which sit over the lines that they are played under, moved by `chordMove` semitones.
     var chords: [ChordMark] = []
     var chordMove = 0
@@ -219,7 +227,7 @@ private struct LyricsLines: View {
     /// The line that the lyrics open on.
     private let start: Int
 
-    init(ui: PlayerUI, lines: [LyricLine], width: CGFloat, height: CGFloat, full: Bool, credited: Bool, start: Int?, chords: [ChordMark] = [],
+    init(ui: PlayerUI, lines: [LyricLine], width: CGFloat, height: CGFloat, full: Bool, credited: Bool, credit: String? = nil, start: Int?, chords: [ChordMark] = [],
          chordMove: Int = 0) {
         self.ui = ui
         self.lines = lines
@@ -227,6 +235,7 @@ private struct LyricsLines: View {
         self.height = height
         self.full = full
         self.credited = credited
+        self.credit = credit
         self.chords = chords
         self.chordMove = chordMove
         self.start = min(max(0, start ?? 0), max(0, lines.count - 1))
@@ -299,6 +308,11 @@ private struct LyricsLines: View {
                     .id(i)
                     .accessibilityAddTraits(isCurrent ? .isSelected : [])
                     .accessibilityIdentifier("lyric-\(i)")
+                }
+                if let credit {
+                    CreditPill(ui: ui, credit: credit, ending: true)
+                        .padding(.leading, margin)
+                        .padding(.top, 14)
                 }
             }
             .scrollTargetLayout()
@@ -463,6 +477,8 @@ private struct LyricsFoot: View {
 private struct CreditPill: View {
     let ui: PlayerUI
     let credit: String
+    /// After the last line, as a quiet line of its own instead of a pill.
+    var ending = false
     @Environment(\.openURL) private var openURL
 
     private var url: URL? {
@@ -484,12 +500,22 @@ private struct CreditPill: View {
             guard let url, !ui.lyricsJustDragged else { return }
             openURL(url)
         } label: {
-            Text(url == nil ? credit : "\(credit) ↗")
-                .font(Theme.font(12, .bold))
-                .foregroundStyle(Theme.muted)
-                .padding(.horizontal, 9)
-                .frame(height: 22)
-                .background(.ultraThinMaterial, in: .capsule)
+            let source = url == nil ? credit : "\(credit) ↗"
+            if ending {
+                // Lyrics written by ear already say how: "Transcribed by Whisper".
+                Text(credit.hasPrefix("Transcribed") ? source : "Lyrics from \(source)")
+                    .font(Theme.font(14, .semibold))
+                    .foregroundStyle(Theme.muted)
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
+            } else {
+                Text(source)
+                    .font(Theme.font(12, .bold))
+                    .foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 9)
+                    .frame(height: 22)
+                    .background(.ultraThinMaterial, in: .capsule)
+            }
         }
         .buttonStyle(.plain)
         .disabled(url == nil)

@@ -170,6 +170,7 @@ struct PlayerFace: View {
             }
         }
         .coordinateSpace(name: "face")
+        .environment(\.tallLyrics, pad == nil)
     }
 
     /// The disc with the title under it, or sideways the disc with the lyrics beside it.
@@ -211,6 +212,7 @@ struct Stage: View {
     let pad: PadPlayer?
     /// The largest disc, in the column between the cards of a window held sideways (`PadCentreFace`).
     var size: CGFloat?
+    @Environment(\.tallLyrics) private var tallLyrics
 
     var body: some View {
         GeometryReader { space in
@@ -221,21 +223,32 @@ struct Stage: View {
             // The web remote's `min(86cqw, 100cqh - 160px, 340px)`, where the box is the screen less 12 points.
             let disc = size.map { max(200, min($0, room)).rounded() } ?? (pad != nil ? max(200, min(space.size.width, room)).rounded()
                 : max(160, min(0.86 * (fullWidth - 12), room, 340)))
+            // The lyrics take all the height over their row of controls, and come closer to the sides than the disc.
+            let tall = tallLyrics ? CGSize(width: fullWidth - 8, height: max(disc, space.size.height - LyricsControls.room - 6)) : nil
+            let singing = lyrics && tall != nil
             RaisedCenter {
-                VStack(spacing: 10) {
-                    Disc(ui: ui, size: disc)
+                VStack(spacing: singing ? 6 : 10) {
+                    Disc(ui: ui, size: disc, tall: tall)
                     // The title and the key row streak too while the lyrics zoom to the full screen.
-                    if below {
+                    if below, !singing {
                         SongTitle(ui: ui, place: .below)
                             .lyricsZoomBlur()
                             .padding(.top, 8)
                     }
-                    // The same row on both faces, so Key down, the key and Key up stay in place when the face
-                    // turns. Under the record it spreads no wider than an iPhone's, since only its middle three
-                    // buttons show there.
-                    KeyStepRow(ui: ui, singing: lyrics)
-                        .frame(width: min(fullWidth - 32, max(disc, 336), lyrics ? .infinity : 340))
-                        .lyricsZoomBlur()
+                    if singing {
+                        LyricsControls(ui: ui)
+                            .frame(width: fullWidth - 24)
+                            .lyricsZoomBlur()
+                            .transition(.opacity)
+                    } else {
+                        // The same row on both faces, so Key down, the key and Key up stay in place when the face
+                        // turns. Under the record it spreads no wider than an iPhone's, since only its middle three
+                        // buttons show there.
+                        KeyStepRow(ui: ui, singing: lyrics)
+                            .frame(width: min(fullWidth - 32, max(disc, 336), lyrics ? .infinity : 340))
+                            .lyricsZoomBlur()
+                            .transition(.opacity)
+                    }
                 }
                 .animation(.spring(duration: 0.26, bounce: 0), value: model.discFace)
             }

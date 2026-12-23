@@ -10,6 +10,8 @@ struct Disc: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let ui: PlayerUI
     let size: CGFloat
+    /// The room of the lyrics where they are taller than the disc (`tallLyrics`). They come down onto the disc over it.
+    var tall: CGSize?
     /// In a wide window the lyrics can show beside the disc (PadSideStage, PadRail), and the record stays on it.
     @Environment(\.padPlayer) private var pad
 
@@ -19,6 +21,7 @@ struct Disc: View {
         let peeking = pull.held && pull.peeks
         // While a finger slides the record down, the ring starts to step aside as it does for the lyrics.
         let ringAside = lyrics ? 1 : pull.ringFade
+        let room = (lyrics ? tall : nil) ?? CGSize(width: size, height: size)
         ZStack {
             Glow(colors: ui.glow, size: size)
             ZStack {
@@ -38,7 +41,7 @@ struct Disc: View {
                 // the first point of the slide until they settle on the disc, so when the finger lifts past the
                 // threshold they come on down from where they were, rather than starting again from the top.
                 if lyrics || peeking {
-                    LyricsDisc(ui: ui, size: size)
+                    LyricsDisc(ui: ui, room: tall ?? CGSize(width: size, height: size), tall: tall != nil)
                         .modifier(PeekFocus(stage: lyrics ? .open : pull.armed ? .firm : .faint, size: size, still: reduceMotion))
                         // The DiscFlip around the disc drops the animations of every change that comes from outside,
                         // so the step at the threshold and the spring back are animated here, each by the change
@@ -52,7 +55,7 @@ struct Disc: View {
                         .transition(.modifier(active: HigherPlane(lift: 1, size: size), identity: HigherPlane(lift: 0, size: size)))
                 }
             }
-            .frame(width: size, height: size)
+            .frame(width: room.width, height: room.height)
             // A record that a finger slides sideways or down, or that flies off after a skip, passes over the ring
             // rather than under its keys.
             .zIndex(ui.flight == nil && !ui.recordRaised ? 0 : 1)
@@ -63,7 +66,7 @@ struct Disc: View {
                 .allowsHitTesting(!lyrics)
                 .accessibilityHidden(lyrics)
         }
-        .frame(width: size, height: size)
+        .frame(width: room.width, height: room.height)
         // Slow enough to see the lyrics come down and settle.
         .animation(.spring(duration: 0.45, bounce: 0), value: model.discFace)
         // The pinch is caught on the whole disc, so fingers anywhere on it count.

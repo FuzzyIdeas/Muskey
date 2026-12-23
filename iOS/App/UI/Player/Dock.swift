@@ -146,9 +146,11 @@ struct DockSheet: View {
     let ui: PlayerUI
     @Environment(\.padPlayer) private var pad
     @Environment(\.padToolsRow) private var toolsRow
+    @Environment(\.tallLyrics) private var tallLyrics
 
     var body: some View {
         VStack(spacing: 14) {
+            if tallLyrics, model.discFace == .lyrics { LyricsDockRow(ui: ui) }
             if let toolsRow {
                 if toolsRow { row } else { stack }
             } else if pad != nil {
@@ -190,6 +192,7 @@ struct Transport: View {
     let drag: DockDrag
     @State private var dismissedFailure = false
     @Environment(\.padPlayer) private var pad
+    @Environment(\.tallLyrics) private var tallLyrics
     /// How far the two skip buttons have turned, in degrees: a half turn for each flip between the pairs.
     @State private var skipTurn: Double?
 
@@ -197,11 +200,18 @@ struct Transport: View {
         let player = model.player
         let wave = ui.wave
         VStack(spacing: 4) {
-            // Over the full screen lyrics the waveform is a thin strip, which leaves the lyrics more of the height.
-            WaveformView(wave: wave, compact: ui.lyricsFull && model.discFace == .lyrics && ui.dock < 0.5)
-                .padding(.top, 18)
-            controls
+            // Over tall and full screen lyrics the waveform is a thin strip, which leaves the lyrics more of the height,
+            // and the clocks of tall lyrics stand at its ends.
+            let slim = tallLyrics && thin
+            HStack(spacing: 8) {
+                if slim { ClockText(wave: wave, left: false) }
+                WaveformView(wave: wave, compact: thin)
+                if slim { ClockText(wave: wave, left: true) }
+            }
+            .padding(.top, slim ? 8 : 18)
+            controls(clocks: !slim)
         }
+        .animation(.spring(duration: 0.45, bounce: 0), value: thin)
         .task(id: player.song?.id) { await wave.load(player: player) }
         .task(id: laneKey) { await wave.loadLanes(player: player) }
         .onChange(of: "\(singing) \(model.settings.skipButtons.rawValue)") {
@@ -213,6 +223,10 @@ struct Transport: View {
         }
     }
 
+    private var thin: Bool {
+        model.discFace == .lyrics && (ui.lyricsFull || tallLyrics) && ui.notes == nil && ui.dock < 0.5
+    }
+
     /// The lyrics face has Back 30 seconds and Forward 30 seconds under the disc, so the skip buttons change to the
     /// songs while it shows, whatever Skip buttons says.
     /// A wide window that shows the lyrics beside the record has no 30 second buttons, so the skip buttons stay.
@@ -221,11 +235,11 @@ struct Transport: View {
     private var skipPair: SkipButtons { singing ? .songs : model.settings.skipButtons }
 
     /// The clocks and the five buttons. The room between them drags the dock open or closed.
-    private var controls: some View {
+    private func controls(clocks: Bool) -> some View {
         let player = model.player
         let wave = ui.wave
         return VStack(spacing: 4) {
-            Clocks(wave: wave)
+            if clocks { Clocks(wave: wave) }
             HStack {
                 LoopButton(wave: wave)
                 Spacer()
@@ -411,6 +425,25 @@ struct Clocks: View {
         .monospacedDigit()
         .foregroundStyle(Theme.muted.opacity(0.8))
         .accessibilityHidden(true)
+    }
+}
+
+/// The time played or the time left, at one end of the thin waveform.
+private struct ClockText: View {
+    @Environment(AppModel.self) private var model
+    let wave: WaveModel
+    let left: Bool
+
+    var body: some View {
+        let player = model.player
+        let position = wave.scrub ?? player.time
+        Text(left ? "−" + timeText(max(0, player.duration - position)) : timeText(position))
+            .font(Theme.font(12, .semibold))
+            .monospacedDigit()
+            .foregroundStyle(Theme.muted.opacity(0.8))
+            .fixedSize()
+            .frame(minWidth: 34, alignment: left ? .trailing : .leading)
+            .accessibilityHidden(true)
     }
 }
 

@@ -81,6 +81,17 @@ final class PlayerUI {
     /// a line, which would otherwise play from that line, or over the credit, which would open its site.
     @ObservationIgnored var lyricsDraggedAt: Date?
     var lyricsJustDragged: Bool { lyricsDraggedAt.map { Date().timeIntervalSince($0) < 0.4 } ?? false }
+    /// The last step of a button in the row under tall lyrics, and how to take it back.
+    @ObservationIgnored private var rowPress: (at: Date, undo: () -> Void)?
+
+    func rowPressed(undo: @escaping () -> Void) { rowPress = (.now, undo) }
+
+    /// Takes back the step that a touch made as it landed, before it turned into a swipe.
+    func undoRowPress(since: Date) {
+        if let rowPress, rowPress.at >= since { rowPress.undo() }
+        rowPress = nil
+    }
+
     /// The line that the lyrics which a zoom brings in open on, until the zoom ends. Lyrics shown any other way open on
     /// the current line.
     @ObservationIgnored var zoomLine: Int?

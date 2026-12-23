@@ -42,6 +42,8 @@ enum LyricsLayout {
 struct LyricsZoom<Disc: View, Full: View>: View, Animatable {
     /// A wide window draws the lyrics at one size beside the record and over the full screen.
     @Environment(\.lyricsFont) private var font
+    /// Tall lyrics are drawn at the size of the full screen ones already.
+    @Environment(\.tallLyrics) private var tall
     let ui: PlayerUI
     var progress: CGFloat
     var pinch: CGFloat
@@ -67,11 +69,11 @@ struct LyricsZoom<Disc: View, Full: View>: View, Animatable {
             let leaving = ui.leavingRoom
             let discSize = (ui.lyricsFull ? leaving : nil) ?? size
             let fullSize = (ui.lyricsFull ? nil : leaving) ?? size
-            let discFrame = ui.discLyricsFrame ?? Self.estimatedDisc(in: discSize)
+            let discFrame = ui.discLyricsFrame ?? (tall ? Self.estimatedTall(in: discSize) : Self.estimatedDisc(in: discSize))
             let fullFrame = CGRect(x: 0, y: Self.fullTop, width: fullSize.width, height: max(1, fullSize.height - Self.fullTop))
-            let from = ui.discZoomPoint ?? LyricsLayout.zoomPoint(in: discFrame, full: false)
+            let from = ui.discZoomPoint ?? LyricsLayout.zoomPoint(in: discFrame, full: tall)
             let to = LyricsLayout.zoomPoint(in: fullFrame, full: true)
-            let discFont = font ?? LyricsLayout.fontSize(full: false)
+            let discFont = font ?? LyricsLayout.fontSize(full: tall)
             let fullFont = font ?? LyricsLayout.fontSize(full: true)
             let k = fullFont / discFont
             // The scale of the disc's face: 1 on the disc, and as large as the full screen draws the lines at the end.
@@ -136,6 +138,11 @@ struct LyricsZoom<Disc: View, Full: View>: View, Animatable {
     private static func smoothstep(_ a: CGFloat, _ b: CGFloat, _ x: CGFloat) -> Double {
         let t = min(1, max(0, (x - a) / (b - a)))
         return Double(t * t * (3 - 2 * t))
+    }
+
+    /// Before the tall lyrics were ever laid out: all of the room over their row of controls (`Stage`).
+    private static func estimatedTall(in size: CGSize) -> CGRect {
+        CGRect(x: -12, y: 0, width: size.width + 24, height: max(1, size.height - LyricsControls.room - 6))
     }
 
     /// Before the disc was ever laid out (the app opened on the full screen lyrics), a square about where the disc sits.

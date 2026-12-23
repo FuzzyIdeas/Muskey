@@ -119,9 +119,9 @@ final class PlayerRecordTests: PlayerFaceTestCase {
         XCTAssertTrue(element("title").label.contains("Paper Lanterns"))
     }
 
-    /// The timing of the lyrics sits in the middle of the top row while they show: + and − move the lines, a tap on the
-    /// value puts them back, and the record takes the control away.
-    func testTimingInTheTopRowMovesTheLines() {
+    /// The timing of the lyrics is in the row under them: + and − move the lines, a tap on the value puts them back, and
+    /// the record takes the control away.
+    func testTimingUnderTheLyricsMovesTheLines() {
         launch()
         XCTAssertFalse(element("lyricsTiming").exists)
         drag(element("record"), by: CGVector(dx: 0, dy: 200))
@@ -145,11 +145,11 @@ final class PlayerRecordTests: PlayerFaceTestCase {
         waitFor { !value.exists }
     }
 
-    /// With the title in the top row, a clock beside it opens the timing in its place, and the title comes back once the
+    /// Over the full screen lyrics, a clock beside the title opens the timing in its place, and the title comes back once the
     /// presses rest.
     func testClockBesideTheTitleOpensTheTiming() {
-        launch("--title=top", "--scenario=lyrics")
-        XCTAssertTrue(element("lyrics").appears(within: 5))
+        launch("--scenario=lyrics", "--lyrics-full")
+        XCTAssertTrue(element("lyricsFull").appears(within: 5))
         let clock = element("lyricsTimingOpen")
         waitFor { clock.takesTouch }
         XCTAssertFalse(element("lyricsTiming").exists)
@@ -367,9 +367,9 @@ final class PlayerLyricsTests: PlayerFaceTestCase {
         XCTAssertEqual(element("playButton").label, "Play")
     }
 
-    /// The Chords pill under the lyrics hides and shows the chords over the lines, and the capo beside it moves a fret up
-    /// or down while the chords show.
-    func testChordsPillHidesChordsAndCapoSteps() {
+    /// Chords in the top row hides and shows the chords over the lines, and the capo under the lyrics moves a fret up or
+    /// down while the chords show.
+    func testChordsButtonHidesChordsAndCapoSteps() {
         launch("--scenario=lyrics", "--paused", "--lyrics-capo=0")
         let pill = element("lyricsChords")
         XCTAssertTrue(pill.appears(within: 6))
@@ -413,30 +413,63 @@ final class PlayerLyricsTests: PlayerFaceTestCase {
             return line.exists && line.frame.midY > lyrics.frame.minY && line.frame.midY < lyrics.frame.maxY
         }
         waitFor { shown("lyric-10") }
+        Thread.sleep(forTimeInterval: 1)
+        let scrolled = element("lyric-10").frame.midY
         // A line later in the song, lines that follow it would be back near the fourth one.
         Thread.sleep(forTimeInterval: 6)
-        XCTAssertTrue(shown("lyric-10"), "the lyrics scrolled back before 10 seconds")
+        XCTAssertEqual(element("lyric-10").frame.midY, scrolled, accuracy: 40, "the lyrics scrolled back before 10 seconds")
         XCTAssertGreaterThan(elapsed(), 25)
         // The lines scroll back after 30.5 seconds, where the sixth line starts, with the seventh under it.
-        waitFor(timeout: 10) { !shown("lyric-10") && shown("lyric-6") }
+        waitFor(timeout: 10) { self.element("lyric-10").frame.midY > scrolled + 80 && shown("lyric-6") }
     }
 
-    #if !APPSTORE
-    /// The lines scroll with a swipe up or down, so a swipe up or down that starts on the credit, or on the title below
-    /// it, brings the record back.
-    func testSwipeUpOrDownFromTheCreditBringsRecordBack() {
+    /// The lines scroll with a swipe up or down, so a swipe up or down that starts on the title over them brings the
+    /// record back.
+    func testSwipeDownFromTheTitleBringsRecordBack() {
         launch("--scenario=lyrics")
-        let credit = element("lyricsCredit")
-        XCTAssertTrue(credit.appears(within: 4))
-        drag(credit, by: CGVector(dx: 0, dy: -160))
+        let title = element("topTitle")
+        XCTAssertTrue(title.appears(within: 4))
+        drag(title, by: CGVector(dx: 0, dy: 160))
         XCTAssertTrue(element("record").appears(within: 3))
-        drag(element("record"), by: CGVector(dx: 0, dy: 200))
-        XCTAssertTrue(element("lyricsCredit").appears(within: 3))
-        // Below the credit, on the song's title.
-        drag(element("title"), by: CGVector(dx: 0, dy: 160))
-        XCTAssertTrue(element("record").appears(within: 3))
+        XCTAssertTrue(element("title").exists)
     }
-    #endif
+
+    /// The chevron over the key brings the record back, and so does a swipe up on the row under it, which leaves the key
+    /// as it was when it starts on Key up.
+    func testChevronAndSwipeUpOnTheRowBringRecordBack() {
+        launch("--scenario=lyrics", "--paused")
+        XCTAssertTrue(element("lyricsClose").appears(within: 4))
+        let key = value("keyPill")
+        element("lyricsClose").tap()
+        XCTAssertTrue(element("record").appears(within: 3))
+        for id in ["keyPill", "keyUp"] {
+            drag(element("record"), by: CGVector(dx: 0, dy: 200))
+            XCTAssertTrue(element("lyricsClose").appears(within: 3))
+            Thread.sleep(forTimeInterval: 0.6)
+            drag(element(id), by: CGVector(dx: 0, dy: -120))
+            XCTAssertTrue(element("record").appears(within: 3), id)
+            XCTAssertEqual(value("keyPill"), key, id)
+        }
+    }
+
+    /// The lyrics take most of the screen, between the title in the top row and the row of the capo, the key and the
+    /// timing. Share waits in the open dock between the 30 second skips.
+    func testLyricsTakeTheRoomAndTheDockHasShare() {
+        launch("--scenario=lyrics", "--paused", "--seek=60")
+        let lyrics = element("lyrics")
+        XCTAssertTrue(lyrics.appears(within: 4))
+        waitFor { lyrics.frame.height > self.app.frame.height * 0.5 }
+        XCTAssertTrue(element("topTitle").label.contains("Paper Lanterns"))
+        XCTAssertFalse(element("title").exists)
+        XCTAssertLessThanOrEqual(lyrics.frame.maxY, element("keyPill").frame.minY + 1)
+        XCTAssertEqual(element("keyPill").frame.midX, app.frame.midX, accuracy: 2)
+        element("dockHandle").tap()
+        XCTAssertTrue(element("back30").appears(within: 3))
+        element("back30").tap()
+        waitFor { self.elapsed() == 30 }
+        element("shareButton").tap()
+        XCTAssertTrue(app.otherElements["ActivityListView"].appears(within: 6))
+    }
 
     func testTapOnFullScreenLyricSeeksToASecondBeforeIt() {
         launch("--scenario=lyrics", "--lyrics-full", "--paused", "--seek=30")
@@ -663,6 +696,9 @@ final class PlayerLyricsTests: PlayerFaceTestCase {
     func testSingingButtonsUnderLyrics() {
         launch("--scenario=lyrics", "--seek=60")
         waitFor { self.elapsed() >= 60 }
+        // The 30 second skips are in the open dock.
+        element("dockHandle").tap()
+        XCTAssertTrue(poll(3) { self.element("forward30").takesTouch })
         let before = elapsed()
         element("forward30").tap()
         waitFor { self.elapsed() >= before + 29 }
@@ -862,7 +898,11 @@ final class PlayerDockTests: PlayerFaceTestCase {
         XCTAssertTrue(wave.appears(within: 4))
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         let thin = wave.frame.height
+        // The lyrics keep the thin waveform out of the full screen, and the record has the tall one.
         element("closeLyrics").tap()
+        XCTAssertTrue(element("lyrics").appears(within: 3))
+        XCTAssertEqual(wave.frame.height, thin, accuracy: 2)
+        element("lyrics").swipeRight()
         // The bars go from 26 points tall back to 64.
         waitFor { wave.frame.height > thin + 30 }
     }
@@ -907,14 +947,13 @@ final class PlayerDockTests: PlayerFaceTestCase {
 
     // The way back (a second swipe, up or down) was checked by hand on a simulator: a second synthesized drag on these
     // buttons doesn't reach the app in a UI test.
-    /// The lyrics face has its own 30 second buttons, so the skip buttons change to the songs while it shows and back to
+    /// The lyrics face has its own 30 second buttons in the dock, so the skip buttons change to the songs while it shows and back to
     /// 5 seconds after it, without a change to Skip buttons.
     func testLyricsTurnSkipButtonsToSongs() {
         launch()
         XCTAssertTrue(app.staticTexts["Paper Lanterns"].appears(within: 4))
         drag(element("record"), by: CGVector(dx: 0, dy: 200))
         XCTAssertTrue(element("lyrics").appears(within: 3))
-        XCTAssertTrue(element("forward30").appears(within: 3))
         Thread.sleep(forTimeInterval: 0.6)
         // The place of Forward 5 seconds plays the next song while the lyrics show.
         element("forward5").tap()

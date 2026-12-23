@@ -21,27 +21,52 @@ struct KeyStepRow: View {
     /// Faint and smaller while no finger is on it. Off under the lyrics, where the row is for singing along, and in the
     /// tour, where the row is what the card shows.
     var quiet = true
+    /// One of the three controls under tall lyrics (`LyricsControls`): the key as a value between − and +, without
+    /// circles or the 30 second buttons, which are in the dock there.
+    var cell = false
     /// The shift before the semitone that the last press of Key down or Key up stepped, which a hold of that press
     /// turns into an octave from.
     @State private var pressedFrom: Int?
 
     var body: some View {
+        if cell { value } else { row }
+    }
+
+    private var value: some View {
+        HStack(spacing: 0) {
+            keyDown
+            KeyCircle(ui: ui, touched: { _ in }, cell: true)
+                .disabled(model.player.song == nil)
+            keyUp
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var keyDown: some View {
+        SingButton(systemImage: "minus", label: "Key down", identifier: "keyDown", cell: cell, touched: touched, hold: { held(-1) }) { step(-1) }
+            .disabled(model.player.song == nil || model.player.semitones <= -12)
+            .accessibilityAction(named: "Octave down") { octave(-1) }
+    }
+
+    private var keyUp: some View {
+        SingButton(systemImage: "plus", label: "Key up", identifier: "keyUp", cell: cell, touched: touched, hold: { held(1) }) { step(1) }
+            .disabled(model.player.song == nil || model.player.semitones >= 12)
+            .accessibilityAction(named: "Octave up") { octave(1) }
+    }
+
+    private var row: some View {
         let player = model.player
         let none = player.song == nil
         // Without a song the record face shows no row at all, as the old key pill row showed nothing.
         let hidden = none && quiet && !singing
         let faint = quiet && !singing && !ui.keyRowAwake && !voiceOver
-        HStack(spacing: 0) {
+        return HStack(spacing: 0) {
             Group {
                 seconds("gobackward.30", label: "Back 30 seconds", identifier: "back30", by: -30)
-                SingButton(systemImage: "minus", label: "Key down", identifier: "keyDown", touched: touched, hold: { held(-1) }) { step(-1) }
-                    .disabled(none || player.semitones <= -12)
-                    .accessibilityAction(named: "Octave down") { octave(-1) }
+                keyDown
                 KeyCircle(ui: ui, touched: touched)
                     .disabled(none)
-                SingButton(systemImage: "plus", label: "Key up", identifier: "keyUp", touched: touched, hold: { held(1) }) { step(1) }
-                    .disabled(none || player.semitones >= 12)
-                    .accessibilityAction(named: "Octave up") { octave(1) }
+                keyUp
                 seconds("goforward.30", label: "Forward 30 seconds", identifier: "forward30", by: 30)
             }
             .frame(maxWidth: .infinity)
@@ -74,7 +99,9 @@ struct KeyStepRow: View {
 
     private func step(_ semitones: Int) {
         let player = model.player
-        pressedFrom = player.semitones
+        let from = player.semitones
+        pressedFrom = from
+        if cell { ui.rowPressed { player.setSemitones(from) } }
         player.setSemitones(player.semitones + semitones)
     }
 
@@ -113,6 +140,8 @@ private struct KeyCircle: View {
     @Environment(AppModel.self) private var model
     let ui: PlayerUI
     let touched: (Bool) -> Void
+    /// The key as a value with its name under it, in the row under tall lyrics.
+    var cell = false
     @GestureState private var down = false
     /// When the finger that is down landed.
     @State private var landedAt: Date?
@@ -129,8 +158,7 @@ private struct KeyCircle: View {
         let player = model.player
         let changed = player.semitones != 0 || ui.relative
         let heard = player.originalKey.map { KeySpelling.heard($0, shift: player.semitones, relative: ui.relative) }
-        KeyCircleFace(heard: heard, semitones: player.semitones, changed: changed, locked: player.keepKey, waiting: player.keyPending)
-            .contentShape(.circle)
+        face(heard: heard, changed: changed, player: player)
             .pressLook(down)
             .shake(shakes)
             // A double tap whose second touch came too quickly for the drag below to see it land (XCUITest's taps do)
@@ -175,6 +203,28 @@ private struct KeyCircle: View {
             .accessibilityIdentifier("keyPill")
     }
 
+    @ViewBuilder private func face(heard: MusicKey?, changed: Bool, player: Player) -> some View {
+        if cell {
+            let color = player.keepKey ? Theme.redText : changed ? Theme.honeyText : Theme.ink
+            let shift = FifthsRing.label(ofShift: player.semitones)
+            LyricsCellValue(name: Text(heard != nil && player.semitones != 0 ? "Key \(shift)" : "Key"),
+                            color: player.keepKey ? Theme.redText : Theme.muted) {
+                Group {
+                    if let heard {
+                        KeyNameText(key: heard, size: 19, weight: .bold)
+                    } else {
+                        Text(shift).font(Theme.font(17, .bold))
+                    }
+                }
+                .foregroundStyle(color)
+            }
+            .animation(.snappy(duration: 0.25), value: player.semitones)
+        } else {
+            KeyCircleFace(heard: heard, semitones: player.semitones, changed: changed, locked: player.keepKey, waiting: player.keyPending)
+                .contentShape(.circle)
+        }
+    }
+
     /// "D major, +2, Locked": the key that plays, its shift once it changed, and the lock while it is on. A song
     /// without a key has only its shift in semitones.
     private func spokenValue(heard: MusicKey?, player: Player) -> String {
@@ -209,6 +259,8 @@ private struct SingButton: View {
     let systemImage: String
     let label: String
     let identifier: String
+    /// − or + of the row under tall lyrics, without a circle.
+    var cell = false
     /// A finger went down on the button, or lifted from it, which wakes the faint row.
     let touched: (Bool) -> Void
     /// What a hold does after the press acted, which says whether it did anything.
@@ -222,9 +274,15 @@ private struct SingButton: View {
             action()
             Haptics.tick()
         } label: {
-            SingGlyph(systemImage: systemImage, enabled: enabled)
-                .contentShape(.circle)
-                .shake(shake)
+            Group {
+                if cell {
+                    LyricsCellGlyph(systemImage: systemImage)
+                } else {
+                    SingGlyph(systemImage: systemImage, enabled: enabled)
+                        .contentShape(.circle)
+                }
+            }
+            .shake(shake)
         }
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.45)
             .onEnded { _ in
