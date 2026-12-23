@@ -291,9 +291,13 @@ struct TranscribeButton: View {
             let notesStep = "\(stem.name) notes"
             let job = model.background.begin(.notes, key: song.id, song: song.title, step: notesStep)
             ui.transcribeJob = job
+            // While Transcribe waits, the iPhone separates the loop and the seconds around it before the rest of the song.
+            let wanted = range.map(LiveNotesTranscriber.withContext)
+            if let wanted { StemsLookup.separateFirst(wanted, of: audio) }
             defer {
                 model.background.end(job)
                 if ui.transcribeJob === job { ui.transcribeJob = nil }
+                if let wanted { StemsLookup.forgetFirst(wanted, of: audio) }
             }
             // With a separation first, it takes the first half of the job's progress.
             var separated = false
@@ -317,8 +321,10 @@ struct TranscribeButton: View {
                     switch model.player.stemsState {
                     case let .separating(progress):
                         stalled = 0
-                        ui.transcribe = .separating(progress)
-                        model.background.update(job, step: "Separating instruments", progress: progress / 2)
+                        // A loop shows how far the iPhone got with the loop, which it separates first.
+                        let shown = wanted.flatMap { StemsLookup.share(of: audio, covering: $0) } ?? progress
+                        ui.transcribe = .separating(shown)
+                        model.background.update(job, step: "Separating instruments", progress: shown / 2)
                     case .none where !askedForStems:
                         askedForStems = true
                         model.player.separateStems()

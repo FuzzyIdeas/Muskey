@@ -33,8 +33,9 @@ extension AppModel {
                                   phoneHasFile: audio != nil)
         var stemsWait = TimeInterval.infinity
         if let audio {
-            let onDisk = (heard.map { StemsLookup.file(for: audio, covering: $0) } ?? StemsLookup.file(for: audio)) != nil
-            stemsWait = onDisk ? 0 : await self.stemsWait(for: song, needed: job.heard, hash: hash, bytes: bytes)
+            // A loop whose own stems are there is transcribed at once, with the seconds around it that are separated.
+            let onDisk = (range.map { StemsLookup.file(for: audio, covering: $0) } ?? StemsLookup.file(for: audio)) != nil
+            stemsWait = onDisk ? 0 : await self.stemsWait(for: song, needed: job.heard, part: heard.map { (audio, $0) }, hash: hash, bytes: bytes)
         }
         let phone = WorkPlanner.Phone(speed: Dettato.installed ? PhoneWorkSpeed.load().notesSpeed : 0, stemsWait: stemsWait)
         let candidates = link.workCandidates(for: song, hash: hash, kind: .notes)
@@ -226,8 +227,10 @@ extension AppModel {
     }
 
     /// Seconds until the iPhone has the stems for `needed` seconds of the song: from a separation that runs, or from
-    /// the separation that the stems planner would start, on the iPhone or on a Mac.
-    private func stemsWait(for song: Song, needed: TimeInterval, hash: String?, bytes: Int64) async -> TimeInterval {
+    /// the separation that the stems planner would start, on the iPhone or on a Mac. `part` is the loop with its
+    /// context, which a separation on the iPhone does before the rest of the song.
+    private func stemsWait(for song: Song, needed: TimeInterval, part: (audio: URL, range: ClosedRange<TimeInterval>)?, hash: String?,
+                           bytes: Int64) async -> TimeInterval {
         let phone = stemsPhone(hasStems: false)
         let duration = player.duration > 0 ? player.duration : song.duration
         let job = StemsPlanner.Job(duration: duration, position: player.time, speed: player.speed, bytes: bytes)
@@ -237,7 +240,13 @@ extension AppModel {
         case .iPhone: phone.speed > 0 ? phone.firstStems + needed / phone.speed : .infinity
         case let .mac(id): plan.estimate(.mac(id))?.firstStems ?? .infinity
         }
-        if case let .separating(done) = player.stemsState { return whole * max(0, 1 - done) }
+        if case let .separating(done) = player.stemsState {
+            // The iPhone that separates the song now does the loop next: only what is missing of it counts.
+            if let part, phone.speed > 0, let share = StemsLookup.share(of: part.audio, covering: part.range) {
+                return needed * max(0, 1 - share) / phone.speed
+            }
+            return whole * max(0, 1 - done)
+        }
         return whole
     }
 

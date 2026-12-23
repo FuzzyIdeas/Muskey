@@ -59,6 +59,19 @@ final class StemsController: @unchecked Sendable {
     var complete: Bool { progress >= 1 }
     /// The first frame at or after `frame` that isn't separated yet: the end of the stems that play on from it.
     func firstMissing(from frame: Int) -> Int { Int(me_stems_first_missing(pointer, UInt64(max(0, frame)))) }
+    /// The share of frames `from` up to `to` that is separated, from 0 to 1.
+    func share(from: Int, to: Int) -> Double {
+        let from = max(0, from), to = min(frames, to)
+        guard to > from else { return 1 }
+        var ready = 0, at = from
+        while at < to {
+            let missing = min(to, firstMissing(from: at))
+            ready += missing - at
+            guard missing < to else { break }
+            at = min(to, Int(me_stems_next_ready(pointer, UInt64(missing))))
+        }
+        return Double(ready) / Double(to - from)
+    }
     /// Seconds of song separated in each second, from the windows so far, or nil before the first window.
     var pace: Double? {
         lock.withLock {
@@ -186,6 +199,7 @@ final class StemsController: @unchecked Sendable {
         let chunk = StemModelRunner.chunk, overlap = 86 * StemSpectrogram.hop, step = chunk - overlap
         let block = Int(me_stems_block_frames())
         let frames = file.frames
+        let songKey = StemsIndex.key(song.url)
         var run: Run?
         var lastRunPassed = false
         while !stopped.isSet {
@@ -193,17 +207,24 @@ final class StemsController: @unchecked Sendable {
             // played past that moment, as it does while the model loads or where a window takes longer than it plays.
             let heard = min(max(0, playhead.awaiting ? playhead.awaited : playhead.frame), max(0, frames - 1))
             let heardBlock = heard / block * block
-            var target = Int(me_stems_first_missing(pointer, UInt64(heardBlock)))
+            // The loop that Transcribe waits for comes before that moment: it is a few windows long, and an iPhone that
+            // separates slower than the song plays waits for the stems of that moment until they reach the song's end.
+            var wanted: Int?
+            if let part = StemsIndex.wanted(key: songKey) {
+                let missing = Int(me_stems_first_missing(pointer, UInt64(max(0, part.from) / block * block)))
+                if missing < min(part.to, frames) { wanted = missing }
+            }
+            var target = wanted ?? Int(me_stems_first_missing(pointer, UInt64(heardBlock)))
             if target >= frames { target = Int(me_stems_first_missing(pointer, 0)) }
             if target >= frames { break }
             if let current = run, target > current.frontier - block, target <= current.frontier {
                 // The run carries on where the stems after the moment heard are missing.
             } else {
-                if let current = run, heard > current.frontier, !playhead.awaiting {
+                if wanted == nil, let current = run, heard > current.frontier, !playhead.awaiting {
                     lastRunPassed = true
                 }
                 // The song plays past what is separated: the next run starts far enough ahead to be there first.
-                if lastRunPassed, target < frames {
+                if wanted == nil, lastRunPassed, target < frames {
                     let seconds = lock.withLock { _secondsPerWindow }
                     let lead = Int(seconds * 1.5 * engineRate * max(1, playhead.speed))
                     target = Int(me_stems_first_missing(pointer, UInt64((heard + lead) / block * block)))

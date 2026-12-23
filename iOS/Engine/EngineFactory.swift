@@ -6,6 +6,10 @@ extension LiveServices {
         let engine = LiveEngine()
         StemsLookup.find = { StemsIndex.find($0) }
         StemsLookup.findPart = { StemsIndex.find($0, from: $1, to: $2) }
+        StemsLookup.prioritize = { audio, from, to, asked in
+            if asked { StemsIndex.want(audio, from: from, to: to) } else { StemsIndex.unwant(audio, from: from, to: to) }
+        }
+        StemsLookup.separated = { StemsIndex.share($0, from: $1, to: $2) }
         if ProcessInfo.processInfo.arguments.contains("--engine-check") { EngineCheck.run(engine) }
         return engine
     }

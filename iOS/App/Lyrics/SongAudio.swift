@@ -9,6 +9,12 @@ enum StemsLookup {
     nonisolated(unsafe) static var find: (@Sendable (URL) -> URL?)?
     /// The stems of a song file with every stem separated between two frames, also while the rest is still separated.
     nonisolated(unsafe) static var findPart: (@Sendable (URL, Int, Int) -> URL?)?
+    /// Has the iPhone separate the frames between two frames of a song file before the rest of it (`true`), or forgets
+    /// that ask (`false`).
+    nonisolated(unsafe) static var prioritize: (@Sendable (URL, Int, Int, Bool) -> Void)?
+    /// How much of the frames between two frames of a song file the iPhone has separated, from 0 to 1, or nil while
+    /// the iPhone doesn't separate that song.
+    nonisolated(unsafe) static var separated: (@Sendable (URL, Int, Int) -> Double?)?
 
     /// The stems of `audio`: the file itself when it is a stems file, or the one that `find` knows.
     static func file(for audio: URL) -> URL? {
@@ -20,8 +26,32 @@ enum StemsLookup {
     /// still writing once that range of it is separated.
     static func file(for audio: URL, covering range: ClosedRange<TimeInterval>) -> URL? {
         if let whole = file(for: audio) { return whole }
-        let from = Int(range.lowerBound * StemsFile.rate), to = Int((range.upperBound * StemsFile.rate).rounded(.up))
+        let (from, to) = frames(range)
         return findPart?(audio, from, to).flatMap { StemsFile.isStems($0) ? $0 : nil }
+    }
+
+    /// Has the iPhone separate `range` (seconds) of `audio` before the rest of the song, when it separates that song.
+    static func separateFirst(_ range: ClosedRange<TimeInterval>, of audio: URL) {
+        let (from, to) = frames(range)
+        prioritize?(audio, from, to, true)
+    }
+
+    /// Forgets the ask of `separateFirst` for `range` of `audio`, when no other range was asked for since.
+    static func forgetFirst(_ range: ClosedRange<TimeInterval>, of audio: URL) {
+        let (from, to) = frames(range)
+        prioritize?(audio, from, to, false)
+    }
+
+    /// How much of `range` (seconds) of `audio` is separated, from 0 to 1: 1 once the whole song is, nil while the
+    /// iPhone doesn't separate it.
+    static func share(of audio: URL, covering range: ClosedRange<TimeInterval>) -> Double? {
+        if file(for: audio) != nil { return 1 }
+        let (from, to) = frames(range)
+        return separated?(audio, from, to)
+    }
+
+    private static func frames(_ range: ClosedRange<TimeInterval>) -> (from: Int, to: Int) {
+        (Int(range.lowerBound * StemsFile.rate), Int((range.upperBound * StemsFile.rate).rounded(.up)))
     }
 }
 

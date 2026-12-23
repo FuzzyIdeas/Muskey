@@ -87,4 +87,27 @@ final class TranscribeTests: XCTestCase {
         XCTAssertEqual(StemsLookup.file(for: song, covering: 8 ... 24), partial)
         XCTAssertNil(StemsLookup.file(for: song, covering: 20 ... 40))
     }
+
+    /// A loop is heard with two seconds on each side where they are separated, and at once from its own stems where
+    /// they aren't yet.
+    func testALoopIsHeardWithTheContextThatIsSeparated() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "stems-context-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let song = folder.appending(path: "song.m4a"), partial = folder.appending(path: "song.stems.partial")
+        try Data("not audio".utf8).write(to: song)
+        try Data("MSKSTEMS".utf8).write(to: partial)
+        let find = StemsLookup.find, findPart = StemsLookup.findPart
+        defer { StemsLookup.find = find; StemsLookup.findPart = findPart }
+        StemsLookup.find = { _ in nil }
+        // Separated from 10 s to 30 s.
+        StemsLookup.findPart = { _, from, to in from >= Int(10 * StemsFile.rate) && to <= Int(30 * StemsFile.rate) ? partial : nil }
+
+        XCTAssertEqual(LiveNotesTranscriber.stems(for: song, around: 15 ... 20)?.heard, 13 ... 22)
+        XCTAssertEqual(LiveNotesTranscriber.stems(for: song, around: 11 ... 20)?.heard, 11 ... 22)
+        XCTAssertEqual(LiveNotesTranscriber.stems(for: song, around: 20 ... 29)?.heard, 18 ... 29)
+        XCTAssertEqual(LiveNotesTranscriber.stems(for: song, around: 10.5 ... 29.5)?.heard, 10.5 ... 29.5)
+        XCTAssertNil(LiveNotesTranscriber.stems(for: song, around: 25 ... 35))
+        XCTAssertEqual(LiveNotesTranscriber.withContext(1 ... 5), 0 ... 7)
+    }
 }

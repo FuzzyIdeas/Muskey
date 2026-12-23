@@ -118,6 +118,36 @@ final class StemsRestartLiveTests: XCTestCase {
         XCTAssertTrue(loud.isEmpty, "the full song played after the restart at \(loud.map { String(format: "%.1f", $0.time) })")
     }
 
+    /// The loop that Transcribe waits for, far from the moment heard, is separated before the stems after that moment.
+    func testTheLoopThatTranscribeWaitsForIsSeparatedFirst() async throws {
+        let prioritize = StemsLookup.prioritize, separated = StemsLookup.separated
+        StemsLookup.prioritize = { audio, from, to, asked in
+            if asked { StemsIndex.want(audio, from: from, to: to) } else { StemsIndex.unwant(audio, from: from, to: to) }
+        }
+        StemsLookup.separated = { StemsIndex.share($0, from: $1, to: $2) }
+        var loop: (audio: URL, range: ClosedRange<TimeInterval>)?
+        defer {
+            if let loop { StemsLookup.forgetFirst(loop.range, of: loop.audio) }
+            StemsLookup.prioritize = prioritize
+            StemsLookup.separated = separated
+        }
+        let (samples, player) = try await run(windowSeconds: 1, watch: 9) { player in
+            player.solo(.guitar)
+            guard let audio = (player.engine as? LiveEngine)?.song?.url else { return }
+            loop = (audio, 88 ... 102)
+            StemsLookup.separateFirst(88 ... 102, of: audio)
+        }
+        print("Loop at 88 to 102 s:\n" + samples.map { "  \($0)" }.joined(separator: "\n"))
+        let stems = try XCTUnwrap((player.engine as? LiveEngine)?.stems)
+        let at = { (seconds: Double) in Int(seconds * self.rate) }
+        XCTAssertNotNil(loop, "the engine had no song")
+        XCTAssertTrue(stems.ready(from: at(88), to: at(102)), "the loop wasn't separated")
+        // The separation began at the moment heard, 22 s, and came back to it after the loop.
+        XCTAssertFalse(stems.ready(from: at(50), to: at(60)), "the stems after the moment heard came before the loop")
+        XCTAssertEqual(stems.share(from: at(88), to: at(102)), 1)
+        if let loop { XCTAssertEqual(StemsLookup.share(of: loop.audio, covering: loop.range), 1) }
+    }
+
     func testVocalsMutedAfterTheRestart() async throws {
         try await check(windowSeconds: 2.5, change: { $0.setVolume(0, of: .vocals) }, name: "Vocals off")
     }

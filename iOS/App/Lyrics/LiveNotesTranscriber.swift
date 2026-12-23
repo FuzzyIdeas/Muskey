@@ -14,30 +14,54 @@ struct LiveNotesTranscriber: NotesTranscriber {
     func transcribe(_ audio: URL, stem: Stem?, range: ClosedRange<TimeInterval>?, progress: @Sendable @escaping (Double) -> Void) async throws -> [Note] {
         guard Dettato.installed else { throw NotesError.modelMissing }
         if stem == .drums { return [] }
-        let heard = range.map { max(0, $0.lowerBound - Self.context) ... $0.upperBound + Self.context }
         let started = Date()
-        let work = Task.detached(priority: .userInitiated) { () throws -> ([TranscribedNote], TimeInterval) in
+        let work = Task.detached(priority: .userInitiated) { () throws -> (notes: [TranscribedNote], length: TimeInterval, offset: Double) in
             let samples: [Float]
+            let heard: ClosedRange<TimeInterval>?
             if let stem {
-                // A loop is heard from the stems as soon as its part of the song is separated.
-                let lookup = heard.map { StemsLookup.file(for: audio, covering: $0) } ?? StemsLookup.file(for: audio)
-                guard let stems = lookup else { throw NotesError.notSeparated }
+                let stems: URL
+                if let range {
+                    guard let found = Self.stems(for: audio, around: range) else { throw NotesError.notSeparated }
+                    stems = found.stems
+                    heard = found.heard
+                } else {
+                    guard let found = StemsLookup.file(for: audio) else { throw NotesError.notSeparated }
+                    stems = found
+                    heard = nil
+                }
                 samples = try Dettato.resample(StemsFile(url: stems).mono(stem, range: heard), from: StemsFile.rate)
             } else {
+                heard = range.map(Self.withContext)
                 samples = try SongAudio.mono(audio, rate: Dettato.rate, range: heard)
             }
             try Task.checkCancellation()
-            return try (Dettato.transcribe(samples, program: stem?.program ?? 0, progress: progress), Double(samples.count) / Dettato.rate)
+            let notes = try Dettato.transcribe(samples, program: stem?.program ?? 0, progress: progress)
+            return (notes, Double(samples.count) / Dettato.rate, heard?.lowerBound ?? 0)
         }
         // A stopped Transcribe stops Dettato after the window that runs, which checks for it.
-        let (found, length) = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
-        let offset = heard?.lowerBound ?? 0
+        let (found, length, offset) = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
         let notes = Self.notes(found, offset: offset, in: range)
         let seconds = Date().timeIntervalSince(started)
         // The planner weighs this speed against a Mac's.
         PhoneWorkSpeed.record(.notes, audio: length, seconds: seconds)
         log.notice("notes: \(notes.count) of the \(stem?.name ?? "song", privacy: .public) in \(String(format: "%.1f", seconds), privacy: .public) s")
         return notes
+    }
+
+    /// `range` with `context` seconds on each side.
+    static func withContext(_ range: ClosedRange<TimeInterval>) -> ClosedRange<TimeInterval> {
+        max(0, range.lowerBound - context) ... range.upperBound + context
+    }
+
+    /// The stems that a loop is heard from, with the part of the song that Dettato hears: the loop, and the seconds of
+    /// context on each side that are separated too. A loop whose own stems are there is transcribed at once, without
+    /// waiting for the separation of the seconds around it.
+    static func stems(for audio: URL, around range: ClosedRange<TimeInterval>) -> (stems: URL, heard: ClosedRange<TimeInterval>)? {
+        let before = max(0, range.lowerBound - context), after = range.upperBound + context
+        for heard in [before ... after, before ... range.upperBound, range.lowerBound ... after, range] {
+            if let stems = StemsLookup.file(for: audio, covering: heard) { return (stems, heard) }
+        }
+        return nil
     }
 
     /// Notes moved to the song's time. With a range, the notes that start in it, with their ends cut at its end; a

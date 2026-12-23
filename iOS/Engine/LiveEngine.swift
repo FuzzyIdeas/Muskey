@@ -1067,7 +1067,7 @@ enum StemsIndex {
     private static let lock = NSLock()
     private nonisolated(unsafe) static var files: [String: URL] = [:]
 
-    private static func key(_ audio: URL) -> String { audio.standardizedFileURL.resolvingSymlinksInPath().path }
+    static func key(_ audio: URL) -> String { audio.standardizedFileURL.resolvingSymlinksInPath().path }
 
     static func add(_ stems: URL, for audio: URL) { lock.withLock { files[key(audio)] = stems } }
     static func has(_ stems: URL) -> Bool { lock.withLock { files.values.contains(stems) } }
@@ -1097,6 +1097,35 @@ enum StemsIndex {
         if let whole = find(audio) { return whole }
         guard let live = lock.withLock({ live }), live.key == key(audio), live.controller.ready(from: from, to: to) else { return nil }
         return live.controller.file.onDisk
+    }
+
+    /// The frames of a song that Transcribe waits for, by the key of the song file: the iPhone separates them before
+    /// the rest of the song.
+    private nonisolated(unsafe) static var wanted: (key: String, from: Int, to: Int)?
+
+    /// Has the iPhone separate frames `from` up to `to` of `audio` before the rest, in place of an earlier ask.
+    static func want(_ audio: URL, from: Int, to: Int) {
+        lock.withLock { wanted = (key(audio), from, to) }
+    }
+
+    /// Forgets the ask for frames `from` up to `to` of `audio`, unless another part was asked for since.
+    static func unwant(_ audio: URL, from: Int, to: Int) {
+        lock.withLock {
+            if let part = wanted, part.key == key(audio), part.from == from, part.to == to { wanted = nil }
+        }
+    }
+
+    /// The frames that are separated first in the song file of `key`, when some were asked for.
+    static func wanted(key: String) -> (from: Int, to: Int)? {
+        lock.withLock { wanted.flatMap { $0.key == key ? ($0.from, $0.to) : nil } }
+    }
+
+    /// The share of frames `from` up to `to` of `audio` that is separated: 1 with stems of the whole song, nil while
+    /// the iPhone doesn't separate this song.
+    static func share(_ audio: URL, from: Int, to: Int) -> Double? {
+        if find(audio) != nil { return 1 }
+        guard let live = lock.withLock({ live }), live.key == key(audio) else { return nil }
+        return live.controller.share(from: from, to: to)
     }
 }
 
