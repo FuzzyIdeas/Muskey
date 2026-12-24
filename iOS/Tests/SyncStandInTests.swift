@@ -20,10 +20,10 @@ final class SyncStandInTests: XCTestCase {
         try FileManager.default.createDirectory(at: song, withIntermediateDirectories: true)
         for number in 1 ... 12 { try Data("stand-in \(number)".utf8).write(to: song.appendingPathComponent("\(number).m4a")) }
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [MacStub.self]
+        configuration.protocolClasses = [StandInMac.self]
         link.session = URLSession(configuration: configuration)
-        MacStub.reset()
-        MacStub.files = try XCTUnwrap(LocalFolder.scan(Library.folder, known: [:])).files
+        StandInMac.reset()
+        StandInMac.files = try XCTUnwrap(LocalFolder.scan(Library.folder, known: [:])).files
     }
 
     override func tearDown() async throws {
@@ -42,53 +42,53 @@ final class SyncStandInTests: XCTestCase {
     /// Runs a sync of its own, after any that a pairing or a pick started, and gives the Mac that listed its folder.
     private func syncedWith() async throws -> String? {
         if link.syncing { try? await link.sync(manual: true) }
-        MacStub.listed = []
+        StandInMac.listed = []
         try await link.sync(manual: true)
-        return MacStub.listed.last
+        return StandInMac.listed.last
     }
 
     func testAnotherMacWithTheLibraryStandsInWhileThePickedOneIsAway() async throws {
-        let studio = try await pair("studio", MacStub.studio)
-        _ = try await pair("laptop", MacStub.laptop)
+        let studio = try await pair("studio", StandInMac.studio)
+        _ = try await pair("laptop", StandInMac.laptop)
         link.setSyncMac(studio)
         var mac = try await syncedWith()
-        XCTAssertEqual(mac, MacStub.studio)
+        XCTAssertEqual(mac, StandInMac.studio)
         XCTAssertFalse(link.syncStandsIn)
 
-        MacStub.away = [MacStub.studio]
+        StandInMac.away = [StandInMac.studio]
         mac = try await syncedWith()
-        XCTAssertEqual(mac, MacStub.laptop)
+        XCTAssertEqual(mac, StandInMac.laptop)
         XCTAssertEqual(link.syncMac?.id, studio.id, "the picked Mac stays picked")
         XCTAssertTrue(link.syncStandsIn)
 
-        MacStub.away = []
+        StandInMac.away = []
         mac = try await syncedWith()
-        XCTAssertEqual(mac, MacStub.studio)
+        XCTAssertEqual(mac, StandInMac.studio)
         XCTAssertFalse(link.syncStandsIn)
     }
 
     func testAMacWithAnotherLibraryNeverStandsIn() async throws {
-        MacStub.libraries[MacStub.laptop] = "the-library-of-laptop"
-        let studio = try await pair("studio", MacStub.studio)
-        _ = try await pair("laptop", MacStub.laptop)
+        StandInMac.libraries[StandInMac.laptop] = "the-library-of-laptop"
+        let studio = try await pair("studio", StandInMac.studio)
+        _ = try await pair("laptop", StandInMac.laptop)
         link.setSyncMac(studio)
         _ = try await syncedWith()
-        MacStub.away = [MacStub.studio]
+        StandInMac.away = [StandInMac.studio]
         do {
             _ = try await syncedWith()
             XCTFail("the sync has no Mac")
         } catch {}
-        XCTAssertFalse(MacStub.listed.contains(MacStub.laptop))
+        XCTAssertFalse(StandInMac.listed.contains(StandInMac.laptop))
         XCTAssertFalse(link.syncStandsIn)
     }
 
     func testAMacWithTheIDAndOtherSongsDoesNotStandIn() async throws {
-        let studio = try await pair("studio", MacStub.studio)
-        _ = try await pair("laptop", MacStub.laptop)
+        let studio = try await pair("studio", StandInMac.studio)
+        _ = try await pair("laptop", StandInMac.laptop)
         link.setSyncMac(studio)
         _ = try await syncedWith()
-        MacStub.away = [MacStub.studio]
-        MacStub.emptied = [MacStub.laptop]
+        StandInMac.away = [StandInMac.studio]
+        StandInMac.emptied = [StandInMac.laptop]
         do {
             _ = try await syncedWith()
             XCTFail("the sync has no Mac")
@@ -99,24 +99,24 @@ final class SyncStandInTests: XCTestCase {
 
     func testPickingTheOtherMacFindsOutThatBothHoldOneLibrary() async throws {
         // studio's Muskey is too old to name its library.
-        MacStub.libraries[MacStub.studio] = nil
-        let studio = try await pair("studio", MacStub.studio)
-        let laptop = try await pair("laptop", MacStub.laptop)
+        StandInMac.libraries[StandInMac.studio] = nil
+        let studio = try await pair("studio", StandInMac.studio)
+        let laptop = try await pair("laptop", StandInMac.laptop)
         link.setSyncMac(studio)
         _ = try await syncedWith()
         XCTAssertFalse(link.sharesLibrary(studio, with: laptop))
-        MacStub.away = [MacStub.studio]
+        StandInMac.away = [StandInMac.studio]
         link.setSyncMac(laptop)
         _ = try await syncedWith()
         XCTAssertTrue(link.sharesLibrary(studio, with: laptop))
-        MacStub.away = [MacStub.laptop]
+        StandInMac.away = [StandInMac.laptop]
         let mac = try await syncedWith()
-        XCTAssertEqual(mac, MacStub.studio)
+        XCTAssertEqual(mac, StandInMac.studio)
     }
 }
 
 /// Two Macs, by their addresses.
-private final class MacStub: URLProtocol {
+private final class StandInMac: URLProtocol {
     static let studio = "192.168.77.1", laptop = "192.168.77.2"
     nonisolated(unsafe) static var away: Set<String> = []
     nonisolated(unsafe) static var emptied: Set<String> = []
