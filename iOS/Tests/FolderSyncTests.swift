@@ -304,15 +304,15 @@ final class LoopbackRemote: SyncRemote {
         return true
     }
 
-    func clone(_ path: String, modified: Double, hash: String, replaces: String?) async throws {
+    func clone(_ path: String, modified: Double, hash: String, replaces: String?, born: Double?) async throws {
         let fault = try start(.clone)
         // An old Mac answers 404 to a route that it doesn't know.
         if oldMac { throw URLError(.badServerResponse) }
-        _ = try WebSync.receiveClone(hash: hash, at: path, modified: modified, replaces: replaces ?? "none")
+        _ = try WebSync.receiveClone(hash: hash, at: path, modified: modified, replaces: replaces ?? "none", born: born)
         if fault == .after { throw URLError(.networkConnectionLost) }
     }
 
-    func uploadTail(_ path: String, from file: URL, prefix: Int64, prefixHash: String, modified: Double, hash: String, replaces: String?) async throws {
+    func uploadTail(_ path: String, from file: URL, prefix: Int64, prefixHash: String, modified: Double, hash: String, replaces: String?, born: Double?) async throws {
         let fault = try start(.uploadTail)
         let folder = uploads.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -327,15 +327,15 @@ final class LoopbackRemote: SyncRemote {
         bytes += Int64((try? body.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
         // An old Mac takes the end for the whole file, which doesn't have the hash.
         if oldMac {
-            _ = try WebSync.receive(body, at: path, modified: modified, hash: hash, replaces: replaces ?? "none")
+            _ = try WebSync.receive(body, at: path, modified: modified, hash: hash, replaces: replaces ?? "none", born: born)
         } else {
             _ = try WebSync.receiveTail(body, prefix: prefix, prefixHash: prefixHash, at: path, modified: modified, hash: hash,
-                                        replaces: replaces ?? "none")
+                                        replaces: replaces ?? "none", born: born)
         }
         if fault == .after { throw URLError(.networkConnectionLost) }
     }
 
-    func upload(_ path: String, from file: URL, modified: Double, hash: String, replaces: String?) async throws {
+    func upload(_ path: String, from file: URL, modified: Double, hash: String, replaces: String?, born: Double?) async throws {
         let fault = try start(.upload)
         let folder = uploads.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -345,7 +345,7 @@ final class LoopbackRemote: SyncRemote {
         if fault == .truncated { data = data.prefix(data.count / 2) }
         bytes += Int64(data.count)
         try data.write(to: body)
-        _ = try WebSync.receive(body, at: path, modified: modified, hash: hash, replaces: replaces)
+        _ = try WebSync.receive(body, at: path, modified: modified, hash: hash, replaces: replaces, born: born)
         if fault == .after { throw URLError(.networkConnectionLost) }
     }
 

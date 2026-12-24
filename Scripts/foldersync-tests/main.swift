@@ -43,7 +43,7 @@ if ProcessInfo.processInfo.environment["RANDOM_LIBRARIES"] != nil || ProcessInfo
         try Data(contentsOf: url).write(to: destination)
     }
 
-    func upload(_ path: String, from file: URL, modified: Double, hash: String, replaces: String?) async throws {
+    func upload(_ path: String, from file: URL, modified: Double, hash: String, replaces: String?, born: Double?) async throws {
         if failingUploads > 0 {
             failingUploads -= 1
             throw URLError(.networkConnectionLost)
@@ -54,7 +54,7 @@ if ProcessInfo.processInfo.environment["RANDOM_LIBRARIES"] != nil || ProcessInfo
         let body = folder.appendingPathComponent("sync-upload")
         try Data(contentsOf: file).write(to: body)
         // As the iPhone app sends it: "none" when the iPhone expects no file there.
-        _ = try WebSync.receive(body, at: path, modified: modified, hash: hash, replaces: replaces ?? "none")
+        _ = try WebSync.receive(body, at: path, modified: modified, hash: hash, replaces: replaces ?? "none", born: born)
     }
 
     func downloadTail(_ path: String, from offset: Int64, to destination: URL) async throws -> Bool {
@@ -63,17 +63,17 @@ if ProcessInfo.processInfo.environment["RANDOM_LIBRARIES"] != nil || ProcessInfo
         return true
     }
 
-    func clone(_ path: String, modified: Double, hash: String, replaces: String?) async throws {
-        _ = try WebSync.receiveClone(hash: hash, at: path, modified: modified, replaces: replaces ?? "none")
+    func clone(_ path: String, modified: Double, hash: String, replaces: String?, born: Double?) async throws {
+        _ = try WebSync.receiveClone(hash: hash, at: path, modified: modified, replaces: replaces ?? "none", born: born)
     }
 
-    func uploadTail(_ path: String, from file: URL, prefix: Int64, prefixHash: String, modified: Double, hash: String, replaces: String?) async throws {
+    func uploadTail(_ path: String, from file: URL, prefix: Int64, prefixHash: String, modified: Double, hash: String, replaces: String?, born: Double?) async throws {
         let folder = uploads.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: folder) }
         let tail = folder.appendingPathComponent("sync-tail")
         try FileClone.copyTail(of: file, from: prefix, to: tail)
-        _ = try WebSync.receiveTail(tail, prefix: prefix, prefixHash: prefixHash, at: path, modified: modified, hash: hash, replaces: replaces ?? "none")
+        _ = try WebSync.receiveTail(tail, prefix: prefix, prefixHash: prefixHash, at: path, modified: modified, hash: hash, replaces: replaces ?? "none", born: born)
     }
 
     func delete(_ path: String, hash: String) async throws { try WebSync.delete(path, hash: hash) }

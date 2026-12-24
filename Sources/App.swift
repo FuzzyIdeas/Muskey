@@ -4186,6 +4186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         cacheSweeper = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in self?.sweepCaches() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.sweepCaches() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak self] in self?.checkRememberedTempos() }
+        WebSync.deviceID = WebRemote.macID
         WebSync.keepListed()
         MainActor.assumeIsolated { DuplicatesModel.shared.scanAfterLaunch() }
         // Every hotkey is off while a recorder in Settings waits for a shortcut, so it can record one that another

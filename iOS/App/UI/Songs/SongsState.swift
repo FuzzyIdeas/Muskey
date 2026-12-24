@@ -940,12 +940,15 @@ final class SongsState {
             working.remove(control)
         }
         let fm = FileManager.default
+        var removed: [URL] = []
         for song in local {
             guard case let .local(path) = song.source else { continue }
             // To the Trash, as the sync removes files, since the removal syncs to the Mac too.
             let url = Library.folder.appendingPathComponent(path)
             if (try? LocalFolder.recycle(url)) == nil { try? fm.removeItem(at: url) }
+            if !fm.fileExists(atPath: url.path) { removed.append(url) }
         }
+        SyncJournal.recordRemovals(removed, root: Library.folder)
         let gone = Set(songs.map(\.id) + copies.map(\.id))
         if !local.isEmpty { library.localSongs.removeAll { gone.contains($0.id) } }
         if !fromMac.isEmpty || !copies.isEmpty { library.macSongs.removeAll { gone.contains($0.id) } }

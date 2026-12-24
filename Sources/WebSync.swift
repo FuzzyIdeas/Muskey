@@ -1,5 +1,9 @@
+import CryptoKit
 import Darwin
 import Foundation
+#if os(macOS)
+    import IOKit
+#endif
 import os
 
 private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "WebSync")
@@ -67,7 +71,7 @@ enum WebSync {
     /// Recordings that are still in the synced folder's own Recordings, from an older Muskey or another Mac, are moved
     /// to the recordings folder under the same names, so the iPhone sees them where they were. A name that is taken
     /// there stays where it is.
-    private static func adoptRecordings(_ folder: URL, into recordings: URL) {
+    private static func adoptRecordings(_ folder: URL, into recordings: URL, in state: inout State, now: Double) {
         let fm = FileManager.default
         let stray = folder.appending(path: recordingsName, directoryHint: .isDirectory)
         guard fm.fileExists(atPath: stray.path),
@@ -83,6 +87,11 @@ enum WebSync {
                 try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try renameExclusive(url, to: target)
                 moved += 1
+                // The Macs that keep the folder in step with this one see a removal.
+                if let hash = ContentHash.of(target) {
+                    if state.adopted == nil { state.adopted = [:] }
+                    state.adopted?[recordingsName + "/" + inside] = Adopted(hash: hash, at: now)
+                }
             } catch {
                 log.info("sync: a recording stays in the synced folder: \(error.localizedDescription, privacy: .public)")
             }
@@ -154,6 +163,9 @@ enum WebSync {
         var prefixHash: String?
         /// When this content came to this path at the latest (`FileArrivals`), by the first listing that found it.
         var arrived: Double?
+        /// When this content came to this path on the first device that had it, for a file that an iPhone sent. `arrived`
+        /// counts without one.
+        var born: Double?
     }
 
     struct Tombstone: Codable, Sendable {
@@ -197,6 +209,9 @@ enum WebSync {
         let library: String?
         /// When the listing was made, by the Mac's clock.
         let at: Double
+        /// What this Mac saw happen in the folder, and what the other Macs of the library wrote about it (`Log`), by the
+        /// id of each Mac.
+        let logs: [String: Log]?
     }
 
     static let features = ["clone", "tail"]
@@ -212,6 +227,147 @@ enum WebSync {
         var library: String?
         /// When the last listing was made.
         var listed: Double?
+        /// The contents that each path had and lost, oldest first, and since when they are kept.
+        var past: [String: [Version]]?
+        var since: Double?
+        var adopted: [String: Adopted]?
+    }
+
+    /// A content that was at a path until another one replaced it or the file was removed.
+    struct Version: Codable, Sendable, Equatable {
+        let hash: String
+        /// `born` of the file, or else `arrived`.
+        let arrived: Double?
+        /// The last time that it was known to be there, and when a listing or a change noticed that it was gone.
+        let seen: Double?
+        let gone: Double
+    }
+
+    /// The contents that the paths of the folder had on one Mac. Each Mac writes its own into `logsFolder`, which the sync
+    /// app between the Macs copies, so a Mac can tell what another one knew when they last met. Only paths where
+    /// something changed in the last 60 days are in it, and no Mac writes another one's file.
+    struct Log: Codable, Sendable, Equatable {
+        struct File: Codable, Sendable, Equatable {
+            let hash: String
+            let arrived: Double?
+        }
+
+        var since: Double
+        var past: [String: [Version]]
+        /// What is at the paths of `past` now, and the files that came in the last 60 days.
+        var here: [String: File]
+        /// The recordings that this Mac took out of the shared folder (`adoptRecordings`), which the other Macs see removed.
+        var adopted: [String: Adopted]?
+        /// When the log was written, at least once a day, so one of a Mac that is gone can be told.
+        var at: Double?
+        /// The Mac that writes the log. A Mac set up from another one has its id, and two that write one file would go on
+        /// for good.
+        var host: String?
+        /// The files that Muskey moved after an edit of their tags, which have another content at their new place.
+        var moves: [Move]?
+
+        func same(as other: Log?) -> Bool {
+            guard let other else { return false }
+            return since == other.since && past == other.past && here == other.here && adopted == other.adopted && host == other.host && moves == other.moves
+        }
+    }
+
+    struct Adopted: Codable, Sendable, Equatable {
+        let hash: String
+        let at: Double
+    }
+
+    /// Changes with the Mac, unlike everything that a move to a new Mac copies.
+    nonisolated(unsafe) static var host: String? = {
+        #if os(macOS)
+            let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
+            defer { IOObjectRelease(service) }
+            guard let id = IORegistryEntryCreateCFProperty(service, kIOPlatformUUIDKey as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String else { return nil }
+            return SHA256.hash(data: Data(id.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        #else
+            return nil
+        #endif
+    }()
+
+    static let logsFolder = ".muskey"
+    static let pastAge: TimeInterval = 60 * 24 * 3600
+    static let pastLimit = 16
+    /// At most this many paths of each kind in a log, the latest ones.
+    nonisolated(unsafe) static var logLimit = 4000
+
+    /// The id that the iPhone knows this Mac by, which names its log. No log is kept without one.
+    nonisolated(unsafe) static var deviceID: String?
+
+    private static func retire(_ path: String, _ hash: String, arrived: Double?, seen: Double? = nil, in state: inout State, now: Double) {
+        var versions = state.past?[path] ?? []
+        versions.append(Version(hash: hash, arrived: arrived, seen: seen ?? [state.listed, arrived].compactMap(\.self).max(), gone: now))
+        if state.past == nil { state.past = [:] }
+        state.past?[path] = Array(versions.suffix(pastLimit))
+    }
+
+    /// Writes this Mac's log when it changed, and reads the others. A file that the sync app brought here from another Mac
+    /// takes the date that it has there, unless something was removed or replaced at its path here since: then someone
+    /// may have put it back.
+    private static func logs(_ state: inout State, in folder: URL, now: Double) -> [String: Log]? {
+        guard let id = deviceID, let since = state.since else { return nil }
+        let fm = FileManager.default, place = folder.appending(path: logsFolder, directoryHint: .isDirectory)
+        var result: [String: Log] = [:]
+        for name in (try? fm.contentsOfDirectory(atPath: place.path)) ?? [] {
+            let url = place.appending(path: name)
+            let other = String(name.dropLast(5))
+            guard name.hasSuffix(".json"), other != id, (1 ... 64).contains(other.count), other.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }),
+                  let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size < 8 << 20,
+                  let data = try? Data(contentsOf: url), let log = try? JSONDecoder().decode(Log.self, from: data)
+            else { continue }
+            result[other] = log
+        }
+        let ownFile = place.appending(path: id + ".json")
+        let written = (try? Data(contentsOf: ownFile)).flatMap { try? JSONDecoder().decode(Log.self, from: $0) }
+        // Another Mac with this id writes the log, so this one keeps none until that one is gone for a few days.
+        if let written, written.host != host, now - (written.at ?? 0) < 3 * 24 * 3600 { return nil }
+        // The recordings may lie outside the folder, where each Mac has its own.
+        var past = (state.past ?? [:]).filter { !$0.key.hasPrefix(recordingsName + "/") }, whole = since
+        // In one order also for files of one date, or the log would change at each listing.
+        if past.count > logLimit {
+            past = Dictionary(uniqueKeysWithValues: past.sorted { ($0.value.last?.gone ?? 0, $0.key) > ($1.value.last?.gone ?? 0, $1.key) }.prefix(logLimit).map { ($0.key, $0.value) })
+            // What is left out counts as not known.
+            whole = max(since, past.values.compactMap { $0.last?.gone }.min() ?? since)
+        }
+        let start = max(since, now - pastAge)
+        var here: [String: Log.File] = [:]
+        for (path, var file) in state.files where (past[path] != nil || file.arrived ?? 0 > start) && !path.hasPrefix(recordingsName + "/") {
+            if file.arrived ?? 0 > since {
+                let before = state.past?[path] ?? []
+                // A version that replaced another one at once, and that wasn't here before, comes from the sync app too.
+                let replaced = before.last.map { $0.gone >= file.arrived ?? 0 } == true && !before.contains { $0.hash == file.hash }
+                let last = replaced ? 0 : before.last?.gone ?? 0
+                // A file that an iPhone sent came with its date.
+                if file.born == nil {
+                    file.born = result.values.compactMap { log in
+                        log.here[path].flatMap { $0.hash == file.hash ? $0.arrived : nil }
+                    }.filter { last < $0 && $0 < file.arrived ?? 0 }.min()
+                }
+                state.files[path] = file
+            }
+            here[path] = Log.File(hash: file.hash, arrived: file.born ?? file.arrived)
+        }
+        if here.count > past.count + logLimit {
+            let latest = here.filter { past[$0.key] == nil }.sorted { ($0.value.arrived ?? 0, $0.key) > ($1.value.arrived ?? 0, $1.key) }.prefix(logLimit)
+            here = here.filter { past[$0.key] != nil }.merging(latest.map { ($0.key, $0.value) }) { kept, _ in kept }
+        }
+        var own = Log(since: whole, past: past, here: here, adopted: state.adopted, at: now, host: host, moves: state.moves)
+        if let written, own.same(as: written), now - (written.at ?? 0) < 24 * 3600 {
+            own.at = written.at
+        } else {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            do {
+                try fm.createDirectory(at: place, withIntermediateDirectories: true)
+                try encoder.encode(own).write(to: ownFile, options: .atomic)
+            } catch { log.info("sync: the log wasn't written: \(error.localizedDescription, privacy: .public)") }
+        }
+        result[id] = own
+        return result
     }
 
     /// The moves kept, at most this many.
@@ -286,21 +442,91 @@ enum WebSync {
     }
 
     #if os(macOS)
-        /// Lists the folder every half an hour while it is set, from a minute after launch. The Mac then knows which files
-        /// were removed, and when, also while the iPhone synced with another Mac of the library, and its hashes are ready
-        /// for the first sync. New files are read before the lock is taken, so nothing that waits for it waits for them. A folder on another drive is left to the iPhone's own requests.
-        static func keepListed() {
-            let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-            timer.schedule(deadline: .now() + 60, repeating: 1800, leeway: .seconds(60))
+        /// Lists the folder a few seconds after something changes in it, and every half an hour, from a minute after launch.
+        /// The Mac then knows which files were removed, and when, also while the iPhone synced with another Mac of the
+        /// library, and its hashes are ready for the first sync. New files are read before the lock is taken, so nothing that
+        /// waits for it waits for them. A folder on another drive is left to the iPhone's own requests.
+        static func keepListed(after delay: Double = 60) {
+            let timer = DispatchSource.makeTimerSource(queue: watchQueue)
+            timer.schedule(deadline: .now() + delay, repeating: 1800, leeway: .seconds(delay < 60 ? 0 : 60))
             timer.setEventHandler {
-                guard let folder, !folder.path.hasPrefix("/Volumes/") else { return }
-                do { _ = try list(served: false, warmed: warm(folder)) } catch { log.info("sync: the folder wasn't listed: \(error.localizedDescription, privacy: .public)") }
+                let before = stream?.paths
+                watch()
+                if stream?.paths == before { listChanges() }
             }
             timer.resume()
             listTimer = timer
         }
 
+        /// Follows the synced folder after another one is picked.
+        static func folderChanged() { watchQueue.async { if listTimer != nil { watch() } } }
+
         nonisolated(unsafe) private static var listTimer: DispatchSourceTimer?
+        private static let watchQueue = DispatchQueue(label: "com.lowtechguys.Muskey.sync-folder", qos: .utility)
+        nonisolated(unsafe) private static var stream: (paths: [String], ref: FSEventStreamRef)?
+        /// When the first change since the last listing came, and whether a listing waits to be made. On `watchQueue`.
+        nonisolated(unsafe) private static var firstChange: Double?
+        nonisolated(unsafe) private static var lastListing: (end: Double, took: Double) = (0, 0)
+        nonisolated(unsafe) private static var listWaits = false
+        /// How long the changes of the folder are gathered before Muskey hears of them.
+        private static let eventLatency = 2.0
+        nonisolated(unsafe) static var listPause = 10.0
+
+        private static func watch() {
+            let paths = folder.flatMap { $0.path.hasPrefix("/Volumes/") ? nil : [$0.path, recordingsFolder?.path].compactMap(\.self) } ?? []
+            guard stream?.paths ?? [] != paths else { return }
+            if let ref = stream?.ref {
+                FSEventStreamStop(ref)
+                FSEventStreamInvalidate(ref)
+                FSEventStreamRelease(ref)
+                stream = nil
+            }
+            firstChange = nil
+            // The changes from before are not known, so the next listing starts over.
+            lastListing = (0, 0)
+            defer { if stream != nil, listTimer != nil { watchQueue.async { listChanges() } } }
+            guard !paths.isEmpty else { return }
+            guard let ref = FSEventStreamCreate(nil, { _, _, _, _, _, _ in WebSync.noteChange() }, nil, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+                                                eventLatency, FSEventStreamCreateFlags(kFSEventStreamCreateFlagNone)) else { return }
+            FSEventStreamSetDispatchQueue(ref, watchQueue)
+            guard FSEventStreamStart(ref) else {
+                FSEventStreamInvalidate(ref)
+                FSEventStreamRelease(ref)
+                return
+            }
+            stream = (paths, ref)
+        }
+
+        /// Something changed: the folder is listed soon, and after a pause while the changes go on, as when an album is copied.
+        private static func noteChange() {
+            let now = Date().timeIntervalSince1970
+            if firstChange == nil {
+                firstChange = now - eventLatency - 1
+                // An event of a change made during the last listing waited for it to end.
+                if now - lastListing.end < eventLatency + 2 { firstChange = min(now - eventLatency - 1, lastListing.end - lastListing.took) }
+            }
+            guard !listWaits else { return }
+            listWaits = true
+            watchQueue.asyncAfter(deadline: .now() + max(1, lastListing.end + max(listPause, lastListing.took * 20) - now)) {
+                listWaits = false
+                listChanges()
+            }
+        }
+
+        private static func listChanges() {
+            guard let folder, !folder.path.hasPrefix("/Volumes/") else { return }
+            let start = Date().timeIntervalSince1970, change = firstChange
+            firstChange = nil
+            do {
+                _ = try list(served: false, warmed: warm(folder), quiet: lastListing.end > 0 ? change : nil)
+            } catch {
+                log.info("sync: the folder wasn't listed: \(error.localizedDescription, privacy: .public)")
+                firstChange = change
+                return
+            }
+            let end = Date().timeIntervalSince1970
+            lastListing = (end, end - start)
+        }
 
         private static func warm(_ folder: URL) throws -> [String: File] {
             let known = lock.withLock { loadState(folder).files }
@@ -318,15 +544,17 @@ enum WebSync {
     /// never reads as every file removed. A file or a folder inside that can't be read is held: it gets no tombstone,
     /// and the iPhone leaves it alone.
     ///
-    /// `served` is false for a listing that no device asked for, and `warmed` are files read for it just before.
-    static func list(now: Date = Date(), served: Bool = true, warmed: [String: File] = [:]) throws -> Listing {
+    /// `served` is false for a listing that no device asked for, and `warmed` are files read for it just before. Nothing
+    /// in the folder changed between the last listing and `quiet`, so a file that is missing was there until then.
+    static func list(now: Date = Date(), served: Bool = true, warmed: [String: File] = [:], quiet: Double? = nil) throws -> Listing {
         try lock.withLock {
             guard let folder else { throw Failure("No synced folder on the Mac") }
             guard (try? folder.checkResourceIsReachable()) == true else { throw Failure("The synced folder can't be reached") }
             guard (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) != nil else { throw Failure("The synced folder can't be read") }
             var state = loadState(folder)
             let recordings = recordingsFolder
-            if let recordings { adoptRecordings(folder, into: recordings) }
+            if let recordings { adoptRecordings(folder, into: recordings, in: &state, now: now.timeIntervalSince1970) }
+            state.adopted = state.adopted?.filter { now.timeIntervalSince1970 - $0.value.at < pastAge }
             // A warmed entry holds only while the file has the dates that it was read with.
             let before = state.files.merging(warmed) { _, new in new }
             var scan = try scan(folder, known: before, skipping: recordings == nil ? nil : recordingsName)
@@ -340,14 +568,34 @@ enum WebSync {
             }
             let held = HeldPaths(scan.held)
             var kept = scan.files
+            let time = now.timeIntervalSince1970
+            if state.since == nil { state.since = time }
+            /// The last time that the file of the last listing was known to be there. A removal changes the date of the folder
+            /// around it, so the file wasn't there later than that date, as after a sleep of the Mac, which holds events back.
+            func last(_ file: File) -> Double? {
+                var known = [state.listed, file.arrived].compactMap(\.self).max()
+                // Another Mac may take a recording out of the shared folder, which isn't a removal.
+                if let quiet, !file.path.hasPrefix(recordingsName + "/"), let listed = state.listed, quiet > listed, let around = place(of: file.path) {
+                    var parent = around.folder.appending(path: around.path).deletingLastPathComponent(), info = stat()
+                    while lstat(parent.path, &info) != 0, parent.path.count > around.folder.path.count { parent = parent.deletingLastPathComponent() }
+                    known = max(known ?? 0, min(quiet, Double(info.st_mtimespec.tv_sec) - 1))
+                }
+                return known
+            }
+            // The same content that came again was put back, and the one before it is over.
+            for (path, file) in state.files {
+                guard let current = scan.files[path], current.hash != file.hash || file.arrived != nil && current.arrived != file.arrived else { continue }
+                retire(path, file.hash, arrived: file.born ?? file.arrived, seen: last(file), in: &state, now: time)
+            }
             for (path, file) in state.files where kept[path] == nil {
                 // A file that couldn't be read keeps what the last listing knew of it, so it can still be told apart
                 // later from one that was removed.
                 if held.holds(path) {
                     kept[path] = file
                 } else {
+                    retire(path, file.hash, arrived: file.born ?? file.arrived, seen: last(file), in: &state, now: time)
                     state.tombstones[path] = Tombstone(path: path, deleted: now.timeIntervalSince1970, hash: file.hash,
-                                                       seen: [state.listed, file.arrived].compactMap(\.self).max())
+                                                       seen: last(file))
                 }
             }
             for path in scan.files.keys { state.tombstones[path] = nil }
@@ -356,15 +604,20 @@ enum WebSync {
             }
             state.tombstones = state.tombstones.filter { now.timeIntervalSince1970 - ($0.value.served ?? now.timeIntervalSince1970) < tombstoneAge }
             state.listed = now.timeIntervalSince1970
+            state.past = state.past?.compactMapValues { versions in
+                let kept = versions.filter { time - $0.gone < pastAge }
+                return kept.isEmpty ? nil : kept
+            }
             state.files = kept
             state.moves = state.moves?.filter { now.timeIntervalSince1970 - $0.date < tombstoneAge }
             let library = libraryID(in: folder, last: state.library)
             state.library = library
             known.withLock { $0 = (folder.path, library) }
+            let logs = logs(&state, in: folder, now: time)
             saveState(state)
-            return Listing(name: folder.lastPathComponent, id: state.id ?? "", files: scan.files.values.sorted { $0.path < $1.path },
+            return Listing(name: folder.lastPathComponent, id: state.id ?? "", files: scan.files.keys.compactMap { state.files[$0] }.sorted { $0.path < $1.path },
                            tombstones: state.tombstones.values.sorted { $0.path < $1.path }, held: scan.held.sorted(), moves: state.moves ?? [],
-                           features: features, library: library, at: now.timeIntervalSince1970)
+                           features: features, library: library, at: now.timeIntervalSince1970, logs: logs)
         }
     }
 
@@ -562,7 +815,9 @@ enum WebSync {
                 var file = File(path: path, size: size, modified: modified, hash: hash, changed: changed, inode: inode)
                 // The same file with a date or a tag of Finder that changed isn't a new arrival. Another file with the same
                 // content may have been put back since.
-                file.arrived = known[path].flatMap { $0.hash == hash && $0.inode == inode ? $0.arrived : nil } ?? arrivals.latest(url, changed: changed, depth: walker.level - 1)
+                let same = known[path].flatMap { $0.hash == hash && $0.inode == inode ? $0 : nil }
+                file.born = same?.born
+                file.arrived = same?.arrived ?? arrivals.latest(url, changed: changed, depth: walker.level - 1)
                 result.files[path] = withPrefix(file, url)
             } else {
                 result.held.append(path)
@@ -658,11 +913,11 @@ enum WebSync {
     /// The file arrives under a hidden name next to its place and is checked before it is renamed, so a copy that
     /// fails halfway never leaves part of a file under the real name. Without `hash` and `replaces`, from an iPhone app
     /// made before these checks, the file is still written whole and the old one still goes to the Trash.
-    static func receive(_ upload: URL, at relative: String, modified: Double?, hash: String? = nil, replaces: String? = nil) throws -> File {
+    static func receive(_ upload: URL, at relative: String, modified: Double?, hash: String? = nil, replaces: String? = nil, born: Double? = nil) throws -> File {
         try lock.withLock {
             guard folder != nil, resolve(relative) != nil else { throw Failure("That path isn't in the synced folder") }
             if let hash, ContentHash.of(upload) != hash { throw Failure("The file didn't arrive whole") }
-            return try put(at: relative, modified: modified, hash: hash, replaces: replaces) { temporary in
+            return try put(at: relative, modified: modified, hash: hash, replaces: replaces, born: born) { temporary in
                 try FileManager.default.moveItem(at: upload, to: temporary)
             }
         }
@@ -671,14 +926,14 @@ enum WebSync {
     /// Puts a clone of a file of the folder that has the content hash `hash` at `relative`, for an iPhone that has the
     /// same song under another path, so the iPhone sends no bytes. The checks are those of `receive`. Throws when no
     /// file of the last listing still has that hash.
-    static func receiveClone(hash: String, at relative: String, modified: Double?, replaces: String?) throws -> File {
+    static func receiveClone(hash: String, at relative: String, modified: Double?, replaces: String?, born: Double? = nil) throws -> File {
         try lock.withLock {
             guard let folder else { throw Failure("No synced folder on the Mac") }
             let paths = loadState(folder).files.values.filter { $0.hash == hash && $0.path != relative }.map(\.path).sorted()
             guard let source = paths.lazy.compactMap({ resolve($0) }).first(where: { (try? currentHash($0)) == hash }) else {
                 throw Failure("No file with that content on the Mac")
             }
-            let file = try put(at: relative, modified: modified, hash: hash, replaces: replaces) { temporary in
+            let file = try put(at: relative, modified: modified, hash: hash, replaces: replaces, born: born) { temporary in
                 try FileClone.clone(source, to: temporary)
             }
             log.info("sync: cloned a file that the synced folder has under another path")
@@ -692,7 +947,7 @@ enum WebSync {
     /// The file at `relative` itself is tried first, since a tag edit keeps the path. The result must have the
     /// content hash `hash`, and the other checks are those of `receive`.
     static func receiveTail(_ tail: URL, prefix: Int64, prefixHash: String, at relative: String, modified: Double?, hash: String,
-                            replaces: String?) throws -> File {
+                            replaces: String?, born: Double? = nil) throws -> File {
         try lock.withLock {
             guard let folder else { throw Failure("No synced folder on the Mac") }
             let candidates = loadState(folder).files.values.filter { $0.prefix == prefix && $0.prefixHash == prefixHash }
@@ -705,7 +960,7 @@ enum WebSync {
             }) else {
                 throw Failure("No file on the Mac starts like that one")
             }
-            let file = try put(at: relative, modified: modified, hash: hash, replaces: replaces) { temporary in
+            let file = try put(at: relative, modified: modified, hash: hash, replaces: replaces, born: born) { temporary in
                 try FileClone.clonePrefix(base, to: temporary, length: prefix, hash: prefixHash)
                 try FileClone.append(tail, to: temporary)
             }
@@ -716,7 +971,7 @@ enum WebSync {
 
     /// What `receive`, `receiveClone` and `receiveTail` share, with the lock held. `fill` writes the new file under a
     /// hidden name next to its place, and the file is checked against `hash` before it is renamed into place.
-    private static func put(at relative: String, modified: Double?, hash: String?, replaces: String?, fill: (URL) throws -> Void) throws -> File {
+    private static func put(at relative: String, modified: Double?, hash: String?, replaces: String?, born: Double?, fill: (URL) throws -> Void) throws -> File {
         guard let folder, let target = resolve(relative) else { throw Failure("That path isn't in the synced folder") }
         let fm = FileManager.default
         let existing = try currentHash(target)
@@ -761,7 +1016,10 @@ enum WebSync {
             try? fm.removeItem(at: temporary)
             throw error
         }
-        let file = try entry(target, path: relative)
+        var file = try entry(target, path: relative)
+        // A date in the future, from a device whose clock is wrong, says nothing.
+        file.born = born.flatMap { $0.isFinite && $0 > 0 && $0 <= file.arrived ?? 0 ? $0 : nil }
+        if let existing { retire(relative, existing, arrived: state.files[relative].flatMap { $0.born ?? $0.arrived }, in: &state, now: file.arrived ?? 0) }
         state.files[relative] = file
         state.tombstones[relative] = nil
         saveState(state)
@@ -779,6 +1037,7 @@ enum WebSync {
             if let hash, let existing, existing != hash { throw Failure(changedText) }
             if existing != nil { _ = try moveToTrash(target) }
             state.tombstones[relative] = Tombstone(path: relative, deleted: now.timeIntervalSince1970, hash: existing ?? state.files[relative]?.hash)
+            if let existing { retire(relative, existing, arrived: state.files[relative].flatMap { $0.born ?? $0.arrived }, in: &state, now: now.timeIntervalSince1970) }
             state.files[relative] = nil
             saveState(state)
             log.info("sync: moved a file to the Trash")
@@ -805,6 +1064,7 @@ enum WebSync {
                 try renameExclusive(source, to: target)
             }
             let file = try entry(target, path: to)
+            retire(from, existing, arrived: state.files[from].flatMap { $0.born ?? $0.arrived }, in: &state, now: now.timeIntervalSince1970)
             state.files[from] = nil
             state.files[to] = file
             state.tombstones[to] = nil

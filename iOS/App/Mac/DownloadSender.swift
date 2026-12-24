@@ -141,7 +141,7 @@ final class DownloadSender {
                 place = Self.place(path, taken: taken)
                 let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
                 do {
-                    try await remote.upload(place, from: file, modified: modified.timeIntervalSince1970, hash: hash, replaces: nil)
+                    try await remote.upload(place, from: file, modified: modified.timeIntervalSince1970, hash: hash, replaces: nil, born: nil)
                 } catch {
                     log.error("a download wasn't sent: \(error.localizedDescription, privacy: .public)")
                     failures += 1

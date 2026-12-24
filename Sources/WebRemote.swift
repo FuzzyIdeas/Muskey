@@ -322,7 +322,7 @@ struct WebNotes: Encodable {
             return WebLinks.shared.stopIfIdle()
         }
         if Self.storedKey == nil { reset() }
-        _ = Self.macID
+        WebSync.deviceID = Self.macID
         WebLinks.shared.start()
         WebBonjour.shared.update(on: true)
     }
@@ -1153,6 +1153,7 @@ struct WebNotes: Encodable {
             // The hash of the file sent, and of the Mac's file that the iPhone's listing saw at the path (`none` for no
             // file), so a file that arrived in part or one that changed on the Mac since is never written over.
             let hash = request.headers["x-content-hash"].flatMap(Self.separationHash)
+            let born = request.headers["x-born"].flatMap(Double.init)
             let replaces = request.headers["x-replaces"].flatMap { $0 == "none" ? $0 : Self.separationHash($0) }
             // Only the end of the file, for a Mac that lists the `tail` feature: the Mac has a file that starts with the
             // same bytes, the length and the content hash of which these name, and puts the end after a clone of them.
@@ -1179,9 +1180,9 @@ struct WebNotes: Encodable {
                 let file = try await Task.detached(priority: .userInitiated) {
                     if let prefix, let prefixHash, let hash {
                         return try WebSync.receiveTail(upload, prefix: prefix, prefixHash: prefixHash, at: path, modified: modified, hash: hash,
-                                                       replaces: replaces)
+                                                       replaces: replaces, born: born)
                     }
-                    return try WebSync.receive(upload, at: path, modified: modified, hash: hash, replaces: replaces)
+                    return try WebSync.receive(upload, at: path, modified: modified, hash: hash, replaces: replaces, born: born)
                 }.value
                 // The file moved into the Synced folder, and the folder that it arrived in is empty.
                 try? FileManager.default.removeItem(at: upload.deletingLastPathComponent())
@@ -1196,10 +1197,10 @@ struct WebNotes: Encodable {
                   let hash = Self.separationHash(body["hash"])
             else { return .text("No path", status: 400) }
             let replaces = body["replaces"].flatMap { $0 == "none" ? $0 : Self.separationHash($0) }
-            let modified = body["modified"].flatMap(Double.init)
+            let modified = body["modified"].flatMap(Double.init), born = body["born"].flatMap(Double.init)
             do {
                 let file = try await Task.detached(priority: .userInitiated) {
-                    try WebSync.receiveClone(hash: hash, at: path, modified: modified, replaces: replaces)
+                    try WebSync.receiveClone(hash: hash, at: path, modified: modified, replaces: replaces, born: born)
                 }.value
                 return json(file)
             } catch {

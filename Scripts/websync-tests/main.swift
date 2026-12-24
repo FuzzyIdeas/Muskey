@@ -358,6 +358,46 @@ do {
     WebSync.testFolder = other
 }
 
+// MARK: The watched folder
+
+do {
+    let folder = base.appendingPathComponent("Watched")
+    WebSync.testFolder = folder
+    WebSync.testRecordingsFolder = nil
+    WebSync.testStateFile = base.appendingPathComponent("watched.json")
+    WebSync.deviceID = "studio"
+    for name in ["1", "2", "3"] { write("Album/\(name).m4a", name, in: folder) }
+    struct Saved: Decodable {
+        struct Removal: Decodable { let deleted: Double, seen: Double? }
+        let tombstones: [String: Removal], listed: Double
+    }
+    func saved() -> Saved? { (try? Data(contentsOf: base.appendingPathComponent("watched.json"))).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } }
+    func waits(_ seconds: Double, _ done: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if done() { return true }
+            usleep(100_000)
+        }
+        return done()
+    }
+    WebSync.listPause = 2
+    WebSync.keepListed(after: 0)
+    check(waits(5) { saved() != nil }, "the folder is listed when the watch starts")
+    sleep(8)
+    let removed = Date().timeIntervalSince1970
+    try! fm.removeItem(at: folder.appendingPathComponent("Album/1.m4a"))
+    check(waits(12) { saved()?.tombstones["Album/1.m4a"] != nil }, "a removal in Finder is noticed without the iPhone")
+    if let removal = saved()?.tombstones["Album/1.m4a"] {
+        check((removal.seen ?? 0) <= removed && (removal.seen ?? 0) > removed - 5, "within seconds: \((removal.seen ?? 0) - removed)")
+    }
+    // The log of the removal is a change of the folder too, which is listed once and changes nothing.
+    sleep(7)
+    let listed = saved()?.listed
+    sleep(7)
+    check(saved()?.listed == listed, "the log doesn't keep the listings going")
+    WebSync.testFolder = nil
+}
+
 let left = (try? fm.subpathsOfDirectory(atPath: base.path)) ?? []
 check(!left.contains { $0.contains(".muskey-sync") }, "no hidden file left anywhere")
 

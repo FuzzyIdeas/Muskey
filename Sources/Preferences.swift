@@ -512,6 +512,7 @@ final class Preferences: ObservableObject {
             } else {
                 defaults.removeObject(forKey: WebSync.folderKey)
             }
+            WebSync.folderChanged()
         }
     }
     /// Moves the Two-way sync to `path`, or turns it off for nil: the Two-way sync button in Settings > Library, and the

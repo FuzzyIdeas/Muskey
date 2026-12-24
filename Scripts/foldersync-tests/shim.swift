@@ -14,6 +14,7 @@ enum MacWire {
         var features: [String]?
         var library: String?
         var at: Double?
+        var logs: [String: SyncLog]?
     }
 }
 

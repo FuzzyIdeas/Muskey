@@ -231,6 +231,8 @@ extension MacWire {
         var library: String?
         /// When the listing was made, by the Mac's clock. Missing from older Macs.
         var at: Double?
+        /// What happened to the files on each Mac of the library. Missing from older Macs.
+        var logs: [String: SyncLog]?
     }
 }
 
