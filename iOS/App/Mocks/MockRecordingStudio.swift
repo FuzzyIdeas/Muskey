@@ -128,19 +128,24 @@ final class MockRecordingStudio: RecordingStudio {
             newRecording()
             clips = scenario == "clip"
             record()
-        case "session", "session-saved":
+        case "session", "session-saved", "session-reviewed":
             // A long session, waiting at the top of the list: jams with talk, noise and silence between them, and a
             // marker at three of the jams.
             recordings.insert(Self.sessionRow, at: 0)
             openSession()
             // `session-saved`: saved with its album of the jams before, with changes since, for Save changes.
-            if scenario == "session-saved" {
+            if scenario != "session" {
                 let jams = exportRows().filter(\.on)
                 mockAlbum = SessionAlbum(name: Self.sessionRow.name, folder: "Sessions/\(Self.sessionRow.name)",
                                          sleeve: SessionSleeve(style: .stripes, seed: 0),
                                          tracks: jams.map { SessionAlbumTrack(file: "\($0.name).m4a", name: $0.name, parts: $0.parts) }, exported: Date())
                 hasSave = true
-                unsaved = true
+                unsaved = scenario == "session-saved"
+                // `session-reviewed`: saved, with nothing changed since.
+                if !unsaved, let i = recordings.firstIndex(where: { $0.id == Self.sessionRow.id }) {
+                    recordings[i].unsaved = false
+                    recordings[i].file = FileManager.default.temporaryDirectory.appendingPathComponent("\(Self.sessionRow.name).m4a")
+                }
             }
         case "markers":
             // Three markers on a paused recording, for the ticks and the long press that removes one.

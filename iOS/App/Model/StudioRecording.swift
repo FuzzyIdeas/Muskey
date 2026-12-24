@@ -30,6 +30,9 @@ struct StudioRecording: Identifiable, Equatable, Sendable {
     /// The length from which a recording is a session, whose row offers Review.
     static let sessionLength: TimeInterval = 300
 
+    /// It was saved, and nothing changed since: Review becomes Edit recording.
+    var reviewed: Bool { file != nil && !unsaved }
+
     /// A long recording, which the session view splits into parts.
     var isSession: Bool { duration >= Self.sessionLength && parts > 0 }
 }

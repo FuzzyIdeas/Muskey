@@ -18,7 +18,7 @@ struct SessionSnapshot: Equatable {
     var kinds: [SoundKind] = []
     var included: [Bool] = []
     var parts: [RecordingAnalysis.Piece] = []
-    /// The enabled time, as the handles move it.
+    /// The enabled time, as the handles move it. A split ends one stretch and starts the next.
     var regions: [ClosedRange<Double>] = []
     var tracks: [StudioTrack] = []
     var totals: [SoundKind: Double] = [:]
@@ -44,7 +44,7 @@ struct SessionSnapshot: Equatable {
         kinds = analysis.kinds()
         included = analysis.included()
         parts = analysis.parts(merging: StudioSession.merge)
-        regions = analysis.regions()
+        regions = StudioSound.split(analysis.regions(), at: analysis.cuts ?? [])
         sounds = analysis.sounds ?? []
         for kind in kinds { totals[kind, default: 0] += RecordingAnalysis.cell }
         guard !instruments.isEmpty else { return }
@@ -808,22 +808,10 @@ struct SessionScreen: View {
         screen.close()
     }
 
-    /// Closes the session view and the recording screen, then shows the album on the songs face once the library
-    /// lists its tracks.
     private func showAlbum(_ album: SessionAlbum) {
-        let id = state.studio.recordingID
+        guard let id = state.studio.recordingID else { return }
         exporting = nil
-        screen.showSession = false
-        screen.close()
-        Task { @MainActor in
-            // The covers close first, so the songs face is on screen when the album opens.
-            try? await Task.sleep(for: .milliseconds(500))
-            model.face = .songs
-            // The album of that name first, since a separate album holds the same recording.
-            let albums = model.library.artists.flatMap(\.albums).filter { found in found.songs.contains { $0.session == id } }
-            guard id != nil, let found = albums.first(where: { $0.title == album.name }) ?? albums.first else { return }
-            SongsState.shared(model: model).reveal(found)
-        }
+        screen.showAlbum(of: id, named: album.name)
     }
 }
 
@@ -932,7 +920,7 @@ private struct SessionTopRow<Save: View>: View {
 
 /// Save in a honey capsule, which opens the Save sheet. After a Save, with changes since, it reads Save changes on two
 /// lines and writes the recording and its album again in one tap; a long press offers the sheet with other settings, and
-/// the sheet for a separate album. Once Save changes wrote the album, it reads Open in library until the next change.
+/// the sheet for a separate album. Once the album is written, it reads Open in library until the next change.
 /// Red with Retry after a save that failed, with an ✕ in its corner to put it back.
 private struct SessionSaveButton: View {
     let screen: RecordingScreenState
@@ -952,7 +940,9 @@ private struct SessionSaveButton: View {
         // Retry repeats Save changes once the recording was saved before, and opens the sheet for a first Save.
         let quickAction = quick == .failed || changes
         let busy = screen.saving || quick == .saving
-        let written = quick == .written && !changes && !failed
+        // A recording that was saved earlier has nothing to save either, while the library has its album.
+        let listed = studio.hasSave && studio.recordingID.map(screen.model.library.sessions.contains) == true
+        let written = !changes && !failed && quick != .saving && quick != .saved && !screen.saving && (quick == .written || listed)
         let title = failed ? "Retry" : quick == .saving ? "Saving" : quick == .saved ? "Saved" : changes ? "Save changes"
             : written ? "Open in library" : "Save"
         let twoLines = ["Save changes": "Save\nchanges", "Open in library": "Open in\nlibrary"]
@@ -1347,9 +1337,10 @@ private struct SessionLine: View {
                         .accessibilityHidden(true)
                         .position(x: state.x(edge.time, line: line), y: state.baseline)
                 } else {
-                    SessionHandle(state: state, snapshot: snapshot, region: edge.region, start: edge.start)
+                    SessionHandle(state: state, snapshot: snapshot, region: edge.region, start: edge.start, atSplit: edge.atSplit)
                         .opacity(edge.away ? 0 : 1)
-                        .position(x: state.x(edge.away ? edge.home : edge.time, line: line), y: state.baseline)
+                        .position(x: state.x(edge.away ? edge.home : edge.time, line: line) + (edge.atSplit ? SessionHandleShape.shift(start: edge.start) : 0),
+                                  y: state.baseline)
                 }
             }
             if let original = state.range {
@@ -1614,7 +1605,12 @@ private struct SessionLine: View {
         let map = snapshot.map
         let from = Double(line) * state.lineSeconds, to = min(map.duration, from + state.lineSeconds)
         return edges(from: from, to: to).filter { !$0.copy }
-            .map { ($0, abs(state.x($0.time, line: line) - location.x)) }
+            .map { edge in
+                let distance = location.x - state.x(edge.time, line: line)
+                // Both handles of a split are at one time: a slide takes the one on its side.
+                let other = edge.atSplit && (distance < 0) == edge.start
+                return (edge, other ? .infinity : abs(distance))
+            }
             .filter { $0.1 <= Self.handleReach }
             .min { $0.1 < $1.1 }?.0
     }
@@ -1804,6 +1800,8 @@ private struct SessionLine: View {
         var away = false
         /// The look of the handle that the finger moves, on the line where the finger has it, without a gesture.
         var copy = false
+        /// The part before or after it goes on at the same time, with a handle of its own.
+        var atSplit = false
         var home: Double { start ? region.lowerBound : region.upperBound }
     }
 
@@ -1812,11 +1810,15 @@ private struct SessionLine: View {
     private func edges(from: Double, to: Double) -> [Edge] {
         guard snapshot.map.whole, state.range == nil else { return [] }
         let drag = state.drag
-        return snapshot.regions.flatMap { region -> [Edge] in
-            [true, false].flatMap { start -> [Edge] in
+        let regions = snapshot.regions
+        return regions.indices.flatMap { index -> [Edge] in
+            let region = regions[index]
+            return [true, false].flatMap { start -> [Edge] in
+                let atSplit = start ? index > 0 && regions[index - 1].upperBound > region.lowerBound - 1e-6
+                    : index + 1 < regions.count && regions[index + 1].lowerBound < region.upperBound + 1e-6
                 let home = state.line(of: start ? region.lowerBound : region.upperBound, end: !start)
                 guard let drag, drag.region == region, drag.start == start else {
-                    return home == line ? [Edge(region: region, start: start, time: start ? region.lowerBound : region.upperBound)] : []
+                    return home == line ? [Edge(region: region, start: start, time: start ? region.lowerBound : region.upperBound, atSplit: atSplit)] : []
                 }
                 // The handle that the finger moves stays on the line where it was picked up, and a copy of it shows
                 // on the line where the finger has it.
@@ -2186,6 +2188,7 @@ private struct SessionHandle: View {
     let snapshot: SessionSnapshot
     let region: ClosedRange<Double>
     let start: Bool
+    var atSplit = false
 
     private var edge: Double { start ? region.lowerBound : region.upperBound }
 
@@ -2194,7 +2197,7 @@ private struct SessionHandle: View {
         let time = active ? state.drag?.time ?? edge : edge
         let x = state.x(edge, line: state.line(of: edge, end: !start))
         SessionHandleShape(color: Color(Theme.honey), active: active, barHeight: state.barHeight, start: start, time: timeText(time),
-                           flipped: SessionHandleShape.flips(start: start, x: x, lineWidth: state.lineWidth))
+                           flipped: SessionHandleShape.flips(start: start, x: x, lineWidth: state.lineWidth), atSplit: atSplit && !active)
             .gesture(SessionHoldDrag { phase, location in
                 switch phase {
                 case .began: state.pickUpEdge(region, start: start, at: location)
@@ -2218,6 +2221,11 @@ private struct SessionHandleShape: View {
     let time: String
     /// The time sits on the other side, where it would pass the end or the start of the line.
     var flipped = false
+    /// Another handle is at the same time, so each one stays on the side of its part, where a finger can tell them apart.
+    var atSplit = false
+
+    /// How far the middle of a handle at a split is from the split.
+    static func shift(start: Bool) -> CGFloat { start ? 18 : -18 }
 
     /// Room for a time like 12:34 beside the line.
     static let timeRoom: CGFloat = 36
@@ -2228,16 +2236,19 @@ private struct SessionHandleShape: View {
     }
 
     var body: some View {
+        // Back towards the split: the line right beside it, and the dot where it clears the other handle's.
+        let line: CGFloat = atSplit ? (start ? -16 : 16) : 0, dot: CGFloat = atSplit ? (start ? -9.5 : 9.5) : 0
         ZStack {
             Capsule()
                 .fill(color)
                 .frame(width: 2, height: barHeight + 6)
-                .offset(y: -(barHeight + 6) / 2)
+                .offset(x: line, y: -(barHeight + 6) / 2)
             Circle()
                 .fill(color)
                 .frame(width: active ? 20 : 15, height: active ? 20 : 15)
                 .overlay(Circle().strokeBorder(Theme.background, lineWidth: 2))
                 .shadow(color: Theme.shadow, radius: 2, y: 1)
+                .offset(x: dot)
         }
         .frame(width: 36, height: 40)
         .contentShape(Rectangle())
@@ -2251,7 +2262,7 @@ private struct SessionHandleShape: View {
                 .fixedSize()
                 // A frame of no width on the line, with the text running from it into the part.
                 .frame(width: 0, alignment: start != flipped ? .leading : .trailing)
-                .offset(x: start != flipped ? 3 : -3, y: -(barHeight + 6) + 6)
+                .offset(x: line + (start != flipped ? 3 : -3), y: -(barHeight + 6) + 6)
                 .allowsHitTesting(false)
         }
     }
@@ -2522,13 +2533,15 @@ private struct SessionPlayhead: View {
                     .frame(width: 2, height: state.barHeight + 4)
                     .allowsHitTesting(false)
                     .position(x: x, y: top + state.barTop + state.barHeight / 2)
-                // The line over the bars takes a finger too: a slide moves the playhead, and a hold opens its menu.
+                // The line over the bars takes a finger too: a slide moves the playhead, and a hold opens its menu. At a split,
+                // where the playhead is right after Split part, the lower half is left to the split's handles.
+                let reach = nearCut(to: time) == nil ? state.barHeight + 4 : state.barHeight / 2
                 Color.clear
-                    .frame(width: 22, height: state.barHeight + 4)
+                    .frame(width: 22, height: reach)
                     .contentShape(Rectangle())
                     .gesture(SessionHoldDrag(holds: false) { phase, location in scrub(phase, location, x: x, overBars: true) })
                     .contextMenu { menu(at: time) } preview: { preview(at: time) }
-                    .position(x: x, y: top + state.barTop + state.barHeight / 2)
+                    .position(x: x, y: top + state.barTop - 2 + reach / 2)
                     .accessibilityHidden(true)
                 Text(timeText(time))
                     .monospacedDigit()

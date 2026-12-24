@@ -458,6 +458,22 @@ final class RecordingScreenState {
         }
     }
 
+    /// Closes the recording screen, with the session view over it, then shows the album of a recording on the songs face
+    /// once the library lists its tracks.
+    func showAlbum(of id: String, named name: String) {
+        showSession = false
+        close()
+        Task { @MainActor [model] in
+            // The covers close first, so the songs face is on screen when the album opens.
+            try? await Task.sleep(for: .milliseconds(500))
+            model.face = .songs
+            // The album of that name first, since a separate album holds the same recording.
+            let albums = model.library.artists.flatMap(\.albums).filter { found in found.songs.contains { $0.session == id } }
+            guard let found = albums.first(where: { $0.title == name }) ?? albums.first else { return }
+            SongsState.shared(model: model).reveal(found)
+        }
+    }
+
     /// Review: opens a long recording in the screen and the session view over it.
     func review(_ recording: StudioRecording) {
         Haptics.tap()

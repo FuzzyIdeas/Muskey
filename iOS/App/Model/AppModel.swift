@@ -263,6 +263,10 @@ final class Library {
     @ObservationIgnored var shelfMarked: (@MainActor () -> Void)?
     /// Albums whose covers are picked from another song now, by id.
     @ObservationIgnored var coversPicked: (@MainActor (Set<String>) -> Void)?
+    /// The Synced folder in the listing of each Mac that this device syncs with, by the Mac's id.
+    @ObservationIgnored var syncedRoots: (@MainActor () -> [String: String])?
+    /// The recordings whose albums have songs here, by the id that the songs carry.
+    private(set) var sessions: Set<String> = []
     nonisolated static let shelfMarksKey = "shelfMarks"
     /// Ids in the Queue, in play order.
     var queueIDs: [String] = [] { didSet { if !transient { UserDefaults.standard.set(queueIDs, forKey: "queue") } } }
@@ -278,7 +282,7 @@ final class Library {
     /// after the songs change.
     var artistCompletion: LibraryCompletion {
         if let completion, completion.generation == generation { return completion.artists }
-        let songs = localSongs + Self.withoutCopies(macSongs, of: localSongs)
+        let songs = localSongs + Self.withoutCopies(macSongs, of: localSongs, synced: syncedRoots?() ?? [:])
         let artists = LibraryCompletion(counting: songs.lazy.filter { $0.untagged != true && !$0.isStream }.map(\.artist))
         completion = (generation, artists)
         return artists
@@ -328,7 +332,9 @@ final class Library {
         // The copies are matched against every iPhone song, hidden ones too, so hiding the iPhone's copy of a synced
         // song hides the Mac's copy with it.
         // The songs of the Recordings folder show in the Recordings box, so no album lists them too.
-        var shown = (Self.withArrivals(localSongs, from: macSongs) + Self.withoutCopies(macSongs, of: localSongs)).filter { !Self.inRecordings($0) }
+        var shown = (Self.withArrivals(localSongs, from: macSongs) + Self.withoutCopies(macSongs, of: localSongs, synced: syncedRoots?() ?? [:]))
+            .filter { !Self.inRecordings($0) }
+        sessions = Set(shown.compactMap(\.session))
         // Shelves are found among all the songs, hidden ones too, so hiding one song of an album doesn't move the
         // others of it to Singles.
         let shelves = AlbumShelves.shelves(of: shown)
@@ -391,12 +397,18 @@ final class Library {
     /// iPhone while the Mac keeps listing the same files, so without this every synced song shows twice in its album.
     /// The iPhone's copy is the one kept, since it plays without the Mac. Recents and the Queue still find the Mac's
     /// entry by its id, and the Mac's folders still list it.
-    nonisolated static func withoutCopies(_ macSongs: [Song], of localSongs: [Song]) -> [Song] {
+    ///
+    /// `synced` are the Synced folders in the Macs' listings, where the same place means the same song: a file written
+    /// again on the iPhone, as the album of a recording that is saved again, differs from the Mac's until the next sync.
+    nonisolated static func withoutCopies(_ macSongs: [Song], of localSongs: [Song], synced: [String: String] = [:]) -> [Song] {
         guard !localSongs.isEmpty, !macSongs.isEmpty else { return macSongs }
         let hashes = Set(localSongs.compactMap(\.contentHash))
         let files = Set(localSongs.compactMap(fileKey))
         let downloads = Set(localSongs.compactMap(DownloadSender.key))
+        let places = synced.isEmpty ? [] : Set(localSongs.compactMap(\.source.path))
         return macSongs.filter { song in
+            if case let .mac(macID, path) = song.source, let root = synced[macID], path.hasPrefix(root + "/"),
+               places.contains(String(path.dropFirst(root.count + 1))) { return false }
             if let hash = song.contentHash, hashes.contains(hash) { return false }
             if let key = fileKey(song), files.contains(key) { return false }
             // The same download in the same album, whose tags changed on one side since.
@@ -1961,6 +1973,13 @@ final class AppModel {
         studio?.macs = mac
         self.notes = notes
         artwork.sources = PhoneCoverSources(mac: mac, library: library)
+        library.syncedRoots = { [weak self] in
+            guard let mac = self?.mac, let picked = mac.syncMac else { return [:] }
+            return mac.macs.reduce(into: [:]) { roots, info in
+                guard info.id == picked.id || mac.sharesLibrary(info, with: picked), let root = mac.syncedRoot(of: info.id), !root.isEmpty else { return }
+                roots[info.id] = root
+            }
+        }
         library.shelfMarked = { [weak self] in self?.shareShelves() }
         library.coversPicked = { [weak self] ids in
             for id in ids { self?.artwork.forget(id) }

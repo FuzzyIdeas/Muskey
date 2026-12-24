@@ -47,6 +47,15 @@ final class DownloadSenderTests: XCTestCase {
         XCTAssertEqual(Library.withoutCopies([there, other], of: [here]).map(\.contentHash), ["c"], "the playlist's copy still shows")
     }
 
+    func testASongWrittenAgainShowsOnceBeforeTheSync() {
+        let here = song("Warm-up", folder: "Sessions/Monday", hash: "new", size: 2000)
+        var there = song("Warm-up", mac: "studio", folder: "Sessions/Monday", hash: "old", size: 2100)
+        there.source = .mac(macID: "studio", songID: "Music/Sessions/Monday/Warm-up.m4a")
+        XCTAssertEqual(Library.withoutCopies([there], of: [here], synced: ["studio": "Music"]).count, 0, "the same place in the Synced folder")
+        XCTAssertEqual(Library.withoutCopies([there], of: [here], synced: ["studio": "Albums"]).count, 1, "another folder of the Mac")
+        XCTAssertEqual(Library.withoutCopies([there], of: [here]).count, 1, "a Mac that this device doesn't sync with")
+    }
+
     func testATakenPlaceGetsANumber() {
         XCTAssertEqual(DownloadSender.place("Singles/Night Ferry.m4a", taken: []), "Singles/Night Ferry.m4a")
         XCTAssertEqual(DownloadSender.place("Singles/Night Ferry.m4a", taken: ["singles/night ferry.m4a", "singles/night ferry 2.m4a"]),

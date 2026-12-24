@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The back of the field: the saved recordings and the drafts, newest first. A tap opens one in the screen and turns
 /// the field back; a swipe left deletes it with Undo, a swipe right shares it; a long press has the rest. Under a long
-/// recording: Review, which opens it in the session view, with its parts and markers. Under the open recording, once it
-/// is saved: Transcribe notes, Stems and Share. A pull down past the top turns the field back.
+/// recording: Review, which opens it in the session view, or Edit recording and Open in library once it is saved. Under
+/// the open recording, once it is saved: Transcribe notes, Stems and Share. A pull down past the top turns the field back.
 struct RecordingsList: View {
     let state: RecordingScreenState
 
@@ -74,8 +74,8 @@ struct RecordingsList: View {
     }
 }
 
-/// One recording: its small waveform, its name with Unsaved on a draft, the key, tempo and length, and the date. A long
-/// recording has Review under it, with its parts and markers. The open recording is tinted red, with what can be done
+/// One recording: its small waveform, its name with Unsaved on a draft, the key, tempo, length and parts, and the date. A
+/// long recording has Review or Edit recording under it. The open recording is tinted red, with what can be done
 /// with it next under it once it is saved.
 private struct RecordingRow: View {
     let state: RecordingScreenState
@@ -107,7 +107,7 @@ private struct RecordingRow: View {
                                     .fixedSize()
                             }
                         }
-                        Text(RecordingText.details(recording))
+                        Text(RecordingText.details(recording) + (recording.isSession ? " · \(recording.parts) \(recording.parts == 1 ? "part" : "parts")" : ""))
                             .font(Theme.font(12, .semibold))
                             .monospacedDigit()
                             .foregroundStyle(Theme.muted.opacity(0.8))
@@ -126,24 +126,22 @@ private struct RecordingRow: View {
             .accessibilityAddTraits(open ? .isSelected : [])
             .accessibilityIdentifier("rec-row-\(index + 1)")
             if recording.isSession {
-                HStack(spacing: 8) {
-                    AfterPill(title: "Review", identifier: "rec-review-\(index + 1)") { state.review(recording) }
-                    Text(RecordingText.parts(recording))
-                        .font(Theme.font(12, .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(Theme.muted.opacity(0.8))
-                        .lineLimit(1)
-                        .accessibilityIdentifier("rec-parts-\(index + 1)")
+                HStack(spacing: 6) {
+                    action(sessionTitle, symbol: sessionSymbol, id: "rec-review-\(index + 1)") { state.review(recording) }
+                    if recording.reviewed, state.model.library.sessions.contains(recording.id) {
+                        action("Open in library", symbol: "square.stack", id: "rec-album-\(index + 1)") {
+                            Haptics.tap()
+                            state.showAlbum(of: recording.id, named: recording.name)
+                        }
+                    }
                 }
-                .padding(.leading, 50)
             }
             if open, saved, !recording.unsaved {
-                HStack(spacing: 6) {
-                    AfterPill(title: "Transcribe notes", identifier: "rec-after-notes") { state.play(recording, then: .notes) }
-                    AfterPill(title: "Stems", identifier: "rec-after-stems") { state.play(recording, then: .stems) }
-                    AfterPill(title: "Share", identifier: "rec-after-share") { state.share(recording) }
+                // Without their symbols on a narrow screen.
+                ViewThatFits(in: .horizontal) {
+                    nextActions(symbols: true)
+                    nextActions(symbols: false)
                 }
-                .padding(.leading, 50)
                 .transition(.opacity)
             }
         }
@@ -169,7 +167,7 @@ private struct RecordingRow: View {
         }
         .contextMenu {
             if recording.isSession {
-                Button { state.review(recording) } label: { Label("Review", systemImage: "text.alignleft") }
+                Button { state.review(recording) } label: { Label(sessionTitle, systemImage: sessionSymbol) }
             }
             Button { state.play(recording, then: .nothing) } label: { Label("Play in player", systemImage: "play") }
                 .disabled(!saved)
@@ -183,27 +181,23 @@ private struct RecordingRow: View {
         }
         .animation(.snappy(duration: 0.2), value: open)
     }
-}
 
-/// What comes next for a saved recording, under its row.
-private struct AfterPill: View {
-    let title: String
-    let identifier: String
-    let action: () -> Void
+    private var sessionTitle: String { recording.reviewed ? "Edit recording" : "Review" }
+    private var sessionSymbol: String { recording.reviewed ? "waveform" : "text.alignleft" }
 
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(Theme.font(12.5, .heavy))
-                .foregroundStyle(Theme.ink)
-                .padding(.horizontal, 11)
-                .frame(height: 28)
-                .background(Theme.card.opacity(0.7), in: .capsule)
-                .contentShape(.capsule)
-                .fixedSize()
+    private func nextActions(symbols: Bool) -> some View {
+        HStack(spacing: 6) {
+            action("Transcribe notes", symbol: symbols ? "music.note" : nil, id: "rec-after-notes") { state.play(recording, then: .notes) }
+            action("Stems", symbol: symbols ? "square.3.layers.3d" : nil, id: "rec-after-stems") { state.play(recording, then: .stems) }
+            action("Share", symbol: symbols ? "square.and.arrow.up" : nil, id: "rec-after-share") { state.share(recording) }
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(identifier)
+    }
+
+    /// The buttons of a row share its whole width, from the waveform to the date.
+    private func action(_ title: String, symbol: String?, id: String, perform: @escaping () -> Void) -> some View {
+        SongsCapsuleButton(title: title, systemImage: symbol, tint: open ? Theme.card.opacity(0.7) : Theme.fill, height: 32, fill: true, textSize: 13,
+                           action: perform)
+            .accessibilityIdentifier(id)
     }
 }
 

@@ -483,37 +483,91 @@ final class RecordingTransportTests: RecordingTestCase {
         XCTAssertEqual(playhead.label, time, "The playhead moved instead of the handle")
     }
 
+    /// A split has a handle on each side, and a slide of either one leaves out the time next to it.
+    func testHandlesAtASplitLeaveOutTheMiddle() {
+        launch(["--studio=paused", "--recording-session"])
+        let playhead = app.descendants(matching: .any)["session-playhead"]
+        XCTAssertTrue(playhead.appears(within: 4))
+        playhead.press(forDuration: 1)
+        let split = app.buttons["Split part"]
+        XCTAssertTrue(split.appears(within: 3))
+        split.tap()
+        XCTAssertTrue(poll(3) { self.enabledParts().contains("Music, enabled, 0:08 to 0:52") }, "\(enabledParts())")
+        shot("session-split-handles")
+        // The end of the first half is the nearest end handle to the left of the split.
+        let line = playhead.frame.midX
+        let ends = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'End of the enabled part'")).allElementsBoundByIndex
+        guard let end = ends.filter({ $0.frame.midX < line && abs($0.frame.midY - playhead.frame.midY) < 80 }).max(by: { $0.frame.midX < $1.frame.midX })
+        else { return XCTFail("no handle ends the first half") }
+        let grip = end.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
+        grip.press(forDuration: 0.4, thenDragTo: grip.withOffset(CGVector(dx: -60, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        shot("session-split-middle-out")
+        XCTAssertTrue(poll(3) { !self.enabledParts().contains("Music, enabled, 0:08 to 0:52") }, "\(enabledParts())")
+        XCTAssertTrue(enabledParts().contains("Music, enabled, 0:52 to 0:57"), "the second half stays: \(enabledParts())")
+    }
+
+    /// Pinches out and in, with a split and with the disabled parts hidden, keep the lines on screen.
+    func testPinchesAfterASplitKeepTheSession() {
+        launch(["--studio=session", "--recording-session"])
+        let lines = app.descendants(matching: .any)["session-lines"]
+        XCTAssertTrue(lines.appears(within: 4))
+        let playhead = app.descendants(matching: .any)["session-playhead"]
+        playhead.press(forDuration: 1)
+        if app.buttons["Split part"].appears(within: 2) { app.buttons["Split part"].tap() }
+        for _ in 0 ..< 3 {
+            lines.pinch(withScale: 6, velocity: 12)
+            lines.swipeUp(velocity: .fast)
+            lines.swipeUp(velocity: .fast)
+            lines.pinch(withScale: 0.1, velocity: -12)
+            lines.pinch(withScale: 0.3, velocity: -6)
+        }
+        // With the loupe over the lines, and while the recording plays.
+        let handle = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'End of the enabled part'")).firstMatch
+        if handle.exists, handle.isHittable {
+            let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            grip.press(forDuration: 0.4, thenDragTo: grip.withOffset(CGVector(dx: -30, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        app.buttons["session-play"].firstMatch.tap()
+        for _ in 0 ..< 3 {
+            lines.pinch(withScale: 6, velocity: 12)
+            lines.swipeUp(velocity: .fast)
+            lines.pinch(withScale: 0.1, velocity: -12)
+        }
+        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertTrue(lines.exists)
+    }
+
     func testHoldOnThePlayheadSplitsThePartAndJoinsItAgain() {
         launch(["--studio=paused", "--recording-session"])
         let playhead = app.descendants(matching: .any)["session-playhead"]
         XCTAssertTrue(playhead.appears(within: 4))
         XCTAssertEqual(playhead.label, "Playhead, 0:52")
-        XCTAssertTrue(enabledParts().contains("Music, enabled, 0:34 to 0:57"))
+        XCTAssertTrue(enabledParts().contains("Music, enabled, 0:08 to 0:57"))
         playhead.press(forDuration: 1)
         let split = app.buttons["Split part"]
         XCTAssertTrue(split.appears(within: 3))
         shot("session-split-menu")
         split.tap()
-        XCTAssertTrue(poll(3) { self.enabledParts().contains("Music, enabled, 0:34 to 0:52") }, "\(enabledParts())")
+        XCTAssertTrue(poll(3) { self.enabledParts().contains("Music, enabled, 0:08 to 0:52") }, "\(enabledParts())")
         XCTAssertTrue(enabledParts().contains("Music, enabled, 0:52 to 0:57"))
         shot("session-split")
         playhead.press(forDuration: 1)
         let join = app.buttons["Join parts"]
         XCTAssertTrue(join.appears(within: 3))
         join.tap()
-        XCTAssertTrue(poll(3) { self.enabledParts().contains("Music, enabled, 0:34 to 0:57") }, "\(enabledParts())")
+        XCTAssertTrue(poll(3) { self.enabledParts().contains("Music, enabled, 0:08 to 0:57") }, "\(enabledParts())")
     }
 
     func testLoopPartLoopsThePartAndASecondTapStopsIt() {
         launch(["--studio=paused", "--recording-session"])
-        let part = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Music, enabled, 0:34 to 0:57'")).firstMatch
+        let part = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Music, enabled, 0:08 to 0:57'")).firstMatch
         XCTAssertTrue(part.appears(within: 4))
         part.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 1)
         let loop = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Loop part'")).firstMatch
         XCTAssertTrue(loop.appears(within: 3))
         shot("session-loop-menu")
         loop.tap()
-        let looped = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Music, enabled, looped, 0:34 to 0:57'")).firstMatch
+        let looped = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Music, enabled, looped, 0:08 to 0:57'")).firstMatch
         XCTAssertTrue(looped.appears(within: 3), "\(enabledParts())")
         XCTAssertTrue(app.buttons["Pause"].appears(within: 3), "Loop part plays the part")
         shot("session-loop")
@@ -677,6 +731,35 @@ final class RecordingTransportTests: RecordingTestCase {
 /// The list of recordings, lanes and takes, the Input sheet and the failures.
 final class RecordingListTests: RecordingTestCase {
 
+    func testALongRecordingOffersReviewUntilItIsSaved() {
+        launch(["--studio=session", "--recording-list"])
+        XCTAssertTrue(app.buttons["rec-review-1"].appears(within: 5))
+        XCTAssertEqual(app.buttons["rec-review-1"].label, "Review")
+        XCTAssertFalse(app.buttons["rec-album-1"].exists)
+        shot("list-review")
+    }
+
+    func testASavedRecordingOffersEditAndItsAlbum() {
+        app = XCUIApplication.mock(["--scenario=library", "--studio=session-reviewed", "--recording-list", "--session-albums"])
+        app.launch()
+        let edit = app.buttons["rec-review-1"]
+        XCTAssertTrue(edit.appears(within: 5))
+        XCTAssertEqual(edit.label, "Edit recording")
+        XCTAssertTrue(app.buttons["rec-album-1"].exists)
+        shot("list-edit-recording")
+        // Nothing is left to save, so the session view offers the album too, and no second Save.
+        edit.tap()
+        let save = app.buttons["session-save"]
+        XCTAssertTrue(save.appears(within: 5))
+        XCTAssertEqual(save.label, "Open in library")
+        shot("session-already-saved")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["rec-album-1"].appears(within: 5))
+        app.buttons["rec-album-1"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["session-album-line"].appears(within: 6), "the album opens")
+    }
+
     func testRowSwipeDeletesWithUndo() {
         launch(["--recording-list"])
         let row = element("rec-row-2")
@@ -821,7 +904,7 @@ final class RecordingListTests: RecordingTestCase {
 final class RecordingSoundKindsTests: RecordingTestCase {
 
     // The mock's first take, 1:42 long and paused at 0:52, talks to 0:06, is quiet to 0:08.5, and keeps its music from
-    // 0:08.5 to 0:31, 0:34.5 to 0:57, 1:00 to 1:27 and 1:31.5 to the end. The waveform shows 1:46.08 across its width,
+    // 0:08.5 to 0:57, 1:00 to 1:27 and 1:31.5 to the end. The waveform shows 1:46.08 across its width,
     // under a strip of 16 points for the loop's tabs, out of 108.
 
     private static let span = 106.08
@@ -849,7 +932,7 @@ final class RecordingSoundKindsTests: RecordingTestCase {
 
     func testTapTogglesPart() {
         launch(["--studio=paused", "--recording-screen"])
-        wait(value: "Music, kept, 0:34 to 0:57", in: "rec-wave")
+        wait(value: "Music, kept, 0:08 to 0:57", in: "rec-wave")
         wavePoint(52).tap()
         wait(value: "Music, left out, 0:34 to 0:57", in: "rec-wave")
         // A tap doesn't move the playhead any more.
@@ -882,26 +965,26 @@ final class RecordingSoundKindsTests: RecordingTestCase {
         let time = element("rec-time").label
         XCTAssertTrue(["0:18", "0:19", "0:20", "0:21", "0:22"].contains(time), time)
         // A slide moves the playhead and keeps the parts as they were.
-        wait(value: "Music, kept, 0:08 to 0:31", in: "rec-wave")
+        wait(value: "Music, kept, 0:08 to 0:57", in: "rec-wave")
     }
 
     func testHoldThenSlideMakesLoop() {
         launch(["--studio=paused", "--recording-screen"])
-        wait(value: "Music, kept, 0:34 to 0:57", in: "rec-wave")
+        wait(value: "Music, kept, 0:08 to 0:57", in: "rec-wave")
         // Held past 400 ms first, away from the edges of the parts, then slid to the right.
         wavePoint(14).press(forDuration: 0.7, thenDragTo: wavePoint(26), withVelocity: .default, thenHoldForDuration: 0.1)
         wait(value: "loop 0:1", in: "rec-wave")
         let loop = value("rec-wave")
         XCTAssertTrue(loop.contains(" to 0:2"), loop)
         // The parts stay as they were.
-        XCTAssertTrue(loop.contains("Music, kept, 0:34 to 0:57") || loop.contains("Music, kept, 0:08 to 0:31"), loop)
+        XCTAssertTrue(loop.contains("Music, kept, 0:08 to 0:57"), loop)
     }
 
     func testEdgeDragMovesPart() {
         launch(["--studio=paused", "--recording-screen"])
-        wait(value: "Music, kept, 0:34 to 0:57", in: "rec-wave")
-        // The start of the part at the playhead, dragged from 0:34.5 to 0:45.
-        wavePoint(34.7).press(forDuration: 0.05, thenDragTo: wavePoint(45), withVelocity: .slow, thenHoldForDuration: 0.1)
+        wait(value: "Music, kept, 0:08 to 0:57", in: "rec-wave")
+        // The start of the part at the playhead, dragged from 0:08.5 to 0:45.
+        wavePoint(8.7).press(forDuration: 0.05, thenDragTo: wavePoint(45), withVelocity: .slow, thenHoldForDuration: 0.1)
         wait(value: "Music, kept, 0:4", in: "rec-wave")
         let part = value("rec-wave")
         XCTAssertTrue(part.contains("Music, kept, 0:44 to 0:57") || part.contains("Music, kept, 0:45 to 0:57"), part)

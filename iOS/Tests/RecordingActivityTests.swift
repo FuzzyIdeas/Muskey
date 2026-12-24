@@ -250,12 +250,10 @@ final class RecordingActivityTests: XCTestCase {
         var row = StudioRecording(id: "a", name: "Monday session", duration: 3120, date: now, unsaved: true, file: nil, peaks: [],
                                   parts: 9, markers: 3)
         XCTAssertTrue(row.isSession)
-        XCTAssertEqual(RecordingText.parts(row), "9 parts · 3 markers")
-        row.parts = 1
-        row.markers = 1
-        XCTAssertEqual(RecordingText.parts(row), "1 part · 1 marker")
-        row.markers = 0
-        XCTAssertEqual(RecordingText.parts(row), "1 part")
+        XCTAssertFalse(row.reviewed)
+        row.file = URL(fileURLWithPath: "/Monday session.m4a")
+        row.unsaved = false
+        XCTAssertTrue(row.reviewed, "saved, with nothing changed since")
         // A short take, or one whose parts weren't counted, has no Review.
         row.duration = 102
         XCTAssertFalse(row.isSession)
