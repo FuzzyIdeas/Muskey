@@ -211,6 +211,19 @@ enum PlaylistSyncSelfTest {
         report(!names().contains { $0.contains("Song Seven") }, "a video that the iPhone added isn't downloaded again: \(names())")
         report(syncer.playlist(link)?.videos.contains(ids[6]) == true, "the iPhone's video is known")
         report(syncer.playlist(link)?.error == nil, "no sync failed")
+
+        // The same playlist added again, while the library still has "Track Four" in the other album too.
+        syncer.disable(link: link)
+        setPlaylist(root, [0, 1, 2, 3])
+        let before = names()
+        let again = adder.add(link, quiet: true)
+        report(await wait(60) { again.status.done }, "the second add of the playlist ended")
+        report(again.status.error == nil && names() == before, "a second add writes no song twice: \(names())")
+        // The album's song has another title, so it downloads and is told by its audio.
+        try? await TagWriter.write(TagEdit.Change(title: "Fourth"), to: four, tags: TagEdit.read(four), playing: false)
+        let third = adder.add(link, quiet: true)
+        report(await wait(60) { third.status.done }, "the third add of the playlist ended")
+        report(third.status.error == nil && names() == before, "a song with another title in the album isn't written twice: \(names())")
         let hidden = (try? fm.contentsOfDirectory(atPath: album.path).filter { $0.hasPrefix(".") }) ?? []
         report(hidden.isEmpty, "no hidden file is left in the album: \(hidden)")
     }

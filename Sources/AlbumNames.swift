@@ -573,6 +573,26 @@ enum AlbumNames {
         return final
     }
 
+    /// The file lies in the folder, also when one of them is named through a symbolic link.
+    static func isFile(_ file: URL, in folder: URL) -> Bool {
+        TagEdit.resolved(file).path.hasPrefix(TagEdit.resolved(folder).path + "/")
+    }
+
+    /// The videos that the songs in the folder of an album were downloaded from.
+    static func videos(in folder: URL) async -> Set<String> {
+        var videos = Set<String>()
+        for file in songFiles(in: folder) {
+            if let id = PlaylistFeed.videoID(of: await SourceLinks.read(file: file).song) { videos.insert(id) }
+        }
+        return videos
+    }
+
+    /// The album has a clone of the library's `copy`, maybe under a title that was changed since.
+    static func hasClone(of copy: URL, in folder: URL) -> Bool {
+        guard let offset = FileClone.audioOffset(copy) else { return false }
+        return songFiles(in: folder).contains { FileClone.sharesBlock(copy, $0, at: offset) }
+    }
+
     /// Writes a song that the library has into an album as a clone of the library's copy, with the album's tags and
     /// cover written into the clone, so the two share their audio on disk (`FileClone`). A full copy on a disk that
     /// can't clone. Nil when the copy's tags can't be written, like those of a FLAC.

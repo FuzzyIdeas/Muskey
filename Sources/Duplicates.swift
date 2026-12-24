@@ -477,11 +477,13 @@ enum DuplicateFinder {
     /// The song of the music folders, or of `also`, that `file` duplicates: the same file, or the same recording. The
     /// music folders are read as the iPhone and the vinyl cabinet list them. Decodes only the songs whose length is
     /// within a second of the file's.
-    static func libraryCopy(of file: URL, also extra: [URL] = []) async -> URL? {
+    /// The copies in the folder `first` are tried before the others.
+    static func libraryCopy(of file: URL, also extra: [URL] = [], first: URL? = nil) async -> URL? {
         let index = await WebRemote.shared.folderIndex()
         let urls = index.songs.map(\.url) + extra
         return await Task.detached(priority: .userInitiated) {
-            findCopy(of: file, among: urls)
+            guard let first else { return findCopy(of: file, among: urls) }
+            return findCopy(of: file, among: AlbumNames.songFiles(in: first)) ?? findCopy(of: file, among: urls)
         }.value
     }
 

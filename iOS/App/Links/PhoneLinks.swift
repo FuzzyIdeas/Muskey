@@ -243,12 +243,18 @@ final class PhoneLinks: PhoneLinkService {
         let kind = AlbumNames.kind(of: link.absoluteString)
         var albumYear: Int?
         if kind != .youtubePlaylist, OnlineLinks.allowed { albumYear = await NoiseblendMatch.shared.releaseYear(album: album, artist: albumArtist) }
-        for index in songs.indices where run.status.tracks?[index].state == .skipped && run.status.tracks?[index].file == nil {
+        // A song that the library has in another album too must not be written into this one each time that it is added.
+        let copied = songs.indices.filter { run.status.tracks?[$0].state == .skipped && run.status.tracks?[$0].file == nil }
+        let videos = copied.isEmpty ? [] : await AlbumNames.videos(in: albumFolder)
+        for index in copied {
             let target = Library.folder.appending(path: places[index])
             // A song that the album has already, in its own folder, isn't written into it a second time.
             guard !FileManager.default.fileExists(atPath: target.path),
-                  let copy = known.first(where: { $0.file != nil && AlbumNames.sameSong(($0.title, $0.artist), songs[index]) })?.file,
-                  !copy.standardizedFileURL.path.hasPrefix(albumFolder.standardizedFileURL.path + "/")
+                  PlaylistFeed.videoID(of: entries[index].link).map(videos.contains) != true
+            else { continue }
+            let copies = known.filter { $0.file != nil && AlbumNames.sameSong(($0.title, $0.artist), songs[index]) }.compactMap(\.file)
+            guard let copy = copies.first, !copies.contains(where: { AlbumNames.isFile($0, in: albumFolder) }),
+                  !AlbumNames.hasClone(of: copy, in: albumFolder)
             else { continue }
             var tags = AlbumTags(title: songs[index].title, artist: songs[index].artist ?? albumArtist, album: album, albumArtist: albumArtist,
                                  track: track(index), tracks: tracks, year: kind == .youtubePlaylist ? nil : albumYear,

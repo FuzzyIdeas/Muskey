@@ -859,6 +859,11 @@ private struct AlbumContext {
         let artistFolder = (root ?? downloads).appending(path: AlbumNames.safeName(plan.artist))
         var library = job.into == nil || job.library ? await librarySongs() : []
         if root != nil { library += await AlbumDownload.songs(in: artistFolder) } else { library += await AlbumDownload.songs(in: folder) }
+        // The album's songs come first, or a song that the library has in another album too would be written into this one
+        // each time that it is added.
+        let own = await Task.detached { [files = library.map(\.file)] in files.map { $0.map { AlbumNames.isFile($0, in: folder) } ?? false } }.value
+        library = zip(library, own).filter(\.1).map(\.0) + zip(library, own).filter { !$0.1 }.map(\.0)
+        let owned = own.count { $0 }
         // The titles of a large library take seconds to clean up, which would stop the HUD if they ran on the main thread.
         let titles = plan.songs.map { (title: $0.tags.title, artist: $0.tags.artist) }
         let libraryNames = library.map { (title: $0.title, artist: $0.artist) }
@@ -870,7 +875,7 @@ private struct AlbumContext {
         // The songs that the library has outside this album get a clone of the library's copy in the album.
         var clones: [Int: URL] = [:]
         for index in titles.indices {
-            guard let match = matches[index], let file = library[match].file, !file.path.hasPrefix(folder.path + "/") else { continue }
+            guard let match = matches[index], match >= owned, let file = library[match].file else { continue }
             clones[index] = file
         }
         guard !job.cancelled else { return halt(job) }
@@ -965,8 +970,8 @@ private struct AlbumContext {
             tags.links = SourceLinks.Pair(song: plan.songs[index].page ?? plan.songs[index].link, album: job.link)
             // A song that the library has under another name, as the same file or the same recording, gets a clone of the
             // library's copy in the album. A song that an earlier song of this list wrote keeps that one.
-            if job.into == nil || job.library, let copy = await DuplicateFinder.libraryCopy(of: file, also: Array(job.files.values)) {
-                let inAlbum = copy.path.hasPrefix(context.folder.path + "/")
+            if job.into == nil || job.library, let copy = await DuplicateFinder.libraryCopy(of: file, also: Array(job.files.values), first: context.folder) {
+                let inAlbum = AlbumNames.isFile(copy, in: context.folder)
                 let cover = inAlbum ? nil : await cover(of: index, tags: &tags, copy: copy, job: job, context: context)
                 let target = inAlbum ? nil : await AlbumNames.clone(copy, tags: tags, cover: cover, to: context.folder.appending(path: context.names[index]))
                 if target != nil { context.ownCover = false }
@@ -1017,8 +1022,11 @@ private struct AlbumContext {
     private func clone(_ clones: [Int: URL], of job: AlbumJob, plan: AlbumPlan, context: AlbumContext) async {
         var context = context
         context.ownCover = context.ownCover && AlbumNames.songFiles(in: context.folder).isEmpty
+        let videos = clones.isEmpty ? [] : await AlbumNames.videos(in: context.folder)
         for (index, copy) in clones.sorted(by: { $0.key < $1.key }) {
             guard !job.cancelled else { return }
+            if let id = PlaylistFeed.videoID(of: plan.songs[index].link), videos.contains(id) { continue }
+            if AlbumNames.hasClone(of: copy, in: context.folder) { continue }
             var tags = plan.songs[index].tags
             tags.year = context.kind == .youtubePlaylist ? nil : context.year
             tags.discs = max(tags.discs, context.discs)
