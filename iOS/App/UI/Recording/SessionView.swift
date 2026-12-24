@@ -206,6 +206,8 @@ final class SessionState {
     @ObservationIgnored var map = SessionMap()
     /// When a finger last scrolled the lines, which pauses the lines following the playhead for a while.
     @ObservationIgnored var scrolledAt = Date.distantPast
+    /// The view at the top left of the lines, which the slides measure from.
+    @ObservationIgnored let origin = SessionOrigin()
     @ObservationIgnored var pinchStart: (seconds: Double, time: Double, y: CGFloat)?
     /// When two fingers last pinched. A finger of a pinch that started on the playhead or a handle moves it too, so a
     /// slide that ends this close to a pinch changes nothing.
@@ -418,6 +420,10 @@ final class SessionState {
     func pinchEnded() {
         pinchStart = nil
         pinchedAt = Date()
+        // A finger that was sliding on a line that the zoom took away never says that it lifted.
+        drag = nil
+        rangeDrag = nil
+        scrub = nil
     }
 
     // MARK: Strip
@@ -1228,6 +1234,7 @@ private struct SessionLines: View {
             .overlay(alignment: .topLeading) { SessionPlayhead(state: state, snapshot: snapshot) }
             // The playhead is inside the space too, so its slide reads the same times as the handles.
             .coordinateSpace(.named("lines"))
+            .background(alignment: .topLeading) { SessionLinesOrigin(origin: state.origin) }
             .padding(.bottom, 24)
         }
         .scrollPosition($state.scroll)
@@ -1525,7 +1532,7 @@ private struct SessionLine: View {
             // A slide to the left or right that starts on a handle moves the handle. The part lies over the handles at
             // its ends and takes their touches, so it picks the handle up itself. Anywhere else the slide puts the
             // playhead under the finger and moves it with the finger, and the recording plays from there.
-            .gesture(SessionHoldDrag(holds: false) { phase, location in slide(phase, location) })
+            .gesture(SessionHoldDrag(origin: state.origin, holds: false) { phase, location in slide(phase, location) })
             .contextMenu {
                 Button("Play part", systemImage: "play.fill") { state.play(part: part) }
                 Toggle("Loop part", systemImage: "repeat", isOn: Binding(get: { state.looped(part) }, set: { _ in state.loop(part: part) }))
@@ -1961,6 +1968,7 @@ private struct SessionGapMark: View {
 /// fails as soon as a finger moves before the hold is long enough, so it can't take a slide that starts at once.
 private struct SessionHoldDrag: UIGestureRecognizerRepresentable {
     enum Phase { case began, changed, ended, cancelled }
+    let origin: SessionOrigin
     /// A hold picks it up too. Without it, only a slide to the left or right does, and a long press stays free for
     /// the part's menu.
     var holds = true
@@ -1977,7 +1985,10 @@ private struct SessionHoldDrag: UIGestureRecognizerRepresentable {
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: SessionPickUp, context: Context) {
-        let location = context.converter.location(in: .named("lines"))
+        // UIKit tells where the finger is on the lines. SwiftUI's converter asks the view that the gesture is on, and stops
+        // the app when a zoom took that view's line away under the finger.
+        guard let view = origin.view, view.window != nil else { return action(.cancelled, .zero) }
+        let location = recognizer.location(in: view)
         switch recognizer.state {
         case .began:
             // Where the finger came down, so that a slide moves the handle by all of its travel.
@@ -1988,6 +1999,26 @@ private struct SessionHoldDrag: UIGestureRecognizerRepresentable {
         default: break
         }
     }
+}
+
+/// The view at the top left of the coordinate space "lines", so that UIKit can say where a finger is in it.
+@MainActor
+final class SessionOrigin {
+    weak var view: UIView?
+}
+
+private struct SessionLinesOrigin: UIViewRepresentable {
+    let origin: SessionOrigin
+
+    func makeUIView(context _: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        origin.view = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context _: Context) { origin.view = view }
 }
 
 /// Begins after a hold of 0.15 s that moved less than 8 points, or once one finger moved 8 points more to the left or
@@ -2198,7 +2229,7 @@ private struct SessionHandle: View {
         let x = state.x(edge, line: state.line(of: edge, end: !start))
         SessionHandleShape(color: Color(Theme.honey), active: active, barHeight: state.barHeight, start: start, time: timeText(time),
                            flipped: SessionHandleShape.flips(start: start, x: x, lineWidth: state.lineWidth), atSplit: atSplit && !active)
-            .gesture(SessionHoldDrag { phase, location in
+            .gesture(SessionHoldDrag(origin: state.origin) { phase, location in
                 switch phase {
                 case .began: state.pickUpEdge(region, start: start, at: location)
                 case .changed: state.slideEdge(to: location, snapshot: snapshot)
@@ -2281,7 +2312,7 @@ private struct SessionRangeHandle: View {
         SessionHandleShape(color: Theme.ink, active: state.rangeDrag?.start == start, barHeight: state.barHeight, start: start,
                            time: time.map(timeText) ?? "",
                            flipped: SessionHandleShape.flips(start: start, x: x, lineWidth: state.lineWidth))
-            .gesture(SessionHoldDrag { phase, location in
+            .gesture(SessionHoldDrag(origin: state.origin) { phase, location in
                 switch phase {
                 case .began: state.pickUpRangeEnd(start: start, at: location)
                 case .changed: state.slideRangeEnd(to: location, snapshot: snapshot)
@@ -2539,7 +2570,7 @@ private struct SessionPlayhead: View {
                 Color.clear
                     .frame(width: 22, height: reach)
                     .contentShape(Rectangle())
-                    .gesture(SessionHoldDrag(holds: false) { phase, location in scrub(phase, location, x: x, overBars: true) })
+                    .gesture(SessionHoldDrag(origin: state.origin, holds: false) { phase, location in scrub(phase, location, x: x, overBars: true) })
                     .contextMenu { menu(at: time) } preview: { preview(at: time) }
                     .position(x: x, y: top + state.barTop - 2 + reach / 2)
                     .accessibilityHidden(true)
@@ -2552,7 +2583,7 @@ private struct SessionPlayhead: View {
                     .background(Theme.ink, in: .capsule)
                     .frame(width: 64, height: 32)
                     .contentShape(Rectangle())
-                    .gesture(SessionHoldDrag(holds: false) { phase, location in scrub(phase, location, x: x, overBars: false) })
+                    .gesture(SessionHoldDrag(origin: state.origin, holds: false) { phase, location in scrub(phase, location, x: x, overBars: false) })
                     .contextMenu { menu(at: time) } preview: { preview(at: time) }
                     .position(x: min(max(x, 30), state.width - 30 - SessionState.strip), y: top + 9)
                     .accessibilityLabel("Playhead, \(timeText(time))")

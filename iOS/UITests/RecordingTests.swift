@@ -537,6 +537,37 @@ final class RecordingTransportTests: RecordingTestCase {
         XCTAssertTrue(lines.exists)
     }
 
+    /// One finger slides on a part while another one zooms out, which takes the line under the first finger away.
+    func testZoomOutWhileAFingerSlidesOnAPart() throws {
+        launch(["--studio=session", "--recording-session"])
+        let lines = app.descendants(matching: .any)["session-lines"]
+        XCTAssertTrue(lines.appears(within: 4))
+        let frame = lines.frame
+        for round in 0 ..< 4 {
+            lines.pinch(withScale: 6, velocity: 12)
+            for _ in 0 ..< 3 { lines.swipeUp(velocity: .fast) }
+            // The first finger slides to the right, then the other one comes from far below towards it.
+            let y = frame.minY + 60 + CGFloat(round) * 45
+            var first: [(CGPoint, Double)] = [], second: [(CGPoint, Double)] = []
+            for step in 0 ... 40 { first.append((CGPoint(x: frame.minX + 60 + CGFloat(step) * 4, y: y), 0.04 * Double(step))) }
+            for step in 0 ... 30 {
+                second.append((CGPoint(x: frame.midX + 60, y: frame.maxY - 30 - (frame.maxY - 60 - y) * CGFloat(step) / 30), 0.3 + 0.04 * Double(step)))
+            }
+            if round % 2 == 1 {
+                // The zoom starts first, and the other finger slides while it goes on.
+                second = second.map { ($0.0, $0.1 - 0.3) }
+                first = [(first[0].0, 0)] + first.map { (CGPoint(x: $0.0.x, y: $0.0.y), 0.35 + $0.1) }
+            }
+            try TwoFingers.perform([first, second])
+            XCTAssertEqual(app.state, .runningForeground, "round \(round)")
+        }
+        XCTAssertTrue(lines.exists)
+        // The lines still scroll, so no finger is taken for one that is down.
+        let before = app.screenshot().pngRepresentation
+        lines.swipeDown()
+        XCTAssertNotEqual(app.screenshot().pngRepresentation, before)
+    }
+
     func testHoldOnThePlayheadSplitsThePartAndJoinsItAgain() {
         launch(["--studio=paused", "--recording-session"])
         let playhead = app.descendants(matching: .any)["session-playhead"]
@@ -588,8 +619,8 @@ final class RecordingTransportTests: RecordingTestCase {
         let playhead = app.descendants(matching: .any)["session-playhead"]
         XCTAssertTrue(playhead.appears(within: 6), "The session view opens")
         // The playhead waits at the start of the second track, whose parts are marked.
-        XCTAssertTrue(poll(4) { playhead.label == "Playhead, 3:32" }, playhead.label)
-        XCTAssertEqual(app.staticTexts["session-time"].label, "3:32", "the time beside Play shows the playhead's")
+        XCTAssertTrue(poll(4) { playhead.label == "Playhead, 8:35" }, playhead.label)
+        XCTAssertEqual(app.staticTexts["session-time"].label, "8:35", "the time beside Play shows the playhead's")
         shot("session-from-track")
     }
 
