@@ -125,11 +125,14 @@ final class RecordingScreenState {
     var showSession = false {
         didSet {
             guard showSession, !oldValue else { return }
+            sessionFromList = flipped
             // Nothing shows or changes a trim since the Done panel went, so a trim from an older recording would cut
             // Save without a trace. Turned-off parts leave out the quiet start and end instead.
             if studio.trim != nil { studio.trim = nil }
         }
     }
+    /// The session view opened over the list, so it closes back onto the list.
+    @ObservationIgnored private(set) var sessionFromList = false
     /// Record in the session view: where the recording screen records once the session view has closed.
     @ObservationIgnored private var recordAfterSession: SessionRecord?
     /// ✕ turned into the Discard pill, for three seconds.
@@ -261,6 +264,8 @@ final class RecordingScreenState {
     /// Record in the session view: closes it, and records once it has gone.
     func record(after how: SessionRecord) {
         recordAfterSession = how
+        // The field is under the session view when it goes, as the recording shows there.
+        flipped = false
         showSession = false
     }
 
@@ -270,14 +275,25 @@ final class RecordingScreenState {
         showSession = false
     }
 
+    /// ✕ in the session view: back to the list when the session opened from it, or out of the recording screen. The
+    /// recording stays in Recordings as it is, saved or not, until it is discarded.
+    func closeSession() {
+        guard sessionFromList else { return close() }
+        if studio.state != .paused { studio.pause() }
+        showSession = false
+    }
+
     /// The trash in the session view, once its alert was confirmed: the recording is deleted (a saved one with its file,
-    /// as a swipe in the list deletes it) and the screen closes. A recording that isn't listed yet is discarded, which
+    /// as a swipe in the list deletes it) and the screen closes, or the list shows again when the session opened from it. A recording that isn't listed yet is discarded, which
     /// deletes a recording that was never saved.
     func deleteFromSession() {
         Haptics.flip()
         discardTask?.cancel()
-        showSession = false
-        if let id = studio.recordingID, studio.recordings.contains(where: { $0.id == id }) {
+        if let id = studio.recordingID, let listed = studio.recordings.first(where: { $0.id == id }) {
+            if sessionFromList {
+                showSession = false
+                return delete(listed)
+            }
             studio.delete(id)
         } else {
             studio.discard()
@@ -354,10 +370,10 @@ final class RecordingScreenState {
 
     // MARK: Closing
 
-    /// ✕: closes at once without changes, or turns into Discard for three seconds.
+    /// ✕: closes at once without changes or on the list, or turns into Discard for three seconds.
     func cancel() {
         Haptics.tap()
-        guard hasChanges else { return close() }
+        guard hasChanges, !flipped else { return close() }
         withAnimation(.snappy(duration: 0.25)) { discardArmed = true }
         discardTask?.cancel()
         guard !RecordingEntry.armsDiscard else { return }
@@ -380,6 +396,7 @@ final class RecordingScreenState {
         toastTask?.cancel()
         discardTask?.cancel()
         studio.close()
+        // The session view goes with this screen in one move. Closed first, it would show the field for a moment.
         model.recordingScreen = false
     }
 
@@ -443,8 +460,7 @@ final class RecordingScreenState {
     func open(_ recording: StudioRecording) {
         Haptics.tap()
         if recording.id == studio.recordingID {
-            flip(false)
-            if studio.duration > 0 { showSession = true }
+            showOpened()
             return
         }
         recordingChanged()
@@ -453,15 +469,18 @@ final class RecordingScreenState {
             // for it change to that project's id once it is read.
             try? await studio.open(recording.id)
             wave.seek(studio, to: studio.position)
-            flip(false)
-            if studio.duration > 0 { showSession = true }
+            showOpened()
         }
+    }
+
+    /// The session view over the list, or the field for a recording with nothing in it.
+    private func showOpened() {
+        if studio.duration > 0 { showSession = true } else { flip(false) }
     }
 
     /// Closes the recording screen, with the session view over it, then shows the album of a recording on the songs face
     /// once the library lists its tracks.
     func showAlbum(of id: String, named name: String) {
-        showSession = false
         close()
         Task { @MainActor [model] in
             // The covers close first, so the songs face is on screen when the album opens.
@@ -478,7 +497,6 @@ final class RecordingScreenState {
     func review(_ recording: StudioRecording) {
         Haptics.tap()
         guard recording.id != studio.recordingID else {
-            flip(false)
             showSession = true
             return
         }
@@ -486,7 +504,6 @@ final class RecordingScreenState {
         Task { @MainActor in
             try? await studio.open(recording.id)
             wave.seek(studio, to: studio.position)
-            flip(false)
             showSession = true
         }
     }

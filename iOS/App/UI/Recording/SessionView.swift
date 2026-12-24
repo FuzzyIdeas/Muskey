@@ -805,13 +805,10 @@ struct SessionScreen: View {
         }
     }
 
-    /// ✕: closes the session view and the recording screen together. The recording stays in Recordings as it is,
-    /// saved or not, until it is discarded.
     private func closeScreen() {
         Haptics.tap()
         naming = false
-        screen.showSession = false
-        screen.close()
+        screen.closeSession()
     }
 
     private func showAlbum(_ album: SessionAlbum) {
@@ -829,7 +826,7 @@ private struct OpenSheet: Identifiable {
     var separate = false
 }
 
-/// ✕ on the left, which closes the recording screen too; the name that Save gives the file, on a faint fill so it
+/// ✕ on the left, which goes back to the list or closes the recording screen too; the name that Save gives the file, on a faint fill so it
 /// reads as a field, two lines at most and as tall as the buttons; then the sidebar button on an iPad held upright,
 /// Share, and Save on the far right. The length, key, tempo, tracks, date and place go on one line under the row, across
 /// the whole header. On an iPhone held sideways the kind pills take the place of the name and the line, so the lines

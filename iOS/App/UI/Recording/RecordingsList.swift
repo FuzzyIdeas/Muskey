@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The back of the field: the saved recordings and the drafts, newest first. A tap opens one in the screen and turns
-/// the field back; a swipe left deletes it with Undo, a swipe right shares it; a long press has the rest. Under a long
+/// The back of the field: the saved recordings and the drafts, newest first, each in its own container. A tap opens one
+/// in the session view, which closes back onto the list; a swipe left deletes it with Undo, a swipe right shares it; a long press has the rest. Under a long
 /// recording: Review, which opens it in the session view, or Edit recording and Open in library once it is saved. Under
 /// the open recording, once it is saved: Transcribe notes, Stems and Share. A pull down past the top turns the field back.
 struct RecordingsList: View {
@@ -75,8 +75,8 @@ struct RecordingsList: View {
 }
 
 /// One recording: its small waveform, its name with Unsaved on a draft, the key, tempo, length and parts, and the date. A
-/// long recording has Review or Edit recording under it. The open recording is tinted red, with what can be done
-/// with it next under it once it is saved.
+/// long recording has Review or Edit recording under it. The open recording has an amber waveform, with what can be
+/// done with it next under it once it is saved.
 private struct RecordingRow: View {
     let state: RecordingScreenState
     let recording: StudioRecording
@@ -84,12 +84,15 @@ private struct RecordingRow: View {
     let open: Bool
 
     private var saved: Bool { recording.file != nil }
+    /// Transcribe notes, Stems and Share, under the open recording.
+    private var nextShown: Bool { open && saved && !recording.unsaved }
+    private var container: RoundedRectangle { RoundedRectangle(cornerRadius: 16, style: .continuous) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             Button { state.open(recording) } label: {
                 HStack(spacing: 10) {
-                    MiniWave(peaks: recording.peaks, color: open ? Theme.redText : Theme.ink.opacity(0.45))
+                    MiniWave(peaks: recording.peaks, color: open ? Theme.honeyBar : Theme.ink.opacity(0.45))
                         .frame(width: 40, height: 22)
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 6) {
@@ -119,36 +122,42 @@ private struct RecordingRow: View {
                         .foregroundStyle(Theme.muted.opacity(0.75))
                         .fixedSize()
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(open ? .isSelected : [])
             .accessibilityIdentifier("rec-row-\(index + 1)")
-            if recording.isSession {
-                HStack(spacing: 6) {
-                    action(sessionTitle, symbol: sessionSymbol, id: "rec-review-\(index + 1)") { state.review(recording) }
-                    if recording.reviewed, state.model.library.sessions.contains(recording.id) {
-                        action("Open in library", symbol: "square.stack", id: "rec-album-\(index + 1)") {
-                            Haptics.tap()
-                            state.showAlbum(of: recording.id, named: recording.name)
+            if recording.isSession || nextShown {
+                VStack(spacing: 6) {
+                    if recording.isSession {
+                        HStack(spacing: 6) {
+                            action(sessionTitle, symbol: sessionSymbol, id: "rec-review-\(index + 1)") { state.review(recording) }
+                            if recording.reviewed, state.model.library.sessions.contains(recording.id) {
+                                action("Open in library", symbol: "square.stack", id: "rec-album-\(index + 1)") {
+                                    Haptics.tap()
+                                    state.showAlbum(of: recording.id, named: recording.name)
+                                }
+                            }
                         }
                     }
+                    if nextShown {
+                        // Without their symbols on a narrow screen.
+                        ViewThatFits(in: .horizontal) {
+                            nextActions(symbols: true)
+                            nextActions(symbols: false)
+                        }
+                        .transition(.opacity)
+                    }
                 }
-            }
-            if open, saved, !recording.unsaved {
-                // Without their symbols on a narrow screen.
-                ViewThatFits(in: .horizontal) {
-                    nextActions(symbols: true)
-                    nextActions(symbols: false)
-                }
-                .transition(.opacity)
+                .padding([.horizontal, .bottom], 10)
             }
         }
-        .padding(.vertical, 7)
-        .padding(.horizontal, 10)
-        .background(open ? Theme.redTint : .clear, in: .rect(cornerRadius: 12, style: .continuous))
-        .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
+        .background(Theme.fill, in: container)
+        .contentShape(.contextMenuPreview, container)
+        .listRowInsets(EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10))
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -195,7 +204,7 @@ private struct RecordingRow: View {
 
     /// The buttons of a row share its whole width, from the waveform to the date.
     private func action(_ title: String, symbol: String?, id: String, perform: @escaping () -> Void) -> some View {
-        SongsCapsuleButton(title: title, systemImage: symbol, tint: open ? Theme.card.opacity(0.7) : Theme.fill, height: 32, fill: true, textSize: 13,
+        SongsCapsuleButton(title: title, systemImage: symbol, tint: Theme.card, height: 32, fill: true, textSize: 13,
                            action: perform)
             .accessibilityIdentifier(id)
     }

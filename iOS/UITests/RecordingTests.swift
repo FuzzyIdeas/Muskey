@@ -341,7 +341,7 @@ final class RecordingTransportTests: RecordingTestCase {
     }
 
     func testCloseLeavesTheRecordingScreenToo() {
-        launch(["--studio=paused", "--recording-session"])
+        launch(["--studio=paused", "--recording-session", "--animations"])
         let close = app.buttons["session-close"]
         XCTAssertTrue(close.appears(within: 4))
         close.tap()
@@ -789,6 +789,54 @@ final class RecordingListTests: RecordingTestCase {
         XCTAssertTrue(app.buttons["rec-album-1"].appears(within: 5))
         app.buttons["rec-album-1"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["session-album-line"].appears(within: 6), "the album opens")
+    }
+
+    func testSessionOpenedFromTheListClosesBackOntoIt() {
+        launch(["--recording-list", "--animations"])
+        let row = element("rec-row-2")
+        XCTAssertTrue(row.appears(within: 4))
+        shot("list-containers")
+        let close = app.buttons["session-close"]
+        // The second one is the open recording by then, which takes another way in.
+        for _ in 0 ..< 2 {
+            row.tap()
+            XCTAssertTrue(close.appears(within: 4))
+            close.tap()
+            waitUntilGone(close)
+            XCTAssertTrue(app.buttons["rec-list"].isSelected, "the list shows, not the field")
+            XCTAssertTrue(row.isHittable)
+        }
+        shot("list-after-session")
+        // ✕ on the list closes the screen at once, with no Discard for a draft that was only looked at.
+        app.buttons["rec-cancel"].tap()
+        waitUntilGone(app.buttons["rec-list"])
+    }
+
+    func testRecordInASessionFromTheListShowsTheField() {
+        launch(["--recording-list"])
+        let row = element("rec-row-2")
+        XCTAssertTrue(row.appears(within: 4))
+        row.tap()
+        openSessionGroup("session-record")
+        app.buttons["session-record-end"].tap()
+        waitUntilGone(app.buttons["session-close"])
+        wait(for: "Recording", in: "rec-status")
+        XCTAssertFalse(app.buttons["rec-list"].isSelected)
+    }
+
+    func testDeleteInASessionFromTheListShowsTheListWithUndo() {
+        launch(["--recording-list"])
+        let row = element("rec-row-2")
+        XCTAssertTrue(row.appears(within: 4))
+        row.tap()
+        XCTAssertTrue(app.buttons["session-discard"].appears(within: 4))
+        app.buttons["session-discard"].tap()
+        XCTAssertTrue(app.alerts.buttons["Delete Recording"].firstMatch.appears(within: 3))
+        app.alerts.buttons["Delete Recording"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["rec-undo"].appears(within: 4))
+        wait(for: "Bridge idea", in: "rec-row-2")
+        app.buttons["rec-undo"].tap()
+        wait(for: "Hallway chords", in: "rec-row-2")
     }
 
     func testRowSwipeDeletesWithUndo() {
