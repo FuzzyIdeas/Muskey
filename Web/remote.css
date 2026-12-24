@@ -1345,9 +1345,7 @@ html.offline #work-card, #work-card[data-unreachable] { opacity: 0.55; }
     transition: margin 0.35s cubic-bezier(0.3, 0.7, 0.2, 1), border-radius 0.35s;
 }
 .transcribe-art { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.transcribe-text { position: relative; isolation: isolate; display: grid; justify-items: center; gap: 1px; padding: 8px 30px; }
-/* A soft, blurred patch of the background behind the words, which fades the staff under them. */
-.transcribe-text::before { content: ""; position: absolute; z-index: -1; inset: -4px 0; border-radius: 50%; corner-shape: round; background: radial-gradient(closest-side, color-mix(in srgb, var(--bg) 62%, transparent), color-mix(in srgb, var(--bg) 34%, transparent) 60%, transparent); filter: blur(10px); }
+.transcribe-text { position: relative; display: grid; justify-items: center; gap: 1px; padding: 8px 30px; }
 .transcribe .label-text { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .transcribe-sub { font-size: 12.5px; font-weight: 600; color: color-mix(in srgb, var(--muted) 85%, transparent); }
 .transcribe-title { display: inline-flex; align-items: center; gap: 7px; }
@@ -1359,7 +1357,6 @@ html.offline #work-card, #work-card[data-unreachable] { opacity: 0.55; }
 .transcribe.failed { background: var(--failed); color: white; }
 .transcribe.failed .transcribe-art { opacity: 0.25; }
 .transcribe.failed .transcribe-sub { color: rgb(255 255 255 / 0.8); }
-.transcribe.failed .transcribe-text::before { display: none; }
 
 /* The Song title setting: a picture of each place */
 .title-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }

@@ -7017,9 +7017,12 @@
         const looped = currentLoop()?.end != null;
         const what = target ? `Transcribe ${target.full.toLowerCase()}` : "Transcribe";
         const label = finished ? `${target.full} notes${looped ? " in loop" : ""}` : looped ? (target ? `${what} in loop` : "Transcribe loop") : what;
-        if ($("transcribe-label").textContent !== label) $("transcribe-label").textContent = label;
+        const renamed = $("transcribe-label").textContent !== label || $("transcribe-sub").hidden !== Boolean(target);
+        if (renamed) $("transcribe-label").textContent = label;
         $("transcribe-sub").textContent = "long press an instrument to transcribe";
         $("transcribe-sub").hidden = Boolean(target);
+        // The notes keep clear of the words.
+        if (renamed) drawTranscribeArt();
     }
 
     // The made-up notes on the button: a staff for most instruments and a tab for guitar and bass. They light up
@@ -7114,41 +7117,35 @@
         ctx.font = `700 ${Math.round(gap * 1.35)}px ui-rounded, system-ui, sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        // The numbers open gaps in the staff while it is alone on the canvas, and the progress tint goes in under it
-        // afterwards, so the gaps never show through the tint or a glow.
+        // The staff fades out under the words and a note there is left out, since a lit note is as dark as the words.
+        const words = button.classList.contains("failed") ? 0 : Math.max(0, ...[...$("transcribe-text").children].map((line) => line.offsetWidth));
+        const covered = (x) => words > 0 && Math.abs(x - width / 2) < words / 2 + 5 + gap * 0.7;
+        if (words) {
+            const fade = 14, wide = words + 8 + 2 * fade, left = (width - wide) / 2;
+            const clear = ctx.createLinearGradient(left, 0, left + wide, 0);
+            clear.addColorStop(0, "transparent");
+            clear.addColorStop(fade / wide, "black");
+            clear.addColorStop(1 - fade / wide, "black");
+            clear.addColorStop(1, "transparent");
+            ctx.save();
+            ctx.globalCompositeOperation = "destination-out";
+            ctx.fillStyle = clear;
+            ctx.fillRect(left, 0, wide, height);
+            ctx.restore();
+        }
+        // The numbers open gaps in the staff while it is alone on the canvas, so they never show through a glow.
         if (tab) {
             ctx.save();
             ctx.globalCompositeOperation = "destination-out";
             for (const note of ART_NOTES) {
                 const x = edge + 6 + note.x * (width - 2 * edge - 12);
+                if (covered(x)) continue;
                 const y = top + note.string * gap;
                 const half = ctx.measureText(String(note.fret)).width / 2 + 1.5;
                 ctx.fillRect(x - half, y - gap * 0.45, half * 2, gap * 0.9);
             }
             ctx.restore();
         }
-        ctx.save();
-        ctx.globalCompositeOperation = "destination-over";
-        if (unknown) {
-            const x = edge + sweep * (width - 2 * edge);
-            const band = ctx.createLinearGradient(x - 90, 0, x, 0);
-            band.addColorStop(0, "transparent");
-            band.addColorStop(1, tint);
-            ctx.fillStyle = band;
-            ctx.fillRect(x - 90, 0, 90, height);
-        } else if (working) {
-            // The fill brightens towards a soft front, like the light of the line on the Mac's notes.
-            const soft = 26;
-            const fill = ctx.createLinearGradient(0, 0, done + soft, 0);
-            const [l, c, h] = dark ? [0.66, 0.13, 74] : [0.74, 0.13, 74];
-            fill.addColorStop(0, `oklch(${l} ${c} ${h} / 0.18)`);
-            fill.addColorStop(Math.max(0, (done - soft * 2) / (done + soft)), `oklch(${l} ${c} ${h} / 0.2)`);
-            fill.addColorStop(Math.max(0.001, done / (done + soft)), `oklch(${l} ${c} ${h} / 0.3)`);
-            fill.addColorStop(1, `oklch(${l} ${c} ${h} / 0)`);
-            ctx.fillStyle = fill;
-            ctx.fillRect(0, 0, done + soft, height);
-        }
-        ctx.restore();
         // The same moment as the front's, so the notes that it passed on the first frame are known.
         const now = working && art.lastFrame ? art.lastFrame : performance.now();
         let flashing = false;
@@ -7163,6 +7160,7 @@
         };
         ART_NOTES.forEach((note, index) => {
             const x = edge + 6 + note.x * (width - 2 * edge - 12);
+            if (covered(x)) return;
             let color = `rgb(${ink} / 0.2)`;
             let flash = 0;
             const reached = finished || unknown || (working && x <= done);
@@ -7216,6 +7214,29 @@
                 ctx.restore();
             }
         });
+        // The progress tint goes in under everything, so it stays whole behind the words.
+        ctx.save();
+        ctx.globalCompositeOperation = "destination-over";
+        if (unknown) {
+            const x = edge + sweep * (width - 2 * edge);
+            const band = ctx.createLinearGradient(x - 90, 0, x, 0);
+            band.addColorStop(0, "transparent");
+            band.addColorStop(1, tint);
+            ctx.fillStyle = band;
+            ctx.fillRect(x - 90, 0, 90, height);
+        } else if (working) {
+            // The fill brightens towards a soft front, like the light of the line on the Mac's notes.
+            const soft = 26;
+            const fill = ctx.createLinearGradient(0, 0, done + soft, 0);
+            const [l, c, h] = dark ? [0.66, 0.13, 74] : [0.74, 0.13, 74];
+            fill.addColorStop(0, `oklch(${l} ${c} ${h} / 0.18)`);
+            fill.addColorStop(Math.max(0, (done - soft * 2) / (done + soft)), `oklch(${l} ${c} ${h} / 0.2)`);
+            fill.addColorStop(Math.max(0.001, done / (done + soft)), `oklch(${l} ${c} ${h} / 0.3)`);
+            fill.addColorStop(1, `oklch(${l} ${c} ${h} / 0)`);
+            ctx.fillStyle = fill;
+            ctx.fillRect(0, 0, done + soft, height);
+        }
+        ctx.restore();
         return working || flashing;
     }
 

@@ -13,6 +13,7 @@ struct TranscribeButton: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
     let ui: PlayerUI
+    @State private var wordsWidth: CGFloat = 0
 
     /// The instrument that Transcribe writes: the only one that plays, since its stem is already separated. Drums have
     /// no notes.
@@ -39,7 +40,7 @@ struct TranscribeButton: View {
                 Button { tapped(target: target, finished: finished) } label: {
                     ZStack {
                         // While it waits for the stems or the model, the notes light in a sweep, as before the first progress.
-                        TranscribeArt(tab: tab, state: state.busy && !isWorking(state) ? .working(0) : state, dark: scheme == .dark, lit: finished != nil)
+                        TranscribeArt(tab: tab, state: state.busy && !isWorking(state) ? .working(0) : state, dark: scheme == .dark, lit: finished != nil, words: wordsWidth)
                         VStack(spacing: 2) {
                             HStack(spacing: 7) {
                                 Text(label(target: target, looped: loop != nil, state: state, finished: finished != nil))
@@ -59,14 +60,9 @@ struct TranscribeButton: View {
                                     .foregroundStyle(Theme.muted.opacity(0.85))
                             }
                         }
-                        .padding(.horizontal, 30)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { wordsWidth = $0 }
+                        .padding(.horizontal, 16)
                         .padding(.vertical, 8)
-                        .background {
-                            // A soft patch of the background behind the words, which fades the staff under them.
-                            Ellipse()
-                                .fill(Theme.background.opacity(0.55))
-                                .blur(radius: 10)
-                        }
                     }
                     .foregroundStyle(Theme.ink)
                     .frame(maxWidth: .infinity, minHeight: 60)
@@ -437,6 +433,8 @@ private struct TranscribeArt: View {
     let dark: Bool
     /// Every note lit and still, without the progress tint: the notes are transcribed.
     var lit = false
+    /// The width of the words in the middle, where the staff and its notes are left out: a lit note is as dark as the words.
+    var words: CGFloat = 0
     @State private var clock = ArtClock()
 
     private struct ArtNote {
@@ -512,13 +510,23 @@ private struct TranscribeArt: View {
             staff.move(to: CGPoint(x: edge, y: y))
             staff.addLine(to: CGPoint(x: size.width - edge, y: y))
         }
+        /// A note under the words, or too close to them.
+        func covered(_ x: CGFloat) -> Bool { words > 0 && abs(x - size.width / 2) < words / 2 + 5 + gap * 0.7 }
         // The numbers open gaps in the staff's own layer, so the progress tint and the glows under them stay whole.
         context.drawLayer { layer in
             layer.stroke(staff, with: .color(Theme.ink.opacity(0.12)), lineWidth: 1)
-            guard tab else { return }
             layer.blendMode = .destinationOut
+            if words > 0 {
+                let fade: CGFloat = 14, width = words + 8 + 2 * fade, left = (size.width - width) / 2
+                layer.fill(Path(CGRect(x: left, y: 0, width: width, height: size.height)),
+                           with: .linearGradient(Gradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: fade / width),
+                                                                  .init(color: .black, location: 1 - fade / width), .init(color: .clear, location: 1)]),
+                                                 startPoint: CGPoint(x: left, y: 0), endPoint: CGPoint(x: left + width, y: 0)))
+            }
+            guard tab else { return }
             for note in Self.notes {
                 let x = edge + 6 + CGFloat(note.x) * (span - 12)
+                if covered(x) { continue }
                 let y = top + CGFloat(note.string) * gap
                 let textSize = layer.resolve(Text("\(note.fret)").font(Theme.font(gap * 1.35, .bold))).measure(in: size)
                 layer.fill(Path(CGRect(x: x - textSize.width / 2 - 1.5, y: y - gap * 0.45, width: textSize.width + 3, height: gap * 0.9)), with: .color(.black))
@@ -532,6 +540,7 @@ private struct TranscribeArt: View {
         if dark { halos.blendMode = .plusLighter }
         for (index, note) in Self.notes.enumerated() {
             let x = edge + 6 + CGFloat(note.x) * (span - 12)
+            if covered(x) { continue }
             let y = tab ? top + CGFloat(note.string) * gap : top + gap * 4 - CGFloat(note.place) * gap / 2
             let reached = self.lit || unknown || (shown != nil && x <= front)
             // Like phosphor on the Mac's notes: a note barely stirs as the front comes close, flashes a little past full
