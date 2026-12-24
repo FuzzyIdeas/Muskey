@@ -378,6 +378,7 @@ struct SyncedFolderRows: View {
         } else {
             lines.append("The songs can't be brought back.")
         }
+        if size.trash > 0 { lines.append("The Trash is emptied too (\(SyncText.size(size.trash))).") }
         if size.recordings > 0 { lines.append("Recordings stay on this \(device).") }
         return lines.joined(separator: " ")
     }

@@ -5,10 +5,12 @@ import Foundation
 /// Recordings folder stays, because its recordings may exist nowhere else.
 enum LibraryDeletion {
     struct Size: Equatable, Sendable {
-        /// The audio files outside Recordings.
+        /// The songs of the library: the audio files outside Recordings and the Trash, without a sync's unfinished copies.
         var songs = 0
-        /// Everything that a delete frees: the files outside Recordings and the Trash.
+        /// The files outside Recordings and the Trash.
         var bytes: Int64 = 0
+        /// The files in the Trash, which a delete frees too.
+        var trash: Int64 = 0
         /// The audio files in Recordings, which stay.
         var recordings = 0
     }
@@ -21,20 +23,19 @@ enum LibraryDeletion {
         let fm = FileManager.default
         for item in (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] {
             let keep = kept.contains(item.lastPathComponent)
+            // The Trash of the Muskey folder is a hidden folder in it, and is measured below.
+            if inside(item, trash) { continue }
             for file in files(in: item) {
                 let audio = Library.audioExtensions.contains(file.url.pathExtension.lowercased())
                 if keep {
                     if audio { size.recordings += 1 }
                 } else {
-                    if audio { size.songs += 1 }
+                    if audio, !file.url.lastPathComponent.hasPrefix(".") { size.songs += 1 }
                     size.bytes += file.bytes
                 }
             }
         }
-        // A Trash outside the Muskey folder isn't in the walk above.
-        if !inside(trash, root) {
-            size.bytes += files(in: trash).reduce(0) { $0 + $1.bytes }
-        }
+        size.trash = files(in: trash).reduce(0) { $0 + $1.bytes }
         return size
     }
 
