@@ -110,11 +110,17 @@ private struct RecordingRow: View {
                                     .fixedSize()
                             }
                         }
-                        Text(RecordingText.details(recording) + (recording.isSession ? " · \(recording.parts) \(recording.parts == 1 ? "part" : "parts")" : ""))
-                            .font(Theme.font(12, .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(Theme.muted.opacity(0.8))
-                            .lineLimit(1)
+                        // Without the parts on a narrow screen.
+                        ViewThatFits(in: .horizontal) {
+                            if recording.isSession {
+                                Text(RecordingText.details(recording) + " · \(recording.parts) \(recording.parts == 1 ? "part" : "parts")")
+                            }
+                            Text(RecordingText.details(recording))
+                        }
+                        .font(Theme.font(12, .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.muted.opacity(0.8))
+                        .lineLimit(1)
                     }
                     Spacer(minLength: 4)
                     Text(RecordingText.date(recording.date))
@@ -130,29 +136,11 @@ private struct RecordingRow: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(open ? .isSelected : [])
             .accessibilityIdentifier("rec-row-\(index + 1)")
-            if recording.isSession || nextShown {
-                VStack(spacing: 6) {
-                    if recording.isSession {
-                        HStack(spacing: 6) {
-                            action(sessionTitle, symbol: sessionSymbol, id: "rec-review-\(index + 1)") { state.review(recording) }
-                            if recording.reviewed, state.model.library.sessions.contains(recording.id) {
-                                action("Open in library", symbol: "square.stack", id: "rec-album-\(index + 1)") {
-                                    Haptics.tap()
-                                    state.showAlbum(of: recording.id, named: recording.name)
-                                }
-                            }
-                        }
-                    }
-                    if nextShown {
-                        // Without their symbols on a narrow screen.
-                        ViewThatFits(in: .horizontal) {
-                            nextActions(symbols: true)
-                            nextActions(symbols: false)
-                        }
-                        .transition(.opacity)
-                    }
-                }
-                .padding([.horizontal, .bottom], 10)
+            let actions = self.actions
+            if !actions.isEmpty {
+                RecordingActions(actions: actions)
+                    .padding([.horizontal, .bottom], 10)
+                    .transition(.opacity)
             }
         }
         .background(Theme.fill, in: container)
@@ -194,19 +182,102 @@ private struct RecordingRow: View {
     private var sessionTitle: String { recording.reviewed ? "Edit recording" : "Review" }
     private var sessionSymbol: String { recording.reviewed ? "waveform" : "text.alignleft" }
 
-    private func nextActions(symbols: Bool) -> some View {
-        HStack(spacing: 6) {
-            action("Transcribe notes", symbol: symbols ? "music.note" : nil, id: "rec-after-notes") { state.play(recording, then: .notes) }
-            action("Stems", symbol: symbols ? "square.3.layers.3d" : nil, id: "rec-after-stems") { state.play(recording, then: .stems) }
-            action("Share", symbol: symbols ? "square.and.arrow.up" : nil, id: "rec-after-share") { state.share(recording) }
+    private var actions: [RecordingAction] {
+        var actions: [RecordingAction] = []
+        if recording.isSession {
+            actions.append(RecordingAction(id: "rec-review-\(index + 1)", title: sessionTitle, symbol: sessionSymbol) { state.review(recording) })
+            if recording.reviewed, state.model.library.sessions.contains(recording.id) {
+                actions.append(RecordingAction(id: "rec-album-\(index + 1)", title: "Open in library", lines: "Open in\nlibrary", symbol: "square.stack") {
+                    Haptics.tap()
+                    state.showAlbum(of: recording.id, named: recording.name)
+                })
+            }
         }
+        if nextShown {
+            actions.append(RecordingAction(id: "rec-after-notes", title: "Transcribe notes", symbol: "music.note") { state.play(recording, then: .notes) })
+            actions.append(RecordingAction(id: "rec-after-stems", title: "Stems", symbol: "square.3.layers.3d") { state.play(recording, then: .stems) })
+            actions.append(RecordingAction(id: "rec-after-share", title: "Share", symbol: "square.and.arrow.up") { state.share(recording) })
+        }
+        return actions
+    }
+}
+
+/// A button under a recording. `lines` breaks its title for a square, where one word goes on each line otherwise.
+private struct RecordingAction: Identifiable {
+    let id: String
+    let title: String
+    var lines: String?
+    let symbol: String
+    let perform: () -> Void
+
+    var squareTitle: String { lines ?? title.replacingOccurrences(of: " ", with: "\n") }
+}
+
+/// The buttons under a recording, across its whole width: one or two as capsules, and more in one row of tiles with the
+/// symbol over the label. The tiles are as tall as each of five is wide, so five of them are squares.
+private struct RecordingActions: View {
+    let actions: [RecordingAction]
+    /// An iPhone's width, until the row is measured.
+    @State private var width: CGFloat = 330
+
+    private static let spacing: CGFloat = 6
+    private static let tallest: CGFloat = 76
+
+    var body: some View {
+        HStack(spacing: Self.spacing) {
+            if actions.count < 3 {
+                ForEach(actions) { action in
+                    SongsCapsuleButton(title: action.title, systemImage: action.symbol, tint: Theme.card, height: 32, fill: true, textSize: 13,
+                                       action: action.perform)
+                        .accessibilityIdentifier(action.id)
+                }
+            } else {
+                let side = min(Self.tallest, share(of: 5))
+                let size = textSize
+                ForEach(actions) { tile($0, side: side, textSize: size) }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
-    /// The buttons of a row share its whole width, from the waveform to the date.
-    private func action(_ title: String, symbol: String?, id: String, perform: @escaping () -> Void) -> some View {
-        SongsCapsuleButton(title: title, systemImage: symbol, tint: Theme.card, height: 32, fill: true, textSize: 13,
-                           action: perform)
-            .accessibilityIdentifier(id)
+    private func tile(_ action: RecordingAction, side: CGFloat, textSize: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return Button(action: action.perform) {
+            VStack(spacing: 3) {
+                Image(systemName: action.symbol)
+                    .font(.system(size: side * 0.26, weight: .semibold))
+                    .frame(height: side * 0.32)
+                // Two lines are kept for every label, so the symbols stand on one line.
+                Text(action.squareTitle)
+                    .font(Theme.font(textSize, .bold))
+                    .multilineTextAlignment(.center)
+                    .fixedSize()
+                    .frame(height: textSize * 2.45)
+            }
+            .foregroundStyle(Theme.ink)
+            .frame(maxWidth: .infinity)
+            .frame(height: side)
+            .background(Theme.card, in: shape)
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(action.title)
+        .accessibilityIdentifier(action.id)
+    }
+
+    private func share(of count: Int) -> CGFloat {
+        max(0, (width - Self.spacing * CGFloat(count - 1)) / CGFloat(count))
+    }
+
+    /// One size for all the labels: the largest up to 12.5 points at which the longest line fits in its tile.
+    private var textSize: CGFloat {
+        let base = UIFont.systemFont(ofSize: 10, weight: .bold)
+        let font = base.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: 10) } ?? base
+        let longest = actions.flatMap { $0.squareTitle.split(separator: "\n") }
+            .map { (String($0) as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        guard longest > 0 else { return 12.5 }
+        return min(12.5, (share(of: actions.count) - 7) / longest * 10)
     }
 }
 
