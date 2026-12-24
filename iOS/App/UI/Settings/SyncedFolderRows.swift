@@ -258,7 +258,7 @@ struct SyncedFolderRows: View {
         if !sizeFailed {
             LabeledContent("Size of the library") {
                 if let folderBytes {
-                    Pill(text: SyncText.size(folderBytes))
+                    Pill(text: SyncText.size(folderBytes), shrinks: true)
                 } else {
                     Pill(text: "00.0 GB", textColor: .clear)
                         .overlay { ProgressView().controlSize(.mini) }
@@ -270,7 +270,7 @@ struct SyncedFolderRows: View {
         }
         if let free {
             LabeledContent("Free storage on this device") {
-                Pill(text: SyncText.size(free))
+                Pill(text: SyncText.size(free), shrinks: true)
             }
             .accessibilityIdentifier("synced-free")
             .listRowBackground(Theme.card)
@@ -302,17 +302,13 @@ struct SyncedFolderRows: View {
     /// that is free from then on.
     @ViewBuilder private func libraryRows(freeShows: Bool) -> some View {
         if let library, library.songs > 0 || library.bytes > 50_000_000 || deleting {
-            // The name, the size and the trash on one line while they fit, as on a 6.1-inch iPhone with a library of
-            // four-digit songs, or else the size and the trash under the name.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 0) {
-                    Text("Library on this \(device)")
-                        .lineLimit(1)
-                        .fixedSize()
-                    Spacer(minLength: 4)
-                    librarySize(library)
-                }
-                LabeledContent("Library on this \(device)") { librarySize(library) }
+            // One line on every screen: the text of the size gets smaller where it doesn't fit.
+            HStack(spacing: 0) {
+                Text("Library on this \(device)")
+                    .lineLimit(1)
+                    .fixedSize()
+                Spacer(minLength: 6)
+                librarySize(library)
             }
             .listRowBackground(Theme.card)
             .alert("Delete the library from this \(device)?", isPresented: $askingDelete) {
@@ -322,7 +318,7 @@ struct SyncedFolderRows: View {
                 Text(deleteMessage(library))
             }
             if let free, !freeShows {
-                LabeledContent("Free storage on this device") { Pill(text: SyncText.size(free)) }
+                LabeledContent("Free storage on this device") { Pill(text: SyncText.size(free), shrinks: true) }
                     .listRowBackground(Theme.card)
             }
         } else if deleted {
@@ -331,7 +327,7 @@ struct SyncedFolderRows: View {
             }
             .listRowBackground(Theme.card)
             if let free, !freeShows {
-                LabeledContent("Free storage on this device") { Pill(text: SyncText.size(free)) }
+                LabeledContent("Free storage on this device") { Pill(text: SyncText.size(free), shrinks: true) }
                     .accessibilityIdentifier("library-free")
                     .listRowBackground(Theme.card)
             }
@@ -342,7 +338,7 @@ struct SyncedFolderRows: View {
     /// as the pill so that the row fits on one line.
     private func librarySize(_ library: LibraryDeletion.Size) -> some View {
         HStack(spacing: 6) {
-            Pill(text: "\(spacedCount(library.songs)) \(library.songs == 1 ? "song" : "songs") · \(SyncText.size(library.bytes))")
+            Pill(text: "\(spacedCount(library.songs)) \(library.songs == 1 ? "song" : "songs") · \(SyncText.size(library.bytes))", shrinks: true)
             if deleting {
                 ProgressView()
                     .controlSize(.mini)

@@ -260,18 +260,11 @@ struct SettingsSheet: View {
             }
             Button { pairing = true } label: {
                 let another = model.mac?.macs.isEmpty == false
-                Label {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(another ? "Pair another Mac" : "Pair a Mac")
-                        // What a second Mac adds: the iPhone lists one Mac's library at a time.
-                        if another {
-                            Text("Allows you to switch between music libraries of each Mac")
-                                .themeFont(13)
-                                .foregroundStyle(Theme.muted)
-                        }
-                    }
-                } icon: {
+                // The plus and the title line up with the symbols and the names of the Macs above.
+                HStack(spacing: 10) {
                     Image(systemName: "plus")
+                        .frame(width: SettingsMacSymbol.side)
+                    Text(another ? "Pair another Mac" : "Pair a Mac")
                 }
                 .themeFont(16, .semibold)
                 .foregroundStyle(Theme.honeyText)
@@ -813,7 +806,23 @@ private struct SettingsModelRow: View {
     }
 }
 
-/// A paired Mac in Settings: its name, a checkmark on the current one, its status as coloured text and, at the end, the
+/// The symbol before the name of a Mac or an Apple TV in Settings, on a tinted tile for the Mac whose songs are listed.
+struct SettingsMacSymbol: View {
+    static let side: CGFloat = 30
+    let name: String
+    var selected = false
+
+    var body: some View {
+        Image(systemName: name)
+            .symbolFont(15, .medium)
+            .foregroundStyle(selected ? Theme.honeyText : Theme.muted.opacity(0.8))
+            .frame(width: Self.side, height: Self.side)
+            .background(selected ? Theme.honeyTint : .clear, in: .rect(cornerRadius: 9, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+/// A paired Mac in Settings: its symbol, on a tile for the current one, its name, its status as coloured text and, at the end, the
 /// one button that acts on it: Retry for a Mac that doesn't answer, Scan for a refused key, and Sync on the Mac that
 /// holds the synced folder.
 private struct SettingsMacRow: View {
@@ -852,11 +861,7 @@ private struct SettingsMacRow: View {
         HStack(spacing: 10) {
             Button(action: select) {
                 HStack(spacing: 10) {
-                    Image(systemName: (kind ?? .desktop).symbol)
-                        .symbolFont(15, .medium)
-                        .foregroundStyle(Theme.muted.opacity(0.8))
-                        .frame(width: 24)
-                        .accessibilityHidden(true)
+                    SettingsMacSymbol(name: (kind ?? .desktop).symbol, selected: current)
                     if stacked {
                         VStack(alignment: .leading, spacing: 3) {
                             name
@@ -865,7 +870,7 @@ private struct SettingsMacRow: View {
                         Spacer(minLength: 6)
                     } else {
                         name
-                        Spacer(minLength: 6)
+                        Spacer(minLength: 0)
                         statusText
                     }
                 }
@@ -894,18 +899,10 @@ private struct SettingsMacRow: View {
     }
 
     private var name: some View {
-        HStack(spacing: 10) {
-            Text(info.name)
-                .themeFont(16, .semibold)
-                .foregroundStyle(Theme.ink)
-                .lineLimit(1)
-            if current {
-                Image(systemName: "checkmark")
-                    .symbolFont(13, .bold)
-                    .foregroundStyle(Theme.honeyText)
-                    .accessibilityHidden(true)
-            }
-        }
+        Text(info.name)
+            .themeFont(16, .semibold)
+            .foregroundStyle(Theme.ink)
+            .lineLimit(1)
     }
 
     /// The status keeps its width and the name is cut short instead.

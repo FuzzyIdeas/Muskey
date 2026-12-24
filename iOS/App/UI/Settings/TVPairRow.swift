@@ -26,11 +26,7 @@ struct TVPairRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Image(systemName: "appletv")
-                    .symbolFont(15, .medium)
-                    .foregroundStyle(Theme.muted.opacity(0.8))
-                    .frame(width: 24)
-                    .accessibilityHidden(true)
+                SettingsMacSymbol(name: "appletv")
                 Text(tv.name)
                     .themeFont(16, .semibold)
                     .foregroundStyle(Theme.ink)

@@ -1357,9 +1357,12 @@ final class SongsPageTests: SongsFaceTestCase {
         launch("library", ["--synced-folder", "--seed-library"])
         openSettings()
         let delete = app.buttons["library-delete"]
-        // The row shows once the folder is measured, at the bottom of the card.
-        XCTAssertTrue(delete.waitForExistence(timeout: 5))
-        if !delete.isHittable { app.swipeUp() }
+        // The row shows once the folder is measured, at the bottom of the card. On a small screen the list makes it only
+        // when it is scrolled there, in steps that don't pass it.
+        for _ in 0 ..< 6 where !delete.waitForExistence(timeout: 3) || !delete.isHittable {
+            let middle = app.collectionViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+            middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: -160)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
         XCTAssertTrue(delete.appears(within: 3))
         shot("settings-library-row")
         delete.tap()
@@ -2577,8 +2580,7 @@ final class SongsSettingsTests: SongsFaceTestCase {
         // Two Macs are paired already.
         let pairButton = app.buttons["settings-pair"]
         XCTAssertTrue(pairButton.appears(within: 3))
-        XCTAssertTrue(pairButton.label.hasPrefix("Pair another Mac"), pairButton.label)
-        XCTAssertTrue(pairButton.label.contains("Allows you to switch between music libraries of each Mac"), pairButton.label)
+        XCTAssertEqual(pairButton.label, "Pair another Mac")
         shot("settings-pair-another")
         pairButton.tap()
         XCTAssertTrue(app.navigationBars["Pair a Mac"].appears(within: 4))
