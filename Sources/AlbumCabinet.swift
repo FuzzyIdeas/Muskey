@@ -2154,11 +2154,11 @@ struct AlbumCabinetView<Recents: View>: View {
     }
 
     private var header: some View {
-        // Five tabs, the controls of the view and the buttons of the library window don't all fit at their full width,
-        // so the tabs and the order button get narrower before anything overflows.
+        // The tabs, the controls of the view and the buttons of the library window don't all fit at their full width,
+        // so the tabs and the order button get narrower before anything overflows. With Hidden as a sixth tab, the row
+        // also needs the space of the keycaps: those of the layout and the order go first, and those of the tabs last.
         ViewThatFits(in: .horizontal) {
-            headerRow(compact: false)
-            headerRow(compact: true)
+            ForEach(HeaderFit.allCases, id: \.self) { headerRow($0) }
         }
         // Level with the HUD's ✕ in the top left corner, which closes the HUD, or after the traffic lights of the window.
         .padding(.leading, window == nil ? AlbumsGlass.closeInset : AlbumsGlass.trafficLightsInset)
@@ -2177,18 +2177,34 @@ struct AlbumCabinetView<Recents: View>: View {
         }
     }
 
-    private func headerRow(compact: Bool) -> some View {
+    /// How much of the title row shows, from all of it to the least.
+    private enum HeaderFit: Int, CaseIterable, Comparable {
+        case full, compact, tight, bare
+
+        static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
+
+        /// The space on each side of a tab's name.
+        var tabPadding: CGFloat {
+            switch self {
+            case .full: 10
+            case .compact: 7
+            case .tight, .bare: 5
+            }
+        }
+    }
+
+    private func headerRow(_ fit: HeaderFit) -> some View {
         HStack(alignment: .center, spacing: 8) {
-            tabs(compact: compact)
+            tabs(fit)
             Spacer(minLength: 0)
             if model.view == .albums || model.view == .artists, model.status == .ready {
-                layoutSwitch
-                order(compact: compact)
+                layoutSwitch(fit)
+                order(fit)
             }
             // Hidden albums are newest first, so they have no order.
-            if model.view == .hidden, !model.hiddenAlbums.isEmpty { layoutSwitch }
+            if model.view == .hidden, !model.hiddenAlbums.isEmpty { layoutSwitch(fit) }
             // Recordings are always newest first, so they have no order.
-            if model.view == .recordings, !model.recordings.isEmpty { layoutSwitch }
+            if model.view == .recordings, !model.recordings.isEmpty { layoutSwitch(fit) }
             if model.view == .downloads, downloads.count > 1 {
                 Button { downloads.keepAll() } label: {
                     Text("Keep All")
@@ -2237,16 +2253,16 @@ struct AlbumCabinetView<Recents: View>: View {
         }
     }
 
-    /// Albums, Artists, Recents, Downloads, Recordings and Hidden, with the one that shows filled in. Compact, they keep
-    /// less space around their names.
-    private func tabs(compact: Bool) -> some View {
+    /// Albums, Artists, Recents, Downloads, Recordings and Hidden, with the one that shows filled in. In a narrower
+    /// fit they keep less space around their names, and the narrowest leaves their keys to the tooltips.
+    private func tabs(_ fit: HeaderFit) -> some View {
         HStack(spacing: 2) {
             ForEach(model.tabs) { view in
                 let on = model.view == view
                 Button { model.view = view } label: {
                     HStack(spacing: 5) {
                         Text(view.title)
-                        controlKey(view.key)
+                        if fit < .bare { controlKey(view.key) }
                         // The downloads that wait, as the mockup's tab shows them.
                         if view == .downloads, downloads.count > 0 {
                             Text("\(downloads.count)")
@@ -2260,7 +2276,7 @@ struct AlbumCabinetView<Recents: View>: View {
                     }
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
                         .foregroundStyle(on ? palette.ink : palette.muted)
-                        .padding(.horizontal, compact ? 7 : 10)
+                        .padding(.horizontal, fit.tabPadding)
                         .frame(height: 22)
                         .background(Capsule().fill(palette.ink.opacity(on ? 0.12 : 0)))
                         .contentShape(Capsule())
@@ -2277,7 +2293,7 @@ struct AlbumCabinetView<Recents: View>: View {
     }
 
     /// Riffle and Grid, with the one that shows filled in.
-    private var layoutSwitch: some View {
+    private func layoutSwitch(_ fit: HeaderFit) -> some View {
         HStack(spacing: 2) {
             ForEach(LibraryLayout.allCases) { layout in
                 let on = model.layout == layout
@@ -2295,7 +2311,7 @@ struct AlbumCabinetView<Recents: View>: View {
                 .accessibilityLabel(layout.title(in: model.view))
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
-            controlKey("S").padding(.horizontal, 5)
+            if fit < .tight { controlKey("S").padding(.horizontal, 5) }
         }
         .padding(2)
         .background(Capsule().strokeBorder(palette.ink.opacity(0.22), lineWidth: 1))
@@ -2308,14 +2324,14 @@ struct AlbumCabinetView<Recents: View>: View {
 
     /// The order of the riffle, which opens a menu of the orders under it. Compact, it leaves the name of the order to
     /// its menu and its tooltip.
-    private func order(compact: Bool) -> some View {
+    private func order(_ fit: HeaderFit) -> some View {
         let title = model.view == .artists ? model.artistOrder.title : model.order.title
         return Button { model.orderMenu(under: orderFrame) } label: {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.up.arrow.down").font(.system(size: 9, weight: .bold))
-                if !compact { Text(title).font(.system(size: 11, weight: .semibold, design: .rounded)) }
+                if fit == .full { Text(title).font(.system(size: 11, weight: .semibold, design: .rounded)) }
                 Image(systemName: "chevron.down").font(.system(size: 7, weight: .heavy)).foregroundStyle(palette.muted)
-                controlKey("O").padding(.leading, 2)
+                if fit < .tight { controlKey("O").padding(.leading, 2) }
             }
             .foregroundStyle(palette.ink)
             .padding(.horizontal, 9)
@@ -2326,7 +2342,7 @@ struct AlbumCabinetView<Recents: View>: View {
         }
         .buttonStyle(.plain)
         .focusable(false)
-        .help("\(model.view == .artists ? "Order of the artists" : "Order of the albums")\(compact ? ": \(title)" : "") (O)")
+        .help("\(model.view == .artists ? "Order of the artists" : "Order of the albums")\(fit == .full ? "" : ": \(title)") (O)")
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
             orderFrame = $0
             model.orderFrame = $0

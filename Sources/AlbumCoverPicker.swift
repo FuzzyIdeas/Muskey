@@ -43,7 +43,10 @@ struct AlbumCoverPicker: View {
             }
             .frame(width: layout.size.width, height: layout.size.height)
             .clipped()
-            button.frame(height: Self.footer, alignment: .top)
+            // Under the middle of the front sleeve, like its caption. The record that peeks out moves the sleeve to the left.
+            button
+                .offset(x: layout.front.midX - Self.width / 2)
+                .frame(height: Self.footer, alignment: .top)
         }
         .frame(width: Self.width)
         .onDisappear { flow.stop() }
