@@ -136,7 +136,9 @@ final class NotesScreenTests: XCTestCase {
         XCTAssertTrue(element("notesPlay").appears(within: 4))
         waitFor { self.app.windows.firstMatch.frame.width > self.app.windows.firstMatch.frame.height }
         XCTAssertTrue(element("notesClose").takesTouch)
-        element("notesClose").tap()
+        // By its place: XCUITest's own tap on the element misses it on a screen that turned.
+        let frame = element("notesClose").frame
+        app.windows.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
         // The record comes back upright, since the player face only turns sideways for the notes.
         XCTAssertTrue(element("record").appears(within: 4))
         waitFor { self.app.windows.firstMatch.frame.width < self.app.windows.firstMatch.frame.height }

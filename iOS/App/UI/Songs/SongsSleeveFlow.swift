@@ -273,7 +273,7 @@ struct SongsSleeveFlow: View {
                                 .allowsHitTesting(false)
                         }
                 } else {
-                    layers.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    layers.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
                 }
             }
             .modifier(SleeveFlowVoiceOver(front: front, value: boxInFront ? box?.voiceValue ?? "" : front.map(value) ?? "", flow: flow, state: state,
@@ -284,7 +284,9 @@ struct SongsSleeveFlow: View {
                 SleeveFlowBack(album: albums[flipped], index: flipped, flow: flow, layout: layout, state: state)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // The minimum keeps the sleeves, laid out for the size measured last, from holding the flow at that size: after a
+        // turn of the screen it stayed as wide or as tall as before, and the covers were far too large.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .contentShape(Rectangle())
         .gesture(SleeveFlowGesture(layout: layout, flow: flow, reduceMotion: reduceMotion,
                                    enabled: { rail != nil || (!state.controlsOpen && !state.searching) },

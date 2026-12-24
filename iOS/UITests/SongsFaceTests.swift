@@ -502,6 +502,42 @@ final class SongsSleeveFlowTests: SongsFaceTestCase {
     }
     #endif
 
+    /// The notes turn sideways while the songs lie behind them. The sleeves then fit the screen, sideways and upright again.
+    func testSleevesFitTheScreenAfterTheNotesTurnedSideways() {
+        app = XCUIApplication.mock(["--scenario=playing", "--paused", "--notes=guitar", "--notes-view=tab", "--albums=40", "--album-order=random"])
+        app.launch()
+        let window = app.windows.firstMatch
+        func turned(_ sideways: Bool) -> Bool {
+            let done = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in (window.frame.width > window.frame.height) == sideways }, object: nil)
+            return XCTWaiter.wait(for: [done], timeout: 5) == .completed
+        }
+        func fits(_ when: String) {
+            XCTAssertTrue(poll(3) { abs(self.sleeveFlow.frame.width - window.frame.width) < 1 && abs(self.sleeveFlow.frame.height - window.frame.height) < 1 },
+                          "\(when): the flow is \(sleeveFlow.frame) in a window of \(window.frame)")
+            shot("sleeves-\(when)")
+        }
+        let close = app.descendants(matching: .any)["notesClose"].firstMatch
+        XCTAssertTrue(app.descendants(matching: .any)["notesPage"].firstMatch.appears(within: 8))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(turned(true))
+        XCTAssertTrue(close.appears(within: 4))
+        // By its place: XCUITest's own tap on the element misses it on a screen that turned.
+        window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: close.frame.midX, dy: close.frame.midY)).tap()
+        XCTAssertTrue(turned(false))
+        let songs = app.descendants(matching: .any)["songsButton"].firstMatch
+        XCTAssertTrue(songs.appears(within: 5))
+        songs.tap()
+        XCTAssertTrue(sleeveFlow.appears(within: 4))
+        // Still held sideways, the songs face turns the screen again.
+        XCTAssertTrue(turned(true))
+        waitForProbe("flow=row", timeout: 5)
+        fits("sideways")
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(turned(false))
+        waitForProbe("flow=column", timeout: 5)
+        fits("upright")
+    }
+
     /// The songs face turns to landscape, where Smart and Random stand the sleeves in a row with the title under the
     /// front cover. The player stays upright, and a page turn to it stands the screen up again.
     func testRiffleTurnsToLandscapeAndThePlayerStaysUpright() {
