@@ -839,6 +839,18 @@ final class RecordingListTests: RecordingTestCase {
         wait(for: "Hallway chords", in: "rec-row-2")
     }
 
+    func testShareOverARowDoesNotOpenIt() {
+        launch(["--studio=session-reviewed", "--recording-list"])
+        let share = app.buttons["rec-after-share"]
+        XCTAssertTrue(share.appears(within: 5))
+        XCTAssertTrue(share.isHittable)
+        XCTAssertEqual(app.buttons["rec-after-stems"].label, "Separate instruments")
+        share.tap()
+        pause(1.5)
+        XCTAssertFalse(app.buttons["session-close"].exists, "the share button opened the recording")
+        shot("list-shared")
+    }
+
     func testRowSwipeDeletesWithUndo() {
         launch(["--recording-list"])
         let row = element("rec-row-2")

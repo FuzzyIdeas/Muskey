@@ -3,7 +3,7 @@ import SwiftUI
 /// The back of the field: the saved recordings and the drafts, newest first, each in its own container. A tap opens one
 /// in the session view, which closes back onto the list; a swipe left deletes it with Undo, a swipe right shares it; a long press has the rest. Under a long
 /// recording: Review, which opens it in the session view, or Edit recording and Open in library once it is saved. Under
-/// the open recording, once it is saved: Transcribe notes, Stems and Share. A pull down past the top turns the field back.
+/// the open recording, once it is saved: Transcribe notes, Separate instruments and Share. A pull down past the top turns the field back.
 struct RecordingsList: View {
     let state: RecordingScreenState
 
@@ -84,7 +84,7 @@ private struct RecordingRow: View {
     let open: Bool
 
     private var saved: Bool { recording.file != nil }
-    /// Transcribe notes, Stems and Share, under the open recording.
+    /// Transcribe notes, Separate instruments and Share, under the open recording.
     private var nextShown: Bool { open && saved && !recording.unsaved }
     private var container: RoundedRectangle { RoundedRectangle(cornerRadius: 16, style: .continuous) }
 
@@ -123,10 +123,14 @@ private struct RecordingRow: View {
                         .lineLimit(1)
                     }
                     Spacer(minLength: 4)
-                    Text(RecordingText.date(recording.date))
-                        .font(Theme.font(12, .semibold))
-                        .foregroundStyle(Theme.muted.opacity(0.75))
-                        .fixedSize()
+                    VStack(alignment: .trailing, spacing: 3) {
+                        // The room of the share button, which lies over this one.
+                        if nextShown { Color.clear.frame(width: Self.shareSize, height: Self.shareSize) }
+                        Text(RecordingText.date(recording.date))
+                            .font(Theme.font(12, .semibold))
+                            .foregroundStyle(Theme.muted.opacity(0.75))
+                            .fixedSize()
+                    }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
@@ -136,6 +140,9 @@ private struct RecordingRow: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(open ? .isSelected : [])
             .accessibilityIdentifier("rec-row-\(index + 1)")
+            .overlay(alignment: .topTrailing) {
+                if nextShown { shareButton }
+            }
             let actions = self.actions
             if !actions.isEmpty {
                 RecordingActions(actions: actions)
@@ -170,7 +177,7 @@ private struct RecordingRow: View {
                 .disabled(!saved)
             Button { state.play(recording, then: .notes) } label: { Label("Transcribe notes", systemImage: "music.note") }
                 .disabled(!saved)
-            Button { state.play(recording, then: .stems) } label: { Label("Stems", systemImage: "square.3.layers.3d") }
+            Button { state.play(recording, then: .stems) } label: { Label("Separate instruments", systemImage: "square.3.layers.3d") }
                 .disabled(!saved)
             Button { state.share(recording) } label: { Label("Share", systemImage: "square.and.arrow.up") }
                 .disabled(!saved)
@@ -181,6 +188,28 @@ private struct RecordingRow: View {
 
     private var sessionTitle: String { recording.reviewed ? "Edit recording" : "Review" }
     private var sessionSymbol: String { recording.reviewed ? "waveform" : "text.alignleft" }
+
+    private static let shareSize: CGFloat = 32
+
+    /// Share, above the date. A finger can land a little beside the circle.
+    private var shareButton: some View {
+        Button { state.share(recording) } label: {
+            Image(systemName: "square.and.arrow.up")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Theme.ink)
+                .offset(y: -1)
+                .frame(width: Self.shareSize, height: Self.shareSize)
+                .background(Theme.card, in: .circle)
+                .shadow(color: .black.opacity(0.1), radius: 3, y: 1)
+                .padding([.top, .trailing], 10)
+                .padding([.leading, .bottom], 4)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Share")
+        .accessibilityIdentifier("rec-after-share")
+        .transition(.opacity)
+    }
 
     private var actions: [RecordingAction] {
         var actions: [RecordingAction] = []
@@ -195,8 +224,7 @@ private struct RecordingRow: View {
         }
         if nextShown {
             actions.append(RecordingAction(id: "rec-after-notes", title: "Transcribe notes", symbol: "music.note") { state.play(recording, then: .notes) })
-            actions.append(RecordingAction(id: "rec-after-stems", title: "Stems", symbol: "square.3.layers.3d") { state.play(recording, then: .stems) })
-            actions.append(RecordingAction(id: "rec-after-share", title: "Share", symbol: "square.and.arrow.up") { state.share(recording) })
+            actions.append(RecordingAction(id: "rec-after-stems", title: "Separate instruments", symbol: "square.3.layers.3d") { state.play(recording, then: .stems) })
         }
         return actions
     }
@@ -213,26 +241,27 @@ private struct RecordingAction: Identifiable {
     var squareTitle: String { lines ?? title.replacingOccurrences(of: " ", with: "\n") }
 }
 
-/// The buttons under a recording, across its whole width: one or two as capsules, and more in one row of tiles with the
-/// symbol over the label. The tiles are as tall as each of five is wide, so five of them are squares.
+/// The buttons under a recording, across its whole width: one as a capsule, and more in one row of tiles with the symbol
+/// over the label. Three or four tiles are as tall as each of four is wide, so four of them are squares. Two are wide
+/// enough for a label on one line, and lower.
 private struct RecordingActions: View {
     let actions: [RecordingAction]
     /// An iPhone's width, until the row is measured.
     @State private var width: CGFloat = 330
 
     private static let spacing: CGFloat = 6
-    private static let tallest: CGFloat = 76
+    private static let tallest: CGFloat = 80
 
     var body: some View {
         HStack(spacing: Self.spacing) {
-            if actions.count < 3 {
+            if actions.count < 2 {
                 ForEach(actions) { action in
                     SongsCapsuleButton(title: action.title, systemImage: action.symbol, tint: Theme.card, height: 32, fill: true, textSize: 13,
                                        action: action.perform)
                         .accessibilityIdentifier(action.id)
                 }
             } else {
-                let side = min(Self.tallest, share(of: 5))
+                let side = min(Self.tallest, share(of: 4))
                 let size = textSize
                 ForEach(actions) { tile($0, side: side, textSize: size) }
             }
@@ -241,23 +270,25 @@ private struct RecordingActions: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
+    /// Two buttons have room for their labels on one line.
+    private var oneLine: Bool { actions.count == 2 }
+
     private func tile(_ action: RecordingAction, side: CGFloat, textSize: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let height = oneLine ? side * 0.7 : side
         return Button(action: action.perform) {
-            VStack(spacing: 3) {
+            VStack(spacing: 4) {
                 Image(systemName: action.symbol)
-                    .font(.system(size: side * 0.26, weight: .semibold))
-                    .frame(height: side * 0.32)
-                // Two lines are kept for every label, so the symbols stand on one line.
-                Text(action.squareTitle)
+                    .font(.system(size: side * 0.24, weight: .semibold))
+                    .frame(height: side * 0.3)
+                Text(oneLine ? action.title : action.squareTitle)
                     .font(Theme.font(textSize, .bold))
                     .multilineTextAlignment(.center)
                     .fixedSize()
-                    .frame(height: textSize * 2.45)
             }
             .foregroundStyle(Theme.ink)
             .frame(maxWidth: .infinity)
-            .frame(height: side)
+            .frame(height: height)
             .background(Theme.card, in: shape)
             .contentShape(shape)
         }
@@ -274,10 +305,10 @@ private struct RecordingActions: View {
     private var textSize: CGFloat {
         let base = UIFont.systemFont(ofSize: 10, weight: .bold)
         let font = base.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: 10) } ?? base
-        let longest = actions.flatMap { $0.squareTitle.split(separator: "\n") }
+        let longest = actions.flatMap { oneLine ? [Substring($0.title)] : $0.squareTitle.split(separator: "\n") }
             .map { (String($0) as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
         guard longest > 0 else { return 12.5 }
-        return min(12.5, (share(of: actions.count) - 7) / longest * 10)
+        return min(12.5, (share(of: actions.count) - 12) / longest * 10)
     }
 }
 
