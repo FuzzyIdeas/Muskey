@@ -462,8 +462,13 @@ enum LanguageFeature: CaseIterable, Identifiable {
 
     var id: Self { self }
 
+    /// The features that a provider has. Only Gemini paints.
+    static func all(_ provider: LanguageEndpoint.Provider) -> [LanguageFeature] { allCases.filter { $0 != .covers || provider == .gemini } }
+
     /// What the requests carry.
-    static let sent = "Song title · Artist · Video channel · Preset name"
+    static func sent(_ provider: LanguageEndpoint.Provider) -> String {
+        "Song title · Artist · Video channel" + (provider == .gemini ? " · Preset name" : "")
+    }
 
     var name: String {
         switch self {

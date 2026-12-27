@@ -95,6 +95,10 @@ enum TVMockLibrary {
         }
         var list = SongPresetList()
         list.save(SongPreset(id: "mock-preset", name: "Rainy evenings", examples: examples))
+        #if DEBUG
+            // `--preset-art=DIR` shows painted covers.
+            if let painted = PresetArt.testList() { list.merge(painted) }
+        #endif
         library.presets.mock(list, measures: measures)
     }
 

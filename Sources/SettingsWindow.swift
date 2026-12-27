@@ -638,7 +638,7 @@ private struct LanguageModelDetails: View {
             GridRow {
                 Text("Data sent")
                     .foregroundStyle(.secondary)
-                Text(LanguageFeature.sent)
+                Text(LanguageFeature.sent(LanguageSettings.shared.provider))
             }
             GridRow {
                 // The chips' text sits 3 points under their top edge.
@@ -646,7 +646,7 @@ private struct LanguageModelDetails: View {
                     .foregroundStyle(.secondary)
                     .padding(.top, 3)
                 FlowRow(spacing: 5) {
-                    ForEach(LanguageFeature.allCases) { feature in
+                    ForEach(LanguageFeature.all(LanguageSettings.shared.provider)) { feature in
                         HStack(spacing: 4) {
                             Image(systemName: feature.symbol)
                                 .font(.system(size: 10, weight: .medium))

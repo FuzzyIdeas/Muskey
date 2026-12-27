@@ -440,8 +440,8 @@ struct PresetSheetView: View {
     private var painting: some View {
         let running = PresetPainting.shared.running.contains(preset.id)
         return HStack(spacing: 6) {
-            SheetButton(title: running ? "Painting cover" : "New cover", enabled: model.canPaint, palette: palette) { model.paint() }
-            if preset.art != nil, !running { RowButton(symbol: "minus.circle", label: "Remove painted cover", palette: palette) { model.removeArt() } }
+            SheetButton(title: "New cover", enabled: model.canPaint, palette: palette) { model.paint() }
+            if preset.art != nil, !running { RowButton(symbol: "eraser", label: "Remove painted cover", palette: palette) { model.removeArt() } }
             if let failure = PresetPainting.shared.failures[preset.id] { SheetNotice(text: failure, palette: palette) }
         }
     }

@@ -111,7 +111,10 @@ final class PresetPlacesUITests: SongsFaceTestCase {
     func testPaintingAPresetCover() {
         launch("library", ["--mock-presets", "--albums=60", "--album-view=grid", "--slow-paint"] + paintedCovers)
         let tile = app.buttons["preset-tile.Contemplative"]
-        XCTAssertTrue(tile.waitForExistence(timeout: 10))
+        _ = tile.waitForExistence(timeout: 4)
+        // The presets are under the first screen of a small iPhone.
+        for _ in 0 ..< 5 where !tile.exists || !tile.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
         shoot("covers-grid")
         tile.press(forDuration: 0.8)
         let paint = app.buttons["preset-new-cover"], remove = app.buttons["preset-remove-cover"]
@@ -119,8 +122,7 @@ final class PresetPlacesUITests: SongsFaceTestCase {
         if remove.exists { remove.tap() }
         shoot("cover-before")
         paint.tap()
-        XCTAssertTrue(app.buttons["Painting cover"].waitForExistence(timeout: 2))
-        XCTAssertFalse(paint.isEnabled)
+        XCTAssertTrue(paint.wait(for: \.isEnabled, toEqual: false, timeout: 2))
         shoot("cover-painting")
         XCTAssertTrue(remove.waitForExistence(timeout: 10))
         usleep(500_000)

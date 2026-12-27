@@ -1088,7 +1088,7 @@ private struct SettingsMacRow: View {
             Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 8) {
                 GridRow {
                     label("Data sent")
-                    Text(LanguageFeature.sent)
+                    Text(LanguageFeature.sent(LanguageSettings.shared.provider))
                         .themeFont(13)
                         .foregroundStyle(Theme.ink.opacity(0.85))
                         .fixedSize(horizontal: false, vertical: true)
@@ -1098,7 +1098,7 @@ private struct SettingsMacRow: View {
                     label("Features")
                         .padding(.top, 4)
                     FlowRow(spacing: 6) {
-                        ForEach(LanguageFeature.allCases) { feature in
+                        ForEach(LanguageFeature.all(LanguageSettings.shared.provider)) { feature in
                             HStack(spacing: 5) {
                                 Image(systemName: feature.symbol)
                                     .symbolFont(11, .medium)

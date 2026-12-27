@@ -117,22 +117,23 @@ struct PresetScreen: View {
         let running = PresetPainting.shared.running.contains(preset.id), failure = PresetPainting.shared.failures[preset.id]
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
-                SongsCapsuleButton(title: running ? "Painting cover" : "New cover", systemImage: "paintbrush.fill", height: 34) {
+                SongsCapsuleButton(title: "New cover", systemImage: "paintbrush.fill", height: 34) {
                     Haptics.tap()
                     var draft = preset
                     draft.name = name
                     model.paintCover(draft) { art in withAnimation(.easeOut(duration: 0.3)) { preset.art = art } }
                 }
                 .disabled(running || name.isEmpty)
+                .accessibilityValue(running ? "Painting" : "")
                 .accessibilityIdentifier("preset-new-cover")
                 if preset.art != nil, !running {
                     Button {
                         Haptics.tap()
                         withAnimation(.easeOut(duration: 0.3)) { preset.art = nil }
                     } label: {
-                        Image(systemName: "minus.circle")
-                            .font(.system(size: 20, weight: .medium))
-                            .foregroundStyle(Theme.muted.opacity(0.7))
+                        Image(systemName: "eraser")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(Theme.muted)
                             .frame(width: 40, height: 34)
                             .contentShape(Rectangle())
                     }
