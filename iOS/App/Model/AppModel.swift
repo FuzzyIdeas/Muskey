@@ -1541,8 +1541,8 @@ final class Player {
         if target == .queue {
             let ids = library.queueIDs
             let rest = ids.filter { $0 != song.id }
-            let items = rest.compactMap { library.song(id: $0) }.map(shuffleItem)
-            let order = SmartShuffle.order(items, recent: library.recentIDs)
+            let items = [shuffleItem(song)] + rest.compactMap { library.song(id: $0) }.map(shuffleItem)
+            let order = Array(SmartShuffle.order(items, first: song.id, recent: library.recentIDs).dropFirst())
             library.queueIDs = (ids.contains(song.id) ? [song.id] : []) + order + rest.filter { !order.contains($0) }
             updateUpcoming(now: true)
             return true
@@ -1550,7 +1550,7 @@ final class Player {
         // A preset makes a new queue, which starts after the song that plays.
         if case let .preset(id) = target {
             guard let model, let preset = model.presets[id] else { return false }
-            let queue = model.newQueue(of: preset).map(\.id).filter { $0 != song.id }
+            let queue = model.newQueue(of: preset, after: song).map(\.id)
             guard !queue.isEmpty else { return false }
             presetSongs = [song.id] + queue
             updateUpcoming(now: true)

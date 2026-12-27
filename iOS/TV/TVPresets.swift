@@ -158,23 +158,23 @@ extension TVLibrary {
     /// The songs that the presets pick from.
     var presetSongs: [Song] { albums.dropLast(hiddenCount).filter { !$0.session }.flatMap(\.songs) }
 
-    /// A new queue of songs that match the preset, in the order of the smart shuffle. Different every time.
-    func newQueue(of preset: SongPreset) -> [Song] {
+    /// A new queue of songs that match the preset, where each song leads into the next one. Different every time. It follows
+    /// the song `after`, when one plays.
+    func newQueue(of preset: SongPreset, after: Song? = nil) -> [Song] {
         guard let sounds = presets.sounds, sounds.count >= PresetMixer.fewest else { return [] }
         let songs = Dictionary(presetSongs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let matches = PresetMixer.matches(preset, in: sounds) { songs[$0] != nil }
         var random = SystemRandomNumberGenerator()
-        let drawn = PresetMixer.draw(matches, names: { id in songs[id].map { PresetMixer.Names(artist: $0.artist, title: $0.title) } },
-                                     seldom: Set(presets.lastQueue[preset.id] ?? []), using: &random)
-        presets.lastQueue[preset.id] = drawn
-        return SmartShuffle.order(drawn.compactMap { songs[$0] }.map(shuffleItem), recent: []).compactMap { songs[$0] }
+        let queue = PresetMixer.queue(of: matches, song: { id in songs[id].map { (self.shuffleItem($0), $0.title) } },
+                                      seldom: Set(presets.lastQueue[preset.id] ?? []), after: after.map(shuffleItem), using: &random)
+        presets.lastQueue[preset.id] = queue
+        return queue.compactMap { songs[$0] }
     }
 
     /// What the smart shuffle orders a song by, with how it sounds.
     func shuffleItem(_ song: Song) -> SmartShuffle.Item {
         var item = song.shuffleItem
-        item.direction = presets.sounds?.direction(of: song.id)
-        item.energy = presets.sounds?.place(.energy, of: song.id)
+        item.sound = presets.sounds?.heard(song.id)
         return item
     }
 

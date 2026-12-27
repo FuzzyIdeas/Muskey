@@ -769,7 +769,7 @@ final class TVPlayer {
         }
         let current = queue[queueIndex]
         if let library, let preset = queuePresetID.flatMap({ library.presets.list[$0] }), preset.removed != true {
-            let songs = library.newQueue(of: preset).filter { $0.id != current.id }
+            let songs = library.newQueue(of: preset, after: current)
             if !songs.isEmpty {
                 queue = [current] + songs
                 queueInOrder = queue
@@ -780,8 +780,8 @@ final class TVPlayer {
         }
         let others = queue.indices.filter { $0 != queueIndex }.map { queue[$0] }
         var byID = Dictionary(others.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let items = others.map { library?.shuffleItem($0) ?? $0.shuffleItem }
-        var shuffled = SmartShuffle.order(items).compactMap { byID.removeValue(forKey: $0) }
+        let items = ([current] + others).map { library?.shuffleItem($0) ?? $0.shuffleItem }
+        var shuffled = SmartShuffle.order(items, first: current.id).compactMap { byID.removeValue(forKey: $0) }
         shuffled += others.filter { byID[$0.id] != nil }
         queue = [current] + shuffled
         queueShuffled = true

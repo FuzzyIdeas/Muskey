@@ -387,27 +387,26 @@ final class LibraryPresets: ObservableObject {
 
     // MARK: Playing
 
-    /// A new queue of the preset, as the paths of its songs.
-    func queue(of preset: SongPreset, recent: [String]) -> [String] {
+    /// A new queue of the preset, as the paths of its songs. It follows the song at the path `after`, when one plays.
+    func queue(of preset: SongPreset, recent: [String], after: String? = nil) -> [String] {
         guard let library, ready else { return [] }
         let matches = PresetMixer.matches(preset, in: library) { FileManager.default.isReadableFile(atPath: $0) }
         var random = SystemRandomNumberGenerator()
-        let drawn = PresetMixer.draw(matches, names: { id in self.songs[id].map { PresetMixer.Names(artist: $0.artist, title: $0.title) } },
-                                     seldom: Set(last[preset.id] ?? []).union(recent.prefix(PresetMixer.length)), using: &random)
-        last[preset.id] = drawn
-        return SmartShuffle.order(drawn.compactMap(item), recent: [])
+        let queue = PresetMixer.queue(of: matches, song: { path in self.item(path).map { ($0, self.songs[path]?.title ?? "") } },
+                                      seldom: Set(last[preset.id] ?? []).union(recent.prefix(PresetMixer.length)), after: after.flatMap(item), using: &random)
+        last[preset.id] = queue
+        return queue
     }
 
     /// What the smart shuffle orders a song by, from its measures.
     func item(_ path: String) -> SmartShuffle.Item? {
         guard let song = songs[path] else { return nil }
-        var direction = library?.direction(of: path), energy = library?.place(.energy, of: path)
         // A song of a hidden album, which the library leaves out, is still shuffled by how it sounds.
-        if direction == nil, let read = library.flatMap({ library in SongSound(text: song.sound).map { library.read($0, bpm: song.bpm) } }) {
-            direction = read.direction
-            energy = SongTrait.allCases.firstIndex(of: .energy).map { read.places[$0] }
-        }
-        return SmartShuffle.Item(id: path, artist: song.artist, album: song.album, key: nil, bpm: song.bpm, direction: direction, energy: energy)
+        let heard = library?.heard(path) ?? library.flatMap { library in SongSound(text: song.sound).map { library.read($0, bpm: song.bpm) } }
+        // A tempo that was read at the wrong octave counts as it was put right.
+        let scale = KeyCache.id([song.title, song.artist, song.album]).flatMap { TagEditMac.bpmScales[$0] } ?? 1
+        return SmartShuffle.Item(id: path, artist: song.artist, album: song.album, key: song.key.flatMap(AnalysisTags.parseKey), bpm: song.bpm.map { $0 * scale },
+                                 sound: heard)
     }
 
     func example(_ path: String) -> SongPreset.Example? {

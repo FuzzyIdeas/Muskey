@@ -57,6 +57,56 @@ final class PresetTests: XCTestCase {
         XCTAssertNil(model.playingPreset)
     }
 
+    /// The key and the tempo that a song plays in count for what follows it: its shift, its speed and its half or double time.
+    func testTheShuffleKnowsTheKeyThatASongPlaysIn() async throws {
+        let model = await measuredModel(40)
+        var tune = model.library.localSongs[0]
+        tune.key = "Am"
+        tune.bpm = 80
+        XCTAssertEqual(model.shuffleItem(tune).key?.tonic, 9)
+        model.player.memory.save(SongMemory(semitones: -3, speed: 1.25, bpmScale: 2), for: tune)
+        defer { model.player.memory.save(SongMemory(), for: tune) }
+        let item = model.shuffleItem(tune)
+        XCTAssertEqual(item.key?.tonic, 6)
+        XCTAssertEqual(item.key?.minor, true)
+        XCTAssertEqual(try XCTUnwrap(item.bpm), 200, accuracy: 0.01)
+        // With Keep tempo, every song plays at one speed.
+        model.player.toggleKeepTempo()
+        XCTAssertEqual(try XCTUnwrap(model.shuffleItem(tune).bpm), 160, accuracy: 0.01)
+        model.player.toggleKeepTempo()
+        XCTAssertEqual(item.sound?.places.count, SongTrait.allCases.count)
+    }
+
+    /// The songs of a preset lead into each other, and a new queue follows the song that plays.
+    func testAPresetQueueLeadsFromSongToSong() async throws {
+        let model = await measuredModel()
+        let keys = ["Am", "Em", "Bm", "F#m", "C#m", "G#m", "Ebm", "Bbm", "Fm", "Cm", "Gm", "Dm"]
+        model.library.localSongs = model.library.localSongs.enumerated().map { i, song in
+            var song = song
+            song.key = keys[(i * 5) % 12]
+            song.bpm = 70 + Double((i * 31) % 80)
+            return song
+        }
+        await model.sounds.refresh()
+        let preset = try XCTUnwrap(model.shownPresets.first), playing = model.library.localSongs[3]
+        func mixes(_ a: Song, _ b: Song) -> Bool {
+            guard let x = a.shuffleItem.key, let y = b.shuffleItem.key else { return false }
+            return SmartShuffle.camelotDistance(x, y) <= 1
+        }
+        var mixed = 0, steps = 0, followed = 0
+        for _ in 0 ..< 6 {
+            let songs = model.newQueue(of: preset, after: playing)
+            XCTAssertEqual(songs.count, PresetMixer.length)
+            XCTAssertFalse(songs.contains { $0.id == playing.id })
+            mixed += zip(songs, songs.dropFirst()).filter(mixes).count
+            steps += songs.count - 1
+            if mixes(playing, songs[0]) { followed += 1 }
+        }
+        // Three of twelve keys mix with a key, so a quarter of the steps would by chance.
+        XCTAssertGreaterThan(Double(mixed) / Double(steps), 0.5)
+        XCTAssertGreaterThanOrEqual(followed, 3)
+    }
+
     /// The songs that were here when somebody stopped an Analyze wait for the next Analyze library, and the ones that come
     /// later count as new.
     func testAStoppedAnalyzeLeavesOnlyLaterSongsForAnalyzeNewSongs() async {

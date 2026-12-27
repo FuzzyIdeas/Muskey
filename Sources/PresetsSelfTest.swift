@@ -121,7 +121,7 @@ enum PresetsSelfTest {
         report(hidden.count == 20 && presets.library?.count == 380 && !matched.isEmpty && hidden.isDisjoint(with: matched),
                "presets          the songs of hidden albums and hidden Singles are never picked")
         let unlisted = albums[2].songs[0].url.path
-        report(presets.example(unlisted) != nil && presets.item(unlisted)?.direction?.count == SoundHeads.size && presets.item(unlisted)?.energy != nil,
+        report(presets.example(unlisted) != nil && presets.item(unlisted)?.sound?.direction.count == SoundHeads.size,
                "presets          a song of a hidden album can still be an example, and its album is shuffled by how it sounds")
 
         let model = AlbumCabinetModel()
@@ -203,7 +203,13 @@ enum PresetsSelfTest {
             print("\(presets.library?.count ?? 0) songs measured")
             for preset in presets.shown.reversed() {
                 let queue = presets.queue(of: preset, recent: [])
-                print("\n\(preset.name)\n  " + queue.compactMap { presets.songs[$0] }.map { "\($0.artist) · \($0.title)" }.joined(separator: "\n  "))
+                print("\n\(preset.name)")
+                for (path, song) in queue.compactMap({ path in presets.songs[path].map { (path, $0) } }) {
+                    let item = presets.item(path)
+                    let key = item?.key.map { "\(SmartShuffle.camelotNumber($0))\($0.minor ? "A" : "B")" } ?? "–", energy = (presets.library?.place(.energy, of: path) ?? 0) * 100
+                    print("  " + key.padding(toLength: 4, withPad: " ", startingAt: 0) + String(format: "%4.0f BPM  energy %3.0f  ", item?.bpm ?? 0, energy)
+                        + "\(song.artist) · \(song.title)")
+                }
             }
             exit(presets.library == nil ? 1 : 0)
         }

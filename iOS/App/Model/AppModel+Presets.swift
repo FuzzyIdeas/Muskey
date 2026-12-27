@@ -47,16 +47,17 @@ extension AppModel {
     /// The presets to show, with Muskey's first: none until enough songs are measured.
     var shownPresets: [SongPreset] { sounds.ready ? presets.list.shown : [] }
 
-    /// A new queue of songs that match the preset, in the order of the smart shuffle. Different every time.
-    func newQueue(of preset: SongPreset) -> [Song] {
+    /// A new queue of songs that match the preset, where each song leads into the next one. Different every time. It follows
+    /// the song `after`, when one plays on.
+    func newQueue(of preset: SongPreset, after: Song? = nil) -> [Song] {
         guard let measured = sounds.library, sounds.ready else { return [] }
         let matches = PresetMixer.matches(preset, in: measured) { id in self.library.song(id: id).map(self.canPlay) == true }
         var random = SystemRandomNumberGenerator()
         let seldom = Set(presets.lastQueue[preset.id] ?? []).union(library.recentIDs.prefix(PresetMixer.length))
-        let drawn = PresetMixer.draw(matches, names: { id in self.library.song(id: id).map { PresetMixer.Names(artist: $0.artist, title: $0.title) } },
-                                     seldom: seldom, using: &random)
-        presets.lastQueue[preset.id] = drawn
-        return SmartShuffle.order(drawn.compactMap { self.library.song(id: $0) }.map(shuffleItem), recent: []).compactMap { library.song(id: $0) }
+        let queue = PresetMixer.queue(of: matches, song: { id in self.library.song(id: id).map { (self.shuffleItem($0), $0.title) } }, seldom: seldom,
+                                      after: after.map(shuffleItem), using: &random)
+        presets.lastQueue[preset.id] = queue
+        return queue.compactMap { library.song(id: $0) }
     }
 
     /// Plays a new queue of a preset. False when no song of it can play now.
@@ -79,11 +80,17 @@ extension AppModel {
         }
     }
 
-    /// What the smart shuffle orders a song by, with how it sounds.
+    /// What the smart shuffle orders a song by, with how it sounds, in the key and at the tempo that it plays in.
     func shuffleItem(_ song: Song) -> SmartShuffle.Item {
         var item = song.shuffleItem
-        item.direction = sounds.library?.direction(of: song.id)
-        item.energy = sounds.library?.place(.energy, of: song.id)
+        item.sound = sounds.library?.heard(song.id)
+        if let memory = player.memory[song] {
+            item.key = item.key.map { ((($0.tonic + memory.semitones) % 12 + 12) % 12, $0.minor) }
+            // Keep tempo gives every song one speed, in place of its remembered one.
+            item.bpm = item.bpm.map { $0 * (player.keptSpeed == nil ? memory.speed : 1) * (memory.bpmScale ?? 1) }
+        }
+        // Keep key brings every song to one key.
+        if player.keptKey != nil { item.key = nil }
         return item
     }
 

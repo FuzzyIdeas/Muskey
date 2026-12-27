@@ -223,14 +223,14 @@ enum PresetMixer {
     }
 
     /// A new queue: songs drawn from the matches, the better ones more often, few by one artist, no song in two versions,
-    /// and the songs of the last queue and the ones played lately seldom. `SmartShuffle` puts them in order.
+    /// and the songs of the last queue and the ones played lately seldom. `queue` puts them in order.
     static func draw<R: RandomNumberGenerator>(_ matches: [String], names: (String) -> Names?, seldom: Set<String> = [], using random: inout R) -> [String] {
         var left = matches.enumerated().map { rank, id in
-            (id: id, weight: exp(-1.4 * Double(rank) / Double(max(matches.count, 1))) * (seldom.contains(id) ? 0.2 : 1))
+            (id: id, weight: exp(-fade * Double(rank) / Double(max(matches.count, 1))) * (seldom.contains(id) ? repeats : 1))
         }
         var picked: [String] = [], artists: [String: Int] = [:], titles: Set<String> = []
         // An artist with most of the matches still fills the queue once nobody else is left.
-        var most = 2
+        var most = mostByOne(matches, names: names)
         while picked.count < length, !left.isEmpty {
             let open = left.indices.filter { i in
                 guard let names = names(left[i].id) else { return false }
@@ -252,6 +252,42 @@ enum PresetMixer {
         }
         return picked
     }
+
+    /// A new queue of the preset in the order that it plays in. The songs are drawn from the matches first (`draw`), and then
+    /// the smart shuffle swaps some for other matches that lead better from one song to the next. `after` is the song that
+    /// plays, which the queue follows.
+    static func queue<R: RandomNumberGenerator>(of matches: [String], song: (String) -> (item: SmartShuffle.Item, title: String)?, seldom: Set<String> = [],
+                                                after: SmartShuffle.Item? = nil, using random: inout R) -> [String] {
+        let songs = matches.enumerated().compactMap { rank, id in
+            id == after?.id ? nil : song(id).map { (item: $0.item, names: Names(artist: $0.item.artist, title: $0.title), rank: rank) }
+        }
+        let names = Dictionary(songs.map { ($0.item.id, $0.names) }, uniquingKeysWith: { first, _ in first })
+        let drawn = draw(songs.map(\.item.id), names: { names[$0] }, seldom: seldom, using: &random)
+        let place = Dictionary(songs.enumerated().map { ($1.item.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var titles: [String: Int] = [:]
+        let choice = SmartShuffle.Choice(
+            // The same odds as in the draw, as costs. A song that mixes with everything would come back in every queue, so a
+            // repeat costs twice as much here.
+            prices: songs.map { fade * Double($0.rank) / Double(max(matches.count, 1)) + (seldom.contains($0.item.id) ? -2 * log(repeats) : 0) },
+            titles: songs.map { song in
+                let key = key(song.names)
+                titles[key] = titles[key] ?? titles.count
+                return titles[key]!
+            },
+            start: drawn.compactMap { place[$0] }, most: mostByOne(songs.map(\.item.id)) { names[$0] })
+        return SmartShuffle.queue(of: songs.map(\.item), choice, after: after, using: &random)
+    }
+
+    /// The most songs by one artist in a queue: two, or more when the matches are by so few artists that two queues in a row
+    /// would play the same songs.
+    private static func mostByOne(_ matches: [String], names: (String) -> Names?) -> Int {
+        let counts = Dictionary(grouping: matches.compactMap { names($0)?.artist.lowercased() }) { $0 }.values.map(\.count)
+        return (2 ..< 6).first { most in counts.reduce(0) { $0 + min($1, most) } >= length * 5 / 3 } ?? 6
+    }
+
+    /// How much less often the last match is drawn than the best one, as the power of e, and how often a song of the last
+    /// queue is drawn next to the others.
+    private static let fade = 1.4, repeats = 0.2
 
     /// The song's name without what comes in brackets or after a dash, so a live take and its studio version count as one.
     private static func key(_ names: Names) -> String {

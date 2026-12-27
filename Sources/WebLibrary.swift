@@ -653,6 +653,8 @@ actor WebLibrary {
         let duration: Double
         let sound: String
         let bpm: Double?
+        /// The key as the tags write it, such as `F#m`.
+        var key: String? = nil
     }
 
     func measured() -> [Measured] {
@@ -661,7 +663,7 @@ actor WebLibrary {
             guard let sound = tag.sound else { return nil }
             let url = URL(fileURLWithPath: path), folder = url.deletingLastPathComponent().lastPathComponent
             return Measured(path: path, hash: tag.hash, title: tag.title ?? SongName.title(url.deletingPathExtension().lastPathComponent),
-                            artist: tag.artist ?? folder, album: tag.album ?? folder, duration: tag.duration, sound: sound, bpm: tag.bpm)
+                            artist: tag.artist ?? folder, album: tag.album ?? folder, duration: tag.duration, sound: sound, bpm: tag.bpm, key: tag.key)
         }
     }
 

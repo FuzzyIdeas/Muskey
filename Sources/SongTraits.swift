@@ -108,10 +108,22 @@ struct SoundLibrary: Sendable {
         index[id].map { Array(directions[$0 * SoundHeads.size ..< ($0 + 1) * SoundHeads.size]) }
     }
 
+    /// What a song is like next to the others of the library: its place in every trait, in the order of
+    /// `SongTrait.allCases`, and its direction.
+    struct Heard: Sendable {
+        var places: [Double]
+        var direction: [Float]
+    }
+
+    func heard(_ id: String) -> Heard? {
+        guard let i = index[id], let direction = direction(of: id) else { return nil }
+        return Heard(places: places.map { Double($0[i]) }, direction: direction)
+    }
+
     /// The places and the direction of a song that may not be in the library, such as an example that was deleted since.
-    func read(_ sound: SongSound, bpm: Double?) -> (places: [Double], direction: [Float]) {
+    func read(_ sound: SongSound, bpm: Double?) -> Heard {
         let found = heads.read(sound)
-        return (ruler.places(of: sound, bpm: bpm, happiness: found.happiness), found.direction)
+        return Heard(places: ruler.places(of: sound, bpm: bpm, happiness: found.happiness), direction: found.direction)
     }
 
     func places(of trait: SongTrait) -> [Float] { places[SongTrait.allCases.firstIndex(of: trait)!] }

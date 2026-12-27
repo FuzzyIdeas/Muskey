@@ -2327,15 +2327,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if albums?.playOrder(of: album) != nil, reshuffleQueue(album: album) {
                     return log("albums: shuffled an album of \(album.songs.count) songs from the song that plays")
                 }
-                // Songs played lately come later, and with every key known, neighbours mix well.
+                // Songs played lately come later, and each song leads into the next one.
                 let recent = RecentSongs.load().map(\.url.path)
                 let items = album.songs.map { song -> SmartShuffle.Item in
                     let name = song.keyName ?? [song.title, album.artist, album.title]
                     let key = self.knownKey(for: name)?.key
                     let sound = LibraryPresets.shared.item(song.url.path)
                     return SmartShuffle.Item(id: song.url.path, artist: song.artist ?? album.artist, album: album.title,
-                                             key: key.map { ($0.pitchClass, $0.minor) }, bpm: self.keyCache.bpm(for: name) ?? sound?.bpm,
-                                             direction: sound?.direction, energy: sound?.energy)
+                                             key: key.map { ($0.pitchClass, $0.minor) } ?? sound?.key,
+                                             bpm: self.keyCache.bpm(for: name).map { $0 * self.bpmScale(of: name) } ?? sound?.bpm, sound: sound?.sound)
                 }
                 log("albums: shuffling an album of \(album.songs.count) songs")
                 open(SmartShuffle.order(items, recent: recent).map { URL(fileURLWithPath: $0) }, follows: false)
@@ -3738,6 +3738,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         get { UserDefaults.standard.dictionary(forKey: "bpmScales") as? [String: Double] ?? [:] }
         set { UserDefaults.standard.set(newValue, forKey: "bpmScales") }
     }
+
+    /// Half or double the tempo that was read for a song, by its title, artist and album.
+    private func bpmScale(of song: [String?]) -> Double { KeyCache.id(song).flatMap { bpmScales[$0] } ?? 1 }
 
     /// The tempo with the half or double that was chosen for its song.
     private func scaledTempo(_ tempo: SongTempo?) -> SongTempo? {
@@ -5144,13 +5147,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The preset whose songs Muskey Player plays, with the files of its queue.
     private var playingPreset: (id: String, files: Set<String>)?
 
-    /// Plays a new queue of songs that match the preset. Gives a reason when it can't.
+    /// Plays a new queue of songs that match the preset, which follows the song at the path `after` when given. Gives a reason
+    /// when it can't.
     @MainActor @discardableResult
-    func playPreset(_ id: String) -> String? {
+    func playPreset(_ id: String, after: String? = nil) -> String? {
         let presets = LibraryPresets.shared
         guard let preset = presets.list[id], preset.removed != true else { return "That preset was deleted" }
         guard model.mic == nil, model.saving == nil else { return "Muskey is recording" }
-        let songs = presets.queue(of: preset, recent: RecentSongs.load().map(\.url.path))
+        let songs = presets.queue(of: preset, recent: RecentSongs.load().map(\.url.path), after: after)
         guard !songs.isEmpty else { return presets.library == nil ? "Analyze the library first" : "No songs match" }
         log("presets: playing \(songs.count) songs of a preset")
         open(songs.map { URL(fileURLWithPath: $0) }, follows: false)
@@ -7174,20 +7178,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let recent = RecentSongs.load().compactMap { ids[path($0.url)] }
         let songs = Dictionary((album?.songs ?? []).map { (path($0.url), $0) }, uniquingKeysWith: { a, _ in a })
         // Shuffle of a preset makes a new queue of it, as playing it again does.
-        if album == nil, let preset = MainActor.assumeIsolated({ presetNow }) { return MainActor.assumeIsolated { playPreset(preset) } == nil }
+        if album == nil, let preset = MainActor.assumeIsolated({ presetNow }) { return MainActor.assumeIsolated { playPreset(preset, after: filePlayer.current?.path) } == nil }
         let items = queue.map { item -> SmartShuffle.Item in
             let key: DetectedKey?, bpm: Double?, artist: String, from: String
             if let album, let song = songs[path(item.url)] {
                 let name = song.keyName ?? [song.title, album.artist, album.title]
-                (key, bpm, artist, from) = (knownKey(for: name)?.key, keyCache.bpm(for: name), album.artist, album.title)
+                (key, bpm, artist, from) = (knownKey(for: name)?.key, keyCache.bpm(for: name).map { $0 * bpmScale(of: name) }, album.artist, album.title)
             } else {
                 let name: [String?] = [item.title, item.artist, item.album]
-                (key, bpm) = (item.key ?? knownKey(for: name)?.key, item.bpm ?? keyCache.bpm(for: name))
+                (key, bpm) = (item.key ?? knownKey(for: name)?.key, (item.bpm ?? keyCache.bpm(for: name)).map { $0 * bpmScale(of: name) })
                 (artist, from) = (item.artist ?? "", item.album ?? "")
             }
             let sound = MainActor.assumeIsolated { LibraryPresets.shared.item(path(item.url)) }
-            return SmartShuffle.Item(id: item.id.uuidString, artist: artist, album: from, key: key.map { ($0.pitchClass, $0.minor) }, bpm: bpm ?? sound?.bpm,
-                                     direction: sound?.direction, energy: sound?.energy)
+            return SmartShuffle.Item(id: item.id.uuidString, artist: artist, album: from, key: key.map { ($0.pitchClass, $0.minor) } ?? sound?.key,
+                                     bpm: bpm ?? sound?.bpm, sound: sound?.sound)
         }
         let order = SmartShuffle.order(items, first: current.uuidString, recent: recent).compactMap(UUID.init(uuidString:))
         filePlayer.reorder(order)
